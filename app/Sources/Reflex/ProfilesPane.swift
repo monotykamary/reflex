@@ -362,6 +362,7 @@ struct HarnessLogo: View {
     let harness: String
     var size: CGFloat = 30
     var tile = true
+    var templateColor: Color? = nil
 
     nonisolated static let images: [String: NSImage] = {
         var out: [String: NSImage] = [:]
@@ -376,14 +377,24 @@ struct HarnessLogo: View {
         return out
     }()
 
+    /// Resolve a known harness kind for an inbox/question item, or nil for Reflex system items.
+    static func harness(for item: ItemInfo, agent: AgentInfo? = nil) -> String? {
+        if let kind = agent?.kind, !kind.isEmpty { return kind }
+        guard item.kind != "route", !item.agent.isEmpty else { return nil }
+        let head = item.agent.components(separatedBy: " · ").first ?? item.agent
+        let kind = Profiles.split(head).kind
+        return ProfilesModel.harnesses.contains(kind) ? kind : nil
+    }
+
     var body: some View {
+        let kind = Profiles.split(harness).kind
         let mark = Group {
-            if let im = Self.images[harness] {
+            if let im = Self.images[kind] {
                 Image(nsImage: im).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(templateColor ?? .primary)
             } else {
-                Image(systemName: HarnessLook.symbol(harness)).resizable().aspectRatio(contentMode: .fit)
-                    .fontWeight(.semibold).foregroundStyle(HarnessLook.tint(harness))
+                Image(systemName: HarnessLook.symbol(kind)).resizable().aspectRatio(contentMode: .fit)
+                    .fontWeight(.semibold).foregroundStyle(HarnessLook.tint(kind))
             }
         }
         if tile {

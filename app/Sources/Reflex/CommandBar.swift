@@ -1318,7 +1318,7 @@ struct CommandBar: View {
     private var tokens: some View {
         HStack(spacing: 6) {
             if let m = model.machine { token("@" + m, Tone.remote, .machine) }
-            if let h = model.harness { token("/" + h, Tone.route, .harness) }
+            if let h = model.harness { token("/" + h, Tone.route, .harness, harness: h) }
             if model.newForced { token("/new", Tone.done, .newFolder) }
             if model.sideForced { token("/btw", Tone.blocked, .side) }
             if model.resumeOnly { token("/resume", Tone.working, .resume) }
@@ -1338,14 +1338,19 @@ struct CommandBar: View {
         .animation(Motion.enter, value: model.attachments)
     }
 
-    private func token(_ label: String, _ tint: Color, _ t: CommandModel.Token) -> some View {
+    private func token(_ label: String, _ tint: Color, _ t: CommandModel.Token, harness: String? = nil) -> some View {
         Removable(remove: { model.remove(t) }) {
-            Text(label)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 9)
-                .frame(height: CommandBar.lineHeight - 4)
-                .background(tint.opacity(0.18), in: Capsule())
-                .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1))
+            HStack(spacing: 5) {
+                if let harness {
+                    HarnessLogo(harness: harness, size: 12, tile: false)
+                }
+                Text(label)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+            }
+            .padding(.horizontal, 9)
+            .frame(height: CommandBar.lineHeight - 4)
+            .background(tint.opacity(0.18), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1))
         }
         .help("\(label) — × or ⌫ removes it")
         .transition(.surface(reduce: reduce))
@@ -1690,6 +1695,9 @@ private struct CandidateRow: View, Equatable {
                     Text("⏎ to create it and start · esc to keep looking").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 5) {
+                        if let harness = candidate.agent?.kind ?? candidate.past?.agent, !harness.isEmpty {
+                            HarnessLogo(harness: harness, size: 14, tile: false)
+                        }
                         Text(candidate.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         // Another Mac's session, folder or earlier session wears its name.
                         if candidate.kind != .command { MachineChip(machine: candidate.machine) }
@@ -1736,7 +1744,9 @@ private struct CandidateRow: View, Equatable {
         case .chooseFolder:
             Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
         case .command:
-            if case .machine = candidate.command {
+            if case .harness(let h) = candidate.command {
+                HarnessLogo(harness: h, size: 16, tile: false)
+            } else if case .machine = candidate.command {
                 Image(systemName: "desktopcomputer").foregroundStyle(Tone.remote)
             } else {
                 Image(systemName: "slash.circle").foregroundStyle(Tone.route)

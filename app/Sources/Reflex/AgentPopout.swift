@@ -1234,9 +1234,14 @@ struct AgentPopout: View {
             // never sees it), and a drag moves the window.
             HStack(spacing: 8) {
                 AgentGlyph(status: agent?.status ?? "unknown", size: 10, pulse: store.pulses[session.pane] ?? 0, machine: Machines.machine(of: session.pane))
-                Text(agent.map { "\($0.kind) · \($0.folder)" } ?? session.pane)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let kind = agent?.kind, !kind.isEmpty {
+                        HarnessLogo(harness: kind, size: 14, tile: false, templateColor: Color(hex: theme.foreground))
+                    }
+                    Text(agent.map { "\($0.kind) · \($0.folder)" } ?? session.pane)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                }
                 // Its profile and another Mac's name, as in the rail.
                 ProfileChip(kind: agent?.kind ?? "", profile: agent?.profile)
                 MachineChip(machine: Machines.machine(of: session.pane))

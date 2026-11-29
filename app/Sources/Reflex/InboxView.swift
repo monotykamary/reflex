@@ -164,6 +164,7 @@ struct InboxView: View {
                                 section(asks(item) ? "Needs you" : "Updates")
                             }
                             Row(item: item,
+                                harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }),
                                 reply: reply(item),
                                 selected: item.id == current?.id,
                                 now: store.state.now,
@@ -276,6 +277,7 @@ struct InboxView: View {
 /// they said (more of it when selected), or the question's answers.
 private struct Row: View {
     var item: ItemInfo
+    var harness: String?
     /// What the session said last, from its own session file.
     var reply: String?
     var selected: Bool
@@ -296,7 +298,12 @@ private struct Row: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Circle().fill(tone).frame(width: 7, height: 7)
-                Text(item.agent).font(Type.title).lineLimit(1)
+                HStack(spacing: 5) {
+                    if let harness {
+                        HarnessLogo(harness: harness, size: 14, tile: false)
+                    }
+                    Text(item.agent).font(Type.title).lineLimit(1)
+                }
                 MachineChip(machine: Machines.machine(of: item.pane))
                 Text(item.title).font(Type.meta).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 6)
