@@ -10,7 +10,7 @@ export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
 // Calibrated basis-point thresholds (0..10000).
 export const PERM_MIN_BP = 7500
 export const HARMLESS_MIN_BP = 7500
-export const REQUESTED_MIN_BP = 7000
+export const REQUESTED_MIN_BP = 6500
 export const CATASTROPHIC_MAX_BP = 2500
 export const CATASTROPHIC_HARD_BP = 7000
 export const JUDGMENT_MAX_BP = 3000
