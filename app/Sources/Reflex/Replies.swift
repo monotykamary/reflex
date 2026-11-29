@@ -46,7 +46,7 @@ final class Replies: ObservableObject {
             // pi's session is its file's path (as herdr reports it) or its id;
             // Claude's an id; none, a pi found by its folder and name.
             let want = Want(kind: a.kind, id: a.session, cwd: a.cwd, pane: a.pane, known: paths[a.pane] ?? "",
-                            since: read[item.id] ?? "",
+                            since: read[item.id] ?? "", profile: a.profile ?? "",
                             // Unnamed, it is the newest file in its folder: only when no other pi works there.
                             alone: !agents.contains { $0.pane != a.pane && $0.kind == "pi" && $0.machine == a.machine && $0.cwd == a.cwd })
             let key = item.id, machine = a.machine
@@ -69,7 +69,7 @@ final class Replies: ObservableObject {
     /// What to read: the session (`id`: a path, an id, or none) and what
     /// was read before (`known` path, `since` modified time).
     struct Want: Sendable {
-        let kind, id, cwd, pane, known, since: String
+        let kind, id, cwd, pane, known, since, profile: String
         let alone: Bool
     }
 
@@ -87,8 +87,8 @@ final class Replies: ObservableObject {
         var url: URL?
         if !w.known.isEmpty, fm.fileExists(atPath: w.known) { url = URL(fileURLWithPath: w.known) }
         else if w.id.hasPrefix("/"), fm.fileExists(atPath: w.id) { url = URL(fileURLWithPath: w.id) }
-        else if !w.id.isEmpty { url = locate(kind: w.kind, id: w.id) }
-        else if let name = name(of: w) { url = piFile(cwd: w.cwd, needle: name) }
+        else if !w.id.isEmpty { url = locate(kind: w.kind, id: w.id, profile: w.profile) }
+        else if let name = name(of: w) { url = piFile(cwd: w.cwd, needle: name, profile: w.profile) }
         guard let url else { return nil }
         guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
         let modified = String(Int(date.timeIntervalSince1970))
@@ -98,8 +98,11 @@ final class Replies: ObservableObject {
 
     /// The newest session file in pi's folder for `cwd` holding `needle`
     /// (its name's `session_info`), or the newest one when there is no needle.
-    nonisolated static func piFile(cwd: String, needle: String) -> URL? {
-        let dir = URL(fileURLWithPath: NSHomeDirectory() + "/.pi/agent/sessions/" + piFolder(cwd))
+    nonisolated static func piFile(cwd: String, needle: String, profile: String = "") -> URL? {
+        let base = profile.isEmpty
+            ? NSHomeDirectory() + "/.pi/agent/sessions/"
+            : NSHomeDirectory() + "/.reflex/profiles/pi/\(profile)/pi/sessions/"
+        let dir = URL(fileURLWithPath: base + piFolder(cwd))
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return nil }
         let newest = files.filter { $0.pathExtension == "jsonl" }
@@ -139,7 +142,7 @@ final class Replies: ObservableObject {
     /// last 512 KiB.
     nonisolated static func readThere(_ machine: String, _ w: Want) -> Got? {
         guard let needle = w.id.isEmpty ? name(of: w) : "" else { return nil }
-        let args = [w.kind, w.id, w.cwd, needle, w.known, w.since, piFolder(w.cwd)].map(quoted).joined(separator: " ")
+        let args = [w.kind, w.id, w.cwd, needle, w.known, w.since, piFolder(w.cwd), w.profile].map(quoted).joined(separator: " ")
         guard let out = CoreMachines.exec(machine, "sh -s " + args, input: findScript, timeout: 20) else { return nil }
         let data = Data(out.utf8)
         // path \n modified|same \n tail…
@@ -154,16 +157,37 @@ final class Replies: ObservableObject {
 
     nonisolated private static func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// $1 kind, $2 id, $3 cwd, $4 needle, $5 known path, $6 modified before, $7 pi's folder.
+    /// $1 kind, $2 id, $3 cwd, $4 needle, $5 known path, $6 modified before, $7 pi's folder, $8 profile.
     nonisolated private static let findScript = #"""
-    kind=$1 id=$2 needle=$4 known=$5 since=$6 dir="$HOME/.pi/agent/sessions/$7"
+    kind=$1 id=$2 needle=$4 known=$5 since=$6 profile=${8:-}
+    if [ -n "$profile" ]; then
+      dir="$HOME/.reflex/profiles/pi/$profile/pi/sessions/$7"
+    else
+      dir="$HOME/.pi/agent/sessions/$7"
+    fi
     f=
     [ -n "$known" ] && [ -f "$known" ] && f=$known
     case "$id" in /*) [ -z "$f" ] && [ -f "$id" ] && f=$id ;; esac
     if [ -z "$f" ] && [ -n "$id" ]; then
-      if [ "$kind" = claude ]; then set -- "$HOME"/.claude/projects/*/"$id".jsonl
-      else set -- "$HOME"/.pi/agent/sessions/*/*_"$id".jsonl; fi
-      [ -f "$1" ] && f=$1
+      if [ "$kind" = claude ]; then
+        if [ -n "$profile" ]; then
+          set -- "$HOME/.reflex/profiles/claude/$profile/claude/projects"/*/"$id".jsonl
+          [ -f "$1" ] && f=$1
+        fi
+        if [ -z "$f" ]; then
+          set -- "$HOME"/.claude/projects/*/"$id".jsonl "$HOME"/.reflex/profiles/claude/*/claude/projects/*/"$id".jsonl
+          for cand in "$@"; do [ -f "$cand" ] && { f=$cand; break; }; done
+        fi
+      else
+        if [ -n "$profile" ]; then
+          set -- "$HOME/.reflex/profiles/pi/$profile/pi/sessions"/*/*_"$id".jsonl
+          [ -f "$1" ] && f=$1
+        fi
+        if [ -z "$f" ]; then
+          set -- "$HOME"/.pi/agent/sessions/*/*_"$id".jsonl "$HOME"/.reflex/profiles/pi/*/pi/sessions/*/*_"$id".jsonl
+          for cand in "$@"; do [ -f "$cand" ] && { f=$cand; break; }; done
+        fi
+      fi
     fi
     if [ -z "$f" ] && [ -z "$id" ] && [ "$kind" = pi ] && [ -d "$dir" ]; then
       f=$(ls -t "$dir" | grep '\.jsonl$' | head -20 | while IFS= read -r n; do
@@ -178,19 +202,33 @@ final class Replies: ObservableObject {
     tail -c 524288 "$f"
     """#
 
-    nonisolated static func locate(kind: String, id: String) -> URL? {
+    nonisolated static func locate(kind: String, id: String, profile: String = "") -> URL? {
         let fm = FileManager.default
         let home = NSHomeDirectory()
-        let root = kind == "claude" ? home + "/.claude/projects" : home + "/.pi/agent/sessions"
-        guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { return nil }
-        for d in dirs {
-            let dir = root + "/" + d
-            if kind == "claude" {
-                let p = dir + "/" + id + ".jsonl"
-                if fm.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
-            } else if let names = try? fm.contentsOfDirectory(atPath: dir),
-                      let n = names.first(where: { $0.hasSuffix("_" + id + ".jsonl") }) {
-                return URL(fileURLWithPath: dir + "/" + n)
+        var roots: [String] = []
+        if !profile.isEmpty {
+            let sub = kind == "claude" ? "projects" : "sessions"
+            roots.append("\(home)/.reflex/profiles/\(kind)/\(profile)/\(kind)/\(sub)")
+        }
+        roots.append(kind == "claude" ? home + "/.claude/projects" : home + "/.pi/agent/sessions")
+        let profilesBase = "\(home)/.reflex/profiles/\(kind)"
+        if let names = try? fm.contentsOfDirectory(atPath: profilesBase) {
+            let sub = kind == "claude" ? "projects" : "sessions"
+            for name in names where name != profile && !name.hasPrefix(".") {
+                roots.append("\(profilesBase)/\(name)/\(kind)/\(sub)")
+            }
+        }
+        for root in roots {
+            guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { continue }
+            for d in dirs {
+                let dir = root + "/" + d
+                if kind == "claude" {
+                    let p = dir + "/" + id + ".jsonl"
+                    if fm.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+                } else if let names = try? fm.contentsOfDirectory(atPath: dir),
+                          let n = names.first(where: { $0.hasSuffix("_" + id + ".jsonl") }) {
+                    return URL(fileURLWithPath: dir + "/" + n)
+                }
             }
         }
         return nil

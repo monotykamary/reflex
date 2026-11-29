@@ -679,7 +679,7 @@ export class Daemon {
     const ansi = format === 'ansi'
     if (Term.core(id) && ansi) return Link.screen(this.cfg.link, id)
     if (ansi) return Term.readPaneAnsi(at(this.cfg, id), Term.bare(id), source === 'visible' ? 'visible' : 'recent', lines)
-    return Term.readPane(at(this.cfg, id), Term.bare(id), 'recent_unwrapped', lines)
+    return Term.readPane(at(this.cfg, id), Term.bare(id), source === 'visible' ? 'visible' : 'recent_unwrapped', lines)
   }
 
   // The phone's size and scrolling: herdr's `terminal session control`, or

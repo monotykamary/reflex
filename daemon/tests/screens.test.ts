@@ -36,6 +36,117 @@ test('asks: the answers read off captured Claude Code screens', () => {
   expect(out.map((l) => l + '\n').join('')).toBe(golden('asks'))
 })
 
+test('asks: active permission prompt wins over earlier scrollback prose and stale prompts', () => {
+  // Exact failure mode: earlier markdown numbered list (1-3) above a 4-option
+  // agy command permission prompt must not hijack keys 1-3 or mix with key 4.
+  const agyWithScrollback = [
+    'Why option B costs more',
+    '1. Enable auto-suspend on staging-demo: currently set to 0',
+    '2. Tighten auto-suspend from 30m to 10m on batch boxes',
+    '3. Check whether you need Team vs. Builder',
+    '',
+    '• Running (printf test)',
+    'Command',
+    '────────────────────────────────────────────────────',
+    'Reason: The install script replaces /Applications/Example.app outside the workspace.',
+    'Requesting permission for:',
+    '  sh build/install-release.sh 0.1.118 abcdef 95af305 build/App.dmg',
+    '',
+    'Run this command?',
+    '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'sh build/install-release.sh'",
+    "  3. Yes, and always allow for commands that start with 'sh build/install-release.sh' (Persist to settings.json)",
+    '  4. No, cancel',
+    '',
+    '↑/↓ Navigate · tab Amend · ctrl+g edit/expand command',
+    'esc to cancel',
+  ].join('\n')
+  const agyOpts = Core.options(agyWithScrollback, 'p')
+  expect(agyOpts.map((o) => [o.key, o.label])).toEqual([
+    ['1', 'Yes, run command'],
+    ['2', "Yes, and always allow in this conversation for commands that start with 'sh build/install-release.sh'"],
+    ['3', "Yes, and always allow for commands that start with 'sh build/install-release.sh' (Persist to settings.json)"],
+    ['4', 'No, cancel'],
+  ])
+
+  // Numbered prose list above an unnumbered arrow menu: arrow menu wins.
+  const proseThenTrust = [
+    'Next steps:',
+    '1. Inspect config',
+    '2. Update deploy script',
+    '3. Verify health',
+    '',
+    'Quick safety check: Is this a project you trust?',
+    '',
+    ' ❯ No, exit',
+    '   Yes, I trust this folder',
+    '',
+    'Enter to confirm · Esc to cancel',
+  ].join('\n')
+  const trustOpts = Core.options(proseThenTrust, 'p')
+  expect(trustOpts.map((o) => [o.key, o.label, o.action.type === 'press' ? o.action.key : ''])).toEqual([
+    ['1', 'No, exit', 'enter'],
+    ['2', 'Yes, I trust this folder', 'down enter'],
+  ])
+
+  // Earlier marked numbered prompt in scrollback followed by a newer Codex prompt.
+  const staleThenCodex = [
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. No',
+    '',
+    'Would you like to run the following command?',
+    '',
+    '$ git push origin main',
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for commands that start with `git push` (p)",
+    '  3. No, and tell Codex what to do differently (esc)',
+    '',
+    'Press enter to confirm or esc to cancel',
+  ].join('\n')
+  expect(Core.options(staleThenCodex, 'p').map((o) => [o.key, o.label])).toEqual([
+    ['1', 'Yes, proceed (y)'],
+    ['2', "Yes, and don't ask again for commands that start with `git push` (p)"],
+    ['3', 'No, and tell Codex what to do differently (esc)'],
+  ])
+
+  // Unnumbered arrow menu with '>' marker and non-first selection.
+  const gtMenu = ['Allow network access?', '  Allow once', '> Allow always', '  Deny'].join('\n')
+  expect(Core.options(gtMenu, 'p').map((o) => [o.key, o.label, o.action.type === 'press' ? o.action.key : ''])).toEqual([
+    ['1', 'Allow once', 'up enter'],
+    ['2', 'Allow always', 'enter'],
+    ['3', 'Deny', 'down enter'],
+  ])
+
+  // Markdown blockquote must not look like an arrow menu (multiple '>' lines).
+  const blockquote = ['Summary:', '> First quoted line', '> Second quoted line', '', 'Enter your API token:'].join('\n')
+  expect(Core.options(blockquote, 'p')).toEqual([])
+
+  // Stale unmarked prose list far above a free-text prompt must return no options.
+  const staleProse = [
+    'Steps completed:',
+    '1. Built package',
+    '2. Verified output',
+    'line 1',
+    'line 2',
+    'line 3',
+    'line 4',
+    'line 5',
+    'line 6',
+    'Enter password:',
+  ].join('\n')
+  expect(Core.options(staleProse, 'p')).toEqual([])
+
+  // Cursor moved to option 2 and box borders around options.
+  const boxed = ['│   1. Allow once │', '│ > 2. Always allow │', '│   3. Cancel │'].join('\n')
+  expect(Core.options(boxed, 'p').map((o) => [o.key, o.label])).toEqual([
+    ['1', 'Allow once'],
+    ['2', 'Always allow'],
+    ['3', 'Cancel'],
+  ])
+})
+
 // Whether a prompt Reflex sent sits typed but unsent in the agent's input, or
 // never arrived (Core.promptTyped, Core.promptMissing), on screens shaped like
 // Claude Code's: the request in the box (its Enter taken as a new line), sent

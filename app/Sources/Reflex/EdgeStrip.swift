@@ -759,7 +759,7 @@ struct RailSide: View {
                                  pending: store.state.pending.first { $0.item == q.id },
                                  openAgent: openAgent,
                                  showAgents: store.state.agents.isEmpty ? nil : { rail.panel = .agents })
-                    KeyHint(keys: q.options.prefix(3).map(\.key))
+                    KeyHint(keys: q.options.map(\.key).filter { $0 != "⇥" })
                 }
                 .transition(.surface(reduce: reduce))
             }
@@ -1461,12 +1461,13 @@ private struct OpenInAction: View {
 
 // MARK: - Question card
 
-/// The line just above a question's options: usually the question itself.
+/// The line just above the active question's options: usually the question itself.
 func questionLine(_ body: String) -> String? {
     let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    guard let first = lines.firstIndex(where: { $0.range(of: #"^[❯>›]?\s*1[.)]\s"#, options: .regularExpression) != nil }) else {
-        return lines.last
-    }
+    let marked = lines.lastIndex(where: { $0.range(of: #"^[❯>›▶●]\s*1[.)]\s"#, options: .regularExpression) != nil })
+    let numbered = marked ?? lines.lastIndex(where: { $0.range(of: #"^1[.)]\s"#, options: .regularExpression) != nil })
+    let anchor = numbered ?? lines.lastIndex(where: { $0.range(of: #"^[❯>›▶]\s+\S"#, options: .regularExpression) != nil })
+    guard let first = anchor else { return lines.last }
     return first > 0 ? lines[first - 1] : nil
 }
 
@@ -1484,8 +1485,11 @@ struct QuestionCard: View {
     @State private var expanded = false
     @State private var codeHeight: CGFloat = 0
 
-    /// What the agent's session file says it is asking (see Asks).
-    private var ask: AskDetail? { item.kind == "route" ? nil : asks.ask(for: item) }
+    /// What the agent's session file or active prompt screen says it is asking (see Asks).
+    private var ask: AskDetail? {
+        guard item.kind != "route" else { return nil }
+        return asks.ask(for: item) ?? Asks.fromScreen(item, item.body)
+    }
 
     private var title: String {
         if item.kind == "route" { return "Where should this go?" }
@@ -1658,25 +1662,39 @@ struct QuestionCard: View {
 struct KeyHint: View {
     var keys: [String]
     var body: some View {
-        HStack(spacing: 6) {
-            Text("Press").foregroundStyle(Ink.dim)
-            ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
-                // The comma hugs its key ("1, 2 or 3"); "or" keeps normal spacing.
-                HStack(spacing: 1) {
-                    Text(k).font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
-                        .frame(width: 17, height: 17)
-                        .background(Ink.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    if i < keys.count - 2 { Text(",").foregroundStyle(Ink.dim) }
+        if !keys.isEmpty {
+            HStack(spacing: 6) {
+                Text("Press").foregroundStyle(Ink.dim)
+                if keys.count > 5, let first = keys.first, let last = keys.last {
+                    HStack(spacing: 3) {
+                        cap(first)
+                        Text("–").foregroundStyle(Ink.dim)
+                        cap(last)
+                    }
+                } else {
+                    ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
+                        // The comma hugs its key ("1, 2 or 3"); "or" keeps normal spacing.
+                        HStack(spacing: 1) {
+                            cap(k)
+                            if i < keys.count - 2 { Text(",").foregroundStyle(Ink.dim) }
+                        }
+                        if i == keys.count - 2 { Text("or").foregroundStyle(Ink.dim) }
+                    }
                 }
-                if i == keys.count - 2 { Text("or").foregroundStyle(Ink.dim) }
+                Text("to answer").foregroundStyle(Ink.dim)
             }
-            Text("to answer").foregroundStyle(Ink.dim)
+            .font(.system(size: 12.5))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .raySurface(Capsule())
         }
-        .font(.system(size: 12.5))
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .raySurface(Capsule())
+    }
+
+    private func cap(_ k: String) -> some View {
+        Text(k).font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
+            .frame(width: 17, height: 17)
+            .background(Ink.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
