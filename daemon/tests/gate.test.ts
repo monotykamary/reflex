@@ -106,11 +106,17 @@ test('session context reader extracts user messages & script sniffer reads local
     expect(agyCtx.userMessages).toEqual(['Patch and release 0.1.120 to our machines'])
     expect(agyCtx.pendingCommand).toBe('sh scripts/release.sh')
 
-    // 2. script sniffer
+    // 1b. agy fallback without session id finds active transcript matching cwd.
+    const agyFallback = await readSessionContext({home: dir, kind: 'agy', profile: '', session: '', cwd: dir})
+    expect(agyFallback.verified).toBe(true)
+    expect(agyFallback.userMessages).toEqual(['Patch and release 0.1.120 to our machines'])
+
+    // 2. script sniffer (direct + stdin redirection)
     const scriptsDir = join(dir, 'scripts')
     mkdirSync(scriptsDir, {recursive: true})
     writeFileSync(join(scriptsDir, 'check.sh'), '#!/bin/sh\necho hello\n')
     expect(extractScriptPath('HOME=/tmp sh scripts/check.sh --fast', dir, dir)).toBe(join(scriptsDir, 'check.sh'))
+    expect(extractScriptPath("HOME=/tmp ssh box-b 'sh -s' < scripts/check.sh", dir, dir)).toBe(join(scriptsDir, 'check.sh'))
     expect(extractScriptPath('python3 -c "print(1)"', dir, dir)).toBeNull()
     const got = await readReferencedScript('HOME=/tmp sh scripts/check.sh', dir, dir)
     expect(got?.snippet).toContain('echo hello')

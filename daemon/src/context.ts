@@ -35,11 +35,13 @@ function clip(s: string, n: number): string {
   return t.length > n ? t.slice(0, n) + '…' : t
 }
 
+const REFLEX_STEER_RE = /^(?:User is away right now\. Defer this |Blocked by Reflex safety policy while the user is away )/
+
 function dedupeRecent(xs: string[]): string[] {
   const out: string[] = []
   for (const x of xs) {
     const t = clip(x, MAX_MSG_CHARS)
-    if (!t) continue
+    if (!t || REFLEX_STEER_RE.test(t)) continue
     if (out.length > 0 && out[out.length - 1] === t) continue
     out.push(t)
   }
@@ -111,10 +113,42 @@ function agyRoot(home: string, profile: string): string {
   return profile ? join(home, '.reflex', 'profiles', 'agy', profile, 'home', '.gemini', 'antigravity-cli') : join(home, '.gemini', 'antigravity-cli')
 }
 
+async function findRecentAgyTranscript(home: string, profile: string, cwd: string): Promise<string | null> {
+  const brainDir = join(agyRoot(home, profile), 'brain')
+  const candidates: {path: string; mtime: number}[] = []
+  const cutoff = Date.now() - 10 * 60 * 1000
+  try {
+    const entries = await readdir(brainDir, {withFileTypes: true})
+    for (const e of entries) {
+      if (!e.isDirectory()) continue
+      const p = join(brainDir, e.name, '.system_generated', 'logs', 'transcript.jsonl')
+      try {
+        const st = await stat(p)
+        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
+      } catch {}
+    }
+  } catch {
+    return null
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  const top = candidates.slice(0, 6)
+  if (top.length === 0) return null
+  if (!cwd) return top.length === 1 ? top[0]!.path : null
+  for (const c of top) {
+    const tail = await readTail(c.path, 65536)
+    if (tail && tail.includes(cwd)) return c.path
+  }
+  // If only one conversation in this profile was active in the last 30s, use it.
+  if (top.length === 1 && Date.now() - top[0]!.mtime <= 30_000) return top[0]!.path
+  return null
+}
+
 async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
   const path =
     q.transcriptPath ||
-    (q.session ? join(agyRoot(q.home, q.profile), 'brain', q.session, '.system_generated', 'logs', 'transcript.jsonl') : '')
+    (q.session ? join(agyRoot(q.home, q.profile), 'brain', q.session, '.system_generated', 'logs', 'transcript.jsonl') : '') ||
+    (await findRecentAgyTranscript(q.home, q.profile, q.cwd)) ||
+    ''
   if (!path) return {userMessages: [], verified: false}
   const tail = await readTail(path)
   if (!tail) return {userMessages: [], verified: false}
@@ -399,14 +433,35 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
   let candidate: string | null = null
   if (INTERPRETERS.has(headBase)) {
     let j = i + 1
+    let readsStdin = false
     while (j < toks.length && toks[j]!.startsWith('-')) {
-      // Inline code (`-c`, `-e`) is not a script file.
-      if (toks[j] === '-c' || toks[j] === '-e' || toks[j] === '-s') return null
+      // Inline code (`-c`, `-e`) is not a script file; `-s` may take `< script.sh`.
+      if (toks[j] === '-c' || toks[j] === '-e') return null
+      if (toks[j] === '-s') readsStdin = true
       j++
     }
-    if (j < toks.length) candidate = toks[j]!
+    if (!readsStdin && j < toks.length && toks[j] !== '<') candidate = toks[j]!
   } else if (head.includes('/') || SCRIPT_EXTS.some((ext) => head.endsWith(ext))) {
     candidate = head
+  }
+  // Also sniff stdin-redirected local scripts, e.g. `ssh host 'sh -s' < /path/to/script.sh`.
+  if (!candidate) {
+    for (let k = i + 1; k < toks.length; k++) {
+      const tk = toks[k]!
+      if (tk === '<' && k + 1 < toks.length) {
+        const next = toks[k + 1]!
+        if (SCRIPT_EXTS.some((ext) => next.endsWith(ext))) {
+          candidate = next
+          break
+        }
+      } else if (tk.startsWith('<') && tk.length > 1) {
+        const next = tk.slice(1)
+        if (SCRIPT_EXTS.some((ext) => next.endsWith(ext))) {
+          candidate = next
+          break
+        }
+      }
+    }
   }
   if (!candidate || candidate.startsWith('-')) return null
   if (!SCRIPT_EXTS.some((ext) => candidate!.endsWith(ext)) && !candidate.startsWith('./') && !candidate.startsWith('/')) {
