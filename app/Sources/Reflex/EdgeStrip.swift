@@ -342,7 +342,7 @@ private struct PillButton: View {
 enum RailSideMode: Equatable {
     case none, question, agents
     /// A hovered dot's status pill, at that dot's row.
-    case pill(index: Int, status: String, label: String, word: String)
+    case pill(index: Int, status: String, harness: String?, label: String, word: String)
 }
 
 /// One row of the dot column or the edge tab: an agent, or — once there are
@@ -431,8 +431,8 @@ extension Rail {
         let rows = dotRows(store)
         if rail.panel != .agents, let id = rail.hoverDot, let i = rows.firstIndex(where: { $0.id == id }) {
             switch rows[i] {
-            case .agent(let a): return .pill(index: i, status: norm(a.status), label: a.remote ? "\(a.folder) · \(a.machine)" : a.folder, word: StatusPill.word(a.status))
-            case .state(let s, let n): return .pill(index: i, status: s, label: "\(n)", word: StatusPill.word(s).lowercased())
+            case .agent(let a): return .pill(index: i, status: norm(a.status), harness: a.kind, label: a.remote ? "\(a.folder) · \(a.machine)" : a.folder, word: StatusPill.word(a.status))
+            case .state(let s, let n): return .pill(index: i, status: s, harness: nil, label: "\(n)", word: StatusPill.word(s).lowercased())
             }
         }
         return card(rail, store.state.inbox) != nil ? .question : .none
@@ -777,11 +777,11 @@ struct RailSide: View {
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
                       showQuestion: { rail.panel = .question })
                 .transition(.surface(reduce: reduce))
-        case .pill(let i, let status, let label, let word):
+        case .pill(let i, let status, let harness, let label, let word):
             // Level with its dot: the same height as the column, pill at the dot's row.
             VStack(spacing: 0) {
                 Color.clear.frame(height: max(0, Rail.dotCenter(i, store.state.agents) - 13))
-                StatusPill(status: status, label: label, word: word).fixedSize().frame(height: 26)
+                StatusPill(status: status, harness: harness, label: label, word: word).fixedSize().frame(height: 26)
                 Spacer(minLength: 0)
             }
             .frame(height: max(26, rail.columnSize.height - 24), alignment: .top)
@@ -799,6 +799,7 @@ struct RailSide: View {
 /// getone-style: hovering a dot names its state beside it.
 private struct StatusPill: View {
     var status: String
+    var harness: String? = nil
     var label: String
     var word: String
 
@@ -815,6 +816,9 @@ private struct StatusPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(Tone.of(status)).frame(width: 6, height: 6)
+            if let harness, !harness.isEmpty {
+                HarnessLogo(harness: harness, size: 12, tile: false)
+            }
             Text(label).foregroundStyle(Ink.dim)
             Text(word).foregroundStyle(Ink.text)
         }
@@ -1241,11 +1245,11 @@ struct AgentList: View {
             ceil((s as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width)
         }
         let projects = self.projects
-        // Glyph, padding and the four actions around a row's two lines.
+        // Glyph, harness logo, padding and the four actions around a row's two lines.
         let rows = (agents.map { a in
-            max(w(AgentRow.title(a), 12, .semibold), w(AgentRow.subtitle(a, inside(a, projects) ?? a.folder), 10.5)) + 136
+            max(w(AgentRow.title(a), 12, .semibold), w(AgentRow.subtitle(a, inside(a, projects) ?? a.folder), 10.5)) + 160
         } + stopped.map { s in
-            max(w(s.title_, 12, .semibold), w(StoppedRow.subtitle(s, failed: false), 10.5)) + 120
+            max(w(s.title_, 12, .semibold), w(StoppedRow.subtitle(s, failed: false), 10.5)) + 144
         }).max() ?? 0
         var top = w(summary, 11, .medium) + 28
         if waiting > 0 { top += w(waiting == 1 ? "1 question" : "\(waiting) questions", 10.5, .medium) + 37 }
@@ -1269,6 +1273,7 @@ private struct BackgroundRow: View {
         HStack(spacing: 8) {
             Image(systemName: session.state == .running ? "moon.zzz.fill" : "moon.zzz")
                 .font(.system(size: 9.5)).foregroundStyle(session.state == .running ? Tone.working : Ink.dim).frame(width: 12)
+            HarnessLogo(harness: session.agent, size: 16, tile: false)
             VStack(alignment: .leading, spacing: 0) {
                 Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
                 Text("\(session.agent) · \(session.folder) · " + (session.state == .running ? "running" : "stopped") + " · \(session.ago)")
@@ -1320,6 +1325,7 @@ private struct StoppedRow: View {
     var body: some View {
         HStack(spacing: 8) {
             AgentGlyph(status: "stopped", size: 9, machine: stopped.machine).frame(width: 12)
+            HarnessLogo(harness: stopped.kind, size: 16, tile: false, templateColor: Ink.dim).opacity(0.65)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
                     Text(stopped.title_).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.dim).lineLimit(1)
@@ -1402,6 +1408,7 @@ private struct AgentRow: View {
                     .padding(.leading, CGFloat(depth - 1) * 16 + 2)
             }
             AgentGlyph(status: agent.status, size: 9, pulse: pulse, machine: agent.machine).frame(width: 12)
+            HarnessLogo(harness: agent.kind, size: 16, tile: false)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
                     Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
@@ -1548,9 +1555,20 @@ struct QuestionCard: View {
                 .help("Clear")
             }
             HStack(spacing: 10) {
-                AgentGlyph(status: item.kind == "route" ? "working" : "blocked", size: 14)
-                    .frame(width: 26, height: 26)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                if let harness = HarnessLogo.harness(for: item, agent: agent) {
+                    HarnessLogo(harness: harness, size: 26)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle()
+                                .fill(Tone.blocked)
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
+                                .offset(x: 2, y: 2)
+                        }
+                } else {
+                    AgentGlyph(status: item.kind == "route" ? "working" : "blocked", size: 14)
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.agent).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
                     Text(item.kind == "route" ? "Pick where your request goes" : "Waiting for your answer · \(agent.map { $0.remote ? "\($0.folder) on \($0.machine)" : $0.folder } ?? "")")

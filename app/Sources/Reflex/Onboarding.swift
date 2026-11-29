@@ -1000,11 +1000,14 @@ struct OnboardingView: View {
                         let on = settings.harness == h
                         let have = model.installed.contains(Profiles.split(h).kind)
                         Button { model.pick(h) } label: {
-                            Text(h).font(.system(size: 12, weight: on ? .semibold : .regular))
-                                .lineLimit(1).fixedSize()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .opacity(have ? 1 : 0.4)
+                            HStack(spacing: 5) {
+                                HarnessLogo(harness: h, size: 13, tile: false)
+                                Text(h).font(.system(size: 12, weight: on ? .semibold : .regular))
+                                    .lineLimit(1).fixedSize()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .opacity(have ? 1 : 0.4)
                         }
                         .buttonStyle(Pressable())
                         .background(on ? Tone.working.opacity(0.35) : Color.primary.opacity(0.1), in: Capsule())

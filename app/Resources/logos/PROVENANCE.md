@@ -13,6 +13,6 @@ Antigravity's masked gradients.
 | amp.png | amp-color.svg |
 | grok.png | grok.svg (one colour: drawn as a template) |
 | opencode.png | opencode.svg (one colour: drawn as a template) |
-| pi.png | Pi 1.0 colour mark from https://pi.dev/ (rendered at 128 px with `rsvg-convert`) |
+| pi.png | Pi 1.0 colour mark from https://pi.dev/ (100 px mark centered in 128 px canvas for optical parity with the other logos) |
 
 The marks are their owners' trademarks, shown only to name each harness.
