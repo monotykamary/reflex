@@ -80,6 +80,30 @@ struct StoppedResponse: Codable {
     var stopped: [StoppedInfo]
 }
 
+/// A session Reflex is waking a sandbox for or starting right now, shown
+/// optimistically in the menu bar and edge rail until the real agent appears.
+struct StartingSession: Identifiable, Equatable {
+    var id = UUID()
+    var kind: String
+    var profile: String?
+    var cwd: String
+    var title: String
+    var stage: String
+    var dispatchId: Int? = nil
+    var existingPanes: Set<String> = []
+    var startedAt = Date()
+    var settledAt: Date? = nil
+
+    var machine: String { Place.machine(cwd) }
+    var folder: String {
+        let p = Place.path(cwd)
+        return p.isEmpty ? machine : (p as NSString).lastPathComponent
+    }
+    var subtitle: String {
+        [kind, folder.isEmpty ? nil : folder, stage].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 /// A folder or an earlier session on another Mac has the path
 /// "<machine>:<path>" ("work:/Users/you/VCS/app"); one on this Mac has its
 /// plain absolute path. reflexd reads it the same way (daemon/src/folders.ts):

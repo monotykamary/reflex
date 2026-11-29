@@ -914,14 +914,34 @@ final class CommandModel: ObservableObject {
 
     private func resume(_ p: PastSession, mode: String?, text: String, open: Bool) {
         let how = (mode ?? p.mode) == "fork" ? "Forking" : ((mode ?? p.mode) == "attach" ? "Attaching" : "Resuming")
-        phase = .sending("\(how) \(p.spec) · \(p.title.prefix(40))")
+        let waking = !p.machine.isEmpty && BoatLifetime.shared.needsWake(p.machine)
+        let title = p.title.isEmpty ? p.folder : String(p.title.prefix(60))
+        let startId = Store.shared.beginStarting(
+            kind: p.agent,
+            profile: p.profile,
+            cwd: p.cwd,
+            title: title,
+            stage: waking ? "resuming \(p.machine)…" : "\(how.lowercased())…"
+        )
         let t = ticket, started = Date()
+        if waking {
+            done("Resuming \(p.machine) · \(p.spec) in \(p.folder)", ticket: t, delay: 1.1)
+        } else {
+            phase = .sending("\(how) \(p.spec) · \(p.title.prefix(40))")
+        }
         Task {
             do {
-                try await Sessions.resume(p, mode: mode, text: text, open: open)
+                try await Sessions.resume(p, mode: mode, text: text, open: open, startingId: startId)
                 Diag.slow("resume", since: started)
-                done("\(how) \(p.spec) in \(p.folder)", ticket: t)
-            } catch { fail("reflexd did not answer — \(error.localizedDescription)", ticket: t) }
+                if !waking { done("\(how) \(p.spec) in \(p.folder)", ticket: t) }
+            } catch {
+                Store.shared.endStarting(startId)
+                if !waking && t == ticket {
+                    fail("reflexd did not answer — \(error.localizedDescription)", ticket: t)
+                } else {
+                    await Client.local.note(pane: "", agent: "reflex", title: "failed: \(how.lowercased()) \(p.spec) in \(p.folder)", body: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -965,9 +985,14 @@ final class CommandModel: ObservableObject {
         // An agent on another Mac reads its images there: copied first, then sent.
         if prompt == nil, !attachments.isEmpty, !c.machine.isEmpty, [.session, .folder, .resume].contains(c.kind) {
             let m = c.machine, images = attachments, t = ticket
-            phase = .sending("Copying \(images.count == 1 ? "the image" : "\(images.count) images") to \(m)")
+            let waking = BoatLifetime.shared.needsWake(m)
+            phase = .sending(waking ? "Resuming \(m)…" : "Copying \(images.count == 1 ? "the image" : "\(images.count) images") to \(m)")
             Task {
                 do {
+                    if Sandbox.of(m) != nil {
+                        try await BoatLifetime.shared.wake(m)
+                        if t == ticket { phase = .sending("Copying \(images.count == 1 ? "the image" : "\(images.count) images") to \(m)") }
+                    }
                     let paths = try await Attachments.copy(images.map(\.url), to: m)
                     guard t == ticket else { return }
                     send(to: c, open: open, prompt: Attachments.prompt(words, paths: paths))
@@ -985,10 +1010,15 @@ final class CommandModel: ObservableObject {
             guard let a = c.agent else { return }
             let side = isSide
             let label = (side ? "btw → " : "") + a.label
-            phase = .sending(label)
+            let waking = a.remote && BoatLifetime.shared.needsWake(a.machine)
+            phase = .sending(waking ? "Resuming \(a.machine)…" : label)
             let t = ticket, started = Date()
             Task {
                 do {
+                    if a.remote, Sandbox.of(a.machine) != nil, BoatLifetime.shared.needsWake(a.machine) {
+                        try await BoatLifetime.shared.wake(a.machine)
+                        if t == ticket { phase = .sending(label) }
+                    }
                     if side {
                         let r = try await Client.local.side(pane: a.pane, text: full)
                         if let e = r.error ?? r.route?.error { return fail(e, ticket: t) }
@@ -1036,21 +1066,53 @@ final class CommandModel: ObservableObject {
     private func spawn(in path: String, kind: String, text: String, isNew: Bool = false, open: Bool = false) {
         if let p = machine.flatMap(Sandbox.init(rawValue:)), Place.machine(path).isEmpty, !isNew { return spawnOnBoat(in: path, kind: kind, text: text, open: open, on: p) }
         let m = Place.machine(path)
-        let label = "\(kind) in \((path as NSString).lastPathComponent)" + (m.isEmpty ? "" : " on \(m)")
-        phase = .sending((isNew ? "new folder · " : "") + label)
+        let folder = (Place.path(path) as NSString).lastPathComponent
+        let label = "\(kind) in \(folder)" + (m.isEmpty ? "" : " on \(m)")
+        let (harnessKind, harnessProfile) = Profiles.split(kind)
+        let sandbox = !m.isEmpty && Sandbox.of(m) != nil
+        let waking = sandbox && BoatLifetime.shared.needsWake(m)
+        let startId = Store.shared.beginStarting(
+            kind: harnessKind,
+            profile: harnessProfile.isEmpty ? nil : harnessProfile,
+            cwd: path,
+            title: folder,
+            stage: waking ? "resuming \(m)…" : "starting…"
+        )
         let t = ticket, started = Date()
+        if waking {
+            done("Resuming \(m) · starting \(label)", ticket: t, delay: 1.1)
+        } else {
+            phase = .sending((isNew ? "new folder · " : "") + label)
+        }
         Task {
             do {
+                if sandbox {
+                    if !waking && BoatLifetime.shared.needsWake(m) {
+                        Store.shared.updateStarting(startId, stage: "resuming \(m)…")
+                        if t == ticket { phase = .sending("Resuming \(m) · \(label)") }
+                    }
+                    try await BoatLifetime.shared.wake(m)
+                    Store.shared.updateStarting(startId, stage: "starting…", refreshExistingPanes: true)
+                    if !waking && t == ticket { phase = .sending((isNew ? "new folder · " : "") + label) }
+                }
                 let p = try await Client.local.spawn(cwd: path, kind: kind, text: text)
+                Store.shared.updateStarting(startId, dispatchId: p.id)
                 Diag.slow("spawn", since: started)
-                Sessions.watchStart(p.id, cwd: path, open: open)
+                Sessions.watchStart(p.id, cwd: path, open: open, startingId: startId)
                 if isNew {
                     // The new folder is inside a root: the next index finds it.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Task { await Client.local.reindex() } }
                 }
                 // Starting an agent takes a few seconds; a failure lands in the inbox.
-                done("Starting " + label, ticket: t)
-            } catch { fail("reflexd did not answer — \(error.localizedDescription)", ticket: t) }
+                if !waking { done("Starting " + label, ticket: t) }
+            } catch {
+                Store.shared.endStarting(startId)
+                if !waking && t == ticket {
+                    fail("reflexd did not answer — \(error.localizedDescription)", ticket: t)
+                } else {
+                    await Client.local.note(pane: "", agent: "reflex", title: "failed: new \(label)", body: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -1059,23 +1121,43 @@ final class CommandModel: ObservableObject {
     /// so; the bar says how far it got, and can be closed meanwhile.
     private func spawnOnBoat(in path: String, kind: String, text: String, open: Bool, on p: Sandbox) {
         let folder = leaf(path), t = ticket
+        let (harnessKind, harnessProfile) = Profiles.split(kind)
+        let startId = Store.shared.beginStarting(
+            kind: harnessKind,
+            profile: harnessProfile.isEmpty ? nil : harnessProfile,
+            cwd: path,
+            title: folder,
+            stage: "starting \(p == .instabox ? "an" : "a") \(p.noun)…"
+        )
         phase = .sending("Starting \(p == .instabox ? "an" : "a") \(p.noun) for \(kind) in \(folder)")
         Task {
             do {
                 await p.template.refresh(fresh: 0)
                 guard p.template.exists else {
+                    Store.shared.endStarting(startId)
                     return fail("No \(p.rawValue) template yet: move a session to \(p.rawValue) once (the box button in its window) and its agent builds one.", ticket: t)
                 }
                 let m = try await Boat.newMachine(template: true, on: p)
+                Store.shared.updateStarting(startId, stage: "copying \(folder) to \(m)…", cwd: Place.on(m, path))
                 if t == ticket { phase = .sending("Copying \(folder) to \(m)") }
                 _ = try await Boat.sync(m, path)
                 try await Boat.creds(m)
                 let cwd = try await Boat.reflex(["where", m, path])
                 _ = await CoreMachines.list(fresh: 0)
-                let p = try await Client.local.spawn(cwd: Place.on(m, cwd), kind: kind, text: text)
-                Sessions.watchStart(p.id, cwd: Place.on(m, cwd), open: open)
+                let remotePath = Place.on(m, cwd)
+                Store.shared.updateStarting(startId, stage: "starting…", cwd: remotePath, refreshExistingPanes: true)
+                let spawned = try await Client.local.spawn(cwd: remotePath, kind: kind, text: text)
+                Store.shared.updateStarting(startId, dispatchId: spawned.id)
+                Sessions.watchStart(spawned.id, cwd: remotePath, open: open, startingId: startId)
                 done("Starting \(kind) in \(folder) on \(m)", ticket: t)
-            } catch { fail("Not started on \(p.rawValue): \(error.localizedDescription)", ticket: t) }
+            } catch {
+                Store.shared.endStarting(startId)
+                if t == ticket {
+                    fail("Not started on \(p.rawValue): \(error.localizedDescription)", ticket: t)
+                } else {
+                    await Client.local.note(pane: "", agent: "reflex", title: "failed: new \(kind) in \(folder) on \(p.rawValue)", body: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -1091,13 +1173,13 @@ final class CommandModel: ObservableObject {
         done(label, ticket: ticket)
     }
 
-    private func done(_ label: String, ticket: Int? = nil) {
+    private func done(_ label: String, ticket: Int? = nil, delay: TimeInterval = 0.7) {
         guard ticket ?? self.ticket == self.ticket else { return }
         phase = .sent(label)
         // Sent: no longer one to bring back after a restart.
         Draft.write(lost)
         arrivals += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             if case .sent = self?.phase { self?.close() }
         }
     }

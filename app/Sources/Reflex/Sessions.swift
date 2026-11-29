@@ -42,15 +42,20 @@ enum Sessions {
     /// Bring an earlier session back; open its terminal once it has started
     /// when `open` is set. Returns the dispatch, or throws.
     @MainActor @discardableResult
-    static func resume(_ p: PastSession, mode: String? = nil, text: String = "", open: Bool) async throws -> PendingInfo? {
+    static func resume(_ p: PastSession, mode: String? = nil, text: String = "", open: Bool, startingId: UUID? = nil) async throws -> PendingInfo? {
         var how = mode ?? p.mode
+        let verb = how == "fork" ? "forking…" : (how == "attach" ? "attaching…" : "resuming…")
         // One from a machine that is paused or stopped: up first. Coming back
         // may start it again by itself (what that machine ran is brought
         // back): then it is that terminal, never a second writer.
         if !p.machine.isEmpty, Sandbox.of(p.machine) != nil {
-            try await BoatLifetime.shared.wake(p.machine)
+            if let sid = startingId, BoatLifetime.shared.needsWake(p.machine) {
+                Store.shared.updateStarting(sid, stage: "resuming \(p.machine)…")
+            }
+            try await BoatLifetime.shared.wake(p.machine, waitForSessions: true)
             await Store.shared.refresh()
             if let a = Store.shared.state.agents.first(where: { $0.session == p.id }) {
+                if let sid = startingId { Store.shared.endStarting(sid) }
                 if open { AppDelegate.current?.showPane(a.pane) }
                 guard !text.isEmpty else { return nil }
                 return try await Client.local.send(pane: a.pane, text: text, label: "\(p.agent) · \(p.title.prefix(40))")
@@ -62,8 +67,14 @@ enum Sessions {
             await respawn(p.id)
             how = "attach"
         }
+        if let sid = startingId {
+            Store.shared.updateStarting(sid, stage: verb, refreshExistingPanes: true)
+        }
         let d = try await Client.local.resume(p, mode: how, text: text)
-        watchStart(d.id, cwd: p.cwd, open: open)
+        if let sid = startingId {
+            Store.shared.updateStarting(sid, dispatchId: d.id)
+        }
+        watchStart(d.id, cwd: p.cwd, open: open, startingId: startingId)
         return d
     }
 
@@ -73,14 +84,31 @@ enum Sessions {
     /// record removed).
     @MainActor static func resume(_ s: StoppedInfo) async throws {
         Store.shared.leave(s.pane)
+        let waking = !s.machine.isEmpty && BoatLifetime.shared.needsWake(s.machine)
+        let startId = Store.shared.beginStarting(
+            kind: s.kind,
+            profile: s.profile,
+            cwd: s.place,
+            title: s.title_,
+            stage: waking ? "resuming \(s.machine)…" : "resuming…"
+        )
         // In the profile it ran in: a resume comes back where it was saved.
         do {
+            if !s.machine.isEmpty, Sandbox.of(s.machine) != nil {
+                if BoatLifetime.shared.needsWake(s.machine) {
+                    Store.shared.updateStarting(startId, stage: "resuming \(s.machine)…")
+                }
+                try await BoatLifetime.shared.wake(s.machine)
+                Store.shared.updateStarting(startId, stage: "resuming…", refreshExistingPanes: true)
+            }
             let d = try await Client.local.resume(cwd: s.place, kind: s.kind, profile: s.profile, session: s.session,
                                                   mode: s.session.isEmpty ? "continue" : "resume",
                                                   label: "\(s.kind) · \(s.title_.prefix(40))")
-            watchStart(d.id, cwd: s.place, open: true)
+            Store.shared.updateStarting(startId, dispatchId: d.id)
+            watchStart(d.id, cwd: s.place, open: true, startingId: startId)
             await Client.local.close(s.pane)
         } catch {
+            Store.shared.endStarting(startId)
             Store.shared.unleave(s.pane)
             throw error
         }
@@ -133,20 +161,25 @@ enum Sessions {
     /// way, the moment it stops to ask you something before it can take your
     /// request (Claude's "Do you trust this folder?"): your request waits on
     /// that answer. Watches as long as reflexd waits (about ten minutes).
-    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool) {
+    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool, startingId: UUID? = nil) {
         let before = Set(Store.shared.state.agents.map(\.pane))
         // A folder on another Mac starts there: its agent is that Mac's.
         let want = place(Place.machine(cwd), Place.path(cwd))
         Task {
+            defer {
+                if let sid = startingId { Store.shared.endStarting(sid) }
+            }
             var shown = false
             for _ in 0..<1300 {
                 try? await Task.sleep(for: .milliseconds(500))
                 await Store.shared.refresh()
                 let s = Store.shared.state
-                if !shown, let a = s.agents.first(where: { !before.contains($0.pane) && place($0.machine, $0.cwd) == want }),
-                   open || a.status == "blocked" {
-                    AppDelegate.current?.showPane(a.pane)
-                    shown = true
+                if let a = s.agents.first(where: { !before.contains($0.pane) && place($0.machine, $0.cwd) == want }) {
+                    if let sid = startingId { Store.shared.endStarting(sid) }
+                    if !shown, open || a.status == "blocked" {
+                        AppDelegate.current?.showPane(a.pane)
+                        shown = true
+                    }
                 }
                 guard let r = s.receipts.first(where: { $0.id == id }) else { continue }
                 // Started: if it was never seen as a new pane (another folder
@@ -157,6 +190,11 @@ enum Sessions {
                 return
             }
         }
+    }
+
+    /// Whether `agent` is running in `cwd` (normalizing local symlinks and machine prefix).
+    static func matchesPlace(_ agent: AgentInfo, cwd: String) -> Bool {
+        place(agent.machine, agent.cwd) == place(Place.machine(cwd), Place.path(cwd))
     }
 
     /// One spelling per folder: symlinks resolved (/tmp is /private/tmp), no trailing slash.

@@ -769,6 +769,17 @@ final class BoatLifetime: ObservableObject {
 
     func isDown(_ machine: String) -> Bool { down[machine] != nil }
 
+    /// Fast synchronous hint that `m` is a sandbox currently paused, stopped,
+    /// resuming, or disconnected in herdr-core (used for immediate optimistic copy).
+    func needsWake(_ machine: String) -> Bool {
+        guard !machine.isEmpty, Sandbox.of(machine) != nil else { return false }
+        if down[machine] != nil || resuming.contains(machine) || connectTasks[machine] != nil { return true }
+        return CoreMachines.known.first(where: { $0.name == machine })?.state != "connected"
+    }
+
+    /// Resolves as soon as the sandbox is running and reconnected in herdr-core.
+    private var connectTasks: [String: Task<Void, Never>] = [:]
+    /// Resolves after `connectTasks` plus restoring any sessions lost across a stop.
     private var resumes: [String: Task<Void, Never>] = [:]
 
     struct WakeFailed: LocalizedError {
@@ -777,15 +788,27 @@ final class BoatLifetime: ObservableObject {
     }
 
     /// Up before something starts there: a sandbox that is paused, stopped
-    /// or out of reach is resumed first, and waited for (its agents brought
-    /// back too). Anything else, or one connected, at once.
-    func wake(_ m: String) async throws {
+    /// or out of reach is resumed first, and waited for. Pass `waitForSessions: true`
+    /// when resuming an earlier conversation so `bringBack` finishes first and
+    /// avoids starting a duplicate writer; brand-new spawns return as soon as
+    /// herdr-core is connected.
+    func wake(_ m: String, waitForSessions: Bool = false) async throws {
         guard !m.isEmpty, Sandbox.of(m) != nil else { return }
+        if waitForSessions, let full = resumes[m] {
+            await full.value
+            if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
+            return
+        }
+        if let connect = connectTasks[m] {
+            await (waitForSessions ? (resumes[m] ?? connect) : connect).value
+            if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
+            return
+        }
         if down[m] == nil, !resuming.contains(m),
            await CoreMachines.list(fresh: 0).first(where: { $0.name == m })?.state == "connected" { return }
         NSLog("Reflex: %@ isn't up; resuming it first", m)
         resume(m)
-        await resumes[m]?.value
+        await (waitForSessions ? resumes[m] : connectTasks[m])?.value
         if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
     }
 
@@ -860,35 +883,45 @@ final class BoatLifetime: ObservableObject {
         }
     }
 
-    /// Up again: boat resumes it from its disk, herdr-core reconnects, and its
+    /// Up again: boat/instabox resumes it, herdr-core reconnects, and its
     /// agents start again in the same terminals.
     func resume(_ m: String) {
-        guard !resuming.contains(m) else { return }
+        guard !resuming.contains(m), connectTasks[m] == nil else { return }
         resuming.insert(m)
         problem[m] = nil
-        resumes[m] = Task {
-            defer { resuming.remove(m); resumes[m] = nil }
-            let were = down[m] ?? []
+        let were = down[m] ?? []
+        let connect = Task { () -> Bool in
+            defer {
+                self.resuming.remove(m)
+                self.connectTasks[m] = nil
+            }
             do {
                 // (A lost machine's stop can take a while to give up.)
                 _ = try await Boat.reflex(["machine", "resume", m] + Boat.resumeArgs(m), timeout: 2400)
                 NSLog("Reflex: %@ resumed", m)
-                putDown[m] = nil
-                down[m] = nil
-                downWhy[m] = nil
-                erroredAt[m] = nil
-                working[m] = nil
-                renewed[m] = Date()
+                self.putDown[m] = nil
+                self.down[m] = nil
+                self.downWhy[m] = nil
+                self.erroredAt[m] = nil
+                self.working[m] = nil
+                self.renewed[m] = Date()
                 _ = await CoreMachines.list(fresh: 0)
-                // (Its kept terminals take a moment to start their agents.)
-                try? await Task.sleep(for: .seconds(8))
-                back[m] = Date()
-                // Any that didn't come back (a stopped VM ran nothing on, so
-                // its herdr-core starts empty): their sessions again, there.
-                await bringBack(m, were: were)
+                return true
             } catch {
-                problem[m] = error.localizedDescription
+                self.problem[m] = error.localizedDescription
+                return false
             }
+        }
+        connectTasks[m] = Task { _ = await connect.value }
+        resumes[m] = Task {
+            defer { self.resumes[m] = nil }
+            guard await connect.value else { return }
+            // (Its kept terminals take a moment to start their agents.)
+            try? await Task.sleep(for: .seconds(8))
+            self.back[m] = Date()
+            // Any that didn't come back (a stopped VM ran nothing on, so
+            // its herdr-core starts empty): their sessions again, there.
+            await self.bringBack(m, were: were)
         }
     }
 }

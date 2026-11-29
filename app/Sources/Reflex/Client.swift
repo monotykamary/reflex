@@ -165,6 +165,9 @@ final class Store: ObservableObject {
     private(set) var lastOK = Date()
     /// Agents herdr-core lost (a restart), asked for every few seconds.
     @Published private(set) var stopped: [StoppedInfo] = []
+    /// Sessions currently waking a sandbox or starting up, shown optimistically
+    /// until their real agent pane appears (or their dispatch settles/fails).
+    @Published private(set) var starting: [StartingSession] = []
     private var stoppedAt = Date.distantPast
     /// Resumed or dismissed: gone at once, not back while the core still lists it.
     private var leaving: Set<String> = []
@@ -250,6 +253,7 @@ final class Store: ObservableObject {
             holdMissing(&next)
             observe(next)
             state = next
+            reconcileStarting(with: next, now: now)
             Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
             lastOK = Date()
             if Date().timeIntervalSince(stoppedAt) > 3 { await refreshStopped() }
@@ -265,6 +269,65 @@ final class Store: ObservableObject {
         } catch {
             connected = false
         }
+    }
+
+    /// Register an optimistic starting session row until the real agent appears.
+    @discardableResult
+    func beginStarting(kind: String, profile: String? = nil, cwd: String, title: String, stage: String) -> UUID {
+        let entry = StartingSession(
+            kind: kind,
+            profile: profile,
+            cwd: cwd,
+            title: title,
+            stage: stage,
+            existingPanes: Set(state.agents.map(\.pane))
+        )
+        starting.append(entry)
+        return entry.id
+    }
+
+    func updateStarting(_ id: UUID, stage: String? = nil, cwd: String? = nil, title: String? = nil,
+                        dispatchId: Int? = nil, refreshExistingPanes: Bool = false) {
+        guard let i = starting.firstIndex(where: { $0.id == id }) else { return }
+        if let stage { starting[i].stage = stage }
+        if let cwd { starting[i].cwd = cwd }
+        if let title { starting[i].title = title }
+        if refreshExistingPanes { starting[i].existingPanes = Set(state.agents.map(\.pane)) }
+        if let dispatchId { starting[i].dispatchId = dispatchId }
+    }
+
+    func endStarting(_ id: UUID) {
+        starting.removeAll { $0.id == id }
+    }
+
+    /// Hand off each optimistic starting row once its real agent pane shows up
+    /// or its dispatch receipt settles/fails.
+    private func reconcileStarting(with next: StateInfo, now: Date) {
+        guard !starting.isEmpty else { return }
+        var keep: [StartingSession] = []
+        for var s in starting {
+            if now.timeIntervalSince(s.startedAt) > 600 { continue }
+            if let did = s.dispatchId {
+                // New matching agent pane already appeared.
+                if next.agents.contains(where: { !s.existingPanes.contains($0.pane) && Sessions.matchesPlace($0, cwd: s.cwd) }) {
+                    continue
+                }
+                if let r = next.receipts.first(where: { $0.id == did }) {
+                    if !r.ok { continue }
+                    if let range = r.detail.range(of: " in ", options: .backwards) {
+                        let pane = String(r.detail[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                        if next.agents.contains(where: { $0.pane == pane }) { continue }
+                    }
+                    if let settled = s.settledAt {
+                        if now.timeIntervalSince(settled) > 6 { continue }
+                    } else {
+                        s.settledAt = now
+                    }
+                }
+            }
+            keep.append(s)
+        }
+        if keep != starting { starting = keep }
     }
 
     /// A connected machine that listed agents and now lists none: its agents
