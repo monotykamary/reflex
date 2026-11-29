@@ -26,7 +26,7 @@ export const DEFAULT_GATE_CONFIG: GateConfig = {
   mode: 'off',
   away: 'auto',
   awayIdleSec: 600,
-  undoMs: 500,
+  undoMs: 0,
   shadow: false,
   overnightDesign: false,
 }

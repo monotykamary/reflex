@@ -92,7 +92,7 @@ final class Settings: ObservableObject {
     @Published var gateMode: String { didSet { d.set(gateMode, forKey: "gateMode") } }
     /// Presence mode for Guided Defer: "auto" (idle >= 10m), "on" (Overnight/Away), or "off" (Always active).
     @Published var gateAway: String { didSet { d.set(gateAway, forKey: "gateAway") } }
-    /// Undo window before firing TUI auto-approvals in ms (0, 500, 1000, 2000, 3000).
+    /// Undo window before firing TUI auto-approvals in ms (0, 500, 1000, 2000, 3000, 5000).
     @Published var gateUndoMs: Int { didSet { d.set(gateUndoMs, forKey: "gateUndoMs") } }
     /// Shadow mode: evaluate and log Jev's verdict without approving or denying.
     @Published var gateShadow: Bool { didSet { d.set(gateShadow, forKey: "gateShadow") } }
@@ -135,7 +135,7 @@ final class Settings: ObservableObject {
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
         gateMode = d.string(forKey: "gateMode") ?? "off"
         gateAway = d.string(forKey: "gateAway") ?? "auto"
-        gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 500
+        gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")
         Settings.writeFolders(extraFolders)
     }

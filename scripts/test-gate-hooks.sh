@@ -7,16 +7,24 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 
 export HOME="$d/home"
-mkdir -p "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
+mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
 mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
+mkdir -p "$HOME/.reflex/profiles/agy/custom/home/.gemini/config"
 mkdir -p "$HOME/.reflex/profiles/claude/work/claude"
+ln -s "$HOME/.gemini/config" "$HOME/.reflex/profiles/agy/work/home/.gemini/config"
 
 # Pre-existing user configs that must be preserved verbatim across install & uninstall.
-cat > "$HOME/.gemini/antigravity-cli/hooks.json" <<'EOF'
+cat > "$HOME/.gemini/config/hooks.json" <<'EOF'
 {
   "user-linter": {
     "PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo lint"}]}]
   }
+}
+EOF
+# Legacy pre-0.1.121 entry that should be cleaned up automatically on install.
+cat > "$HOME/.gemini/antigravity-cli/hooks.json" <<'EOF'
+{
+  "reflex-gate": {"enabled": true}
 }
 EOF
 cat > "$HOME/.claude/settings.json" <<'EOF'
@@ -59,12 +67,14 @@ python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"c
 python3 - "$HOME" <<'PY'
 import json, os, sys
 home = sys.argv[1]
-agy = json.load(open(os.path.join(home, ".gemini/antigravity-cli/hooks.json")))
+agy = json.load(open(os.path.join(home, ".gemini/config/hooks.json")))
 assert "user-linter" in agy and "reflex-gate" in agy, agy
-agy_p = json.load(open(os.path.join(home, ".reflex/profiles/agy/work/home/.gemini/antigravity-cli/hooks.json")))
-assert "reflex-gate" in agy_p, agy_p
-cmd_p = agy_p["reflex-gate"]["PreToolUse"][0]["hooks"][0]["command"]
+assert os.path.islink(os.path.join(home, ".reflex/profiles/agy/work/home/.gemini/config")), "agy profile config symlink should stay intact"
+agy_custom = json.load(open(os.path.join(home, ".reflex/profiles/agy/custom/home/.gemini/config/hooks.json")))
+assert "reflex-gate" in agy_custom, agy_custom
+cmd_p = agy_custom["reflex-gate"]["PreToolUse"][0]["hooks"][0]["command"]
 assert os.path.join(home, ".local/bin/reflex-gate") in cmd_p and "~" not in cmd_p, cmd_p
+assert not os.path.exists(os.path.join(home, ".gemini/antigravity-cli/hooks.json")), "legacy empty antigravity-cli/hooks.json should be cleaned up"
 
 cl_link = os.path.join(home, ".reflex/profiles/claude/work/claude/settings.json")
 assert os.path.islink(cl_link), "claude profile symlink should stay intact"
@@ -86,7 +96,7 @@ python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"
 python3 - "$HOME" <<'PY'
 import json, os, sys
 home = sys.argv[1]
-agy = json.load(open(os.path.join(home, ".gemini/antigravity-cli/hooks.json")))
+agy = json.load(open(os.path.join(home, ".gemini/config/hooks.json")))
 assert "user-linter" in agy and "reflex-gate" not in agy, agy
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl

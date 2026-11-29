@@ -64,11 +64,38 @@ def dedupe_paths(paths):
     return out
 
 def agy_hook_files():
+    # Global agy customizations live in ~/.gemini/config/hooks.json (profiled
+    # agy symlinks .gemini/config to ~/.gemini/config unless overridden).
+    xs = [os.path.join(home, ".gemini", "config", "hooks.json")]
+    for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", "agy", "*", "home", ".gemini"))):
+        if os.path.isdir(d):
+            cfg = os.path.join(d, "config")
+            if not os.path.islink(cfg):
+                xs.append(os.path.join(cfg, "hooks.json"))
+    return dedupe_paths(xs)
+
+def legacy_agy_hook_files():
+    # Clean up pre-0.1.121 hooks written under .gemini/antigravity-cli/hooks.json.
     xs = [os.path.join(home, ".gemini", "antigravity-cli", "hooks.json")]
     for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", "agy", "*", "home", ".gemini", "antigravity-cli"))):
         if os.path.isdir(d):
             xs.append(os.path.join(d, "hooks.json"))
     return dedupe_paths(xs)
+
+def clean_legacy_agy():
+    for p in legacy_agy_hook_files():
+        if not os.path.isfile(p):
+            continue
+        d = read_json(p)
+        if isinstance(d, dict) and "reflex-gate" in d:
+            del d["reflex-gate"]
+            if d:
+                write_json(p, d)
+            else:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    write_json(p, d)
 
 def claude_settings_files():
     xs = [os.path.join(home, ".claude", "settings.json")]
@@ -168,6 +195,7 @@ if sub == "install":
                 continue
             d["reflex-gate"] = entry
             write_json(p, d)
+        clean_legacy_agy()
 
     if "claude" in targets:
         entry = {
@@ -216,6 +244,7 @@ if sub == "uninstall":
             if isinstance(d, dict) and "reflex-gate" in d:
                 del d["reflex-gate"]
                 write_json(p, d)
+        clean_legacy_agy()
 
     if "claude" in targets:
         for p in claude_settings_files():

@@ -496,13 +496,28 @@ final class Store: ObservableObject {
         dismiss(ids)
     }
 
+    /// Seconds since the last real keyboard/mouse/scroll HID event on this Mac.
+    /// Note: CGEventType.null (0) never fires and returns uptime, so we query
+    /// real input event types explicitly.
+    static func hidIdleSeconds() -> Int {
+        let types: [CGEventType] = [
+            .keyDown, .keyUp, .flagsChanged,
+            .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+        ]
+        var best = Double.infinity
+        for t in types {
+            let s = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: t)
+            if s.isFinite, s >= 0, s < best { best = s }
+        }
+        return best.isFinite ? Int(best) : 0
+    }
+
     /// Push live permission-gate settings + macOS HID idle seconds to reflexd
     /// without restarting the daemon.
     func syncGateConfig() async {
         gateSyncedAt = Date()
         let s = Settings.shared
-        let rawIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
-        let idleSec = rawIdle.isFinite && rawIdle >= 0 ? Int(rawIdle) : 0
+        let idleSec = Store.hidIdleSeconds()
         if let st = await Client.local.updateGateConfig(
             mode: s.gateMode,
             away: s.gateAway,

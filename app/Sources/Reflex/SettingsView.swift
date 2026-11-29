@@ -810,6 +810,7 @@ private struct RoutingPane: View {
                         Text("1 s").tag(1000)
                         Text("2 s").tag(2000)
                         Text("3 s").tag(3000)
+                        Text("5 s").tag(5000)
                     } label: {
                         RowLabel("Undo delay", "Wait before pressing one-time Yes on terminal prompts.")
                     }
