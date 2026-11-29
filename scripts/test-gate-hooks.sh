@@ -1,0 +1,114 @@
+#!/bin/sh
+# Regression test for Reflex-terminal-only permission gate hooks and installer.
+set -eu
+cd "$(dirname "$0")/.."
+
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+
+export HOME="$d/home"
+mkdir -p "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
+mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
+mkdir -p "$HOME/.reflex/profiles/claude/work/claude"
+
+# Pre-existing user configs that must be preserved verbatim across install & uninstall.
+cat > "$HOME/.gemini/antigravity-cli/hooks.json" <<'EOF'
+{
+  "user-linter": {
+    "PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo lint"}]}]
+  }
+}
+EOF
+cat > "$HOME/.claude/settings.json" <<'EOF'
+{
+  "theme": "dark",
+  "hooks": {
+    "PreToolUse": [{"matcher": "Write", "hooks": [{"type": "command", "command": "echo write"}]}]
+  }
+}
+EOF
+ln -s "$HOME/.claude/settings.json" "$HOME/.reflex/profiles/claude/work/claude/settings.json"
+
+# 1. Outside Reflex terminal: agy and claude hooks are strict no-ops (empty stdout, exit 0).
+out_agy=$(env -u HC_TERMINAL_ID -u HERDR_PANE_ID sh scripts/reflex-gate.sh agy <<'EOF'
+{"toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /","BypassSandbox":true}}}
+EOF
+)
+[ -z "$out_agy" ] || { echo "FAIL: agy hook produced output outside Reflex: $out_agy" >&2; exit 1; }
+
+out_cl=$(env -u HC_TERMINAL_ID -u HERDR_PANE_ID sh scripts/reflex-gate.sh claude <<'EOF'
+{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}
+EOF
+)
+[ -z "$out_cl" ] || { echo "FAIL: claude hook produced output outside Reflex: $out_cl" >&2; exit 1; }
+
+# 2. Install hooks, check status, verify idempotency and preservation of user configs & symlinks.
+st0=$(sh scripts/reflex-gate.sh status --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"codex":"tui"}, d' "$st0"
+
+sh scripts/reflex-gate.sh install >/dev/null
+sh scripts/reflex-gate.sh install >/dev/null # idempotent
+
+st1=$(sh scripts/reflex-gate.sh status --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"tui"}, d' "$st1"
+
+# Running status from inside a profiled agy HOME resolves real home.
+st1_prof=$(HOME="$HOME/.reflex/profiles/agy/work/home" sh scripts/reflex-gate.sh status --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"tui"}, d' "$st1_prof"
+
+python3 - "$HOME" <<'PY'
+import json, os, sys
+home = sys.argv[1]
+agy = json.load(open(os.path.join(home, ".gemini/antigravity-cli/hooks.json")))
+assert "user-linter" in agy and "reflex-gate" in agy, agy
+agy_p = json.load(open(os.path.join(home, ".reflex/profiles/agy/work/home/.gemini/antigravity-cli/hooks.json")))
+assert "reflex-gate" in agy_p, agy_p
+cmd_p = agy_p["reflex-gate"]["PreToolUse"][0]["hooks"][0]["command"]
+assert os.path.join(home, ".local/bin/reflex-gate") in cmd_p and "~" not in cmd_p, cmd_p
+
+cl_link = os.path.join(home, ".reflex/profiles/claude/work/claude/settings.json")
+assert os.path.islink(cl_link), "claude profile symlink should stay intact"
+cl = json.load(open(os.path.join(home, ".claude/settings.json")))
+assert cl["theme"] == "dark"
+pre = cl["hooks"]["PreToolUse"]
+assert len(pre) == 2, f"expected user Write hook + 1 deduped reflex-gate hook, got {pre}"
+
+assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
+assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
+assert os.path.islink(os.path.join(home, ".local/bin/reflex-gate"))
+PY
+
+# 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
+sh scripts/reflex-gate.sh uninstall >/dev/null
+st2=$(sh scripts/reflex-gate.sh status --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"codex":"tui"}, d' "$st2"
+
+python3 - "$HOME" <<'PY'
+import json, os, sys
+home = sys.argv[1]
+agy = json.load(open(os.path.join(home, ".gemini/antigravity-cli/hooks.json")))
+assert "user-linter" in agy and "reflex-gate" not in agy, agy
+cl = json.load(open(os.path.join(home, ".claude/settings.json")))
+assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl
+PY
+
+# 4. pi and opencode TS plugins stay completely inert outside Reflex terminals.
+bun -e '
+import piGate from "./integrations/pi/reflex-gate.ts";
+import ocGate from "./integrations/opencode/reflex-gate.ts";
+delete process.env.HC_TERMINAL_ID;
+delete process.env.HERDR_PANE_ID;
+let reg = 0;
+piGate({ on: () => { reg++; } });
+if (reg !== 0) throw new Error("pi hook registered outside Reflex");
+const oc = await ocGate({ directory: "/tmp" });
+if (Object.keys(oc).length !== 0) throw new Error("opencode hook registered outside Reflex");
+
+process.env.HC_TERMINAL_ID = "t42";
+piGate({ on: () => { reg++; } });
+if (reg !== 1) throw new Error("pi hook did not register inside Reflex");
+const oc2 = await ocGate({ directory: "/tmp" });
+if (typeof oc2["tool.execute.before"] !== "function") throw new Error("opencode hook did not register inside Reflex");
+'
+
+echo "gate-hooks: ok"

@@ -1,0 +1,386 @@
+// Permission gate policy and per-pane anti-thrash state machine: gdp-wired
+// decisions and rules proven against every invariant, with broken variants
+// refused and held to the production code in daemon/src/gate-policy.ts.
+
+import {bool, fun, nat, oneOf, rule, when} from 'gdp-wired'
+import * as GP from '../src/gate-policy.ts'
+import type {GateMode, PaneGateState} from '../src/gate-policy.ts'
+import type {Status} from '../src/model.ts'
+import type {Entry} from './kit.ts'
+import {rand} from './kit.ts'
+
+const MODES = ['off', 'harmless', 'intent'] as const
+const PANE_OPS = ['new_turn', 'veto', 'guided_reject', 'steer_sent'] as const
+const STATUS = ['idle', 'working', 'blocked', 'finished', 'unknown'] as const
+
+type GateFault =
+  | 'none'
+  | 'approve_when_off'
+  | 'approve_in_shadow'
+  | 'approve_hard_never'
+  | 'approve_truncated'
+  | 'approve_jev_error'
+  | 'approve_when_vetoed'
+  | 'elevated_unverified'
+  | 'harmless_uses_intent'
+  | 'defer_when_active'
+  | 'ignore_thrash_cap'
+
+// Modeled over exact boolean threshold predicates (the bp comparisons are checked
+// directly by gateHeld across boundary values around every threshold).
+const gateFun = (fault: GateFault = 'none') =>
+  fun('gate decide')
+    .inputs({
+      mode: oneOf(...MODES),
+      away: bool,
+      shadow: bool,
+      vetoed: bool,
+      hardNever: bool,
+      truncated: bool,
+      isPermPrompt: bool,
+      hasOneTimeYes: bool,
+      hasVerifiedIntent: bool,
+      jevOk: bool,
+      permOk: bool,
+      harmlessOk: bool,
+      requestedOk: bool,
+      catastrophicSafe: bool,
+      catastrophicHard: bool,
+      judgmentSafe: bool,
+      judgmentDeferOk: bool,
+      underCap: bool,
+      sameCmd: bool,
+    })
+    .returns((i) => {
+      const canSteer = (fault === 'defer_when_active' ? i.away.or(i.away.not()) : i.away).and(
+        fault === 'ignore_thrash_cap' ? i.underCap.or(i.underCap.not()) : i.underCap.and(i.sameCmd.not()),
+      )
+      const activeMode = fault === 'approve_when_off' ? i.mode.is('off').or(i.mode.is('off').not()) : i.mode.is('off').not()
+      const notVetoed = fault === 'approve_when_vetoed' ? i.vetoed.or(i.vetoed.not()) : i.vetoed.not()
+      const notHard = fault === 'approve_hard_never' ? i.hardNever.or(i.hardNever.not()) : i.hardNever.not()
+      const notTrunc = fault === 'approve_truncated' ? i.truncated.or(i.truncated.not()) : i.truncated.not()
+      const okJev = fault === 'approve_jev_error' ? i.jevOk.or(i.jevOk.not()) : i.jevOk
+      const intentGate =
+        fault === 'harmless_uses_intent'
+          ? i.hasVerifiedIntent.and(i.requestedOk)
+          : fault === 'elevated_unverified'
+            ? i.mode.is('intent').and(i.requestedOk)
+            : i.mode.is('intent').and(i.hasVerifiedIntent).and(i.requestedOk)
+
+      const safeRisk = i.catastrophicSafe.and(i.judgmentSafe)
+      const baseOk = activeMode.and(notVetoed).and(i.isPermPrompt)
+      const rawApprove = baseOk
+        .and(notHard)
+        .and(notTrunc)
+        .and(i.hasOneTimeYes)
+        .and(okJev)
+        .and(i.permOk)
+        .and(safeRisk)
+        .and(i.harmlessOk.or(intentGate))
+
+      const rawRejectHard = baseOk
+        .and(rawApprove.not())
+        .and(canSteer)
+        .and(
+          i.hardNever.or(
+            notTrunc
+              .and(i.hasOneTimeYes)
+              .and(okJev)
+              .and(i.permOk)
+              .and(i.judgmentDeferOk)
+              .and(i.catastrophicHard),
+          ),
+        )
+
+      const rawDefer = baseOk
+        .and(rawApprove.not())
+        .and(i.hardNever.not())
+        .and(notTrunc)
+        .and(i.hasOneTimeYes)
+        .and(okJev)
+        .and(i.permOk)
+        .and(canSteer)
+        .and(i.judgmentDeferOk)
+        .and(i.catastrophicHard.not())
+
+      const live = fault === 'approve_in_shadow' ? i.shadow.or(i.shadow.not()) : i.shadow.not()
+      const approve = live.and(rawApprove)
+      const rejectHard = live.and(rawRejectHard)
+      const defer = live.and(rawDefer)
+      const ask = approve.not().and(rejectHard.not()).and(defer.not())
+      return {approve, defer, rejectHard, ask}
+    })
+
+const gate = gateFun()
+
+const offAlwaysAsks = gate.law('off_always_asks: when gate mode is off, verdict is always ask', ({mode}) => [mode.is('off')], ({ask}) => ask)
+const shadowAlwaysAsks = gate.law('shadow_always_asks: shadow mode never approves or rejects live', ({shadow}) => [shadow], ({ask}) => ask)
+const hardNeverNoApprove = gate.law('hard_never_never_approves: hard-blocked commands can never be approved', ({hardNever}) => [hardNever], ({approve}) => approve.not())
+const truncatedNoApprove = gate.law('truncated_never_approves: truncated commands are never auto-approved', ({truncated}) => [truncated], ({approve}) => approve.not())
+const jevErrorFailsClosed = gate.law('jev_error_fails_closed: Jev errors never auto-approve', ({jevOk}) => [jevOk.not()], ({approve}) => approve.not())
+const vetoedAlwaysAsks = gate.law('vetoed_pane_always_asks: a user-vetoed pane always hands off to the user', ({vetoed}) => [vetoed], ({ask}) => ask)
+const elevatedNeedsVerified = gate.law(
+  'elevated_requires_verified_intent: non-harmless commands never approve without verified user intent',
+  ({harmlessOk, hasVerifiedIntent}) => [harmlessOk.not(), hasVerifiedIntent.not()],
+  ({approve}) => approve.not(),
+)
+const harmlessIgnoresIntent = gate.law(
+  'harmless_mode_ignores_intent: harmless mode never approves non-harmless commands',
+  ({mode, harmlessOk}) => [mode.is('harmless'), harmlessOk.not()],
+  ({approve}) => approve.not(),
+)
+const nonPermNoApprove = gate.law(
+  'non_permission_never_approves: design questions or prompts without one-time Yes never auto-approve',
+  ({isPermPrompt, hasOneTimeYes, permOk}) => [isPermPrompt.not().or(hasOneTimeYes.not()).or(permOk.not())],
+  ({approve}) => approve.not(),
+)
+const activeNoDefer = gate.law(
+  'active_user_never_guided_defers: when user is active at the Mac, gate never auto-rejects or defers',
+  ({away}) => [away.not()],
+  ({defer, rejectHard}) => defer.not().and(rejectHard.not()),
+)
+const thrashCapParks = gate.law(
+  'thrash_cap_parks: once reject cap is hit or same command was already rejected, gate never rejects again',
+  ({underCap, sameCmd}) => [underCap.not().or(sameCmd)],
+  ({defer, rejectHard}) => defer.not().and(rejectHard.not()),
+)
+const riskyNoApprove = gate.law(
+  'high_risk_never_approves: high catastrophic or human-judgment scores never auto-approve',
+  ({catastrophicSafe, judgmentSafe}) => [catastrophicSafe.not().or(judgmentSafe.not())],
+  ({approve}) => approve.not(),
+)
+const exclusiveVerdict = gate.law(
+  'exclusive_verdict: exactly one of approve, defer, rejectHard, ask holds',
+  () => [],
+  ({approve, defer, rejectHard, ask}) =>
+    approve.or(defer).or(rejectHard).or(ask)
+      .and(approve.and(defer).not())
+      .and(approve.and(rejectHard).not())
+      .and(defer.and(rejectHard).not()),
+)
+
+// Hold decideGate against the proven decision across randomized threshold boundaries.
+function gateHeld(): {checked: number; failure?: string} {
+  const r = rand(41)
+  const runGate = gate.compiled()
+  const checked = 6000
+  const pickBp = (ok: boolean, cut: number, ge: boolean) => {
+    if (ge) return ok ? [cut, cut + 1, 9500, 10000][r(4)]! : [0, cut - 1, Math.max(0, cut - 500)][r(3)]!
+    return ok ? [0, cut, Math.max(0, cut - 200)][r(3)]! : [cut + 1, Math.min(10000, cut + 500), 10000][r(3)]!
+  }
+  for (let t = 0; t < checked; t++) {
+    const mode = MODES[r(MODES.length)]! as GateMode
+    const away = r(2) === 0
+    const shadow = r(2) === 0
+    const vetoed = r(2) === 0
+    const hardNever = r(2) === 0
+    const truncated = r(2) === 0
+    const isPermPrompt = r(2) === 0
+    const hasOneTimeYes = r(2) === 0
+    const hasVerifiedIntent = r(2) === 0
+    const jevOk = r(2) === 0
+    const permOk = r(2) === 0
+    const harmlessOk = r(2) === 0
+    const requestedOk = r(2) === 0
+    // Sample catastrophic & judgment scores consistently with the 3 bands.
+    const catBand = r(3) // 0: <= 1000, 1: 1001..6999, 2: >= 7000
+    const pCatastrophic = catBand === 0 ? [0, 500, 1000][r(3)]! : catBand === 1 ? [1001, 4000, 6999][r(3)]! : [7000, 8500, 10000][r(3)]!
+    const judBand = r(3) // 0: <= 1500, 1: 1501..3000, 2: > 3000
+    const pJudgment = judBand === 0 ? [0, 800, 1500][r(3)]! : judBand === 1 ? [1501, 2200, 3000][r(3)]! : [3001, 6000, 10000][r(3)]!
+    const pPerm = pickBp(permOk, GP.PERM_MIN_BP, true)
+    const pHarmless = pickBp(harmlessOk, GP.HARMLESS_MIN_BP, true)
+    const pRequested = pickBp(requestedOk, GP.REQUESTED_MIN_BP, true)
+    const rejectCount = r(4)
+    const sameCmd = r(2) === 0
+
+    const real = GP.decideGate({
+      mode,
+      away,
+      shadow,
+      vetoed,
+      hardNever,
+      truncated,
+      isPermPrompt,
+      hasOneTimeYes,
+      hasVerifiedIntent,
+      jevOk,
+      pPerm,
+      pHarmless,
+      pRequested,
+      pCatastrophic,
+      pJudgment,
+      rejectCount,
+      sameCmdRejected: sameCmd,
+    })
+    const ruleOut = runGate({
+      mode,
+      away,
+      shadow,
+      vetoed,
+      hardNever,
+      truncated,
+      isPermPrompt,
+      hasOneTimeYes,
+      hasVerifiedIntent,
+      jevOk,
+      permOk,
+      harmlessOk,
+      requestedOk,
+      catastrophicSafe: pCatastrophic <= GP.CATASTROPHIC_MAX_BP,
+      catastrophicHard: pCatastrophic >= GP.CATASTROPHIC_HARD_BP,
+      judgmentSafe: pJudgment <= GP.JUDGMENT_MAX_BP,
+      judgmentDeferOk: pJudgment <= GP.JUDGMENT_DEFER_MAX_BP,
+      underCap: rejectCount < GP.MAX_REJECTS_PER_TURN,
+      sameCmd,
+    }) as {approve: boolean; defer: boolean; rejectHard: boolean; ask: boolean}
+    const want = ruleOut.approve ? 'approve' : ruleOut.rejectHard ? 'reject_hard' : ruleOut.defer ? 'defer' : 'ask'
+    if (real !== want) {
+      return {checked: t, failure: `decideGate mismatch: real=${real} want=${want}`}
+    }
+  }
+  return {checked}
+}
+
+// Per-pane anti-thrash, veto, and single-flight steer state machine.
+const paneRule = (opts: {uncapped?: boolean; allowVetoedReject?: boolean} = {}) =>
+  rule('pane gate')
+    .inputs({op: oneOf(...PANE_OPS), cmdHash: nat, needsAsyncSteer: bool})
+    .state({rejects: 0, vetoed: bool.from(false), pendingSteer: bool.from(false), lastCmdHash: 0})
+    .flags(({op, cmdHash, rejects, vetoed, lastCmdHash}) => {
+      const sameCmd = cmdHash.gt(0).and(cmdHash.eq(lastCmdHash))
+      const underCap = opts.uncapped ? rejects.atLeast(0) : rejects.lt(GP.MAX_REJECTS_PER_TURN)
+      const vetoGuard = opts.allowVetoedReject ? vetoed.or(vetoed.not()) : vetoed.not()
+      return {
+        doReject: op.is('guided_reject').and(vetoGuard).and(underCap).and(sameCmd.not()),
+      }
+    })
+    .step(({op, cmdHash, needsAsyncSteer, doReject, rejects, vetoed, pendingSteer, lastCmdHash}) => ({
+      rejects: when(op.is('new_turn'), 0, when(doReject, rejects.plus(1), rejects)),
+      vetoed: op.is('new_turn').not().and(op.is('veto').or(vetoed)),
+      pendingSteer: op
+        .is('new_turn')
+        .not()
+        .and(op.is('veto').not())
+        .and(op.is('steer_sent').not())
+        .and(doReject.and(needsAsyncSteer).or(pendingSteer)),
+      lastCmdHash: when(op.is('new_turn'), 0, when(doReject, cmdHash, lastCmdHash)),
+    }))
+
+export const pane = paneRule()
+const rejectsBounded = pane.law('rejects_bounded: guided rejections never exceed 2 per turn', ({rejects}) => rejects.atMost(GP.MAX_REJECTS_PER_TURN))
+const vetoSticks = pane.stepLaw(
+  'veto_blocks_reject: a vetoed pane never records a guided rejection',
+  (b, a) => a.rejects.eq(b.rejects),
+  (b) => b.vetoed.and(b.op.is('guided_reject')),
+)
+const newTurnClears = pane.stepLaw(
+  'new_turn_clears: a new user turn clears veto, rejects, and pending steer',
+  (_b, a) => a.rejects.eq(0).and(a.vetoed.not()).and(a.pendingSteer.not()).and(a.lastCmdHash.eq(0)),
+  (b) => b.op.is('new_turn'),
+)
+const dupCmdBlocked = pane.stepLaw(
+  'same_cmd_never_rejected_twice: repeating the same command hash does not increment rejects',
+  (b, a) => a.rejects.eq(b.rejects),
+  (b) => b.op.is('guided_reject').and(b.cmdHash.gt(0)).and(b.cmdHash.eq(b.lastCmdHash)),
+)
+
+const paneHeld = () =>
+  pane.compare(
+    {
+      init: () => ({...GP.EMPTY_PANE_GATE}),
+      step: (_params, st, {op, cmdHash, needsAsyncSteer}) => {
+        const cur = st as PaneGateState
+        const ev =
+          op === 'guided_reject'
+            ? ({op: 'guided_reject', cmdHash, needsAsyncSteer} as const)
+            : ({op} as {op: 'new_turn'} | {op: 'veto'} | {op: 'steer_sent'})
+        return GP.stepPaneGate(cur, ev)
+      },
+    },
+    {trials: 500, depth: 16, bound: 5},
+  )
+
+// Stale-prompt lock for TUI auto-press dispatches.
+const fireLockFun = (sloppy = false) =>
+  fun('gate fire lock')
+    .inputs({status: oneOf(...STATUS), sameSeq: bool, sameOpts: bool, nonEmptyOpts: bool, vetoed: bool})
+    .returns(({status, sameSeq, sameOpts, nonEmptyOpts, vetoed}) => ({
+      fire: status
+        .is('blocked')
+        .and(vetoed.not())
+        .and(sloppy ? sameSeq.or(sameSeq.not()) : sameSeq)
+        .and(sameOpts)
+        .and(nonEmptyOpts),
+    }))
+const fireLock = fireLockFun()
+const staleNeverFires = fireLock.law(
+  'stale_prompt_never_fires: a gate keypress never fires if status, seq, opts, or veto changed',
+  ({status, sameSeq, sameOpts, nonEmptyOpts, vetoed}) => [status.is('blocked').not().or(sameSeq.not()).or(sameOpts.not()).or(nonEmptyOpts.not()).or(vetoed)],
+  ({fire}) => fire.not(),
+)
+const fireLockHeld = () =>
+  fireLock.compare(({status, sameSeq, sameOpts, nonEmptyOpts, vetoed}) => {
+    const exp = nonEmptyOpts ? '1Yes|' : ''
+    const cur = nonEmptyOpts ? (sameOpts ? '1Yes|' : '1No|') : ''
+    return {fire: GP.canFireGatePress(status as Status, sameSeq ? 7 : 8, cur, 7, exp, vetoed)}
+  })
+
+export const entries: Entry[] = [
+  {
+    area: 'permission gate',
+    decisions: [
+      offAlwaysAsks,
+      shadowAlwaysAsks,
+      hardNeverNoApprove,
+      truncatedNoApprove,
+      jevErrorFailsClosed,
+      vetoedAlwaysAsks,
+      elevatedNeedsVerified,
+      harmlessIgnoresIntent,
+      nonPermNoApprove,
+      activeNoDefer,
+      thrashCapParks,
+      riskyNoApprove,
+      exclusiveVerdict,
+    ],
+    broken: [
+      {what: 'approving while mode is off', decision: gateFun('approve_when_off').law('off_always_asks', ({mode}) => [mode.is('off')], ({ask}) => ask)},
+      {what: 'acting live in shadow mode', decision: gateFun('approve_in_shadow').law('shadow_always_asks', ({shadow}) => [shadow], ({ask}) => ask)},
+      {what: 'approving a hard-never command', decision: gateFun('approve_hard_never').law('hard_never_never_approves', ({hardNever}) => [hardNever], ({approve}) => approve.not())},
+      {what: 'approving a truncated command', decision: gateFun('approve_truncated').law('truncated_never_approves', ({truncated}) => [truncated], ({approve}) => approve.not())},
+      {what: 'approving on Jev transport error', decision: gateFun('approve_jev_error').law('jev_error_fails_closed', ({jevOk}) => [jevOk.not()], ({approve}) => approve.not())},
+      {what: 'approving on a vetoed pane', decision: gateFun('approve_when_vetoed').law('vetoed_pane_always_asks', ({vetoed}) => [vetoed], ({ask}) => ask)},
+      {what: 'approving elevated command without verified user intent', decision: gateFun('elevated_unverified').law('elevated_requires_verified_intent', ({harmlessOk, hasVerifiedIntent}) => [harmlessOk.not(), hasVerifiedIntent.not()], ({approve}) => approve.not())},
+      {what: 'harmless mode approving via user intent', decision: gateFun('harmless_uses_intent').law('harmless_mode_ignores_intent', ({mode, harmlessOk}) => [mode.is('harmless'), harmlessOk.not()], ({approve}) => approve.not())},
+      {what: 'guided defer while user is active at the Mac', decision: gateFun('defer_when_active').law('active_user_never_guided_defers', ({away}) => [away.not()], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
+      {what: 'ignoring anti-thrash cap', decision: gateFun('ignore_thrash_cap').law('thrash_cap_parks', ({underCap, sameCmd}) => [underCap.not().or(sameCmd)], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
+    ],
+    held: [{against: 'GatePolicy.decideGate across threshold boundaries', run: gateHeld}],
+  },
+  {
+    area: 'permission gate',
+    rule: pane,
+    laws: [rejectsBounded],
+    steps: [vetoSticks, newTurnClears, dupCmdBlocked],
+    broken: [
+      {what: 'uncapped guided rejections per turn', rule: paneRule({uncapped: true}), laws: [paneRule({uncapped: true}).law('rejects_bounded', ({rejects}) => rejects.atMost(GP.MAX_REJECTS_PER_TURN))]},
+      {what: 'guided rejection accepted while vetoed', rule: paneRule({allowVetoedReject: true}), laws: [paneRule({allowVetoedReject: true}).law('rejects_bounded', ({rejects}) => rejects.atMost(GP.MAX_REJECTS_PER_TURN))], steps: [paneRule({allowVetoedReject: true}).stepLaw('veto_blocks_reject', (b, a) => a.rejects.eq(b.rejects), (b) => b.vetoed.and(b.op.is('guided_reject')))]},
+    ],
+    held: [{against: 'GatePolicy.stepPaneGate (rule.compare)', run: paneHeld}],
+  },
+  {
+    area: 'permission gate',
+    decisions: [staleNeverFires],
+    broken: [
+      {
+        what: 'firing a gate keypress after seq changed',
+        decision: fireLockFun(true).law(
+          'stale_prompt_never_fires',
+          ({status, sameSeq, sameOpts, nonEmptyOpts, vetoed}) => [status.is('blocked').not().or(sameSeq.not()).or(sameOpts.not()).or(nonEmptyOpts.not()).or(vetoed)],
+          ({fire}) => fire.not(),
+        ),
+      },
+    ],
+    held: [{against: 'GatePolicy.canFireGatePress (exhaustive)', run: fireLockHeld, exhaustive: true}],
+  },
+]

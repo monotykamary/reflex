@@ -2135,9 +2135,15 @@ keys() {
   esac
 }
 
+gate() {
+  [ -x "$HERE/reflex-gate.sh" ] || die "reflex-gate.sh isn't next to this script"
+  exec "$HERE/reflex-gate.sh" "$@"
+}
+
 install() {
   mkdir -p "$HOME/.local/bin"
   ln -sf "$HERE/$(basename "$_self")" "$HOME/.local/bin/reflex"
+  [ -x "$HERE/reflex-gate.sh" ] && ln -sf "$HERE/reflex-gate.sh" "$HOME/.local/bin/reflex-gate"
   echo "linked ~/.local/bin/reflex"
 }
 
@@ -2176,6 +2182,7 @@ case $cmd in
   skill) skill "$@" ;;
   mesh) [ "${1:-}" = sync ] || die "mesh sync"; mesh_sync ;;
   install) install ;;
+  gate) gate "$@" ;;
   profile) profile "$@" ;;
   keys) keys "$@" ;;
   ""|-h|--help|help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;

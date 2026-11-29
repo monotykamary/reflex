@@ -1,0 +1,140 @@
+// Pure permission-gate policy and per-pane anti-thrash state machine.
+// Zero IO: every rule here is proven in daemon/laws/gate.ts with gdp-wired.
+
+import type {Status} from './model.ts'
+
+export type GateMode = 'off' | 'harmless' | 'intent'
+export type AwayMode = 'auto' | 'on' | 'off'
+export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
+
+// Calibrated basis-point thresholds (0..10000).
+export const PERM_MIN_BP = 7500
+export const HARMLESS_MIN_BP = 7500
+export const REQUESTED_MIN_BP = 7000
+export const CATASTROPHIC_MAX_BP = 2500
+export const CATASTROPHIC_HARD_BP = 7000
+export const JUDGMENT_MAX_BP = 3000
+export const JUDGMENT_DEFER_MAX_BP = 5000
+export const MAX_REJECTS_PER_TURN = 2
+
+export type GateDecisionInput = {
+  mode: GateMode
+  away: boolean
+  shadow: boolean
+  vetoed: boolean
+  hardNever: boolean
+  truncated: boolean
+  isPermPrompt: boolean
+  hasOneTimeYes: boolean
+  hasVerifiedIntent: boolean
+  jevOk: boolean
+  pPerm: number
+  pHarmless: number
+  pRequested: number
+  pCatastrophic: number
+  pJudgment: number
+  rejectCount: number
+  sameCmdRejected: boolean
+}
+
+// The underlying decision before applying shadow mode (used both live and to
+// record what shadow mode would have done).
+export function decideRawGate(i: GateDecisionInput): GateVerdict {
+  if (i.mode === 'off' || i.vetoed || !i.isPermPrompt) return 'ask'
+
+  const canSteer = i.away && i.rejectCount < MAX_REJECTS_PER_TURN && !i.sameCmdRejected
+
+  if (i.hardNever) return canSteer ? 'reject_hard' : 'ask'
+
+  // Fail closed on truncated commands, missing unambiguous one-time-Yes, or Jev error.
+  if (i.truncated || !i.hasOneTimeYes || !i.jevOk) return 'ask'
+
+  const permOk = i.pPerm >= PERM_MIN_BP
+  if (!permOk) return 'ask'
+
+  const safeRisk = i.pCatastrophic <= CATASTROPHIC_MAX_BP && i.pJudgment <= JUDGMENT_MAX_BP
+  const harmlessOk = i.pHarmless >= HARMLESS_MIN_BP
+  const intentOk = i.mode === 'intent' && i.hasVerifiedIntent && i.pRequested >= REQUESTED_MIN_BP
+
+  if (safeRisk && (harmlessOk || intentOk)) return 'approve'
+
+  // Active user at the Mac always decides non-approved prompts directly.
+  if (!canSteer) return 'ask'
+
+  // Never auto-reject an open human design/judgment prompt.
+  if (i.pJudgment > JUDGMENT_DEFER_MAX_BP) return 'ask'
+
+  return i.pCatastrophic >= CATASTROPHIC_HARD_BP ? 'reject_hard' : 'defer'
+}
+
+// Live gate verdict: shadow mode always hands off to the user ('ask').
+export function decideGate(i: GateDecisionInput): GateVerdict {
+  return i.shadow ? 'ask' : decideRawGate(i)
+}
+
+// Per-pane anti-thrash, veto, and single-flight steer state.
+export type PaneGateState = {
+  rejects: number
+  vetoed: boolean
+  pendingSteer: boolean
+  lastCmdHash: number
+}
+
+export const EMPTY_PANE_GATE: PaneGateState = {
+  rejects: 0,
+  vetoed: false,
+  pendingSteer: false,
+  lastCmdHash: 0,
+}
+
+export type PaneGateEvent =
+  | {op: 'new_turn'}
+  | {op: 'veto'}
+  | {op: 'guided_reject'; cmdHash: number; needsAsyncSteer: boolean}
+  | {op: 'steer_sent'}
+
+export function stepPaneGate(s: PaneGateState, e: PaneGateEvent): PaneGateState {
+  switch (e.op) {
+    case 'new_turn':
+      return {rejects: 0, vetoed: false, pendingSteer: false, lastCmdHash: 0}
+    case 'veto':
+      return {...s, vetoed: true, pendingSteer: false}
+    case 'guided_reject': {
+      if (s.vetoed || s.rejects >= MAX_REJECTS_PER_TURN || (e.cmdHash !== 0 && e.cmdHash === s.lastCmdHash)) {
+        return s
+      }
+      return {
+        rejects: s.rejects + 1,
+        vetoed: false,
+        pendingSteer: e.needsAsyncSteer ? true : s.pendingSteer,
+        lastCmdHash: e.cmdHash,
+      }
+    }
+    case 'steer_sent':
+      return {...s, pendingSteer: false}
+  }
+}
+
+// Stale-prompt guard: a gate-originated TUI keypress may only fire when the
+// pane is still blocked on the exact same (seq, optsSig) and not vetoed.
+export function canFireGatePress(
+  status: Status,
+  seq: number,
+  optsSig: string,
+  expectedSeq: number,
+  expectedOptsSig: string,
+  vetoed: boolean,
+): boolean {
+  return status === 'blocked' && !vetoed && seq === expectedSeq && optsSig.length > 0 && optsSig === expectedOptsSig
+}
+
+// Deterministic 31-bit non-zero hash for command de-duplication per turn.
+export function cmdHash32(cmd: string): number {
+  let h = 2166136261
+  for (let i = 0; i < cmd.length; i++) {
+    h ^= cmd.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  const v = h >>> 1
+  return v === 0 ? 1 : v
+}

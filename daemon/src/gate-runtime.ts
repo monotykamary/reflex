@@ -1,0 +1,546 @@
+// Runtime coordinator for reflexd's permission gate:
+//   - Holds live opt-in GateConfig (updated via /api/gate/config without restart)
+//   - Serves local hooks over a mode-0600 Unix socket (<data>/gate.sock)
+//   - Watches blocked TUI panes (Codex, unhooked panes, owned cloud boxes)
+//   - Enforces gdp-wired per-pane anti-thrash, veto, and stale-prompt invariants
+
+import {chmodSync, existsSync, unlinkSync} from 'node:fs'
+import {createServer, type Server, type Socket} from 'node:net'
+import {join} from 'node:path'
+import * as Core from './core.ts'
+import {paneMachine} from './folders.ts'
+import {
+  analyzeScreenPrompt,
+  checkHardNever,
+  DEFAULT_GATE_CONFIG,
+  evaluateGate,
+  type GateConfig,
+  type GateEvaluation,
+  type GateRequest,
+} from './gate.ts'
+import {
+  type AwayMode,
+  canFireGatePress,
+  EMPTY_PANE_GATE,
+  type GateMode,
+  type PaneGateState,
+  stepPaneGate,
+} from './gate-policy.ts'
+import * as Host from './host.ts'
+import * as Js from './js.ts'
+import type {J} from './js.ts'
+import type {Agent} from './model.ts'
+
+export type GateEvent = {
+  at: number
+  pane: string
+  harness: string
+  source: 'hook' | 'tui'
+  verdict: string
+  rawVerdict: string
+  command: string
+  reason: string
+  shadow: boolean
+  jevMs?: number
+}
+
+export type GateHost = {
+  home: string
+  data: string
+  agents: () => Agent[]
+  callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
+  press: (pane: string, key: string) => Promise<boolean>
+  type: (pane: string, text: string) => Promise<boolean>
+  prompt: (pane: string, text: string) => Promise<boolean>
+  postNote: (pane: string, agent: string, title: string, body: string) => void
+  postReceipt: (label: string, ok: boolean, detail: string) => void
+}
+
+const MAX_RECENT = 30
+const MAX_SENT_HISTORY = 4
+const HOOK_DEDUPE_MS = 4000
+
+function parseMode(s: string, fallback: GateMode): GateMode {
+  return s === 'off' || s === 'harmless' || s === 'intent' ? s : fallback
+}
+
+function parseAway(s: string, fallback: AwayMode): AwayMode {
+  return s === 'auto' || s === 'on' || s === 'off' ? s : fallback
+}
+
+function parseBool(s: string, fallback: boolean): boolean {
+  if (s === '1' || s === 'true') return true
+  if (s === '0' || s === 'false') return false
+  return fallback
+}
+
+function clip(s: string, max = 90): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length > max ? t.slice(0, max) + '…' : t
+}
+
+export function loadGateConfigFromEnv(): GateConfig {
+  const mode = parseMode(Host.env('REFLEX_GATE_MODE', ''), DEFAULT_GATE_CONFIG.mode)
+  const away = parseAway(Host.env('REFLEX_GATE_AWAY', ''), DEFAULT_GATE_CONFIG.away)
+  const idleRaw = Number(Host.env('REFLEX_GATE_AWAY_IDLE_SEC', String(DEFAULT_GATE_CONFIG.awayIdleSec)))
+  const undoRaw = Number(Host.env('REFLEX_GATE_UNDO_MS', String(DEFAULT_GATE_CONFIG.undoMs)))
+  return {
+    mode,
+    away,
+    awayIdleSec: Number.isFinite(idleRaw) && idleRaw >= 30 ? Math.floor(idleRaw) : DEFAULT_GATE_CONFIG.awayIdleSec,
+    undoMs: Number.isFinite(undoRaw) && undoRaw >= 0 ? Math.min(10000, Math.floor(undoRaw)) : DEFAULT_GATE_CONFIG.undoMs,
+    shadow: parseBool(Host.env('REFLEX_GATE_SHADOW', ''), DEFAULT_GATE_CONFIG.shadow),
+    overnightDesign: parseBool(Host.env('REFLEX_GATE_OVERNIGHT_DESIGN', ''), DEFAULT_GATE_CONFIG.overnightDesign),
+  }
+}
+
+export class GateRuntime {
+  private cfg: GateConfig
+  private idleSec = 0
+  private panes = new Map<string, PaneGateState>()
+  private sentHistory = new Map<string, string[]>()
+  private seenPrompts = new Map<string, string>() // pane -> `${seq}|${optsSig}`
+  private inFlight = new Set<string>()
+  private hookHandledAt = new Map<string, number>() // pane -> epoch ms
+  private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
+  private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private recent: GateEvent[] = []
+  private sockServer: Server | null = null
+  readonly sockPath: string
+
+  constructor(
+    private readonly host: GateHost,
+    initial?: GateConfig,
+  ) {
+    this.cfg = initial ? {...initial} : loadGateConfigFromEnv()
+    this.sockPath = join(host.data, 'gate.sock')
+  }
+
+  config(): GateConfig {
+    return {...this.cfg}
+  }
+
+  isAway(): boolean {
+    if (this.cfg.away === 'on') return true
+    if (this.cfg.away === 'off') return false
+    return this.idleSec >= this.cfg.awayIdleSec
+  }
+
+  updateConfig(body: J): GateConfig {
+    const t = (k: string) => Js.textAt(body, k)
+    const has = (k: string) => Js.get(body, k) !== undefined
+    if (has('mode')) this.cfg.mode = parseMode(t('mode'), this.cfg.mode)
+    if (has('away')) this.cfg.away = parseAway(t('away'), this.cfg.away)
+    if (has('awayIdleSec')) {
+      const n = Js.asU32(Js.get(body, 'awayIdleSec'), this.cfg.awayIdleSec)
+      if (n >= 30) this.cfg.awayIdleSec = n
+    }
+    if (has('undoMs')) {
+      const n = Js.asU32(Js.get(body, 'undoMs'), this.cfg.undoMs)
+      this.cfg.undoMs = Math.min(10000, n)
+    }
+    if (has('shadow')) {
+      const v = Js.get(body, 'shadow')
+      this.cfg.shadow = v?.t === 'bool' ? v.v : parseBool(t('shadow'), this.cfg.shadow)
+    }
+    if (has('overnightDesign')) {
+      const v = Js.get(body, 'overnightDesign')
+      this.cfg.overnightDesign = v?.t === 'bool' ? v.v : parseBool(t('overnightDesign'), this.cfg.overnightDesign)
+    }
+    if (has('idleSec')) {
+      this.idleSec = Js.asU32(Js.get(body, 'idleSec'), this.idleSec)
+    }
+    return this.config()
+  }
+
+  // Record a user prompt sent via Reflex (verified user intent + resets turn veto/rejects).
+  noteUserTurn(pane: string, text?: string) {
+    if (!pane) return
+    const cur = this.paneState(pane)
+    this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
+    this.pendingSteerText.delete(pane)
+    if (text && text.trim()) {
+      const prev = this.sentHistory.get(pane) ?? []
+      this.sentHistory.set(pane, [...prev, text.trim()].slice(-MAX_SENT_HISTORY))
+    }
+  }
+
+  // User vetoed an auto-approval (cancelled pending or clicked No): silence gate on this pane until next turn.
+  noteUserVeto(pane: string) {
+    if (!pane) return
+    const timer = this.pendingTimers.get(pane)
+    if (timer) {
+      clearTimeout(timer)
+      this.pendingTimers.delete(pane)
+    }
+    this.pendingSteerText.delete(pane)
+    const cur = this.paneState(pane)
+    this.panes.set(pane, stepPaneGate(cur, {op: 'veto'}))
+  }
+
+  private paneState(pane: string): PaneGateState {
+    return this.panes.get(pane) ?? EMPTY_PANE_GATE
+  }
+
+  // Multi-Mac deduplication: only act on local panes, or cloud boxes whose
+  // sandbox record lives on this Mac (<data>/boat/machines/<machine>).
+  ownsPane(pane: string): boolean {
+    const m = paneMachine(pane)
+    if (!m) return true
+    return existsSync(join(this.host.data, 'boat', 'machines', m))
+  }
+
+  private recordEvent(ev: GateEvent) {
+    this.recent = [ev, ...this.recent].slice(0, MAX_RECENT)
+  }
+
+  statusJson(): string {
+    const c = this.cfg
+    return Js.obj([
+      Js.kv('ok', 'true'),
+      Js.kv('mode', Js.str(c.mode)),
+      Js.kv('away', Js.str(c.away)),
+      Js.kv('isAway', Js.bool(this.isAway())),
+      Js.kv('idleSec', Js.num(this.idleSec)),
+      Js.kv('awayIdleSec', Js.num(c.awayIdleSec)),
+      Js.kv('undoMs', Js.num(c.undoMs)),
+      Js.kv('shadow', Js.bool(c.shadow)),
+      Js.kv('overnightDesign', Js.bool(c.overnightDesign)),
+      Js.kv('sock', Js.str(this.sockPath)),
+      Js.kv(
+        'recent',
+        Js.arr(
+          this.recent.map((e) =>
+            Js.obj([
+              Js.kv('at', Js.num(e.at)),
+              Js.kv('pane', Js.str(e.pane)),
+              Js.kv('harness', Js.str(e.harness)),
+              Js.kv('source', Js.str(e.source)),
+              Js.kv('verdict', Js.str(e.verdict)),
+              Js.kv('rawVerdict', Js.str(e.rawVerdict)),
+              Js.kv('command', Js.str(e.command)),
+              Js.kv('reason', Js.str(e.reason)),
+              Js.kv('shadow', Js.bool(e.shadow)),
+              ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
+            ]),
+          ),
+        ),
+      ),
+    ])
+  }
+
+  // Local Unix socket (<data>/gate.sock, mode 0600) for fast same-user hooks.
+  startSocket(): Promise<void> {
+    if (this.sockServer) return Promise.resolve()
+    try {
+      if (existsSync(this.sockPath)) unlinkSync(this.sockPath)
+    } catch {}
+    return new Promise((resolve) => {
+      const srv = createServer((s) => this.handleSockConn(s))
+      srv.once('error', (err) => {
+        process.stderr.write('reflexd: gate.sock failed: ' + String((err as Error).message) + '\n')
+        resolve()
+      })
+      srv.listen(this.sockPath, () => {
+        try {
+          chmodSync(this.sockPath, 0o600)
+        } catch {}
+        this.sockServer = srv
+        resolve()
+      })
+    })
+  }
+
+  close() {
+    for (const timer of this.pendingTimers.values()) clearTimeout(timer)
+    this.pendingTimers.clear()
+    if (this.sockServer) {
+      try {
+        this.sockServer.close()
+      } catch {}
+      this.sockServer = null
+    }
+    try {
+      if (existsSync(this.sockPath)) unlinkSync(this.sockPath)
+    } catch {}
+  }
+
+  private handleSockConn(s: Socket) {
+    let buf = Buffer.alloc(0)
+    let done = false
+    const finish = (json: string) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try {
+        s.end(json + '\n')
+      } catch {}
+    }
+    const timer = setTimeout(() => finish('{"ok":false,"decision":"ask","reason":"socket read timeout"}'), 5000)
+    s.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk])
+      if (buf.length > 262144) return finish('{"ok":false,"decision":"ask","reason":"payload too large"}')
+      const nl = buf.indexOf(10)
+      if (nl >= 0) {
+        const line = buf.subarray(0, nl).toString('utf8')
+        clearTimeout(timer)
+        void this.handleHookLine(line).then(finish, () => finish('{"ok":false,"decision":"ask","reason":"internal error"}'))
+      }
+    })
+    s.on('end', () => {
+      if (done) return
+      const line = buf.toString('utf8').trim()
+      if (!line) return finish('{"ok":false,"decision":"ask","reason":"empty request"}')
+      clearTimeout(timer)
+      void this.handleHookLine(line).then(finish, () => finish('{"ok":false,"decision":"ask","reason":"internal error"}'))
+    })
+    s.on('error', () => {
+      done = true
+      clearTimeout(timer)
+    })
+  }
+
+  private async handleHookLine(line: string): Promise<string> {
+    const parsed = Js.read(line)
+    if (!parsed.ok) return '{"ok":false,"decision":"ask","reason":"invalid json"}'
+    return this.handleHook(parsed.v)
+  }
+
+  // Evaluate a hook request (via gate.sock or HTTP POST /api/gate).
+  async handleHook(body: J): Promise<string> {
+    const t = (k: string) => Js.textAt(body, k)
+    const pane = t('pane')
+    const agents = this.host.agents()
+    const live = pane ? Core.findAgent(agents, pane) : undefined
+
+    const harness = t('harness') || live?.kind || 'unknown'
+    const profile = t('profile') || live?.profile || ''
+    const session = t('session') || live?.session || ''
+    const cwd = t('cwd') || live?.cwd || ''
+    const machine = pane ? paneMachine(pane) : ''
+    const tool = t('tool') || 'command'
+    const command = t('command')
+    const reason = t('reason')
+    const transcriptPath = t('transcriptPath')
+    const lastUserInput = t('lastUserInput')
+    const sandboxed = Js.asBool(Js.get(body, 'sandboxed'))
+
+    // Fast no-op when gate is off.
+    if (this.cfg.mode === 'off') {
+      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('gate off'))])
+    }
+
+    // Commands already running inside the harness's OS sandbox (e.g. agy with
+    // BypassSandbox=false) don't need a Jev call unless they trip hard-never.
+    if (sandboxed && !checkHardNever(command).blocked) {
+      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
+    }
+
+    if (pane) this.hookHandledAt.set(pane, Date.now())
+
+    // If lastUserInput changed since our last seen prompt for this pane, treat as a new user turn.
+    if (pane && lastUserInput) {
+      const prev = this.sentHistory.get(pane)
+      if (!prev || prev[prev.length - 1] !== lastUserInput.trim()) {
+        this.noteUserTurn(pane, lastUserInput)
+      }
+    }
+
+    const req: GateRequest = {
+      source: 'hook',
+      harness,
+      pane,
+      profile,
+      session,
+      cwd,
+      machine,
+      tool,
+      command,
+      reason,
+      truncated: false,
+      isPermPrompt: true,
+      hasOneTimeYes: true,
+      transcriptPath: transcriptPath || undefined,
+      lastUserInput: lastUserInput || undefined,
+      reflexSent: pane ? this.sentHistory.get(pane) : undefined,
+    }
+
+    const paneState = pane ? this.paneState(pane) : EMPTY_PANE_GATE
+    const ev = await evaluateGate(req, this.cfg, this.isAway(), paneState, this.host.home, this.host.callJev)
+
+    if (pane) {
+      this.hookHandledAt.set(pane, Date.now())
+      if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
+        this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
+      }
+    }
+
+    this.afterDecision('hook', pane, harness, cwd, ev)
+
+    return Js.obj([
+      Js.kv('ok', 'true'),
+      Js.kv('decision', Js.str(ev.hookDecision)),
+      Js.kv('verdict', Js.str(ev.verdict)),
+      Js.kv('rawVerdict', Js.str(ev.rawVerdict)),
+      Js.kv('reason', Js.str(ev.steer ?? ev.reason)),
+      Js.kv('summary', Js.str(ev.reason)),
+    ])
+  }
+
+  // Called by reflexd's poller after every poll snapshot.
+  onPolled(agents: readonly Agent[]) {
+    // 1. Deliver single-flight async steer once a deferred pane settles to idle/finished.
+    for (const a of agents) {
+      const steer = this.pendingSteerText.get(a.pane)
+      if (!steer) continue
+      const st = this.paneState(a.pane)
+      if (st.pendingSteer && Core.isReady(a.status) && !st.vetoed) {
+        this.pendingSteerText.delete(a.pane)
+        this.panes.set(a.pane, stepPaneGate(st, {op: 'steer_sent'}))
+        void this.host.prompt(a.pane, steer)
+      }
+    }
+
+    // 2. Clear pending timers / seen prompts for panes that unblocked.
+    const blockedPanes = new Set<string>()
+    for (const a of agents) {
+      if (Core.isBlocked(a.status)) blockedPanes.add(a.pane)
+    }
+    for (const [pane, timer] of this.pendingTimers) {
+      if (!blockedPanes.has(pane)) {
+        clearTimeout(timer)
+        this.pendingTimers.delete(pane)
+      }
+    }
+    for (const pane of this.seenPrompts.keys()) {
+      if (!blockedPanes.has(pane)) this.seenPrompts.delete(pane)
+    }
+
+    if (this.cfg.mode === 'off') return
+
+    // 3. Evaluate newly blocked panes owned by this Mac (Codex, unhooked panes, owned cloud boxes).
+    for (const a of agents) {
+      if (!Core.isBlocked(a.status) || !a.screen) continue
+      if (!this.ownsPane(a.pane)) continue
+      if (this.inFlight.has(a.pane)) continue
+      const recentHook = this.hookHandledAt.get(a.pane)
+      if (recentHook && Date.now() - recentHook < HOOK_DEDUPE_MS) continue
+
+      const opts = Core.options(a.screen, a.pane)
+      const optsSig = Core.optsSig(opts)
+      if (!optsSig) continue
+      const promptKey = `${a.seq}|${optsSig}`
+      if (this.seenPrompts.get(a.pane) === promptKey) continue
+      this.seenPrompts.set(a.pane, promptKey)
+
+      const analysis = analyzeScreenPrompt(a.screen, opts)
+      if (!analysis.isPermissionPrompt) continue
+
+      this.inFlight.add(a.pane)
+      void this.evaluateTuiPane(a, opts, optsSig, analysis).finally(() => this.inFlight.delete(a.pane))
+    }
+  }
+
+  private async evaluateTuiPane(
+    a: Agent,
+    opts: ReturnType<typeof Core.options>,
+    optsSig: string,
+    analysis: ReturnType<typeof analyzeScreenPrompt>,
+  ) {
+    const req: GateRequest = {
+      source: 'tui',
+      harness: a.kind || 'unknown',
+      pane: a.pane,
+      profile: a.profile,
+      session: a.session,
+      cwd: a.cwd,
+      machine: paneMachine(a.pane),
+      tool: 'command',
+      command: analysis.command,
+      reason: analysis.reason,
+      truncated: analysis.truncated,
+      isPermPrompt: analysis.isPermissionPrompt,
+      hasOneTimeYes: Boolean(analysis.oneTimeYesKey),
+      options: opts.map((o) => `${o.key}. ${o.label}`),
+      reflexSent: this.sentHistory.get(a.pane),
+    }
+
+    const st0 = this.paneState(a.pane)
+    const ev = await evaluateGate(req, this.cfg, this.isAway(), st0, this.host.home, this.host.callJev)
+    this.afterDecision('tui', a.pane, a.kind || 'agent', a.cwd, ev)
+
+    const stillMatches = (): boolean => {
+      const cur = Core.findAgent(this.host.agents(), a.pane)
+      if (!cur) return false
+      const curOpts = Core.optsSig(Core.options(cur.screen, cur.pane))
+      return canFireGatePress(cur.status, cur.seq, curOpts, a.seq, optsSig, this.paneState(a.pane).vetoed)
+    }
+
+    if (!stillMatches()) return
+
+    if (ev.verdict === 'approve' && analysis.oneTimeYesKey) {
+      const key = analysis.oneTimeYesKey
+      const firePress = () => {
+        this.pendingTimers.delete(a.pane)
+        if (!stillMatches()) return
+        void this.host.press(a.pane, key).then((ok) => {
+          this.host.postReceipt(`jev approved · ${clip(ev.command || a.kind, 48)}`, ok, ev.reason)
+        })
+      }
+      if (this.cfg.undoMs <= 0) {
+        firePress()
+      } else {
+        const old = this.pendingTimers.get(a.pane)
+        if (old) clearTimeout(old)
+        this.pendingTimers.set(a.pane, setTimeout(firePress, this.cfg.undoMs))
+      }
+      return
+    }
+
+    if ((ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
+      const needsAsyncSteer = analysis.isCodexAbort || !analysis.inlineReject
+      const nextSt = stepPaneGate(this.paneState(a.pane), {
+        op: 'guided_reject',
+        cmdHash: ev.cmdHash,
+        needsAsyncSteer,
+      })
+      this.panes.set(a.pane, nextSt)
+      if (needsAsyncSteer) this.pendingSteerText.set(a.pane, ev.steer)
+      const pressed = await this.host.press(a.pane, analysis.rejectKey)
+      if (pressed && analysis.inlineReject && !analysis.isCodexAbort) {
+        // Inline modal reject (e.g. Claude Code "No, and tell Claude...").
+        await Host.sleep(200)
+        await this.host.type(a.pane, ev.steer)
+        await Host.sleep(80)
+        await this.host.press(a.pane, 'enter')
+      }
+    }
+  }
+
+  private afterDecision(source: 'hook' | 'tui', pane: string, harness: string, cwd: string, ev: GateEvaluation) {
+    this.recordEvent({
+      at: Date.now(),
+      pane,
+      harness,
+      source,
+      verdict: ev.verdict,
+      rawVerdict: ev.rawVerdict,
+      command: clip(ev.command, 140),
+      reason: ev.reason,
+      shadow: this.cfg.shadow,
+      jevMs: ev.jevMs,
+    })
+
+    const label = `${harness} · ${Core.baseName(cwd) || pane || 'session'}`
+    if (this.cfg.shadow && ev.rawVerdict !== 'ask') {
+      this.host.postReceipt(`jev shadow (${ev.rawVerdict}) · ${clip(ev.command, 44)}`, true, ev.reason)
+      return
+    }
+    if (ev.verdict === 'approve' && source === 'hook') {
+      this.host.postReceipt(`jev approved · ${clip(ev.command, 48)}`, true, ev.reason)
+    } else if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
+      const title = ev.verdict === 'defer' ? 'deferred while away' : 'blocked while away'
+      this.host.postNote(pane, label, title, `${clip(ev.command, 200)}\n\n${ev.reason}`)
+    }
+  }
+}

@@ -77,7 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "login startup dock cmd tab hotkey option double agent harness claude codex pi daemon reflexd restart log appearance light dark keep awake caffeinate sleep battery display"
         case .rail: return "edge tab rail hover delay rest questions surface visible sliver menu bar menubar status icon dock"
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty"
-        case .routing: return "jev provider api key keychain credential typesafe openrouter vercel test memory forget"
+        case .routing: return "jev provider api key keychain credential typesafe openrouter vercel test memory forget permission guard auto approve overnight away hook shadow"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
@@ -703,6 +703,7 @@ private struct ThemeRow: View {
 private struct RoutingPane: View {
     @ObservedObject var s = Settings.shared
     @ObservedObject var onboarding = Onboarding.shared
+    @ObservedObject var store = Store.shared
     @State private var key = ""
     @State private var hasKey = Settings.jevKey != nil
     @State private var corrections = 0
@@ -791,6 +792,82 @@ private struct RoutingPane: View {
                     Button("Apply & Restart reflexd") { Daemon.shared.restart(); onboarding.test() }
                 }
             }
+            Section("Permission Guard (Opt-in)") {
+                Picker(selection: $s.gateMode) {
+                    Text("Off").tag("off")
+                    Text("Harmless commands").tag("harmless")
+                    Text("Intent-aligned").tag("intent")
+                } label: {
+                    RowLabel("Auto-approve",
+                             "Uses Jev + session context to approve safe or requested commands inside Reflex terminals. Hard-blocked destructive commands and design decisions always escalate.")
+                }
+                .onChange(of: s.gateMode) { Task { await store.syncGateConfig() } }
+
+                if s.gateMode != "off" {
+                    Picker(selection: $s.gateUndoMs) {
+                        Text("Instant (0 s)").tag(0)
+                        Text("0.5 s").tag(500)
+                        Text("1 s").tag(1000)
+                        Text("2 s").tag(2000)
+                        Text("3 s").tag(3000)
+                    } label: {
+                        RowLabel("Undo delay", "Wait before pressing one-time Yes on terminal prompts.")
+                    }
+                    .onChange(of: s.gateUndoMs) { Task { await store.syncGateConfig() } }
+
+                    Picker(selection: $s.gateAway) {
+                        Text("Auto (after 10m idle)").tag("auto")
+                        Text("Overnight (Away now)").tag("on")
+                        Text("Always active").tag("off")
+                    } label: {
+                        RowLabel("When away",
+                                 "While you are away, unrequested external commands are deferred with steering and queued in Inbox (capped at 2× per turn to prevent thrash).")
+                    }
+                    .onChange(of: s.gateAway) { Task { await store.syncGateConfig() } }
+
+                    Toggle(isOn: $s.gateShadow) {
+                        RowLabel("Shadow mode", "Evaluate and log Jev’s verdicts in Inbox without approving or denying.")
+                    }
+                    .onChange(of: s.gateShadow) { Task { await store.syncGateConfig() } }
+
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            if onboarding.gateHooks.anyInstalled {
+                                Button("Remove") { onboarding.uninstallGateHooks() }
+                                    .disabled(onboarding.gateHooksBusy)
+                            }
+                            Button(onboarding.gateHooksBusy ? "Working…" : (onboarding.gateHooks.anyInstalled ? "Reinstall" : "Install Hooks")) {
+                                onboarding.installGateHooks()
+                            }
+                            .disabled(onboarding.gateHooksBusy)
+                        }
+                    } label: {
+                        RowLabel("Harness hooks", gateHooksSummary)
+                    }
+
+                    if let recent = store.gateStatus?.recent, !recent.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Recent decisions").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            ForEach(recent.prefix(4)) { ev in
+                                HStack(spacing: 6) {
+                                    Text(ev.shadow ? "shadow:\(ev.rawVerdict)" : ev.verdict)
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(ev.rawVerdict == "approve" ? Tone.done : (ev.rawVerdict == "ask" ? .secondary : Tone.blocked))
+                                    Text(ev.command.isEmpty ? ev.harness : ev.command)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 4)
+                                    if let ms = ev.jevMs {
+                                        Text("\(ms)ms").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
             Section {
                 LabeledContent {
                     Button("Forget") { Memory.shared.forget(); corrections = 0 }
@@ -803,7 +880,18 @@ private struct RoutingPane: View {
                 }
             }
         }
-        .onAppear { corrections = Memory.shared.corrections }
+        .onAppear {
+            corrections = Memory.shared.corrections
+            onboarding.refreshGateHooks()
+            Task { await store.syncGateConfig() }
+        }
+    }
+
+    private var gateHooksSummary: String {
+        let h = onboarding.gateHooks
+        let on = [("agy", h.agy), ("claude", h.claude), ("pi", h.pi), ("opencode", h.opencode)].filter(\.1).map(\.0)
+        let prefix = on.isEmpty ? "No hooks installed yet" : "Installed: \(on.joined(separator: ", "))"
+        return "\(prefix) (codex uses terminal watcher). Hooks stay inert outside Reflex terminals."
     }
 
     private func save() {
