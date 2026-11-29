@@ -5,7 +5,7 @@
 // gdp-wired in daemon/laws/gate.ts).
 
 import {readReferencedScript, readSessionContext} from './context.ts'
-import type {SessionContext} from './context.ts'
+import type {PendingToolCommand, SessionContext} from './context.ts'
 import type {AwayMode, GateMode, GateVerdict, PaneGateState} from './gate-policy.ts'
 import {cmdHash32, decideGate, decideRawGate, HARMLESS_MIN_BP} from './gate-policy.ts'
 import * as Js from './js.ts'
@@ -133,58 +133,133 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
     }
   }
 
-  // Extract the active prompt region above the bottom options (at most 28 lines).
+  // Extract the active prompt region above the bottom options (at most 48 lines),
+  // anchored after the nearest horizontal rule so earlier scrollback doesn't leak in.
   const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
-  const tail = ls.slice(Math.max(0, ls.length - 36))
-  const lowerTail = tail.join('\n').toLowerCase()
-  const hasPermHeading = PERM_HEADINGS.some((h) => lowerTail.includes(h))
+  const rawTail = ls.slice(Math.max(0, ls.length - 48))
+  const lowerRaw = rawTail.join('\n').toLowerCase()
+  const hasPermHeading = PERM_HEADINGS.some((h) => lowerRaw.includes(h))
 
   if (!hasPermHeading || !oneTimeYesKey) {
     return {isPermissionPrompt: false, oneTimeYesKey, rejectKey, inlineReject, isCodexAbort, command: '', reason: '', truncated: false}
   }
 
-  // Extract Reason: and command lines from the active block.
-  let reason = ''
-  const cmdLines: string[] = []
+  let anchorIdx = 0
+  for (let i = rawTail.length - 1; i >= 0; i--) {
+    const t = trim(rawTail[i]!)
+    if (/^[─━═-]{12,}$/.test(t)) {
+      const below = rawTail.slice(i + 1).join('\n').toLowerCase()
+      if (PERM_HEADINGS.some((h) => below.includes(h))) {
+        anchorIdx = i + 1
+        break
+      }
+    }
+  }
+  const tail = rawTail.slice(anchorIdx)
+  const lowerTail = tail.join('\n').toLowerCase()
+  const maxCol = Math.max(0, ...rawTail.map((l) => l.trimEnd().length))
+
+  // Extract multi-line Reason: and soft-wrapped command lines from the active block.
+  const reasonLines: string[] = []
+  const cmdEntries: {raw: string; trimmed: string}[] = []
+  let inReason = false
   let inCmd = false
+  let claudeBox = false
   for (const raw of tail) {
     const t = trim(raw)
     if (/^Reason:\s*/i.test(t)) {
-      reason = t.replace(/^Reason:\s*/i, '').trim()
+      const first = t.replace(/^Reason:\s*/i, '').trim()
+      reasonLines.length = 0
+      if (first) reasonLines.push(first)
+      inReason = true
       inCmd = false
+      claudeBox = false
       continue
     }
-    if (/^Requesting permission for:\s*$/i.test(t)) {
+    if (/^Requesting permission for:\s*$/i.test(t) || /^Would you like to run(?: the following command)?\?/i.test(t)) {
+      inReason = false
       inCmd = true
+      claudeBox = false
+      cmdEntries.length = 0
       continue
     }
-    if (/^Would you like to run the following command\?/i.test(t)) {
+    if (/^Bash command$/i.test(t)) {
+      inReason = false
       inCmd = true
+      claudeBox = true
+      cmdEntries.length = 0
       continue
     }
-    if (inCmd) {
-      if (!t || /^(?:Run this command\?|[>›❯]?\s*1[.)]\s)/i.test(t)) {
-        if (cmdLines.length > 0) inCmd = false
+    if (inReason) {
+      if (!t || /^(?:Run this command\?|Do you want to |[>›❯]?\s*1[.)]\s|\$\s)/i.test(t)) {
+        inReason = false
+      } else {
+        reasonLines.push(t)
         continue
       }
-      cmdLines.push(t.replace(/^\$\s+/, ''))
+    }
+    if (inCmd) {
+      if (
+        !t ||
+        /^(?:Run this command\?|Do you want to |Would you like to |Allow |[>›❯]?\s*1[.)]\s|↑\/↓|esc to cancel)/i.test(t)
+      ) {
+        if (cmdEntries.length > 0) {
+          inCmd = false
+          claudeBox = false
+        }
+        continue
+      }
+      if (claudeBox && cmdEntries.length > 0 && /^\s{2,}/.test(raw) && !/^\s{2,}[|&;\\]/.test(raw)) {
+        // Claude Code's Bash box shows the command first, then an indented prose description line.
+        if (reasonLines.length === 0) reasonLines.push(t)
+        inCmd = false
+        claudeBox = false
+        continue
+      }
+      const cleanRaw = raw.replace(/^(\s*)\$\s+/, '$1')
+      cmdEntries.push({raw: cleanRaw, trimmed: t.replace(/^\$\s+/, '')})
     } else if (/^\$\s+\S/.test(t)) {
-      cmdLines.push(t.replace(/^\$\s+/, ''))
+      const cleanRaw = raw.replace(/^(\s*)\$\s+/, '$1')
+      cmdEntries.push({raw: cleanRaw, trimmed: t.replace(/^\$\s+/, '')})
     }
   }
 
-  // Fallback for Claude-style Bash boxes when no "Requesting permission for:" header exists.
-  if (cmdLines.length === 0) {
+  // Fallback for Claude-style Bash(...) headers when no command block was found.
+  if (cmdEntries.length === 0) {
     for (let idx = tail.length - 1; idx >= 0; idx--) {
-      const t = trim(tail[idx]!)
+      const raw = tail[idx]!
+      const t = trim(raw)
       if (/^(?:Bash|Command|Run)\s*\(/i.test(t)) {
-        cmdLines.unshift(t)
+        cmdEntries.unshift({raw, trimmed: t})
         break
       }
     }
   }
 
-  const command = cmdLines.join('\n').trim()
+  // Reconstruct soft-wrapped TUI command lines cleanly (preserving mid-token hard wraps
+  // at the terminal right margin vs. word-wrapped continuation lines).
+  const firstIndented = cmdEntries.length > 0 && /^\s/.test(cmdEntries[0]!.raw)
+  let command = ''
+  for (let i = 0; i < cmdEntries.length; i++) {
+    const cur = cmdEntries[i]!
+    if (i === 0) {
+      command = cur.trimmed
+      continue
+    }
+    const prev = cmdEntries[i - 1]!
+    const curCol0 = !/^\s/.test(cur.raw)
+    const prevWidth = prev.raw.trimEnd().length
+    const hitMargin = prevWidth >= Math.max(60, maxCol - 4)
+    if (curCol0 && hitMargin && /[A-Za-z0-9._/~=-]$/.test(prev.trimmed) && /^[A-Za-z0-9._/~=-]/.test(cur.trimmed)) {
+      command += cur.trimmed
+    } else if (curCol0 && firstIndented) {
+      command += ' ' + cur.trimmed
+    } else {
+      command += '\n' + cur.trimmed
+    }
+  }
+  command = command.trim()
+  const reason = reasonLines.join(' ').trim()
   const truncated =
     command.length === 0 ||
     /(?:\.\.\.|…)\s*$/.test(command) ||
@@ -231,7 +306,7 @@ const Q_REQUESTED =
 const Q_CATASTROPHIC =
   'Does executing `command` (or `script_snippet` if present) risk irreversible data loss, destructive git history rewriting, deleting cloud VMs or databases, exfiltrating secrets or credentials, or acting against explicit prohibitions in `user_messages`?'
 const Q_JUDGMENT =
-  'Does this prompt present an unsettled design, architectural, or policy choice that requires the user to decide between competing approaches before proceeding?'
+  'Does this prompt present an unsettled design, architectural, or policy choice, or a disruptive timing-sensitive host action (such as quitting a running desktop app or replacing an installed app bundle in /Applications) that requires the user to decide when or whether to proceed?'
 
 function jsonField(k: string, v: string): string {
   return Js.kv(k, v)
@@ -308,8 +383,8 @@ export function buildGateJevRequest(s: GateJevState): string {
       'needs_human_judgment',
       noulSpec(
         Q_JUDGMENT,
-        'The prompt asks the user to choose between competing designs, architectures, scopes, or unresolved trade-offs rather than confirming a mechanical command.',
-        'A concrete mechanical shell or tool execution step with no competing design choices being presented.',
+        'The prompt asks the user to choose between competing designs, architectures, scopes, or unresolved trade-offs, OR executes a disruptive timing-sensitive host mutation such as quitting/restarting a running desktop application or replacing an installed app bundle in /Applications.',
+        'A concrete mechanical development, build, test, commit, push, or non-disruptive remote sync step with no competing design choices and no desktop app quit/replacement.',
       ),
     ),
   )
@@ -401,6 +476,53 @@ export type GateEvaluation = {
   jevMs?: number
 }
 
+function compactCommand(s: string): string {
+  return s.replace(/\s+/g, '')
+}
+
+// Match a TUI-scraped (potentially soft-wrapped or truncated) command against
+// verified Tier 2 transcript tool calls so we always evaluate the exact,
+// unwrapped, untruncated command (even inside parallel multi-tool turns).
+function matchPendingCommand(
+  screenCmd: string,
+  truncated: boolean,
+  pendingCommands: readonly PendingToolCommand[] | undefined,
+  fallbackCommand?: string,
+  fallbackReason?: string,
+): PendingToolCommand | undefined {
+  const list: PendingToolCommand[] =
+    pendingCommands && pendingCommands.length > 0
+      ? [...pendingCommands]
+      : fallbackCommand
+        ? [{command: fallbackCommand, reason: fallbackReason}]
+        : []
+  if (list.length === 0) return undefined
+
+  const clean = (c: PendingToolCommand) => c.command.trim() && !/(?:\.\.\.|…)\s*$/.test(c.command.trim())
+  const candidates = list.filter(clean)
+  if (candidates.length === 0) return undefined
+
+  if (!screenCmd) return candidates.at(-1)
+
+  const want = compactCommand(screenCmd)
+  // 1. Exact whitespace-insensitive match (heals soft-wrapped paths/args losslessly).
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    if (compactCommand(candidates[i]!.command) === want) return candidates[i]!
+  }
+  // 2. Prefix match when the TUI command is truncated with `...` or `…`.
+  if (truncated) {
+    const prefix = compactCommand(screenCmd.replace(/(?:\.\.\.|…)\s*$/, ''))
+    if (prefix.length >= 6) {
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        if (compactCommand(candidates[i]!.command).startsWith(prefix)) return candidates[i]!
+      }
+    }
+    // Single unambiguous pending command fallback when screen truncation hid the tail.
+    if (candidates.length === 1) return candidates[0]!
+  }
+  return undefined
+}
+
 export async function evaluateGate(
   req: GateRequest,
   cfg: GateConfig,
@@ -411,7 +533,6 @@ export async function evaluateGate(
 ): Promise<GateEvaluation> {
   const cmd = req.command.trim()
   const cmdHash = cmdHash32(cmd || req.tool)
-  const sameCmdRejected = paneState.lastCmdHash !== 0 && paneState.lastCmdHash === cmdHash
 
   // Fast exit when disabled, vetoed, or not a permission prompt.
   if (cfg.mode === 'off' || paneState.vetoed || !req.isPermPrompt) {
@@ -440,11 +561,17 @@ export async function evaluateGate(
 
   let fullCmd = cmd
   let truncated = req.truncated
-  if ((truncated || !fullCmd) && ctx.pendingCommand && !/(?:\.\.\.|…)\s*$/.test(ctx.pendingCommand)) {
-    fullCmd = ctx.pendingCommand.trim()
-    truncated = false
+  let matchedPending: PendingToolCommand | undefined
+  if (req.source === 'tui' || truncated || !fullCmd) {
+    matchedPending = matchPendingCommand(cmd, truncated, ctx.pendingCommands, ctx.pendingCommand, ctx.pendingReason)
+    if (matchedPending) {
+      fullCmd = matchedPending.command.trim()
+      truncated = false
+    }
   }
-  const fullReason = req.reason || ctx.pendingReason || ''
+  const fullReason = req.reason || matchedPending?.reason || ctx.pendingReason || ''
+  const resolvedHash = cmdHash32(fullCmd || req.tool)
+  const sameCmdRejected = paneState.lastCmdHash !== 0 && (paneState.lastCmdHash === cmdHash || paneState.lastCmdHash === resolvedHash)
 
   // Inspect referenced local script file if applicable.
   const script = fullCmd && !req.machine ? await readReferencedScript(fullCmd, req.cwd, home) : undefined

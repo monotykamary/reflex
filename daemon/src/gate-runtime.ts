@@ -8,6 +8,7 @@ import {chmodSync, existsSync, unlinkSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
 import {join} from 'node:path'
 import * as Core from './core.ts'
+import {normalizeProfile} from './context.ts'
 import {paneMachine} from './folders.ts'
 import {
   analyzeScreenPrompt,
@@ -17,12 +18,15 @@ import {
   type GateConfig,
   type GateEvaluation,
   type GateRequest,
+  type ScreenPromptAnalysis,
 } from './gate.ts'
 import {
   type AwayMode,
   canFireGatePress,
+  cmdHash32,
   EMPTY_PANE_GATE,
   type GateMode,
+  type GateVerdict,
   type PaneGateState,
   shouldMaskBlockedForUi,
   stepPaneGate,
@@ -61,10 +65,23 @@ export type GateHost = {
 const MAX_RECENT = 30
 const MAX_SENT_HISTORY = 4
 const HOOK_DEDUPE_MS = 4000
+const HOOK_ESCALATION_DEDUPE_MS = 15000
 const EVAL_MASK_MAX_MS = 8000
 const SETTLED_GRACE_MS = 2500
 const REMOTE_GRACE_MS = 3000
 const PAINT_GRACE_MS = 1200
+
+function compactCmdHash(cmd: string): number {
+  const t = cmd.replace(/\s+/g, '')
+  return t ? cmdHash32(t) : 0
+}
+
+function tuiPromptSig(optsSig: string, analysis: ScreenPromptAnalysis): string {
+  if (!optsSig) return ''
+  if (!analysis.isPermissionPrompt) return optsSig
+  const h = compactCmdHash(analysis.command || analysis.reason)
+  return h ? `${optsSig}#${h}` : optsSig
+}
 
 function parseMode(s: string, fallback: GateMode): GateMode {
   return s === 'off' || s === 'harmless' || s === 'intent' ? s : fallback
@@ -105,9 +122,10 @@ export class GateRuntime {
   private idleSec = 0
   private panes = new Map<string, PaneGateState>()
   private sentHistory = new Map<string, string[]>()
-  private seenPrompts = new Map<string, string>() // pane -> `${seq}|${optsSig}`
+  private seenPrompts = new Map<string, string>() // pane -> `${seq}|${promptSig}`
   private inFlight = new Set<string>()
   private hookHandledAt = new Map<string, number>() // pane -> epoch ms
+  private hookLastDecision = new Map<string, {at: number; verdict: GateVerdict; compactHash: number}>()
   private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
   private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private hookInFlight = new Map<string, {count: number; until: number}>()
@@ -177,6 +195,7 @@ export class GateRuntime {
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
     this.pendingSteerText.delete(pane)
+    this.hookLastDecision.delete(pane)
     this.clearPaneMaskState(pane)
     if (text && text.trim()) {
       const prev = this.sentHistory.get(pane) ?? []
@@ -193,6 +212,7 @@ export class GateRuntime {
       this.pendingTimers.delete(pane)
     }
     this.pendingSteerText.delete(pane)
+    this.hookLastDecision.delete(pane)
     this.clearPaneMaskState(pane)
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'veto'}))
@@ -276,7 +296,7 @@ export class GateRuntime {
         Js.arr(
           this.recent.map((e) =>
             Js.obj([
-              Js.kv('at', Js.num(e.at)),
+              Js.kv('at', Js.nat(Math.max(0, Math.floor(e.at)))),
               Js.kv('pane', Js.str(e.pane)),
               Js.kv('harness', Js.str(e.harness)),
               Js.kv('source', Js.str(e.source)),
@@ -379,7 +399,7 @@ export class GateRuntime {
     const live = pane ? Core.findAgent(agents, pane) : undefined
 
     const harness = t('harness') || live?.kind || 'unknown'
-    const profile = t('profile') || live?.profile || ''
+    const profile = normalizeProfile(t('profile')) || normalizeProfile(live?.profile || '')
     const session = t('session') || live?.session || ''
     const cwd = t('cwd') || live?.cwd || ''
     const machine = pane ? paneMachine(pane) : ''
@@ -453,13 +473,19 @@ export class GateRuntime {
     }
 
     if (pane) {
-      this.hookHandledAt.set(pane, Date.now())
+      const doneAt = Date.now()
+      this.hookHandledAt.set(pane, doneAt)
+      this.hookLastDecision.set(pane, {
+        at: doneAt,
+        verdict: ev.verdict,
+        compactHash: compactCmdHash(ev.command || command),
+      })
       if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
         this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
       }
       if (!this.cfg.shadow) {
         if (ev.verdict === 'approve' || ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
-          const until = Date.now() + SETTLED_GRACE_MS
+          const until = doneAt + SETTLED_GRACE_MS
           this.hookSettledUntil.set(pane, until)
           this.scheduleUnmask(pane, until)
         } else {
@@ -531,22 +557,47 @@ export class GateRuntime {
     if (this.cfg.mode === 'off') return
 
     // 3. Evaluate newly blocked panes owned by this Mac (Codex, unhooked panes, owned cloud boxes).
+    const now = Date.now()
+    for (const [pane, dec] of this.hookLastDecision) {
+      if (now - dec.at >= HOOK_ESCALATION_DEDUPE_MS) this.hookLastDecision.delete(pane)
+    }
     for (const a of agents) {
       if (!Core.isBlocked(a.status) || !a.screen) continue
       if (!this.ownsPane(a.pane)) continue
       if (this.inFlight.has(a.pane)) continue
-      const recentHook = this.hookHandledAt.get(a.pane)
-      if (recentHook && Date.now() - recentHook < HOOK_DEDUPE_MS) continue
 
       const opts = Core.options(a.screen, a.pane)
       const optsSig = Core.optsSig(opts)
       if (!optsSig) continue
-      const promptKey = `${a.seq}|${optsSig}`
-      if (this.seenPrompts.get(a.pane) === promptKey) continue
-      this.seenPrompts.set(a.pane, promptKey)
 
       const analysis = analyzeScreenPrompt(a.screen, opts)
-      if (!analysis.isPermissionPrompt) continue
+      const promptSig = tuiPromptSig(optsSig, analysis)
+      const promptKey = `${a.seq}|${promptSig}`
+      if (this.seenPrompts.get(a.pane) === promptKey) continue
+
+      if (!analysis.isPermissionPrompt) {
+        this.seenPrompts.set(a.pane, promptKey)
+        continue
+      }
+
+      // If a hook already evaluated and escalated this prompt to the user, mark it
+      // seen + escalated immediately so the TUI watcher never re-evaluates or flashes
+      // it once HOOK_DEDUPE_MS elapses.
+      const lastHook = this.hookLastDecision.get(a.pane)
+      if (lastHook && lastHook.verdict === 'ask' && now - lastHook.at < HOOK_ESCALATION_DEDUPE_MS) {
+        const scrHash = compactCmdHash(analysis.command)
+        if (!scrHash || !lastHook.compactHash || scrHash === lastHook.compactHash || now - lastHook.at < HOOK_DEDUPE_MS) {
+          this.seenPrompts.set(a.pane, promptKey)
+          this.escalatedPrompts.set(a.pane, promptKey)
+          this.hookLastDecision.delete(a.pane)
+          continue
+        }
+      }
+
+      const recentHook = this.hookHandledAt.get(a.pane)
+      if (recentHook && now - recentHook < HOOK_DEDUPE_MS) continue
+
+      this.seenPrompts.set(a.pane, promptKey)
 
       const hardNever = checkHardNever(analysis.command).blocked
       const canMaskEval =
@@ -564,7 +615,7 @@ export class GateRuntime {
       }
 
       this.inFlight.add(a.pane)
-      void this.evaluateTuiPane(a, opts, optsSig, promptKey, analysis).finally(() => {
+      void this.evaluateTuiPane(a, opts, promptSig, promptKey, analysis).finally(() => {
         this.inFlight.delete(a.pane)
         if (this.tuiBusyUntil.get(a.pane)?.promptKey === promptKey) {
           this.tuiBusyUntil.delete(a.pane)
@@ -585,13 +636,14 @@ export class GateRuntime {
       if (!Core.isBlocked(a.status)) return a
       const opts = a.screen ? Core.options(a.screen, a.pane) : []
       const optsSig = Core.optsSig(opts)
-      const promptKey = optsSig ? `${a.seq}|${optsSig}` : ''
+      let promptKey = ''
       let nonPermPrompt = false
       let hardNever = false
       let remoteEligible = false
       if (optsSig) {
         this.paintGrace.delete(a.pane)
         const analysis = analyzeScreenPrompt(a.screen, opts)
+        promptKey = `${a.seq}|${tuiPromptSig(optsSig, analysis)}`
         nonPermPrompt = !analysis.isPermissionPrompt
         hardNever = analysis.isPermissionPrompt && checkHardNever(analysis.command).blocked
         remoteEligible = analysis.isPermissionPrompt && !analysis.truncated && Boolean(analysis.oneTimeYesKey)
@@ -645,7 +697,7 @@ export class GateRuntime {
   private async evaluateTuiPane(
     a: Agent,
     opts: ReturnType<typeof Core.options>,
-    optsSig: string,
+    promptSig: string,
     promptKey: string,
     analysis: ReturnType<typeof analyzeScreenPrompt>,
   ) {
@@ -653,7 +705,7 @@ export class GateRuntime {
       source: 'tui',
       harness: a.kind || 'unknown',
       pane: a.pane,
-      profile: a.profile,
+      profile: normalizeProfile(a.profile),
       session: a.session,
       cwd: a.cwd,
       machine: paneMachine(a.pane),
@@ -674,8 +726,10 @@ export class GateRuntime {
     const stillMatches = (): boolean => {
       const cur = Core.findAgent(this.host.agents(), a.pane)
       if (!cur) return false
-      const curOpts = Core.optsSig(Core.options(cur.screen, cur.pane))
-      return canFireGatePress(cur.status, cur.seq, curOpts, a.seq, optsSig, this.paneState(a.pane).vetoed)
+      const curOptsList = Core.options(cur.screen, cur.pane)
+      const curOptsSig = Core.optsSig(curOptsList)
+      const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList)) : ''
+      return canFireGatePress(cur.status, cur.seq, curPromptSig, a.seq, promptSig, this.paneState(a.pane).vetoed)
     }
 
     if (!stillMatches()) {

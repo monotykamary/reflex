@@ -11,6 +11,7 @@ mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli" "$HOME/.claude" 
 mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
 mkdir -p "$HOME/.reflex/profiles/agy/custom/home/.gemini/config"
 mkdir -p "$HOME/.reflex/profiles/claude/work/claude"
+mkdir -p "$HOME/.reflex/profiles/opencode/work/home/.config/opencode/plugins"
 ln -s "$HOME/.gemini/config" "$HOME/.reflex/profiles/agy/work/home/.gemini/config"
 
 # Pre-existing user configs that must be preserved verbatim across install & uninstall.
@@ -85,7 +86,63 @@ assert len(pre) == 2, f"expected user Write hook + 1 deduped reflex-gate hook, g
 
 assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
+assert os.path.isfile(os.path.join(home, ".reflex/profiles/opencode/work/home/.config/opencode/plugins/reflex-gate.ts"))
 assert os.path.islink(os.path.join(home, ".local/bin/reflex-gate"))
+PY
+
+# 2b. Verify agy hook normalizes REFLEX_HARNESS_PROFILE, parses BypassSandbox ("false" vs true, camelCase), and resolves profiled HOME.
+python3 - "$d" <<'PY'
+import json, os, socket, subprocess, threading
+
+d = __import__("sys").argv[1]
+sock_path = os.path.join(d, "gate.sock")
+seen = []
+
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+srv.listen(4)
+
+def serve():
+    for _ in range(4):
+        conn, _ = srv.accept()
+        raw = conn.recv(65536).decode("utf-8").strip()
+        seen.append(json.loads(raw))
+        conn.sendall(b'{"ok":true,"decision":"allow","reason":"ok"}\n')
+        conn.close()
+
+t = threading.Thread(target=serve, daemon=True)
+t.start()
+
+env = os.environ.copy()
+env["HC_TERMINAL_ID"] = "t9"
+env["REFLEX_GATE_SOCKET"] = sock_path
+env["REFLEX_HARNESS_PROFILE"] = "agy[work]"
+env["HOME"] = os.path.join(d, "home/.reflex/profiles/agy/work/home")
+
+payloads = [
+    ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": "false"}}}),
+    ("agy", {"toolCall": {"name": "run_command", "args": {"commandLine": "git push", "bypassSandbox": True}}}),
+    ("agy", {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
+    ("claude", {"tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
+]
+for h, p in payloads:
+    penv = env.copy()
+    if h == "claude":
+        penv["REFLEX_HARNESS_PROFILE"] = "claude[work]"
+    r = subprocess.run(["sh", "scripts/reflex-gate.sh", h], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
+    out = json.loads(r.stdout)
+    if h == "agy":
+        assert out["decision"] == "allow", out
+    else:
+        assert out["hookSpecificOutput"]["permissionDecision"] == "allow", out
+
+t.join(timeout=3)
+srv.close()
+assert len(seen) == 4, seen
+assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
+assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
+assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]
+assert seen[3]["harness"] == "claude" and seen[3]["profile"] == "work" and seen[3]["command"] == "swift test" and seen[3]["sandboxed"] is False, seen[3]
 PY
 
 # 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
@@ -119,6 +176,7 @@ piGate({ on: () => { reg++; } });
 if (reg !== 1) throw new Error("pi hook did not register inside Reflex");
 const oc2 = await ocGate({ directory: "/tmp" });
 if (typeof oc2["tool.execute.before"] !== "function") throw new Error("opencode hook did not register inside Reflex");
+if (typeof oc2["chat.message"] !== "function") throw new Error("opencode chat.message hook missing");
 '
 
 echo "gate-hooks: ok"

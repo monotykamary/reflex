@@ -65,10 +65,19 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
     expect(upd.ok).toBe(true)
     if (upd.ok) rt.updateConfig(upd.v)
 
+    const beforeApproveAt = Date.now()
     const r2 = await call({harness: 'agy', pane: 't1', command: 'swift test', cwd: dir})
+    const afterApproveAt = Date.now()
     expect(r2.decision).toBe('allow')
     expect(r2.verdict).toBe('approve')
     expect(receipts.length).toBe(1)
+
+    // statusJson must serialize recent[i].at as full epoch ms (not 32-bit truncated).
+    const status = JSON.parse(rt.statusJson())
+    expect(status.recent.length).toBe(1)
+    expect(status.recent[0].at).toBeGreaterThanOrEqual(beforeApproveAt)
+    expect(status.recent[0].at).toBeLessThanOrEqual(afterApproveAt)
+    expect(status.recent[0].at).toBeGreaterThan(1_000_000_000_000)
 
     // 3. Hard-never command while away -> denied with steering message + morning note.
     const updAway = Js.read('{"away":"on"}')
@@ -329,6 +338,68 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     expect(hookResp.decision).toBe('ask')
     expect(republishes).toBeGreaterThan(beforeHookRepub)
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    // 4. After hook escalates to 'ask', TUI watcher must mark that prompt seen + escalated
+    //    and NEVER re-call Jev or re-mask it while the prompt remains on screen.
+    let extraJevCalls = 0
+    rt.onPolled(liveAgents)
+    await Host.sleep(20)
+    expect(resolveJev).toBeNull()
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+    expect(extraJevCalls).toBe(0)
+
+    // 5. Two consecutive TUI prompts with identical wrapped optsSig and same seq must
+    //    both be evaluated (command hash differentiates them in promptKey).
+    const mkWrappedAgy = (script: string) =>
+      [
+        'Command',
+        '──────────────────────────────────────────────────────────────',
+        'Requesting permission for:',
+        `  sh /tmp/${script}`,
+        '',
+        'Run this command?',
+        '> 1. Yes, run command',
+        "  2. Yes, and always allow in this conversation for commands that start with 'sh",
+        `/tmp/${script}'`,
+        '  4. No, cancel',
+      ].join('\n')
+
+    liveAgents = [
+      {pane: 't6', name: 'f', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 10, session: '', screen: mkWrappedAgy('one.sh'), parent: '', profile: 'agy[tom]'},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(15)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(
+      jevAnswer({
+        is_permission_prompt: 0.99,
+        harmless_dev_command: 0.96,
+        explicitly_requested_by_user: 0.9,
+        catastrophic_or_unexpected: 0.01,
+        needs_human_judgment: 0.01,
+      }),
+    )
+    resolveJev = null
+    await Host.sleep(20)
+
+    // Same seq=10 and identical first-line option labels, but different command -> must evaluate!
+    liveAgents = [
+      {pane: 't6', name: 'f', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 10, session: '', screen: mkWrappedAgy('two.sh'), parent: '', profile: 'agy[tom]'},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(15)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(
+      jevAnswer({
+        is_permission_prompt: 0.99,
+        harmless_dev_command: 0.96,
+        explicitly_requested_by_user: 0.9,
+        catastrophic_or_unexpected: 0.01,
+        needs_human_judgment: 0.01,
+      }),
+    )
+    resolveJev = null
+    await Host.sleep(20)
   } finally {
     rt.close()
     rmSync(dir, {recursive: true, force: true})

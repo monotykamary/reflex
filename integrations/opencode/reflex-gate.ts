@@ -8,9 +8,19 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+function realHome() {
+  return os.homedir().replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
+}
+
+function normalizeProfile(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  const m = /^[^[\]]+\[([^\]]*)\]$/.exec(s);
+  return m ? m[1].trim() : s;
+}
+
 function gateSocket() {
   if (process.env.REFLEX_GATE_SOCKET) return process.env.REFLEX_GATE_SOCKET;
-  const data = process.env.REFLEX_DATA || path.join(os.homedir(), "Library", "Application Support", "Reflex");
+  const data = process.env.REFLEX_DATA || path.join(realHome(), "Library", "Application Support", "Reflex");
   return path.join(data, "gate.sock");
 }
 
@@ -43,12 +53,42 @@ function queryGate(sock, payload) {
   });
 }
 
+function extractUserText(output) {
+  const parts = Array.isArray(output?.parts) ? output.parts : [];
+  const texts = [];
+  for (const p of parts) {
+    if (p && p.type === "text" && typeof p.text === "string" && p.text.trim()) {
+      texts.push(p.text.trim());
+    }
+  }
+  if (texts.length > 0) return texts.join("\n").slice(0, 600);
+  const msg = output?.message;
+  if (typeof msg?.text === "string" && msg.text.trim()) return msg.text.trim().slice(0, 600);
+  return "";
+}
+
 export const ReflexGatePlugin = async ({ directory }) => {
   // Strictly inert outside a Reflex-managed terminal.
   const pane = process.env.HC_TERMINAL_ID || process.env.HERDR_PANE_ID || "";
   if (!pane) return {};
 
+  const lastUserBySession = new Map();
+  let lastUserFallback = "";
+
   return {
+    "chat.message": async (input, output) => {
+      const txt = extractUserText(output);
+      if (!txt) return;
+      lastUserFallback = txt;
+      const sid = typeof input?.sessionID === "string" ? input.sessionID : "";
+      if (sid) {
+        if (lastUserBySession.size >= 32) {
+          const oldest = lastUserBySession.keys().next().value;
+          if (oldest !== undefined) lastUserBySession.delete(oldest);
+        }
+        lastUserBySession.set(sid, txt);
+      }
+    },
     "tool.execute.before": async (input, output) => {
       const tool = input?.tool || "";
       if (tool !== "bash") return;
@@ -58,15 +98,17 @@ export const ReflexGatePlugin = async ({ directory }) => {
       const sock = gateSocket();
       if (!fs.existsSync(sock)) return;
 
+      const sid = typeof input?.sessionID === "string" ? input.sessionID : "";
       const resp = await queryGate(sock, {
         harness: "opencode",
         pane,
-        profile: process.env.REFLEX_HARNESS_PROFILE || "",
-        session: input?.sessionID || "",
+        profile: normalizeProfile(process.env.REFLEX_HARNESS_PROFILE || ""),
+        session: sid,
         cwd: directory || process.cwd(),
         tool: "bash",
         command: cmd,
         reason: output?.args?.description || "",
+        lastUserInput: (sid && lastUserBySession.get(sid)) || lastUserFallback,
       });
       if (resp && resp.decision === "deny") {
         throw new Error(resp.reason || "Blocked by Reflex permission gate.");

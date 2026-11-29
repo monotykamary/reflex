@@ -1134,8 +1134,9 @@ private struct GateDecisionRow: View {
         return base
     }
 
-    private var ago: String {
-        Memory.relative(Date(timeIntervalSince1970: Double(event.at) / 1000))
+    private var ago: String? {
+        guard event.at >= 1_000_000_000_000 else { return nil }
+        return Memory.relative(Date(timeIntervalSince1970: Double(event.at) / 1000))
     }
 
     var body: some View {
@@ -1172,11 +1173,13 @@ private struct GateDecisionRow: View {
                             .foregroundStyle(.tertiary)
                             .monospacedDigit()
                     }
-                    Text(ago)
-                        .font(.system(size: 10))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(.tertiary)
+                    if let ago {
+                        Text(ago)
+                            .font(.system(size: 10))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(.tertiary)
+                    }
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
