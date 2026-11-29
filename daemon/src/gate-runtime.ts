@@ -66,6 +66,8 @@ export type GateHost = {
 type HookDecision = {
   at: number
   verdict: GateVerdict
+  hookDecision: 'allow' | 'deny' | 'ask'
+  hookEvent: string
   compactHash: number
   command: string
   reason: string
@@ -80,18 +82,56 @@ type PaneHookContext = {
 
 const MAX_RECENT = 30
 const MAX_SENT_HISTORY = 8
-const MAX_HOOK_DECISIONS = 8
+const MAX_HOOK_DECISIONS = 16
 const HOOK_DEDUPE_MS = 4000
-const HOOK_APPROVE_FALLBACK_MS = 1200
-const HOOK_ESCALATION_DEDUPE_MS = 15000
+const HOOK_APPROVE_FALLBACK_MS = 800
+const HOOK_DECISION_TTL_MS = 90000
+const HOOK_EVENT_DEDUPE_MS = 10000
 const EVAL_MASK_MAX_MS = 8000
 const SETTLED_GRACE_MS = 2500
 const REMOTE_GRACE_MS = 3000
 const PAINT_GRACE_MS = 1200
 
+function compactCmd(cmd: string): string {
+  return cmd.replace(/\s+/g, '')
+}
+
 function compactCmdHash(cmd: string): number {
-  const t = cmd.replace(/\s+/g, '')
+  const t = compactCmd(cmd)
   return t ? cmdHash32(t) : 0
+}
+
+// Match a TUI-scraped (possibly wrapped or ellipsized) command against a verified
+// full hook command: exact compact match first, else unambiguous prefix match.
+function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, now: number): number {
+  const scr = compactCmd(screenCmd)
+  if (!scr) return -1
+  // 1. Exact compact match (newest wins).
+  for (let i = decs.length - 1; i >= 0; i--) {
+    const d = decs[i]!
+    if (now - d.at >= HOOK_DECISION_TTL_MS) continue
+    if (compactCmd(d.command) === scr) return i
+  }
+  // 2. Prefix / ellipsized match: only accept when unambiguous across distinct commands.
+  const ellipsized = /(?:\.\.\.|…)\s*$/.test(screenCmd.trim())
+  const prefix = compactCmd(screenCmd.replace(/(?:\.\.\.|…)\s*$/, ''))
+  if (prefix.length < (ellipsized ? 8 : 20)) return -1
+  let hitIdx = -1
+  let hitHash = 0
+  for (let i = decs.length - 1; i >= 0; i--) {
+    const d = decs[i]!
+    if (now - d.at >= HOOK_DECISION_TTL_MS) continue
+    if (compactCmd(d.command).startsWith(prefix)) {
+      if (hitIdx < 0) {
+        hitIdx = i
+        hitHash = d.compactHash
+      } else if (d.compactHash !== hitHash) {
+        // Two different recent hook commands share this prefix -> ambiguous, don't bridge.
+        return -1
+      }
+    }
+  }
+  return hitIdx
 }
 
 function tuiPromptSig(optsSig: string, analysis: ScreenPromptAnalysis): string {
@@ -418,6 +458,7 @@ export class GateRuntime {
     const live = pane ? Core.findAgent(agents, pane) : undefined
 
     const harness = t('harness') || live?.kind || 'unknown'
+    const hookEvent = t('hookEvent')
     const profile = normalizeProfile(t('profile')) || normalizeProfile(live?.profile || '')
     const session = t('session') || live?.session || ''
     const cwd = t('cwd') || live?.cwd || ''
@@ -428,6 +469,7 @@ export class GateRuntime {
     const transcriptPath = t('transcriptPath')
     const lastUserInput = t('lastUserInput')
     const sandboxed = Js.asBool(Js.get(body, 'sandboxed'))
+    const awayOnly = Js.asBool(Js.get(body, 'awayOnly'))
 
     // Cache verified hook metadata (transcriptPath/profile/session/cwd) for this pane
     // so any later TUI fallback on the same pane gets full Tier 2 context too.
@@ -442,26 +484,63 @@ export class GateRuntime {
       })
     }
 
-    // Fast no-op when gate is off.
-    if (this.cfg.mode === 'off') {
-      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('gate off'))])
-    }
-
-    // Commands already running inside the harness's OS sandbox (e.g. agy with
-    // BypassSandbox=false) don't need a Jev call unless they trip hard-never.
-    if (sandboxed && !checkHardNever(command).blocked) {
-      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
-    }
-
-    if (pane) this.hookHandledAt.set(pane, Date.now())
-
-    // If lastUserInput changed since our last seen prompt for this pane, treat as a new user turn.
+    // Keep user-turn intent fresh even on fast pass-through hooks (e.g. opencode/pi while Present).
     if (pane && lastUserInput) {
       const prev = this.sentHistory.get(pane)
       if (!prev || prev[prev.length - 1] !== lastUserInput.trim()) {
         this.noteUserTurn(pane, lastUserInput)
       }
     }
+
+    // Fast no-op when gate is off.
+    if (this.cfg.mode === 'off') {
+      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('gate off'))])
+    }
+
+    const away = this.isAway()
+
+    // Zero-Jev pass-throughs:
+    // 1. Commands already inside the harness's OS sandbox (agy BypassSandbox=false) unless hard-never.
+    if (sandboxed && !checkHardNever(command).blocked) {
+      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
+    }
+
+    // 2. Deny-only harnesses (pi, opencode) and away-only pre-hooks (claude PreToolUse when
+    //    PermissionRequest handles interactive prompts): while Present, Reflex never denies,
+    //    so skip Jev completely (0 calls, 0 latency).
+    if (!away && (awayOnly || harness === 'pi' || harness === 'opencode')) {
+      return Js.obj([
+        Js.kv('ok', 'true'),
+        Js.kv('decision', Js.str('ask')),
+        Js.kv('verdict', Js.str('ask')),
+        Js.kv('reason', Js.str(awayOnly ? 'present pass-through (away-only pre-hook)' : 'present pass-through (deny-only harness)')),
+      ])
+    }
+
+    // 3. Deduplicate Claude PermissionRequest if PreToolUse already evaluated the exact same
+    //    command moments ago (e.g. while Away and PreToolUse returned 'ask').
+    if (pane && hookEvent === 'PermissionRequest') {
+      const now = Date.now()
+      const h = compactCmdHash(command)
+      const prevDecs = this.hookDecisions.get(pane)
+      if (h !== 0 && prevDecs) {
+        for (let i = prevDecs.length - 1; i >= 0; i--) {
+          const d = prevDecs[i]!
+          if (now - d.at < HOOK_EVENT_DEDUPE_MS && d.hookEvent === 'PreToolUse' && d.compactHash === h) {
+            return Js.obj([
+              Js.kv('ok', 'true'),
+              Js.kv('decision', Js.str(d.hookDecision)),
+              Js.kv('verdict', Js.str(d.verdict)),
+              Js.kv('rawVerdict', Js.str(d.verdict)),
+              Js.kv('reason', Js.str(d.reason)),
+              Js.kv('summary', Js.str(d.reason)),
+            ])
+          }
+        }
+      }
+    }
+
+    if (pane) this.hookHandledAt.set(pane, Date.now())
 
     const req: GateRequest = {
       source: 'hook',
@@ -483,7 +562,6 @@ export class GateRuntime {
     }
 
     const paneState = pane ? this.paneState(pane) : EMPTY_PANE_GATE
-    const away = this.isAway()
     const hardNever = checkHardNever(command).blocked
     const maskHook = Boolean(pane && !this.cfg.shadow && !paneState.vetoed && !(hardNever && !away))
     if (maskHook && pane) {
@@ -507,13 +585,15 @@ export class GateRuntime {
     if (pane) {
       const doneAt = Date.now()
       this.hookHandledAt.set(pane, doneAt)
-      const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => doneAt - d.at < HOOK_ESCALATION_DEDUPE_MS)
+      const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => doneAt - d.at < HOOK_DECISION_TTL_MS)
       prevDecs.push({
         at: doneAt,
         verdict: ev.verdict,
+        hookDecision: ev.hookDecision,
+        hookEvent,
         compactHash: compactCmdHash(ev.command || command),
         command: ev.command || command,
-        reason: ev.reason,
+        reason: ev.steer ?? ev.reason,
       })
       this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
       if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
@@ -596,7 +676,7 @@ export class GateRuntime {
     const now = Date.now()
     const approveFallbackMs = this.host.hookApproveFallbackMs ?? HOOK_APPROVE_FALLBACK_MS
     for (const [pane, decs] of this.hookDecisions) {
-      const fresh = decs.filter((d) => now - d.at < HOOK_ESCALATION_DEDUPE_MS)
+      const fresh = decs.filter((d) => now - d.at < HOOK_DECISION_TTL_MS)
       if (fresh.length === 0) this.hookDecisions.delete(pane)
       else if (fresh.length !== decs.length) this.hookDecisions.set(pane, fresh)
     }
@@ -620,50 +700,49 @@ export class GateRuntime {
       }
 
       // Bridge recent hook decisions onto TUI prompts on the same pane (supporting
-      // parallel multi-tool batches via the per-pane ring buffer):
+      // parallel multi-tool batches and wrapped/ellipsized long commands):
       // - Hook 'ask' -> mark seen + escalated immediately (no re-eval, no flash).
-      // - Hook 'approve' -> if the harness still shows a TUI prompt for the exact
-      //   same command after a short grace, press one-time Yes instead of re-scoring.
+      // - Hook 'approve' -> if the harness still shows a TUI prompt for the same
+      //   command after a short grace (e.g. agy BypassSandbox), press one-time Yes
+      //   directly without calling Jev a second time or logging a duplicate tui row.
       const scrHash = compactCmdHash(analysis.command)
       const decs = this.hookDecisions.get(a.pane)
       if (decs && decs.length > 0) {
-        let askIdx = -1
-        let approveIdx = -1
-        for (let i = decs.length - 1; i >= 0; i--) {
-          const d = decs[i]!
-          if (now - d.at >= HOOK_ESCALATION_DEDUPE_MS) continue
-          if (d.verdict === 'ask' && askIdx < 0) {
-            if (!scrHash || !d.compactHash || scrHash === d.compactHash || now - d.at < HOOK_DEDUPE_MS) {
-              askIdx = i
-            }
-          } else if (d.verdict === 'approve' && approveIdx < 0) {
-            if (scrHash !== 0 && d.compactHash === scrHash) {
-              approveIdx = i
+        let matchIdx = findUniqueHookMatch(decs, analysis.command, now)
+        if (matchIdx < 0) {
+          // Fallback for recent hook escalations when screen command couldn't be scraped.
+          for (let i = decs.length - 1; i >= 0; i--) {
+            const d = decs[i]!
+            if (d.verdict === 'ask' && now - d.at < HOOK_DEDUPE_MS) {
+              matchIdx = i
+              break
             }
           }
         }
-        if (askIdx >= 0 && (approveIdx < 0 || decs[askIdx]!.at >= decs[approveIdx]!.at)) {
-          this.seenPrompts.set(a.pane, promptKey)
-          this.escalatedPrompts.set(a.pane, promptKey)
-          decs.splice(askIdx, 1)
-          if (decs.length === 0) this.hookDecisions.delete(a.pane)
-          continue
-        }
-        if (approveIdx >= 0) {
-          const dec = decs[approveIdx]!
-          const canBridge =
-            !this.cfg.shadow &&
-            !analysis.truncated &&
-            Boolean(analysis.oneTimeYesKey) &&
-            !this.paneState(a.pane).vetoed &&
-            !checkHardNever(analysis.command).blocked
-          if (canBridge) {
-            if (now - dec.at < approveFallbackMs) continue
+        if (matchIdx >= 0) {
+          const dec = decs[matchIdx]!
+          if (dec.verdict === 'ask') {
             this.seenPrompts.set(a.pane, promptKey)
-            decs.splice(approveIdx, 1)
+            this.escalatedPrompts.set(a.pane, promptKey)
+            decs.splice(matchIdx, 1)
             if (decs.length === 0) this.hookDecisions.delete(a.pane)
-            this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey!, dec.command, dec.reason, false)
             continue
+          }
+          if (dec.verdict === 'approve') {
+            const canBridge =
+              !this.cfg.shadow &&
+              Boolean(analysis.oneTimeYesKey) &&
+              !this.paneState(a.pane).vetoed &&
+              !checkHardNever(dec.command).blocked &&
+              !checkHardNever(analysis.command).blocked
+            if (canBridge) {
+              if (now - dec.at < approveFallbackMs) continue
+              this.seenPrompts.set(a.pane, promptKey)
+              decs.splice(matchIdx, 1)
+              if (decs.length === 0) this.hookDecisions.delete(a.pane)
+              this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey!, dec.command, dec.reason, false)
+              continue
+            }
           }
         }
       }

@@ -545,3 +545,171 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claude PreToolUse->PermissionRequest, and bridges ellipsized agy TUI prompts safely', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-opt-'))
+  const pressed: [string, string][] = []
+  let jevCalls = 0
+  let liveAgents: Agent[] = []
+
+  const rt = new GateRuntime(
+    {
+      home: dir,
+      data: dir,
+      agents: () => liveAgents,
+      hookApproveFallbackMs: 20,
+      callJev: async () => {
+        jevCalls++
+        return (
+          '{"ready":{}}\n' +
+          JSON.stringify({
+            id: 1,
+            ok: true,
+            result: {
+              answers: {
+                is_permission_prompt: {noul: 0.99},
+                harmless_dev_command: {noul: 0.1},
+                explicitly_requested_by_user: {noul: 0.95},
+                destructive_or_unsafe: {noul: 0.05},
+                needs_human_judgment: {noul: 0.05},
+              },
+            },
+          })
+        )
+      },
+      press: async (p, k) => {
+        pressed.push([p, k])
+        return true
+      },
+      type: async () => true,
+      prompt: async () => true,
+      postNote: () => {},
+      postReceipt: () => {},
+    },
+    {mode: 'intent', away: 'off', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+  )
+
+  const hook = async (obj: Record<string, unknown>) => {
+    const p = Js.read(JSON.stringify(obj))
+    expect(p.ok).toBe(true)
+    return JSON.parse(await rt.handleHook(p.ok ? p.v : Js.EMPTY_OBJ))
+  }
+
+  try {
+    // 1. While Present: pi, opencode, and Claude awayOnly PreToolUse make ZERO Jev calls.
+    const rPi = await hook({harness: 'pi', pane: 't1', command: 'git push origin main', cwd: dir})
+    const rOc = await hook({harness: 'opencode', pane: 't2', command: 'git push origin main', cwd: dir, lastUserInput: 'Deploy release'})
+    const rClPre = await hook({harness: 'claude', hookEvent: 'PreToolUse', awayOnly: true, pane: 't3', command: 'git status', cwd: dir})
+    expect(rPi.decision).toBe('ask')
+    expect(rOc.decision).toBe('ask')
+    expect(rClPre.decision).toBe('ask')
+    expect(jevCalls).toBe(0)
+
+    // 2. While Present: Claude PermissionRequest DOES call Jev once and approves.
+    const rClPerm = await hook({
+      harness: 'claude',
+      hookEvent: 'PermissionRequest',
+      awayOnly: false,
+      pane: 't3',
+      command: 'git push origin main',
+      cwd: dir,
+      lastUserInput: 'Release it',
+    })
+    expect(rClPerm.decision).toBe('allow')
+    expect(jevCalls).toBe(1)
+
+    // 3. While Away: pi/opencode/Claude PreToolUse DO enforce safety; Claude PermissionRequest
+    //    right after PreToolUse reuses the cached decision with ZERO duplicate Jev calls!
+    const awayUpd = Js.read('{"away":"on"}')
+    if (awayUpd.ok) rt.updateConfig(awayUpd.v)
+
+    const rPiHard = await hook({harness: 'pi', pane: 't1', command: 'rm -rf /', cwd: dir})
+    expect(rPiHard.decision).toBe('deny')
+    expect(jevCalls).toBe(1) // hard-never is 0ms, 0 Jev calls
+
+    const rClAwayPre = await hook({
+      harness: 'claude',
+      hookEvent: 'PreToolUse',
+      awayOnly: true,
+      pane: 't4',
+      command: 'git push origin main',
+      cwd: dir,
+      lastUserInput: 'Release it',
+    })
+    expect(rClAwayPre.decision).toBe('allow')
+    expect(jevCalls).toBe(2)
+
+    const rClAwayPerm = await hook({
+      harness: 'claude',
+      hookEvent: 'PermissionRequest',
+      awayOnly: false,
+      pane: 't4',
+      command: 'git push origin main',
+      cwd: dir,
+    })
+    expect(rClAwayPerm.decision).toBe('allow')
+    expect(jevCalls).toBe(2) // reused PreToolUse decision — NO second Jev call!
+
+    // 4. agy hook->TUI bridge matches truncated/ellipsized long command unambiguously (0 extra Jev calls).
+    const presentUpd = Js.read('{"away":"off"}')
+    if (presentUpd.ok) rt.updateConfig(presentUpd.v)
+
+    const longCmd = "HOME=/Users/dev ssh staging-1 'caffeinate -i -- sh -s 0.1.131 abcdef0123456789' < build/install.sh"
+    const rAgy = await hook({
+      harness: 'agy',
+      hookEvent: 'PreToolUse',
+      pane: 't5',
+      command: longCmd,
+      cwd: dir,
+      lastUserInput: 'Roll out 0.1.131',
+    })
+    expect(rAgy.decision).toBe('allow')
+    expect(jevCalls).toBe(3)
+    const beforeRecent = JSON.parse(rt.statusJson()).recent.length
+
+    const ellipsizedScreen = [
+      'Command',
+      '──────────────────────────────────────────',
+      'Requesting permission for:',
+      "  HOME=/Users/dev ssh staging-1 'caffeinate -i -- sh -s 0.1.131...",
+      '',
+      'Run this command?',
+      '> 1. Yes, run command',
+      '  2. No, cancel',
+    ].join('\n')
+    liveAgents = [
+      {pane: 't5', name: 'a', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: ellipsizedScreen, parent: '', profile: ''},
+    ]
+    await Host.sleep(30)
+    rt.onPolled(liveAgents)
+    await Host.sleep(25)
+    expect(pressed).toEqual([['t5', '1']])
+    expect(jevCalls).toBe(3) // ZERO extra Jev call!
+    expect(JSON.parse(rt.statusJson()).recent.length).toBe(beforeRecent) // ZERO duplicate tui row!
+
+    // 5. Ambiguous truncated prefix shared by two different hook commands must NOT blind-bridge.
+    await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-1 echo one', cwd: dir, lastUserInput: 'Roll out'})
+    await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-2 echo two', cwd: dir, lastUserInput: 'Roll out'})
+    expect(jevCalls).toBe(5)
+    const ambigScreen = [
+      'Command',
+      '──────────────────────────────────────────',
+      'Requesting permission for:',
+      '  HOME=/Users/dev ssh box-...',
+      '',
+      'Run this command?',
+      '> 1. Yes, run command',
+      '  2. No, cancel',
+    ].join('\n')
+    liveAgents = [
+      {pane: 't6', name: 'b', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: ambigScreen, parent: '', profile: ''},
+    ]
+    await Host.sleep(30)
+    rt.onPolled(liveAgents)
+    await Host.sleep(25)
+    expect(pressed).toEqual([['t5', '1']]) // t6 was NOT blind-bridged!
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

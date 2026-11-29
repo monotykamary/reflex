@@ -166,9 +166,12 @@ def check_status():
 
     cl_f = claude_settings_files()[0]
     dc = read_json(cl_f)
-    if isinstance(dc, dict):
-        pre = (dc.get("hooks") or {}).get("PreToolUse") if isinstance(dc.get("hooks"), dict) else None
-        res["claude"] = isinstance(pre, list) and any(is_claude_entry(g) for g in pre)
+    if isinstance(dc, dict) and isinstance(dc.get("hooks"), dict):
+        pre = dc["hooks"].get("PreToolUse")
+        perm = dc["hooks"].get("PermissionRequest")
+        has_pre = isinstance(pre, list) and any(is_claude_entry(g) for g in pre)
+        has_perm = isinstance(perm, list) and any(is_claude_entry(g) for g in perm)
+        res["claude"] = has_perm or has_pre
 
     res["pi"] = os.path.isfile(pi_ext_files()[0])
     res["opencode"] = os.path.isfile(opencode_plugin_files()[0])
@@ -206,9 +209,16 @@ if sub == "install":
         clean_legacy_agy()
 
     if "claude" in targets:
-        entry = {
+        # PermissionRequest fires ONLY when Claude Code is about to show a prompt
+        # (0 Jev calls on allow-listed commands while Present). PreToolUse with
+        # --away-only adds overnight Away-mode gating even on allow-listed commands.
+        perm_entry = {
             "matcher": "Bash",
             "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude", "timeout": 20}],
+        }
+        pre_entry = {
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude --away-only", "timeout": 20}],
         }
         for p in claude_settings_files():
             d = read_json(p)
@@ -218,12 +228,13 @@ if sub == "install":
             if not isinstance(hooks, dict):
                 hooks = {}
                 d["hooks"] = hooks
-            pre = hooks.get("PreToolUse")
-            if not isinstance(pre, list):
-                pre = []
-            pre = [g for g in pre if not is_claude_entry(g)]
-            pre.append(entry)
-            hooks["PreToolUse"] = pre
+            for ev_name, entry in (("PermissionRequest", perm_entry), ("PreToolUse", pre_entry)):
+                cur = hooks.get(ev_name)
+                if not isinstance(cur, list):
+                    cur = []
+                cur = [g for g in cur if not is_claude_entry(g)]
+                cur.append(entry)
+                hooks[ev_name] = cur
             write_json(p, d)
 
     if "pi" in targets:
@@ -261,17 +272,21 @@ if sub == "uninstall":
             d = read_json(p)
             if not isinstance(d, dict) or not isinstance(d.get("hooks"), dict):
                 continue
-            pre = d["hooks"].get("PreToolUse")
-            if isinstance(pre, list):
-                kept = [g for g in pre if not is_claude_entry(g)]
-                if len(kept) != len(pre):
-                    if kept:
-                        d["hooks"]["PreToolUse"] = kept
-                    else:
-                        d["hooks"].pop("PreToolUse", None)
-                        if not d["hooks"]:
-                            d.pop("hooks", None)
-                    write_json(p, d)
+            changed = False
+            for ev_name in ("PermissionRequest", "PreToolUse"):
+                cur = d["hooks"].get(ev_name)
+                if isinstance(cur, list):
+                    kept = [g for g in cur if not is_claude_entry(g)]
+                    if len(kept) != len(cur):
+                        changed = True
+                        if kept:
+                            d["hooks"][ev_name] = kept
+                        else:
+                            d["hooks"].pop(ev_name, None)
+            if changed:
+                if not d["hooks"]:
+                    d.pop("hooks", None)
+                write_json(p, d)
 
     if "pi" in targets:
         for p in pi_ext_files():
@@ -304,11 +319,17 @@ case "$PROFILE" in
   *\[*\]) PROFILE="${PROFILE#*\[}"; PROFILE="${PROFILE%\]}" ;;
 esac
 
+AWAY_ONLY=0
+for _arg in "$@"; do
+  [ "$_arg" = "--away-only" ] && AWAY_ONLY=1
+done
+
 # Pass the script via -c (never a heredoc) so stdin stays attached to the hook payload.
 exec python3 -c '
 import json, socket, sys
 
-harness, sock_path, pane, profile = sys.argv[1:5]
+harness, sock_path, pane, profile, away_only_flag = sys.argv[1:6]
+away_only = away_only_flag == "1"
 
 try:
     raw = sys.stdin.read()
@@ -322,6 +343,7 @@ if not isinstance(data, dict):
     sys.exit(0)
 
 req = None
+hook_event = ""
 if harness == "agy":
     tc = data.get("toolCall") or data.get("tool_call") or {}
     name = str(tc.get("name") or "").lower().replace("cortex_step_type_", "")
@@ -333,8 +355,10 @@ if harness == "agy":
         sys.exit(0)
     raw_bypass = args.get("BypassSandbox") if "BypassSandbox" in args else args.get("bypassSandbox")
     bypass = raw_bypass is True or (isinstance(raw_bypass, str) and raw_bypass.strip().lower() == "true")
+    hook_event = data.get("hookEventName") or data.get("hook_event_name") or "PreToolUse"
     req = {
         "harness": "agy",
+        "hookEvent": hook_event,
         "pane": pane,
         "profile": profile,
         "session": data.get("conversationId") or data.get("conversation_id") or "",
@@ -345,6 +369,7 @@ if harness == "agy":
         "command": cmd,
         "reason": args.get("toolSummary") or args.get("tool_summary") or "",
         "sandboxed": not bypass,
+        "awayOnly": away_only,
     }
 elif harness == "claude":
     name = data.get("tool_name") or ""
@@ -354,8 +379,10 @@ elif harness == "claude":
     cmd = ti.get("command") or ""
     if not isinstance(cmd, str) or not cmd.strip():
         sys.exit(0)
+    hook_event = data.get("hook_event_name") or "PreToolUse"
     req = {
         "harness": "claude",
+        "hookEvent": hook_event,
         "pane": pane,
         "profile": profile,
         "session": data.get("session_id") or "",
@@ -366,6 +393,7 @@ elif harness == "claude":
         "command": cmd,
         "reason": ti.get("description") or "",
         "sandboxed": False,
+        "awayOnly": away_only,
     }
 else:
     sys.exit(0)
@@ -405,12 +433,23 @@ if harness == "agy":
         out["reason"] = reason
     sys.stdout.write(json.dumps(out) + "\n")
 elif harness == "claude":
-    out = {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": decision,
-            "permissionDecisionReason": reason or ("Reflex Jev gate: " + decision),
+    if hook_event == "PermissionRequest":
+        dec_obj = {"behavior": decision}
+        if decision == "deny":
+            dec_obj["message"] = reason or "Blocked by Reflex permission gate."
+        out = {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": dec_obj,
+            }
         }
-    }
+    else:
+        out = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason or ("Reflex Jev gate: " + decision),
+            }
+        }
     sys.stdout.write(json.dumps(out) + "\n")
-' "$HARNESS" "$SOCK" "$PANE" "$PROFILE"
+' "$HARNESS" "$SOCK" "$PANE" "$PROFILE" "$AWAY_ONLY"
