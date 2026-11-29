@@ -24,6 +24,7 @@ import {
   EMPTY_PANE_GATE,
   type GateMode,
   type PaneGateState,
+  shouldMaskBlockedForUi,
   stepPaneGate,
 } from './gate-policy.ts'
 import * as Host from './host.ts'
@@ -54,11 +55,16 @@ export type GateHost = {
   prompt: (pane: string, text: string) => Promise<boolean>
   postNote: (pane: string, agent: string, title: string, body: string) => void
   postReceipt: (label: string, ok: boolean, detail: string) => void
+  republish?: () => void
 }
 
 const MAX_RECENT = 30
 const MAX_SENT_HISTORY = 4
 const HOOK_DEDUPE_MS = 4000
+const EVAL_MASK_MAX_MS = 8000
+const SETTLED_GRACE_MS = 2500
+const REMOTE_GRACE_MS = 3000
+const PAINT_GRACE_MS = 1200
 
 function parseMode(s: string, fallback: GateMode): GateMode {
   return s === 'off' || s === 'harmless' || s === 'intent' ? s : fallback
@@ -104,6 +110,14 @@ export class GateRuntime {
   private hookHandledAt = new Map<string, number>() // pane -> epoch ms
   private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
   private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private hookInFlight = new Map<string, {count: number; until: number}>()
+  private hookSettledUntil = new Map<string, number>()
+  private tuiBusyUntil = new Map<string, {promptKey: string; until: number}>()
+  private tuiSettled = new Map<string, {promptKey: string; until: number}>()
+  private escalatedPrompts = new Map<string, string>() // pane -> promptKey explicitly escalated to user
+  private remoteGrace = new Map<string, {promptKey: string; until: number}>()
+  private paintGrace = new Map<string, number>()
+  private unmaskTimers = new Map<string, {until: number; timer: ReturnType<typeof setTimeout>}>()
   private recent: GateEvent[] = []
   private sockServer: Server | null = null
   readonly sockPath: string
@@ -150,6 +164,10 @@ export class GateRuntime {
     if (has('idleSec')) {
       this.idleSec = Js.asU32(Js.get(body, 'idleSec'), this.idleSec)
     }
+    if (this.cfg.mode === 'off' || this.cfg.shadow) {
+      this.clearAllMaskState()
+      this.host.republish?.()
+    }
     return this.config()
   }
 
@@ -159,6 +177,7 @@ export class GateRuntime {
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
     this.pendingSteerText.delete(pane)
+    this.clearPaneMaskState(pane)
     if (text && text.trim()) {
       const prev = this.sentHistory.get(pane) ?? []
       this.sentHistory.set(pane, [...prev, text.trim()].slice(-MAX_SENT_HISTORY))
@@ -174,8 +193,53 @@ export class GateRuntime {
       this.pendingTimers.delete(pane)
     }
     this.pendingSteerText.delete(pane)
+    this.clearPaneMaskState(pane)
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'veto'}))
+    this.host.republish?.()
+  }
+
+  private scheduleUnmask(pane: string, until: number) {
+    const existing = this.unmaskTimers.get(pane)
+    if (existing) clearTimeout(existing.timer)
+    const delay = Math.max(20, until - Date.now() + 15)
+    const timer = setTimeout(() => {
+      if (this.unmaskTimers.get(pane)?.timer === timer) {
+        this.unmaskTimers.delete(pane)
+      }
+      this.host.republish?.()
+    }, delay)
+    this.unmaskTimers.set(pane, {until, timer})
+  }
+
+  private clearUnmaskTimer(pane: string) {
+    const existing = this.unmaskTimers.get(pane)
+    if (existing) {
+      clearTimeout(existing.timer)
+      this.unmaskTimers.delete(pane)
+    }
+  }
+
+  private clearPaneMaskState(pane: string) {
+    this.hookSettledUntil.delete(pane)
+    this.tuiBusyUntil.delete(pane)
+    this.tuiSettled.delete(pane)
+    this.escalatedPrompts.delete(pane)
+    this.remoteGrace.delete(pane)
+    this.paintGrace.delete(pane)
+    this.clearUnmaskTimer(pane)
+  }
+
+  private clearAllMaskState() {
+    this.hookInFlight.clear()
+    this.hookSettledUntil.clear()
+    this.tuiBusyUntil.clear()
+    this.tuiSettled.clear()
+    this.escalatedPrompts.clear()
+    this.remoteGrace.clear()
+    this.paintGrace.clear()
+    for (const u of this.unmaskTimers.values()) clearTimeout(u.timer)
+    this.unmaskTimers.clear()
   }
 
   private paneState(pane: string): PaneGateState {
@@ -254,6 +318,7 @@ export class GateRuntime {
   close() {
     for (const timer of this.pendingTimers.values()) clearTimeout(timer)
     this.pendingTimers.clear()
+    this.clearAllMaskState()
     if (this.sockServer) {
       try {
         this.sockServer.close()
@@ -366,12 +431,41 @@ export class GateRuntime {
     }
 
     const paneState = pane ? this.paneState(pane) : EMPTY_PANE_GATE
-    const ev = await evaluateGate(req, this.cfg, this.isAway(), paneState, this.host.home, this.host.callJev)
+    const away = this.isAway()
+    const hardNever = checkHardNever(command).blocked
+    const maskHook = Boolean(pane && !this.cfg.shadow && !paneState.vetoed && !(hardNever && !away))
+    if (maskHook && pane) {
+      const until = Date.now() + EVAL_MASK_MAX_MS
+      const prev = this.hookInFlight.get(pane)
+      this.hookInFlight.set(pane, {count: (prev?.count ?? 0) + 1, until})
+      this.scheduleUnmask(pane, until)
+    }
+
+    let ev: GateEvaluation
+    try {
+      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev)
+    } finally {
+      if (maskHook && pane) {
+        const cur = this.hookInFlight.get(pane)
+        if (!cur || cur.count <= 1) this.hookInFlight.delete(pane)
+        else this.hookInFlight.set(pane, {count: cur.count - 1, until: cur.until})
+      }
+    }
 
     if (pane) {
       this.hookHandledAt.set(pane, Date.now())
       if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
         this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
+      }
+      if (!this.cfg.shadow) {
+        if (ev.verdict === 'approve' || ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
+          const until = Date.now() + SETTLED_GRACE_MS
+          this.hookSettledUntil.set(pane, until)
+          this.scheduleUnmask(pane, until)
+        } else {
+          this.hookSettledUntil.delete(pane)
+          this.host.republish?.()
+        }
       }
     }
 
@@ -415,6 +509,24 @@ export class GateRuntime {
     for (const pane of this.seenPrompts.keys()) {
       if (!blockedPanes.has(pane)) this.seenPrompts.delete(pane)
     }
+    for (const pane of this.tuiBusyUntil.keys()) {
+      if (!blockedPanes.has(pane)) this.tuiBusyUntil.delete(pane)
+    }
+    for (const pane of this.tuiSettled.keys()) {
+      if (!blockedPanes.has(pane)) this.tuiSettled.delete(pane)
+    }
+    for (const pane of this.escalatedPrompts.keys()) {
+      if (!blockedPanes.has(pane)) this.escalatedPrompts.delete(pane)
+    }
+    for (const pane of this.remoteGrace.keys()) {
+      if (!blockedPanes.has(pane)) this.remoteGrace.delete(pane)
+    }
+    for (const pane of this.paintGrace.keys()) {
+      if (!blockedPanes.has(pane)) this.paintGrace.delete(pane)
+    }
+    for (const pane of this.unmaskTimers.keys()) {
+      if (!blockedPanes.has(pane) && !this.hookInFlight.has(pane)) this.clearUnmaskTimer(pane)
+    }
 
     if (this.cfg.mode === 'off') return
 
@@ -436,15 +548,105 @@ export class GateRuntime {
       const analysis = analyzeScreenPrompt(a.screen, opts)
       if (!analysis.isPermissionPrompt) continue
 
+      const hardNever = checkHardNever(analysis.command).blocked
+      const canMaskEval =
+        !this.cfg.shadow &&
+        !analysis.truncated &&
+        Boolean(analysis.oneTimeYesKey) &&
+        !this.paneState(a.pane).vetoed &&
+        !(hardNever && !this.isAway())
+      if (canMaskEval) {
+        const until = Date.now() + EVAL_MASK_MAX_MS
+        this.tuiBusyUntil.set(a.pane, {promptKey, until})
+        this.scheduleUnmask(a.pane, until)
+      } else {
+        this.escalatedPrompts.set(a.pane, promptKey)
+      }
+
       this.inFlight.add(a.pane)
-      void this.evaluateTuiPane(a, opts, optsSig, analysis).finally(() => this.inFlight.delete(a.pane))
+      void this.evaluateTuiPane(a, opts, optsSig, promptKey, analysis).finally(() => {
+        this.inFlight.delete(a.pane)
+        if (this.tuiBusyUntil.get(a.pane)?.promptKey === promptKey) {
+          this.tuiBusyUntil.delete(a.pane)
+        }
+      })
     }
+  }
+
+  // Returns the agent list to publish to the UI (core.step / /api/state),
+  // temporarily masking blocked permission prompts as `working` while the
+  // Permission Guard evaluates or settles them so auto-approved prompts never
+  // flash in the rail, inbox, dock, or remote views.
+  maskForUi(agents: readonly Agent[]): Agent[] {
+    if (this.cfg.mode === 'off' || this.cfg.shadow) return [...agents]
+    const now = Date.now()
+    const away = this.isAway()
+    return agents.map((a) => {
+      if (!Core.isBlocked(a.status)) return a
+      const opts = a.screen ? Core.options(a.screen, a.pane) : []
+      const optsSig = Core.optsSig(opts)
+      const promptKey = optsSig ? `${a.seq}|${optsSig}` : ''
+      let nonPermPrompt = false
+      let hardNever = false
+      let remoteEligible = false
+      if (optsSig) {
+        this.paintGrace.delete(a.pane)
+        const analysis = analyzeScreenPrompt(a.screen, opts)
+        nonPermPrompt = !analysis.isPermissionPrompt
+        hardNever = analysis.isPermissionPrompt && checkHardNever(analysis.command).blocked
+        remoteEligible = analysis.isPermissionPrompt && !analysis.truncated && Boolean(analysis.oneTimeYesKey)
+      }
+      const escalated = Boolean(promptKey) && this.escalatedPrompts.get(a.pane) === promptKey
+      const hookBusy = (this.hookInFlight.get(a.pane)?.until ?? 0) > now
+      const hookSettled = (this.hookSettledUntil.get(a.pane) ?? 0) > now
+      const tb = this.tuiBusyUntil.get(a.pane)
+      const tuiBusy = Boolean(tb && tb.until > now && (!promptKey || tb.promptKey === promptKey))
+      const ts = this.tuiSettled.get(a.pane)
+      const tuiSettled = Boolean(ts && ts.until > now && (!promptKey || ts.promptKey === promptKey))
+
+      let remotePending = false
+      if (!this.ownsPane(a.pane) && promptKey && remoteEligible && !hardNever && !escalated) {
+        let rg = this.remoteGrace.get(a.pane)
+        if (!rg || rg.promptKey !== promptKey) {
+          rg = {promptKey, until: now + REMOTE_GRACE_MS}
+          this.remoteGrace.set(a.pane, rg)
+          this.scheduleUnmask(a.pane, rg.until)
+        }
+        remotePending = rg.until > now
+      }
+
+      let paintSettling = false
+      if (!optsSig && !escalated) {
+        let pg = this.paintGrace.get(a.pane)
+        if (pg === undefined) {
+          pg = now + PAINT_GRACE_MS
+          this.paintGrace.set(a.pane, pg)
+          this.scheduleUnmask(a.pane, pg)
+        }
+        paintSettling = pg > now
+      }
+
+      const pending = hookBusy || hookSettled || tuiBusy || tuiSettled || remotePending || paintSettling
+      const mask = shouldMaskBlockedForUi({
+        mode: this.cfg.mode,
+        shadow: this.cfg.shadow,
+        away,
+        status: a.status,
+        vetoed: this.paneState(a.pane).vetoed,
+        hardNever,
+        nonPermPrompt,
+        escalated,
+        pending,
+      })
+      return mask ? {...a, status: 'working'} : a
+    })
   }
 
   private async evaluateTuiPane(
     a: Agent,
     opts: ReturnType<typeof Core.options>,
     optsSig: string,
+    promptKey: string,
     analysis: ReturnType<typeof analyzeScreenPrompt>,
   ) {
     const req: GateRequest = {
@@ -476,20 +678,31 @@ export class GateRuntime {
       return canFireGatePress(cur.status, cur.seq, curOpts, a.seq, optsSig, this.paneState(a.pane).vetoed)
     }
 
-    if (!stillMatches()) return
+    if (!stillMatches()) {
+      this.tuiBusyUntil.delete(a.pane)
+      this.host.republish?.()
+      return
+    }
 
     if (ev.verdict === 'approve' && analysis.oneTimeYesKey) {
       const key = analysis.oneTimeYesKey
       const firePress = () => {
         this.pendingTimers.delete(a.pane)
         if (!stillMatches()) return
+        const until = Date.now() + SETTLED_GRACE_MS
+        this.tuiSettled.set(a.pane, {promptKey, until})
+        this.scheduleUnmask(a.pane, until)
         void this.host.press(a.pane, key).then((ok) => {
           this.host.postReceipt(`jev approved · ${clip(ev.command || a.kind, 48)}`, ok, ev.reason)
         })
       }
       if (this.cfg.undoMs <= 0) {
         firePress()
+        this.tuiBusyUntil.delete(a.pane)
       } else {
+        // Non-zero undo delay: surface the prompt so the user can veto before the press fires.
+        this.tuiBusyUntil.delete(a.pane)
+        this.host.republish?.()
         const old = this.pendingTimers.get(a.pane)
         if (old) clearTimeout(old)
         this.pendingTimers.set(a.pane, setTimeout(firePress, this.cfg.undoMs))
@@ -498,6 +711,11 @@ export class GateRuntime {
     }
 
     if ((ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
+      const until = Date.now() + SETTLED_GRACE_MS
+      this.tuiSettled.set(a.pane, {promptKey, until})
+      this.scheduleUnmask(a.pane, until)
+      this.tuiBusyUntil.delete(a.pane)
+
       const needsAsyncSteer = analysis.isCodexAbort || !analysis.inlineReject
       const nextSt = stepPaneGate(this.paneState(a.pane), {
         op: 'guided_reject',
@@ -514,7 +732,13 @@ export class GateRuntime {
         await Host.sleep(80)
         await this.host.press(a.pane, 'enter')
       }
+      return
     }
+
+    // Escalated to user (`ask`, shadow mode, or missing keys): unmask immediately.
+    this.tuiBusyUntil.delete(a.pane)
+    this.escalatedPrompts.set(a.pane, promptKey)
+    this.host.republish?.()
   }
 
   private afterDecision(source: 'hook' | 'tui', pane: string, harness: string, cwd: string, ev: GateEvaluation) {

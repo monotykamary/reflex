@@ -138,3 +138,29 @@ export function cmdHash32(cmd: string): number {
   const v = h >>> 1
   return v === 0 ? 1 : v
 }
+
+export type UiMaskInput = {
+  mode: GateMode
+  shadow: boolean
+  away: boolean
+  status: Status
+  vetoed: boolean
+  hardNever: boolean
+  nonPermPrompt: boolean
+  escalated: boolean
+  pending: boolean
+}
+
+// Whether a blocked agent should temporarily appear as `working` in the UI while
+// the Permission Guard evaluates or settles an auto-approved/deferred prompt.
+// Never hides prompts when off, in shadow mode, vetoed, already escalated to
+// the user, clearly non-permission questions, or active hard-never commands.
+export function shouldMaskBlockedForUi(i: UiMaskInput): boolean {
+  if (i.mode === 'off' || i.shadow || i.status !== 'blocked' || i.vetoed || i.escalated || i.nonPermPrompt) {
+    return false
+  }
+  if (i.hardNever && !i.away) {
+    return false
+  }
+  return i.pending
+}
