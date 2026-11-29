@@ -82,7 +82,10 @@ assert os.path.islink(cl_link), "claude profile symlink should stay intact"
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark"
 pre = cl["hooks"]["PreToolUse"]
-assert len(pre) == 2, f"expected user Write hook + 1 deduped reflex-gate hook, got {pre}"
+perm = cl["hooks"]["PermissionRequest"]
+assert len(pre) == 2, f"expected user Write hook + 1 deduped reflex-gate PreToolUse hook, got {pre}"
+assert "--away-only" in pre[1]["hooks"][0]["command"], pre[1]
+assert len(perm) == 1 and "reflex-gate claude" in perm[0]["hooks"][0]["command"] and "--away-only" not in perm[0]["hooks"][0]["command"], perm
 
 assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
@@ -100,14 +103,14 @@ seen = []
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 srv.bind(sock_path)
-srv.listen(5)
+srv.listen(7)
 
 def serve():
-    for idx in range(5):
+    for idx in range(7):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
-        if idx == 4:
+        if idx in (4, 6):
             conn.sendall(b'{"ok":true,"decision":"deny","reason":"blocked"}\n')
         else:
             conn.sendall(b'{"ok":true,"decision":"allow","reason":"ok"}\n')
@@ -123,31 +126,41 @@ env["REFLEX_HARNESS_PROFILE"] = "agy[work]"
 env["HOME"] = os.path.join(d, "home/.reflex/profiles/agy/work/home")
 
 payloads = [
-    ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": "false"}}}),
-    ("agy", {"toolCall": {"name": "run_command", "args": {"commandLine": "git push", "bypassSandbox": True}}}),
-    ("agy", {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
-    ("claude", {"tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
-    ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /", "BypassSandbox": True}}}),
+    ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": "false"}}}),
+    ("agy", [], {"toolCall": {"name": "run_command", "args": {"commandLine": "git push", "bypassSandbox": True}}}),
+    ("agy", [], {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
+    ("claude", ["--away-only"], {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /", "BypassSandbox": True}}}),
+    ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "Push"}, "session_id": "s1", "cwd": d}),
+    ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "session_id": "s1", "cwd": d}),
 ]
-for idx, (h, p) in enumerate(payloads):
+for idx, (h, extra_args, p) in enumerate(payloads):
     penv = env.copy()
     if h == "claude":
         penv["REFLEX_HARNESS_PROFILE"] = "claude[work]"
-    r = subprocess.run(["sh", "scripts/reflex-gate.sh", h], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
+    r = subprocess.run(["sh", "scripts/reflex-gate.sh", h, *extra_args], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
     out = json.loads(r.stdout)
     if h == "agy":
         want = "deny" if idx == 4 else "auto_approve"
         assert out["decision"] == want, (idx, out)
+    elif p.get("hook_event_name") == "PermissionRequest":
+        hso = out["hookSpecificOutput"]
+        assert hso["hookEventName"] == "PermissionRequest", out
+        if idx == 6:
+            assert hso["decision"]["behavior"] == "deny" and hso["decision"]["message"] == "blocked", out
+        else:
+            assert hso["decision"]["behavior"] == "allow", out
     else:
         assert out["hookSpecificOutput"]["permissionDecision"] == "allow", out
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 5, seen
+assert len(seen) == 7, seen
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]
-assert seen[3]["harness"] == "claude" and seen[3]["profile"] == "work" and seen[3]["command"] == "swift test" and seen[3]["sandboxed"] is False, seen[3]
+assert seen[3]["harness"] == "claude" and seen[3]["hookEvent"] == "PreToolUse" and seen[3]["awayOnly"] is True and seen[3]["command"] == "swift test", seen[3]
+assert seen[5]["harness"] == "claude" and seen[5]["hookEvent"] == "PermissionRequest" and seen[5]["awayOnly"] is False, seen[5]
 PY
 
 # 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
@@ -162,6 +175,7 @@ agy = json.load(open(os.path.join(home, ".gemini/config/hooks.json")))
 assert "user-linter" in agy and "reflex-gate" not in agy, agy
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl
+assert "PermissionRequest" not in cl["hooks"], cl
 PY
 
 # 4. pi and opencode TS plugins stay completely inert outside Reflex terminals.
