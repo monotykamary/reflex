@@ -61,7 +61,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "How Reflex starts, where it shows up, and the agent new sessions use."
         case .rail: return "The tab and rail at the right edge of your screen."
         case .terminal: return "Font and colours for agent terminals."
-        case .routing: return "Jev decides where each request goes. Pick its provider; it learns from your choices."
+        case .routing: return "Jev routes your requests and can guard agent permissions. Pick its provider; it learns from your choices."
         case .projects: return "The folders Reflex can start new sessions in."
         case .machines: return "Your Macs and your boat and instabox sandboxes, one mesh: their sessions show up here with this Mac's, and move between them."
         case .profiles: return "Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine, and a machine can start in one by default."
@@ -77,7 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "login startup dock cmd tab hotkey option double agent harness claude codex pi daemon reflexd restart log appearance light dark keep awake caffeinate sleep battery display"
         case .rail: return "edge tab rail hover delay rest questions surface visible sliver menu bar menubar status icon dock"
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty"
-        case .routing: return "jev provider api key keychain credential typesafe openrouter vercel test memory forget permission guard auto approve overnight away hook shadow"
+        case .routing: return "jev provider api key keychain credential typesafe openrouter vercel subq test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
@@ -245,7 +245,7 @@ struct PaneHeader: View {
 }
 
 /// A row's title with an optional explanation under it.
-private struct RowLabel: View {
+struct RowLabel: View {
     var title: String
     var detail: String?
     init(_ title: String, _ detail: String? = nil) {
@@ -258,6 +258,41 @@ private struct RowLabel: View {
             if let detail {
                 Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// A full-row clickable disclosure for Settings forms: clicking anywhere on
+/// the header row toggles it (never just the tiny chevron), and multi-line
+/// RowLabel subtitles wrap cleanly without clipping.
+struct DisclosureRow<Label: View, Content: View>: View {
+    @Binding var isExpanded: Bool
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var label: () -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            withAnimation(Motion.enter) { isExpanded.toggle() }
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                label()
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(hovering ? .primary : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .animation(Motion.micro, value: isExpanded)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+        if isExpanded {
+            content()
         }
     }
 }
@@ -698,227 +733,6 @@ private struct ThemeRow: View {
     }
 }
 
-// MARK: - Routing
-
-private struct RoutingPane: View {
-    @ObservedObject var s = Settings.shared
-    @ObservedObject var onboarding = Onboarding.shared
-    @ObservedObject var store = Store.shared
-    @State private var key = ""
-    @State private var hasKey = Settings.jevKey != nil
-    @State private var corrections = 0
-
-    var body: some View {
-        Form {
-            Section { PaneHeader(pane: .routing) }
-                .onAppear {
-                    if onboarding.ping == .idle { onboarding.test() }
-                    onboarding.refresh()
-                    onboarding.askLatest()
-                }
-            Section {
-                LabeledContent {
-                    HStack(spacing: 8) {
-                        Text(pingText).font(.system(size: 12)).foregroundStyle(pingColor).lineLimit(1)
-                        Button(onboarding.ping == .testing ? "Testing…" : "Test") { onboarding.test() }
-                            .disabled(onboarding.ping == .testing)
-                    }
-                } label: {
-                    RowLabel("Jev", "Asks one typed question per request; no chat model rewrites your words.")
-                }
-                Picker(selection: $s.jevProvider) {
-                    ForEach(["typesafe", "openrouter", "vercel", "subq"], id: \.self) { Text($0) }
-                } label: {
-                    RowLabel("Provider")
-                }
-                // Each provider has its own key; the daemon takes the new one.
-                .onChange(of: s.jevProvider) {
-                    hasKey = Settings.jevKey != nil
-                    onboarding.providerChanged()
-                }
-                if onboarding.jevTooOld {
-                    LabeledContent {
-                        Button(onboarding.installLabel(.jev)) { onboarding.install(.jev) }
-                            .disabled(onboarding.working != nil)
-                    } label: {
-                        RowLabel("jev-fabric", onboarding.jevDetail)
-                    }
-                }
-            }
-            Section("Credentials") {
-                LabeledContent {
-                    HStack {
-                        SecureField("", text: $key, prompt: Text(hasKey ? "Saved in Keychain" : "Paste a key"))
-                            .frame(maxWidth: 220)
-                            .onSubmit(save)
-                        Button("Save", action: save).disabled(key.isEmpty)
-                    }
-                } label: {
-                    RowLabel("API key", "Stored in your Keychain.")
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    RowLabel("Credential command", "Instead of a key: a JSON argv that prints one. Takes precedence over the key.")
-                    // Code reads from the left: a text editor, not a Form text
-                    // field (which a grouped Form aligns to the right).
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $s.jevCredentialCommand)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .scrollContentBackground(.hidden)
-                            .autocorrectionDisabled()
-                            .padding(.horizontal, 4).padding(.vertical, 6)
-                        if s.jevCredentialCommand.isEmpty {
-                            Text("[\"op\", \"read\", \"op://…\"]")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 9).padding(.vertical, 6)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .frame(height: 62)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-                }
-                if let pi = Settings.piCredentialCommand, s.jevCredentialCommand != pi {
-                    LabeledContent {
-                        Button("Use It") { onboarding.usePiKey() }
-                    } label: {
-                        RowLabel("pi has a TypeSafe key", "Read it from pi when needed, without copying it.")
-                    }
-                }
-            }
-            Section {
-                HStack {
-                    Spacer()
-                    Button("Apply & Restart reflexd") { Daemon.shared.restart(); onboarding.test() }
-                }
-            }
-            Section("Permission Guard (Opt-in)") {
-                Picker(selection: $s.gateMode) {
-                    Text("Off").tag("off")
-                    Text("Harmless commands").tag("harmless")
-                    Text("Intent-aligned").tag("intent")
-                } label: {
-                    RowLabel("Auto-approve",
-                             "Uses Jev + session context to approve safe or requested commands inside Reflex terminals. Hard-blocked destructive commands and design decisions always escalate.")
-                }
-                .onChange(of: s.gateMode) { Task { await store.syncGateConfig() } }
-
-                if s.gateMode != "off" {
-                    Picker(selection: $s.gateUndoMs) {
-                        Text("Instant (0 s)").tag(0)
-                        Text("0.5 s").tag(500)
-                        Text("1 s").tag(1000)
-                        Text("2 s").tag(2000)
-                        Text("3 s").tag(3000)
-                        Text("5 s").tag(5000)
-                    } label: {
-                        RowLabel("Undo delay", "Wait before pressing one-time Yes on terminal prompts.")
-                    }
-                    .onChange(of: s.gateUndoMs) { Task { await store.syncGateConfig() } }
-
-                    Picker(selection: $s.gateAway) {
-                        Text("Auto (after 10m idle)").tag("auto")
-                        Text("Overnight (Away now)").tag("on")
-                        Text("Always active").tag("off")
-                    } label: {
-                        RowLabel("When away",
-                                 "While you are away, unrequested external commands are deferred with steering and queued in Inbox (capped at 2× per turn to prevent thrash).")
-                    }
-                    .onChange(of: s.gateAway) { Task { await store.syncGateConfig() } }
-
-                    Toggle(isOn: $s.gateShadow) {
-                        RowLabel("Shadow mode", "Evaluate and log Jev’s verdicts in Inbox without approving or denying.")
-                    }
-                    .onChange(of: s.gateShadow) { Task { await store.syncGateConfig() } }
-
-                    LabeledContent {
-                        HStack(spacing: 8) {
-                            if onboarding.gateHooks.anyInstalled {
-                                Button("Remove") { onboarding.uninstallGateHooks() }
-                                    .disabled(onboarding.gateHooksBusy)
-                            }
-                            Button(onboarding.gateHooksBusy ? "Working…" : (onboarding.gateHooks.anyInstalled ? "Reinstall" : "Install Hooks")) {
-                                onboarding.installGateHooks()
-                            }
-                            .disabled(onboarding.gateHooksBusy)
-                        }
-                    } label: {
-                        RowLabel("Harness hooks", gateHooksSummary)
-                    }
-
-                    if let recent = store.gateStatus?.recent, !recent.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Recent decisions").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                            ForEach(recent.prefix(4)) { ev in
-                                HStack(spacing: 6) {
-                                    Text(ev.shadow ? "shadow:\(ev.rawVerdict)" : ev.verdict)
-                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(ev.rawVerdict == "approve" ? Tone.done : (ev.rawVerdict == "ask" ? .secondary : Tone.blocked))
-                                    Text(ev.command.isEmpty ? ev.harness : ev.command)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Spacer(minLength: 4)
-                                    if let ms = ev.jevMs {
-                                        Text("\(ms)ms").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            }
-            Section {
-                LabeledContent {
-                    Button("Forget") { Memory.shared.forget(); corrections = 0 }
-                        .disabled(corrections == 0)
-                } label: {
-                    RowLabel("Memory",
-                             corrections == 0
-                                ? "Where your recent requests went, so follow-ups like \u{201C}also add tests there\u{201D} land in the same session. When you pick something other than Jev\u{2019}s suggestion, Jev remembers it for similar requests. Kept on this Mac."
-                                : "Jev has learned from \(corrections) of your corrections, and knows where your recent requests went. Kept on this Mac.")
-                }
-            }
-        }
-        .onAppear {
-            corrections = Memory.shared.corrections
-            onboarding.refreshGateHooks()
-            Task { await store.syncGateConfig() }
-        }
-    }
-
-    private var gateHooksSummary: String {
-        let h = onboarding.gateHooks
-        let on = [("agy", h.agy), ("claude", h.claude), ("pi", h.pi), ("opencode", h.opencode)].filter(\.1).map(\.0)
-        let prefix = on.isEmpty ? "No hooks installed yet" : "Installed: \(on.joined(separator: ", "))"
-        return "\(prefix) (codex uses terminal watcher). Hooks stay inert outside Reflex terminals."
-    }
-
-    private func save() {
-        onboarding.saveKey(key)
-        key = ""
-        hasKey = Settings.jevKey != nil
-    }
-
-    private var pingText: String {
-        switch onboarding.ping {
-        case .idle: return "not tested"
-        case .testing: return "asking…"
-        case .ok(let ms): return "answering · \(ms) ms"
-        case .failed(let e): return e
-        }
-    }
-
-    private var pingColor: Color {
-        switch onboarding.ping {
-        case .ok: return Tone.done
-        case .failed: return Tone.blocked
-        default: return .secondary
-        }
-    }
-}
-
 // MARK: - Projects
 
 private struct ProjectsPane: View {
@@ -1051,7 +865,7 @@ private struct MachinesPane: View {
             if Sandbox.boat.installed { BoatSection(p: .boat) }
             if !machines.rows.isEmpty {
                 Section {
-                    DisclosureGroup(isExpanded: $herdrOpen) {
+                    DisclosureRow(isExpanded: $herdrOpen) {
                         ForEach(machines.rows) { m in
                             MachineRow(machine: m, agents: store.state.agents.filter { $0.machine == m.key }.count)
                         }
@@ -1061,7 +875,7 @@ private struct MachinesPane: View {
                 }
             }
             Section {
-                DisclosureGroup(isExpanded: $addOpen) {
+                DisclosureRow(isExpanded: $addOpen) {
                     MachineSteps()
                     AddMachineView()
                 } label: {

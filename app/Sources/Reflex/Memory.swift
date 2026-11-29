@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // What Jev should know beyond the one request in front of it:
@@ -11,16 +12,16 @@ import Foundation
 // with each request as a few lines Jev reads with the rest of the state.
 
 @MainActor
-final class Memory {
+final class Memory: ObservableObject {
     static let shared = Memory()
 
-    struct Send: Codable {
+    struct Send: Codable, Hashable {
         var at: Date
         var text: String
         var target: String
     }
 
-    struct Correction: Codable {
+    struct Correction: Codable, Hashable {
         var at: Date
         var text: String
         var jev: String
@@ -32,10 +33,14 @@ final class Memory {
         var corrections: [Correction] = []
     }
 
-    private var file = File()
+    @Published private var file = File()
     private let url = Settings.supportDir.appendingPathComponent("memory.json")
 
     var corrections: Int { file.corrections.count }
+    var sendsCount: Int { file.sends.count }
+    var sends: [Send] { file.sends }
+    var learnedCorrections: [Correction] { file.corrections }
+    var isEmpty: Bool { file.sends.isEmpty && file.corrections.isEmpty }
 
     init() {
         if let d = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: d) { file = f }
@@ -51,6 +56,20 @@ final class Memory {
         file.corrections.append(Correction(at: Date(), text: text, jev: jev, chose: chose))
         file.corrections = Array(file.corrections.suffix(200))
         save()
+    }
+
+    func removeCorrection(_ item: Correction) {
+        if let idx = file.corrections.lastIndex(of: item) {
+            file.corrections.remove(at: idx)
+            save()
+        }
+    }
+
+    func removeSend(_ item: Send) {
+        if let idx = file.sends.lastIndex(of: item) {
+            file.sends.remove(at: idx)
+            save()
+        }
     }
 
     func forget() {
@@ -117,6 +136,14 @@ final class Memory {
     private static func quote(_ s: String) -> String {
         let t = s.replacingOccurrences(of: "\n", with: " ")
         return "\"" + (t.count > 140 ? String(t.prefix(140)) + "…" : t) + "\""
+    }
+
+    static func relative(_ d: Date, _ now: Date = Date()) -> String {
+        let s = max(0, Int(now.timeIntervalSince(d)))
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(s / 60)m ago" }
+        if s < 86400 { return "\(s / 3600)h ago" }
+        return "\(s / 86400)d ago"
     }
 
     private static func ago(_ d: Date, _ now: Date) -> String {

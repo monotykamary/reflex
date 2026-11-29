@@ -179,13 +179,14 @@ final class Onboarding: ObservableObject {
         }
     }
 
-    func installGateHooks() {
+    func installGateHooks(_ harnesses: [String] = []) {
         guard !gateHooksBusy else { return }
         gateHooksBusy = true
         let script = Onboarding.gateScript.path
         let env = Daemon.shared.childEnvironment()
+        let args = ["install"] + harnesses + ["--json"]
         Task {
-            let st = await Blocking.run { Onboarding.runGateScript(script: script, ["install", "--json"], env: env) }
+            let st = await Blocking.run { Onboarding.runGateScript(script: script, args, env: env) }
             await MainActor.run {
                 if let st { self.gateHooks = st }
                 self.gateHooksBusy = false
@@ -193,13 +194,14 @@ final class Onboarding: ObservableObject {
         }
     }
 
-    func uninstallGateHooks() {
+    func uninstallGateHooks(_ harnesses: [String] = []) {
         guard !gateHooksBusy else { return }
         gateHooksBusy = true
         let script = Onboarding.gateScript.path
         let env = Daemon.shared.childEnvironment()
+        let args = ["uninstall"] + harnesses + ["--json"]
         Task {
-            let st = await Blocking.run { Onboarding.runGateScript(script: script, ["uninstall", "--json"], env: env) }
+            let st = await Blocking.run { Onboarding.runGateScript(script: script, args, env: env) }
             await MainActor.run {
                 if let st { self.gateHooks = st }
                 self.gateHooksBusy = false
@@ -697,6 +699,8 @@ final class Onboarding: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    private var restartTask: Task<Void, Never>?
+
     func usePiKey() {
         guard let cmd = Settings.piCredentialCommand else { return }
         Settings.shared.jevProvider = "typesafe"
@@ -712,12 +716,50 @@ final class Onboarding: ObservableObject {
         restartAndTest()
     }
 
+    func removeKey() {
+        Settings.jevKey = nil
+        restartAndTest()
+    }
+
+    func saveCredentialCommand(_ command: String) {
+        Settings.shared.jevCredentialCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        restartAndTest()
+    }
+
+    func clearCredentialCommand() {
+        Settings.shared.jevCredentialCommand = ""
+        restartAndTest()
+    }
+
+    func selectProvider(_ provider: String) {
+        guard Settings.shared.jevProvider != provider else { return }
+        // Don't carry pi's TypeSafe credential command onto another provider.
+        if provider != "typesafe",
+           let pi = Settings.piCredentialCommand,
+           Settings.shared.jevCredentialCommand == pi {
+            Settings.shared.jevCredentialCommand = ""
+        }
+        Settings.shared.jevProvider = provider
+        restartAndTest()
+    }
+
     func providerChanged() { restartAndTest() }
 
-    private func restartAndTest() {
+    func restartAndTest() {
+        restartTask?.cancel()
         Daemon.shared.restart()
         ping = .testing
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in self?.test() }
+        restartTask = Task { [weak self] in
+            // Daemon.restart stops reflexd and relaunches after 1.3s; wait for health before pinging.
+            try? await Task.sleep(for: .milliseconds(1400))
+            for _ in 0..<16 {
+                guard !Task.isCancelled else { return }
+                if await Client.local.healthy() { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard !Task.isCancelled else { return }
+            self?.test()
+        }
     }
 
     func test() {
