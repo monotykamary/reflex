@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test'
-import {mkdtempSync, rmSync, statSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {GateRuntime} from '../src/gate-runtime.ts'
@@ -400,6 +400,146 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     )
     resolveJev = null
     await Host.sleep(20)
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps parallel hook decisions, and reuses cached hook transcriptPath', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-bridge-'))
+  const pressed: [string, string][] = []
+  let jevCalls = 0
+  let lastJevUserMessages: string[] = []
+  let liveAgents: Agent[] = []
+
+  // Transcript stored at a custom path (only known via an earlier hook's transcriptPath).
+  const customDir = join(dir, 'custom-transcript')
+  mkdirSync(customDir, {recursive: true})
+  const customTranscript = join(customDir, 'transcript.jsonl')
+  writeFileSync(
+    customTranscript,
+    JSON.stringify({
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      content: '<USER_REQUEST>\nDeploy updated scripts across machines\n</USER_REQUEST>',
+    }) + '\n',
+  )
+
+  const rt = new GateRuntime(
+    {
+      home: dir,
+      data: dir,
+      agents: () => liveAgents,
+      hookApproveFallbackMs: 25,
+      callJev: async (line) => {
+        jevCalls++
+        const parsed = JSON.parse(line)
+        const cmd: string = parsed.request.state.command
+        lastJevUserMessages = parsed.request.state.user_messages
+        const approve = cmd.includes('ssh box-a') || cmd.includes('ssh box-c')
+        return (
+          '{"ready":{}}\n' +
+          JSON.stringify({
+            id: 1,
+            ok: true,
+            result: {
+              answers: {
+                is_permission_prompt: {noul: 0.99},
+                harmless_dev_command: {noul: 0.1},
+                explicitly_requested_by_user: {noul: approve ? 0.85 : 0.1},
+                destructive_or_unsafe: {noul: approve ? 0.25 : 0.65},
+                needs_human_judgment: {noul: 0.05},
+              },
+            },
+          })
+        )
+      },
+      press: async (p, k) => {
+        pressed.push([p, k])
+        return true
+      },
+      type: async () => true,
+      prompt: async () => true,
+      postNote: () => {},
+      postReceipt: () => {},
+    },
+    {mode: 'intent', away: 'off', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+  )
+
+  const mkAgyScreen = (cmd: string) =>
+    [
+      'Command',
+      '──────────────────────────────────────────',
+      'Requesting permission for:',
+      `  ${cmd}`,
+      '',
+      'Run this command?',
+      '> 1. Yes, run command',
+      '  2. No, cancel',
+    ].join('\n')
+
+  try {
+    // 1. Parallel hooks on the same pane: box-a approves, box-b escalates.
+    const p1 = Js.read(
+      JSON.stringify({
+        harness: 'agy',
+        pane: 't1',
+        command: 'ssh box-a echo ok',
+        cwd: dir,
+        transcriptPath: customTranscript,
+      }),
+    )
+    const p2 = Js.read(
+      JSON.stringify({
+        harness: 'agy',
+        pane: 't1',
+        command: 'ssh box-b drop-something',
+        cwd: dir,
+        transcriptPath: customTranscript,
+      }),
+    )
+    expect(p1.ok && p2.ok).toBe(true)
+    const r1 = JSON.parse(await rt.handleHook(p1.ok ? p1.v : Js.EMPTY_OBJ))
+    const r2 = JSON.parse(await rt.handleHook(p2.ok ? p2.v : Js.EMPTY_OBJ))
+    expect(r1.decision).toBe('allow')
+    expect(r2.decision).toBe('ask')
+    expect(jevCalls).toBe(2)
+
+    // 2. If box-b still shows its TUI prompt, it stays escalated with ZERO extra Jev calls.
+    liveAgents = [
+      {pane: 't1', name: 'a', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: mkAgyScreen('ssh box-b drop-something'), parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(40)
+    expect(jevCalls).toBe(2)
+    expect(pressed).toEqual([])
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    // 3. If box-a ALSO shows a TUI prompt after hookApproveFallbackMs, GateRuntime presses '1'
+    //    directly using the cached hook approval — ZERO extra Jev calls and no duplicate event!
+    liveAgents = [
+      {pane: 't1', name: 'a', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 2, session: '', screen: mkAgyScreen('ssh box-a echo ok'), parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(20)
+    expect(pressed).toEqual([['t1', '1']])
+    expect(jevCalls).toBe(2)
+    const statusBefore = JSON.parse(rt.statusJson())
+    expect(statusBefore.recent.length).toBe(2)
+
+    // 4. A brand-new TUI prompt (box-c, never seen by hook) reuses the pane's cached transcriptPath.
+    liveAgents = [
+      {pane: 't1', name: 'a', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 3, session: '', screen: mkAgyScreen('ssh box-c echo hi'), parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(40)
+    expect(jevCalls).toBe(3)
+    expect(lastJevUserMessages).toEqual(['Deploy updated scripts across machines'])
+    expect(pressed).toEqual([
+      ['t1', '1'],
+      ['t1', '1'],
+    ])
   } finally {
     rt.close()
     rmSync(dir, {recursive: true, force: true})

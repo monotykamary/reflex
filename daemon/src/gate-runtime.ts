@@ -60,11 +60,29 @@ export type GateHost = {
   postNote: (pane: string, agent: string, title: string, body: string) => void
   postReceipt: (label: string, ok: boolean, detail: string) => void
   republish?: () => void
+  hookApproveFallbackMs?: number
+}
+
+type HookDecision = {
+  at: number
+  verdict: GateVerdict
+  compactHash: number
+  command: string
+  reason: string
+}
+
+type PaneHookContext = {
+  transcriptPath: string
+  profile: string
+  session: string
+  cwd: string
 }
 
 const MAX_RECENT = 30
 const MAX_SENT_HISTORY = 4
+const MAX_HOOK_DECISIONS = 8
 const HOOK_DEDUPE_MS = 4000
+const HOOK_APPROVE_FALLBACK_MS = 1200
 const HOOK_ESCALATION_DEDUPE_MS = 15000
 const EVAL_MASK_MAX_MS = 8000
 const SETTLED_GRACE_MS = 2500
@@ -125,7 +143,8 @@ export class GateRuntime {
   private seenPrompts = new Map<string, string>() // pane -> `${seq}|${promptSig}`
   private inFlight = new Set<string>()
   private hookHandledAt = new Map<string, number>() // pane -> epoch ms
-  private hookLastDecision = new Map<string, {at: number; verdict: GateVerdict; compactHash: number}>()
+  private hookDecisions = new Map<string, HookDecision[]>()
+  private paneHookCtx = new Map<string, PaneHookContext>()
   private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
   private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private hookInFlight = new Map<string, {count: number; until: number}>()
@@ -195,7 +214,7 @@ export class GateRuntime {
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
     this.pendingSteerText.delete(pane)
-    this.hookLastDecision.delete(pane)
+    this.hookDecisions.delete(pane)
     this.clearPaneMaskState(pane)
     if (text && text.trim()) {
       const prev = this.sentHistory.get(pane) ?? []
@@ -212,7 +231,7 @@ export class GateRuntime {
       this.pendingTimers.delete(pane)
     }
     this.pendingSteerText.delete(pane)
-    this.hookLastDecision.delete(pane)
+    this.hookDecisions.delete(pane)
     this.clearPaneMaskState(pane)
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'veto'}))
@@ -410,6 +429,19 @@ export class GateRuntime {
     const lastUserInput = t('lastUserInput')
     const sandboxed = Js.asBool(Js.get(body, 'sandboxed'))
 
+    // Cache verified hook metadata (transcriptPath/profile/session/cwd) for this pane
+    // so any later TUI fallback on the same pane gets full Tier 2 context too.
+    if (pane && (transcriptPath || profile || session || cwd)) {
+      const prev = this.paneHookCtx.get(pane)
+      const sameCwd = !prev || !cwd || !prev.cwd || prev.cwd === cwd
+      this.paneHookCtx.set(pane, {
+        transcriptPath: transcriptPath || (sameCwd ? prev?.transcriptPath || '' : ''),
+        profile: profile || prev?.profile || '',
+        session: session || (sameCwd ? prev?.session || '' : ''),
+        cwd: cwd || prev?.cwd || '',
+      })
+    }
+
     // Fast no-op when gate is off.
     if (this.cfg.mode === 'off') {
       return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('gate off'))])
@@ -475,11 +507,15 @@ export class GateRuntime {
     if (pane) {
       const doneAt = Date.now()
       this.hookHandledAt.set(pane, doneAt)
-      this.hookLastDecision.set(pane, {
+      const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => doneAt - d.at < HOOK_ESCALATION_DEDUPE_MS)
+      prevDecs.push({
         at: doneAt,
         verdict: ev.verdict,
         compactHash: compactCmdHash(ev.command || command),
+        command: ev.command || command,
+        reason: ev.reason,
       })
+      this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
       if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
         this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
       }
@@ -558,8 +594,11 @@ export class GateRuntime {
 
     // 3. Evaluate newly blocked panes owned by this Mac (Codex, unhooked panes, owned cloud boxes).
     const now = Date.now()
-    for (const [pane, dec] of this.hookLastDecision) {
-      if (now - dec.at >= HOOK_ESCALATION_DEDUPE_MS) this.hookLastDecision.delete(pane)
+    const approveFallbackMs = this.host.hookApproveFallbackMs ?? HOOK_APPROVE_FALLBACK_MS
+    for (const [pane, decs] of this.hookDecisions) {
+      const fresh = decs.filter((d) => now - d.at < HOOK_ESCALATION_DEDUPE_MS)
+      if (fresh.length === 0) this.hookDecisions.delete(pane)
+      else if (fresh.length !== decs.length) this.hookDecisions.set(pane, fresh)
     }
     for (const a of agents) {
       if (!Core.isBlocked(a.status) || !a.screen) continue
@@ -580,22 +619,58 @@ export class GateRuntime {
         continue
       }
 
-      // If a hook already evaluated and escalated this prompt to the user, mark it
-      // seen + escalated immediately so the TUI watcher never re-evaluates or flashes
-      // it once HOOK_DEDUPE_MS elapses.
-      const lastHook = this.hookLastDecision.get(a.pane)
-      if (lastHook && lastHook.verdict === 'ask' && now - lastHook.at < HOOK_ESCALATION_DEDUPE_MS) {
-        const scrHash = compactCmdHash(analysis.command)
-        if (!scrHash || !lastHook.compactHash || scrHash === lastHook.compactHash || now - lastHook.at < HOOK_DEDUPE_MS) {
+      // Bridge recent hook decisions onto TUI prompts on the same pane (supporting
+      // parallel multi-tool batches via the per-pane ring buffer):
+      // - Hook 'ask' -> mark seen + escalated immediately (no re-eval, no flash).
+      // - Hook 'approve' -> if the harness still shows a TUI prompt for the exact
+      //   same command after a short grace, press one-time Yes instead of re-scoring.
+      const scrHash = compactCmdHash(analysis.command)
+      const decs = this.hookDecisions.get(a.pane)
+      if (decs && decs.length > 0) {
+        let askIdx = -1
+        let approveIdx = -1
+        for (let i = decs.length - 1; i >= 0; i--) {
+          const d = decs[i]!
+          if (now - d.at >= HOOK_ESCALATION_DEDUPE_MS) continue
+          if (d.verdict === 'ask' && askIdx < 0) {
+            if (!scrHash || !d.compactHash || scrHash === d.compactHash || now - d.at < HOOK_DEDUPE_MS) {
+              askIdx = i
+            }
+          } else if (d.verdict === 'approve' && approveIdx < 0) {
+            if (scrHash !== 0 && d.compactHash === scrHash) {
+              approveIdx = i
+            }
+          }
+        }
+        if (askIdx >= 0 && (approveIdx < 0 || decs[askIdx]!.at >= decs[approveIdx]!.at)) {
           this.seenPrompts.set(a.pane, promptKey)
           this.escalatedPrompts.set(a.pane, promptKey)
-          this.hookLastDecision.delete(a.pane)
+          decs.splice(askIdx, 1)
+          if (decs.length === 0) this.hookDecisions.delete(a.pane)
           continue
+        }
+        if (approveIdx >= 0) {
+          const dec = decs[approveIdx]!
+          const canBridge =
+            !this.cfg.shadow &&
+            !analysis.truncated &&
+            Boolean(analysis.oneTimeYesKey) &&
+            !this.paneState(a.pane).vetoed &&
+            !checkHardNever(analysis.command).blocked
+          if (canBridge) {
+            if (now - dec.at < approveFallbackMs) continue
+            this.seenPrompts.set(a.pane, promptKey)
+            decs.splice(approveIdx, 1)
+            if (decs.length === 0) this.hookDecisions.delete(a.pane)
+            this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey!, dec.command, dec.reason, false)
+            continue
+          }
         }
       }
 
+      if ((this.hookInFlight.get(a.pane)?.until ?? 0) > now) continue
       const recentHook = this.hookHandledAt.get(a.pane)
-      if (recentHook && now - recentHook < HOOK_DEDUPE_MS) continue
+      if (recentHook && now - recentHook < (scrHash ? approveFallbackMs : HOOK_DEDUPE_MS)) continue
 
       this.seenPrompts.set(a.pane, promptKey)
 
@@ -694,6 +769,49 @@ export class GateRuntime {
     })
   }
 
+  private matchesPrompt(a: Agent, promptSig: string): boolean {
+    const cur = Core.findAgent(this.host.agents(), a.pane)
+    if (!cur) return false
+    const curOptsList = Core.options(cur.screen, cur.pane)
+    const curOptsSig = Core.optsSig(curOptsList)
+    const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList)) : ''
+    return canFireGatePress(cur.status, cur.seq, curPromptSig, a.seq, promptSig, this.paneState(a.pane).vetoed)
+  }
+
+  private dispatchTuiApprove(
+    a: Agent,
+    promptSig: string,
+    promptKey: string,
+    key: string,
+    command: string,
+    reason: string,
+    emitReceipt = true,
+  ) {
+    const firePress = () => {
+      this.pendingTimers.delete(a.pane)
+      if (!this.matchesPrompt(a, promptSig)) return
+      const until = Date.now() + SETTLED_GRACE_MS
+      this.tuiSettled.set(a.pane, {promptKey, until})
+      this.scheduleUnmask(a.pane, until)
+      void this.host.press(a.pane, key).then((ok) => {
+        if (emitReceipt) {
+          this.host.postReceipt(`jev approved · ${clip(command || a.kind, 48)}`, ok, reason)
+        }
+      })
+    }
+    if (this.cfg.undoMs <= 0) {
+      firePress()
+      this.tuiBusyUntil.delete(a.pane)
+    } else {
+      // Non-zero undo delay: surface the prompt so the user can veto before the press fires.
+      this.tuiBusyUntil.delete(a.pane)
+      this.host.republish?.()
+      const old = this.pendingTimers.get(a.pane)
+      if (old) clearTimeout(old)
+      this.pendingTimers.set(a.pane, setTimeout(firePress, this.cfg.undoMs))
+    }
+  }
+
   private async evaluateTuiPane(
     a: Agent,
     opts: ReturnType<typeof Core.options>,
@@ -701,12 +819,19 @@ export class GateRuntime {
     promptKey: string,
     analysis: ReturnType<typeof analyzeScreenPrompt>,
   ) {
+    const rawCached = this.paneHookCtx.get(a.pane)
+    const cached =
+      rawCached &&
+      (!a.cwd || !rawCached.cwd || rawCached.cwd === a.cwd) &&
+      (!a.session || !rawCached.session || rawCached.session === a.session)
+        ? rawCached
+        : undefined
     const req: GateRequest = {
       source: 'tui',
       harness: a.kind || 'unknown',
       pane: a.pane,
-      profile: normalizeProfile(a.profile),
-      session: a.session,
+      profile: normalizeProfile(a.profile) || cached?.profile || '',
+      session: a.session || cached?.session || '',
       cwd: a.cwd,
       machine: paneMachine(a.pane),
       tool: 'command',
@@ -716,6 +841,7 @@ export class GateRuntime {
       isPermPrompt: analysis.isPermissionPrompt,
       hasOneTimeYes: Boolean(analysis.oneTimeYesKey),
       options: opts.map((o) => `${o.key}. ${o.label}`),
+      transcriptPath: cached?.transcriptPath || undefined,
       reflexSent: this.sentHistory.get(a.pane),
     }
 
@@ -723,44 +849,14 @@ export class GateRuntime {
     const ev = await evaluateGate(req, this.cfg, this.isAway(), st0, this.host.home, this.host.callJev)
     this.afterDecision('tui', a.pane, a.kind || 'agent', a.cwd, ev)
 
-    const stillMatches = (): boolean => {
-      const cur = Core.findAgent(this.host.agents(), a.pane)
-      if (!cur) return false
-      const curOptsList = Core.options(cur.screen, cur.pane)
-      const curOptsSig = Core.optsSig(curOptsList)
-      const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList)) : ''
-      return canFireGatePress(cur.status, cur.seq, curPromptSig, a.seq, promptSig, this.paneState(a.pane).vetoed)
-    }
-
-    if (!stillMatches()) {
+    if (!this.matchesPrompt(a, promptSig)) {
       this.tuiBusyUntil.delete(a.pane)
       this.host.republish?.()
       return
     }
 
     if (ev.verdict === 'approve' && analysis.oneTimeYesKey) {
-      const key = analysis.oneTimeYesKey
-      const firePress = () => {
-        this.pendingTimers.delete(a.pane)
-        if (!stillMatches()) return
-        const until = Date.now() + SETTLED_GRACE_MS
-        this.tuiSettled.set(a.pane, {promptKey, until})
-        this.scheduleUnmask(a.pane, until)
-        void this.host.press(a.pane, key).then((ok) => {
-          this.host.postReceipt(`jev approved · ${clip(ev.command || a.kind, 48)}`, ok, ev.reason)
-        })
-      }
-      if (this.cfg.undoMs <= 0) {
-        firePress()
-        this.tuiBusyUntil.delete(a.pane)
-      } else {
-        // Non-zero undo delay: surface the prompt so the user can veto before the press fires.
-        this.tuiBusyUntil.delete(a.pane)
-        this.host.republish?.()
-        const old = this.pendingTimers.get(a.pane)
-        if (old) clearTimeout(old)
-        this.pendingTimers.set(a.pane, setTimeout(firePress, this.cfg.undoMs))
-      }
+      this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey, ev.command, ev.reason, true)
       return
     }
 

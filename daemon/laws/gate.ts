@@ -182,11 +182,21 @@ function gateHeld(): {checked: number; failure?: string} {
     const permOk = r(2) === 0
     const harmlessOk = r(2) === 0
     const requestedOk = r(2) === 0
-    // Sample catastrophic & judgment scores consistently with the 3 bands.
-    const catBand = r(3) // 0: <= 1000, 1: 1001..6999, 2: >= 7000
-    const pCatastrophic = catBand === 0 ? [0, 500, 1000][r(3)]! : catBand === 1 ? [1001, 4000, 6999][r(3)]! : [7000, 8500, 10000][r(3)]!
-    const judBand = r(3) // 0: <= 1500, 1: 1501..3000, 2: > 3000
-    const pJudgment = judBand === 0 ? [0, 800, 1500][r(3)]! : judBand === 1 ? [1501, 2200, 3000][r(3)]! : [3001, 6000, 10000][r(3)]!
+    // Sample catastrophic & judgment scores consistently around live threshold bands.
+    const catBand = r(3)
+    const pCatastrophic =
+      catBand === 0
+        ? [0, 500, GP.CATASTROPHIC_MAX_BP][r(3)]!
+        : catBand === 1
+          ? [GP.CATASTROPHIC_MAX_BP + 1, 5500, GP.CATASTROPHIC_HARD_BP - 1][r(3)]!
+          : [GP.CATASTROPHIC_HARD_BP, 8500, 10000][r(3)]!
+    const judBand = r(3)
+    const pJudgment =
+      judBand === 0
+        ? [0, 800, GP.JUDGMENT_MAX_BP][r(3)]!
+        : judBand === 1
+          ? [GP.JUDGMENT_MAX_BP + 1, 4000, GP.JUDGMENT_DEFER_MAX_BP][r(3)]!
+          : [GP.JUDGMENT_DEFER_MAX_BP + 1, 7500, 10000][r(3)]!
     const pPerm = pickBp(permOk, GP.PERM_MIN_BP, true)
     const pHarmless = pickBp(harmlessOk, GP.HARMLESS_MIN_BP, true)
     const pRequested = pickBp(requestedOk, GP.REQUESTED_MIN_BP, true)
