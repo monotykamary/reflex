@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // A thin client for reflexd's JSON API, plus the polled state the UI renders.
@@ -138,6 +139,20 @@ struct Client {
         let m = machine.map { "&machine=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
         return (try? await get("/api/folders?q=\(e)\(m)", as: FoldersResponse.self))?.folders ?? []
     }
+
+    func gateStatus() async -> GateStatusInfo? {
+        try? await get("/api/gate/status", as: GateStatusInfo.self)
+    }
+
+    func updateGateConfig(mode: String, away: String, undoMs: Int, shadow: Bool, idleSec: Int? = nil) async -> GateStatusInfo? {
+        var body: [String: Any] = ["mode": mode, "away": away, "undoMs": undoMs, "shadow": shadow]
+        if let idleSec { body["idleSec"] = max(0, idleSec) }
+        return try? await post("/api/gate/config", body, as: GateStatusInfo.self)
+    }
+
+    func gateVeto(_ pane: String) async {
+        await post("/api/gate/veto", ["pane": pane])
+    }
 }
 
 @MainActor
@@ -169,8 +184,11 @@ final class Store: ObservableObject {
     @Published private(set) var pulses: [String: Int] = [:]
     /// A question that just arrived, surfaced at the edge for a few seconds.
     @Published var peek: ItemInfo?
+    /// Latest live permission gate status reported by reflexd.
+    @Published private(set) var gateStatus: GateStatusInfo?
 
     private var loop: Task<Void, Never>?
+    private var gateSyncedAt = Date.distantPast
     private var lastPending: [PendingInfo] = []
     private var seenItems: Set<Int>?
     private var peekClear: Task<Void, Never>?
@@ -235,6 +253,9 @@ final class Store: ObservableObject {
             Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
             lastOK = Date()
             if Date().timeIntervalSince(stoppedAt) > 3 { await refreshStopped() }
+            if Settings.shared.gateMode != "off", Date().timeIntervalSince(gateSyncedAt) > 15 {
+                await syncGateConfig()
+            }
             // `herdr`: whether your agents can be reached (herdr-core, or herdr).
             // Without herdr-core installed, sessions start in herdr: keep it up.
             if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
@@ -473,5 +494,23 @@ final class Store: ObservableObject {
     func seen(_ pane: String) {
         let ids = state.inbox.filter { clears($0, pane) }.map(\.id)
         dismiss(ids)
+    }
+
+    /// Push live permission-gate settings + macOS HID idle seconds to reflexd
+    /// without restarting the daemon.
+    func syncGateConfig() async {
+        gateSyncedAt = Date()
+        let s = Settings.shared
+        let rawIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+        let idleSec = rawIdle.isFinite && rawIdle >= 0 ? Int(rawIdle) : 0
+        if let st = await Client.local.updateGateConfig(
+            mode: s.gateMode,
+            away: s.gateAway,
+            undoMs: s.gateUndoMs,
+            shadow: s.gateShadow,
+            idleSec: idleSec
+        ) {
+            gateStatus = st
+        }
     }
 }

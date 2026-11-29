@@ -30,6 +30,9 @@ final class Onboarding: ObservableObject {
     var integrations: Bool { unintegrated.isEmpty }
     /// Reflex's pi extension: pi-fabric's background shells count as work.
     @Published var piShells = false
+    /// Reflex-terminal-only permission gate hooks (agy, claude, pi, opencode).
+    @Published var gateHooks = GateHookStatus.empty
+    @Published var gateHooksBusy = false
     @Published var jevInstalled = false
     /// jev-fabric as installed ("0.7.0"), and the newest release once asked.
     @Published var jevVersion: String? { didSet { recount() } }
@@ -147,6 +150,61 @@ final class Onboarding: ObservableObject {
         try? FileManager.default.removeItem(at: dst)
         try? FileManager.default.copyItem(at: src, to: dst)
         refresh()
+    }
+
+    private static var gateScript: URL { Daemon.resources.appendingPathComponent("scripts/reflex-gate.sh") }
+
+    nonisolated private static func runGateScript(script: String, _ args: [String], env: [String: String]) -> GateHookStatus? {
+        guard FileManager.default.fileExists(atPath: script) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [script] + args
+        p.environment = env
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        p.waitUntilExit()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        return try? JSONDecoder().decode(GateHookStatus.self, from: data)
+    }
+
+    func refreshGateHooks() {
+        let script = Onboarding.gateScript.path
+        let env = Daemon.shared.childEnvironment()
+        Task {
+            if let st = await Blocking.run({ Onboarding.runGateScript(script: script, ["status", "--json"], env: env) }) {
+                await MainActor.run { self.gateHooks = st }
+            }
+        }
+    }
+
+    func installGateHooks() {
+        guard !gateHooksBusy else { return }
+        gateHooksBusy = true
+        let script = Onboarding.gateScript.path
+        let env = Daemon.shared.childEnvironment()
+        Task {
+            let st = await Blocking.run { Onboarding.runGateScript(script: script, ["install", "--json"], env: env) }
+            await MainActor.run {
+                if let st { self.gateHooks = st }
+                self.gateHooksBusy = false
+            }
+        }
+    }
+
+    func uninstallGateHooks() {
+        guard !gateHooksBusy else { return }
+        gateHooksBusy = true
+        let script = Onboarding.gateScript.path
+        let env = Daemon.shared.childEnvironment()
+        Task {
+            let st = await Blocking.run { Onboarding.runGateScript(script: script, ["uninstall", "--json"], env: env) }
+            await MainActor.run {
+                if let st { self.gateHooks = st }
+                self.gateHooksBusy = false
+            }
+        }
     }
 
     /// Where the login PATH finds it, as the daemon would.

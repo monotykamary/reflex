@@ -116,6 +116,10 @@ final class Daemon: ObservableObject {
         } else if let key = Settings.jevKey {
             env[Settings.jevKeyVariable(s.jevProvider)] = key
         }
+        env["REFLEX_GATE_MODE"] = s.gateMode
+        env["REFLEX_GATE_AWAY"] = s.gateAway
+        env["REFLEX_GATE_UNDO_MS"] = String(s.gateUndoMs)
+        env["REFLEX_GATE_SHADOW"] = s.gateShadow ? "1" : "0"
         return env
     }
 

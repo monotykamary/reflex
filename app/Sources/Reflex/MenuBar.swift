@@ -136,6 +136,14 @@ struct MenuBarPanel: View {
             action("gearshape", "Settings", openSettings)
             Spacer(minLength: 8)
             Menu {
+                if Settings.shared.gateMode != "off" {
+                    Button(Settings.shared.gateAway == "on" ? "Overnight Mode: On" : "Overnight Mode: Auto",
+                           systemImage: Settings.shared.gateAway == "on" ? "moon.fill" : "moon") {
+                        Settings.shared.gateAway = Settings.shared.gateAway == "on" ? "auto" : "on"
+                        Task { await Store.shared.syncGateConfig() }
+                    }
+                    Divider()
+                }
                 Button("Take Reflex with You…", systemImage: "iphone", action: openPhone)
                 if Updater.available { Button(updater.menuTitle) { Updater.check() } }
                 ForEach(tools.updates) { u in Button(u.menuTitle) { tools.perform(u) } }

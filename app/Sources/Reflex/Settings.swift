@@ -88,6 +88,14 @@ final class Settings: ObservableObject {
     /// Where the ⌥⌥ bar starts new sessions: "" this Mac, a machine's name,
     /// or "boat" / "instabox" (a new machine from your template each time).
     @Published var defaultMachine: String { didSet { d.set(defaultMachine, forKey: "defaultMachine") } }
+    /// Opt-in Jev permission guard: "off" (default), "harmless", or "intent".
+    @Published var gateMode: String { didSet { d.set(gateMode, forKey: "gateMode") } }
+    /// Presence mode for Guided Defer: "auto" (idle >= 10m), "on" (Overnight/Away), or "off" (Always active).
+    @Published var gateAway: String { didSet { d.set(gateAway, forKey: "gateAway") } }
+    /// Undo window before firing TUI auto-approvals in ms (0, 500, 1000, 2000, 3000).
+    @Published var gateUndoMs: Int { didSet { d.set(gateUndoMs, forKey: "gateUndoMs") } }
+    /// Shadow mode: evaluate and log Jev's verdict without approving or denying.
+    @Published var gateShadow: Bool { didSet { d.set(gateShadow, forKey: "gateShadow") } }
 
     private init() {
         roots = d.string(forKey: "roots") ?? (NSHomeDirectory() + "/VCS")
@@ -125,6 +133,10 @@ final class Settings: ObservableObject {
         boatType = d.string(forKey: "boatType") ?? ""
         instaboxSize = d.string(forKey: "instaboxSize") ?? ""
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
+        gateMode = d.string(forKey: "gateMode") ?? "off"
+        gateAway = d.string(forKey: "gateAway") ?? "auto"
+        gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 500
+        gateShadow = d.bool(forKey: "gateShadow")
         Settings.writeFolders(extraFolders)
     }
 

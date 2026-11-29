@@ -233,6 +233,44 @@ struct FoldersResponse: Codable {
     var folders: [FolderInfo]?
 }
 
+struct GateEventInfo: Codable, Identifiable, Hashable {
+    var at: Int
+    var pane: String
+    var harness: String
+    var source: String
+    var verdict: String
+    var rawVerdict: String
+    var command: String
+    var reason: String
+    var shadow: Bool
+    var jevMs: Int?
+    var id: String { "\(at)-\(pane)-\(command.prefix(24))" }
+}
+
+struct GateStatusInfo: Codable, Equatable {
+    var ok: Bool
+    var mode: String
+    var away: String
+    var isAway: Bool
+    var idleSec: Int
+    var awayIdleSec: Int
+    var undoMs: Int
+    var shadow: Bool
+    var sock: String
+    var recent: [GateEventInfo]
+}
+
+struct GateHookStatus: Codable, Equatable {
+    var agy: Bool
+    var claude: Bool
+    var pi: Bool
+    var opencode: Bool
+    var codex: String
+
+    static let empty = GateHookStatus(agy: false, claude: false, pi: false, opencode: false, codex: "tui")
+    var anyInstalled: Bool { agy || claude || pi || opencode }
+}
+
 extension String {
     var abbreviatingHome: String {
         let home = NSHomeDirectory()

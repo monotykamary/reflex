@@ -10,10 +10,12 @@
 import {createServer, type Socket} from 'node:net'
 import * as Core from './core.ts'
 import * as Ix from './folders.ts'
+import {GateRuntime} from './gate-runtime.ts'
 import * as Hc from './hc.ts'
 import * as Herdr from './herdr.ts'
 import * as Host from './host.ts'
 import * as Http from './http.ts'
+import {JevSession} from './jev.ts'
 import * as Js from './js.ts'
 import type {J, Res} from './js.ts'
 import * as Link from './link.ts'
@@ -164,8 +166,27 @@ const textOr = (r: Res<string>, prev: string) => (r.ok ? r.v : prev)
 
 export class Daemon {
   readonly actor: Actor
+  readonly jevSession: JevSession
+  readonly gate: GateRuntime
   constructor(readonly cfg: Cfg) {
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
+    this.jevSession = new JevSession(cfg.jev)
+    this.gate = new GateRuntime({
+      home: cfg.home,
+      data: cfg.data,
+      agents: () => this.context()?.agents ?? [],
+      callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
+      press: async (pane, key) => (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok,
+      type: async (pane, text) => (await this.sendText(pane, text)).ok,
+      prompt: async (pane, text) => (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok,
+      postNote: (pane, agent, title, body) => this.post({m: 'post', kind: 'note', pane, agent, title, body, opts: []}),
+      postReceipt: (label, ok, detail) => this.post({m: 'receipted', id: 0, label, ok, detail}),
+    })
+  }
+
+  close() {
+    this.gate.close()
+    this.jevSession.close()
   }
 
   post(msg: Msg) {
@@ -487,6 +508,7 @@ export class Daemon {
         // few polls in a row: one slow answer isn't your agents gone.
         const ok = this.cfg.backend !== 'herdr' ? c.ok || cm < UNREACHABLE_AFTER || h.ok : h.ok
         this.post({m: 'polled', ok, agents: xs})
+        this.gate.onPolled(xs)
         prev = xs
         cm = c.ok ? 0 : Math.min(cm + 1, 1000000)
         hm = h.ok ? 0 : Math.min(hm + 1, 1000000)
@@ -549,12 +571,13 @@ export class Daemon {
     return P.parse(textOr(await Host.readText(this.cfg.data + '/sessions.tsv', 8388608), ''))
   }
 
-  jev = async (line: string, max: number, timeoutMs: number): Promise<string> => textOr(stdoutOf(await Host.run(this.cfg.jev, JEV_ARGS, line, max, timeoutMs)), '')
+  jev = (line: string, max: number, timeoutMs: number): Promise<string> => this.jevSession.call(line, max, timeoutMs)
 
   act(dry: boolean, text: string, d: R.Decision): string {
     if (dry) return routeJson(R.decisionJson(d), '')
     switch (d.d) {
       case 'go':
+        if (d.action.type === 'prompt') this.gate.noteUserTurn(d.action.pane, d.action.text)
         return routeJson(R.decisionJson(d), ',"dispatch":' + this.askText({m: 'enqueue', action: d.action, label: d.label, item: 0}))
       case 'choose':
         return routeJson(R.decisionJson(d), ',"posted":' + this.askText({m: 'post', kind: 'route', pane: '', agent: 'reflex', title: d.title, body: text, opts: d.opts}))
@@ -742,6 +765,7 @@ export class Daemon {
       case '/api/explain':
         return ok(await this.explain(t('text'), t('memory'), t('machine')))
       case '/api/send':
+        this.gate.noteUserTurn(t('pane'), t('text'))
         return ok(this.askText({m: 'enqueue', action: {type: 'prompt', pane: t('pane'), text: t('text')}, label: '→ ' + orElse(t('label'), t('pane')), item: 0}))
       // `profile`: the harness profile to start it in ("" or none: your own,
       // or the machine's default for that harness).
@@ -757,8 +781,24 @@ export class Daemon {
         return ok(this.askText({m: 'cancel', id: Js.asU32(Js.get(body, 'id'), 0)}))
       case '/api/answer': {
         const item = Js.asU32(Js.get(body, 'item'), 0)
-        print('answer item ' + showU32(item) + ' key ' + t('key') + ' from ' + Http.header(req, 'user-agent'))
-        return ok(this.askText({m: 'answer', item, key: t('key')}))
+        const key = t('key')
+        print('answer item ' + showU32(item) + ' key ' + key + ' from ' + Http.header(req, 'user-agent'))
+        // Detect manual rejection ("No"/"Reject"/"Cancel"/"Deny") to veto gate on that pane.
+        const st = Js.read(this.askText({m: 'query'}))
+        if (st.ok) {
+          const inbox = Js.asList(Js.get(st.v, 'inbox'))
+          const found = inbox.find((it) => Js.asU32(Js.get(it, 'id'), 0) === item)
+          if (found) {
+            const pane = Js.textAt(found, 'pane')
+            const chosen = Js.asList(Js.get(found, 'options')).find((o) => Js.textAt(o, 'key') === key)
+            const lbl = chosen ? Js.textAt(chosen, 'label').trim() : ''
+            if (pane) {
+              if (/^(?:no\b|reject\b|deny\b|cancel\b|decline\b)/i.test(lbl)) this.gate.noteUserVeto(pane)
+              else this.gate.noteUserTurn(pane)
+            }
+          }
+        }
+        return ok(this.askText({m: 'answer', item, key}))
       }
       case '/api/dismiss':
         return ok(this.askText({m: 'dismiss', item: Js.asU32(Js.get(body, 'item'), 0)}))
@@ -779,6 +819,16 @@ export class Daemon {
         return ok(this.side(t('pane'), t('text')))
       case '/api/jev/ping':
         return ok(await this.jevPing())
+      case '/api/gate':
+        return ok(await this.gate.handleHook(body))
+      case '/api/gate/status':
+        return ok(this.gate.statusJson())
+      case '/api/gate/config':
+        this.gate.updateConfig(body)
+        return ok(this.gate.statusJson())
+      case '/api/gate/veto':
+        this.gate.noteUserVeto(t('pane'))
+        return ok('{"ok":true}')
       case '/api/focus':
         return ok(paneJson(okDetail(await Term.focus(at(c, t('pane')), Term.bare(t('pane'))), 'focused')))
       // A note from the app (a background session finished or needs you): an
@@ -904,6 +954,10 @@ const ENDPOINTS = new Set([
   '/api/resume',
   '/api/stopped',
   '/api/jev/ping',
+  '/api/gate',
+  '/api/gate/status',
+  '/api/gate/config',
+  '/api/gate/veto',
 ])
 
 const isTrue = (s: string) => s === 'true' || s === '1'
@@ -911,8 +965,6 @@ const isTrue = (s: string) => s === 'true' || s === '1'
 const safeName = (s: string) => /^[a-zA-Z0-9._-]*$/.test(s)
 
 const routeJson = (d: string, extra: string) => '{"ok":true,"route":' + d + extra + '}'
-
-const JEV_ARGS = ['--', 'serve', '--timeout-ms', '60000', '1', '60000']
 
 const PING = '{"id":1,"op":"jev","request":{"state":"Reflex setup check.","questions":{"ready":{"type":"noul","instructions":"Is this a setup check?"}}}}\n'
 
@@ -1015,10 +1067,18 @@ async function main() {
   const cfg = load()
   await Host.mkdirP(cfg.data)
   const d = new Daemon(cfg)
+  const shutdown = () => {
+    d.close()
+    process.exit(0)
+  }
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
+  await d.gate.startSocket()
   const server = createServer({allowHalfOpen: true}, (s) => d.conn(s))
   await new Promise<void>((resolve) => {
     server.once('error', (err) => {
       process.stderr.write('reflexd: cannot listen on ' + cfg.bind + ':' + showU32(cfg.port) + ': ' + String((err as Error).message) + '\n')
+      d.close()
       process.exit(1)
     })
     server.listen({port: cfg.port, host: cfg.bind, backlog: 512}, () => resolve())
@@ -1035,6 +1095,7 @@ async function main() {
     setInterval(() => {
       if (Host.ppid() !== parent) {
         process.stderr.write('reflexd: parent exited\n')
+        d.close()
         process.exit(0)
       }
     }, 2000)
