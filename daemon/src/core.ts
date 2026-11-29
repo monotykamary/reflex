@@ -67,13 +67,18 @@ export const findOpt = (opts: readonly Opt[], key: string): Opt | undefined => o
 // Reading numbered options off a blocked agent's screen
 // ----------------------------------------------------
 // A line like "❯ 1. Yes" or "  2) No, and tell Claude" becomes {key: "2", ...}.
+// Scans into sequential groups starting at 1 so numbered prose higher up in
+// scrollback never hijacks or mixes with the active prompt at the bottom.
 
 const isMarker = (c: number) => c === 10095 || c === 62 || c === 8250 || c === 9654 || c === 9679
+const isArrowMarker = (c: number) => c === 10095 || c === 62 || c === 8250 || c === 9654
+const isBorder = (c: number) => c === 9474 || c === 9475 || c === 9553 // │ ┃ ║
 
-function stripMarker(s: string): string {
-  if (s.length === 0) return s
-  const c = s.codePointAt(0)!
-  return isMarker(c) ? trimStart(s.slice(c > 0xffff ? 2 : 1)) : s
+function stripBox(s: string): string {
+  let t = trim(s)
+  while (t.length > 0 && isBorder(t.charCodeAt(0))) t = trimStart(t.slice(1))
+  while (t.length > 0 && isBorder(t.charCodeAt(t.length - 1))) t = trim(t.slice(0, t.length - 1))
+  return t
 }
 
 function optOf(s: string, pane: string): Opt | undefined {
@@ -87,13 +92,41 @@ function optOf(s: string, pane: string): Opt | undefined {
   return {key, label: trim(cs.slice(3).join('')), action: {type: 'press', pane, key}}
 }
 
-function optionsGo(ls: readonly string[], pane: string): Opt[] {
-  const acc: Opt[] = []
-  for (const l of ls) {
-    const o = optOf(stripMarker(trimStart(l)), pane)
-    if (o && !acc.some((x) => x.key === o.key)) acc.push(o)
+type NumOpt = {num: number; marked: boolean; opt: Opt}
+
+function numOptOf(line: string, pane: string): NumOpt | undefined {
+  const s = stripBox(line)
+  if (s.length === 0) return undefined
+  const c = s.codePointAt(0)!
+  const marked = isMarker(c)
+  const rest = marked ? trimStart(s.slice(c > 0xffff ? 2 : 1)) : s
+  const opt = optOf(rest, pane)
+  return opt ? {num: opt.key.charCodeAt(0) - 48, marked, opt} : undefined
+}
+
+type NumGroup = {start: number; end: number; marked: boolean; opts: Opt[]}
+
+function numberedGroups(ls: readonly string[], pane: string): NumGroup[] {
+  const groups: NumGroup[] = []
+  let cur: NumGroup | undefined
+  for (let i = 0; i < ls.length; i++) {
+    const n = numOptOf(ls[i]!, pane)
+    if (!n) continue
+    if (n.num === 1) {
+      if (cur) groups.push(cur)
+      cur = {start: i, end: i, marked: n.marked, opts: [n.opt]}
+    } else if (cur && n.num === cur.opts.length + 1 && i - cur.end <= 10) {
+      cur = {start: cur.start, end: i, marked: cur.marked || n.marked, opts: [...cur.opts, n.opt]}
+    }
   }
-  return acc
+  if (cur) groups.push(cur)
+  return groups.filter((g) => g.opts.length >= 2 || (g.opts.length === 1 && g.marked))
+}
+
+function nonEmptyAfter(ls: readonly string[], idx: number): number {
+  let n = 0
+  for (let i = idx + 1; i < ls.length; i++) if (!isEmpty(trim(ls[i]!))) n++
+  return n
 }
 
 // Checkbox lists (multi-select): a digit only ticks a box, so there is also
@@ -109,7 +142,8 @@ const withNext = (xs: Opt[], pane: string): Opt[] =>
 // Menus without numbers ("❯ No, exit" over "  Yes, I trust this folder"):
 // the run of lines at the selected line's indent are its items, answered by
 // moving there with the arrows and pressing Enter.
-type Line = {col: number; text: string; sel: boolean}
+type Line = {idx: number; col: number; text: string; sel: boolean}
+type MenuRun = {start: number; end: number; items: Line[]}
 
 function lead(s: string): number {
   let n = 0
@@ -117,25 +151,28 @@ function lead(s: string): number {
   return n
 }
 
-function lineOf(s: string): Line {
+function lineOf(s: string, idx: number): Line {
   const n = lead(s)
   const t = trimStart(s)
   const cs = Array.from(t)
-  if (cs.length >= 2 && cs[0]!.codePointAt(0) === 10095 && cs[1] === ' ')
-    return {col: add32(n, 2), text: trim(cs.slice(2).join('')), sel: true}
-  return {col: n, text: trim(t), sel: false}
+  if (cs.length >= 2 && isArrowMarker(cs[0]!.codePointAt(0)!) && cs[1] === ' ')
+    return {idx, col: add32(n, 2), text: trim(cs.slice(2).join('')), sel: true}
+  return {idx, col: n, text: trim(t), sel: false}
 }
 
-const settle = (run: Line[], best: Line[]): Line[] => (run.some((l) => l.sel) && run.length >= 2 ? run : best)
+const settle = (run: Line[], best: MenuRun | undefined): MenuRun | undefined =>
+  run.filter((l) => l.sel).length === 1 && run.length >= 2 ? {start: run[0]!.idx, end: run[run.length - 1]!.idx, items: run} : best
 
-// The last run on screen that holds the selected line and at least one other.
-function menu(ls: readonly string[]): Line[] {
+// The last run on screen that holds exactly one selected line and at least one
+// other, ignoring numbered option rows so they stay handled by numberedGroups.
+function menu(ls: readonly string[]): MenuRun | undefined {
   let col = 100000
   let run: Line[] = []
-  let best: Line[] = []
-  for (const l of ls) {
-    const x = lineOf(l)
-    if (isEmpty(x.text)) {
+  let best: MenuRun | undefined
+  for (let i = 0; i < ls.length; i++) {
+    const l = ls[i]!
+    const x = lineOf(l, i)
+    if (isEmpty(x.text) || numOptOf(l, '') !== undefined) {
       best = settle(run, best)
       col = 100000
       run = []
@@ -154,8 +191,7 @@ function menu(ls: readonly string[]): Line[] {
 const moves = (i: number, sel: number): string =>
   i < sel ? 'up '.repeat(sel - i) + 'enter' : 'down '.repeat(i - sel) + 'enter'
 
-function arrows(screen: string, pane: string): Opt[] {
-  const m = menu(lines(screen))
+function arrowsOf(m: readonly Line[], pane: string): Opt[] {
   const found = m.findIndex((l) => l.sel)
   const sel = found < 0 ? 0 : found
   const out: Opt[] = []
@@ -166,11 +202,23 @@ function arrows(screen: string, pane: string): Opt[] {
   return out
 }
 
-// The answers on a blocked agent's screen: numbered options; failing those,
-// an arrow menu; with checkboxes, a way on.
+// The answers on a blocked agent's screen: the active (bottom-most) numbered
+// prompt or arrow menu, with checkboxes getting a way on.
 export function options(screen: string, pane: string): Opt[] {
-  const nums = optionsGo(lines(screen), pane)
-  return nums.length === 0 ? arrows(screen, pane) : withNext(nums, pane)
+  const ls = lines(screen)
+  const groups = numberedGroups(ls, pane)
+  const lastMarked = groups.filter((g) => g.marked).at(-1)
+  const lastUnmarked = groups.filter((g) => !g.marked && nonEmptyAfter(ls, g.end) <= 6).at(-1)
+  const numGroup =
+    lastMarked && lastUnmarked
+      ? lastUnmarked.start > lastMarked.end
+        ? lastUnmarked
+        : lastMarked
+      : (lastMarked ?? lastUnmarked)
+  const rawAm = menu(ls)
+  const am = rawAm && nonEmptyAfter(ls, rawAm.end) <= 8 ? rawAm : undefined
+  if (am && (!numGroup || am.start > numGroup.end)) return arrowsOf(am.items, pane)
+  return numGroup ? withNext(numGroup.opts, pane) : []
 }
 
 // What a question offers, as one string: when it changes while the agent
@@ -226,7 +274,7 @@ const agentLabel = (kind: string, cwd: string) => kind + ' · ' + baseName(cwd)
 
 function itemFor(c: Change, id: number, now: number, a: Agent): Item | undefined {
   if (c === 'blocked')
-    return {id, kind: 'ask', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'needs you', body: tailLines(a.screen, 14), opts: options(a.screen, a.pane), at: now}
+    return {id, kind: 'ask', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'needs you', body: tailLines(a.screen, 24), opts: options(a.screen, a.pane), at: now}
   if (c === 'finished')
     return {id, kind: 'ready', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'finished', body: tailLines(a.screen, 10), opts: [], at: now}
   return undefined

@@ -1,0 +1,305 @@
+#!/bin/sh
+# Regression test for Asks.swift screen & permission detail extraction across
+# agy, Codex, remote Claude, trust arrow menus, and scrollback prose noise.
+set -eu
+cd "$(dirname "$0")/.."
+
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+
+cat > "$d/stubs.swift" <<'EOF'
+import Foundation
+import Combine
+
+struct ActionInfo: Hashable {
+    var type: String = "press"
+    var pane: String? = nil
+    var key: String? = nil
+}
+
+struct OptionInfo: Hashable, Identifiable {
+    var key: String
+    var label: String
+    var action: ActionInfo = ActionInfo()
+    var id: String { key }
+}
+
+struct ItemInfo: Hashable, Identifiable {
+    var id: Int = 1
+    var kind: String = "ask"
+    var pane: String = "t1"
+    var agent: String = "agy · app"
+    var title: String = "needs you"
+    var body: String = ""
+    var options: [OptionInfo] = []
+    var at: Int = 0
+}
+
+struct AgentInfo: Hashable {
+    var pane: String = "t1"
+    var kind: String = "claude"
+    var session: String = ""
+    var profile: String? = nil
+}
+
+struct StateInfo {
+    var inbox: [ItemInfo] = []
+}
+
+@MainActor
+final class Store {
+    static let shared = Store()
+    var state = StateInfo()
+}
+
+final class Client {
+    static let local = Client()
+    func pane(_ id: String, lines: Int = 160) async -> String { "" }
+}
+
+enum Blocking {
+    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T { work() }
+}
+
+enum Replies {
+    nonisolated static func locate(kind: String, id: String, profile: String = "") -> URL? { nil }
+    nonisolated static func plain(_ s: String) -> String { s }
+}
+
+enum SessionArchive {
+    nonisolated static func lines(_ data: Data, dropFirst: Bool) -> [[String: Any]] {
+        guard let text = String(data: data, encoding: .utf8) else { return [] }
+        let raw = text.components(separatedBy: "\n")
+        let slice = dropFirst ? Array(raw.dropFirst()) : raw
+        return slice.compactMap { line in
+            guard let d = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+            return obj
+        }
+    }
+    nonisolated static func text(_ content: Any?) -> String? {
+        if let s = content as? String { return s }
+        if let arr = content as? [[String: Any]] {
+            return arr.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        return nil
+    }
+    nonisolated static func prompt(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
+    }
+}
+
+extension String {
+    nonisolated var bare: String {
+        replacingOccurrences(of: #"\u{001B}\[[0-9;?]*[A-Za-z]"#, with: "", options: .regularExpression)
+    }
+    nonisolated var abbreviatingHome: String { self }
+}
+EOF
+
+cat > "$d/main.swift" <<'EOF'
+import Foundation
+
+func check(_ cond: @autoclosure () -> Bool, _ msg: String) {
+    if !cond() {
+        fputs("FAIL: \(msg)\n", stderr)
+        exit(1)
+    }
+}
+
+func makeItem(_ opts: [(String, String)], body: String = "") -> ItemInfo {
+    ItemInfo(body: body, options: opts.map { OptionInfo(key: $0.0, label: $0.1) })
+}
+
+// 1. agy command permission with earlier numbered prose in scrollback
+let agyScreen = """
+Why option B loses badly on cost
+1. Enable auto-suspend on staging-demo: currently set to 0
+2. Tighten auto-suspend from 30m to 10m on batch boxes
+3. Check whether you need Team vs. Builder
+
+● Running (printf 'echo ok') (ctrl+o to expand)
+Command
+─────────────────────────────────────────────────────────────────────────
+Reason: The install script quits any running app process, overwrites /Applications/Example.app outside the workspace, and deletes its backup.
+Requesting permission for:
+  HOME=/Users/dev sh build/install-release.sh 0.1.118 abcdef123456 95af305 build/App-0.1.118.dmg
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'sh build/install-release.sh 0.1.118 ...'
+  3. Yes, and always allow for commands that start with 'sh build/install-release.sh 0.1.118 ...' (Persist to settings.json)
+  4. No, cancel
+
+↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel
+"""
+let agyItem = makeItem([
+    ("1", "Yes, run command"),
+    ("2", "Yes, and always allow in this conversation for commands that start with 'sh build/install-release.sh 0.1.118 ...'"),
+    ("3", "Yes, and always allow for commands that start with 'sh build/install-release.sh 0.1.118 ...' (Persist to settings.json)"),
+    ("4", "No, cancel"),
+])
+let agy = Asks.fromScreen(agyItem, agyScreen)
+check(agy != nil, "agy detail parsed")
+check(agy?.header == "Command", "agy header == Command, got \(String(describing: agy?.header))")
+check(agy?.question == "The install script quits any running app process, overwrites /Applications/Example.app outside the workspace, and deletes its backup.",
+      "agy question uses Reason, got \(String(describing: agy?.question))")
+check(agy?.code == "HOME=/Users/dev sh build/install-release.sh 0.1.118 abcdef123456 95af305 build/App-0.1.118.dmg",
+      "agy code extracted, got \(String(describing: agy?.code))")
+check(agy?.choices["1"]?.label == "Yes, run command", "agy choice 1")
+check(agy?.choices["2"]?.label == "Yes, always allow in this conversation", "agy choice 2 label: \(String(describing: agy?.choices["2"]))")
+check(agy?.choices["2"]?.detail == "for commands that start with 'sh build/install-release.sh 0.1.118 ...'", "agy choice 2 detail")
+check(agy?.choices["3"]?.label == "Yes, always allow (persist)", "agy choice 3 label: \(String(describing: agy?.choices["3"]))")
+check(agy?.choices["3"]?.detail == "for commands that start with 'sh build/install-release.sh 0.1.118 ...'", "agy choice 3 detail")
+check(agy?.choices["4"]?.label == "No, cancel", "agy choice 4")
+
+// 2. agy command permission without Reason
+let agyNoReason = """
+Command
+──────────────────────────────
+Requesting permission for:
+  git push origin main
+
+Run this command?
+> 1. Yes, run command
+  2. No, cancel
+"""
+let agy2 = Asks.fromScreen(makeItem([("1", "Yes, run command"), ("2", "No, cancel")]), agyNoReason)
+check(agy2?.header == "Command", "agy2 header")
+check(agy2?.question == "Run this command?", "agy2 question: \(String(describing: agy2?.question))")
+check(agy2?.code == "git push origin main", "agy2 code: \(String(describing: agy2?.code))")
+
+// 3. Codex command permission with scrollback prose list and shortcut suffixes
+let codexScreen = """
+Summary:
+1. Updated parser
+2. Added tests
+
+Would you like to run the following command?
+
+Reason: Push the release commit to origin.
+
+$ git push origin main
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `git push` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+Press enter to confirm or esc to cancel
+"""
+let codexItem = makeItem([
+    ("1", "Yes, proceed (y)"),
+    ("2", "Yes, and don't ask again for commands that start with `git push` (p)"),
+    ("3", "No, and tell Codex what to do differently (esc)"),
+])
+let codex = Asks.fromScreen(codexItem, codexScreen)
+check(codex?.header == "Command", "codex header: \(String(describing: codex?.header))")
+check(codex?.question == "Push the release commit to origin.", "codex question: \(String(describing: codex?.question))")
+check(codex?.code == "git push origin main", "codex code: \(String(describing: codex?.code))")
+check(codex?.choices["1"]?.label == "Yes, proceed", "codex choice 1: \(String(describing: codex?.choices["1"]))")
+check(codex?.choices["2"]?.label == "Yes, don't ask again", "codex choice 2 label")
+check(codex?.choices["2"]?.detail == "for commands that start with `git push`", "codex choice 2 detail")
+check(codex?.choices["3"]?.label == "No, tell Codex what to do instead", "codex choice 3 label")
+
+// 4. Remote Claude Bash permission (no local transcript, scrollback prose list above)
+let claudeRemoteScreen = """
+Plan:
+1. Build release binary
+2. Publish artifact
+
+────────────────────────────────────────────────────
+ Bash command
+
+   npm run deploy -- --env staging
+   Deploy staging build
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for npm run deploy commands in /Users/dev/app
+   3. No
+"""
+let claudeRemote = Asks.fromScreen(makeItem([
+    ("1", "Yes"),
+    ("2", "Yes, and don't ask again for npm run deploy commands in /Users/dev/app"),
+    ("3", "No"),
+]), claudeRemoteScreen)
+check(claudeRemote?.header == "Command", "remote claude header: \(String(describing: claudeRemote?.header))")
+check(claudeRemote?.question == "Do you want to proceed?", "remote claude question: \(String(describing: claudeRemote?.question))")
+check(claudeRemote?.code?.contains("npm run deploy -- --env staging") == true, "remote claude code: \(String(describing: claudeRemote?.code))")
+check(claudeRemote?.choices["2"]?.label == "Yes, don't ask again", "remote claude choice 2")
+
+// 5. Unnumbered arrow menu (trust prompt) with numbered prose list above it
+let trustScreen = """
+Notes:
+1. First note
+2. Second note
+
+Quick safety check: Is this a project you created or one you trust?
+
+Claude Code'll be able to read, edit, and execute files here.
+
+Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel
+"""
+let trust = Asks.fromScreen(makeItem([("1", "No, exit"), ("2", "Yes, I trust this folder")]), trustScreen)
+check(trust?.question == "Quick safety check: Is this a project you created or one you trust?",
+      "trust question: \(String(describing: trust?.question))")
+
+// 6. Claude multi-select AskUserQuestion fallback
+let multiScreen = """
+←  ☒ Season  ☐ Fruits  ✔ Submit  →
+
+Which fruits do you like?
+
+❯ 1. [✔] Apple
+         Crisp and sweet.
+  2. [ ] Banana
+         Soft.
+"""
+let multi = Asks.fromScreen(makeItem([("1", "[✔] Apple"), ("2", "[ ] Banana")]), multiScreen)
+check(multi?.question == "Which fruits do you like?", "multi question: \(String(describing: multi?.question))")
+
+// 7. Transcript-backed Claude read ignores old scrollback command and picks active command
+let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("asks-transcript-\(UUID().uuidString).jsonl")
+defer { try? FileManager.default.removeItem(at: tmp) }
+let jsonl = """
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo old-cmd","description":"Old command"}},{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"git tag v0.1.119","description":"Tag release"}}]}}
+"""
+try jsonl.write(to: tmp, atomically: true, encoding: .utf8)
+let activeScrollback = """
+────────────────────────────────────────
+ Bash command
+   echo old-cmd
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+● Ran echo old-cmd
+────────────────────────────────────────
+ Bash command
+
+   git tag v0.1.119
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+let claudeActive = Asks.read(makeItem([("1", "Yes"), ("2", "No")]), screen: activeScrollback, transcript: tmp)
+check(claudeActive?.header == "Command", "transcript claude header")
+check(claudeActive?.question == "Tag release", "transcript claude picked active tool: \(String(describing: claudeActive?.question))")
+check(claudeActive?.code == "git tag v0.1.119", "transcript claude picked active cmd: \(String(describing: claudeActive?.code))")
+
+print("Asks.swift permission & question parsing: ok")
+EOF
+
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$d/clang-cache}"
+mkdir -p "$CLANG_MODULE_CACHE_PATH"
+swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+  app/Sources/Reflex/Asks.swift "$d/stubs.swift" "$d/main.swift" -o "$d/test-asks"
+"$d/test-asks"

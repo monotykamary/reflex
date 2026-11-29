@@ -44,20 +44,33 @@ final class Asks: ObservableObject {
     @Published private(set) var detail: [String: (item: Int, ask: AskDetail)] = [:]
     private var paths: [String: URL] = [:]
 
-    func ask(for item: ItemInfo) -> AskDetail? { detail[item.pane]?.ask }
+    func ask(for item: ItemInfo) -> AskDetail? {
+        guard let entry = detail[item.pane] else { return nil }
+        if entry.item == item.id { return entry.ask }
+        // While a replacement item for a multi-select question is loading
+        // (ticking a checkbox changes the item id), keep showing the current
+        // detail to avoid flicker; for a new prompt, fall back immediately.
+        let isMulti = item.options.contains { o in
+            let l = o.label.bare
+            return l.hasPrefix("[ ]") || l.hasPrefix("[✔]") || l.hasPrefix("[✓]") || l.hasPrefix("[x]")
+        }
+        return isMulti ? entry.ask : nil
+    }
 
     func load(_ item: ItemInfo, agent: AgentInfo?) async {
         // A pane with no question any more: its last one is not shown again.
         forget(keeping: Set(Store.shared.state.inbox.filter { $0.kind == "ask" }.map(\.pane)))
         if detail[item.pane]?.item == item.id { return }
-        let screen = await Client.local.pane(item.pane, lines: 80)
+        let screen = await Client.local.pane(item.pane, lines: 30)
         var url: URL?
         if let a = agent, a.kind == "claude", !a.session.isEmpty {
-            url = paths[a.session]
+            let profile = a.profile ?? ""
+            let cacheKey = "\(profile):\(a.session)"
+            url = paths[cacheKey]
             if url == nil {
                 let id = a.session
-                url = await Blocking.run { Replies.locate(kind: "claude", id: id) }
-                if let url { paths[id] = url }
+                url = await Blocking.run { Replies.locate(kind: "claude", id: id, profile: profile) }
+                if let url { paths[cacheKey] = url }
             }
         }
         let found = await Blocking.run { [url] in
@@ -74,8 +87,9 @@ final class Asks: ObservableObject {
 
     nonisolated static func read(_ item: ItemInfo, screen: String, transcript: URL?) -> AskDetail? {
         let calls = transcript.map(pending) ?? []
-        if let ask = calls.first(where: { $0.name == "AskUserQuestion" }), let d = question(ask.input, item, screen) { return d }
-        if prompting(screen), let call = permission(calls, screen), let d = tool(call, item) { return d }
+        let active = activeRegion(screen, item: item)
+        if let ask = calls.first(where: { $0.name == "AskUserQuestion" }), let d = question(ask.input, item, active) { return d }
+        if prompting(active), let call = permission(calls, active), let d = tool(call, item) { return d }
         return fromScreen(item, screen)
     }
 
@@ -116,7 +130,15 @@ final class Asks: ObservableObject {
 
     /// A tool permission prompt is on screen.
     nonisolated static func prompting(_ screen: String) -> Bool {
-        ["Do you want to", "Would you like to proceed"].contains { screen.contains($0) }
+        [
+            "Do you want to",
+            "Would you like to proceed",
+            "Would you like to run",
+            "Would you like to make",
+            "Would you like to allow",
+            "Run this command?",
+            "Requesting permission for:",
+        ].contains { screen.contains($0) }
     }
 
     /// Which waiting call the prompt is about: the one whose command, file or
@@ -216,46 +238,530 @@ final class Asks: ObservableObject {
         return d
     }
 
-    /// Claude's permission choices, shorter: "Yes, and don't ask again for
+    /// Permission choices, shorter: "Yes, and don't ask again for
     /// npm test commands in /Users/…/app" → "Yes, don't ask again", with the
-    /// rest under it.
+    /// rest under it. Handles Claude, agy, and Codex phrasings.
     nonisolated static func choice(_ label: String) -> AskChoice {
         var t = label.trimmingCharacters(in: .whitespaces)
-        if let r = t.range(of: #"\s*\((esc|shift\+tab|tab)\)$"#, options: .regularExpression) { t.removeSubrange(r) }
+        if let r = t.range(of: #"\s*\((esc|shift\+tab|tab|[ypan])\)$"#, options: [.regularExpression, .caseInsensitive]) {
+            t.removeSubrange(r)
+        }
         if t.hasPrefix("Yes, and don't ask again for ") {
             let rest = String(t.dropFirst("Yes, and don't ask again for ".count))
             return AskChoice(label: "Yes, don't ask again", detail: "for " + rest)
         }
+        if t.hasPrefix("Yes, and always allow in this conversation for ") {
+            let rest = String(t.dropFirst("Yes, and always allow in this conversation for ".count))
+            return AskChoice(label: "Yes, always allow in this conversation", detail: "for " + rest)
+        }
+        if t.hasPrefix("Yes, and always allow for ") {
+            var rest = String(t.dropFirst("Yes, and always allow for ".count))
+            let persistSuffix = " (Persist to settings.json)"
+            let persist = rest.hasSuffix(persistSuffix)
+            if persist { rest.removeLast(persistSuffix.count) }
+            return AskChoice(label: persist ? "Yes, always allow (persist)" : "Yes, always allow", detail: "for " + rest)
+        }
         if t.hasPrefix("No, and tell Claude what to do differently") { return AskChoice(label: "No, tell Claude what to do instead") }
+        if t.hasPrefix("No, and tell Codex what to do differently") { return AskChoice(label: "No, tell Codex what to do instead") }
         return AskChoice(label: t)
     }
 
-    /// The screen alone: the whole paragraph above the choices, wrapped lines
-    /// joined, without a box's borders or a tab bar.
+    /// The screen alone: extracts the active prompt block at the bottom of the
+    /// screen (never older scrollback prose), including header, reason, command
+    /// or target code block, and formatted choices across harnesses.
     nonisolated static func fromScreen(_ item: ItemInfo, _ screen: String) -> AskDetail? {
-        guard let q = paragraph(screen) else { return nil }
-        var d = AskDetail(question: q)
-        if prompting(screen) { for o in item.options { d.choices[o.key] = choice(o.label.bare) } }
-        return d
+        let rawLines = screen.components(separatedBy: "\n")
+        guard let anchor = optionsAnchor(rawLines, item: item) else { return nil }
+        let sec = extractSection(rawLines, above: anchor.start)
+        let sectionText = sec.lines.joined(separator: "\n")
+        let isPerm = prompting(sectionText) || sec.ruleHeader != nil
+
+        func formattedChoices(_ force: Bool) -> [String: AskChoice] {
+            var out: [String: AskChoice] = [:]
+            for o in item.options {
+                let raw = o.label.bare
+                let c = choice(raw)
+                if force || c.detail != nil || c.label != raw.trimmingCharacters(in: .whitespaces) {
+                    out[o.key] = c
+                }
+            }
+            return out
+        }
+
+        // 1. Structured permission blocks with "Reason:" and/or "Requesting permission for:" (agy, etc.)
+        if let parsed = parsePermissionBlock(sec.lines, ruleHeader: sec.ruleHeader) {
+            return AskDetail(header: parsed.header, question: parsed.question, code: parsed.code,
+                             note: parsed.note, choices: formattedChoices(true))
+        }
+
+        // 2. Codex-style command block ("Would you like to run…" + "$ <command>")
+        if let parsed = parseDollarCommandBlock(sec.lines, ruleHeader: sec.ruleHeader) {
+            return AskDetail(header: parsed.header, question: parsed.question, code: parsed.code,
+                             note: parsed.note, choices: formattedChoices(true))
+        }
+
+        // 3. Claude-style ruled/titled permission block ("Bash command" / "Edit file …" + body + "Do you want to…")
+        if sec.hitRule || isPerm, let parsed = parseTitledBlock(sec.lines, ruleHeader: sec.ruleHeader) {
+            return AskDetail(header: parsed.header, question: parsed.question, code: parsed.code,
+                             note: parsed.note, choices: formattedChoices(true))
+        }
+
+        // 4. Plain question above the active choices (multi-choice, trust menu, etc.)
+        guard let q = questionParagraph(sec.lines) else { return nil }
+        return AskDetail(header: canonicalHeader(sec.ruleHeader), question: q, choices: formattedChoices(isPerm))
+    }
+
+    /// The bounded bottom region of `screen` holding the active prompt (so
+    /// transcript-backed matching never matches an older turn in scrollback).
+    nonisolated static func activeRegion(_ screen: String, item: ItemInfo?) -> String {
+        let rawLines = screen.components(separatedBy: "\n")
+        guard let anchor = optionsAnchor(rawLines, item: item) else {
+            return rawLines.suffix(30).joined(separator: "\n")
+        }
+        let sec = extractSection(rawLines, above: anchor.start)
+        let start = min(sec.startIndex, anchor.start)
+        return rawLines[start...].joined(separator: "\n")
     }
 
     nonisolated static func paragraph(_ screen: String) -> String? {
-        let border = CharacterSet(charactersIn: "│┃║╭╮╰╯ ")
-        let lines = screen.components(separatedBy: "\n").map { $0.trimmingCharacters(in: border) }
-        guard let first = lines.firstIndex(where: { $0.range(of: #"^[❯>›]?\s*1[.)]\s"#, options: .regularExpression) != nil }) else { return nil }
-        var i = first - 1
-        while i >= 0, lines[i].isEmpty { i -= 1 }
-        var para: [String] = []
-        while i >= 0, para.count < 8 {
-            let l = lines[i]
-            let rule = !l.isEmpty && l.allSatisfy { "─━═-_╌┄".contains($0) }
-            let tabs = l.contains("☐") || l.contains("☒") || l.contains("✔ Submit") || l.hasPrefix("←")
-            if l.isEmpty || rule || tabs { break }
-            para.insert(l, at: 0)
+        let rawLines = screen.components(separatedBy: "\n")
+        guard let anchor = optionsAnchor(rawLines, item: nil) else { return nil }
+        let sec = extractSection(rawLines, above: anchor.start)
+        return questionParagraph(sec.lines)
+    }
+
+    // MARK: Screen structure helpers
+
+    private nonisolated static let borderChars: Set<Character> = ["│", "┃", "║", "╭", "╮", "╰", "╯"]
+    private nonisolated static let ruleChars: Set<Character> = ["─", "━", "═", "-", "_", "╌", "┄"]
+    private nonisolated static let numMarkers: Set<Character> = ["❯", ">", "›", "▶", "●"]
+    private nonisolated static let arrowMarkers: Set<Character> = ["❯", ">", "›", "▶"]
+
+    nonisolated private static func stripBoxKeepIndent(_ s: String) -> String {
+        var chars = Array(s)
+        while let last = chars.last, last == "\r" || last == " " || last == "\t" || borderChars.contains(last) {
+            chars.removeLast()
+        }
+        let leadSpaces = chars.prefix(while: { $0 == " " }).count
+        if leadSpaces < chars.count, borderChars.contains(chars[leadSpaces]) {
+            chars.removeFirst(leadSpaces)
+            while let first = chars.first, borderChars.contains(first) {
+                chars.removeFirst()
+            }
+        }
+        return String(chars)
+    }
+
+    nonisolated private static func stripBox(_ s: String) -> String {
+        stripBoxKeepIndent(s).trimmingCharacters(in: .whitespaces)
+    }
+
+    nonisolated private static func isRule(_ trimmed: String) -> Bool {
+        trimmed.count >= 4 && trimmed.allSatisfy { ruleChars.contains($0) }
+    }
+
+    nonisolated private static func isTabBar(_ trimmed: String) -> Bool {
+        trimmed.contains("☐") || trimmed.contains("☒") || trimmed.contains("✔ Submit") || trimmed.hasPrefix("←")
+    }
+
+    nonisolated private static func isTranscriptBoundary(_ trimmed: String) -> Bool {
+        let prefixes = ["● ", "• ", "◦ ", "▸ ", "⏺ ", "✻ ", "✽ ", "✶ ", "✳ ", "✢ ", "⎿ ", "⏵"]
+        if prefixes.contains(where: { trimmed.hasPrefix($0) }) { return true }
+        if trimmed == "❯" || trimmed.hasPrefix("❯ ") { return true }
+        return false
+    }
+
+    nonisolated private static func isShortHeader(_ trimmed: String) -> Bool {
+        guard !trimmed.isEmpty, trimmed.count <= 32 else { return false }
+        if isRule(trimmed) || isTabBar(trimmed) || isTranscriptBoundary(trimmed) { return false }
+        if parseNumberedOption(trimmed) != nil { return false }
+        let words = trimmed.split(whereSeparator: \.isWhitespace)
+        guard words.count <= 4 else { return false }
+        if let first = trimmed.first, "●•◦▸⏺✻❯>›$-*#".contains(first) { return false }
+        if let last = trimmed.last, ".?:,;".contains(last) { return false }
+        return true
+    }
+
+    nonisolated private static func parseNumberedOption(_ line: String) -> (num: Int, marked: Bool, label: String)? {
+        var t = stripBox(line)
+        guard !t.isEmpty else { return nil }
+        var marked = false
+        if let first = t.first, numMarkers.contains(first) {
+            marked = true
+            t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
+        let chars = Array(t)
+        guard chars.count >= 3,
+              let ascii = chars[0].asciiValue, ascii >= 49 && ascii <= 57,
+              (chars[1] == "." || chars[1] == ")"),
+              chars[2] == " " else { return nil }
+        let label = String(chars[3...]).trimmingCharacters(in: .whitespaces)
+        return (Int(ascii - 48), marked, label)
+    }
+
+    nonisolated private static func optionsAnchor(_ rawLines: [String], item: ItemInfo?) -> (start: Int, end: Int)? {
+        struct Group { var start: Int; var end: Int; var marked: Bool; var firstLabel: String; var count: Int }
+
+        // 1. Sequential numbered option groups starting at 1.
+        var groups: [Group] = []
+        var cur: Group?
+        for (i, line) in rawLines.enumerated() {
+            guard let opt = parseNumberedOption(line) else { continue }
+            if opt.num == 1 {
+                if let g = cur { groups.append(g) }
+                cur = Group(start: i, end: i, marked: opt.marked, firstLabel: opt.label, count: 1)
+            } else if var g = cur, opt.num == g.count + 1, i - g.end <= 10 {
+                g.end = i
+                g.marked = g.marked || opt.marked
+                g.count += 1
+                cur = g
+            }
+        }
+        if let g = cur { groups.append(g) }
+        let validGroups = groups.filter { $0.count >= 2 || ($0.count == 1 && $0.marked) }
+
+        // 2. Unnumbered arrow menu runs (exactly 1 marked line, >= 2 lines at same indent).
+        struct MenuLine { var idx: Int; var col: Int; var text: String; var sel: Bool }
+        struct MenuRun { var start: Int; var end: Int; var firstLabel: String }
+        var menus: [MenuRun] = []
+        var col = Int.max
+        var run: [MenuLine] = []
+        func flushMenu() {
+            if run.count >= 2, run.filter(\.sel).count == 1, let first = run.first, let last = run.last {
+                menus.append(MenuRun(start: first.idx, end: last.idx, firstLabel: first.text))
+            }
+            col = Int.max
+            run = []
+        }
+        for (i, line) in rawLines.enumerated() {
+            let cleaned = stripBoxKeepIndent(line)
+            let lead = cleaned.prefix(while: { $0 == " " }).count
+            let t = cleaned.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty || parseNumberedOption(line) != nil {
+                flushMenu()
+                continue
+            }
+            let ml: MenuLine
+            let chars = Array(t)
+            if chars.count >= 2, arrowMarkers.contains(chars[0]), chars[1] == " " {
+                ml = MenuLine(idx: i, col: lead + 2, text: String(chars[2...]).trimmingCharacters(in: .whitespaces), sel: true)
+            } else {
+                ml = MenuLine(idx: i, col: lead, text: t, sel: false)
+            }
+            if ml.col == col {
+                run.append(ml)
+            } else {
+                flushMenu()
+                col = ml.col
+                run = [ml]
+            }
+        }
+        flushMenu()
+
+        func nonEmptyAfter(_ idx: Int) -> Int {
+            guard idx + 1 < rawLines.count else { return 0 }
+            return rawLines[(idx + 1)...].filter { !stripBox($0).isEmpty }.count
+        }
+
+        // If we know the card's first option label, prefer the bottom-most group matching it.
+        if let firstOpt = item?.options.first {
+            let want = bareLabel(firstOpt.label)
+            let matchedNum = firstOpt.key == "1"
+                ? validGroups.last { let l = bareLabel($0.firstLabel); return same(l, want) || same(want, l) }
+                : nil
+            let matchedMenu = menus.last { same($0.firstLabel, want) || same(want, $0.firstLabel) }
+            if let m = matchedMenu, matchedNum == nil || m.start > matchedNum!.end {
+                return (m.start, m.end)
+            }
+            if let g = matchedNum {
+                return (g.start, g.end)
+            }
+        }
+
+        let lastMarked = validGroups.last(where: \.marked)
+        let lastUnmarked = validGroups.last { !$0.marked && nonEmptyAfter($0.end) <= 6 }
+        let numGroup: Group?
+        if let m = lastMarked, let u = lastUnmarked {
+            numGroup = u.start > m.end ? u : m
+        } else {
+            numGroup = lastMarked ?? lastUnmarked
+        }
+        let lastMenu = menus.last { nonEmptyAfter($0.end) <= 8 }
+        if let m = lastMenu, numGroup == nil || m.start > numGroup!.end {
+            return (m.start, m.end)
+        }
+        if let g = numGroup { return (g.start, g.end) }
+        return nil
+    }
+
+    nonisolated private static func extractSection(_ rawLines: [String], above optStart: Int) -> (lines: [String], startIndex: Int, ruleHeader: String?, hitRule: Bool) {
+        var collected: [String] = []
+        var ruleHeader: String?
+        var hitRule = false
+        var startIndex = optStart
+        var i = optStart - 1
+        while i >= 0, collected.count < 40 {
+            let raw = stripBoxKeepIndent(rawLines[i])
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if isRule(t) {
+                hitRule = true
+                var j = i - 1
+                while j >= 0, stripBox(rawLines[j]).isEmpty { j -= 1 }
+                if j >= 0 {
+                    let cand = stripBox(rawLines[j])
+                    if isShortHeader(cand) { ruleHeader = cand }
+                }
+                break
+            }
+            if isTabBar(t) || isTranscriptBoundary(t) { break }
+            collected.insert(raw, at: 0)
+            startIndex = i
             i -= 1
         }
-        let text = para.joined(separator: " ").replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        return text.isEmpty ? nil : text
+        while let first = collected.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            collected.removeFirst()
+            startIndex += 1
+        }
+        while let last = collected.last, last.trimmingCharacters(in: .whitespaces).isEmpty { collected.removeLast() }
+        return (collected, startIndex, ruleHeader, hitRule)
+    }
+
+    nonisolated private static func splitParagraphs(_ lines: [String]) -> [[String]] {
+        var paras: [[String]] = []
+        var cur: [String] = []
+        for l in lines {
+            if l.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !cur.isEmpty { paras.append(cur); cur = [] }
+            } else {
+                cur.append(l)
+            }
+        }
+        if !cur.isEmpty { paras.append(cur) }
+        return paras
+    }
+
+    nonisolated private static func joinProse(_ lines: [String]) -> String {
+        lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            .joined(separator: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    nonisolated private static func dedent(_ lines: [String]) -> String {
+        let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let minIndent = nonEmpty.map { $0.prefix(while: { $0 == " " }).count }.min() ?? 0
+        return lines.map { l in
+            let trimmed = l.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { return "" }
+            return String(l.dropFirst(min(minIndent, l.count)))
+        }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated private static func isGenericPrompt(_ s: String) -> Bool {
+        let l = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return [
+            "run this command?",
+            "do you want to proceed?",
+            "proceed?",
+            "allow this command?",
+            "allow this action?",
+            "would you like to run the following command?",
+            "would you like to proceed?",
+            "approve this command?",
+        ].contains(l)
+    }
+
+    nonisolated private static func canonicalHeader(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let l = t.lowercased()
+        if l == "bash command" || l == "shell command" || l == "run command" || l == "command" { return "Command" }
+        if l.hasPrefix("edit") || l.hasPrefix("update file") || l.hasPrefix("patch") { return "Edit" }
+        if l.hasPrefix("write") || l.hasPrefix("create file") { return "Write" }
+        if l.hasPrefix("read file") { return "Read" }
+        if l.hasPrefix("webfetch") || l.hasPrefix("fetch") { return "Fetch" }
+        if l.hasPrefix("websearch") || l.hasPrefix("search") { return "Search" }
+        if l.hasPrefix("mcp") || l == "tool" { return "Tool" }
+        return t
+    }
+
+    private struct ParsedPrompt {
+        var header: String?
+        var question: String
+        var code: String?
+        var note: String?
+    }
+
+    /// Parses agy-style permission blocks ("Reason: …", "Requesting permission for:\n  <cmd>", "Run this command?").
+    nonisolated private static func parsePermissionBlock(_ lines: [String], ruleHeader: String?) -> ParsedPrompt? {
+        var reasonLines: [String] = []
+        var codeLines: [String] = []
+        var promptLines: [String] = []
+        enum Mode { case none, reason, code, other }
+        var mode: Mode = .none
+        var sawPermLabel = false
+
+        for raw in lines {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty {
+                mode = .none
+                continue
+            }
+            let lower = t.lowercased()
+            if lower.hasPrefix("reason:") {
+                mode = .reason
+                let rest = String(t.dropFirst("reason:".count)).trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty { reasonLines.append(rest) }
+                continue
+            }
+            if lower.hasPrefix("requesting permission for:") {
+                sawPermLabel = true
+                mode = .code
+                let rest = String(t.dropFirst("requesting permission for:".count)).trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty { codeLines.append(rest) }
+                continue
+            }
+            if t.hasPrefix("$ ") {
+                // Handled by parseDollarCommandBlock unless we already saw Requesting permission for:
+                if !sawPermLabel { return nil }
+            }
+            switch mode {
+            case .reason:
+                if t.hasSuffix("?") {
+                    mode = .other
+                    promptLines.append(t)
+                } else {
+                    reasonLines.append(t)
+                }
+            case .code:
+                if t.hasSuffix("?") && !raw.hasPrefix("  ") {
+                    mode = .other
+                    promptLines.append(t)
+                } else {
+                    codeLines.append(raw)
+                }
+            case .none, .other:
+                promptLines.append(t)
+            }
+        }
+
+        guard sawPermLabel || (!reasonLines.isEmpty && ruleHeader != nil) else { return nil }
+        let reason = reasonLines.isEmpty ? nil : joinProse(reasonLines)
+        let code = codeLines.isEmpty ? nil : dedent(codeLines)
+        let promptQ = promptLines.isEmpty ? nil : joinProse(promptLines)
+        let header = canonicalHeader(ruleHeader)
+            ?? (promptQ?.lowercased().contains("command") == true ? "Command" : "Permission")
+        let question: String
+        let note: String?
+        if let reason {
+            if promptQ == nil || isGenericPrompt(promptQ!) {
+                question = reason
+                note = nil
+            } else {
+                question = promptQ!
+                note = reason
+            }
+        } else {
+            question = promptQ ?? (header == "Command" ? "Run this command?" : "Allow this action?")
+            note = nil
+        }
+        return ParsedPrompt(header: header, question: question, code: code, note: note)
+    }
+
+    /// Parses Codex-style command permission blocks ("Would you like to run…", optional "Reason: …", "$ <command>").
+    nonisolated private static func parseDollarCommandBlock(_ lines: [String], ruleHeader: String?) -> ParsedPrompt? {
+        let paras = splitParagraphs(lines)
+        guard let cmdIdx = paras.lastIndex(where: { $0.first?.trimmingCharacters(in: .whitespaces).hasPrefix("$ ") == true }) else {
+            return nil
+        }
+        var cmdRaw = paras[cmdIdx]
+        if let first = cmdRaw.first {
+            let t = first.trimmingCharacters(in: .whitespaces)
+            cmdRaw[0] = String(t.dropFirst(2))
+        }
+        let code = dedent(cmdRaw)
+        guard !code.isEmpty else { return nil }
+
+        var reason: String?
+        var promptQ: String?
+        for (idx, p) in paras.enumerated() where idx != cmdIdx {
+            let text = joinProse(p)
+            if text.lowercased().hasPrefix("reason:") {
+                let r = String(text.dropFirst("reason:".count)).trimmingCharacters(in: .whitespaces)
+                if !r.isEmpty { reason = r }
+            } else {
+                promptQ = text
+            }
+        }
+
+        let header = canonicalHeader(ruleHeader) ?? "Command"
+        let question: String
+        let note: String?
+        if let reason {
+            if promptQ == nil || isGenericPrompt(promptQ!) {
+                question = reason
+                note = nil
+            } else {
+                question = promptQ!
+                note = reason
+            }
+        } else {
+            question = promptQ ?? "Run this command?"
+            note = nil
+        }
+        return ParsedPrompt(header: header, question: question, code: code, note: note)
+    }
+
+    /// Parses Claude-style ruled/titled permission blocks ("Bash command\n\n  git push\n\nDo you want to proceed?").
+    nonisolated private static func parseTitledBlock(_ lines: [String], ruleHeader: String?) -> ParsedPrompt? {
+        let paras = splitParagraphs(lines)
+        guard paras.count >= 2 else { return nil }
+        let firstText = joinProse(paras[0])
+        let lastText = joinProse(paras[paras.count - 1])
+        guard !lastText.isEmpty else { return nil }
+
+        let knownTool = [
+            "bash command", "shell command", "run command", "command",
+            "edit file", "update file", "write file", "create file", "read file",
+            "webfetch", "websearch", "mcp",
+        ].contains { firstText.lowercased() == $0 || firstText.lowercased().hasPrefix($0 + " ") }
+
+        if knownTool {
+            let header = canonicalHeader(firstText) ?? canonicalHeader(ruleHeader)
+            let mid = paras.dropFirst().dropLast()
+            var code: String?
+            if !mid.isEmpty {
+                let joined = mid.map { dedent($0) }.joined(separator: "\n\n")
+                if !joined.isEmpty { code = joined }
+            } else {
+                // Single-line tool title with target, e.g. "Edit file foo.swift"
+                for prefix in ["Edit file ", "Update file ", "Write file ", "Create file ", "Read file "] {
+                    if firstText.hasPrefix(prefix) {
+                        let target = String(firstText.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                        if !target.isEmpty { code = target }
+                    }
+                }
+            }
+            return ParsedPrompt(header: header, question: lastText, code: code, note: nil)
+        }
+
+        if let header = canonicalHeader(ruleHeader), lastText.hasSuffix("?") {
+            let mid = paras.dropLast()
+            let joined = mid.map { dedent($0) }.joined(separator: "\n\n")
+            return ParsedPrompt(header: header, question: lastText, code: joined.isEmpty ? nil : joined, note: nil)
+        }
+
+        return nil
+    }
+
+    nonisolated private static func questionParagraph(_ lines: [String]) -> String? {
+        let paras = splitParagraphs(lines).map { joinProse($0) }.filter { !$0.isEmpty }
+        guard let last = paras.last else { return nil }
+        if !last.hasSuffix("?"), let q = paras.last(where: { $0.hasSuffix("?") }) {
+            return q
+        }
+        return last
     }
 
 }

@@ -129,7 +129,7 @@ struct Client {
     func pane(_ id: String, lines: Int = 160) async -> String {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
         let r = try? await get("/api/pane?id=\(q)&lines=\(lines)", as: PaneResponse.self)
-        return r?.text ?? r?.error ?? ""
+        return r?.ok == true ? (r?.text ?? "") : ""
     }
 
     /// Folders for the words: every Mac's (nil), this Mac's ("."), or one machine's.
@@ -232,6 +232,7 @@ final class Store: ObservableObject {
             holdMissing(&next)
             observe(next)
             state = next
+            Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
             lastOK = Date()
             if Date().timeIntervalSince(stoppedAt) > 3 { await refreshStopped() }
             // `herdr`: whether your agents can be reached (herdr-core, or herdr).
