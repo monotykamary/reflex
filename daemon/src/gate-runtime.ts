@@ -79,7 +79,7 @@ type PaneHookContext = {
 }
 
 const MAX_RECENT = 30
-const MAX_SENT_HISTORY = 4
+const MAX_SENT_HISTORY = 8
 const MAX_HOOK_DECISIONS = 8
 const HOOK_DEDUPE_MS = 4000
 const HOOK_APPROVE_FALLBACK_MS = 1200

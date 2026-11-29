@@ -14,6 +14,7 @@ export type PendingToolCommand = {
 
 export type SessionContext = {
   userMessages: string[]
+  precedingAssistantProposal?: string
   pendingCommand?: string
   pendingReason?: string
   pendingCommands?: PendingToolCommand[]
@@ -33,8 +34,9 @@ export type ContextQuery = {
 
 const TAIL_BYTES = 512 * 1024
 const MAX_INTENT_SCAN_BYTES = 8 * 1024 * 1024
-const MAX_USER_MESSAGES = 4
+const MAX_USER_MESSAGES = 8
 const MAX_MSG_CHARS = 800
+const MAX_PROPOSAL_CHARS = 800
 const MAX_SCRIPT_BYTES = 4096
 const MAX_SUBCMD_EXCERPT_BYTES = 2048
 const MAX_PENDING_COMMANDS = 8
@@ -78,6 +80,40 @@ async function harnessRoots(home: string, kind: string, profile: string, ownDir:
 
 const REFLEX_STEER_RE = /^(?:User is away right now\. Defer this |Blocked by Reflex safety policy while the user is away )/
 
+const NEGATIVE_REPLY_RE = /\b(?:no|nope|nah|don't|dont|do not|wait|stop|hold on|cancel|skip|not yet|never mind|instead|actually|except|but)\b/i
+const AFFIRMATIVE_CORE =
+  '(?:yes|yeah|yep|yup|ya|ok|okay|k|sure|sounds good|looks good|lgtm|sgtm|go ahead|go for it|do it|do that|let\'s do it|lets do it|let\'s do that|lets do that|let\'s go|lets go|proceed|please do|ship it|approved|approve|confirmed|confirm|continue|carry on|all good|fine by me|works for me|makes sense|agreed|great|perfect|awesome|bet|cool|nice|y|👍)'
+const SHORT_AFFIRMATIVE_RE = new RegExp(
+  `^${AFFIRMATIVE_CORE}(?:[\\s,!.:;-]+(?:please|thanks|thank you|then|now|for sure|${AFFIRMATIVE_CORE}))*$`,
+  'i',
+)
+
+// True only when a user reply is a standalone short confirmation (e.g. "Go ahead.",
+// "Let's do it.", "Yes, proceed.") that refers back to the assistant's prior proposal
+// rather than stating a new self-contained task.
+export function isShortAffirmative(msg: string): boolean {
+  const cleaned = cleanMessage(msg)
+    .replace(/^[\s"'`([{\-]+/, '')
+    .replace(/[\s"'`)\]}.,!;:?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned || cleaned.length > 80 || cleaned.includes('?') || NEGATIVE_REPLY_RE.test(cleaned)) {
+    return false
+  }
+  return SHORT_AFFIRMATIVE_RE.test(cleaned)
+}
+
+function clipTail(s: string, n: number): string {
+  const t = cleanMessage(s)
+  if (t.length <= n) return t
+  // Keep the concluding portion of an assistant proposal where the concrete plan /
+  // confirmation question lives, snapping forward to a clean word boundary.
+  let slice = t.slice(t.length - n)
+  const sp = slice.search(/\s/)
+  if (sp > 0 && sp < 40) slice = slice.slice(sp + 1)
+  return '…' + slice.trimStart()
+}
+
 function dedupeRecent(xs: string[]): string[] {
   const out: string[] = []
   for (const x of xs) {
@@ -86,7 +122,12 @@ function dedupeRecent(xs: string[]): string[] {
     if (out.length > 0 && out[out.length - 1] === t) continue
     out.push(t)
   }
-  return out.slice(-MAX_USER_MESSAGES)
+  if (out.length <= MAX_USER_MESSAGES) return out
+  // Preserve the session's opening goal alongside the most recent user turns so
+  // short clarifying back-and-forth never pushes the original intent out of scope.
+  const first = out[0]!
+  const recent = out.slice(-(MAX_USER_MESSAGES - 1))
+  return recent[0] === first ? out.slice(-MAX_USER_MESSAGES) : [first, ...recent]
 }
 
 async function readHead(path: string, maxBytes = 16384): Promise<string | null> {
@@ -298,6 +339,24 @@ async function findAgyTranscript(home: string, profile: string, session: string,
   return null
 }
 
+type RawSessionContext = SessionContext & {
+  proposalBeforeLastUser?: string
+  lastAssistantText?: string
+}
+
+async function readOpeningUserMessage(
+  path: string,
+  extract: (row: Record<string, unknown>) => string | null,
+): Promise<string | null> {
+  const head = await readHead(path, 32768)
+  if (!head) return null
+  for (const row of parseJsonLines(head)) {
+    const u = extract(row)
+    if (u && !REFLEX_STEER_RE.test(u)) return u
+  }
+  return null
+}
+
 function agyUserText(row: Record<string, unknown>): string | null {
   if (row.source === 'USER_EXPLICIT' && row.type === 'USER_INPUT' && typeof row.content === 'string') {
     const inner = extractTag(row.content, 'USER_REQUEST') ?? row.content
@@ -306,7 +365,14 @@ function agyUserText(row: Record<string, unknown>): string | null {
   return null
 }
 
-async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
+function agyAssistantText(row: Record<string, unknown>): string | null {
+  if (row.source === 'MODEL' && row.type === 'PLANNER_RESPONSE' && typeof row.content === 'string') {
+    return row.content.trim() || null
+  }
+  return null
+}
+
+async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
     (await findAgyTranscript(q.home, q.profile, q.session, q.cwd)) ||
@@ -316,9 +382,16 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const pendingCommands: PendingToolCommand[] = []
+  let lastAssistantText = ''
+  let proposalBeforeLastUser = ''
   for (const row of parseJsonLines(tailRead.text)) {
     const u = agyUserText(row)
-    if (u) users.push(u)
+    if (u) {
+      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      users.push(u)
+    }
+    const a = agyAssistantText(row)
+    if (a) lastAssistantText = a
     if (Array.isArray(row.tool_calls)) {
       for (const tc of row.tool_calls as Record<string, unknown>[]) {
         const tcName = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
@@ -336,11 +409,14 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"USER_EXPLICIT"'], agyUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const allUsers = dedupeRecent([...earlier, ...users])
+  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, agyUserText) : null
+  const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    proposalBeforeLastUser: proposalBeforeLastUser || undefined,
+    lastAssistantText: lastAssistantText || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
@@ -415,7 +491,7 @@ function claudeUserText(row: Record<string, unknown>): string | null {
   return txt || null
 }
 
-async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
+async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
     (await findClaudeTranscript(q.home, q.profile, q.session, q.cwd)) ||
@@ -426,6 +502,8 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
   const users: string[] = []
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
   const answered = new Set<string>()
+  let lastAssistantText = ''
+  let proposalBeforeLastUser = ''
   for (const row of parseJsonLines(tailRead.text)) {
     if (row.isSidechain === true) continue
     const msg = row.message as Record<string, unknown> | undefined
@@ -439,12 +517,19 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
         }
       } else if (row.isMeta !== true) {
         const txt = claudeMessageText(content)
-        if (txt) users.push(txt)
+        if (txt) {
+          if (!REFLEX_STEER_RE.test(txt)) proposalBeforeLastUser = lastAssistantText
+          users.push(txt)
+        }
       }
-    } else if (row.type === 'assistant' && Array.isArray(msg.content)) {
-      for (const p of msg.content as Record<string, unknown>[]) {
-        if (p?.type === 'tool_use' && typeof p.id === 'string' && typeof p.name === 'string') {
-          calls.push({id: p.id, name: p.name, input: (p.input as Record<string, unknown>) ?? {}})
+    } else if (row.type === 'assistant') {
+      const aTxt = claudeMessageText(msg.content)
+      if (aTxt) lastAssistantText = aTxt
+      if (Array.isArray(msg.content)) {
+        for (const p of msg.content as Record<string, unknown>[]) {
+          if (p?.type === 'tool_use' && typeof p.id === 'string' && typeof p.name === 'string') {
+            calls.push({id: p.id, name: p.name, input: (p.input as Record<string, unknown>) ?? {}})
+          }
         }
       }
     }
@@ -454,7 +539,8 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], claudeUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const allUsers = dedupeRecent([...earlier, ...users])
+  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, claudeUserText) : null
+  const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const pendingCommands: PendingToolCommand[] = []
   for (const c of calls) {
     if (answered.has(c.id)) continue
@@ -469,6 +555,8 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    proposalBeforeLastUser: proposalBeforeLastUser || undefined,
+    lastAssistantText: lastAssistantText || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
@@ -571,7 +659,23 @@ function codexUserText(row: Record<string, unknown>): string | null {
   return null
 }
 
-async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
+function codexAssistantText(row: Record<string, unknown>): string | null {
+  const payload = row.payload as Record<string, unknown> | undefined
+  if (row.type === 'event_msg' && payload?.type === 'agent_message' && typeof payload.message === 'string') {
+    return payload.message.trim() || null
+  }
+  if (row.type === 'response_item' && payload?.type === 'message' && payload.role === 'assistant' && Array.isArray(payload.content)) {
+    const txt = (payload.content as Record<string, unknown>[])
+      .filter((c) => (c?.type === 'output_text' || c?.type === 'text') && typeof c.text === 'string')
+      .map((c) => c.text as string)
+      .join('\n')
+      .trim()
+    return txt || null
+  }
+  return null
+}
+
+async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
     (await findCodexTranscript(q.home, q.profile, q.session, q.cwd)) ||
@@ -582,9 +686,16 @@ async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
   const users: string[] = []
   const calls: {id: string; command: string; reason?: string}[] = []
   const answered = new Set<string>()
+  let lastAssistantText = ''
+  let proposalBeforeLastUser = ''
   for (const row of parseJsonLines(tailRead.text)) {
     const u = codexUserText(row)
-    if (u) users.push(u)
+    if (u) {
+      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      users.push(u)
+    }
+    const a = codexAssistantText(row)
+    if (a) lastAssistantText = a
     const payload = row.payload as Record<string, unknown> | undefined
     if (row.type === 'response_item' && payload?.type === 'function_call') {
       const name = typeof payload.name === 'string' ? payload.name : ''
@@ -619,13 +730,16 @@ async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user_message"', '"user"'], codexUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const allUsers = dedupeRecent([...earlier, ...users])
+  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, codexUserText) : null
+  const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const openCalls = calls.filter((c) => !c.id || !answered.has(c.id))
   const chosen = (openCalls.length > 0 ? openCalls : calls).slice(-MAX_PENDING_COMMANDS)
   const pendingCommands: PendingToolCommand[] = chosen.map((c) => ({command: c.command, reason: c.reason}))
   const last = pendingCommands.at(-1)
   return {
     userMessages: allUsers,
+    proposalBeforeLastUser: proposalBeforeLastUser || undefined,
+    lastAssistantText: lastAssistantText || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands,
@@ -677,7 +791,7 @@ function piUserText(row: Record<string, unknown>): string | null {
   return null
 }
 
-async function readPiContext(q: ContextQuery): Promise<SessionContext> {
+async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
     (await findPiTranscript(q.home, q.profile, q.session, q.cwd)) ||
@@ -687,16 +801,25 @@ async function readPiContext(q: ContextQuery): Promise<SessionContext> {
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const pendingCommands: PendingToolCommand[] = []
+  let lastAssistantText = ''
+  let proposalBeforeLastUser = ''
   for (const row of parseJsonLines(tailRead.text)) {
     const u = piUserText(row)
-    if (u) users.push(u)
+    if (u) {
+      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      users.push(u)
+    }
     const msg = row.message as Record<string, unknown> | undefined
-    if (row.type === 'message' && msg?.role === 'assistant' && Array.isArray(msg.content)) {
-      for (const p of msg.content as Record<string, unknown>[]) {
-        if ((p?.type === 'toolCall' || p?.type === 'tool_use') && p.name === 'bash') {
-          const args = (p.arguments ?? p.input) as Record<string, unknown> | undefined
-          if (typeof args?.command === 'string' && args.command.trim()) {
-            pendingCommands.push({command: args.command})
+    if (row.type === 'message' && msg?.role === 'assistant') {
+      const aTxt = claudeMessageText(msg.content)
+      if (aTxt) lastAssistantText = aTxt
+      if (Array.isArray(msg.content)) {
+        for (const p of msg.content as Record<string, unknown>[]) {
+          if ((p?.type === 'toolCall' || p?.type === 'tool_use') && p.name === 'bash') {
+            const args = (p.arguments ?? p.input) as Record<string, unknown> | undefined
+            if (typeof args?.command === 'string' && args.command.trim()) {
+              pendingCommands.push({command: args.command})
+            }
           }
         }
       }
@@ -707,11 +830,14 @@ async function readPiContext(q: ContextQuery): Promise<SessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], piUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const allUsers = dedupeRecent([...earlier, ...users])
+  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, piUserText) : null
+  const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    proposalBeforeLastUser: proposalBeforeLastUser || undefined,
+    lastAssistantText: lastAssistantText || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
@@ -721,7 +847,7 @@ async function readPiContext(q: ContextQuery): Promise<SessionContext> {
 
 export async function readSessionContext(q: ContextQuery): Promise<SessionContext> {
   const normQ: ContextQuery = {...q, profile: normalizeProfile(q.profile)}
-  let ctx: SessionContext = {userMessages: [], verified: false}
+  let ctx: RawSessionContext = {userMessages: [], verified: false}
   switch (normQ.kind) {
     case 'agy':
       ctx = await readAgyContext(normQ)
@@ -749,8 +875,18 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
 
   const merged = dedupeRecent([...ctx.userMessages, ...extra])
+  const lastUser = merged.at(-1) ?? ''
+  let precedingAssistantProposal: string | undefined
+  if (isShortAffirmative(lastUser)) {
+    const transcriptHasLast = ctx.userMessages.at(-1) === lastUser
+    const rawProposal = transcriptHasLast ? ctx.proposalBeforeLastUser : ctx.lastAssistantText || ctx.proposalBeforeLastUser
+    if (rawProposal && rawProposal.trim()) {
+      precedingAssistantProposal = clipTail(rawProposal, MAX_PROPOSAL_CHARS)
+    }
+  }
   return {
     userMessages: merged,
+    precedingAssistantProposal,
     pendingCommand: ctx.pendingCommand,
     pendingReason: ctx.pendingReason,
     pendingCommands: ctx.pendingCommands,
