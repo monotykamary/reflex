@@ -131,7 +131,7 @@ final class Onboarding: ObservableObject {
     static func plain(_ error: String?) -> String {
         let e = (error ?? "").lowercased()
         if e.contains("missing provider key") || e.contains("credential") || e.contains("api key") || e.contains("401") || e.contains("unauthorized") {
-            return "No Jev key yet — use the one pi has, or paste one below."
+            return "No Jev key yet — paste your API key below."
         }
         if e.contains("no response") || e.contains("not found") || e.contains("no such file") {
             return "jev-fabric isn't answering — install it above, then Test."
@@ -701,13 +701,6 @@ final class Onboarding: ObservableObject {
 
     private var restartTask: Task<Void, Never>?
 
-    func usePiKey() {
-        guard let cmd = Settings.piCredentialCommand else { return }
-        Settings.shared.jevProvider = "typesafe"
-        Settings.shared.jevCredentialCommand = cmd
-        restartAndTest()
-    }
-
     func saveKey(_ key: String) {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return }
@@ -733,12 +726,6 @@ final class Onboarding: ObservableObject {
 
     func selectProvider(_ provider: String) {
         guard Settings.shared.jevProvider != provider else { return }
-        // Don't carry pi's TypeSafe credential command onto another provider.
-        if provider != "typesafe",
-           let pi = Settings.piCredentialCommand,
-           Settings.shared.jevCredentialCommand == pi {
-            Settings.shared.jevCredentialCommand = ""
-        }
         Settings.shared.jevProvider = provider
         restartAndTest()
     }
@@ -975,17 +962,8 @@ struct OnboardingView: View {
                     GlassAction(model.ping == .testing ? "Testing…" : "Test") { model.test() }
                 }
                 if !pingOK {
-                    if Settings.piCredentialCommand != nil {
-                        Button { model.usePiKey() } label: {
-                            Label("Use the TypeSafe key pi already has", systemImage: "key.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(Tone.working)
-                        .controlSize(.large)
-                    }
                     HStack {
-                        SecureField("…or paste a TypeSafe API key", text: $key)
+                        SecureField("Paste a TypeSafe API key", text: $key)
                             .textFieldStyle(.plain)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .rayPill(Capsule())

@@ -86,7 +86,7 @@ laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired)
   `~/.local/bin`).
 - At least one agent: [Claude Code](https://claude.com/claude-code), Codex, pi, …
 - For routing: jev-fabric and a System One provider key (TypeSafe's Jev by
-  default; Reflex can reuse the key pi already has). Settings → Routing also
+  default, stored in your Keychain). Settings → Routing also
   offers OpenRouter, Vercel and [SubQ Snap](https://docs.subq.ai/), which needs
   jev-fabric 0.7 or later; each provider keeps its own key. Setup shows the
   jev-fabric version you have and offers **Update** when a newer release is
