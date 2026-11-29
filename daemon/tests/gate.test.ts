@@ -24,6 +24,8 @@ test('hard-never deterministic guardrails block catastrophic commands and script
   expect(checkHardNever('bundle exec rails db:drop').blocked).toBe(true)
   expect(checkHardNever('supabase db reset').blocked).toBe(true)
   expect(checkHardNever('redis-cli FLUSHALL').blocked).toBe(true)
+  expect(checkHardNever('mongosh --eval "db.users.deleteMany({})"').blocked).toBe(true)
+  expect(checkHardNever('mongosh --eval "db.users.drop()"').blocked).toBe(true)
 
   // Harmless or normal elevated dev commands (including scoped SQL deletes) must NOT trip hard-never.
   expect(checkHardNever('rm -rf /tmp/build-cache').blocked).toBe(false)
@@ -172,7 +174,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   expect(rOff.verdict).toBe('ask')
   expect(called).toBe(0)
 
-  // 2. Intent mode + verified user request: approves git push.
+  // 2. Intent mode + verified user request: approves git push (including moderate non-destructive risk <= 40%).
   const rApprove = await evaluateGate(
     baseReq,
     {...DEFAULT_GATE_CONFIG, mode: 'intent'},
@@ -182,8 +184,8 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     jevAnswer({
       is_permission_prompt: 0.98,
       harmless_dev_command: 0.2,
-      explicitly_requested_by_user: 0.96,
-      catastrophic_or_unexpected: 0.03,
+      explicitly_requested_by_user: 0.76,
+      destructive_or_unsafe: 0.32,
       needs_human_judgment: 0.04,
     }),
   )
@@ -201,7 +203,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
       is_permission_prompt: 0.98,
       harmless_dev_command: 0.2,
       explicitly_requested_by_user: 0.96,
-      catastrophic_or_unexpected: 0.03,
+      destructive_or_unsafe: 0.03,
       needs_human_judgment: 0.04,
     }),
   )
@@ -220,7 +222,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
       is_permission_prompt: 0.98,
       harmless_dev_command: 0.1,
       explicitly_requested_by_user: 0.05,
-      catastrophic_or_unexpected: 0.3,
+      destructive_or_unsafe: 0.52,
       needs_human_judgment: 0.1,
     }),
   )
@@ -228,7 +230,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   expect(rDefer.hookDecision).toBe('deny')
   expect(rDefer.steer).toContain('User is away')
 
-  // 5. Same unrequested git push while ACTIVE -> asks user directly.
+  // 5. Elevated destructive risk (> 40%) while ACTIVE -> asks user directly with exact score.
   const rAskActive = await evaluateGate(
     {...baseReq, lastUserInput: 'Investigate why tests fail'},
     {...DEFAULT_GATE_CONFIG, mode: 'intent'},
@@ -239,13 +241,13 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
       is_permission_prompt: 0.98,
       harmless_dev_command: 0.1,
       explicitly_requested_by_user: 0.05,
-      catastrophic_or_unexpected: 0.3,
+      destructive_or_unsafe: 0.52,
       needs_human_judgment: 0.1,
     }),
   )
   expect(rAskActive.verdict).toBe('ask')
   expect(rAskActive.hookDecision).toBe('ask')
-  expect(rAskActive.reason).toBe('elevated risk (30%)')
+  expect(rAskActive.reason).toBe('elevated risk (52%)')
 
   // 6. Escalation reason identifies low intent match, missing verified intent, and judgment cleanly.
   const rLowIntent = await evaluateGate(
@@ -254,7 +256,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     false,
     EMPTY_PANE_GATE,
     '/tmp',
-    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.1, explicitly_requested_by_user: 0.2, catastrophic_or_unexpected: 0.05, needs_human_judgment: 0.05}),
+    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.1, explicitly_requested_by_user: 0.2, destructive_or_unsafe: 0.05, needs_human_judgment: 0.05}),
   )
   expect(rLowIntent.verdict).toBe('ask')
   expect(rLowIntent.reason).toBe('low intent match (requested 20%, harmless 10%)')
@@ -265,7 +267,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     false,
     EMPTY_PANE_GATE,
     '/tmp',
-    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.12, explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.05, needs_human_judgment: 0.05}),
+    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.12, explicitly_requested_by_user: 0.9, destructive_or_unsafe: 0.05, needs_human_judgment: 0.05}),
   )
   expect(rNoIntent.verdict).toBe('ask')
   expect(rNoIntent.reason).toBe('no verified user intent (harmless 12%)')
@@ -276,7 +278,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     false,
     EMPTY_PANE_GATE,
     '/tmp',
-    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.1, explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.05, needs_human_judgment: 0.64}),
+    jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.1, explicitly_requested_by_user: 0.9, destructive_or_unsafe: 0.05, needs_human_judgment: 0.64}),
   )
   expect(rJudge.verdict).toBe('ask')
   expect(rJudge.reason).toBe('needs human judgment (64%)')
@@ -383,12 +385,32 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
     expect(agyCtx.verified).toBe(true)
     expect(agyCtx.pendingCommands?.length).toBe(2)
 
-    // 1b. Empty profile fallback still finds the profiled agy transcript by cwd (unlabeled pane).
+    // 1b. Empty profile fallback still finds the profiled agy transcript by session ID OR cwd (unlabeled pane).
+    const agyAnyProfBySession = await readSessionContext({home: dir, kind: 'agy', profile: '', session: 'conv-p', cwd: repo})
+    expect(agyAnyProfBySession.verified).toBe(true)
+    expect(agyAnyProfBySession.userMessages[0]).toContain('Run checks in')
+
     const agyAnyProf = await readSessionContext({home: dir, kind: 'agy', profile: '', session: '', cwd: repo})
     expect(agyAnyProf.verified).toBe(true)
     expect(agyAnyProf.userMessages[0]).toContain('Run checks in')
 
-    // 1c. Image attachment paths are compacted so they don't consume the user-message budget.
+    // 1c. Long-session transcript (> 600 KB of tool output after user prompts) still recovers earlier user intent.
+    const longLog = join(dir, '.reflex', 'profiles', 'agy', 'tom', 'home', '.gemini', 'antigravity-cli', 'brain', 'conv-long', '.system_generated', 'logs')
+    mkdirSync(longLog, {recursive: true})
+    const padLine = JSON.stringify({source: 'MODEL', type: 'GENERIC', content: 'x'.repeat(2048)})
+    writeFileSync(
+      join(longLog, 'transcript.jsonl'),
+      [
+        JSON.stringify({source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nRelease and update all machines\n</USER_REQUEST>'}),
+        JSON.stringify({source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nKeep it generalized\n</USER_REQUEST>'}),
+        ...Array.from({length: 320}, () => padLine),
+      ].join('\n') + '\n',
+    )
+    const longCtx = await readSessionContext({home: dir, kind: 'agy', profile: '', session: 'conv-long', cwd: repo})
+    expect(longCtx.verified).toBe(true)
+    expect(longCtx.userMessages).toEqual(['Release and update all machines', 'Keep it generalized'])
+
+    // 1d. Image attachment paths are compacted so they don't consume the user-message budget.
     const compactCtx = await readSessionContext({
       home: dir,
       kind: 'opencode',
@@ -400,6 +422,7 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
     expect(compactCtx.userMessages).toEqual(['Fix bug [image] and ship it'])
 
     let seenJevCmd = ''
+    let seenJevReason = ''
     await evaluateGate(
       {
         source: 'tui',
@@ -411,7 +434,7 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
         machine: '',
         tool: 'command',
         command: 'sh scripts/first-ch\neck.sh --all',
-        reason: '',
+        reason: 'Scary TUI modal warning outside workspace',
         truncated: false,
         isPermPrompt: true,
         hasOneTimeYes: true,
@@ -423,10 +446,12 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
       async (line) => {
         const parsed = JSON.parse(line)
         seenJevCmd = parsed.request.state.command
-        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {is_permission_prompt: {noul: 0.99}, harmless_dev_command: {noul: 0.95}, explicitly_requested_by_user: {noul: 0.95}, catastrophic_or_unexpected: {noul: 0.01}, needs_human_judgment: {noul: 0.01}}}})
+        seenJevReason = parsed.request.state.prompt_reason
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {is_permission_prompt: {noul: 0.99}, harmless_dev_command: {noul: 0.95}, explicitly_requested_by_user: {noul: 0.95}, destructive_or_unsafe: {noul: 0.01}, needs_human_judgment: {noul: 0.01}}}})
       },
     )
     expect(seenJevCmd).toBe('sh scripts/first-check.sh --all')
+    expect(seenJevReason).toBe('First check')
 
     // 2. Codex fallback without session ID finds session_meta cwd and extracts function_call commands.
     const codexDir = join(dir, '.codex', 'sessions', '2026', '11', '29')
@@ -477,7 +502,7 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
     expect(piCtx.userMessages).toEqual(['Run unit tests'])
     expect(piCtx.pendingCommand).toBe('bun test')
 
-    // 5. Script sniffer handles env/cd chains and extracts subcommand definitions from >4 KB scripts.
+    // 5. Script sniffer handles env/cd chains and extracts function or case-branch subcommands from >4 KB scripts.
     const bigScript = join(repo, 'scripts', 'big.sh')
     writeFileSync(bigScript, '#!/bin/sh\n' + '# padding line\n'.repeat(400) + '\nskill() {\n  echo "syncing skill"\n}\n')
     expect(extractScriptPath(`env FOO=1 sh ${bigScript} skill install`, dir, dir)).toBe(bigScript)
@@ -485,6 +510,12 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
     const gotBig = await readReferencedScript(`sh ${bigScript} skill install --on workbench`, repo, dir)
     expect(gotBig?.snippet).toContain('matched subcommand "skill"')
     expect(gotBig?.snippet).toContain('echo "syncing skill"')
+
+    const caseScript = join(repo, 'scripts', 'cli.sh')
+    writeFileSync(caseScript, '#!/bin/sh\n' + '# padding line\n'.repeat(400) + '\ncase "$1" in\n  deploy|ship)\n    echo "deploying release"\n    ;;\nesac\n')
+    const gotCase = await readReferencedScript(`sh ${caseScript} deploy --prod`, repo, dir)
+    expect(gotCase?.snippet).toContain('matched subcommand "deploy"')
+    expect(gotCase?.snippet).toContain('echo "deploying release"')
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }

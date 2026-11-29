@@ -397,7 +397,10 @@ if decision not in ("allow", "deny"):
     sys.exit(0)
 
 if harness == "agy":
-    out = {"decision": decision}
+    # In agy PreToolUse, "allow" delegates to default policy (still prompting on
+    # BypassSandbox); "auto_approve" actually bypasses the confirmation prompt
+    # while still honoring explicit user Deny rules.
+    out = {"decision": "auto_approve" if decision == "allow" else decision}
     if reason:
         out["reason"] = reason
     sys.stdout.write(json.dumps(out) + "\n")

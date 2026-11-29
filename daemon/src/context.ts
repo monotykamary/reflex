@@ -32,6 +32,7 @@ export type ContextQuery = {
 }
 
 const TAIL_BYTES = 512 * 1024
+const MAX_INTENT_SCAN_BYTES = 8 * 1024 * 1024
 const MAX_USER_MESSAGES = 4
 const MAX_MSG_CHARS = 800
 const MAX_SCRIPT_BYTES = 4096
@@ -106,7 +107,22 @@ async function readHead(path: string, maxBytes = 16384): Promise<string | null> 
   }
 }
 
-async function readTail(path: string, maxBytes = TAIL_BYTES): Promise<string | null> {
+async function isExistingFile(path: string): Promise<boolean> {
+  if (!path) return false
+  try {
+    return (await stat(path)).isFile()
+  } catch {
+    return false
+  }
+}
+
+type TailRead = {
+  text: string
+  // Exact byte offset in the file where `text` starts on a complete line boundary.
+  startOffset: number
+}
+
+async function readTailWithOffset(path: string, maxBytes = TAIL_BYTES): Promise<TailRead | null> {
   try {
     const st = await stat(path)
     if (!st.isFile() || st.size === 0) return null
@@ -116,18 +132,90 @@ async function readTail(path: string, maxBytes = TAIL_BYTES): Promise<string | n
       const len = st.size - start
       const buf = Buffer.allocUnsafe(len)
       const {bytesRead} = await fh.read(buf, 0, len, start)
-      const text = buf.subarray(0, bytesRead).toString('utf8')
+      const slice = buf.subarray(0, bytesRead)
       if (start > 0) {
-        const nl = text.indexOf('\n')
-        return nl >= 0 ? text.slice(nl + 1) : text
+        const nl = slice.indexOf(10)
+        if (nl >= 0) {
+          return {text: slice.subarray(nl + 1).toString('utf8'), startOffset: start + nl + 1}
+        }
+        return {text: slice.toString('utf8'), startOffset: start}
       }
-      return text
+      return {text: slice.toString('utf8'), startOffset: 0}
     } finally {
       await fh.close()
     }
   } catch {
     return null
   }
+}
+
+async function readTail(path: string, maxBytes = TAIL_BYTES): Promise<string | null> {
+  const r = await readTailWithOffset(path, maxBytes)
+  return r ? r.text : null
+}
+
+// When a long session's 512 KB tail has fewer than MAX_USER_MESSAGES user prompts,
+// scan earlier chunks backward (up to MAX_INTENT_SCAN_BYTES) using fast substring
+// hints so earlier user intent is never lost to verbose tool output.
+async function scanEarlierUserMessages(
+  path: string,
+  stopOffset: number,
+  hints: readonly string[],
+  extract: (row: Record<string, unknown>) => string | null,
+  need: number,
+): Promise<string[]> {
+  if (stopOffset <= 0 || need <= 0) return []
+  let fh
+  try {
+    fh = await open(path, 'r')
+  } catch {
+    return []
+  }
+  const earlier: string[] = []
+  try {
+    let pos = stopOffset
+    let scanned = 0
+    let carry: Buffer = Buffer.alloc(0)
+    while (pos > 0 && scanned < MAX_INTENT_SCAN_BYTES && earlier.length < need) {
+      const chunkLen = Math.min(pos, TAIL_BYTES)
+      pos -= chunkLen
+      scanned += chunkLen
+      const buf = Buffer.allocUnsafe(chunkLen)
+      const {bytesRead} = await fh.read(buf, 0, chunkLen, pos)
+      const slice = buf.subarray(0, bytesRead)
+      const combined = carry.length > 0 ? Buffer.concat([slice, carry]) : slice
+      let completeText = ''
+      if (pos > 0) {
+        const nl = combined.indexOf(10)
+        if (nl < 0) {
+          carry = combined.length <= 2 * 1024 * 1024 ? combined : Buffer.alloc(0)
+          continue
+        }
+        carry = combined.subarray(0, nl)
+        completeText = combined.subarray(nl + 1).toString('utf8')
+      } else {
+        completeText = combined.toString('utf8')
+        carry = Buffer.alloc(0)
+      }
+      const chunkUsers: string[] = []
+      for (const raw of completeText.split('\n')) {
+        const line = raw.trim()
+        if (!line || line[0] !== '{') continue
+        if (hints.length > 0 && !hints.some((h) => line.includes(h))) continue
+        try {
+          const v = JSON.parse(line)
+          if (v && typeof v === 'object') {
+            const msg = extract(v as Record<string, unknown>)
+            if (msg) chunkUsers.push(msg)
+          }
+        } catch {}
+      }
+      if (chunkUsers.length > 0) earlier.unshift(...chunkUsers)
+    }
+  } finally {
+    await fh.close()
+  }
+  return earlier
 }
 
 function extractTag(s: string, tag: string): string | null {
@@ -166,12 +254,6 @@ function unquoteArg(v: unknown): string {
   return s
 }
 
-// Antigravity CLI (agy): brain/<session>/.system_generated/logs/transcript.jsonl
-function agyRoot(home: string, profile: string): string {
-  const p = normalizeProfile(profile)
-  return p ? join(home, '.reflex', 'profiles', 'agy', p, 'home', '.gemini', 'antigravity-cli') : join(home, '.gemini', 'antigravity-cli')
-}
-
 async function fileMentionsCwd(path: string, cwd: string): Promise<boolean> {
   const tail = await readTail(path, 65536)
   if (tail && tail.includes(cwd)) return true
@@ -179,8 +261,15 @@ async function fileMentionsCwd(path: string, cwd: string): Promise<boolean> {
   return Boolean(head && head.includes(cwd))
 }
 
-async function findRecentAgyTranscript(home: string, profile: string, cwd: string): Promise<string | null> {
+// Antigravity CLI (agy): brain/<session>/.system_generated/logs/transcript.jsonl
+async function findAgyTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
   const roots = await harnessRoots(home, 'agy', profile, join(home, '.gemini', 'antigravity-cli'), ['home', '.gemini', 'antigravity-cli'])
+  if (session) {
+    for (const root of roots) {
+      const candidate = join(root, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl')
+      if (await isExistingFile(candidate)) return candidate
+    }
+  }
   const candidates: {path: string; mtime: number}[] = []
   const cutoff = Date.now() - 10 * 60 * 1000
   for (const root of roots) {
@@ -209,22 +298,27 @@ async function findRecentAgyTranscript(home: string, profile: string, cwd: strin
   return null
 }
 
+function agyUserText(row: Record<string, unknown>): string | null {
+  if (row.source === 'USER_EXPLICIT' && row.type === 'USER_INPUT' && typeof row.content === 'string') {
+    const inner = extractTag(row.content, 'USER_REQUEST') ?? row.content
+    return inner.trim() || null
+  }
+  return null
+}
+
 async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
   const path =
-    q.transcriptPath ||
-    (q.session ? join(agyRoot(q.home, q.profile), 'brain', q.session, '.system_generated', 'logs', 'transcript.jsonl') : '') ||
-    (await findRecentAgyTranscript(q.home, q.profile, q.cwd)) ||
+    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
+    (await findAgyTranscript(q.home, q.profile, q.session, q.cwd)) ||
     ''
   if (!path) return {userMessages: [], verified: false}
-  const tail = await readTail(path)
-  if (!tail) return {userMessages: [], verified: false}
+  const tailRead = await readTailWithOffset(path)
+  if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const pendingCommands: PendingToolCommand[] = []
-  for (const row of parseJsonLines(tail)) {
-    if (row.source === 'USER_EXPLICIT' && row.type === 'USER_INPUT' && typeof row.content === 'string') {
-      const inner = extractTag(row.content, 'USER_REQUEST') ?? row.content
-      if (inner.trim()) users.push(inner.trim())
-    }
+  for (const row of parseJsonLines(tailRead.text)) {
+    const u = agyUserText(row)
+    if (u) users.push(u)
     if (Array.isArray(row.tool_calls)) {
       for (const tc of row.tool_calls as Record<string, unknown>[]) {
         const tcName = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
@@ -237,14 +331,20 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
       }
     }
   }
+  const tailDeduped = dedupeRecent(users)
+  const earlier =
+    tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
+      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"USER_EXPLICIT"'], agyUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      : []
+  const allUsers = dedupeRecent([...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
   return {
-    userMessages: dedupeRecent(users),
+    userMessages: allUsers,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
-    verified: users.length > 0,
+    verified: allUsers.length > 0,
   }
 }
 
@@ -304,15 +404,29 @@ function claudeMessageText(content: unknown): string {
   return parts.join('\n').trim()
 }
 
+function claudeUserText(row: Record<string, unknown>): string | null {
+  if (row.isSidechain === true || row.isMeta === true || row.type !== 'user') return null
+  const msg = row.message as Record<string, unknown> | undefined
+  if (!msg || typeof msg !== 'object' || msg.role !== 'user') return null
+  const content = msg.content
+  const isToolResult = Array.isArray(content) && (content as Record<string, unknown>[]).some((p) => p?.type === 'tool_result')
+  if (isToolResult) return null
+  const txt = claudeMessageText(content)
+  return txt || null
+}
+
 async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
-  const path = q.transcriptPath || (await findClaudeTranscript(q.home, q.profile, q.session, q.cwd))
+  const path =
+    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
+    (await findClaudeTranscript(q.home, q.profile, q.session, q.cwd)) ||
+    ''
   if (!path) return {userMessages: [], verified: false}
-  const tail = await readTail(path)
-  if (!tail) return {userMessages: [], verified: false}
+  const tailRead = await readTailWithOffset(path)
+  if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
   const answered = new Set<string>()
-  for (const row of parseJsonLines(tail)) {
+  for (const row of parseJsonLines(tailRead.text)) {
     if (row.isSidechain === true) continue
     const msg = row.message as Record<string, unknown> | undefined
     if (!msg || typeof msg !== 'object') continue
@@ -335,6 +449,12 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
       }
     }
   }
+  const tailDeduped = dedupeRecent(users)
+  const earlier =
+    tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
+      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], claudeUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      : []
+  const allUsers = dedupeRecent([...earlier, ...users])
   const pendingCommands: PendingToolCommand[] = []
   for (const c of calls) {
     if (answered.has(c.id)) continue
@@ -348,11 +468,11 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
   return {
-    userMessages: dedupeRecent(users),
+    userMessages: allUsers,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
-    verified: users.length > 0,
+    verified: allUsers.length > 0,
   }
 }
 
@@ -435,26 +555,38 @@ function codexCommandFromArg(v: unknown): string {
   return ''
 }
 
+function codexUserText(row: Record<string, unknown>): string | null {
+  const payload = row.payload as Record<string, unknown> | undefined
+  if (row.type === 'event_msg' && payload?.type === 'user_message' && typeof payload.message === 'string') {
+    return payload.message.trim() || null
+  }
+  if (row.type === 'response_item' && payload?.type === 'message' && payload.role === 'user' && Array.isArray(payload.content)) {
+    const txt = (payload.content as Record<string, unknown>[])
+      .filter((c) => c?.type === 'input_text' && typeof c.text === 'string')
+      .map((c) => c.text as string)
+      .join('\n')
+      .trim()
+    if (txt && !txt.startsWith('<environment_context>')) return txt
+  }
+  return null
+}
+
 async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
-  const path = q.transcriptPath || (await findCodexTranscript(q.home, q.profile, q.session, q.cwd))
+  const path =
+    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
+    (await findCodexTranscript(q.home, q.profile, q.session, q.cwd)) ||
+    ''
   if (!path) return {userMessages: [], verified: false}
-  const tail = await readTail(path)
-  if (!tail) return {userMessages: [], verified: false}
+  const tailRead = await readTailWithOffset(path)
+  if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const calls: {id: string; command: string; reason?: string}[] = []
   const answered = new Set<string>()
-  for (const row of parseJsonLines(tail)) {
+  for (const row of parseJsonLines(tailRead.text)) {
+    const u = codexUserText(row)
+    if (u) users.push(u)
     const payload = row.payload as Record<string, unknown> | undefined
-    if (row.type === 'event_msg' && payload?.type === 'user_message' && typeof payload.message === 'string') {
-      if (payload.message.trim()) users.push(payload.message.trim())
-    } else if (row.type === 'response_item' && payload?.type === 'message' && payload.role === 'user' && Array.isArray(payload.content)) {
-      const txt = (payload.content as Record<string, unknown>[])
-        .filter((c) => c?.type === 'input_text' && typeof c.text === 'string')
-        .map((c) => c.text as string)
-        .join('\n')
-        .trim()
-      if (txt && !txt.startsWith('<environment_context>')) users.push(txt)
-    } else if (row.type === 'response_item' && payload?.type === 'function_call') {
+    if (row.type === 'response_item' && payload?.type === 'function_call') {
       const name = typeof payload.name === 'string' ? payload.name : ''
       const callId = typeof payload.call_id === 'string' ? payload.call_id : ''
       if (/^(?:shell|shell_command|exec_command|local_shell|container\.exec)$/.test(name)) {
@@ -482,16 +614,22 @@ async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
       if (typeof payload.call_id === 'string') answered.add(payload.call_id)
     }
   }
+  const tailDeduped = dedupeRecent(users)
+  const earlier =
+    tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
+      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user_message"', '"user"'], codexUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      : []
+  const allUsers = dedupeRecent([...earlier, ...users])
   const openCalls = calls.filter((c) => !c.id || !answered.has(c.id))
   const chosen = (openCalls.length > 0 ? openCalls : calls).slice(-MAX_PENDING_COMMANDS)
   const pendingCommands: PendingToolCommand[] = chosen.map((c) => ({command: c.command, reason: c.reason}))
   const last = pendingCommands.at(-1)
   return {
-    userMessages: dedupeRecent(users),
+    userMessages: allUsers,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands,
-    verified: users.length > 0,
+    verified: allUsers.length > 0,
   }
 }
 
@@ -530,19 +668,30 @@ async function findPiTranscript(home: string, profile: string, session: string, 
   return candidates[0]?.path ?? null
 }
 
+function piUserText(row: Record<string, unknown>): string | null {
+  const msg = row.message as Record<string, unknown> | undefined
+  if (row.type === 'message' && msg?.role === 'user') {
+    const txt = claudeMessageText(msg.content)
+    return txt || null
+  }
+  return null
+}
+
 async function readPiContext(q: ContextQuery): Promise<SessionContext> {
-  const path = q.transcriptPath || (await findPiTranscript(q.home, q.profile, q.session, q.cwd))
+  const path =
+    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
+    (await findPiTranscript(q.home, q.profile, q.session, q.cwd)) ||
+    ''
   if (!path) return {userMessages: [], verified: false}
-  const tail = await readTail(path)
-  if (!tail) return {userMessages: [], verified: false}
+  const tailRead = await readTailWithOffset(path)
+  if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const pendingCommands: PendingToolCommand[] = []
-  for (const row of parseJsonLines(tail)) {
+  for (const row of parseJsonLines(tailRead.text)) {
+    const u = piUserText(row)
+    if (u) users.push(u)
     const msg = row.message as Record<string, unknown> | undefined
-    if (row.type === 'message' && msg?.role === 'user') {
-      const txt = claudeMessageText(msg.content)
-      if (txt) users.push(txt)
-    } else if (row.type === 'message' && msg?.role === 'assistant' && Array.isArray(msg.content)) {
+    if (row.type === 'message' && msg?.role === 'assistant' && Array.isArray(msg.content)) {
       for (const p of msg.content as Record<string, unknown>[]) {
         if ((p?.type === 'toolCall' || p?.type === 'tool_use') && p.name === 'bash') {
           const args = (p.arguments ?? p.input) as Record<string, unknown> | undefined
@@ -553,14 +702,20 @@ async function readPiContext(q: ContextQuery): Promise<SessionContext> {
       }
     }
   }
+  const tailDeduped = dedupeRecent(users)
+  const earlier =
+    tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
+      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], piUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      : []
+  const allUsers = dedupeRecent([...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
   return {
-    userMessages: dedupeRecent(users),
+    userMessages: allUsers,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
-    verified: users.length > 0,
+    verified: allUsers.length > 0,
   }
 }
 
@@ -794,8 +949,9 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
 
 function findSubcommandExcerpt(fullText: string, subcommand: string): string | null {
   const esc = subcommand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`^[ \\t]*(?:(?:async[ \\t]+)?function[ \\t]+${esc}\\b|def[ \\t]+${esc}\\b|${esc}[ \\t]*\\([ \\t]*\\)[ \\t]*\\{)`, 'm')
-  const m = re.exec(fullText)
+  const fnRe = new RegExp(`^[ \\t]*(?:(?:async[ \\t]+)?function[ \\t]+${esc}\\b|def[ \\t]+${esc}\\b|${esc}[ \\t]*\\([ \\t]*\\)[ \\t]*\\{)`, 'm')
+  const caseRe = new RegExp(`^[ \\t]*(?:[A-Za-z0-9_|-]+\\|)?${esc}(?:\\|[A-Za-z0-9_|-]+)?\\)[ \\t]*(?:#.*)?$`, 'm')
+  const m = fnRe.exec(fullText) ?? caseRe.exec(fullText)
   if (!m || m.index < MAX_SCRIPT_BYTES) return null
   const slice = fullText.slice(m.index, m.index + MAX_SUBCMD_EXCERPT_BYTES)
   return slice.trim() ? slice : null

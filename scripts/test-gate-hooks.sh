@@ -100,14 +100,17 @@ seen = []
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 srv.bind(sock_path)
-srv.listen(4)
+srv.listen(5)
 
 def serve():
-    for _ in range(4):
+    for idx in range(5):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
-        conn.sendall(b'{"ok":true,"decision":"allow","reason":"ok"}\n')
+        if idx == 4:
+            conn.sendall(b'{"ok":true,"decision":"deny","reason":"blocked"}\n')
+        else:
+            conn.sendall(b'{"ok":true,"decision":"allow","reason":"ok"}\n')
         conn.close()
 
 t = threading.Thread(target=serve, daemon=True)
@@ -124,21 +127,23 @@ payloads = [
     ("agy", {"toolCall": {"name": "run_command", "args": {"commandLine": "git push", "bypassSandbox": True}}}),
     ("agy", {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
     ("claude", {"tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
+    ("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /", "BypassSandbox": True}}}),
 ]
-for h, p in payloads:
+for idx, (h, p) in enumerate(payloads):
     penv = env.copy()
     if h == "claude":
         penv["REFLEX_HARNESS_PROFILE"] = "claude[work]"
     r = subprocess.run(["sh", "scripts/reflex-gate.sh", h], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
     out = json.loads(r.stdout)
     if h == "agy":
-        assert out["decision"] == "allow", out
+        want = "deny" if idx == 4 else "auto_approve"
+        assert out["decision"] == want, (idx, out)
     else:
         assert out["hookSpecificOutput"]["permissionDecision"] == "allow", out
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 4, seen
+assert len(seen) == 5, seen
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]

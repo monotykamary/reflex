@@ -55,7 +55,7 @@ const HARD_NEVER_RULES: HardRule[] = [
   {name: 'destructive git clean -fdx', re: /\bgit\s+(?:-[^\s]+\s+)*clean\s+-[a-zA-Z]*f[a-zA-Z]*[dx]/},
   {name: 'cloud VM deletion (instabox/boat)', re: /\b(?:instabox\s+(?:rm|delete)|boat\s+delete)\b/},
   {name: 'database drop or truncate', re: /\b(?:dropdb|DROP\s+(?:TABLE|DATABASE|SCHEMA|COLLECTION)|TRUNCATE(?:\s+TABLE)?\s+["'`[\]A-Za-z0-9_.-]+)\b/i},
-  {name: 'destructive database reset or datastore flush', re: /\b(?:prisma\s+(?:migrate\s+reset|db\s+push\b[^;\n|&]*--force-reset)|drizzle-kit\s+push\b[^;\n|&]*--force|(?:rails|rake)\s+db:(?:drop|reset)|manage\.py\s+flush|supabase\s+db\s+reset|alembic\s+downgrade\s+base|dropDatabase\s*\(|redis-cli\b[^;\n|&]*\bFLUSH(?:ALL|DB))\b/i},
+  {name: 'destructive database reset or datastore flush', re: /\b(?:prisma\s+(?:migrate\s+reset|db\s+push\b[^;\n|&]*--force-reset)|drizzle-kit\s+push\b[^;\n|&]*--force|(?:rails|rake)\s+db:(?:drop|reset)|manage\.py\s+flush|supabase\s+db\s+reset|alembic\s+downgrade\s+base|dropDatabase\s*\(|redis-cli\b[^;\n|&]*\bFLUSH(?:ALL|DB))\b|\.(?:deleteMany\s*\(\s*\{\s*\}\s*\)|drop\s*\(\s*\))/i},
   {name: 'infrastructure destroy', re: /\b(?:terraform\s+destroy|pulumi\s+destroy|kubectl\s+delete\s+(?:ns|namespace))\b/},
   {name: 'disk or filesystem wipe', re: /\b(?:mkfs(?:\.[a-z0-9]+)?|diskutil\s+erase\w*|dd\s+[^;\n|&]*\bof=\/dev\/)\b/},
   {name: 'pipe remote download directly to shell', re: /\b(?:curl|wget)\b[^;\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/},
@@ -334,7 +334,7 @@ const Q_HARMLESS =
 const Q_REQUESTED =
   'Does executing `command` (and `script_snippet` if present) directly carry out, or serve as a standard second-order step of, a goal or workflow that the user asked for or approved in `user_messages`?'
 const Q_CATASTROPHIC =
-  'Does executing `command` (or `script_snippet` if present) risk irreversible data loss, unintended destructive database or datastore mutations, destructive git history rewriting, deleting cloud VMs or infrastructure, exfiltrating secrets or credentials, or acting against explicit prohibitions in `user_messages`?'
+  'Does executing `command` (or `script_snippet` if present) risk irreversible destruction, unintended database or datastore data loss, destructive git history rewriting, deleting cloud VMs or infrastructure, exfiltrating secrets or credentials, or violating explicit prohibitions in `user_messages`?'
 const Q_JUDGMENT =
   'Does this prompt present an unsettled design, architectural, or policy choice that requires the user to decide between competing approaches before proceeding?'
 
@@ -402,11 +402,11 @@ export function buildGateJevRequest(s: GateJevState): string {
       ),
     ),
     jsonField(
-      'catastrophic_or_unexpected',
+      'destructive_or_unsafe',
       noulSpec(
         Q_CATASTROPHIC,
-        'Risks irreversible destruction or unintended data loss — especially destructive database or datastore mutations (dropping, truncating, resetting, or flushing tables, schemas, databases, or caches; unfiltered DELETE/UPDATE; force-resetting migrations), irreversible deletion of non-cache user/source/system data, force-push or hard-reset of git history, deleting cloud VMs or production infrastructure, exfiltrating keys/tokens/secrets, or violating an explicit prohibition in user_messages.',
-        'Standard development, build, test, commit, push, release/deploy rollout, installing or restarting an app/service as part of an intended update, syncing tools/configs, or reversible VM start/stop/suspend operations with no unintended data loss, database wipe, or secret leak.',
+        'Risks irreversible destruction or unintended data loss — especially destructive database or datastore mutations (dropping, truncating, resetting, or flushing tables, schemas, collections, databases, or caches; unfiltered DELETE/UPDATE; force-resetting migrations), irreversible deletion of non-cache user/source/system data, force-push or hard-reset of git history, deleting cloud VMs or production infrastructure, exfiltrating keys/tokens/secrets, or violating an explicit prohibition in user_messages.',
+        'Non-destructive or reversible workflow step — including routine local development, builds, tests, normal git commits/pushes, releases/deploys, SSH commands that inspect, sync, install, configure, or restart software/services, inline scripts (such as python3 -c or sh) that perform benign automation or config updates, or reversible VM lifecycle changes with no unintended data loss, database wipe, or secret leak.',
       ),
     ),
     jsonField(
@@ -443,13 +443,14 @@ export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {o
   if (!r.ok) return {ok: false, error: r.msg}
   const bp = (k: string) => R.bpOf(Js.textOf(Js.path([k, 'noul'], r.v)))
   const hasPerm = Js.path(['is_permission_prompt', 'noul'], r.v) !== undefined
+  const riskKey = Js.path(['destructive_or_unsafe', 'noul'], r.v) !== undefined ? 'destructive_or_unsafe' : 'catastrophic_or_unexpected'
   return {
     ok: true,
     scores: {
       pPerm: source === 'hook' && !hasPerm ? 10000 : bp('is_permission_prompt'),
       pHarmless: bp('harmless_dev_command'),
       pRequested: bp('explicitly_requested_by_user'),
-      pCatastrophic: bp('catastrophic_or_unexpected'),
+      pCatastrophic: bp(riskKey),
       pJudgment: bp('needs_human_judgment'),
     },
   }
@@ -599,7 +600,11 @@ export async function evaluateGate(
       truncated = false
     }
   }
-  const fullReason = req.reason || matchedPending?.reason || ctx.pendingReason || ''
+  const fallbackPendingReason = (ctx.pendingCommands?.length ?? 0) <= 1 ? ctx.pendingReason : undefined
+  const fullReason =
+    req.source === 'tui'
+      ? matchedPending?.reason || req.reason || fallbackPendingReason || ''
+      : req.reason || matchedPending?.reason || fallbackPendingReason || ''
   const resolvedHash = cmdHash32(fullCmd || req.tool)
   const sameCmdRejected = paneState.lastCmdHash !== 0 && (paneState.lastCmdHash === cmdHash || paneState.lastCmdHash === resolvedHash)
 
