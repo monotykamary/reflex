@@ -122,12 +122,7 @@ struct RoutingPane: View {
     @State private var confirmingForget = false
 
     private var currentProvider: JevProviderInfo { JevProviderInfo.find(s.jevProvider) }
-    private var piCommand: String? { Settings.piCredentialCommand }
-    private var usingPiKey: Bool {
-        guard let pi = piCommand else { return false }
-        return !s.jevCredentialCommand.isEmpty && s.jevCredentialCommand == pi
-    }
-    private var hasCustomCommand: Bool { !s.jevCredentialCommand.isEmpty && !usingPiKey }
+    private var hasCredentialCommand: Bool { !s.jevCredentialCommand.isEmpty }
     private var hasKeyForCurrent: Bool { savedKeys.contains(s.jevProvider) }
 
     var body: some View {
@@ -143,7 +138,7 @@ struct RoutingPane: View {
         .onAppear {
             refreshKeyFlags()
             syncCmdDraft()
-            if hasCustomCommand { cmdExpanded = true }
+            if hasCredentialCommand { cmdExpanded = true }
             if onboarding.ping == .idle { onboarding.test() }
             onboarding.refresh()
             onboarding.askLatest()
@@ -277,9 +272,8 @@ struct RoutingPane: View {
     }
 
     private func providerBadge(for p: JevProviderInfo) -> (text: String, tone: Color)? {
-        if p.id == "typesafe" && usingPiKey { return ("pi key", Tone.done) }
         if savedKeys.contains(p.id) { return ("Key saved", Tone.done) }
-        if p.id == s.jevProvider && hasCustomCommand { return ("Command", Tone.route) }
+        if p.id == s.jevProvider && hasCredentialCommand { return ("Command", Tone.route) }
         return nil
     }
 
@@ -330,40 +324,6 @@ struct RoutingPane: View {
 
     private var credentialsSection: some View {
         Section {
-            if s.jevProvider == "typesafe", piCommand != nil {
-                if usingPiKey {
-                    LabeledContent {
-                        Button("Disconnect") {
-                            onboarding.clearCredentialCommand()
-                            refreshKeyFlags()
-                        }
-                        .controlSize(.small)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Tone.done)
-                            RowLabel("Reading TypeSafe key from pi",
-                                     "Loaded on demand from ~/.pi/agent/auth.json without copying it into Keychain.")
-                        }
-                    }
-                } else {
-                    LabeledContent {
-                        Button("Use pi's Key") {
-                            onboarding.usePiKey()
-                            refreshKeyFlags()
-                        }
-                        .controlSize(.small)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: "key.fill")
-                                .foregroundStyle(Tone.route)
-                            RowLabel("pi has a TypeSafe key",
-                                     "Read it from pi when needed, without copying it.")
-                        }
-                    }
-                }
-            }
-
             LabeledContent {
                 HStack(spacing: 6) {
                     SecureField("", text: $key, prompt: Text(hasKeyForCurrent ? "Replace saved key" : "Paste \(currentProvider.name) key"))
@@ -409,7 +369,7 @@ struct RoutingPane: View {
                     HStack(spacing: 8) {
                         cmdValidationLabel
                         Spacer(minLength: 8)
-                        if hasCustomCommand {
+                        if hasCredentialCommand {
                             Button("Clear") {
                                 cmdDraft = ""
                                 onboarding.clearCredentialCommand()
@@ -425,7 +385,7 @@ struct RoutingPane: View {
                 }
             } label: {
                 RowLabel("Credential command",
-                         hasCustomCommand
+                         hasCredentialCommand
                             ? "Active — prints a key via JSON argv (takes precedence over Keychain)."
                             : "Optional JSON argv (e.g. 1Password CLI) that prints a key instead of storing one in Keychain.")
             }
@@ -439,12 +399,7 @@ struct RoutingPane: View {
     }
 
     private var apiKeyDetail: String {
-        if usingPiKey {
-            return hasKeyForCurrent
-                ? "Saved in Keychain (\(currentProvider.envVar)), currently overridden by pi's key."
-                : "Optional while reading from pi. Saving a key here switches to Keychain."
-        }
-        if hasCustomCommand {
+        if hasCredentialCommand {
             return "Overridden while a credential command is active. Saving a key clears the command."
         }
         if hasKeyForCurrent {
@@ -454,8 +409,7 @@ struct RoutingPane: View {
     }
 
     private var authPill: (text: String, symbol: String, tone: Color) {
-        if usingPiKey { return ("pi key", "key.fill", Tone.done) }
-        if hasCustomCommand { return ("Command", "terminal.fill", Tone.route) }
+        if hasCredentialCommand { return ("Command", "terminal.fill", Tone.route) }
         if hasKeyForCurrent { return ("Keychain", "lock.fill", Tone.done) }
         return ("Not set", "exclamationmark.circle", Tone.blocked)
     }
@@ -470,7 +424,7 @@ struct RoutingPane: View {
     @ViewBuilder private var cmdValidationLabel: some View {
         switch cmdCheck {
         case .empty:
-            Text(hasCustomCommand ? "Click Apply & Test to switch back to Keychain." : "Prints the raw key to stdout.")
+            Text(hasCredentialCommand ? "Click Apply & Test to switch back to Keychain." : "Prints the raw key to stdout.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         case .valid(let n):
             Label("Valid JSON argv (\(n) \(n == 1 ? "arg" : "args"))", systemImage: "checkmark.circle.fill")
@@ -482,12 +436,10 @@ struct RoutingPane: View {
         }
     }
 
-    private var savedCustomDraft: String { usingPiKey ? "" : s.jevCredentialCommand }
-
     private var canApplyCommand: Bool {
         let trimmed = cmdDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cmdCheck.isValidOrEmpty else { return false }
-        return trimmed != savedCustomDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed != s.jevCredentialCommand.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: 3. Try routing (dry run)
@@ -893,8 +845,7 @@ struct RoutingPane: View {
     }
 
     private func syncCmdDraft() {
-        let target = savedCustomDraft
-        if cmdDraft != target { cmdDraft = target }
+        if cmdDraft != s.jevCredentialCommand { cmdDraft = s.jevCredentialCommand }
     }
 
     private static func formatDuration(_ seconds: Int) -> String {

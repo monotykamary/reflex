@@ -268,17 +268,4 @@ final class Settings: ObservableObject {
             SecItemAdd(add as CFDictionary, nil)
         }
     }
-
-    /// A credential command that reads pi's stored TypeSafe key, when pi has one,
-    /// so the key never has to be copied.
-    static var piCredentialCommand: String? {
-        let auth = NSHomeDirectory() + "/.pi/agent/auth.json"
-        guard let data = FileManager.default.contents(atPath: auth),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["typesafe"] != nil else { return nil }
-        let cmd = ["python3", "-I", "-c",
-                   "import json,os;print(json.load(open(os.path.expanduser('~/.pi/agent/auth.json')))['typesafe']['key'])"]
-        guard let out = try? JSONSerialization.data(withJSONObject: cmd) else { return nil }
-        return String(data: out, encoding: .utf8)
-    }
 }
