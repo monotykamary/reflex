@@ -7,10 +7,16 @@
 import {open, readdir, stat} from 'node:fs/promises'
 import {basename, isAbsolute, join, resolve} from 'node:path'
 
+export type PendingToolCommand = {
+  command: string
+  reason?: string
+}
+
 export type SessionContext = {
   userMessages: string[]
   pendingCommand?: string
   pendingReason?: string
+  pendingCommands?: PendingToolCommand[]
   verified: boolean
 }
 
@@ -29,6 +35,16 @@ const TAIL_BYTES = 512 * 1024
 const MAX_USER_MESSAGES = 4
 const MAX_MSG_CHARS = 500
 const MAX_SCRIPT_BYTES = 4096
+const MAX_SUBCMD_EXCERPT_BYTES = 2048
+const MAX_PENDING_COMMANDS = 8
+
+// Normalize profile strings: "agy[tom]" -> "tom", "claude[]" -> "", "tom" -> "tom".
+export function normalizeProfile(raw: string): string {
+  const t = raw.trim()
+  if (!t) return ''
+  const m = /^[^[\]]+\[([^\]]*)\]$/.exec(t)
+  return m ? m[1]!.trim() : t
+}
 
 function clip(s: string, n: number): string {
   const t = s.trim()
@@ -46,6 +62,24 @@ function dedupeRecent(xs: string[]): string[] {
     out.push(t)
   }
   return out.slice(-MAX_USER_MESSAGES)
+}
+
+async function readHead(path: string, maxBytes = 16384): Promise<string | null> {
+  try {
+    const st = await stat(path)
+    if (!st.isFile() || st.size === 0) return null
+    const fh = await open(path, 'r')
+    try {
+      const len = Math.min(st.size, maxBytes)
+      const buf = Buffer.allocUnsafe(len)
+      const {bytesRead} = await fh.read(buf, 0, len, 0)
+      return buf.subarray(0, bytesRead).toString('utf8')
+    } finally {
+      await fh.close()
+    }
+  } catch {
+    return null
+  }
 }
 
 async function readTail(path: string, maxBytes = TAIL_BYTES): Promise<string | null> {
@@ -110,7 +144,15 @@ function unquoteArg(v: unknown): string {
 
 // Antigravity CLI (agy): brain/<session>/.system_generated/logs/transcript.jsonl
 function agyRoot(home: string, profile: string): string {
-  return profile ? join(home, '.reflex', 'profiles', 'agy', profile, 'home', '.gemini', 'antigravity-cli') : join(home, '.gemini', 'antigravity-cli')
+  const p = normalizeProfile(profile)
+  return p ? join(home, '.reflex', 'profiles', 'agy', p, 'home', '.gemini', 'antigravity-cli') : join(home, '.gemini', 'antigravity-cli')
+}
+
+async function fileMentionsCwd(path: string, cwd: string): Promise<boolean> {
+  const tail = await readTail(path, 65536)
+  if (tail && tail.includes(cwd)) return true
+  const head = await readHead(path, 16384)
+  return Boolean(head && head.includes(cwd))
 }
 
 async function findRecentAgyTranscript(home: string, profile: string, cwd: string): Promise<string | null> {
@@ -135,8 +177,7 @@ async function findRecentAgyTranscript(home: string, profile: string, cwd: strin
   if (top.length === 0) return null
   if (!cwd) return top.length === 1 ? top[0]!.path : null
   for (const c of top) {
-    const tail = await readTail(c.path, 65536)
-    if (tail && tail.includes(cwd)) return c.path
+    if (await fileMentionsCwd(c.path, cwd)) return c.path
   }
   // If only one conversation in this profile was active in the last 30s, use it.
   if (top.length === 1 && Date.now() - top[0]!.mtime <= 30_000) return top[0]!.path
@@ -153,8 +194,7 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
   const tail = await readTail(path)
   if (!tail) return {userMessages: [], verified: false}
   const users: string[] = []
-  let pendingCommand: string | undefined
-  let pendingReason: string | undefined
+  const pendingCommands: PendingToolCommand[] = []
   for (const row of parseJsonLines(tail)) {
     if (row.source === 'USER_EXPLICIT' && row.type === 'USER_INPUT' && typeof row.content === 'string') {
       const inner = extractTag(row.content, 'USER_REQUEST') ?? row.content
@@ -162,39 +202,73 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
     }
     if (Array.isArray(row.tool_calls)) {
       for (const tc of row.tool_calls as Record<string, unknown>[]) {
-        if (tc?.name === 'run_command' && tc.args && typeof tc.args === 'object') {
+        const tcName = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
+        if (tcName === 'run_command' && tc.args && typeof tc.args === 'object') {
           const args = tc.args as Record<string, unknown>
-          const cmd = unquoteArg(args.CommandLine)
-          if (cmd) pendingCommand = cmd
-          const sum = unquoteArg(args.toolSummary)
-          if (sum) pendingReason = sum
+          const cmd = unquoteArg(args.CommandLine ?? args.commandLine)
+          const sum = unquoteArg(args.toolSummary ?? args.tool_summary)
+          if (cmd) pendingCommands.push({command: cmd, reason: sum || undefined})
         }
       }
     }
   }
-  return {userMessages: dedupeRecent(users), pendingCommand, pendingReason, verified: users.length > 0}
+  const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
+  const last = recentPending.at(-1)
+  return {
+    userMessages: dedupeRecent(users),
+    pendingCommand: last?.command,
+    pendingReason: last?.reason,
+    pendingCommands: recentPending,
+    verified: users.length > 0,
+  }
 }
 
 // Claude Code: ~/.claude/projects/*/<session>.jsonl (or profile's claude dir)
 function claudeProjectsDir(home: string, profile: string): string {
-  return profile ? join(home, '.reflex', 'profiles', 'claude', profile, 'claude', 'projects') : join(home, '.claude', 'projects')
+  const p = normalizeProfile(profile)
+  return p ? join(home, '.reflex', 'profiles', 'claude', p, 'claude', 'projects') : join(home, '.claude', 'projects')
 }
 
-async function findClaudeTranscript(home: string, profile: string, session: string): Promise<string | null> {
-  if (!session) return null
+function claudeProjectFolder(cwd: string): string {
+  return cwd.replace(/[^A-Za-z0-9-]/g, '-')
+}
+
+async function findClaudeTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
   const dir = claudeProjectsDir(home, profile)
+  if (session) {
+    try {
+      const entries = await readdir(dir, {withFileTypes: true})
+      for (const e of entries) {
+        if (!e.isDirectory()) continue
+        const candidate = join(dir, e.name, session + '.jsonl')
+        try {
+          const st = await stat(candidate)
+          if (st.isFile()) return candidate
+        } catch {}
+      }
+    } catch {}
+    return null
+  }
+  if (!cwd) return null
+  // Fallback for unhooked Claude TUI panes without a known session ID: newest recent .jsonl in the matching project folder.
+  const projDir = join(dir, claudeProjectFolder(cwd))
+  const cutoff = Date.now() - 10 * 60 * 1000
+  const candidates: {path: string; mtime: number}[] = []
   try {
-    const entries = await readdir(dir, {withFileTypes: true})
+    const entries = await readdir(projDir, {withFileTypes: true})
     for (const e of entries) {
-      if (!e.isDirectory()) continue
-      const candidate = join(dir, e.name, session + '.jsonl')
+      if (!e.isFile() || !e.name.endsWith('.jsonl')) continue
+      const p = join(projDir, e.name)
       try {
-        const st = await stat(candidate)
-        if (st.isFile()) return candidate
+        const st = await stat(p)
+        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
       } catch {}
     }
-  } catch {}
-  return null
+  } catch {
+    return null
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  return candidates[0]?.path ?? null
 }
 
 function claudeMessageText(content: unknown): string {
@@ -208,7 +282,7 @@ function claudeMessageText(content: unknown): string {
 }
 
 async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
-  const path = q.transcriptPath || (await findClaudeTranscript(q.home, q.profile, q.session))
+  const path = q.transcriptPath || (await findClaudeTranscript(q.home, q.profile, q.session, q.cwd))
   if (!path) return {userMessages: [], verified: false}
   const tail = await readTail(path)
   if (!tail) return {userMessages: [], verified: false}
@@ -238,50 +312,115 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
       }
     }
   }
-  const pending = calls.filter((c) => !answered.has(c.id)).at(-1)
-  let pendingCommand: string | undefined
-  let pendingReason: string | undefined
-  if (pending) {
-    if (typeof pending.input.command === 'string') pendingCommand = pending.input.command
-    if (typeof pending.input.description === 'string') pendingReason = pending.input.description
+  const pendingCommands: PendingToolCommand[] = []
+  for (const c of calls) {
+    if (answered.has(c.id)) continue
+    if (typeof c.input.command === 'string' && c.input.command.trim()) {
+      pendingCommands.push({
+        command: c.input.command,
+        reason: typeof c.input.description === 'string' && c.input.description.trim() ? c.input.description : undefined,
+      })
+    }
   }
-  return {userMessages: dedupeRecent(users), pendingCommand, pendingReason, verified: users.length > 0}
+  const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
+  const last = recentPending.at(-1)
+  return {
+    userMessages: dedupeRecent(users),
+    pendingCommand: last?.command,
+    pendingReason: last?.reason,
+    pendingCommands: recentPending,
+    verified: users.length > 0,
+  }
 }
 
 // Codex CLI: ~/.codex/sessions/YYYY/MM/DD/*<session>*.jsonl
 function codexSessionsDir(home: string, profile: string): string {
-  return profile ? join(home, '.reflex', 'profiles', 'codex', profile, 'codex', 'sessions') : join(home, '.codex', 'sessions')
+  const p = normalizeProfile(profile)
+  return p ? join(home, '.reflex', 'profiles', 'codex', p, 'codex', 'sessions') : join(home, '.codex', 'sessions')
 }
 
-async function findCodexTranscript(home: string, profile: string, session: string): Promise<string | null> {
-  if (!session) return null
+async function findCodexTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
   const root = codexSessionsDir(home, profile)
-  const walk = async (dir: string, depth: number): Promise<string | null> => {
-    if (depth > 4) return null
+  if (session) {
+    const walk = async (dir: string, depth: number): Promise<string | null> => {
+      if (depth > 4) return null
+      try {
+        const entries = await readdir(dir, {withFileTypes: true})
+        // Search newest subdirectories first (YYYY/MM/DD).
+        entries.sort((a, b) => (a.name < b.name ? 1 : -1))
+        for (const e of entries) {
+          const full = join(dir, e.name)
+          if (e.isFile() && e.name.endsWith('.jsonl') && e.name.includes(session)) return full
+          if (e.isDirectory()) {
+            const hit = await walk(full, depth + 1)
+            if (hit) return hit
+          }
+        }
+      } catch {}
+      return null
+    }
+    return walk(root, 0)
+  }
+
+  // Fallback for Codex TUI panes without a recorded session ID: scan recent sessions
+  // in newest YYYY/MM/DD directories and match session_meta cwd.
+  const cutoff = Date.now() - 10 * 60 * 1000
+  const candidates: {path: string; mtime: number}[] = []
+  const collect = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 4 || candidates.length >= 24) return
     try {
       const entries = await readdir(dir, {withFileTypes: true})
-      // Search newest subdirectories first (YYYY/MM/DD).
       entries.sort((a, b) => (a.name < b.name ? 1 : -1))
-      for (const e of entries) {
+      const limit = depth < 3 ? 3 : entries.length
+      for (const e of entries.slice(0, limit)) {
         const full = join(dir, e.name)
-        if (e.isFile() && e.name.endsWith('.jsonl') && e.name.includes(session)) return full
-        if (e.isDirectory()) {
-          const hit = await walk(full, depth + 1)
-          if (hit) return hit
+        if (e.isFile() && e.name.endsWith('.jsonl')) {
+          try {
+            const st = await stat(full)
+            if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: full, mtime: st.mtimeMs})
+          } catch {}
+        } else if (e.isDirectory()) {
+          await collect(full, depth + 1)
         }
       }
     } catch {}
-    return null
   }
-  return walk(root, 0)
+  await collect(root, 0)
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  const top = candidates.slice(0, 8)
+  if (top.length === 0) return null
+  if (!cwd) return top.length === 1 ? top[0]!.path : null
+  for (const c of top) {
+    const head = await readHead(c.path, 8192)
+    if (head && head.includes(cwd)) return c.path
+    const tail = await readTail(c.path, 32768)
+    if (tail && tail.includes(cwd)) return c.path
+  }
+  if (top.length === 1 && Date.now() - top[0]!.mtime <= 30_000) return top[0]!.path
+  return null
+}
+
+function codexCommandFromArg(v: unknown): string {
+  if (typeof v === 'string') return v.trim()
+  if (Array.isArray(v)) {
+    const parts = v.filter((x): x is string => typeof x === 'string')
+    // Unwrap ["bash", "-lc", "..."] / ["sh", "-c", "..."] shell wrappers.
+    if (parts.length >= 3 && /^(?:\/[\w./-]+\/)?(?:bash|sh|zsh|dash)$/.test(parts[0]!) && /^-[a-z]*c$/.test(parts[1]!)) {
+      return parts.slice(2).join(' ').trim()
+    }
+    return parts.join(' ').trim()
+  }
+  return ''
 }
 
 async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
-  const path = q.transcriptPath || (await findCodexTranscript(q.home, q.profile, q.session))
+  const path = q.transcriptPath || (await findCodexTranscript(q.home, q.profile, q.session, q.cwd))
   if (!path) return {userMessages: [], verified: false}
   const tail = await readTail(path)
   if (!tail) return {userMessages: [], verified: false}
   const users: string[] = []
+  const calls: {id: string; command: string; reason?: string}[] = []
+  const answered = new Set<string>()
   for (const row of parseJsonLines(tail)) {
     const payload = row.payload as Record<string, unknown> | undefined
     if (row.type === 'event_msg' && payload?.type === 'user_message' && typeof payload.message === 'string') {
@@ -293,9 +432,45 @@ async function readCodexContext(q: ContextQuery): Promise<SessionContext> {
         .join('\n')
         .trim()
       if (txt && !txt.startsWith('<environment_context>')) users.push(txt)
+    } else if (row.type === 'response_item' && payload?.type === 'function_call') {
+      const name = typeof payload.name === 'string' ? payload.name : ''
+      const callId = typeof payload.call_id === 'string' ? payload.call_id : ''
+      if (/^(?:shell|shell_command|exec_command|local_shell|container\.exec)$/.test(name)) {
+        let parsed: Record<string, unknown> | null = null
+        if (typeof payload.arguments === 'string') {
+          try {
+            const v = JSON.parse(payload.arguments)
+            if (v && typeof v === 'object') parsed = v as Record<string, unknown>
+          } catch {}
+        } else if (payload.arguments && typeof payload.arguments === 'object') {
+          parsed = payload.arguments as Record<string, unknown>
+        }
+        if (parsed) {
+          const cmd = codexCommandFromArg(parsed.command ?? parsed.cmd)
+          const reason = typeof parsed.justification === 'string' ? parsed.justification.trim() : undefined
+          if (cmd) calls.push({id: callId, command: cmd, reason: reason || undefined})
+        }
+      }
+    } else if (row.type === 'response_item' && payload?.type === 'local_shell_call') {
+      const callId = typeof payload.call_id === 'string' ? payload.call_id : ''
+      const action = payload.action as Record<string, unknown> | undefined
+      const cmd = codexCommandFromArg(action?.command)
+      if (cmd) calls.push({id: callId, command: cmd})
+    } else if (row.type === 'response_item' && (payload?.type === 'function_call_output' || payload?.type === 'local_shell_call_output')) {
+      if (typeof payload.call_id === 'string') answered.add(payload.call_id)
     }
   }
-  return {userMessages: dedupeRecent(users), verified: users.length > 0}
+  const openCalls = calls.filter((c) => !c.id || !answered.has(c.id))
+  const chosen = (openCalls.length > 0 ? openCalls : calls).slice(-MAX_PENDING_COMMANDS)
+  const pendingCommands: PendingToolCommand[] = chosen.map((c) => ({command: c.command, reason: c.reason}))
+  const last = pendingCommands.at(-1)
+  return {
+    userMessages: dedupeRecent(users),
+    pendingCommand: last?.command,
+    pendingReason: last?.reason,
+    pendingCommands,
+    verified: users.length > 0,
+  }
 }
 
 // pi: ~/.pi/agent/sessions/--<cwd>--/*_<session>.jsonl (or direct path)
@@ -305,7 +480,8 @@ function piFolder(cwd: string): string {
 }
 
 function piSessionsDir(home: string, profile: string): string {
-  return profile ? join(home, '.reflex', 'profiles', 'pi', profile, 'pi', 'sessions') : join(home, '.pi', 'agent', 'sessions')
+  const p = normalizeProfile(profile)
+  return p ? join(home, '.reflex', 'profiles', 'pi', p, 'pi', 'sessions') : join(home, '.pi', 'agent', 'sessions')
 }
 
 async function findPiTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
@@ -319,6 +495,18 @@ async function findPiTranscript(home: string, profile: string, session: string, 
       const hit = files.find((f) => f.includes(session))
       if (hit) return join(dir, hit)
     }
+    // Fallback when session ID is absent: newest recent session in this cwd folder.
+    const cutoff = Date.now() - 10 * 60 * 1000
+    const candidates: {path: string; mtime: number}[] = []
+    for (const f of files) {
+      const full = join(dir, f)
+      try {
+        const st = await stat(full)
+        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: full, mtime: st.mtimeMs})
+      } catch {}
+    }
+    candidates.sort((a, b) => b.mtime - a.mtime)
+    return candidates[0]?.path ?? null
   } catch {}
   return null
 }
@@ -329,30 +517,49 @@ async function readPiContext(q: ContextQuery): Promise<SessionContext> {
   const tail = await readTail(path)
   if (!tail) return {userMessages: [], verified: false}
   const users: string[] = []
+  const pendingCommands: PendingToolCommand[] = []
   for (const row of parseJsonLines(tail)) {
     const msg = row.message as Record<string, unknown> | undefined
     if (row.type === 'message' && msg?.role === 'user') {
       const txt = claudeMessageText(msg.content)
       if (txt) users.push(txt)
+    } else if (row.type === 'message' && msg?.role === 'assistant' && Array.isArray(msg.content)) {
+      for (const p of msg.content as Record<string, unknown>[]) {
+        if ((p?.type === 'toolCall' || p?.type === 'tool_use') && p.name === 'bash') {
+          const args = (p.arguments ?? p.input) as Record<string, unknown> | undefined
+          if (typeof args?.command === 'string' && args.command.trim()) {
+            pendingCommands.push({command: args.command})
+          }
+        }
+      }
     }
   }
-  return {userMessages: dedupeRecent(users), verified: users.length > 0}
+  const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
+  const last = recentPending.at(-1)
+  return {
+    userMessages: dedupeRecent(users),
+    pendingCommand: last?.command,
+    pendingReason: last?.reason,
+    pendingCommands: recentPending,
+    verified: users.length > 0,
+  }
 }
 
 export async function readSessionContext(q: ContextQuery): Promise<SessionContext> {
+  const normQ: ContextQuery = {...q, profile: normalizeProfile(q.profile)}
   let ctx: SessionContext = {userMessages: [], verified: false}
-  switch (q.kind) {
+  switch (normQ.kind) {
     case 'agy':
-      ctx = await readAgyContext(q)
+      ctx = await readAgyContext(normQ)
       break
     case 'claude':
-      ctx = await readClaudeContext(q)
+      ctx = await readClaudeContext(normQ)
       break
     case 'codex':
-      ctx = await readCodexContext(q)
+      ctx = await readCodexContext(normQ)
       break
     case 'pi':
-      ctx = await readPiContext(q)
+      ctx = await readPiContext(normQ)
       break
     default:
       break
@@ -361,14 +568,18 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   // Merge trusted user prompts from hook payload (`lastUserInput`) and Reflex's
   // own sent-prompt log for this pane.
   const extra: string[] = []
-  if (q.reflexSent && q.reflexSent.length > 0) extra.push(...q.reflexSent)
-  if (q.lastUserInput && q.lastUserInput.trim()) extra.push(q.lastUserInput.trim())
+  if (normQ.reflexSent && normQ.reflexSent.length > 0) extra.push(...normQ.reflexSent)
+  if (normQ.lastUserInput && normQ.lastUserInput.trim()) {
+    const unwrapped = extractTag(normQ.lastUserInput, 'USER_REQUEST') ?? normQ.lastUserInput
+    if (unwrapped.trim()) extra.push(unwrapped.trim())
+  }
 
   const merged = dedupeRecent([...ctx.userMessages, ...extra])
   return {
     userMessages: merged,
     pendingCommand: ctx.pendingCommand,
     pendingReason: ctx.pendingReason,
+    pendingCommands: ctx.pendingCommands,
     verified: ctx.verified || extra.length > 0,
   }
 }
@@ -376,40 +587,61 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
 // Local script sniffer: when a command runs a local script file (e.g.
 // `sh scripts/test.sh`, `python3 /path/probe.py`, `./build/install.sh`),
 // read a bounded snippet so Jev judges the actual script body, not a filename.
-const INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'dash', 'python', 'python3', 'bun', 'node', 'ruby', 'perl', 'env'])
+const INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'dash', 'python', 'python3', 'bun', 'node', 'ruby', 'perl'])
 const SCRIPT_EXTS = ['.sh', '.bash', '.zsh', '.py', '.ts', '.mts', '.js', '.mjs', '.rb', '.pl']
 
-function tokenizeSimple(cmd: string): string[] {
-  const out: string[] = []
+// Split a shell command into top-level sub-commands on `;`, `&&`, `||`, `|`, or `\n` outside quotes.
+function splitSubcommands(cmd: string): string[][] {
+  const cmds: string[][] = []
+  let toks: string[] = []
   let cur = ''
   let quote: '' | "'" | '"' = ''
+  const flushTok = () => {
+    if (cur) {
+      toks.push(cur)
+      cur = ''
+    }
+  }
+  const flushCmd = () => {
+    flushTok()
+    if (toks.length > 0) {
+      cmds.push(toks)
+      toks = []
+    }
+  }
   for (let i = 0; i < cmd.length; i++) {
     const ch = cmd[i]!
     if (quote) {
-      if (ch === quote) quote = ''
-      else cur += ch
+      if (ch === '\\' && quote === '"' && i + 1 < cmd.length) {
+        cur += cmd[++i]!
+      } else if (ch === quote) {
+        quote = ''
+      } else {
+        cur += ch
+      }
     } else if (ch === "'" || ch === '"') {
       quote = ch
+    } else if (ch === '\n' || ch === ';' || ch === '|' || ch === '&') {
+      flushCmd()
+      if ((ch === '|' || ch === '&') && cmd[i + 1] === ch) i++
     } else if (/\s/.test(ch)) {
-      if (cur) {
-        out.push(cur)
-        cur = ''
-      }
-    } else if (ch === ';' || ch === '|' || ch === '&') {
-      if (cur) out.push(cur)
-      break
+      flushTok()
     } else {
       cur += ch
     }
   }
-  if (cur) out.push(cur)
-  return out
+  flushCmd()
+  return cmds
 }
 
-export function extractScriptPath(command: string, cwd: string, home: string): string | null {
-  const toks = tokenizeSimple(command.trim())
+function expandPath(raw: string, cwd: string, home: string): string | null {
+  const expanded = raw.startsWith('~/') ? join(home, raw.slice(2)) : raw === '~' ? home : raw
+  return isAbsolute(expanded) ? expanded : cwd ? resolve(cwd, expanded) : null
+}
+
+function extractScriptRefFromTokens(toks: readonly string[], cwd: string, home: string): {path: string; subcommand?: string} | null {
   let i = 0
-  // Skip leading VAR=val assignments and `caffeinate -i --` wrappers.
+  // Skip leading VAR=val assignments and common command wrappers.
   while (i < toks.length) {
     const t = toks[i]!
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
@@ -425,12 +657,49 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
       }
       continue
     }
+    if (t === 'env') {
+      i++
+      while (i < toks.length) {
+        const f = toks[i]!
+        if (f === '-u' || f === '-C' || f === '-S') {
+          i += 2
+          continue
+        }
+        if (f.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(f)) {
+          i++
+          continue
+        }
+        break
+      }
+      continue
+    }
+    if (t === 'nohup' || t === 'command' || t === 'time' || t === 'exec') {
+      i++
+      continue
+    }
+    if (t === 'nice') {
+      i++
+      if (i < toks.length && toks[i] === '-n') i += 2
+      else if (i < toks.length && /^-\d+$/.test(toks[i]!)) i++
+      continue
+    }
+    if (t === 'timeout') {
+      i++
+      while (i < toks.length && toks[i]!.startsWith('-')) {
+        const f = toks[i]!
+        i++
+        if (f === '-k' || f === '-s') i++
+      }
+      if (i < toks.length) i++ // duration
+      continue
+    }
     break
   }
   if (i >= toks.length) return null
   const head = toks[i]!
   const headBase = basename(head)
   let candidate: string | null = null
+  let argIdx = i + 1
   if (INTERPRETERS.has(headBase)) {
     let j = i + 1
     let readsStdin = false
@@ -440,9 +709,13 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
       if (toks[j] === '-s') readsStdin = true
       j++
     }
-    if (!readsStdin && j < toks.length && toks[j] !== '<') candidate = toks[j]!
+    if (!readsStdin && j < toks.length && toks[j] !== '<') {
+      candidate = toks[j]!
+      argIdx = j + 1
+    }
   } else if (head.includes('/') || SCRIPT_EXTS.some((ext) => head.endsWith(ext))) {
     candidate = head
+    argIdx = i + 1
   }
   // Also sniff stdin-redirected local scripts, e.g. `ssh host 'sh -s' < /path/to/script.sh`.
   if (!candidate) {
@@ -452,12 +725,14 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
         const next = toks[k + 1]!
         if (SCRIPT_EXTS.some((ext) => next.endsWith(ext))) {
           candidate = next
+          argIdx = toks.length
           break
         }
       } else if (tk.startsWith('<') && tk.length > 1) {
         const next = tk.slice(1)
         if (SCRIPT_EXTS.some((ext) => next.endsWith(ext))) {
           candidate = next
+          argIdx = toks.length
           break
         }
       }
@@ -467,8 +742,44 @@ export function extractScriptPath(command: string, cwd: string, home: string): s
   if (!SCRIPT_EXTS.some((ext) => candidate!.endsWith(ext)) && !candidate.startsWith('./') && !candidate.startsWith('/')) {
     return null
   }
-  const expanded = candidate.startsWith('~/') ? join(home, candidate.slice(2)) : candidate
-  return isAbsolute(expanded) ? expanded : cwd ? resolve(cwd, expanded) : null
+  const fullPath = expandPath(candidate, cwd, home)
+  if (!fullPath) return null
+  // Capture an optional leading subcommand identifier (e.g. `skill` in `sh reflex.sh skill install --on workbench`).
+  let subcommand: string | undefined
+  for (let k = argIdx; k < toks.length; k++) {
+    const tk = toks[k]!
+    if (tk.startsWith('-')) continue
+    if (/^[A-Za-z_][A-Za-z0-9_-]{1,31}$/.test(tk)) subcommand = tk
+    break
+  }
+  return {path: fullPath, subcommand}
+}
+
+function extractScriptRef(command: string, cwd: string, home: string): {path: string; subcommand?: string} | null {
+  let effectiveCwd = cwd
+  for (const toks of splitSubcommands(command.trim())) {
+    if (toks[0] === 'cd' && toks[1] && !toks[1].startsWith('-')) {
+      const next = expandPath(toks[1], effectiveCwd, home)
+      if (next) effectiveCwd = next
+      continue
+    }
+    const hit = extractScriptRefFromTokens(toks, effectiveCwd, home)
+    if (hit) return hit
+  }
+  return null
+}
+
+export function extractScriptPath(command: string, cwd: string, home: string): string | null {
+  return extractScriptRef(command, cwd, home)?.path ?? null
+}
+
+function findSubcommandExcerpt(fullText: string, subcommand: string): string | null {
+  const esc = subcommand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`^[ \\t]*(?:(?:async[ \\t]+)?function[ \\t]+${esc}\\b|def[ \\t]+${esc}\\b|${esc}[ \\t]*\\([ \\t]*\\)[ \\t]*\\{)`, 'm')
+  const m = re.exec(fullText)
+  if (!m || m.index < MAX_SCRIPT_BYTES) return null
+  const slice = fullText.slice(m.index, m.index + MAX_SUBCMD_EXCERPT_BYTES)
+  return slice.trim() ? slice : null
 }
 
 export async function readReferencedScript(
@@ -476,24 +787,31 @@ export async function readReferencedScript(
   cwd: string,
   home: string,
 ): Promise<{path: string; snippet: string} | undefined> {
-  const p = extractScriptPath(command, cwd, home)
-  if (!p) return undefined
+  const ref = extractScriptRef(command, cwd, home)
+  if (!ref) return undefined
+  const p = ref.path
   try {
     const st = await stat(p)
     if (!st.isFile() || st.size === 0 || st.size > 2 * 1024 * 1024) return undefined
     const fh = await open(p, 'r')
     try {
-      const len = Math.min(st.size, MAX_SCRIPT_BYTES)
+      const readAll = Boolean(ref.subcommand && st.size > MAX_SCRIPT_BYTES && st.size <= 512 * 1024)
+      const len = readAll ? st.size : Math.min(st.size, MAX_SCRIPT_BYTES)
       const buf = Buffer.allocUnsafe(len)
       const {bytesRead} = await fh.read(buf, 0, len, 0)
       const slice = buf.subarray(0, bytesRead)
       // Reject binary files (NUL byte).
       if (slice.includes(0)) return undefined
-      const text = slice.toString('utf8')
-      return {
-        path: p,
-        snippet: st.size > MAX_SCRIPT_BYTES ? text + `\n... (truncated, ${st.size} bytes total)` : text,
+      const headText = slice.subarray(0, Math.min(bytesRead, MAX_SCRIPT_BYTES)).toString('utf8')
+      let snippet = st.size > MAX_SCRIPT_BYTES ? headText + `\n... (truncated, ${st.size} bytes total)` : headText
+      if (readAll && ref.subcommand) {
+        const fullText = slice.toString('utf8')
+        const excerpt = findSubcommandExcerpt(fullText, ref.subcommand)
+        if (excerpt) {
+          snippet += `\n\n--- matched subcommand "${ref.subcommand}" ---\n` + excerpt
+        }
       }
+      return {path: p, snippet}
     } finally {
       await fh.close()
     }

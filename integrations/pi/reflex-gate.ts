@@ -8,9 +8,19 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+function realHome() {
+  return os.homedir().replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
+}
+
+function normalizeProfile(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  const m = /^[^[\]]+\[([^\]]*)\]$/.exec(s);
+  return m ? m[1].trim() : s;
+}
+
 function gateSocket() {
   if (process.env.REFLEX_GATE_SOCKET) return process.env.REFLEX_GATE_SOCKET;
-  const data = process.env.REFLEX_DATA || path.join(os.homedir(), "Library", "Application Support", "Reflex");
+  const data = process.env.REFLEX_DATA || path.join(realHome(), "Library", "Application Support", "Reflex");
   return path.join(data, "gate.sock");
 }
 
@@ -58,11 +68,13 @@ export default function reflexGate(pi) {
     if (!fs.existsSync(sock)) return;
 
     const sessionId = ctx?.sessionManager?.getSessionId?.() || "";
+    const sessionFile = ctx?.sessionManager?.getSessionFile?.() || "";
     const resp = await queryGate(sock, {
       harness: "pi",
       pane,
-      profile: process.env.REFLEX_HARNESS_PROFILE || "",
+      profile: normalizeProfile(process.env.REFLEX_HARNESS_PROFILE || ""),
       session: typeof sessionId === "string" ? sessionId : "",
+      transcriptPath: typeof sessionFile === "string" ? sessionFile : "",
       cwd: process.cwd(),
       tool: "bash",
       command: cmd,

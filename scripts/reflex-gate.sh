@@ -23,10 +23,10 @@ HERE=$(cd "$(dirname "$SELF")" && pwd -P)
 SUB="${1:-}"
 [ $# -gt 0 ] && shift || true
 
-# Resolve real home for profiled agy (~/.reflex/profiles/agy/<name>/home).
+# Resolve real home for any profiled harness (~/.reflex/profiles/<kind>/<name>/home).
 REAL_HOME="${HOME:-}"
 case "$REAL_HOME" in
-  */.reflex/profiles/agy/*/home) REAL_HOME="${REAL_HOME%/.reflex/profiles/agy/*/home}" ;;
+  */.reflex/profiles/*/*/home) REAL_HOME="${REAL_HOME%/.reflex/profiles/*/*/home}" ;;
 esac
 
 case "$SUB" in
@@ -116,7 +116,15 @@ def pi_ext_files():
     return dedupe_paths(xs)
 
 def opencode_plugin_files():
-    return [os.path.join(home, ".config", "opencode", "plugins", "reflex-gate.ts")]
+    xs = [os.path.join(home, ".config", "opencode", "plugins", "reflex-gate.ts")]
+    for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", "opencode", "*", "home", ".config"))):
+        if os.path.isdir(d) and not os.path.islink(d):
+            oc = os.path.join(d, "opencode")
+            if not os.path.islink(oc):
+                pl = os.path.join(oc, "plugins")
+                if not os.path.islink(pl):
+                    xs.append(os.path.join(pl, "reflex-gate.ts"))
+    return dedupe_paths(xs)
 
 def read_json(path):
     if not os.path.isfile(path):
@@ -292,8 +300,12 @@ SOCK="${REFLEX_GATE_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Suppor
 
 PANE="${HC_TERMINAL_ID:-${HERDR_PANE_ID:-}}"
 PROFILE="${REFLEX_HARNESS_PROFILE:-}"
+case "$PROFILE" in
+  *\[*\]) PROFILE="${PROFILE#*\[}"; PROFILE="${PROFILE%\]}" ;;
+esac
 
-exec python3 - "$HARNESS" "$SOCK" "$PANE" "$PROFILE" <<'PY'
+# Pass the script via -c (never a heredoc) so stdin stays attached to the hook payload.
+exec python3 -c '
 import json, socket, sys
 
 harness, sock_path, pane, profile = sys.argv[1:5]
@@ -311,26 +323,27 @@ if not isinstance(data, dict):
 
 req = None
 if harness == "agy":
-    tc = data.get("toolCall") or {}
-    name = tc.get("name") or ""
+    tc = data.get("toolCall") or data.get("tool_call") or {}
+    name = str(tc.get("name") or "").lower().replace("cortex_step_type_", "")
     if name != "run_command":
         sys.exit(0)
     args = tc.get("args") or {}
-    cmd = args.get("CommandLine") or ""
+    cmd = args.get("CommandLine") or args.get("commandLine") or args.get("command") or ""
     if not isinstance(cmd, str) or not cmd.strip():
         sys.exit(0)
-    bypass = bool(args.get("BypassSandbox"))
+    raw_bypass = args.get("BypassSandbox") if "BypassSandbox" in args else args.get("bypassSandbox")
+    bypass = raw_bypass is True or (isinstance(raw_bypass, str) and raw_bypass.strip().lower() == "true")
     req = {
         "harness": "agy",
         "pane": pane,
         "profile": profile,
-        "session": data.get("conversationId") or "",
+        "session": data.get("conversationId") or data.get("conversation_id") or "",
         "cwd": data.get("cwd") or "",
-        "transcriptPath": data.get("transcriptPath") or "",
-        "lastUserInput": data.get("lastUserInput") or "",
+        "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
+        "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
         "tool": "run_command",
         "command": cmd,
-        "reason": args.get("toolSummary") or "",
+        "reason": args.get("toolSummary") or args.get("tool_summary") or "",
         "sandboxed": not bypass,
     }
 elif harness == "claude":
@@ -397,4 +410,4 @@ elif harness == "claude":
         }
     }
     sys.stdout.write(json.dumps(out) + "\n")
-PY
+' "$HARNESS" "$SOCK" "$PANE" "$PROFILE"

@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {extractScriptPath, readReferencedScript, readSessionContext} from '../src/context.ts'
+import {extractScriptPath, normalizeProfile, readReferencedScript, readSessionContext} from '../src/context.ts'
 import * as Core from '../src/core.ts'
 import {analyzeScreenPrompt, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate} from '../src/gate.ts'
 import {EMPTY_PANE_GATE} from '../src/gate-policy.ts'
@@ -235,4 +235,196 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   )
   expect(rAskActive.verdict).toBe('ask')
   expect(rAskActive.hookDecision).toBe('ask')
+})
+
+test('screen prompt analyzer heals soft-wrapped paths, multi-line reasons, and Claude Bash boxes', () => {
+  const wrappedPathScreen = [
+    'Command',
+    '──────────────────────────────────────────────────────────────────────────────────────────────────────',
+    '',
+    'Reason: The script quits the running Reflex application outside this session and replaces and deletes',
+    'the previous /Applications/Reflex.app bundle outside the workspace.',
+    'Requesting permission for:',
+    '  sh',
+    '/Users/monotykamary/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/a145faa7-09bd-4c33-bc',
+    '81-856289c47e27/scratch/install-air-126.sh',
+    '',
+    'Run this command?',
+    '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'sh",
+    "/Users/monotykamary/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/bra...'",
+    '  4. No, cancel',
+  ].join('\n')
+  const a1 = analyzeScreenPrompt(wrappedPathScreen, Core.options(wrappedPathScreen, 't1'))
+  expect(a1.isPermissionPrompt).toBe(true)
+  expect(a1.command).toBe(
+    'sh /Users/monotykamary/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/a145faa7-09bd-4c33-bc81-856289c47e27/scratch/install-air-126.sh',
+  )
+  expect(a1.reason).toBe(
+    'The script quits the running Reflex application outside this session and replaces and deletes the previous /Applications/Reflex.app bundle outside the workspace.',
+  )
+  expect(extractScriptPath(a1.command, '/tmp', '/Users/monotykamary')).toBe(
+    '/Users/monotykamary/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/a145faa7-09bd-4c33-bc81-856289c47e27/scratch/install-air-126.sh',
+  )
+
+  const wrappedWordScreen = [
+    'Command',
+    '──────────────────────────────────────────────────────────────────────────────────────────────────────',
+    '',
+    'Reason: Overwrites pre-existing skill files, reflex script, and reflex-keys binaries on the',
+    "pre-existing remote machine 'workbench' outside the workspace.",
+    'Requesting permission for:',
+    '  HOME=/Users/monotykamary PATH="/Users/monotykamary/.local/bin:/opt/homebrew/bin:$PATH" sh',
+    '/Applications/Reflex.app/Contents/Resources/scripts/reflex.sh skill install --on workbench',
+    '',
+    'Run this command?',
+    '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'sh",
+    "/Applications/Reflex.app/Contents/Resources/scripts/reflex.sh skill install -...'",
+    '  3. No, cancel',
+  ].join('\n')
+  const a2 = analyzeScreenPrompt(wrappedWordScreen, Core.options(wrappedWordScreen, 't2'))
+  expect(a2.command).toBe(
+    'HOME=/Users/monotykamary PATH="/Users/monotykamary/.local/bin:/opt/homebrew/bin:$PATH" sh /Applications/Reflex.app/Contents/Resources/scripts/reflex.sh skill install --on workbench',
+  )
+  expect(a2.reason).toContain("pre-existing remote machine 'workbench'")
+
+  const claudeBoxScreen = [
+    'Bash command',
+    '',
+    '  git push origin main',
+    '  Push commits to origin',
+    '',
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    "  2. Yes, and don't ask again for git push commands",
+    '  3. No',
+  ].join('\n')
+  const a3 = analyzeScreenPrompt(claudeBoxScreen, Core.options(claudeBoxScreen, 't3'))
+  expect(a3.isPermissionPrompt).toBe(true)
+  expect(a3.command).toBe('git push origin main')
+  expect(a3.reason).toBe('Push commits to origin')
+})
+
+test('all-harness context plumbing: profile normalization, parallel tool matching, codex/claude/pi fallbacks, and large-script subcommands', async () => {
+  expect(normalizeProfile('agy[tom]')).toBe('tom')
+  expect(normalizeProfile('claude[work]')).toBe('work')
+  expect(normalizeProfile('claude[]')).toBe('')
+  expect(normalizeProfile('tom')).toBe('tom')
+
+  const dir = mkdtempSync(join(tmpdir(), 'rx-plumb-'))
+  try {
+    const repo = join(dir, 'repo')
+    mkdirSync(join(repo, 'scripts'), {recursive: true})
+
+    // 1. Profiled agy[tom] + parallel tool_calls matches the FIRST command even when wrapped on screen.
+    const agyLog = join(dir, '.reflex', 'profiles', 'agy', 'tom', 'home', '.gemini', 'antigravity-cli', 'brain', 'conv-p', '.system_generated', 'logs')
+    mkdirSync(agyLog, {recursive: true})
+    writeFileSync(
+      join(agyLog, 'transcript.jsonl'),
+      [
+        JSON.stringify({source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nRun checks in ' + repo + '\n</USER_REQUEST>'}),
+        JSON.stringify({
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          tool_calls: [
+            {name: 'run_command', args: {CommandLine: '"sh scripts/first-check.sh --all"', toolSummary: '"First check"'}},
+            {name: 'run_command', args: {CommandLine: '"ssh box-1 echo done"', toolSummary: '"Second check"'}},
+          ],
+        }),
+      ].join('\n') + '\n',
+    )
+    const agyCtx = await readSessionContext({home: dir, kind: 'agy', profile: 'agy[tom]', session: '', cwd: repo})
+    expect(agyCtx.verified).toBe(true)
+    expect(agyCtx.pendingCommands?.length).toBe(2)
+
+    let seenJevCmd = ''
+    await evaluateGate(
+      {
+        source: 'tui',
+        harness: 'agy',
+        pane: 't1',
+        profile: 'agy[tom]',
+        session: '',
+        cwd: repo,
+        machine: '',
+        tool: 'command',
+        command: 'sh scripts/first-ch\neck.sh --all',
+        reason: '',
+        truncated: false,
+        isPermPrompt: true,
+        hasOneTimeYes: true,
+      },
+      {...DEFAULT_GATE_CONFIG, mode: 'intent'},
+      false,
+      EMPTY_PANE_GATE,
+      dir,
+      async (line) => {
+        const parsed = JSON.parse(line)
+        seenJevCmd = parsed.request.state.command
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {is_permission_prompt: {noul: 0.99}, harmless_dev_command: {noul: 0.95}, explicitly_requested_by_user: {noul: 0.95}, catastrophic_or_unexpected: {noul: 0.01}, needs_human_judgment: {noul: 0.01}}}})
+      },
+    )
+    expect(seenJevCmd).toBe('sh scripts/first-check.sh --all')
+
+    // 2. Codex fallback without session ID finds session_meta cwd and extracts function_call commands.
+    const codexDir = join(dir, '.codex', 'sessions', '2026', '11', '29')
+    mkdirSync(codexDir, {recursive: true})
+    writeFileSync(
+      join(codexDir, 'rollout-123.jsonl'),
+      [
+        JSON.stringify({type: 'session_meta', payload: {cwd: repo}}),
+        JSON.stringify({type: 'event_msg', payload: {type: 'user_message', message: 'Push the branch'}}),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {type: 'function_call', call_id: 'c1', name: 'shell_command', arguments: JSON.stringify({command: 'git push origin feature'})},
+        }),
+      ].join('\n') + '\n',
+    )
+    const codexCtx = await readSessionContext({home: dir, kind: 'codex', profile: 'codex[]', session: '', cwd: repo})
+    expect(codexCtx.verified).toBe(true)
+    expect(codexCtx.userMessages).toEqual(['Push the branch'])
+    expect(codexCtx.pendingCommand).toBe('git push origin feature')
+
+    // 3. Claude fallback without session ID finds recent transcript by encoded cwd.
+    const claudeDir = join(dir, '.claude', 'projects', repo.replace(/[^A-Za-z0-9-]/g, '-'))
+    mkdirSync(claudeDir, {recursive: true})
+    writeFileSync(
+      join(claudeDir, 'sess-abc.jsonl'),
+      [
+        JSON.stringify({type: 'user', message: {role: 'user', content: 'Deploy preview'}}),
+        JSON.stringify({type: 'assistant', message: {role: 'assistant', content: [{type: 'tool_use', id: 'tu1', name: 'Bash', input: {command: 'sh scripts/preview.sh'}}]}}),
+      ].join('\n') + '\n',
+    )
+    const claudeCtx = await readSessionContext({home: dir, kind: 'claude', profile: '', session: '', cwd: repo})
+    expect(claudeCtx.verified).toBe(true)
+    expect(claudeCtx.userMessages).toEqual(['Deploy preview'])
+    expect(claudeCtx.pendingCommand).toBe('sh scripts/preview.sh')
+
+    // 4. pi fallback without session ID finds newest session in cwd folder.
+    const piDir = join(dir, '.pi', 'agent', 'sessions', '--' + repo.replace(/^\//, '').replace(/\//g, '-') + '--')
+    mkdirSync(piDir, {recursive: true})
+    writeFileSync(
+      join(piDir, '2026-11-29_abc.jsonl'),
+      [
+        JSON.stringify({type: 'message', message: {role: 'user', content: 'Run unit tests'}}),
+        JSON.stringify({type: 'message', message: {role: 'assistant', content: [{type: 'toolCall', name: 'bash', arguments: {command: 'bun test'}}]}}),
+      ].join('\n') + '\n',
+    )
+    const piCtx = await readSessionContext({home: dir, kind: 'pi', profile: 'pi[]', session: '', cwd: repo})
+    expect(piCtx.verified).toBe(true)
+    expect(piCtx.userMessages).toEqual(['Run unit tests'])
+    expect(piCtx.pendingCommand).toBe('bun test')
+
+    // 5. Script sniffer handles env/cd chains and extracts subcommand definitions from >4 KB scripts.
+    const bigScript = join(repo, 'scripts', 'big.sh')
+    writeFileSync(bigScript, '#!/bin/sh\n' + '# padding line\n'.repeat(400) + '\nskill() {\n  echo "syncing skill"\n}\n')
+    expect(extractScriptPath(`env FOO=1 sh ${bigScript} skill install`, dir, dir)).toBe(bigScript)
+    expect(extractScriptPath(`cd ${repo} && sh scripts/big.sh skill install`, dir, dir)).toBe(bigScript)
+    const gotBig = await readReferencedScript(`sh ${bigScript} skill install --on workbench`, repo, dir)
+    expect(gotBig?.snippet).toContain('matched subcommand "skill"')
+    expect(gotBig?.snippet).toContain('echo "syncing skill"')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
 })
