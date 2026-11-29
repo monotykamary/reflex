@@ -234,9 +234,21 @@ final class Settings: ObservableObject {
 
     // Jev API key in the Keychain (used when no credential command is set):
     // one per provider, so a TypeSafe key is never sent to another service.
-    private static var service: String {
-        let provider = Settings.shared.jevProvider
-        return "dev.reflex.jev" + (provider == "typesafe" ? "" : "." + provider) + (profileKey.map { "." + $0 } ?? "")
+    private static func jevService(for provider: String) -> String {
+        "dev.reflex.jev" + (provider == "typesafe" ? "" : "." + provider) + (profileKey.map { "." + $0 } ?? "")
+    }
+
+    private static var service: String { jevService(for: Settings.shared.jevProvider) }
+
+    /// Whether a Keychain key exists for `provider` (attributes-only lookup,
+    /// so it never reads the secret payload or triggers a Keychain prompt).
+    static func hasJevKey(for provider: String) -> Bool {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: jevService(for: provider),
+                                kSecReturnAttributes as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
     }
 
     static var jevKey: String? {
