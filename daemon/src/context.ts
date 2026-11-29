@@ -33,7 +33,7 @@ export type ContextQuery = {
 
 const TAIL_BYTES = 512 * 1024
 const MAX_USER_MESSAGES = 4
-const MAX_MSG_CHARS = 500
+const MAX_MSG_CHARS = 800
 const MAX_SCRIPT_BYTES = 4096
 const MAX_SUBCMD_EXCERPT_BYTES = 2048
 const MAX_PENDING_COMMANDS = 8
@@ -46,9 +46,33 @@ export function normalizeProfile(raw: string): string {
   return m ? m[1]!.trim() : t
 }
 
+function cleanMessage(s: string): string {
+  // Compact verbose pasted image attachment paths (`[image: /very/long/path.png]`)
+  // so they don't consume the user-message character budget ahead of real intent.
+  return s.replace(/\[image:\s*[^\]]+\]/gi, '[image]').trim()
+}
+
 function clip(s: string, n: number): string {
-  const t = s.trim()
+  const t = cleanMessage(s)
   return t.length > n ? t.slice(0, n) + '…' : t
+}
+
+// When a pane has no recorded profile label (e.g. started manually or via a
+// machine default profile), search both the default harness directory and all
+// local Reflex profile directories for that harness.
+async function harnessRoots(home: string, kind: string, profile: string, ownDir: string, profileSubpath: string[]): Promise<string[]> {
+  const p = normalizeProfile(profile)
+  if (p) return [join(home, '.reflex', 'profiles', kind, p, ...profileSubpath)]
+  const roots = [ownDir]
+  const base = join(home, '.reflex', 'profiles', kind)
+  try {
+    const entries = await readdir(base, {withFileTypes: true})
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.')) continue
+      roots.push(join(base, e.name, ...profileSubpath))
+    }
+  } catch {}
+  return roots
 }
 
 const REFLEX_STEER_RE = /^(?:User is away right now\. Defer this |Blocked by Reflex safety policy while the user is away )/
@@ -156,30 +180,31 @@ async function fileMentionsCwd(path: string, cwd: string): Promise<boolean> {
 }
 
 async function findRecentAgyTranscript(home: string, profile: string, cwd: string): Promise<string | null> {
-  const brainDir = join(agyRoot(home, profile), 'brain')
+  const roots = await harnessRoots(home, 'agy', profile, join(home, '.gemini', 'antigravity-cli'), ['home', '.gemini', 'antigravity-cli'])
   const candidates: {path: string; mtime: number}[] = []
   const cutoff = Date.now() - 10 * 60 * 1000
-  try {
-    const entries = await readdir(brainDir, {withFileTypes: true})
-    for (const e of entries) {
-      if (!e.isDirectory()) continue
-      const p = join(brainDir, e.name, '.system_generated', 'logs', 'transcript.jsonl')
-      try {
-        const st = await stat(p)
-        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
-      } catch {}
-    }
-  } catch {
-    return null
+  for (const root of roots) {
+    const brainDir = join(root, 'brain')
+    try {
+      const entries = await readdir(brainDir, {withFileTypes: true})
+      for (const e of entries) {
+        if (!e.isDirectory()) continue
+        const p = join(brainDir, e.name, '.system_generated', 'logs', 'transcript.jsonl')
+        try {
+          const st = await stat(p)
+          if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
+        } catch {}
+      }
+    } catch {}
   }
   candidates.sort((a, b) => b.mtime - a.mtime)
-  const top = candidates.slice(0, 6)
+  const top = candidates.slice(0, 8)
   if (top.length === 0) return null
   if (!cwd) return top.length === 1 ? top[0]!.path : null
   for (const c of top) {
     if (await fileMentionsCwd(c.path, cwd)) return c.path
   }
-  // If only one conversation in this profile was active in the last 30s, use it.
+  // If only one conversation was active in the last 30s, use it.
   if (top.length === 1 && Date.now() - top[0]!.mtime <= 30_000) return top[0]!.path
   return null
 }
@@ -224,48 +249,46 @@ async function readAgyContext(q: ContextQuery): Promise<SessionContext> {
 }
 
 // Claude Code: ~/.claude/projects/*/<session>.jsonl (or profile's claude dir)
-function claudeProjectsDir(home: string, profile: string): string {
-  const p = normalizeProfile(profile)
-  return p ? join(home, '.reflex', 'profiles', 'claude', p, 'claude', 'projects') : join(home, '.claude', 'projects')
-}
-
 function claudeProjectFolder(cwd: string): string {
   return cwd.replace(/[^A-Za-z0-9-]/g, '-')
 }
 
 async function findClaudeTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
-  const dir = claudeProjectsDir(home, profile)
+  const dirs = await harnessRoots(home, 'claude', profile, join(home, '.claude', 'projects'), ['claude', 'projects'])
   if (session) {
-    try {
-      const entries = await readdir(dir, {withFileTypes: true})
-      for (const e of entries) {
-        if (!e.isDirectory()) continue
-        const candidate = join(dir, e.name, session + '.jsonl')
-        try {
-          const st = await stat(candidate)
-          if (st.isFile()) return candidate
-        } catch {}
-      }
-    } catch {}
+    for (const dir of dirs) {
+      try {
+        const entries = await readdir(dir, {withFileTypes: true})
+        for (const e of entries) {
+          if (!e.isDirectory()) continue
+          const candidate = join(dir, e.name, session + '.jsonl')
+          try {
+            const st = await stat(candidate)
+            if (st.isFile()) return candidate
+          } catch {}
+        }
+      } catch {}
+    }
     return null
   }
   if (!cwd) return null
   // Fallback for unhooked Claude TUI panes without a known session ID: newest recent .jsonl in the matching project folder.
-  const projDir = join(dir, claudeProjectFolder(cwd))
+  const folder = claudeProjectFolder(cwd)
   const cutoff = Date.now() - 10 * 60 * 1000
   const candidates: {path: string; mtime: number}[] = []
-  try {
-    const entries = await readdir(projDir, {withFileTypes: true})
-    for (const e of entries) {
-      if (!e.isFile() || !e.name.endsWith('.jsonl')) continue
-      const p = join(projDir, e.name)
-      try {
-        const st = await stat(p)
-        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
-      } catch {}
-    }
-  } catch {
-    return null
+  for (const dir of dirs) {
+    const projDir = join(dir, folder)
+    try {
+      const entries = await readdir(projDir, {withFileTypes: true})
+      for (const e of entries) {
+        if (!e.isFile() || !e.name.endsWith('.jsonl')) continue
+        const p = join(projDir, e.name)
+        try {
+          const st = await stat(p)
+          if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: p, mtime: st.mtimeMs})
+        } catch {}
+      }
+    } catch {}
   }
   candidates.sort((a, b) => b.mtime - a.mtime)
   return candidates[0]?.path ?? null
@@ -334,13 +357,8 @@ async function readClaudeContext(q: ContextQuery): Promise<SessionContext> {
 }
 
 // Codex CLI: ~/.codex/sessions/YYYY/MM/DD/*<session>*.jsonl
-function codexSessionsDir(home: string, profile: string): string {
-  const p = normalizeProfile(profile)
-  return p ? join(home, '.reflex', 'profiles', 'codex', p, 'codex', 'sessions') : join(home, '.codex', 'sessions')
-}
-
 async function findCodexTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
-  const root = codexSessionsDir(home, profile)
+  const roots = await harnessRoots(home, 'codex', profile, join(home, '.codex', 'sessions'), ['codex', 'sessions'])
   if (session) {
     const walk = async (dir: string, depth: number): Promise<string | null> => {
       if (depth > 4) return null
@@ -359,7 +377,11 @@ async function findCodexTranscript(home: string, profile: string, session: strin
       } catch {}
       return null
     }
-    return walk(root, 0)
+    for (const root of roots) {
+      const hit = await walk(root, 0)
+      if (hit) return hit
+    }
+    return null
   }
 
   // Fallback for Codex TUI panes without a recorded session ID: scan recent sessions
@@ -385,7 +407,7 @@ async function findCodexTranscript(home: string, profile: string, session: strin
       }
     } catch {}
   }
-  await collect(root, 0)
+  for (const root of roots) await collect(root, 0)
   candidates.sort((a, b) => b.mtime - a.mtime)
   const top = candidates.slice(0, 8)
   if (top.length === 0) return null
@@ -479,36 +501,33 @@ function piFolder(cwd: string): string {
   return '--' + trimmed.replace(/[/\\:]/g, '-') + '--'
 }
 
-function piSessionsDir(home: string, profile: string): string {
-  const p = normalizeProfile(profile)
-  return p ? join(home, '.reflex', 'profiles', 'pi', p, 'pi', 'sessions') : join(home, '.pi', 'agent', 'sessions')
-}
-
 async function findPiTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
   if (session && isAbsolute(session)) return session
   if (!cwd) return null
-  const dir = join(piSessionsDir(home, profile), piFolder(cwd))
-  try {
-    const entries = await readdir(dir)
-    const files = entries.filter((f) => f.endsWith('.jsonl'))
-    if (session) {
-      const hit = files.find((f) => f.includes(session))
-      if (hit) return join(dir, hit)
-    }
-    // Fallback when session ID is absent: newest recent session in this cwd folder.
-    const cutoff = Date.now() - 10 * 60 * 1000
-    const candidates: {path: string; mtime: number}[] = []
-    for (const f of files) {
-      const full = join(dir, f)
-      try {
-        const st = await stat(full)
-        if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: full, mtime: st.mtimeMs})
-      } catch {}
-    }
-    candidates.sort((a, b) => b.mtime - a.mtime)
-    return candidates[0]?.path ?? null
-  } catch {}
-  return null
+  const roots = await harnessRoots(home, 'pi', profile, join(home, '.pi', 'agent', 'sessions'), ['pi', 'sessions'])
+  const folder = piFolder(cwd)
+  const cutoff = Date.now() - 10 * 60 * 1000
+  const candidates: {path: string; mtime: number}[] = []
+  for (const root of roots) {
+    const dir = join(root, folder)
+    try {
+      const entries = await readdir(dir)
+      const files = entries.filter((f) => f.endsWith('.jsonl'))
+      if (session) {
+        const hit = files.find((f) => f.includes(session))
+        if (hit) return join(dir, hit)
+      }
+      for (const f of files) {
+        const full = join(dir, f)
+        try {
+          const st = await stat(full)
+          if (st.isFile() && st.mtimeMs >= cutoff) candidates.push({path: full, mtime: st.mtimeMs})
+        } catch {}
+      }
+    } catch {}
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  return candidates[0]?.path ?? null
 }
 
 async function readPiContext(q: ContextQuery): Promise<SessionContext> {
