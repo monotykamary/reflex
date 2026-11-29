@@ -4,8 +4,9 @@ import Testing
 
 /// Regressions for inline TUI emulation mismatches between libghostty-vt
 /// (herdr-core) and SwiftTerm 1.20.0 (Reflex): pending-wrap cursor/edit
-/// commands, missing ECH/REP dirty ranges, split wide glyphs, and end-of-line
-/// VS16 widening.
+/// commands, missing ECH/REP dirty ranges, split wide glyphs, end-of-line
+/// VS16 widening, DECST8C tab stops and resize tab-stop bounds, IL/DL cursor
+/// column reset and viewport-relative dirty ranges, and OSC 8 closure.
 @Suite(.serialized)
 final class InlineEmulationTests: TerminalDelegate {
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
@@ -168,5 +169,76 @@ final class InlineEmulationTests: TerminalDelegate {
         let rendered = info.segments.map(\.attributedString.string).joined()
         #expect(!rendered.contains("🔥"))
         #expect(rendered.hasPrefix(" AX"))
+    }
+
+    @Test func decst8cResetsTabStopsAcrossFullWidth() {
+        // Simulate an attach-race terminal where tab stops past col 80 were
+        // cleared on a 107-col grid, followed by CSI ?5W (DECST8C) before
+        // forward/backward tab movement.
+        let t = terminal(cols: 107, rows: 5)
+        t.feed(text: "\u{1b}[3g\u{1b}[9G\u{1b}H\u{1b}[81G\u{1b}H")
+        t.feed(text: "\u{1b}[?5W\u{1b}[91G\tX")
+        #expect(rowText(t, 0) == String(repeating: " ", count: 96) + "X")
+        #expect(rowText(t, 1) == "")
+        #expect(t.getCursorLocation() == (97, 0))
+
+        // Backward tab (CBT) from col 90 must hit 88, 80, 72, 64, 56, 48, 40.
+        t.feed(text: "\r\n\u{1b}[91G\u{1b}[7ZY")
+        #expect(rowText(t, 1) == String(repeating: " ", count: 40) + "Y")
+        #expect(t.getCursorLocation() == (41, 1))
+    }
+
+    @Test func resizeMaintainsTabStopBoundsAndColumns() {
+        let t = terminal(cols: 107, rows: 5)
+        t.resize(cols: 80, rows: 5)
+        #expect(t.buffer.tabStops.count == 80)
+        t.resize(cols: 107, rows: 5)
+        #expect(t.buffer.tabStops.count == 107)
+        t.feed(text: "\u{1b}[91G\tZ")
+        #expect(rowText(t, 0) == String(repeating: " ", count: 96) + "Z")
+    }
+
+    @Test func insertAndDeleteLinesResetCursorColumnAndKeepViewportDirtyRange() {
+        let il = terminal(cols: 10, rows: 4)
+        il.feed(text: "S0\r\nS1\r\nR0\r\n12345\r\ntail\u{1b}[3;6H")
+        il.clearUpdateRange()
+        il.feed(text: "\u{1b}[1LX")
+        #expect(rowText(il, 1) == "R0")
+        #expect(rowText(il, 2) == "X")
+        #expect(rowText(il, 3) == "12345")
+        if let range = il.getUpdateRange() {
+            #expect(range.startY >= 0 && range.endY < il.rows)
+        } else {
+            Issue.record("IL should mark dirty rows")
+        }
+
+        let dl = terminal(cols: 10, rows: 4)
+        dl.feed(text: "S0\r\nS1\r\nR0\r\n12345\r\ntail\u{1b}[3;6H")
+        dl.clearUpdateRange()
+        dl.feed(text: "\u{1b}[1MX")
+        #expect(rowText(dl, 1) == "R0")
+        #expect(rowText(dl, 2) == "Xail")
+        if let range = dl.getUpdateRange() {
+            #expect(range.startY >= 0 && range.endY < dl.rows)
+        } else {
+            Issue.record("DL should mark dirty rows")
+        }
+    }
+
+    @Test func osc8WithParamsAndEmptyUriClosesHyperlink() {
+        let t = terminal(cols: 20, rows: 3)
+        t.feed(text: "\u{1b}]8;id=link1;https://example.com\u{07}hi\u{1b}]8;id=link1;\u{07}ok")
+        let line = t.getLine(row: 0)!
+        #expect(line[0].hasPayload)
+        #expect(line[1].hasPayload)
+        #expect(!line[2].hasPayload)
+        #expect(!line[3].hasPayload)
+    }
+
+    @Test func decawmOffPartialAsciiRunDoesNotReprocessPrefix() {
+        let t = terminal(cols: 10, rows: 3)
+        t.feed(text: "\u{1b}[?7l0123456789AB\u{1b}[?7hX")
+        #expect(rowText(t, 0) == "012345678B")
+        #expect(rowText(t, 1) == "X")
     }
 }

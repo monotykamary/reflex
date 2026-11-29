@@ -1,7 +1,25 @@
 diff --git a/Sources/SwiftTerm/Buffer.swift b/Sources/SwiftTerm/Buffer.swift
-index ce4da0d..e27e0cf 100644
+index ce4da0d1..1dae0ead 100644
 --- a/Sources/SwiftTerm/Buffer.swift
 +++ b/Sources/SwiftTerm/Buffer.swift
+@@ -864,7 +864,7 @@ public final class Buffer {
+         }
+         scrollBottom = newRows - 1
+         if tabStops.count > newCols {
+-            tabStops.removeSubrange (newCols..<tabStops.count-1)
++            tabStops.removeSubrange (newCols..<tabStops.count)
+         } else {
+             let n = newCols - tabStops.count
+             for _ in 0..<n {
+@@ -1011,7 +1011,7 @@ public final class Buffer {
+             if tabStops.count > cols {
+                 tabStops.removeSubrange(cols...)
+             } else {
+-                for _ in cols..<tabStops.count {
++                for _ in tabStops.count..<cols {
+                     tabStops.append(false)
+                 }
+             }
 @@ -1609,6 +1609,7 @@ public final class Buffer {
                  payload = resolvePayload()
                  didResolvePayload = true
@@ -19,7 +37,7 @@ index ce4da0d..e27e0cf 100644
          bufferRow[_x] = charData
          _x += 1
 diff --git a/Sources/SwiftTerm/BufferLine.swift b/Sources/SwiftTerm/BufferLine.swift
-index b174383..81cc37b 100644
+index b1743835..81cc37b2 100644
 --- a/Sources/SwiftTerm/BufferLine.swift
 +++ b/Sources/SwiftTerm/BufferLine.swift
 @@ -189,10 +189,49 @@ public final class BufferLine: CustomDebugStringConvertible {
@@ -98,11 +116,48 @@ index b174383..81cc37b 100644
          var idx = start
          while idx < end && idx < length {
              data [idx] = fillData
+diff --git a/Sources/SwiftTerm/EscapeSequenceParser.swift b/Sources/SwiftTerm/EscapeSequenceParser.swift
+index 7cd686e2..9da69c38 100644
+--- a/Sources/SwiftTerm/EscapeSequenceParser.swift
++++ b/Sources/SwiftTerm/EscapeSequenceParser.swift
+@@ -428,6 +428,7 @@ public class EscapeSequenceParser {
+                 terminal.cmdScrollUp(pars, collect)
+             }
+         case 0x54: terminal.csiT(pars, collect)                 // T
++        case 0x57: terminal.cmdTabControl(pars, collect)        // W
+         case 0x58: terminal.cmdEraseChars(pars, collect)        // X
+         case 0x5a: terminal.cmdCursorBackwardTab(pars, collect) // Z
+         case 0x60: terminal.cmdCharPosAbsolute(pars, collect)   // `
 diff --git a/Sources/SwiftTerm/Terminal.swift b/Sources/SwiftTerm/Terminal.swift
-index 4675cba..2ac6fb0 100644
+index 4851e04e..82cbff2d 100644
 --- a/Sources/SwiftTerm/Terminal.swift
 +++ b/Sources/SwiftTerm/Terminal.swift
-@@ -1509,6 +1509,7 @@ open class Terminal {
+@@ -1313,6 +1313,7 @@ open class Terminal {
+         let buffer = self.buffer
+ 
+         // Fast path: all-ASCII, no charset remapping, no pending partial UTF-8
++        var remainingData = data
+         if charset == nil && readingBuffer.putbackBuffer.isEmpty {
+             var allAscii = true
+             for byte in data {
+@@ -1329,11 +1330,14 @@ open class Terminal {
+                     updateRange(borrowing: buffer, buffer.y)
+                     return
+                 }
+-                // Partial consume (insertMode active) — fall through to per-char path
++                if consumed > 0 {
++                    remainingData = data[data.index(data.startIndex, offsetBy: consumed)...]
++                }
++                // Partial consume (insertMode or wraparound disabled) — fall through to per-char path
+             }
+         }
+ 
+-        readingBuffer.prepare(data)
++        readingBuffer.prepare(remainingData)
+ 
+         updateRange(borrowing: buffer, buffer.y)
+         while readingBuffer.hasNext() {
+@@ -1509,6 +1513,7 @@ open class Terminal {
                              }
                              if isVs16 {
                                  if oldSize != 2 && lastx + 1 < cols {
@@ -110,7 +165,7 @@ index 4675cba..2ac6fb0 100644
                                      updateCharData(&cd, char: newCh, size: 2)
                                      let nextX = lastx + 1
                                      var empty = makeCharData (attribute: cd.attribute, code: 0, size: 0)
-@@ -1516,6 +1517,17 @@ open class Terminal {
+@@ -1516,6 +1521,17 @@ open class Terminal {
                                      empty.setPayload(atom: cd.payload)
                                      existingLine [nextX] = empty
                                      buffer.x += 1
@@ -128,7 +183,7 @@ index 4675cba..2ac6fb0 100644
                                  } else {
                                      updateCharData(&cd, char: newCh, size: Int32(oldSize))
                                  }
-@@ -1539,7 +1551,7 @@ open class Terminal {
+@@ -1539,7 +1555,7 @@ open class Terminal {
                                  }
                              }
                              existingLine [lastx] = cd
@@ -137,7 +192,18 @@ index 4675cba..2ac6fb0 100644
                              continue
                          }
                      }
-@@ -3013,12 +3025,15 @@ open class Terminal {
+@@ -2663,7 +2679,9 @@ open class Terminal {
+ 
+     func oscHyperlink (_ data: ArraySlice<UInt8>)
+     {
+-        if data.count == 1 && data [data.startIndex] == UInt8 (ascii: ";") {
++        if let sep = data.firstIndex(of: UInt8 (ascii: ";")), sep + 1 == data.endIndex {
++            activeHyperlink = nil
++        } else if data.isEmpty {
+             activeHyperlink = nil
+         } else {
+             let payload = String(bytes: data, encoding: .ascii) ?? ""
+@@ -3013,12 +3031,15 @@ open class Terminal {
      //
      func cmdInsertChars (_ pars: [Int], _ collect: cstring)
      {
@@ -154,7 +220,7 @@ index 4675cba..2ac6fb0 100644
          
          buffer.lines [buffer.y + buffer.yBase].insertCells (pos: buffer.x, n: pars.count > 0 ? max (pars [0], 1) : 1, rightMargin: marginMode ? buffer.marginRight : cols-1, fillData: cd)
  
-@@ -3043,6 +3058,9 @@ open class Terminal {
+@@ -3043,6 +3064,9 @@ open class Terminal {
          } else {
              buffer.y -= param
          }
@@ -164,7 +230,7 @@ index 4675cba..2ac6fb0 100644
      }
      
      //
-@@ -3116,6 +3134,9 @@ open class Terminal {
+@@ -3116,6 +3140,9 @@ open class Terminal {
          if buffer.x < left {
              left = 0
          }
@@ -174,7 +240,7 @@ index 4675cba..2ac6fb0 100644
          let newX = buffer.x - max (1, count)
          if newX < left {
              buffer.x = left
-@@ -3259,6 +3280,9 @@ open class Terminal {
+@@ -3259,6 +3286,9 @@ open class Terminal {
      func cmdEraseInLine (_ pars: [Int], _ collect: cstring)
      {
          let p = pars.count == 0 ? 0 : pars [0]
@@ -184,7 +250,7 @@ index 4675cba..2ac6fb0 100644
          
          switch p {
          case 0:
-@@ -3291,6 +3315,9 @@ open class Terminal {
+@@ -3291,6 +3321,9 @@ open class Terminal {
          var j: Int
          switch p {
          case 0:
@@ -194,7 +260,7 @@ index 4675cba..2ac6fb0 100644
              j = buffer.y
              updateRange (j)
              eraseInBufferLine (y: j, start: buffer.x, end: cols, clearWrap: buffer.x == 0)
-@@ -3302,6 +3329,9 @@ open class Terminal {
+@@ -3302,6 +3335,9 @@ open class Terminal {
              updateRange (j - 1)
              
          case 1:
@@ -204,7 +270,34 @@ index 4675cba..2ac6fb0 100644
              j = buffer.y
              updateRange (j)
              // Deleted front part of line and everything before. This line will no longer be wrapped.
-@@ -5674,6 +5704,9 @@ open class Terminal {
+@@ -3383,6 +3419,7 @@ open class Terminal {
+         let ea = eraseAttr ()
+         if marginMode {
+             if buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight {
++                buffer.x = buffer.marginLeft
+                 let columnCount = buffer.marginRight-buffer.marginLeft+1
+                 let rowCount = buffer.scrollBottom-buffer.scrollTop
+                 for _ in 0..<p {
+@@ -3400,15 +3437,16 @@ open class Terminal {
+                 selectionsInvalidateForColumnRestrictedScroll (top: row, bottom: row + rowCount, left: buffer.marginLeft, right: buffer.marginRight)
+             }
+         } else {
++            buffer.x = 0
+             let inserted = p
+             for _ in 0..<p {
+                 p -= 1
+                 // test: echo -e '\e[44m\e[1L\e[0m'
+                 // blankLine(true) - xterm/linux behavior
+                 buffer.lines.splice (start: scrollBottomAbsolute - 1, deleteCount: 1, items: [],
+-                                     change: { line in updateRange (line) })
++                                     change: { line in updateRange (line - buffer.yBase) })
+                 let newLine = buffer.getBlankLine (attribute: ea)
+-                buffer.lines.splice (start: row, deleteCount: 0, items: [newLine], change: { line in updateRange (line) })
++                buffer.lines.splice (start: row, deleteCount: 0, items: [newLine], change: { line in updateRange (line - buffer.yBase) })
+             }
+ 
+             // Rows below the cursor moved down in place.
+@@ -5674,6 +5712,9 @@ open class Terminal {
          } else {
              buffer.y = p - 1
          }
@@ -214,7 +307,7 @@ index 4675cba..2ac6fb0 100644
      }
  
      //
-@@ -5785,11 +5818,17 @@ open class Terminal {
+@@ -5785,11 +5826,17 @@ open class Terminal {
          let maxRepeat = cols*rows*2
          let p = min (maxRepeat, max (pars.count == 0 ? 1 : pars [0], 1))
          let line = buffer.lines [buffer.yBase + buffer.y]
@@ -234,7 +327,24 @@ index 4675cba..2ac6fb0 100644
      }
  
      //
-@@ -5843,11 +5882,15 @@ open class Terminal {
+@@ -5836,6 +5883,16 @@ open class Terminal {
+         }
+     }
+ 
++    //
++    // CSI ? 5 W  Reset tab stops to every 8 columns (DECST8C).
++    //
++    func cmdTabControl (_ pars: [Int], _ collect: cstring)
++    {
++        if collect == [UInt8 (ascii: "?")] && pars.count == 1 && pars [0] == 5 {
++            buffer.setupTabStops (index: -1, tabStopWidth: 8)
++        }
++    }
++
+     //
+     // CSI Ps X
+     // Erase Ps Character(s) (default = 1) (ECH).
+@@ -5843,11 +5900,15 @@ open class Terminal {
      func cmdEraseChars (_ pars: [Int], _ collect: cstring)
      {
          let p = max (pars.count == 0 ? 1 : pars [0], 1)
@@ -250,7 +360,33 @@ index 4675cba..2ac6fb0 100644
      }
  
      func csiT (_ pars: [Int], _ collect: cstring)
-@@ -5989,6 +6032,9 @@ open class Terminal {
+@@ -5886,10 +5947,10 @@ open class Terminal {
+         } else {
+             for _ in 0..<p {
+                 buffer.lines.splice (start: buffer.yBase + buffer.scrollBottom, deleteCount: 1,
+-                                     items: [], change: { line in updateRange (line)})
++                                     items: [], change: { line in updateRange (line - buffer.yBase)})
+                 buffer.lines.splice (start: buffer.yBase + buffer.scrollTop, deleteCount: 0,
+                                      items: [buffer.getBlankLine (attribute: da)],
+-                                     change: { line in updateRange (line) })
++                                     change: { line in updateRange (line - buffer.yBase) })
+             }
+ 
+             let top = buffer.yBase + buffer.scrollTop
+@@ -5929,10 +5990,10 @@ open class Terminal {
+         } else {
+             for _ in 0..<p {
+                 buffer.lines.splice (start: buffer.yBase + buffer.scrollTop, deleteCount: 1,
+-                                     items: [], change: { line in updateRange (line)})
++                                     items: [], change: { line in updateRange (line - buffer.yBase)})
+                 buffer.lines.splice (start: buffer.yBase + buffer.scrollBottom, deleteCount: 0,
+                                      items: [buffer.getBlankLine (attribute: da)],
+-                                     change: { line in updateRange (line) })
++                                     change: { line in updateRange (line - buffer.yBase) })
+             }
+ 
+             let top = buffer.yBase + buffer.scrollTop
+@@ -5989,6 +6050,9 @@ open class Terminal {
      {
          let buffer = self.buffer
          var p = max (pars.count == 0 ? 1 : pars [0], 1)
@@ -260,7 +396,7 @@ index 4675cba..2ac6fb0 100644
          
          if marginMode {
              if buffer.x < buffer.marginLeft || buffer.x > buffer.marginRight {
-@@ -5998,10 +6044,6 @@ open class Terminal {
+@@ -5998,10 +6062,6 @@ open class Terminal {
                  p = buffer.marginRight - buffer.x + 1
              }
          }
@@ -271,3 +407,37 @@ index 4675cba..2ac6fb0 100644
          buffer.lines [buffer.y + buffer.yBase].deleteCells (
              pos: buffer.x, n: p, rightMargin: marginMode ? buffer.marginRight : cols-1, fillData: CharData (attribute: eraseAttr ()))
          
+@@ -6026,6 +6086,7 @@ open class Terminal {
+         
+         if marginMode {
+             if buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight {
++                buffer.x = buffer.marginLeft
+                 let columnCount = buffer.marginRight-buffer.marginLeft+1
+                 let rowCount = buffer.scrollBottom-buffer.scrollTop
+                 for _ in 0..<p {
+@@ -6044,13 +6105,14 @@ open class Terminal {
+             }
+         } else {
+             if buffer.y >= buffer.scrollTop && buffer.y <= buffer.scrollBottom {
++                buffer.x = 0
+                 for _ in 0..<p {
+                     // test: echo -e '\e[44m\e[1M\e[0m'
+                     // blankLine(true) - xterm/linux behavior
+-                    buffer.lines.splice (start: row, deleteCount: 1, items: [], change: { line in updateRange (line)})
++                    buffer.lines.splice (start: row, deleteCount: 1, items: [], change: { line in updateRange (line - buffer.yBase)})
+                     buffer.lines.splice (start: j, deleteCount: 0,
+                                          items: [buffer.getBlankLine (attribute: ea)],
+-                                         change: { line in updateRange (line)})
++                                         change: { line in updateRange (line - buffer.yBase)})
+                 }
+ 
+                 // Rows below the cursor moved up in place.
+@@ -6574,7 +6636,7 @@ open class Terminal {
+             } else {
+                 lines.splice (start: bottomRow + 1, deleteCount: 0,
+                                      items: [BufferLine (from: newLine)],
+-                                     change: { line in updateRange (line)})
++                                     change: { line in updateRange (line - buffer.yBase)})
+             }
+ 
+             // Only adjust ybase and ydisp when the buffer is not trimmed

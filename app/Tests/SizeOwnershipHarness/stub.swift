@@ -60,6 +60,7 @@ enum HerdrCore {
     var activeAttaches = 0
     var observerAttaches = 0
     var holdNextObserver = false
+    var holdNextActive = false
     var held: (stream: CoreStream, continuation: CheckedContinuation<Void, Never>)?
     var holdNextFrame = false
     var unpainted: CoreStream?
@@ -78,6 +79,10 @@ enum HerdrCore {
         } else {
             activeAttaches += 1
             activate(s, action: "attach")
+            if holdNextActive {
+                holdNextActive = false
+                await withCheckedContinuation { held = (s, $0) }
+            }
         }
         return s
     }
@@ -116,13 +121,15 @@ enum HerdrCore {
 @MainActor final class CoreStream {
     unowned let core: CoreLink
     var cols: Int, rows: Int
+    let paintCols: Int, paintRows: Int
     let observe: Bool
     var subscription = false, closed = false, holdFrame = false
     var activity = 0
     var onData: ((Data) -> Void)?
     var onClose: ((String) -> Void)?
     init(core: CoreLink, cols: Int, rows: Int, observe: Bool) {
-        self.core = core; self.cols = cols; self.rows = rows; self.observe = observe
+        self.core = core; self.cols = cols; self.rows = rows
+        self.paintCols = cols; self.paintRows = rows; self.observe = observe
     }
     func start(data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {
         onData = data; onClose = closed
@@ -130,7 +137,7 @@ enum HerdrCore {
     }
     func paint() {
         guard !closed else { return }
-        onData?(Data("paint \(cols)x\(rows)".utf8))
+        onData?(Data("paint \(paintCols)x\(paintRows)".utf8))
     }
     func facts(_ facts: [String: Any]) {}
     func resize(cols: Int, rows: Int) {
