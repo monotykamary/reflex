@@ -88,6 +88,7 @@ set -eu
 [ -d "$HOME/.ascii/bin" ] && case ":$PATH:" in *":$HOME/.ascii/bin:"*) ;; *) PATH="$PATH:$HOME/.ascii/bin" ;; esac
 # (instabox's installer puts it here.)
 [ -d "$HOME/.local/bin" ] && case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin" ;; esac
+export INSTABOX_NO_UPDATE_CHECK=1
 DATA=${REFLEX_DATA:-"$HOME/Library/Application Support/Reflex"}
 DIR="$DATA/boat"
 TEMPLATE=${REFLEX_TEMPLATE:-reflex-template}

@@ -46,7 +46,12 @@ final class Onboarding: ObservableObject {
     @Published var herdrServer: String? { didSet { recount() } }
     @Published var herdrLatest: String? { didSet { recount() } }
     private var herdrSeen = ""
-    /// What's out for herdr and jev-fabric, for the reminders beside Reflex's own.
+    /// instabox CLI (optional sandbox provider), when installed.
+    @Published var instaboxInstalled = false
+    @Published var instaboxVersion: String? { didSet { recount() } }
+    @Published var instaboxLatest: String? { didSet { recount() } }
+    private var instaboxSeen = ""
+    /// What's out for herdr, jev-fabric, and instabox, for the reminders beside Reflex's own.
     @Published private(set) var updates: [ToolUpdate] = []
     @Published var ping: Ping = .idle
     @Published var installed: Set<String> = []
@@ -264,6 +269,7 @@ final class Onboarding: ObservableObject {
             if jevInstalled, let v = await Onboarding.jevRelease() { jevLatest = v }
             if herdrInstalled, let v = await Onboarding.herdrRelease() { herdrLatest = v }
             if coreInstalled, let v = await Onboarding.coreRelease() { coreLatest = v }
+            if instaboxInstalled, let v = await Onboarding.instaboxRelease() { instaboxLatest = v }
         }
     }
 
@@ -293,6 +299,50 @@ final class Onboarding: ObservableObject {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let v = json["version"] as? String, v.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
         return v
+    }
+
+    nonisolated static func instaboxRelease() async -> String? {
+        var r = URLRequest(url: URL(string: "https://registry.npmjs.org/instabox/latest")!)
+        r.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: r),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let v = json["version"] as? String, v.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
+        return v
+    }
+
+    private func readInstaboxVersion() {
+        guard let path = Onboarding.path(of: Tool.instabox.rawValue) else { instaboxSeen = ""; instaboxVersion = nil; return }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let date = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date
+        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0)"
+        guard seen != instaboxSeen else { return }
+        instaboxSeen = seen
+        var env = Daemon.shared.childEnvironment()
+        env["INSTABOX_NO_UPDATE_CHECK"] = "1"
+        let childEnv = env
+        Task {
+            let v = await Blocking.run { Onboarding.version(of: real, ["version"], env: childEnv) }
+            await MainActor.run { if self.instaboxSeen == seen { self.instaboxVersion = v } }
+        }
+    }
+
+    var instaboxBehind: Bool {
+        guard let v = instaboxVersion, let l = instaboxLatest else { return false }
+        return Onboarding.older(v, than: l)
+    }
+
+    func updateInstabox() {
+        guard working == nil else { return }
+        let before = instaboxVersion
+        run(Tool.instabox.rawValue, "instabox update") {
+            guard let path = Onboarding.path(of: Tool.instabox.rawValue) else { return "It ran, but instabox isn't on PATH." }
+            var env = Daemon.shared.childEnvironment()
+            env["INSTABOX_NO_UPDATE_CHECK"] = "1"
+            if let before, Onboarding.version(of: path, ["version"], env: env) == before, before != self.instaboxLatest {
+                return "It ran, but instabox is still \(before)."
+            }
+            return nil
+        }
     }
 
     // MARK: herdr-core's version
@@ -448,11 +498,16 @@ final class Onboarding: ObservableObject {
         if herdrBehind, let l = herdrLatest { next.append(ToolUpdate(tool: .herdr, version: l, restart: false)) }
         else if herdrRestartDue, let v = herdrVersion { next.append(ToolUpdate(tool: .herdr, version: v, restart: true)) }
         if jevBehind, let l = jevLatest { next.append(ToolUpdate(tool: .jev, version: l, restart: false)) }
+        if instaboxBehind, let l = instaboxLatest { next.append(ToolUpdate(tool: .instabox, version: l, restart: false)) }
         if next != updates { updates = next }
     }
 
     func perform(_ u: ToolUpdate) {
-        if u.restart { confirmHerdrRestart() } else if u.tool == .core { updateCore() } else if u.tool == .herdr { updateHerdr() } else { install(.jev) }
+        if u.restart { confirmHerdrRestart() }
+        else if u.tool == .core { updateCore() }
+        else if u.tool == .herdr { updateHerdr() }
+        else if u.tool == .instabox { updateInstabox() }
+        else { install(.jev) }
     }
 
     /// herdr's own updater. It replaces the binary; the running server
@@ -535,9 +590,11 @@ final class Onboarding: ObservableObject {
                 await MainActor.run { if self.coreRunning != up { self.coreRunning = up } } }
         } else if coreRunning { coreRunning = false }
         jevInstalled = Onboarding.which("jev-fabric")
+        instaboxInstalled = Onboarding.which("instabox")
         readJevVersion()
         readHerdrVersion()
         readCoreVersion()
+        readInstaboxVersion()
         installed = Set(Onboarding.harnesses.filter { Onboarding.which($0) })
         let home = NSHomeDirectory()
         unintegrated = Onboarding.harnesses.filter { name in
@@ -611,16 +668,23 @@ final class Onboarding: ObservableObject {
     /// installer: it checks its download and puts one binary in ~/.local/bin,
     /// with no password asked. Reflex runs that for you.
     enum Tool: String {
-        case core = "herdr-core", herdr, jev = "jev-fabric"
+        case core = "herdr-core", herdr, jev = "jev-fabric", instabox
         var command: String {
             switch self {
             case .core: return "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
             case .herdr: return "curl -fsSL https://herdr.dev/install.sh | sh"
             case .jev: return "curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh"
+            case .instabox: return "instabox update"
             }
         }
         /// Where its installer comes from, in a word.
-        var source: String { self == .jev ? "GitHub" : "herdr.dev" }
+        var source: String {
+            switch self {
+            case .jev: return "GitHub"
+            case .instabox: return "npm"
+            case .core, .herdr: return "herdr.dev"
+            }
+        }
     }
 
     /// Why the last setup command didn't work, by its label.

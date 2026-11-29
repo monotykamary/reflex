@@ -349,11 +349,13 @@ enum RailSideMode: Equatable {
 /// too many to show one by one — a state and how many agents are in it.
 enum RailDot: Identifiable, Equatable {
     case agent(AgentInfo)
+    case starting(StartingSession)
     case state(String, Int)
 
     var id: String {
         switch self {
         case .agent(let a): return a.pane
+        case .starting(let s): return "starting:" + s.id.uuidString
         case .state(let s, _): return "state:" + s
         }
     }
@@ -361,6 +363,7 @@ enum RailDot: Identifiable, Equatable {
     var status: String {
         switch self {
         case .agent(let a): return Rail.norm(a.status)
+        case .starting: return "working"
         case .state(let s, _): return s
         }
     }
@@ -386,10 +389,12 @@ extension Rail {
     }
 
     /// One dot per agent while they fit; past `limit`, one row per state.
-    @MainActor static func dots(_ agents: [AgentInfo], limit: Int) -> [RailDot] {
-        if agents.count <= limit { return ordered(agents).map { .agent($0) } }
+    @MainActor static func dots(_ agents: [AgentInfo], starting: [StartingSession] = [], limit: Int) -> [RailDot] {
+        if agents.count + starting.count <= limit {
+            return starting.map { .starting($0) } + ordered(agents).map { .agent($0) }
+        }
         return states.compactMap { s in
-            let n = agents.filter { norm($0.status) == s }.count
+            let n = agents.filter { norm($0.status) == s }.count + (s == "working" ? starting.count : 0)
             return n > 0 ? .state(s, n) : nil
         }
     }
@@ -397,12 +402,12 @@ extension Rail {
     /// The column's rows: the agents' dots, then one for the agents the core
     /// lost (a restart) — click it for them.
     @MainActor static func dotRows(_ store: Store) -> [RailDot] {
-        dots(store.state.agents, limit: dotLimit) + (store.stopped.isEmpty ? [] : [.state("stopped", store.stopped.count)])
+        dots(store.state.agents, starting: store.starting, limit: dotLimit) + (store.stopped.isEmpty ? [] : [.state("stopped", store.stopped.count)])
     }
 
     /// The edge tab's height for these rows (glyphs, or glyph-and-count).
-    @MainActor static func tabHeight(_ agents: [AgentInfo]) -> CGFloat {
-        let rows = dots(active(agents), limit: tabLimit)
+    @MainActor static func tabHeight(_ agents: [AgentInfo], starting: [StartingSession] = []) -> CGFloat {
+        let rows = dots(active(agents), starting: starting, limit: tabLimit)
         let body = rows.reduce(CGFloat(0)) { h, r in
             if case .state = r { return h + 23 } else { return h + 11 }
         }
@@ -427,11 +432,12 @@ extension Rail {
     @MainActor static func side(_ rail: RailModel, _ store: Store, inboxShown: Bool) -> RailSideMode {
         guard rail.visible, !inboxShown else { return .none }
         let agents = store.state.agents
-        if rail.panel == .agents && !(agents.isEmpty && store.stopped.isEmpty) { return .agents }
+        if rail.panel == .agents && !(agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) { return .agents }
         let rows = dotRows(store)
         if rail.panel != .agents, let id = rail.hoverDot, let i = rows.firstIndex(where: { $0.id == id }) {
             switch rows[i] {
             case .agent(let a): return .pill(index: i, status: norm(a.status), harness: a.kind, label: a.remote ? "\(a.folder) · \(a.machine)" : a.folder, word: StatusPill.word(a.status))
+            case .starting(let s): return .pill(index: i, status: "working", harness: s.kind, label: s.machine.isEmpty ? s.folder : "\(s.folder) · \(s.machine)", word: s.stage)
             case .state(let s, let n): return .pill(index: i, status: s, harness: nil, label: "\(n)", word: StatusPill.word(s).lowercased())
             }
         }
@@ -474,11 +480,11 @@ extension Rail {
     /// Above and below the dots. A state row (glyph and count) fills more of
     /// its 28 pt than a lone dot, so it gets more room to sit as far from
     /// the capsule's ends as the icons below sit from theirs.
-    @MainActor static func dotsPad(_ agents: [AgentInfo]) -> CGFloat { agents.count > dotLimit ? 10 : 6 }
+    @MainActor static func dotsPad(_ agents: [AgentInfo], starting: [StartingSession] = []) -> CGFloat { agents.count + starting.count > dotLimit ? 10 : 6 }
 
     /// Top of the column to the centre of dot `i` (see `column`).
-    @MainActor static func dotCenter(_ i: Int, _ agents: [AgentInfo]) -> CGFloat {
-        40 + 10 + dotsPad(agents) + 28 * CGFloat(i) + 14
+    @MainActor static func dotCenter(_ i: Int, _ agents: [AgentInfo], starting: [StartingSession] = []) -> CGFloat {
+        40 + 10 + dotsPad(agents, starting: starting) + 28 * CGFloat(i) + 14
     }
 }
 
@@ -552,6 +558,7 @@ struct Rail: View {
     private func accessibility(_ row: RailDot) -> String {
         switch row {
         case .agent(let a): return "\(a.kind) in \(a.folder)\(a.remote ? " on \(a.machine)" : ""), \(StatusPill.word(a.status))"
+        case .starting(let s): return "\(s.kind) in \(s.folder)\(s.machine.isEmpty ? "" : " on \(s.machine)"), \(s.stage)"
         case .state(let s, let n): return "\(n) agents \(StatusPill.word(s).lowercased())"
         }
     }
@@ -595,6 +602,8 @@ struct Rail: View {
                                 switch row {
                                 case .agent(let a):
                                     AgentGlyph(status: a.status, size: 12, pulse: store.pulses[a.pane] ?? 0, machine: a.machine)
+                                case .starting(let s):
+                                    AgentGlyph(status: "working", size: 12, machine: s.machine)
                                 case .state(let s, let n):
                                     VStack(spacing: 0) {
                                         AgentGlyph(status: s, size: 10)
@@ -621,7 +630,7 @@ struct Rail: View {
                         .accessibilityLabel(accessibility(row))
                     }
                 }
-                .padding(.vertical, Rail.dotsPad(store.state.agents))
+                .padding(.vertical, Rail.dotsPad(store.state.agents, starting: store.starting))
                 .raySurface(Capsule())
                 .help(side == .agents ? "Hide agents" : "Show agents")
             }
@@ -687,22 +696,25 @@ struct RailTab: View {
     var body: some View {
         Anchored(y: rail.tabAnchor) {
             ZStack(alignment: .trailing) {
-                if !rail.visible && !Rail.active(store.state.agents).isEmpty && settings.showStrip && !settings.menuBar {
+                if !rail.visible && (!Rail.active(store.state.agents).isEmpty || !store.starting.isEmpty) && settings.showStrip && !settings.menuBar {
                     tab.transition(.opacity.combined(with: .offset(x: reduce ? 0 : 14)))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(rail.visible ? Motion.exit : Motion.enter, value: rail.visible)
-        .animation(Motion.spring, value: Rail.active(store.state.agents).map(\.pane))
+        .animation(Motion.spring, value: Rail.active(store.state.agents).map(\.pane) + store.starting.map { $0.id.uuidString })
     }
 
     private var tab: some View {
         VStack(spacing: 11) {
-            ForEach(Rail.dots(Rail.active(store.state.agents), limit: Rail.tabLimit)) { row in
+            ForEach(Rail.dots(Rail.active(store.state.agents), starting: store.starting, limit: Rail.tabLimit)) { row in
                 switch row {
                 case .agent(let a):
                     AgentGlyph(status: a.status, size: 11, pulse: store.pulses[a.pane] ?? 0, machine: a.machine)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                case .starting(let s):
+                    AgentGlyph(status: "working", size: 11, machine: s.machine)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 case .state(let s, let n):
                     // Many agents: the state, and how many are in it.
@@ -773,14 +785,14 @@ struct RailSide: View {
             }
         case .agents:
             AgentList(agents: store.state.agents, pulses: store.pulses, waiting: questions.count,
-                      background: archive.backgroundSessions, stopped: store.stopped,
+                      starting: store.starting, background: archive.backgroundSessions, stopped: store.stopped,
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
                       showQuestion: { rail.panel = .question })
                 .transition(.surface(reduce: reduce))
         case .pill(let i, let status, let harness, let label, let word):
             // Level with its dot: the same height as the column, pill at the dot's row.
             VStack(spacing: 0) {
-                Color.clear.frame(height: max(0, Rail.dotCenter(i, store.state.agents) - 13))
+                Color.clear.frame(height: max(0, Rail.dotCenter(i, store.state.agents, starting: store.starting) - 13))
                 StatusPill(status: status, harness: harness, label: label, word: word).fixedSize().frame(height: 26)
                 Spacer(minLength: 0)
             }
@@ -976,6 +988,8 @@ struct AgentList: View {
     var agents: [AgentInfo]
     var pulses: [String: Int]
     var waiting: Int
+    /// Sessions currently waking a sandbox or starting up (optimistic rows).
+    var starting: [StartingSession] = []
     /// `claude --bg` sessions, running or stopped: one click brings them here.
     var background: [PastSession] = []
     /// Agents the core lost (a restart): one click brings each back.
@@ -1008,6 +1022,14 @@ struct AgentList: View {
     /// The folder an agent is listed under, given the projects.
     static func folder(in projects: [String: String]) -> (AgentInfo) -> String {
         { a in ((projects[a.cwd] ?? a.cwd) as NSString).lastPathComponent }
+    }
+
+    /// The starting ones shown: all, or those the filter keeps.
+    private var startingShown: [StartingSession] {
+        guard rail.stateFilter == nil || rail.stateFilter == "working" else { return [] }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return starting }
+        return starting.filter { s in [s.title, s.folder, s.kind, s.stage, "starting", s.machine].contains { $0.localizedCaseInsensitiveContains(q) } }
     }
 
     /// The stopped ones shown: all, or those the filter keeps (a state other
@@ -1080,7 +1102,13 @@ struct AgentList: View {
     private var summary: String {
         let w = agents.filter { $0.status == "working" }.count
         let b = agents.filter { $0.status == "blocked" }.count
-        var parts = [agents.isEmpty ? "No agents running" : agents.count == 1 ? "1 agent" : "\(agents.count) agents"]
+        var parts: [String] = []
+        if !agents.isEmpty {
+            parts.append(agents.count == 1 ? "1 agent" : "\(agents.count) agents")
+        } else if starting.isEmpty {
+            parts.append("No agents running")
+        }
+        if !starting.isEmpty { parts.append("\(starting.count) starting") }
         if w > 0 { parts.append("\(w) working") }
         if b > 0 { parts.append("\(b) waiting") }
         if !stopped.isEmpty { parts.append("\(stopped.count) stopped") }
@@ -1151,13 +1179,13 @@ struct AgentList: View {
                 // past it, as they come into view, so a long list costs only
                 // what's on screen.
                 Group {
-                    if groups.reduce(0, { $0 + $1.1.count }) + stoppedShown.count + background.count <= AgentList.eager {
+                    if startingShown.count + groups.reduce(0, { $0 + $1.1.count }) + stoppedShown.count + background.count <= AgentList.eager {
                         VStack(alignment: .leading, spacing: 0) { self.rows(projects, groups, rows) }
                     } else {
                         LazyVStack(alignment: .leading, spacing: 0) { self.rows(projects, groups, rows) }
                     }
                 }
-                .padding(.horizontal, 4).padding(.top, groups.contains { $0.0 != nil } ? 0 : 3).padding(.bottom, 6)
+                .padding(.horizontal, 4).padding(.top, (!startingShown.isEmpty || groups.contains { $0.0 != nil }) ? 0 : 3).padding(.bottom, 6)
                 // Only up to the tallest the list gets: past it, scrolling (and
                 // a lazy stack's estimates as rows come into view) changes
                 // nothing here, so the list isn't redrawn while it scrolls.
@@ -1216,6 +1244,10 @@ struct AgentList: View {
     @ViewBuilder private func rows(_ projects: [String: String], _ groups: [(String?, [AgentInfo])], _ rows: SteadyRows) -> some View {
         let multi = groups.compactMap { g in g.0.map { ($0, g.1) } }
         let singles = groups.first { $0.0 == nil }?.1 ?? []
+        if !startingShown.isEmpty {
+            header("Starting")
+            ForEach(startingShown) { s in StartingRow(session: s) }
+        }
         ForEach(multi, id: \.0) { folder, list in
             header(folder)
             // Its folder always shows: where in the project it is, or the
@@ -1248,6 +1280,8 @@ struct AgentList: View {
         // Glyph, harness logo, padding and the four actions around a row's two lines.
         let rows = (agents.map { a in
             max(w(AgentRow.title(a), 12, .semibold), w(AgentRow.subtitle(a, inside(a, projects) ?? a.folder), 10.5)) + 160
+        } + starting.map { s in
+            max(w(s.title, 12, .semibold), w(s.subtitle, 10.5)) + 144
         } + stopped.map { s in
             max(w(s.title_, 12, .semibold), w(StoppedRow.subtitle(s, failed: false), 10.5)) + 144
         }).max() ?? 0
@@ -1259,6 +1293,31 @@ struct AgentList: View {
                 + chips.map { s, n in w("\(StatusPill.word(s)) \(n)", 10.5, .medium) + 27 }.reduce(0, +)
         }
         return min(480, max(340, rows, top, row))
+    }
+}
+
+/// A session waking a sandbox or starting right now, shown optimistically until
+/// herdr-core reports its real agent pane.
+private struct StartingRow: View {
+    var session: StartingSession
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentGlyph(status: "working", size: 9, machine: session.machine).frame(width: 12)
+            HarnessLogo(harness: session.kind, size: 16, tile: false)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                    ProfileChip(kind: session.kind, profile: session.profile)
+                    MachineChip(machine: session.machine)
+                }
+                Text(session.subtitle).font(.system(size: 10.5)).foregroundStyle(Tone.working).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            ProgressView().controlSize(.mini)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .help("\(session.kind) in \(Place.short(session.cwd)) — \(session.stage)")
     }
 }
 

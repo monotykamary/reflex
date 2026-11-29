@@ -138,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.$state.sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateStatusTitle() }
         }.store(in: &bag)
+        Store.shared.$starting.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateStatusTitle() }
+        }.store(in: &bag)
         Updater.shared.$pending.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateStatusTitle() }
         }.store(in: &bag)
@@ -414,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title.append(NSAttributedString(string: "\u{2009}\(n)", attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
         }
         count(Rail.questions(state.inbox).count, NSColor(Tone.blocked))
-        count(state.agents.filter { $0.status == "working" }.count, NSColor(Tone.working))
+        count(state.agents.filter { $0.status == "working" }.count + Store.shared.starting.count, NSColor(Tone.working))
         if button.attributedTitle != title { button.attributedTitle = title }
     }
 
@@ -528,7 +531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var railY: CGFloat?
 
     private var tabShown: Bool {
-        Settings.shared.showStrip && !Settings.shared.menuBar && !Rail.active(Store.shared.state.agents).isEmpty
+        Settings.shared.showStrip && !Settings.shared.menuBar && (!Rail.active(Store.shared.state.agents).isEmpty || !Store.shared.starting.isEmpty)
     }
 
     private func setupRail() {
@@ -632,6 +635,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     self.placeStrip()
                 }
+            }.store(in: &bag)
+        Store.shared.$starting.map { $0.map(\.id) }
+            .removeDuplicates().sink { [weak self] _ in
+                DispatchQueue.main.async { self?.placeStrip() }
             }.store(in: &bag)
         Settings.shared.$showStrip.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.placeStrip() }
@@ -765,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func tabRect() -> NSRect? {
         guard let tw = tabWindow, tabShown, !RailModel.shared.visible else { return nil }
-        return anchored(CGSize(width: 30, height: Rail.tabHeight(Store.shared.state.agents)),
+        return anchored(CGSize(width: 30, height: Rail.tabHeight(Store.shared.state.agents, starting: Store.shared.starting)),
                         at: RailModel.shared.tabAnchor, in: tw.frame)
     }
 
