@@ -363,15 +363,18 @@ struct HarnessLogo: View {
     var size: CGFloat = 30
     var tile = true
     var templateColor: Color? = nil
+    var fallbackSymbol: String? = nil
+    var fallbackTint: Color? = nil
 
     nonisolated static let images: [String: NSImage] = {
         var out: [String: NSImage] = [:]
         // (The app's Resources/logos, or the checkout's app/Resources/logos under REFLEX_DEV_ROOT.)
         let root = ProcessInfo.processInfo.environment["REFLEX_DEV_ROOT"].map { $0 + "/app/Resources" } ?? (Bundle.main.resourcePath ?? ".")
         let dir = root + "/logos"
-        for h in ["claude", "codex", "agy", "pi", "amp", "grok", "opencode"] {
+        let templateNames: Set<String> = ["grok", "opencode", "typesafe", "openrouter", "vercel"]
+        for h in ["claude", "codex", "agy", "pi", "amp", "grok", "opencode", "typesafe", "openrouter", "vercel", "subq"] {
             guard let im = NSImage(contentsOfFile: "\(dir)/\(h).png") else { continue }
-            im.isTemplate = ["grok", "opencode"].contains(h)
+            im.isTemplate = templateNames.contains(h)
             out[h] = im
         }
         return out
@@ -393,8 +396,8 @@ struct HarnessLogo: View {
                 Image(nsImage: im).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .foregroundStyle(templateColor ?? .primary)
             } else {
-                Image(systemName: HarnessLook.symbol(kind)).resizable().aspectRatio(contentMode: .fit)
-                    .fontWeight(.semibold).foregroundStyle(HarnessLook.tint(kind))
+                Image(systemName: fallbackSymbol ?? HarnessLook.symbol(kind)).resizable().aspectRatio(contentMode: .fit)
+                    .fontWeight(.semibold).foregroundStyle(fallbackTint ?? HarnessLook.tint(kind))
             }
         }
         if tile {

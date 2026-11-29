@@ -14,5 +14,9 @@ Antigravity's masked gradients.
 | grok.png | grok.svg (one colour: drawn as a template) |
 | opencode.png | opencode.svg (one colour: drawn as a template) |
 | pi.png | Pi 1.0 colour mark from https://pi.dev/ (100 px mark centered in 128 px canvas for optical parity with the other logos) |
+| typesafe.png | TypeSafe mark from https://typesafe.ai/ (one colour: drawn as a template, 118 px tall centered in 128 px) |
+| openrouter.png | openrouter.svg (one colour: drawn as a template, 114 px wide centered in 128 px) |
+| vercel.png | vercel.svg (one colour: drawn as a template, 110 px wide optically centered in 128 px) |
+| subq.png | SubQ mark from https://subq.ai/favicon.svg (102 px mosaic centered in 128 px for optical parity) |
 
-The marks are their owners' trademarks, shown only to name each harness.
+The marks are their owners' trademarks, shown only to name each harness or provider.

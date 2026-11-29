@@ -888,12 +888,7 @@ private struct ProviderTile: View {
         let tint = provider.tint
         Button(action: pick) {
             HStack(spacing: 9) {
-                Image(systemName: provider.symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(selected ? .white : tint)
-                    .frame(width: 26, height: 26)
-                    .background(selected ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(tint.opacity(0.14)),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                HarnessLogo(harness: provider.id, size: 26, fallbackSymbol: provider.symbol, fallbackTint: tint)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(provider.name)
                         .font(.system(size: 12.5, weight: .semibold))
