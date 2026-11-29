@@ -204,8 +204,14 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                 // Its size now, if the window changed while this opened.
                 let now = self.view.ownGrid
                 if now.cols != cols || now.rows != rows {
+                    s.facts(self.display())
                     self.sizing.ask(cols: now.cols, rows: now.rows)
                     s.resize(cols: now.cols, rows: now.rows)
+                    // The initial paint on `s` was rendered at the earlier size
+                    // (including width-specific tab stops), and `followSize()`
+                    // subscribes below after this resize is already queued:
+                    // schedule a clean read-only paint once it settles.
+                    self.soon { $0.swap() }
                 }
                 self.reattaching = 0
                 self.followSize()
@@ -274,6 +280,9 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                         guard let self, self.facts === s else { return }
                         self.facts = nil
                     })
+            // A resize sent before `events.subscribe` finished opening won't
+            // arrive as a `size` event; settle with a clean paint if stale.
+            if self.sizing.stale { self.soon { $0.swap() } }
         }
     }
 

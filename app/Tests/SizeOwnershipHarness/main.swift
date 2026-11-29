@@ -90,6 +90,28 @@ import Foundation
         let closing = core.release()
         await settle()
         check(closing.closed && core.live.isEmpty, "close cancels refreshes and releases every stream")
+
+        // A window resizes while its opening active attach is still in flight:
+        // the initial paint arrives at the earlier size and `followSize()` opens
+        // after `s.resize`, so the session must settle with a read-only repaint.
+        let c = TerminalSession(cols: 85, rows: 24)
+        core.holdNextActive = true
+        let obsBefore = core.observerAttaches
+        let activeBefore = core.activeAttaches
+        c.open()
+        await settle()
+        check(core.held != nil, "opening active attach is suspended")
+        c.view.resize(107, 29)
+        _ = core.release()
+        await settle()
+        check(core.size == (107, 29), "resize during attach updates core size")
+        check(core.activeAttaches == activeBefore + 1, "attach-race settle never reopens an active stream")
+        check(core.observerAttaches == obsBefore + 1, "resize during attach settles with a read-only repaint")
+        check(c.view.frames.last == "paint 107x29", "view receives fresh paint at settled size after attach race")
+        c.stop()
+        await settle()
+        check(core.live.isEmpty, "attach-race session releases every stream on close")
+
         print(failures == 0 ? "Size ownership: all checks passed" : "Size ownership: \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
