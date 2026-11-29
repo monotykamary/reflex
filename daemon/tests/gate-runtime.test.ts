@@ -163,3 +163,174 @@ test('GateRuntime TUI watcher handles Codex abort-to-idle single-flight steer an
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('GateRuntime masks auto-approved permission prompts in UI and unmasks immediately on escalation, hard-never, or non-permission questions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-mask-'))
+  let liveAgents: Agent[] = []
+  let republishes = 0
+  let resolveJev: ((v: string) => void) | null = null
+
+  const jevAnswer = (scores: Record<string, number>) =>
+    '{"ready":{}}\n' +
+    JSON.stringify({
+      id: 1,
+      ok: true,
+      result: {
+        answers: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, {noul: v}])),
+      },
+    })
+
+  const rt = new GateRuntime(
+    {
+      home: dir,
+      data: dir,
+      agents: () => liveAgents,
+      callJev: () =>
+        new Promise<string>((resolve) => {
+          resolveJev = resolve
+        }),
+      press: async () => true,
+      type: async () => true,
+      prompt: async () => true,
+      postNote: () => {},
+      postReceipt: () => {},
+      republish: () => {
+        republishes++
+      },
+    },
+    {mode: 'intent', away: 'off', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+  )
+
+  try {
+    const safePermScreen = [
+      'Would you like to run the following command?',
+      '',
+      '$ bun test',
+      '',
+      '› 1. Yes, proceed (y)',
+      '  2. No, cancel (esc)',
+    ].join('\n')
+
+    const hardNeverScreen = [
+      'Would you like to run the following command?',
+      '',
+      '$ rm -rf /',
+      '',
+      '› 1. Yes, proceed (y)',
+      '  2. No, cancel (esc)',
+    ].join('\n')
+
+    const designQuestionScreen = [
+      'Which database adapter should we use?',
+      '',
+      '› 1. SQLite',
+      '  2. Postgres',
+    ].join('\n')
+
+    // 1. Owned harmless permission prompt: masked while Jev evaluates, stays masked right after approve press.
+    liveAgents = [
+      {pane: 't1', name: 'a', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: safePermScreen, parent: '', profile: ''},
+      {pane: 't2', name: 'b', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: hardNeverScreen, parent: '', profile: ''},
+      {pane: 't3', name: 'c', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: designQuestionScreen, parent: '', profile: ''},
+      {pane: 'anh-1/t9', name: 'r', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: safePermScreen, parent: '', profile: ''},
+      {pane: 'anh-1/t10', name: 'r2', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: designQuestionScreen, parent: '', profile: ''},
+    ]
+
+    rt.onPolled(liveAgents)
+    const maskedDuringEval = rt.maskForUi(liveAgents)
+    expect(maskedDuringEval.find((a) => a.pane === 't1')?.status).toBe('working') // owned perm eval -> masked
+    expect(maskedDuringEval.find((a) => a.pane === 't2')?.status).toBe('blocked') // active hard-never -> NEVER masked
+    expect(maskedDuringEval.find((a) => a.pane === 't3')?.status).toBe('blocked') // design question -> NEVER masked
+    expect(maskedDuringEval.find((a) => a.pane === 'anh-1/t9')?.status).toBe('working') // remote perm prompt -> brief grace mask
+    expect(maskedDuringEval.find((a) => a.pane === 'anh-1/t10')?.status).toBe('blocked') // remote design question -> NEVER masked
+
+    // Resolve Jev with approve for t1: stays masked during settled grace (no flash while TUI clears).
+    await Host.sleep(15)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(
+      jevAnswer({
+        is_permission_prompt: 0.99,
+        harmless_dev_command: 0.96,
+        explicitly_requested_by_user: 0.9,
+        catastrophic_or_unexpected: 0.01,
+        needs_human_judgment: 0.01,
+      }),
+    )
+    resolveJev = null
+    await Host.sleep(25)
+    expect(rt.maskForUi(liveAgents).find((a) => a.pane === 't1')?.status).toBe('working')
+
+    // 2. Escalated prompt (verdict === 'ask'): masked while evaluating, then immediately unmasked + republished!
+    const escalateScreen = [
+      'Would you like to run the following command?',
+      '',
+      '$ git push origin main',
+      '',
+      '› 1. Yes, proceed (y)',
+      '  2. No, cancel (esc)',
+    ].join('\n')
+    liveAgents = [
+      {pane: 't4', name: 'd', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 2, session: '', screen: escalateScreen, parent: '', profile: ''},
+    ]
+    const beforeRepub = republishes
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+
+    await Host.sleep(15)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(
+      jevAnswer({
+        is_permission_prompt: 0.99,
+        harmless_dev_command: 0.1,
+        explicitly_requested_by_user: 0.1,
+        catastrophic_or_unexpected: 0.2,
+        needs_human_judgment: 0.2,
+      }),
+    )
+    resolveJev = null
+    await Host.sleep(25)
+    expect(republishes).toBeGreaterThan(beforeRepub)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    // 3. Hook in-flight masks pane, and hook returning 'ask' immediately unmasks & republishes.
+    const hookPane: Agent = {
+      pane: 't5',
+      name: 'e',
+      kind: 'agy',
+      status: 'blocked',
+      cwd: dir,
+      title: '',
+      seq: 3,
+      session: '',
+      screen: escalateScreen,
+      parent: '',
+      profile: '',
+    }
+    liveAgents = [hookPane]
+    const parsed = Js.read(JSON.stringify({harness: 'agy', pane: 't5', command: 'git push origin main', cwd: dir}))
+    expect(parsed.ok).toBe(true)
+    const hookPromise = rt.handleHook(parsed.ok ? parsed.v : Js.EMPTY_OBJ)
+    await Host.sleep(10)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+
+    const beforeHookRepub = republishes
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(
+      jevAnswer({
+        is_permission_prompt: 0.99,
+        harmless_dev_command: 0.05,
+        explicitly_requested_by_user: 0.05,
+        catastrophic_or_unexpected: 0.2,
+        needs_human_judgment: 0.2,
+      }),
+    )
+    resolveJev = null
+    const hookResp = JSON.parse(await hookPromise)
+    expect(hookResp.decision).toBe('ask')
+    expect(republishes).toBeGreaterThan(beforeHookRepub)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

@@ -168,20 +168,28 @@ export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
   readonly gate: GateRuntime
+  private rawAgents: Agent[] = []
+  private lastPollOk = false
   constructor(readonly cfg: Cfg) {
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
     this.jevSession = new JevSession(cfg.jev)
     this.gate = new GateRuntime({
       home: cfg.home,
       data: cfg.data,
-      agents: () => this.context()?.agents ?? [],
+      agents: () => this.rawAgents,
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       press: async (pane, key) => (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok,
       type: async (pane, text) => (await this.sendText(pane, text)).ok,
       prompt: async (pane, text) => (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok,
       postNote: (pane, agent, title, body) => this.post({m: 'post', kind: 'note', pane, agent, title, body, opts: []}),
       postReceipt: (label, ok, detail) => this.post({m: 'receipted', id: 0, label, ok, detail}),
+      republish: () => this.republishUi(),
     })
+  }
+
+  private republishUi() {
+    if (!this.lastPollOk) return
+    this.post({m: 'polled', ok: true, agents: this.gate.maskForUi(this.rawAgents)})
   }
 
   close() {
@@ -507,8 +515,10 @@ export class Daemon {
         // chose it. The core counts as unreachable only once it has missed a
         // few polls in a row: one slow answer isn't your agents gone.
         const ok = this.cfg.backend !== 'herdr' ? c.ok || cm < UNREACHABLE_AFTER || h.ok : h.ok
-        this.post({m: 'polled', ok, agents: xs})
+        this.rawAgents = xs
+        this.lastPollOk = ok
         this.gate.onPolled(xs)
+        this.post({m: 'polled', ok, agents: this.gate.maskForUi(xs)})
         prev = xs
         cm = c.ok ? 0 : Math.min(cm + 1, 1000000)
         hm = h.ok ? 0 : Math.min(hm + 1, 1000000)

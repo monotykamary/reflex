@@ -463,11 +463,11 @@ final class Store: ObservableObject {
             i.pane != front && now.timeIntervalSince(self.askedAt[i.pane] ?? .distantPast) > 10
         }
         defer {
-            for i in next.inbox where i.kind == "ask" { askedAt[i.pane] = now }
+            for i in next.inbox where i.kind == "ask" && !i.options.isEmpty { askedAt[i.pane] = now }
             askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 60 }
         }
         if let seen = seenItems {
-            if let fresh = next.inbox.first(where: { !seen.contains($0.id) && $0.kind == "ask" && quiet($0) }) {
+            if let fresh = next.inbox.first(where: { !seen.contains($0.id) && $0.kind == "ask" && !$0.options.isEmpty && quiet($0) }) {
                 peek = fresh
                 peekClear?.cancel()
                 peekClear = Task { [weak self] in

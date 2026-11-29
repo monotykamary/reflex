@@ -325,6 +325,72 @@ const fireLockHeld = () =>
     return {fire: GP.canFireGatePress(status as Status, sameSeq ? 7 : 8, cur, 7, exp, vetoed)}
   })
 
+// UI anti-flash masking policy: never hides prompts that genuinely need the user.
+type MaskBug = 'none' | 'mask_off' | 'mask_shadow' | 'mask_escalated' | 'mask_non_perm' | 'mask_active_hard_never'
+
+const uiMaskFun = (bug: MaskBug = 'none') =>
+  fun('gate ui mask')
+    .inputs({
+      mode: oneOf(...MODES),
+      shadow: bool,
+      away: bool,
+      status: oneOf(...STATUS),
+      vetoed: bool,
+      hardNever: bool,
+      nonPermPrompt: bool,
+      escalated: bool,
+      pending: bool,
+    })
+    .returns(({mode, shadow, away, status, vetoed, hardNever, nonPermPrompt, escalated, pending}) => {
+      const modeOk = bug === 'mask_off' ? mode.is('off').or(mode.is('off').not()) : mode.is('off').not()
+      const shadowOk = bug === 'mask_shadow' ? shadow.or(shadow.not()) : shadow.not()
+      const escalatedOk = bug === 'mask_escalated' ? escalated.or(escalated.not()) : escalated.not()
+      const nonPermOk = bug === 'mask_non_perm' ? nonPermPrompt.or(nonPermPrompt.not()) : nonPermPrompt.not()
+      const hardOk = bug === 'mask_active_hard_never' ? hardNever.or(hardNever.not()) : hardNever.and(away.not()).not()
+      return {
+        mask: modeOk.and(shadowOk).and(status.is('blocked')).and(vetoed.not()).and(escalatedOk).and(nonPermOk).and(hardOk).and(pending),
+      }
+    })
+
+const uiMask = uiMaskFun()
+const maskOffNever = uiMask.law('off_never_masks: gate off never hides a blocked prompt', ({mode}) => [mode.is('off')], ({mask}) => mask.not())
+const maskShadowNever = uiMask.law('shadow_never_masks: shadow mode never hides a blocked prompt', ({shadow}) => [shadow], ({mask}) => mask.not())
+const maskVetoedNever = uiMask.law('vetoed_never_masks: vetoed pane never hides a blocked prompt', ({vetoed}) => [vetoed], ({mask}) => mask.not())
+const maskEscalatedNever = uiMask.law(
+  'escalated_never_masks: a prompt Jev escalated to ask is never hidden',
+  ({escalated}) => [escalated],
+  ({mask}) => mask.not(),
+)
+const maskNonPermNever = uiMask.law(
+  'non_perm_never_masks: non-permission questions are never hidden',
+  ({nonPermPrompt}) => [nonPermPrompt],
+  ({mask}) => mask.not(),
+)
+const maskHardActiveNever = uiMask.law(
+  'active_hard_never_never_masks: hard-never prompts while active are never hidden',
+  ({hardNever, away}) => [hardNever, away.not()],
+  ({mask}) => mask.not(),
+)
+const maskIdleNever = uiMask.law(
+  'no_pending_never_masks: blocked prompts with no active gate evaluation or grace are never hidden',
+  ({pending}) => [pending.not()],
+  ({mask}) => mask.not(),
+)
+const uiMaskHeld = () =>
+  uiMask.compare((i) => ({
+    mask: GP.shouldMaskBlockedForUi({
+      mode: i.mode as GP.GateMode,
+      shadow: i.shadow,
+      away: i.away,
+      status: i.status as Status,
+      vetoed: i.vetoed,
+      hardNever: i.hardNever,
+      nonPermPrompt: i.nonPermPrompt,
+      escalated: i.escalated,
+      pending: i.pending,
+    }),
+  }))
+
 export const entries: Entry[] = [
   {
     area: 'permission gate',
@@ -382,5 +448,17 @@ export const entries: Entry[] = [
       },
     ],
     held: [{against: 'GatePolicy.canFireGatePress (exhaustive)', run: fireLockHeld, exhaustive: true}],
+  },
+  {
+    area: 'permission gate',
+    decisions: [maskOffNever, maskShadowNever, maskVetoedNever, maskEscalatedNever, maskNonPermNever, maskHardActiveNever, maskIdleNever],
+    broken: [
+      {what: 'masking blocked prompts while gate is off', decision: uiMaskFun('mask_off').law('off_never_masks', ({mode}) => [mode.is('off')], ({mask}) => mask.not())},
+      {what: 'masking blocked prompts in shadow mode', decision: uiMaskFun('mask_shadow').law('shadow_never_masks', ({shadow}) => [shadow], ({mask}) => mask.not())},
+      {what: 'hiding a prompt Jev already escalated to ask', decision: uiMaskFun('mask_escalated').law('escalated_never_masks', ({escalated}) => [escalated], ({mask}) => mask.not())},
+      {what: 'hiding a non-permission design question', decision: uiMaskFun('mask_non_perm').law('non_perm_never_masks', ({nonPermPrompt}) => [nonPermPrompt], ({mask}) => mask.not())},
+      {what: 'delaying a hard-never prompt while user is active', decision: uiMaskFun('mask_active_hard_never').law('active_hard_never_never_masks', ({hardNever, away}) => [hardNever, away.not()], ({mask}) => mask.not())},
+    ],
+    held: [{against: 'GatePolicy.shouldMaskBlockedForUi (exhaustive)', run: uiMaskHeld, exhaustive: true}],
   },
 ]
