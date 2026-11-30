@@ -1,6 +1,6 @@
 // A few machines in temp folders, reached through a fake `hc`; fake harnesses and a fake
 // sign-in server whose refresh tokens work once.
-import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 
@@ -19,8 +19,9 @@ export function world(machines: Record<string, 'darwin' | 'linux'>) {
   sh('hc', `
 case "$1" in
   machine)
+    [ -f "$WORLD/hc-fail" ] && { echo "herdr-core unavailable" >&2; exit 1; }
     printf '{"machines":['; sep=
-    for d in "$WORLD"/m/*; do n=\${d##*/}; [ "$n" = "$SELF" ] && continue
+    for d in "$WORLD"/m/*; do [ -d "$d" ] || continue; n=\${d##*/}; [ "$n" = "$SELF" ] && continue
       st=connected; [ -f "$WORLD/down/$n" ] && st=disconnected
       printf '%s{"name":"%s","state":"%s","temporary":false}' "$sep" "$n" "$st"; sep=,; done
     printf ']}\\n' ;;
@@ -58,6 +59,17 @@ esac`)
     },
     down: (name: string) => { mkdirSync(join(root, 'down'), {recursive: true}); writeFileSync(join(root, 'down', name), '') },
     up: (name: string) => rmSync(join(root, 'down', name), {force: true}),
+    remove: (name: string) => { rmSync(join(root, 'm', name), {recursive: true, force: true}); rmSync(join(root, 'down', name), {force: true}) },
+    recreate: (name: string, os: 'darwin' | 'linux', newId: string) => {
+      const d = join(root, 'm', name)
+      rmSync(d, {recursive: true, force: true}); rmSync(join(root, 'down', name), {force: true})
+      mkdirSync(join(d, '.local', 'bin'), {recursive: true}); mkdirSync(join(d, '.reflex'), {recursive: true})
+      writeFileSync(join(d, '.os'), os); writeFileSync(join(d, '.reflex', 'id'), `${newId}\n`)
+      writeFileSync(join(d, '.local', 'bin', 'reflex-keys'), `#!/bin/sh\nexec "${BUN}" "${KEYS}/src/cli.ts" "$@"\n`)
+      chmodSync(join(d, '.local', 'bin', 'reflex-keys'), 0o755)
+    },
+    rename: (from: string, to: string) => { renameSync(join(root, 'm', from), join(root, 'm', to)) },
+    failHc: (on: boolean) => { if (on) writeFileSync(join(root, 'hc-fail'), ''); else rmSync(join(root, 'hc-fail'), {force: true}) },
     transcript: () => transcript.join('\n'),
     log: () => { try { return readFileSync(join(root, 'fake.log'), 'utf8') } catch { return '' } },
     done: () => rmSync(root, {recursive: true, force: true}),

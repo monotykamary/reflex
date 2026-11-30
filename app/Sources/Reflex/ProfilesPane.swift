@@ -13,13 +13,26 @@ struct ProfileLogin: Codable, Identifiable, Hashable {
     let login: String
     let expires: Double?
     let loginEnds: Double?
-    let current: [String]
-    let behind: [String]
+    var current: [String]
+    var behind: [String]
     let error: String?
     let warnings: [String]?
     var id: String { profile }
     var harness: String { Profiles.split(profile).kind }
     var name: String { Profiles.split(profile).profile }
+
+    /// The machine name from a `behind` entry ("anh-1 (gen 18)" → "anh-1").
+    static func machineName(_ entry: String) -> String {
+        entry.range(of: " (").map { String(entry[..<$0.lowerBound]) } ?? entry
+    }
+
+    /// Drop chips for machines no longer present in `names`.
+    func keepingMachines(_ names: Set<String>) -> ProfileLogin {
+        var copy = self
+        copy.current = current.filter { names.contains($0) }
+        copy.behind = behind.filter { names.contains(Self.machineName($0)) }
+        return copy
+    }
 }
 
 /// How much of a login's plan is used, as `reflex-keys usage --json` reports it.
@@ -183,8 +196,6 @@ final class ProfilesModel: ObservableObject {
     func load() async {
         Task { await loadUsage() }
         let fresh = await Blocking.run { Self.keysStatus() }
-        // (reflex-keys not answering keeps the accounts shown.)
-        if let fresh, fresh != logins { logins = fresh; ViewCache.save("profile-logins", fresh) }
         let script = Boat.script
         let here = await Blocking.run { Self.run(script, ["profile", "ls"]) }
         if here != nil || !places.contains(where: { $0.name.isEmpty }) {
@@ -195,6 +206,12 @@ final class ProfilesModel: ObservableObject {
         if CoreMachines.listed {
             let names = Set(machines.map(\.name))
             places.removeAll { !$0.name.isEmpty && !names.contains($0.name) }
+            // (reflex-keys not answering keeps the accounts shown, minus gone machines.)
+            let next = (fresh ?? logins).map { $0.keepingMachines(names) }
+            if next != logins { logins = next; ViewCache.save("profile-logins", next) }
+        } else if let fresh, fresh != logins {
+            logins = fresh
+            ViewCache.save("profile-logins", fresh)
         }
         await withTaskGroup(of: Place?.self) { group in
             for m in machines {
@@ -316,6 +333,7 @@ final class ProfilesModel: ObservableObject {
             p.executableURL = URL(fileURLWithPath: path)
             p.arguments = args
         }
+        p.environment = HerdrCore.environment()
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
@@ -628,7 +646,7 @@ private struct LoginCard: View {
         // "anh-1 (gen 18)": the machine on the chip, which copy it has in its tooltip, so a
         // refresh still on its way to every machine keeps to one line.
         xs += login.behind.map { b in
-            let name = b.range(of: " (").map { String(b[..<$0.lowerBound]) } ?? b
+            let name = ProfileLogin.machineName(b)
             return Chip(text: name, symbol: "arrow.triangle.2.circlepath", tint: Tone.blocked,
                         help: "\(name) has an older copy\(name == b ? "" : " " + b.dropFirst(name.count + 1)); the newest is on its way")
         }
