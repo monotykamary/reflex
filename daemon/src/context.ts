@@ -1,10 +1,12 @@
-// Read-only session context readers (Tier 2) and local script sniffer.
+// Read-only session context readers (Tier 2), user-global rules loader, and local script sniffer.
 //
-// Strictly extracts ONLY user-authored turns (never untrusted tool stdout or
-// scrollback) plus untruncated pending tool calls when available, so Jev can
-// check intent alignment without opening a scrollback prompt-injection path.
+// Strictly extracts ONLY user-authored turns (including verified interactive
+// question-tool answers, never untrusted tool stdout or scrollback), bounded
+// user-global harness rules (never repo-local files), and untruncated pending
+// tool calls when available, so Jev can check intent alignment without opening
+// a scrollback or repo prompt-injection path.
 
-import {open, readdir, stat} from 'node:fs/promises'
+import {open, readdir, realpath, stat} from 'node:fs/promises'
 import {basename, isAbsolute, join, resolve} from 'node:path'
 
 export type PendingToolCommand = {
@@ -14,6 +16,7 @@ export type PendingToolCommand = {
 
 export type SessionContext = {
   userMessages: string[]
+  userGlobalRules?: string
   precedingAssistantProposal?: string
   pendingCommand?: string
   pendingReason?: string
@@ -37,6 +40,8 @@ const MAX_INTENT_SCAN_BYTES = 8 * 1024 * 1024
 const MAX_USER_MESSAGES = 8
 const MAX_MSG_CHARS = 800
 const MAX_PROPOSAL_CHARS = 800
+export const MAX_GLOBAL_RULES_CHARS = 4000
+const MAX_GLOBAL_RULE_FILE_BYTES = 256 * 1024
 const MAX_SCRIPT_BYTES = 4096
 const MAX_SUBCMD_EXCERPT_BYTES = 2048
 const MAX_PENDING_COMMANDS = 8
@@ -202,8 +207,10 @@ async function scanEarlierUserMessages(
   path: string,
   stopOffset: number,
   hints: readonly string[],
-  extract: (row: Record<string, unknown>) => string | null,
+  extract: (row: Record<string, unknown>) => string | string[] | null,
   need: number,
+  wantsNext?: () => boolean,
+  onChunkStart?: () => void,
 ): Promise<string[]> {
   if (stopOffset <= 0 || need <= 0) return []
   let fh
@@ -238,16 +245,21 @@ async function scanEarlierUserMessages(
         completeText = combined.toString('utf8')
         carry = Buffer.alloc(0)
       }
+      onChunkStart?.()
       const chunkUsers: string[] = []
       for (const raw of completeText.split('\n')) {
         const line = raw.trim()
         if (!line || line[0] !== '{') continue
-        if (hints.length > 0 && !hints.some((h) => line.includes(h))) continue
+        if (hints.length > 0 && !(wantsNext?.() ?? false) && !hints.some((h) => line.includes(h))) continue
         try {
           const v = JSON.parse(line)
           if (v && typeof v === 'object') {
             const msg = extract(v as Record<string, unknown>)
-            if (msg) chunkUsers.push(msg)
+            if (typeof msg === 'string') {
+              if (msg) chunkUsers.push(msg)
+            } else if (Array.isArray(msg)) {
+              for (const m of msg) if (m) chunkUsers.push(m)
+            }
           }
         } catch {}
       }
@@ -257,6 +269,79 @@ async function scanEarlierUserMessages(
     await fh.close()
   }
   return earlier
+}
+
+// Pack Q&A entries cleanly: combine into one message if they fit within MAX_MSG_CHARS
+// (saving user_messages slots), otherwise keep one entry per pair so late answers are never truncated.
+function packQuestionAnswers(pairs: readonly {question?: string; answer: string}[]): string[] {
+  const formatted: string[] = []
+  for (const p of pairs) {
+    const ans = cleanMessage(p.answer)
+    if (!ans) continue
+    const q = p.question ? clip(p.question, 180) : ''
+    formatted.push(q ? `Q: ${q} -> A: ${ans}` : ans)
+  }
+  if (formatted.length === 0) return []
+  const joined = formatted.join('\n')
+  if (joined.length <= MAX_MSG_CHARS) return [joined]
+  return formatted
+}
+
+function parseJsonValue(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw
+  const t = raw.trim()
+  if (!t) return undefined
+  try {
+    return JSON.parse(t)
+  } catch {
+    return undefined
+  }
+}
+
+function extractQuestionTexts(raw: unknown): string[] {
+  const parsed = parseJsonValue(raw)
+  if (!Array.isArray(parsed)) return []
+  const out: string[] = []
+  for (const item of parsed) {
+    if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).question === 'string') {
+      out.push(((item as Record<string, unknown>).question as string).trim())
+    }
+  }
+  return out
+}
+
+function parseAgyQuestionAnswer(questions: readonly string[], rawContent: string): string[] {
+  // Strip agy's leading timestamp headers ("Created At: ...", "Completed At: ...").
+  const bodyLines = rawContent
+    .split('\n')
+    .filter((l) => !/^(?:Created At|Completed At):\s/.test(l.trim()))
+  const body = bodyLines.join('\n').trim()
+  if (!body) return []
+
+  const pairs: {question?: string; answer: string}[] = []
+  let curIdx = -1
+  let curParts: string[] = []
+  const flush = () => {
+    if (curIdx > 0) {
+      const ans = curParts.join('\n').trim()
+      if (ans) pairs.push({question: questions[curIdx - 1], answer: ans})
+    }
+    curIdx = -1
+    curParts = []
+  }
+  for (const line of bodyLines) {
+    const m = /^A(\d+):\s*(.*)$/.exec(line.trim())
+    if (m) {
+      flush()
+      curIdx = Number(m[1])
+      curParts = [m[2] ?? '']
+    } else if (curIdx > 0) {
+      curParts.push(line)
+    }
+  }
+  flush()
+  if (pairs.length > 0) return packQuestionAnswers(pairs)
+  return packQuestionAnswers([{question: questions.length === 1 ? questions[0] : undefined, answer: body}])
 }
 
 function extractTag(s: string, tag: string): string | null {
@@ -342,6 +427,7 @@ async function findAgyTranscript(home: string, profile: string, session: string,
 type RawSessionContext = SessionContext & {
   proposalBeforeLastUser?: string
   lastAssistantText?: string
+  lastExplicitUserMessage?: string
 }
 
 async function readOpeningUserMessage(
@@ -372,6 +458,27 @@ function agyAssistantText(row: Record<string, unknown>): string | null {
   return null
 }
 
+type AgyToolCallInfo = {
+  name: string
+  questions?: string[]
+}
+
+function agyToolCallsOf(row: Record<string, unknown>): AgyToolCallInfo[] {
+  if (!Array.isArray(row.tool_calls)) return []
+  const out: AgyToolCallInfo[] = []
+  for (const tc of row.tool_calls as Record<string, unknown>[]) {
+    const name = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
+    if (!name) continue
+    if (name === 'ask_question' && tc.args && typeof tc.args === 'object') {
+      const args = tc.args as Record<string, unknown>
+      out.push({name, questions: extractQuestionTexts(args.questions)})
+    } else {
+      out.push({name})
+    }
+  }
+  return out
+}
+
 async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
@@ -384,30 +491,98 @@ async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
   const pendingCommands: PendingToolCommand[] = []
   let lastAssistantText = ''
   let proposalBeforeLastUser = ''
+  let lastExplicitUserMessage = ''
+  let pendingTools: AgyToolCallInfo[] = []
+  let expectedStep: number | null = null
   for (const row of parseJsonLines(tailRead.text)) {
     const u = agyUserText(row)
     if (u) {
-      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      pendingTools = []
+      expectedStep = null
+      if (!REFLEX_STEER_RE.test(u)) {
+        proposalBeforeLastUser = lastAssistantText
+        lastExplicitUserMessage = u
+      }
       users.push(u)
+      continue
     }
-    const a = agyAssistantText(row)
-    if (a) lastAssistantText = a
-    if (Array.isArray(row.tool_calls)) {
-      for (const tc of row.tool_calls as Record<string, unknown>[]) {
-        const tcName = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
-        if (tcName === 'run_command' && tc.args && typeof tc.args === 'object') {
-          const args = tc.args as Record<string, unknown>
-          const cmd = unquoteArg(args.CommandLine ?? args.commandLine)
-          const sum = unquoteArg(args.toolSummary ?? args.tool_summary)
-          if (cmd) pendingCommands.push({command: cmd, reason: sum || undefined})
+    if (row.source === 'MODEL' && row.type === 'PLANNER_RESPONSE') {
+      const a = agyAssistantText(row)
+      if (a) lastAssistantText = a
+      pendingTools = agyToolCallsOf(row)
+      expectedStep = pendingTools.length > 0 && typeof row.step_index === 'number' ? row.step_index + 1 : null
+      if (Array.isArray(row.tool_calls)) {
+        for (const tc of row.tool_calls as Record<string, unknown>[]) {
+          const tcName = typeof tc?.name === 'string' ? tc.name.toLowerCase().replace(/^cortex_step_type_/, '') : ''
+          if (tcName === 'run_command' && tc.args && typeof tc.args === 'object') {
+            const args = tc.args as Record<string, unknown>
+            const cmd = unquoteArg(args.CommandLine ?? args.commandLine)
+            const sum = unquoteArg(args.toolSummary ?? args.tool_summary)
+            if (cmd) pendingCommands.push({command: cmd, reason: sum || undefined})
+          }
+        }
+      }
+      continue
+    }
+    if (row.source === 'MODEL' && row.type === 'GENERIC' && pendingTools.length > 0) {
+      if (expectedStep !== null && typeof row.step_index === 'number' && row.step_index !== expectedStep) {
+        pendingTools = []
+        expectedStep = null
+        continue
+      }
+      const tc = pendingTools.shift()!
+      if (expectedStep !== null) expectedStep++
+      if (tc.name === 'ask_question' && row.status !== 'ERROR' && row.status !== 'CANCELED' && typeof row.content === 'string') {
+        const qa = parseAgyQuestionAnswer(tc.questions ?? [], row.content)
+        if (qa.length > 0) {
+          proposalBeforeLastUser = lastAssistantText
+          users.push(...qa)
         }
       }
     }
   }
   const tailDeduped = dedupeRecent(users)
+  let earlierPending: AgyToolCallInfo[] = []
+  let earlierStep: number | null = null
   const earlier =
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
-      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"USER_EXPLICIT"'], agyUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      ? await scanEarlierUserMessages(
+          path,
+          tailRead.startOffset,
+          ['"USER_EXPLICIT"', '"ask_question"'],
+          (row) => {
+            const u = agyUserText(row)
+            if (u) {
+              earlierPending = []
+              earlierStep = null
+              return u
+            }
+            if (row.source === 'MODEL' && row.type === 'PLANNER_RESPONSE') {
+              earlierPending = agyToolCallsOf(row)
+              earlierStep = earlierPending.length > 0 && typeof row.step_index === 'number' ? row.step_index + 1 : null
+              return null
+            }
+            if (row.source === 'MODEL' && row.type === 'GENERIC' && earlierPending.length > 0) {
+              if (earlierStep !== null && typeof row.step_index === 'number' && row.step_index !== earlierStep) {
+                earlierPending = []
+                earlierStep = null
+                return null
+              }
+              const tc = earlierPending.shift()!
+              if (earlierStep !== null) earlierStep++
+              if (tc.name === 'ask_question' && row.status !== 'ERROR' && row.status !== 'CANCELED' && typeof row.content === 'string') {
+                return parseAgyQuestionAnswer(tc.questions ?? [], row.content)
+              }
+            }
+            return null
+          },
+          MAX_USER_MESSAGES - tailDeduped.length,
+          () => earlierPending.some((t) => t.name === 'ask_question'),
+          () => {
+            earlierPending = []
+            earlierStep = null
+          },
+        )
       : []
   const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, agyUserText) : null
   const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
@@ -417,6 +592,7 @@ async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
     userMessages: allUsers,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
+    lastExplicitUserMessage: lastExplicitUserMessage || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
@@ -480,13 +656,54 @@ function claudeMessageText(content: unknown): string {
   return parts.join('\n').trim()
 }
 
-function claudeUserText(row: Record<string, unknown>): string | null {
+function parseClaudeQuestionResult(
+  row: Record<string, unknown>,
+  block: Record<string, unknown>,
+  knownAsk: boolean,
+): string[] {
+  if (block.is_error === true) return []
+  const rawText = claudeMessageText(block.content)
+  const tur = row.toolUseResult as Record<string, unknown> | undefined
+  const hasStructuredAsk = Boolean(
+    tur &&
+      typeof tur === 'object' &&
+      Array.isArray(tur.questions) &&
+      tur.answers &&
+      typeof tur.answers === 'object' &&
+      !Array.isArray(tur.answers),
+  )
+  // Require either a matched AskUserQuestion tool_use_id OR Claude Code's native
+  // AskUserQuestion toolUseResult shape paired with its harness-emitted prefix.
+  if (!knownAsk && !(hasStructuredAsk && rawText.startsWith('Your questions have been answered:'))) {
+    return []
+  }
+  if (hasStructuredAsk) {
+    const pairs: {question?: string; answer: string}[] = []
+    for (const [q, a] of Object.entries(tur!.answers as Record<string, unknown>)) {
+      if (typeof a === 'string' && a.trim()) pairs.push({question: q, answer: a})
+    }
+    if (pairs.length > 0) return packQuestionAnswers(pairs)
+  }
+  const stripped = rawText
+    .replace(/^Your questions have been answered:\s*/i, '')
+    .replace(/\.?\s*You can now continue with these answers in mind\.?\s*$/i, '')
+    .trim()
+  return stripped ? packQuestionAnswers([{answer: stripped}]) : []
+}
+
+function claudeUserText(row: Record<string, unknown>): string | string[] | null {
   if (row.isSidechain === true || row.isMeta === true || row.type !== 'user') return null
   const msg = row.message as Record<string, unknown> | undefined
   if (!msg || typeof msg !== 'object' || msg.role !== 'user') return null
   const content = msg.content
   const isToolResult = Array.isArray(content) && (content as Record<string, unknown>[]).some((p) => p?.type === 'tool_result')
-  if (isToolResult) return null
+  if (isToolResult) {
+    const answers: string[] = []
+    for (const p of content as Record<string, unknown>[]) {
+      if (p?.type === 'tool_result') answers.push(...parseClaudeQuestionResult(row, p, false))
+    }
+    return answers.length > 0 ? answers : null
+  }
   const txt = claudeMessageText(content)
   return txt || null
 }
@@ -501,9 +718,11 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
+  const askCallIds = new Set<string>()
   const answered = new Set<string>()
   let lastAssistantText = ''
   let proposalBeforeLastUser = ''
+  let lastExplicitUserMessage = ''
   for (const row of parseJsonLines(tailRead.text)) {
     if (row.isSidechain === true) continue
     const msg = row.message as Record<string, unknown> | undefined
@@ -513,12 +732,25 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
       const isToolResult = Array.isArray(content) && (content as Record<string, unknown>[]).some((p) => p?.type === 'tool_result')
       if (isToolResult) {
         for (const p of content as Record<string, unknown>[]) {
-          if (p?.type === 'tool_result' && typeof p.tool_use_id === 'string') answered.add(p.tool_use_id)
+          if (p?.type === 'tool_result') {
+            if (typeof p.tool_use_id === 'string') answered.add(p.tool_use_id)
+            if (row.isMeta !== true) {
+              const knownAsk = typeof p.tool_use_id === 'string' && askCallIds.has(p.tool_use_id)
+              const qa = parseClaudeQuestionResult(row, p, knownAsk)
+              if (qa.length > 0) {
+                proposalBeforeLastUser = lastAssistantText
+                users.push(...qa)
+              }
+            }
+          }
         }
       } else if (row.isMeta !== true) {
         const txt = claudeMessageText(content)
         if (txt) {
-          if (!REFLEX_STEER_RE.test(txt)) proposalBeforeLastUser = lastAssistantText
+          if (!REFLEX_STEER_RE.test(txt)) {
+            proposalBeforeLastUser = lastAssistantText
+            lastExplicitUserMessage = txt
+          }
           users.push(txt)
         }
       }
@@ -528,6 +760,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
       if (Array.isArray(msg.content)) {
         for (const p of msg.content as Record<string, unknown>[]) {
           if (p?.type === 'tool_use' && typeof p.id === 'string' && typeof p.name === 'string') {
+            if (p.name === 'AskUserQuestion') askCallIds.add(p.id)
             calls.push({id: p.id, name: p.name, input: (p.input as Record<string, unknown>) ?? {}})
           }
         }
@@ -539,7 +772,13 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], claudeUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, claudeUserText) : null
+  const opening =
+    tailRead.startOffset > 0 && earlier.length === 0
+      ? await readOpeningUserMessage(path, (r) => {
+          const u = claudeUserText(r)
+          return typeof u === 'string' ? u : u?.[0] ?? null
+        })
+      : null
   const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const pendingCommands: PendingToolCommand[] = []
   for (const c of calls) {
@@ -557,6 +796,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
     userMessages: allUsers,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
+    lastExplicitUserMessage: lastExplicitUserMessage || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
@@ -675,6 +915,37 @@ function codexAssistantText(row: Record<string, unknown>): string | null {
   return null
 }
 
+function parseCodexQuestionOutput(questionsById: Map<string, string>, rawOutput: unknown): string[] {
+  const parsed = parseJsonValue(rawOutput)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>
+    const ansObj = obj.answers && typeof obj.answers === 'object' && !Array.isArray(obj.answers) ? (obj.answers as Record<string, unknown>) : obj
+    const pairs: {question?: string; answer: string}[] = []
+    for (const [id, val] of Object.entries(ansObj)) {
+      let ans = ''
+      if (typeof val === 'string') {
+        ans = val
+      } else if (Array.isArray(val)) {
+        ans = val.filter((x): x is string => typeof x === 'string').join(', ')
+      } else if (val && typeof val === 'object') {
+        const vRec = val as Record<string, unknown>
+        if (Array.isArray(vRec.answers)) {
+          ans = vRec.answers.filter((x): x is string => typeof x === 'string').join(', ')
+        } else if (typeof vRec.answer === 'string') {
+          ans = vRec.answer
+        }
+      }
+      if (ans.trim()) pairs.push({question: questionsById.get(id), answer: ans})
+    }
+    if (pairs.length > 0) return packQuestionAnswers(pairs)
+  }
+  if (typeof rawOutput === 'string' && rawOutput.trim()) {
+    const singleQ = questionsById.size === 1 ? [...questionsById.values()][0] : undefined
+    return packQuestionAnswers([{question: singleQ, answer: rawOutput}])
+  }
+  return []
+}
+
 async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
@@ -685,13 +956,18 @@ async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const calls: {id: string; command: string; reason?: string}[] = []
+  const askCalls = new Map<string, Map<string, string>>()
   const answered = new Set<string>()
   let lastAssistantText = ''
   let proposalBeforeLastUser = ''
+  let lastExplicitUserMessage = ''
   for (const row of parseJsonLines(tailRead.text)) {
     const u = codexUserText(row)
     if (u) {
-      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      if (!REFLEX_STEER_RE.test(u)) {
+        proposalBeforeLastUser = lastAssistantText
+        lastExplicitUserMessage = u
+      }
       users.push(u)
     }
     const a = codexAssistantText(row)
@@ -701,20 +977,27 @@ async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
       const name = typeof payload.name === 'string' ? payload.name : ''
       const callId = typeof payload.call_id === 'string' ? payload.call_id : ''
       if (/^(?:shell|shell_command|exec_command|local_shell|container\.exec)$/.test(name)) {
-        let parsed: Record<string, unknown> | null = null
-        if (typeof payload.arguments === 'string') {
-          try {
-            const v = JSON.parse(payload.arguments)
-            if (v && typeof v === 'object') parsed = v as Record<string, unknown>
-          } catch {}
-        } else if (payload.arguments && typeof payload.arguments === 'object') {
-          parsed = payload.arguments as Record<string, unknown>
-        }
+        const parsedVal = parseJsonValue(payload.arguments)
+        const parsed = parsedVal && typeof parsedVal === 'object' && !Array.isArray(parsedVal) ? (parsedVal as Record<string, unknown>) : null
         if (parsed) {
           const cmd = codexCommandFromArg(parsed.command ?? parsed.cmd)
           const reason = typeof parsed.justification === 'string' ? parsed.justification.trim() : undefined
           if (cmd) calls.push({id: callId, command: cmd, reason: reason || undefined})
         }
+      } else if (name === 'request_user_input' && callId) {
+        const qMap = new Map<string, string>()
+        const parsedVal = parseJsonValue(payload.arguments)
+        const qs = parsedVal && typeof parsedVal === 'object' && !Array.isArray(parsedVal) ? (parsedVal as Record<string, unknown>).questions : undefined
+        if (Array.isArray(qs)) {
+          for (const item of qs) {
+            if (!item || typeof item !== 'object') continue
+            const rec = item as Record<string, unknown>
+            const qId = typeof rec.id === 'string' ? rec.id : ''
+            const qTxt = typeof rec.question === 'string' ? rec.question.trim() : ''
+            if (qId && qTxt) qMap.set(qId, qTxt)
+          }
+        }
+        askCalls.set(callId, qMap)
       }
     } else if (row.type === 'response_item' && payload?.type === 'local_shell_call') {
       const callId = typeof payload.call_id === 'string' ? payload.call_id : ''
@@ -722,7 +1005,17 @@ async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
       const cmd = codexCommandFromArg(action?.command)
       if (cmd) calls.push({id: callId, command: cmd})
     } else if (row.type === 'response_item' && (payload?.type === 'function_call_output' || payload?.type === 'local_shell_call_output')) {
-      if (typeof payload.call_id === 'string') answered.add(payload.call_id)
+      if (typeof payload.call_id === 'string') {
+        answered.add(payload.call_id)
+        const qMap = askCalls.get(payload.call_id)
+        if (qMap) {
+          const qa = parseCodexQuestionOutput(qMap, payload.output)
+          if (qa.length > 0) {
+            proposalBeforeLastUser = lastAssistantText
+            users.push(...qa)
+          }
+        }
+      }
     }
   }
   const tailDeduped = dedupeRecent(users)
@@ -740,6 +1033,7 @@ async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
     userMessages: allUsers,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
+    lastExplicitUserMessage: lastExplicitUserMessage || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands,
@@ -791,6 +1085,8 @@ function piUserText(row: Record<string, unknown>): string | null {
   return null
 }
 
+const PI_ASK_TOOL_RE = /^(?:ask_user|ask_question|questionnaire|askuserquestion|request_user_input)$/i
+
 async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
@@ -801,12 +1097,17 @@ async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
   const pendingCommands: PendingToolCommand[] = []
+  const askCalls = new Map<string, string[]>()
   let lastAssistantText = ''
   let proposalBeforeLastUser = ''
+  let lastExplicitUserMessage = ''
   for (const row of parseJsonLines(tailRead.text)) {
     const u = piUserText(row)
     if (u) {
-      if (!REFLEX_STEER_RE.test(u)) proposalBeforeLastUser = lastAssistantText
+      if (!REFLEX_STEER_RE.test(u)) {
+        proposalBeforeLastUser = lastAssistantText
+        lastExplicitUserMessage = u
+      }
       users.push(u)
     }
     const msg = row.message as Record<string, unknown> | undefined
@@ -815,11 +1116,34 @@ async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
       if (aTxt) lastAssistantText = aTxt
       if (Array.isArray(msg.content)) {
         for (const p of msg.content as Record<string, unknown>[]) {
-          if ((p?.type === 'toolCall' || p?.type === 'tool_use') && p.name === 'bash') {
+          if (p?.type === 'toolCall' || p?.type === 'tool_use') {
+            const name = typeof p.name === 'string' ? p.name : ''
             const args = (p.arguments ?? p.input) as Record<string, unknown> | undefined
-            if (typeof args?.command === 'string' && args.command.trim()) {
-              pendingCommands.push({command: args.command})
+            if (name === 'bash') {
+              if (typeof args?.command === 'string' && args.command.trim()) {
+                pendingCommands.push({command: args.command})
+              }
+            } else if (PI_ASK_TOOL_RE.test(name) && typeof p.id === 'string' && p.id) {
+              const qs = extractQuestionTexts(args?.questions)
+              if (qs.length === 0) {
+                const single = typeof args?.question === 'string' ? args.question.trim() : typeof args?.prompt === 'string' ? args.prompt.trim() : ''
+                if (single) qs.push(single)
+              }
+              askCalls.set(p.id, qs)
             }
+          }
+        }
+      }
+    } else if (row.type === 'message' && msg?.role === 'toolResult') {
+      const callId = typeof msg.toolCallId === 'string' ? msg.toolCallId : ''
+      if (callId && askCalls.has(callId) && msg.isError !== true) {
+        const qs = askCalls.get(callId) ?? []
+        const ans = claudeMessageText(msg.content)
+        if (ans) {
+          const qa = packQuestionAnswers([{question: qs.length === 1 ? qs[0] : undefined, answer: ans}])
+          if (qa.length > 0) {
+            proposalBeforeLastUser = lastAssistantText
+            users.push(...qa)
           }
         }
       }
@@ -838,11 +1162,127 @@ async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
     userMessages: allUsers,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
+    lastExplicitUserMessage: lastExplicitUserMessage || undefined,
     pendingCommand: last?.command,
     pendingReason: last?.reason,
     pendingCommands: recentPending,
     verified: allUsers.length > 0,
   }
+}
+
+async function listMarkdownFiles(dir: string): Promise<string[]> {
+  try {
+    const entries = await readdir(dir, {withFileTypes: true})
+    return entries
+      .filter((e) => (e.isFile() || e.isSymbolicLink()) && e.name.endsWith('.md') && !e.name.startsWith('.'))
+      .map((e) => join(dir, e.name))
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+async function readSmallTextFile(path: string, maxBytes: number): Promise<string | null> {
+  try {
+    const st = await stat(path)
+    if (!st.isFile() || st.size === 0 || st.size > maxBytes) return null
+    const fh = await open(path, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(st.size)
+      const {bytesRead} = await fh.read(buf, 0, st.size, 0)
+      const slice = buf.subarray(0, bytesRead)
+      if (slice.includes(0)) return null
+      const txt = slice.toString('utf8').trim()
+      return txt || null
+    } finally {
+      await fh.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+function clipRules(text: string, maxChars: number): string {
+  const t = text.trim()
+  if (t.length <= maxChars) return t
+  const suffix = '\n… (truncated)'
+  const budget = Math.max(0, maxChars - suffix.length)
+  let cut = t.slice(0, budget)
+  const nl = cut.lastIndexOf('\n')
+  if (nl > budget * 0.6) cut = cut.slice(0, nl)
+  return cut.trimEnd() + suffix
+}
+
+// Read strictly user-global harness rules (from $HOME or the active Reflex profile
+// under ~/.reflex/profiles/<kind>/<profile>, NEVER repo-local files in cwd so an
+// untrusted repository can never self-authorize commands). Bounded to MAX_GLOBAL_RULES_CHARS.
+export async function readUserGlobalRules(home: string, kind: string, profile: string): Promise<string | undefined> {
+  if (!home) return undefined
+  const p = normalizeProfile(profile)
+  const groups: string[][] = []
+  switch (kind) {
+    case 'agy': {
+      if (p) {
+        const g = join(home, '.reflex', 'profiles', 'agy', p, 'home', '.gemini')
+        groups.push([join(g, 'config', 'GEMINI.md'), join(g, 'GEMINI.md'), ...(await listMarkdownFiles(join(g, 'config', 'rules')))])
+      }
+      const g = join(home, '.gemini')
+      groups.push([join(g, 'config', 'GEMINI.md'), join(g, 'GEMINI.md'), ...(await listMarkdownFiles(join(g, 'config', 'rules')))])
+      break
+    }
+    case 'claude': {
+      if (p) groups.push([join(home, '.reflex', 'profiles', 'claude', p, 'claude', 'CLAUDE.md')])
+      groups.push([join(home, '.claude', 'CLAUDE.md')])
+      break
+    }
+    case 'codex': {
+      if (p) {
+        const c = join(home, '.reflex', 'profiles', 'codex', p, 'codex')
+        groups.push([join(c, 'AGENTS.md'), join(c, 'instructions.md')])
+      }
+      const c = join(home, '.codex')
+      groups.push([join(c, 'AGENTS.md'), join(c, 'instructions.md')])
+      break
+    }
+    case 'pi': {
+      if (p) {
+        const d = join(home, '.reflex', 'profiles', 'pi', p, 'pi')
+        groups.push([join(d, 'AGENTS.md'), join(d, 'APPEND_SYSTEM.md'), join(d, 'SYSTEM.md')])
+      }
+      const d = join(home, '.pi', 'agent')
+      groups.push([join(d, 'AGENTS.md'), join(d, 'APPEND_SYSTEM.md'), join(d, 'SYSTEM.md')])
+      break
+    }
+    case 'opencode': {
+      if (p) groups.push([join(home, '.reflex', 'profiles', 'opencode', p, 'home', '.config', 'opencode', 'AGENTS.md')])
+      groups.push([join(home, '.config', 'opencode', 'AGENTS.md')])
+      break
+    }
+    default:
+      return undefined
+  }
+
+  for (const files of groups) {
+    const seenPaths = new Set<string>()
+    const seenText = new Set<string>()
+    const chunks: string[] = []
+    for (const f of files) {
+      let key = f
+      try {
+        key = await realpath(f)
+      } catch {}
+      if (seenPaths.has(key)) continue
+      seenPaths.add(key)
+      const txt = await readSmallTextFile(f, MAX_GLOBAL_RULE_FILE_BYTES)
+      if (!txt || seenText.has(txt)) continue
+      seenText.add(txt)
+      chunks.push(txt)
+    }
+    if (chunks.length > 0) {
+      return clipRules(chunks.join('\n\n'), MAX_GLOBAL_RULES_CHARS)
+    }
+  }
+  return undefined
 }
 
 export async function readSessionContext(q: ContextQuery): Promise<SessionContext> {
@@ -865,13 +1305,29 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
       break
   }
 
+  const userGlobalRules = await readUserGlobalRules(normQ.home, normQ.kind, normQ.profile)
+
   // Merge trusted user prompts from hook payload (`lastUserInput`) and Reflex's
-  // own sent-prompt log for this pane.
+  // own sent-prompt log for this pane without re-appending stale pre-question
+  // messages after a newer interactive question-tool answer.
+  const existingSet = new Set(ctx.userMessages)
   const extra: string[] = []
-  if (normQ.reflexSent && normQ.reflexSent.length > 0) extra.push(...normQ.reflexSent)
+  if (normQ.reflexSent && normQ.reflexSent.length > 0) {
+    for (const s of normQ.reflexSent) {
+      const clipped = clip(s, MAX_MSG_CHARS)
+      if (clipped && !existingSet.has(clipped)) extra.push(s)
+    }
+  }
   if (normQ.lastUserInput && normQ.lastUserInput.trim()) {
-    const unwrapped = extractTag(normQ.lastUserInput, 'USER_REQUEST') ?? normQ.lastUserInput
-    if (unwrapped.trim()) extra.push(unwrapped.trim())
+    const unwrapped = (extractTag(normQ.lastUserInput, 'USER_REQUEST') ?? normQ.lastUserInput).trim()
+    if (unwrapped) {
+      const clipped = clip(unwrapped, MAX_MSG_CHARS)
+      const lastExplicitClipped = ctx.lastExplicitUserMessage ? clip(ctx.lastExplicitUserMessage, MAX_MSG_CHARS) : ''
+      const alreadyInHistory = !lastExplicitClipped && existingSet.has(clipped) && !isShortAffirmative(unwrapped)
+      if (clipped && clipped !== lastExplicitClipped && !alreadyInHistory) {
+        extra.push(unwrapped)
+      }
+    }
   }
 
   const merged = dedupeRecent([...ctx.userMessages, ...extra])
@@ -886,6 +1342,7 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
   return {
     userMessages: merged,
+    userGlobalRules,
     precedingAssistantProposal,
     pendingCommand: ctx.pendingCommand,
     pendingReason: ctx.pendingReason,
