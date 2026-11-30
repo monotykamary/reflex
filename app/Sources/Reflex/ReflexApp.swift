@@ -584,8 +584,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.keys = { [weak self] in self?.railKeys }
         edge.side = { [weak self] in self?.side }
         edge.rects = { [weak self] in
-            guard let r = self?.railRects() else { return [] }
-            return [r.column, r.side].compactMap { $0 }
+            guard let self else { return [] }
+            let r = self.railRects()
+            return [r.column, r.side].compactMap { $0 } + self.popupMenuWindows().map(\.frame)
         }
         edge.tabRect = { [weak self] in self?.tabRect() }
         edge.sliver = { [weak self] in self?.sliver }
@@ -600,6 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.placeStrip()
         }
         edge.keepOpen = { InboxModel.shared.shown }
+        edge.menuOpen = { [weak self] in self?.hasOpenPopupMenu ?? false }
         // Quiet only while the bar or the inbox actually has the keys: one
         // left up behind another window must not deaden the edge.
         edge.othersKey = { [weak self] in
@@ -624,11 +626,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Closed: the tab comes back where the rail was.
         RailModel.shared.$visible.removeDuplicates().sink { [weak self] open in
-            guard let self, !open else { return }
-            self.tabY = self.railY
-            self.tabScreen = self.railScreen
-            DispatchQueue.main.async { self.placeStrip() }
+            guard let self else { return }
+            if !open {
+                self.tabY = self.railY
+                self.tabScreen = self.railScreen
+            }
+            DispatchQueue.main.async { self.placeStrip(); self.updateMouse() }
         }.store(in: &bag)
+        RailModel.shared.$filter.dropFirst().removeDuplicates().sink { [weak self] q in
+            if !q.isEmpty { self?.edge.noteActivity() }
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        RailModel.shared.$columnSize.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        RailModel.shared.$sideSize.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        command.$size.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateBarMouse() }
+        }.store(in: &bag)
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.menuTrackingCount += 1
+                self?.edge.noteActivity()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.menuTrackingCount = max(0, self.menuTrackingCount - 1)
+                self.edge.noteActivity()
+            }
+        }
         Store.shared.$state.map { Rail.active($0.agents).map(\.status) + [$0.agents.count.description] }
             .removeDuplicates().sink { [weak self] _ in
                 DispatchQueue.main.async {
@@ -661,6 +691,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var clickMonitors: [Any] = []
+    private var menuTrackingCount = 0
+
+    /// Active popup menu, submenu, or popover windows owned by Reflex (SwiftUI
+    /// `Menu` / AppKit `NSMenu` / `.contextMenu`). These live outside the
+    /// rail's fixed column/side rects and must never be treated as click-away
+    /// or unfocused by EdgeReveal.
+    private func popupMenuWindows() -> [NSWindow] {
+        var own = Set(
+            [strip, side, railKeys, tabWindow, sliver, bar, inbox, pairing, menuPanel, settings, onboarding, status?.button?.window]
+                .compactMap { $0 }
+                .map(ObjectIdentifier.init)
+        )
+        for w in popouts.values { own.insert(ObjectIdentifier(w)) }
+        let keyWindow = NSApp.keyWindow
+        return NSApp.windows.filter { w in
+            guard w.isVisible, w.alphaValue > 0, w.frame.width > 2, w.frame.height > 2,
+                  !own.contains(ObjectIdentifier(w)) else { return false }
+            let cls = NSStringFromClass(type(of: w))
+            if cls.contains("ToolTip") || cls.contains("StatusBar") || cls.contains("Cursor") { return false }
+            if w.level.rawValue >= NSWindow.Level.popUpMenu.rawValue && !w.ignoresMouseEvents { return true }
+            if cls.contains("Menu") || cls.contains("PopUp") || cls.contains("Popover") || cls.contains("ContextMenu") { return true }
+            if let parent = w.parent, parent === strip || parent === side || parent === menuPanel || parent === inbox { return true }
+            if let keyWindow, w === keyWindow && !w.ignoresMouseEvents { return true }
+            return false
+        }
+    }
+
+    private var hasOpenPopupMenu: Bool {
+        menuTrackingCount > 0 || !popupMenuWindows().isEmpty
+    }
 
     /// A click anywhere else closes the inbox, and the rail when it lands
     /// beyond the rail's dead zone — each with its usual exit. (Watching
@@ -677,9 +737,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.clickAway(at: p, in: w) }
             return e
         } as Any)
+        // Update ignoresMouseEvents immediately on mouse movement (no 33 ms
+        // timer race where a fast move + click pierces through CommandBar/Rail
+        // into the app underneath and unfocuses it).
+        clickMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+            Task { @MainActor in self?.updateMouse() }
+        } as Any)
+        clickMonitors.append(NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
+            MainActor.assumeIsolated { self?.updateMouse() }
+            return e
+        } as Any)
     }
 
     private func clickAway(at p: NSPoint, in window: NSWindow?) {
+        // Never hide the rail or menu bar panel when clicking inside an open
+        // popup menu, submenu, or context menu.
+        let popups = popupMenuWindows()
+        if menuTrackingCount > 0 { return }
+        if let window, popups.contains(where: { $0 === window }) { return }
+        if popups.contains(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) { return }
+
         // The menu bar panel: a click off it closes it (its icon toggles it itself).
         if MenuBarModel.shared.open, !(menuRect()?.contains(p) ?? false),
            window == nil || (window !== menuPanel && window !== status?.button?.window) {
@@ -695,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if RailModel.shared.visible && !Settings.shared.railAlways && !pinned && !edge.near(p) {
             // The click is activating whatever it landed on; leave focus to it.
             edge.hide(returnFocus: false)
-        closeMenuPanel()
+            closeMenuPanel()
         }
     }
 
@@ -785,7 +862,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSRect(x: w.frame.maxX - m.width, y: w.frame.maxY - h, width: m.width, height: h)
     }
 
+    func dismissOverlays() {
+        edge.hide(returnFocus: false)
+        closeMenuPanel()
+    }
+
     private func updateMouse() {
+        if hasOpenPopupMenu { return }
         let m = NSEvent.mouseLocation
         updateBarMouse()
         func gate(_ w: NSWindow?, _ r: NSRect?) {
@@ -856,7 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let b = bar, b.isVisible else { return }
         let f = b.frame
         let h = command.size == .zero ? f.height : min(f.height, command.size.height)
-        let visible = NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h)
+        let visible = NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h).insetBy(dx: -4, dy: -4)
         let over = visible.contains(NSEvent.mouseLocation)
         if b.ignoresMouseEvents == over { b.ignoresMouseEvents = !over }
     }

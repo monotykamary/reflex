@@ -257,6 +257,7 @@ final class TailnetState: ObservableObject {
 @MainActor
 enum DesktopStream {
     static func open(_ machine: String = "this-mac") {
+        AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
         let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
         guard let url = URL(string: "http://127.0.0.1:\(Settings.shared.port)/desktop/\(encoded)/?t=\(token)") else { return }
@@ -264,6 +265,7 @@ enum DesktopStream {
     }
 
     static func openWebApp() {
+        AppDelegate.current?.dismissOverlays()
         let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
         guard let url = URL(string: "http://127.0.0.1:\(Settings.shared.port)/?t=\(token)") else { return }
         NSWorkspace.shared.open(url)
