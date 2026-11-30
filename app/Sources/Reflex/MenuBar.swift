@@ -135,44 +135,12 @@ struct MenuBarPanel: View {
             action("sparkle", "Ask (⌥⌥)") { openBar(nil) }
             action("gearshape", "Settings", openSettings)
             Spacer(minLength: 8)
-            Menu {
-                if Settings.shared.gateMode != "off" {
-                    Button(Settings.shared.gateAway == "on" ? "Overnight Mode: On" : "Overnight Mode: Auto",
-                           systemImage: Settings.shared.gateAway == "on" ? "moon.fill" : "moon") {
-                        Settings.shared.gateAway = Settings.shared.gateAway == "on" ? "auto" : "on"
-                        Task { await Store.shared.syncGateConfig() }
-                    }
-                    Divider()
-                }
-                Button("Take Reflex with You…", systemImage: "iphone", action: openPhone)
-                Menu("Stream a Mac", systemImage: "display") {
-                    Button("This Mac") { DesktopStream.open("this-mac") }
-                    let macs = DesktopStream.streamableMacs()
-                    if !macs.isEmpty {
-                        Divider()
-                        ForEach(macs, id: \.self) { m in
-                            Button(m) { DesktopStream.open(m) }
-                        }
-                    }
-                    Divider()
-                    Button("Open Reflex Web…") { DesktopStream.openWebApp() }
-                }
-                if Updater.available { Button(updater.menuTitle) { Updater.check() } }
-                ForEach(tools.updates) { u in Button(u.menuTitle) { tools.perform(u) } }
-                Divider()
-                Button("Restart reflexd", action: restart)
-                Button("Open log", action: openLog)
-                Divider()
-                Button("Quit Reflex", action: quit)
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.dim)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            MoreMenuButton(circle: false, actions: MoreMenuActions(
+                openPhone: openPhone,
+                restart: restart,
+                openLog: openLog,
+                quit: quit
+            ))
         }
         .padding(.horizontal, 6).padding(.vertical, 3)
         // As wide as what is above it: the stack is as wide as its widest.

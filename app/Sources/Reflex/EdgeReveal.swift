@@ -26,10 +26,22 @@ final class EdgeReveal {
     /// shrinking the filtered list never strands the pointer outside the rail.
     private var filterBounds: NSRect?
 
-    /// Whether a point is on the open rail or within its dead zone (including
-    /// the bridged gap between column and side, and the pre-shrink search area).
+    /// Whether a point is on the open rail or within its hover dead zone
+    /// (including the bridged gap between column and side, and the pre-shrink
+    /// search area). Used ONLY for hover/focus retention, never for click-away.
     func near(_ p: NSPoint) -> Bool {
         EdgeReveal.isNear(p, rects: rects(), filterBounds: filterBounds, deadzone: deadzone)
+    }
+
+    /// Exact hit test against the rail's currently visible surfaces (no hover
+    /// dead zone, no pre-shrink filter bounds): clicking anywhere outside the
+    /// visible rail or agent list closes it immediately.
+    func containsExact(_ p: NSPoint) -> Bool {
+        EdgeReveal.isInsideExact(p, rects: rects())
+    }
+
+    static func isInsideExact(_ p: NSPoint, rects: [NSRect]) -> Bool {
+        rects.contains { $0.contains(p) }
     }
 
     static func isNear(_ p: NSPoint, rects: [NSRect], filterBounds: NSRect? = nil, deadzone: CGSize) -> Bool {
@@ -86,12 +98,12 @@ final class EdgeReveal {
 
     /// Pure focus action for one rail tick: acquire keys on entering visible
     /// content, hold keys across gaps/deadzone/search shrink, and never fight
-    /// an open popup menu or another Reflex window.
+    /// an open popup menu or the Ask bar / inbox.
     enum KeyAction: Equatable { case hold, acquire, release }
 
     static func keyAction(under: Bool, near: Bool, keepOpen: Bool, menuOpen: Bool,
-                          othersKey: Bool, filtering: Bool, oursKey: Bool, otherAppWindowKey: Bool) -> KeyAction {
-        if menuOpen || othersKey || otherAppWindowKey { return .hold }
+                          othersKey: Bool, filtering: Bool, oursKey: Bool) -> KeyAction {
+        if menuOpen || othersKey { return .hold }
         if under { return oursKey ? .hold : .acquire }
         if oursKey {
             if near || keepOpen || filtering { return .hold }
@@ -100,8 +112,11 @@ final class EdgeReveal {
         return .hold
     }
 
-    /// Extend the rail's hold window when the user types into the search filter.
+    /// Extend the rail's hold window and arm key capture immediately when the
+    /// user interacts with the rail (opening the agent list, typing, or
+    /// dismissing a menu).
     func noteActivity() {
+        shownAt = nil
         holdUntil = max(holdUntil, now + max(grace, 1.5))
     }
 
@@ -222,7 +237,7 @@ final class EdgeReveal {
 
     /// Over the rail: the invisible keys panel takes keystrokes while the
     /// pointer is over or near the rail. Never steals key from an open popup
-    /// menu or another Reflex window, and never drops focus across gaps or
+    /// menu or the Ask bar / inbox, and never drops focus across gaps or
     /// while searching sessions.
     private func takeKeys(under: Bool, near: Bool, keepOpen: Bool, menuOpen: Bool, filtering: Bool) {
         if othersKey() { lent = nil; return }
@@ -233,14 +248,15 @@ final class EdgeReveal {
             shownAt = nil
         }
         let oursKey = ours.contains(where: \.isKeyWindow)
-        let otherAppWindowKey = NSApp.keyWindow.map { kw in !ours.contains { $0 === kw } } ?? false
         switch EdgeReveal.keyAction(under: under, near: near, keepOpen: keepOpen, menuOpen: menuOpen,
-                                    othersKey: false, filtering: filtering, oursKey: oursKey,
-                                    otherAppWindowKey: otherAppWindowKey) {
+                                    othersKey: false, filtering: filtering, oursKey: oursKey) {
         case .acquire:
             let front = NSWorkspace.shared.frontmostApplication
             lent = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
-            keys()?.makeKey()
+            if let k = keys() {
+                k.orderFrontRegardless()
+                k.makeKey()
+            }
         case .release:
             returnKeys()
         case .hold:

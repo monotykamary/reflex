@@ -192,6 +192,19 @@ struct StateInfo: Codable {
     var receipts: [ReceiptInfo]
 
     static let empty = StateInfo(now: 0, undo: 2000, herdr: false, folders: 0, agents: [], inbox: [], pending: [], receipts: [])
+
+    /// Content equality ignoring the server timestamp `now`, so 600 ms polls
+    /// with unchanged state don't broadcast `Store.objectWillChange` and
+    /// rebuild open SwiftUI menus or animations.
+    func sameContent(as other: StateInfo) -> Bool {
+        undo == other.undo
+            && herdr == other.herdr
+            && folders == other.folders
+            && agents == other.agents
+            && inbox == other.inbox
+            && pending == other.pending
+            && receipts == other.receipts
+    }
 }
 
 struct RouteInfo: Codable {

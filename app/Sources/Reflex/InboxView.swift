@@ -167,7 +167,7 @@ struct InboxView: View {
                                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }),
                                 reply: reply(item),
                                 selected: item.id == current?.id,
-                                now: store.state.now,
+                                now: store.serverNow > 0 ? store.serverNow : Int(Date().timeIntervalSince1970 * 1000),
                                 pending: store.state.pending.first { $0.item == item.id },
                                 answer: { answer(item, $0) },
                                 dismiss: { dismiss(item) },

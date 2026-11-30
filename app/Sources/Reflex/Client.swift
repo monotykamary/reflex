@@ -162,6 +162,9 @@ final class Store: ObservableObject {
     static let shared = Store()
 
     @Published private(set) var state = StateInfo.empty
+    /// Latest server timestamp (ms) from reflexd, kept off `@Published` so
+    /// unchanged 600 ms polls don't trigger SwiftUI view rebuilds.
+    private(set) var serverNow: Int = 0
     @Published private(set) var connected = false
     /// When reflexd last answered (DaemonWatch restarts one that stops).
     private(set) var lastOK = Date()
@@ -254,7 +257,10 @@ final class Store: ObservableObject {
             }
             holdMissing(&next)
             observe(next)
-            state = next
+            serverNow = next.now
+            if !next.sameContent(as: state) {
+                state = next
+            }
             reconcileStarting(with: next, now: now)
             Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
             lastOK = Date()
@@ -267,9 +273,9 @@ final class Store: ObservableObject {
             if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
             // Whatever arrives for the session you are looking at, you have seen.
             if let pane = watching() { seen(pane) }
-            connected = true
+            if !connected { connected = true }
         } catch {
-            connected = false
+            if connected { connected = false }
         }
     }
 
@@ -498,8 +504,9 @@ final class Store: ObservableObject {
         let opt = item.options.first { $0.key == key }
         let label = "→ " + (opt?.label ?? key)
         let action = opt?.action ?? ActionInfo(type: "press", pane: item.pane, key: key)
+        let baseNow = serverNow > 0 ? serverNow : Int(Date().timeIntervalSince1970 * 1000)
         let optimistic = PendingInfo(id: -item.id, label: label, action: action,
-                                     due: state.now + state.undo, left: state.undo, item: item.id)
+                                     due: baseNow + state.undo, left: state.undo, item: item.id)
         answering[item.id] = (optimistic, Date())
         var s = state
         s.pending.append(optimistic)
@@ -590,7 +597,7 @@ final class Store: ObservableObject {
             shadow: s.gateShadow,
             idleSec: idleSec
         ) {
-            gateStatus = st
+            if gateStatus != st { gateStatus = st }
         }
     }
 }
