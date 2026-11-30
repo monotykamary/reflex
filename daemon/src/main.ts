@@ -10,6 +10,7 @@
 import type {ServerWebSocket} from 'bun'
 import {randomBytes} from 'node:crypto'
 import {mkdirSync, writeFileSync} from 'node:fs'
+import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -818,6 +819,53 @@ export class Daemon {
   // HTTP
   // ----
 
+  // Single-use 60-second browser bootstrap grants (?g=<32hex>), stored under
+  // <data>/grants/ (mode 0700/0600) so long-lived tokens never appear in URLs,
+  // browser history, or error screenshots.
+  async issueGrant(ttlMs = 60_000): Promise<string> {
+    const dir = join(this.cfg.data, 'grants')
+    await mkdir(dir, {recursive: true, mode: 0o700})
+    const code = randomBytes(16).toString('hex')
+    await writeFile(join(dir, code), `${Date.now() + ttlMs}\n`, {mode: 0o600})
+    // Best-effort cleanup of stale grant files in the background.
+    void this.pruneExpiredGrants(dir)
+    return code
+  }
+
+  private async pruneExpiredGrants(dir: string): Promise<void> {
+    try {
+      const files = await readdir(dir)
+      const now = Date.now()
+      for (const f of files) {
+        if (!/^[0-9a-f]{32}$/.test(f)) continue
+        const p = join(dir, f)
+        try {
+          const exp = Number((await readFile(p, 'utf8')).trim())
+          if (!Number.isFinite(exp) || exp < now - 30_000) await unlink(p)
+        } catch {}
+      }
+    } catch {}
+  }
+
+  async consumeGrant(code: string): Promise<boolean> {
+    if (!/^[0-9a-f]{32}$/.test(code)) return false
+    const p = join(this.cfg.data, 'grants', code)
+    let raw = ''
+    try {
+      raw = await readFile(p, 'utf8')
+    } catch {
+      return false
+    }
+    try {
+      await unlink(p)
+    } catch {
+      // Another concurrent request already consumed this single-use grant.
+      return false
+    }
+    const exp = Number(raw.trim())
+    return Number.isFinite(exp) && exp >= Date.now()
+  }
+
   // Pairing a phone: the app writes a one-time code to pair.txt (and wipes it
   // after ten minutes); the phone trades it for its token here, once — the
   // file is wiped as the token goes out. The QR never carries the token.
@@ -1032,6 +1080,11 @@ export class Daemon {
         return ok(await Hc.listStopped(c.core))
       case '/api/desktops':
         return ok(JSON.stringify({ok: true, desktops: await this.voxl.listStatus()}))
+      case '/api/desktops/launch': {
+        const machine = t('machine') || 'this-mac'
+        const res = await this.voxl.resolveLaunch(machine, c.port, () => this.issueGrant())
+        return ok(JSON.stringify(res))
+      }
       case '/api/desktops/start': {
         const machine = t('machine') || 'this-mac'
         const readOnly = isTrue(t('readOnly'))
@@ -1055,6 +1108,11 @@ export class Daemon {
       }
       case '/api/auth/cookie':
         return ok('{"ok":true}')
+      case '/api/auth/grant': {
+        const grant = await this.issueGrant()
+        const baseUrl = (await this.voxl.localTailscaleServeUrl(c.port)) ?? `http://127.0.0.1:${c.port}`
+        return ok(JSON.stringify({ok: true, grant, baseUrl, url: `${baseUrl}/?g=${grant}`}))
+      }
       case '/api/upload': {
         const dataUrl = t('dataUrl')
         const rawName = t('name') || 'image.png'
@@ -1099,6 +1157,25 @@ export class Daemon {
     const url = new URL(req.url)
     const pathname = url.pathname
     const auth = this.authenticateRequest(req)
+
+    // One-time grant bootstrap redirect: GET /?g=<32hex> or /desktop/<m>/?g=<32hex>
+    // atomically consumes the single-use grant, sets an HttpOnly session cookie,
+    // and redirects to the clean URL (never exposing permanent tokens in URLs).
+    const queryGrant = url.searchParams.get('g')?.trim() ?? ''
+    if (req.method === 'GET' && queryGrant && !pathname.startsWith('/api/') && !pathname.startsWith('/ws/')) {
+      const granted = await this.consumeGrant(queryGrant)
+      if (granted || auth.authenticated) {
+        const clean = new URL(req.url)
+        clean.searchParams.delete('g')
+        if (/^\/desktop\/[^/]+$/.test(clean.pathname)) clean.pathname += '/'
+        const headers: Record<string, string> = {
+          location: clean.pathname + clean.search,
+          'cache-control': 'no-store',
+        }
+        if (granted) headers['set-cookie'] = Http.buildSessionCookie(this.cfg.token, Http.isSecureRequest(req))
+        return new Response(null, {status: 302, headers})
+      }
+    }
 
     // Bootstrap redirect: GET /?t=<token> or /desktop/<m>/?t=<token> sets an
     // HttpOnly session cookie and strips ?t= from the URL bar.
@@ -1390,11 +1467,13 @@ const ENDPOINTS = new Set([
   '/api/gate/config',
   '/api/gate/veto',
   '/api/desktops',
+  '/api/desktops/launch',
   '/api/desktops/start',
   '/api/desktops/stop',
   '/api/desktops/stats',
   '/api/desktops/permissions',
   '/api/auth/cookie',
+  '/api/auth/grant',
   '/api/upload',
 ])
 

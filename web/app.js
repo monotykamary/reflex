@@ -367,23 +367,45 @@
   }
 
   async function startDesktop(machine, {readOnly = false, fullTab = false} = {}) {
+    // Pre-open the tab synchronously inside the click gesture so Safari /
+    // Chromium never block a direct cross-host URL as a popup after await.
+    const tabWin = fullTab ? window.open('about:blank', '_blank') : null
     startingMachines.add(machine)
     render()
     try {
+      // Direct-first for full-tab remote launches: hit the remote Mac's own
+      // Tailscale HTTPS Reflex endpoint directly (zero SSH tunnel, survives
+      // this hub Mac sleeping) whenever it's running Reflex over Tailscale.
+      if (fullTab && !readOnly && machine !== 'this-mac') {
+        try {
+          const launch = await api('/api/desktops/launch', {machine})
+          if (launch.ok && launch.mode === 'direct' && launch.url) {
+            startingMachines.delete(machine)
+            await refreshDesktops(true)
+            if (tabWin && !tabWin.closed) tabWin.location.href = launch.url
+            else window.open(launch.url, '_blank')
+            return
+          }
+        } catch {}
+      }
       const res = await api('/api/desktops/start', {machine, readOnly})
       startingMachines.delete(machine)
       await refreshDesktops(true)
       if (!res.ok) {
+        if (tabWin && !tabWin.closed) tabWin.close()
         toast(res.error || 'Could not start desktop stream', {bad: true})
         return
       }
       const id = res.machine || machine
       if (fullTab) {
-        window.open(`/desktop/${encodeURIComponent(id)}/`, '_blank')
+        const proxyUrl = `/desktop/${encodeURIComponent(id)}/`
+        if (tabWin && !tabWin.closed) tabWin.location.href = proxyUrl
+        else window.open(proxyUrl, '_blank')
       } else {
         openDesktopViewer(id)
       }
     } catch (err) {
+      if (tabWin && !tabWin.closed) tabWin.close()
       startingMachines.delete(machine)
       render()
       toast('Could not start stream: ' + (err.message || err), {bad: true})
@@ -828,7 +850,7 @@
             </div>
             <div class="dcard-meta">
               <b>${esc(d.name || d.id)}</b>
-              <span>${d.local ? 'This Mac · local sidecar' : `Remote Mac · ${esc(d.host || d.id)}`}${d.model ? ` · ${esc(d.model)}` : ''}</span>
+              <span>${d.local ? 'This Mac · local sidecar' : d.directUrl ? `Direct · ${esc(new URL(d.directUrl).host)}` : `Remote Mac · ${esc(d.host || d.id)}`}${d.model ? ` · ${esc(d.model)}` : ''}</span>
             </div>
           </div>
           <div class="dcard-status">${esc(statusLine)}${d.readOnly ? ' · Watch only' : ''}</div>

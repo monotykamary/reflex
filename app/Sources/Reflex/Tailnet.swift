@@ -280,38 +280,57 @@ final class TailnetState: ObservableObject {
 
 /// Opens Reflex's web app or a Mac's desktop stream (voxl) in the browser at
 /// top level so Chromium Fullscreen Keyboard Lock and WebCodecs work natively.
-/// Prefers the Mac's Tailscale HTTPS URL (auto-provisioning Tailscale Serve
-/// when available), falling back to `http://127.0.0.1:<port>` only when
-/// Tailscale HTTPS is unavailable.
+///
+/// Direct-First:
+/// - For remote Macs running Reflex + Tailscale Serve HTTPS, opens that Mac's
+///   own `https://<remote>.ts.net/desktop/this-mac/?g=<one-time>` URL directly
+///   (zero SSH tunnel, zero hairpinning through this Mac, survives this Mac
+///   sleeping).
+/// - Falls back to this Mac's `/desktop/<machine>/?g=<one-time>` SSH-tunneled
+///   proxy when the remote Mac isn't serving Reflex directly.
 @MainActor
 enum DesktopStream {
     static func open(_ machine: String = "this-mac") {
+        AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
-        openPath("/desktop/\(encoded)/")
+        let port = Settings.shared.port
+        Task {
+            if let res = await Client.local.desktopLaunch(machine),
+               res.ok, let raw = res.url, let url = URL(string: raw) {
+                NSWorkspace.shared.open(url)
+                return
+            }
+            await openLocalFallback(path: "/desktop/\(encoded)/", port: port)
+        }
     }
 
     static func openWebApp() {
-        openPath("/")
+        AppDelegate.current?.dismissOverlays()
+        let port = Settings.shared.port
+        Task {
+            if let res = await Client.local.authGrant(),
+               res.ok, let raw = res.url, let url = URL(string: raw) {
+                NSWorkspace.shared.open(url)
+                return
+            }
+            await openLocalFallback(path: "/", port: port)
+        }
     }
 
-    private static func openPath(_ path: String) {
-        AppDelegate.current?.dismissOverlays()
+    private static func openLocalFallback(path: String, port: Int) async {
         let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
         let suffix = "\(path)?t=\(token)"
         if let base = TailnetState.shared.httpsURL, let url = URL(string: base + suffix) {
             NSWorkspace.shared.open(url)
             return
         }
-        let port = Settings.shared.port
-        Task {
-            let res = await Blocking.run { Tailnet.ensureHTTPS(localPort: port) }
-            if res.url != nil || res.error != nil {
-                TailnetState.shared.recordHTTPS(url: res.url, port: res.port, error: res.error)
-            }
-            let resolved = res.url ?? "http://127.0.0.1:\(port)"
-            if let url = URL(string: resolved + suffix) {
-                NSWorkspace.shared.open(url)
-            }
+        let res = await Blocking.run { Tailnet.ensureHTTPS(localPort: port) }
+        if res.url != nil || res.error != nil {
+            TailnetState.shared.recordHTTPS(url: res.url, port: res.port, error: res.error)
+        }
+        let resolved = res.url ?? "http://127.0.0.1:\(port)"
+        if let url = URL(string: resolved + suffix) {
+            NSWorkspace.shared.open(url)
         }
     }
 

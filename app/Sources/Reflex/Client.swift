@@ -155,6 +155,42 @@ struct Client {
     func gateVeto(_ pane: String) async {
         await post("/api/gate/veto", ["pane": pane])
     }
+
+    struct DesktopLaunchResponse: Decodable {
+        var ok: Bool
+        var mode: String?
+        var machine: String?
+        var baseUrl: String?
+        var cleanUrl: String?
+        var url: String?
+        var error: String?
+    }
+
+    struct AuthGrantResponse: Decodable {
+        var ok: Bool
+        var grant: String?
+        var baseUrl: String?
+        var url: String?
+    }
+
+    /// Resolve the best URL to stream a Mac: direct to the remote Mac's own
+    /// Tailscale HTTPS Reflex endpoint with a single-use grant when available,
+    /// falling back to this Mac's SSH-tunneled `/desktop/<machine>/` proxy.
+    func desktopLaunch(_ machine: String) async -> DesktopLaunchResponse? {
+        var r = request("/api/desktops/launch", body: ["machine": machine])
+        r.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return try? JSONDecoder().decode(DesktopLaunchResponse.self, from: data)
+    }
+
+    /// Mint a 60-second single-use browser bootstrap grant (`?g=`) so opening
+    /// the web app never places the permanent daemon token in the URL bar.
+    func authGrant() async -> AuthGrantResponse? {
+        var r = request("/api/auth/grant", body: [:])
+        r.timeoutInterval = 5
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return try? JSONDecoder().decode(AuthGrantResponse.self, from: data)
+    }
 }
 
 @MainActor

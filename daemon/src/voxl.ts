@@ -94,7 +94,91 @@ export type DesktopStatus = {
   error: string
   accessibilityWarning: boolean
   url: string
+  directUrl: string
 }
+
+export type LaunchResult =
+  | {ok: true; mode: 'local' | 'direct' | 'proxy'; machine: string; baseUrl: string; cleanUrl: string; url: string}
+  | {ok: false; error: string}
+
+const TAILSCALE_CLIS = (home: string) => [
+  '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+  '/opt/homebrew/bin/tailscale',
+  '/usr/local/bin/tailscale',
+  join(home, '.local/bin/tailscale'),
+  join(home, 'go/bin/tailscale'),
+]
+
+/**
+ * Parse `tailscale serve status --json` and return the HTTPS URL forwarding
+ * to `127.0.0.1:<localPort>` (or localhost / [::1]), or null if none.
+ */
+export function parseTailscaleServeUrl(serveJson: string, localPort: number): string | null {
+  let root: Record<string, unknown>
+  try {
+    root = JSON.parse(serveJson) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  const web = root?.Web
+  if (!web || typeof web !== 'object') return null
+  const want = new Set([`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`, `http://[::1]:${localPort}`])
+  for (const [hostPort, entry] of Object.entries(web as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue
+    const handlers = (entry as Record<string, unknown>).Handlers
+    if (!handlers || typeof handlers !== 'object') continue
+    const idx = hostPort.lastIndexOf(':')
+    if (idx <= 0) continue
+    const host = hostPort.slice(0, idx)
+    const port = Number(hostPort.slice(idx + 1))
+    if (!host || !Number.isFinite(port) || port <= 0) continue
+    for (const h of Object.values(handlers as Record<string, unknown>)) {
+      if (!h || typeof h !== 'object') continue
+      const proxy = String((h as Record<string, unknown>).Proxy ?? '').trim().replace(/\/+$/, '')
+      if (want.has(proxy)) {
+        return port === 443 ? `https://${host}` : `https://${host}:${port}`
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Returns true when `version` (e.g. "0.1.143") supports single-use `?g=`
+ * desktop bootstrap grants (introduced in 0.1.143).
+ */
+export function supportsDesktopGrant(version: string): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())
+  if (!m) return false
+  const major = Number(m[1])
+  const minor = Number(m[2])
+  const patch = Number(m[3])
+  if (major !== 0) return major > 0
+  if (minor !== 1) return minor > 1
+  return patch >= 143
+}
+
+const REMOTE_DIRECT_LAUNCH_SCRIPT = [
+  'set -u',
+  'code="$1"',
+  'exp="$2"',
+  'port=$(defaults read dev.reflex.app port 2>/dev/null || echo 47823)',
+  'case "$port" in ""|*[!0-9]*) port=47823 ;; esac',
+  'health=$(curl -fsS -m 1 "http://127.0.0.1:$port/api/health" 2>/dev/null || true)',
+  'case "$health" in *\'"reflexd"\'*) ;; *) echo "NO_REFLEXD"; exit 0 ;; esac',
+  'ts=""',
+  'for c in /Applications/Tailscale.app/Contents/MacOS/Tailscale /opt/homebrew/bin/tailscale /usr/local/bin/tailscale "$HOME/.local/bin/tailscale" "$HOME/go/bin/tailscale"; do',
+  '  if [ -x "$c" ]; then ts="$c"; break; fi',
+  'done',
+  '[ -n "$ts" ] || { echo "NO_TAILSCALE"; exit 0; }',
+  'serve=$("$ts" serve status --json 2>/dev/null || echo "{}")',
+  'ver=$(defaults read /Applications/Reflex.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo "")',
+  'printf "PORT=%s\\nVER=%s\\nSERVE_BEGIN\\n%s\\nSERVE_END\\n" "$port" "$ver" "$serve"',
+  'dir="$HOME/Library/Application Support/Reflex/grants"',
+  'mkdir -p "$dir" && chmod 700 "$dir"',
+  'umask 077',
+  'printf "%s\\n" "$exp" > "$dir/$code"',
+].join('\n') + '\n'
 
 export type VoxlWsBridge = {
   machineId: string
@@ -215,7 +299,9 @@ export class VoxlManager {
   private idleTimer: ReturnType<typeof setInterval> | null = null
   private localNameCache: string | null = null
   private localVersionCache: {checkedAt: number; installed: boolean; version: string} | null = null
+  private localServeCache: {checkedAt: number; port: number; url: string | null} | null = null
   private remoteProbeCache = new Map<string, {checkedAt: number; installed: boolean; version: string; os: 'macos' | 'linux' | 'unknown'; model: string}>()
+  private remoteDirectCache = new Map<string, {checkedAt: number; baseUrl: string}>()
 
   constructor(
     private readonly cfg: {
@@ -317,12 +403,97 @@ export class VoxlManager {
     return out
   }
 
+  async localTailscaleServeUrl(localPort: number): Promise<string | null> {
+    const now = Date.now()
+    if (this.localServeCache && this.localServeCache.port === localPort && now - this.localServeCache.checkedAt < 15_000) {
+      return this.localServeCache.url
+    }
+    let resolved: string | null = null
+    for (const cli of TAILSCALE_CLIS(this.cfg.home)) {
+      if (!existsSync(cli)) continue
+      const r = await Host.run(cli, ['serve', 'status', '--json'], '', 65536, 2000)
+      if (r.ok && r.v.status === 0) {
+        resolved = parseTailscaleServeUrl(r.v.out, localPort)
+        if (resolved) break
+      }
+    }
+    this.localServeCache = {checkedAt: now, port: localPort, url: resolved}
+    return resolved
+  }
+
+  /**
+   * Resolve the best URL to launch a desktop stream:
+   * - `this-mac`: local Tailscale HTTPS URL (or loopback) with a 60 s one-time grant.
+   * - remote Mac: DIRECT to that Mac's own Tailscale HTTPS Reflex endpoint
+   *   (zero SSH tunnel, zero hairpinning through this Mac) with a 60 s one-time
+   *   grant whenever Reflex 0.1.143+ & Tailscale Serve are running there;
+   *   otherwise falls back seamlessly to this Mac's SSH-tunneled `/desktop/<m>/` proxy.
+   */
+  async resolveLaunch(
+    rawMachine: string,
+    localPort: number,
+    issueLocalGrant: () => Promise<string>,
+  ): Promise<LaunchResult> {
+    const id = normalizeMachineId(rawMachine)
+    if (!id) return {ok: false, error: 'Invalid machine name'}
+    const machines = await this.discoverMachines()
+    const machine = machines.find((m) => m.id === id)
+    if (!machine) return {ok: false, error: `Unknown machine: ${id}`}
+
+    if (machine.local) {
+      const localBase = (await this.localTailscaleServeUrl(localPort)) ?? `http://127.0.0.1:${localPort}`
+      const grant = await issueLocalGrant()
+      const cleanUrl = `${localBase}/desktop/${LOCAL_DESKTOP_ID}/`
+      return {ok: true, mode: 'local', machine: LOCAL_DESKTOP_ID, baseUrl: localBase, cleanUrl, url: `${cleanUrl}?g=${grant}`}
+    }
+
+    if (machine.online && machine.target) {
+      const direct = await this.probeAndGrantRemote(machine.id, machine.target)
+      if (direct) {
+        const cleanUrl = `${direct.baseUrl}/desktop/${LOCAL_DESKTOP_ID}/`
+        return {ok: true, mode: 'direct', machine: machine.id, baseUrl: direct.baseUrl, cleanUrl, url: `${cleanUrl}?g=${direct.grant}`}
+      }
+    }
+
+    // Fallback: SSH-tunneled hub proxy through this Mac's reflexd.
+    const localBase = (await this.localTailscaleServeUrl(localPort)) ?? `http://127.0.0.1:${localPort}`
+    const grant = await issueLocalGrant()
+    const cleanUrl = `${localBase}/desktop/${encodeURIComponent(machine.id)}/`
+    return {ok: true, mode: 'proxy', machine: machine.id, baseUrl: localBase, cleanUrl, url: `${cleanUrl}?g=${grant}`}
+  }
+
+  private async probeAndGrantRemote(machineId: string, target: string): Promise<{baseUrl: string; grant: string} | null> {
+    const grant = randomBytes(16).toString('hex')
+    const expiresAt = String(Date.now() + 60_000)
+    const r = await Host.run(
+      '/usr/bin/ssh',
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', target, '--', '/bin/sh', '-s', '--', grant, expiresAt],
+      REMOTE_DIRECT_LAUNCH_SCRIPT,
+      65536,
+      6000,
+    )
+    if (!r.ok || r.v.status !== 0) return null
+    const out = r.v.out
+    const portMatch = /^PORT=(\d+)$/m.exec(out)
+    const verMatch = /^VER=(.*)$/m.exec(out)
+    const serveMatch = /SERVE_BEGIN\n([\s\S]*?)\nSERVE_END/.exec(out)
+    if (!portMatch || !verMatch || !serveMatch) return null
+    const port = Number(portMatch[1])
+    const ver = verMatch[1]!.trim()
+    if (!supportsDesktopGrant(ver)) return null
+    const baseUrl = parseTailscaleServeUrl(serveMatch[1]!, port)
+    if (!baseUrl) return null
+    this.remoteDirectCache.set(machineId, {checkedAt: Date.now(), baseUrl})
+    return {baseUrl, grant}
+  }
+
   async listStatus(): Promise<DesktopStatus[]> {
     const machines = await this.discoverMachines()
     const localInfo = await this.localVoxlInfo()
     return machines.map((m) => {
       const e = this.entries.get(m.id)
       const remoteCache = !m.local ? this.remoteProbeCache.get(m.id) : undefined
+      const directBase = !m.local ? this.remoteDirectCache.get(m.id)?.baseUrl : undefined
       return {
         id: m.id,
         name: m.name,
@@ -339,6 +510,7 @@ export class VoxlManager {
         error: e?.errorMessage ?? '',
         accessibilityWarning: e?.accessibilityWarning ?? false,
         url: `/desktop/${encodeURIComponent(m.id)}/`,
+        directUrl: directBase ? `${directBase}/desktop/${LOCAL_DESKTOP_ID}/` : '',
       }
     })
   }
