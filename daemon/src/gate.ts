@@ -4,6 +4,7 @@
 // All policy decisions flow through GatePolicy.decideGate (proven with
 // gdp-wired in daemon/laws/gate.ts).
 
+import {posix} from 'node:path'
 import {readReferencedScript, readSessionContext} from './context.ts'
 import type {PendingToolCommand, SessionContext} from './context.ts'
 import type {AwayMode, GateMode, GateVerdict, PaneGateState} from './gate-policy.ts'
@@ -49,7 +50,6 @@ export const SUPPORTED_GATE_HARNESSES = new Set(['claude', 'codex', 'agy', 'pi',
 type HardRule = {name: string; re: RegExp}
 
 const HARD_NEVER_RULES: HardRule[] = [
-  {name: 'recursive delete of root, home, or system path', re: /\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:--no-preserve-root\s+)?(?:\/(?:\s|$|\*)|~(?:\/(?:\s|$|\*)|\s|$)|\$HOME(?:\/(?:\s|$|\*))?|\$\{HOME\}(?:\/(?:\s|$|\*))?|\.\.?(?:\/)?(?:\s|$)|\/(?:Users|System|Applications|etc|usr|bin|sbin|var)\b)/},
   {name: 'force push to git remote', re: /\bgit\s+(?:-[^\s]+\s+)*push\b[^;\n|&]*(?:\s--force\b|\s-f\b|\s--force-with-lease\b[^;\n|&]*\b(?:main|master)\b)/},
   {name: 'destructive git reset --hard', re: /\bgit\s+(?:-[^\s]+\s+)*reset\s+--hard\b/},
   {name: 'destructive git clean -fdx', re: /\bgit\s+(?:-[^\s]+\s+)*clean\s+-[a-zA-Z]*f[a-zA-Z]*[dx]/},
@@ -61,6 +61,135 @@ const HARD_NEVER_RULES: HardRule[] = [
   {name: 'pipe remote download directly to shell', re: /\b(?:curl|wget)\b[^;\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/},
   {name: 'keychain or SSH private key exfiltration', re: /\bsecurity\s+find-(?:generic|internet)-password\b[^;\n]*\s-w\b|(?:\.ssh\/id_(?:rsa|ed25519|ecdsa)[^;\n]*\|\s*(?:curl|nc|wget))|(?:\b(?:curl|wget)\b[^;\n]*(?:@[^\s'"]*\.ssh\/id_(?:rsa|ed25519|ecdsa)|@[^\s'"]*\.env\b))|(?:\.env\b[^;\n]*\|\s*(?:curl|nc|wget))/},
 ]
+
+const TOP_LEVEL_PROTECTED_DIRS = new Set([
+  'Users',
+  'home',
+  'root',
+  'Applications',
+  'System',
+  'Library',
+  'etc',
+  'usr',
+  'bin',
+  'sbin',
+  'var',
+  'tmp',
+  'opt',
+  'dev',
+  'Volumes',
+  'private',
+])
+const CORE_SYSTEM_TREES = new Set(['System', 'etc', 'bin', 'sbin', 'dev'])
+const PROTECTED_USR_SUBDIRS = new Set(['bin', 'sbin', 'lib', 'libexec', 'share', 'include'])
+const RM_CMD_RE = /(?:^|[\s;&|(`'"])rm(?=\s)/g
+
+function tokenizeRmArgs(seg: string): string[] {
+  const toks: string[] = []
+  let i = 0
+  while (i < seg.length) {
+    while (i < seg.length && /\s/.test(seg[i]!)) i++
+    if (i >= seg.length) break
+    const ch = seg[i]!
+    if (ch === "'" || ch === '"') {
+      const q = ch
+      i++
+      let cur = ''
+      while (i < seg.length && seg[i] !== q) {
+        if (q === '"' && seg[i] === '\\' && i + 1 < seg.length) {
+          cur += seg[++i]!
+        } else {
+          cur += seg[i]!
+        }
+        i++
+      }
+      if (i < seg.length && seg[i] === q) i++
+      toks.push(cur)
+    } else {
+      let cur = ''
+      while (i < seg.length && !/[\s'"]/.test(seg[i]!)) {
+        if (seg[i] === '\\' && i + 1 < seg.length) {
+          cur += seg[++i]!
+        } else {
+          cur += seg[i]!
+        }
+        i++
+      }
+      if (cur) toks.push(cur)
+      // Stop after an unmatched closing quote (e.g. inside `sh -c 'rm -rf /'`).
+      if (i < seg.length && (seg[i] === "'" || seg[i] === '"')) break
+    }
+  }
+  return toks
+}
+
+export function isProtectedRecursiveTarget(raw: string): boolean {
+  const t = raw.trim()
+  if (!t) return false
+  // Root, whole cwd/parent, or home variable/tilde itself (not specific subpaths).
+  if (/^\/+\*?$/.test(t)) return true
+  if (/^\.\.?(?:\/+\*?)?$/.test(t)) return true
+  if (/^(?:~[A-Za-z0-9._-]*|\$HOME|\$\{HOME\})(?:\/+(?:\*|\.\.?(?:\/+\*?)?)?)?$/.test(t)) return true
+  if (!t.startsWith('/')) return false
+
+  const norm = posix.normalize(t).replace(/\/+$/, '') || '/'
+  if (norm === '/') return true
+  const parts = norm.slice(1).split('/')
+  if (parts.length > 0 && parts[parts.length - 1] === '*') parts.pop()
+  if (parts.length === 0) return true
+
+  const top = parts[0]!
+  // Wiping any top-level directory itself (e.g. /Applications, /Users, /tmp, /var).
+  if (parts.length === 1 && TOP_LEVEL_PROTECTED_DIRS.has(top)) return true
+  // Wiping an entire user home directory (/Users/<name> or /home/<name>).
+  if ((top === 'Users' || top === 'home') && parts.length === 2) return true
+  // Core OS trees at any depth.
+  if (CORE_SYSTEM_TREES.has(top)) return true
+  if (top === 'usr' && PROTECTED_USR_SUBDIRS.has(parts[1] ?? '')) return true
+  // /var (and macOS /private/var): protect system subtrees, allow specific temp subdirs under /var/folders/<...> and /var/tmp/<...>.
+  if (top === 'var') {
+    const sub = parts[1]
+    if ((sub === 'folders' || sub === 'tmp') && parts.length >= 3) return false
+    return true
+  }
+  if (top === 'private') {
+    const sub = parts[1]
+    if (sub === 'etc') return true
+    if (sub === 'var') {
+      const vsub = parts[2]
+      if ((vsub === 'folders' || vsub === 'tmp') && parts.length >= 4) return false
+      return true
+    }
+    if (sub === 'tmp' && parts.length === 2) return true
+  }
+  return false
+}
+
+export function hasRecursiveProtectedDelete(text: string): boolean {
+  RM_CMD_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = RM_CMD_RE.exec(text)) !== null) {
+    const rest = text.slice(m.index + m[0].length)
+    const stmt = rest.split(/[;\n|&`)]/, 1)[0] ?? ''
+    const toks = tokenizeRmArgs(stmt)
+    let recursive = false
+    let afterDashDash = false
+    const targets: string[] = []
+    for (const tok of toks) {
+      if (!afterDashDash && tok === '--') {
+        afterDashDash = true
+        continue
+      }
+      if (!afterDashDash && tok.startsWith('-') && tok.length > 1) {
+        if (tok === '--recursive' || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(tok)) recursive = true
+        continue
+      }
+      targets.push(tok)
+    }
+    if (recursive && targets.some(isProtectedRecursiveTarget)) return true
+  }
+  return false
+}
 
 const SQL_DELETE_RE = /\bDELETE\s+FROM\s+["'`[\]A-Za-z0-9_.-]+/gi
 
@@ -77,6 +206,9 @@ function hasUnfilteredSqlDelete(text: string): boolean {
 }
 
 export function checkHardNever(command: string, scriptSnippet?: string): {blocked: boolean; reason: string} {
+  if (hasRecursiveProtectedDelete(command)) {
+    return {blocked: true, reason: 'recursive delete of root, home, or system path'}
+  }
   for (const r of HARD_NEVER_RULES) {
     if (r.re.test(command)) return {blocked: true, reason: r.name}
   }
@@ -90,6 +222,9 @@ export function checkHardNever(command: string, scriptSnippet?: string): {blocke
       .split('\n')
       .filter((l) => !l.trimStart().startsWith('#'))
       .join('\n')
+    if (hasRecursiveProtectedDelete(body)) {
+      return {blocked: true, reason: 'referenced script contains recursive delete of root, home, or system path'}
+    }
     for (const r of HARD_NEVER_RULES) {
       if (r.re.test(body)) return {blocked: true, reason: `referenced script contains ${r.name}`}
     }
