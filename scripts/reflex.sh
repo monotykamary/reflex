@@ -1412,7 +1412,7 @@ DIGEST='
   sub digest { my $p = shift; (my $f = $p) =~ s/^~/$ENV{HOME}/;
     open my $fh, "<", $f or return ""; local $/; binmode $fh; my $raw = <$fh>;
     if ($f =~ /\.json$/) { my $j = eval { JSON::PP->new->decode($raw) };
-      return "j:" . sha256_hex(JSON::PP->new->canonical->encode(strip($j))) if ref $j eq "HASH" }
+      return "j:" . sha256_hex(JSON::PP->new->utf8->canonical->encode(strip($j))) if ref $j eq "HASH" }
     return sha256_hex($raw) }'
 
 hashes() { # the inputs' hashes, as JSON
