@@ -117,6 +117,7 @@ struct RoutingPane: View {
 
     // Permission guard & memory expansion state
     @State private var showAllDecisions = false
+    @State private var deferredOnly = false
     @State private var expandedDecisionID: String?
     @State private var memoryExpanded = false
     @State private var confirmingForget = false
@@ -701,17 +702,39 @@ struct RoutingPane: View {
     }
 
     @ViewBuilder private var recentDecisionsView: some View {
-        let recent = store.gateStatus?.recent ?? []
+        let allRecent = store.gateStatus?.recent ?? []
+        let deferredCount = allRecent.filter { $0.rawVerdict == "defer" || $0.rawVerdict == "reject_hard" }.count
+        let recent = deferredOnly ? allRecent.filter { $0.rawVerdict == "defer" || $0.rawVerdict == "reject_hard" } : allRecent
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("Recent decisions")
                     .font(.system(size: 12, weight: .medium))
-                if !recent.isEmpty {
-                    Text("\(recent.count)")
+                if let total = store.gateStatus?.counts?.total, total > 0 {
+                    Text("\(total)")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Color.primary.opacity(0.07), in: Capsule())
+                        .help("Persisted across restarts for running sessions (agents can inspect via `reflex gate log`)")
+                } else if !allRecent.isEmpty {
+                    Text("\(allRecent.count)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                }
+                if deferredCount > 0 || deferredOnly {
+                    Button {
+                        withAnimation(Motion.micro) { deferredOnly.toggle() }
+                    } label: {
+                        Text(deferredOnly ? "Deferred (\(deferredCount))" : "Deferred only")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(deferredOnly ? Tone.route : .secondary)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background((deferredOnly ? Tone.route : Color.primary).opacity(deferredOnly ? 0.14 : 0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show only deferred and blocked decisions (CLI: `reflex gate deferred`)")
                 }
                 Spacer()
                 Button {
@@ -726,7 +749,9 @@ struct RoutingPane: View {
             }
 
             if recent.isEmpty {
-                Text("No permission prompts evaluated yet. Decisions appear here live as agents run.")
+                Text(deferredOnly
+                     ? "No deferred or blocked decisions in the recent log."
+                     : "No permission prompts evaluated yet. Decisions appear here live and persist for running sessions (`reflex gate log`).")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             } else {
@@ -1194,6 +1219,20 @@ private struct GateDecisionRow: View {
                     .padding(.horizontal, 8).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+
+            if expanded {
+                let metaParts = [
+                    event.pane.isEmpty ? nil : event.pane,
+                    event.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent },
+                    event.session.flatMap { $0.isEmpty ? nil : String($0.prefix(12)) },
+                ].compactMap { $0 }
+                if !metaParts.isEmpty {
+                    Text(metaParts.joined(separator: " · "))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .textSelection(.enabled)
+                }
             }
 
             if !event.reason.isEmpty {

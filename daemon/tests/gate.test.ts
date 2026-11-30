@@ -12,8 +12,8 @@ import {
   readUserGlobalRules,
 } from '../src/context.ts'
 import * as Core from '../src/core.ts'
-import {analyzeScreenPrompt, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate} from '../src/gate.ts'
-import {EMPTY_PANE_GATE} from '../src/gate-policy.ts'
+import {analyzeScreenPrompt, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate, sameBlockedPrompt} from '../src/gate.ts'
+import {EMPTY_PANE_GATE, GATE_LOG_TTL_APPROVE_MS, GATE_LOG_TTL_ASK_MS, GATE_LOG_TTL_DEFER_MS, gateLogPriority, shouldRetainGateLog} from '../src/gate-policy.ts'
 
 test('hard-never deterministic guardrails block catastrophic commands and scripts', () => {
   expect(checkHardNever('rm -rf /').blocked).toBe(true)
@@ -1084,4 +1084,62 @@ test('Claude Code 2.1+ dashed Bash/Run command boxes strip borders, descriptions
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('wrapped Bash(...) fallback marks truncated and sameBlockedPrompt ignores parallel tool/timer noise', () => {
+  const screen1 = [
+    '  └ Allowed by auto mode',
+    '⏺ Bash(cd /Users/dev/linkme/demo-next; git',
+    '  show --stat HEAD | tail -8; ls ../documents/handoff/',
+    '  demo-deploy.lock...)',
+    '  └ Waiting...',
+    '  Reading 2 files... (ctrl+o to expand)',
+    '  └ documents/handoff/after-390-dark-card.png',
+    '────────────────────────────────────────────────────────────────────────────────',
+    'Allow this action for this session',
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. No',
+    'Esc to cancel · Tab to amend',
+  ].join('\n')
+
+  const screen2 = [
+    '  └ Allowed by auto mode',
+    '⏺ Bash(cd /Users/dev/linkme/demo-next; git',
+    '  show --stat HEAD | tail -8; ls ../documents/handoff/',
+    '  demo-deploy.lock...)',
+    '  └ Waiting... (for 12s)',
+    '  Read 2 files (ctrl+o to expand)',
+    '────────────────────────────────────────────────────────────────────────────────',
+    'Allow this action for this session',
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. No',
+    'Esc to cancel · Tab to amend',
+  ].join('\n')
+
+  const screenNoRule = screen1.replace('────────────────────────────────────────────────────────────────────────────────\n', '')
+  const aNoRule = analyzeScreenPrompt(screenNoRule, Core.options(screenNoRule, 't14k'))
+  expect(aNoRule.isPermissionPrompt).toBe(true)
+  expect(aNoRule.truncated).toBe(true)
+  expect(aNoRule.command).toContain('demo-deploy.lock...)')
+
+  // Parallel tool output above the rule changed, but the prompt itself stayed identical.
+  expect(sameBlockedPrompt(screen1, Core.options(screen1, 't14k'), screen2, Core.options(screen2, 't14k'))).toBe(true)
+
+  // Different prompt below the rule must NOT match as the same prompt.
+  const screenOther = screen2.replace('Allow this action for this session', 'Delete production bucket')
+  expect(sameBlockedPrompt(screen1, Core.options(screen1, 't14k'), screenOther, Core.options(screenOther, 't14k'))).toBe(false)
+
+  // Retention / decay policy boundaries.
+  expect(shouldRetainGateLog({activeSession: true, verdict: 'approve', rawVerdict: 'approve', ageMs: GATE_LOG_TTL_DEFER_MS * 10})).toBe(true)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'approve', rawVerdict: 'approve', ageMs: GATE_LOG_TTL_APPROVE_MS})).toBe(true)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'approve', rawVerdict: 'approve', ageMs: GATE_LOG_TTL_APPROVE_MS + 1})).toBe(false)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'ask', rawVerdict: 'ask', ageMs: GATE_LOG_TTL_ASK_MS})).toBe(true)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'ask', rawVerdict: 'ask', ageMs: GATE_LOG_TTL_ASK_MS + 1})).toBe(false)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'defer', rawVerdict: 'defer', ageMs: GATE_LOG_TTL_DEFER_MS})).toBe(true)
+  expect(shouldRetainGateLog({activeSession: false, verdict: 'defer', rawVerdict: 'defer', ageMs: GATE_LOG_TTL_DEFER_MS + 1})).toBe(false)
+  expect(gateLogPriority(true, 'defer')).toBeGreaterThan(gateLogPriority(true, 'approve'))
+  expect(gateLogPriority(true, 'approve')).toBeGreaterThan(gateLogPriority(false, 'defer'))
+  expect(gateLogPriority(false, 'defer')).toBeGreaterThan(gateLogPriority(false, 'approve'))
 })

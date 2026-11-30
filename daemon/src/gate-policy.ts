@@ -164,3 +164,48 @@ export function shouldMaskBlockedForUi(i: UiMaskInput): boolean {
   }
   return i.pending
 }
+
+// Persisted permission-gate log retention & tiered decay policy.
+// Running sessions keep their logs without age expiration; ended sessions decay
+// by decision importance so deferred/blocked items remain reviewable while routine
+// auto-approvals roll off cleanly.
+export const GATE_LOG_TTL_DEFER_MS = 7 * 24 * 60 * 60 * 1000 // 7 days for defer & reject_hard
+export const GATE_LOG_TTL_ASK_MS = 48 * 60 * 60 * 1000 // 48 hours for ask (escalated)
+export const GATE_LOG_TTL_APPROVE_MS = 24 * 60 * 60 * 1000 // 24 hours for routine approve
+export const GATE_LOG_MAX_ENTRIES = 1000
+export const GATE_LOG_MAX_PER_ACTIVE_SESSION = 200
+
+export function effectiveLogVerdict(verdict: GateVerdict, rawVerdict?: GateVerdict): GateVerdict {
+  return verdict === 'ask' && rawVerdict && rawVerdict !== 'ask' ? rawVerdict : verdict
+}
+
+export function gateLogTtlMs(verdict: GateVerdict, rawVerdict?: GateVerdict): number {
+  const eff = effectiveLogVerdict(verdict, rawVerdict)
+  if (eff === 'defer' || eff === 'reject_hard') return GATE_LOG_TTL_DEFER_MS
+  if (eff === 'ask') return GATE_LOG_TTL_ASK_MS
+  return GATE_LOG_TTL_APPROVE_MS
+}
+
+export type GateLogRetentionInput = {
+  activeSession: boolean
+  verdict: GateVerdict
+  rawVerdict: GateVerdict
+  ageMs: number
+}
+
+export function shouldRetainGateLog(i: GateLogRetentionInput): boolean {
+  if (i.activeSession) return true
+  const age = i.ageMs < 0 ? 0 : i.ageMs
+  return age <= gateLogTtlMs(i.verdict, i.rawVerdict)
+}
+
+// Compaction priority when global or per-session caps are exceeded:
+//   3: active session non-approve (defer / reject_hard / ask)
+//   2: active session routine approve
+//   1: ended session non-approve (defer / reject_hard / ask)
+//   0: ended session routine approve
+export function gateLogPriority(activeSession: boolean, verdict: GateVerdict, rawVerdict?: GateVerdict): number {
+  const important = effectiveLogVerdict(verdict, rawVerdict) !== 'approve'
+  if (activeSession) return important ? 3 : 2
+  return important ? 1 : 0
+}

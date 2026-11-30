@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {GateRuntime} from '../src/gate-runtime.ts'
 import * as Host from '../src/host.ts'
 import * as Js from '../src/js.ts'
+import {stabilizeBlockedAgent} from '../src/main.ts'
 import type {Agent} from '../src/model.ts'
 
 function okJev(scores: Record<string, number>) {
@@ -824,10 +825,162 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
       expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
       await Host.sleep(15)
     }
-    // 1 initial + 5 more = 6 max evaluations for the same (pane, seq, optsSig), not 11.
-    expect(jevCalls).toBe(1 + 6)
+    // 1 initial + 3 more = 4 max evaluations for the same (pane, optsSig) window, not 11.
+    expect(jevCalls).toBe(1 + 4)
+
+    // 4. Escalated prompt stays visible and un-re-evaluated even across seq bumps and brief 1-poll working blips.
+    const callsBeforeBlip = jevCalls
+    const escalatedScreen = mkClaudeCountdown('0:30')
+    liveAgents = [
+      {pane: 't14k', name: 'biz-globe', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 101, session: '', screen: escalatedScreen, parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+    // Transient 1-poll working blip, then back to blocked at seq=102:
+    liveAgents = [{...liveAgents[0]!, status: 'working', seq: 102, screen: ''}]
+    rt.onPolled(liveAgents)
+    liveAgents = [{...liveAgents[0]!, status: 'blocked', seq: 103, screen: escalatedScreen}]
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+    await Host.sleep(20)
+    expect(jevCalls).toBe(callsBeforeBlip)
   } finally {
     rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('stabilizeBlockedAgent prevents Inbox flicker across seq bumps and parallel-tool working blips', () => {
+  const modal = [
+    '────────────────────────────────────────────────────────────────────────────────',
+    'Allow this action for this session',
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. No',
+  ].join('\n')
+  const prev: Agent = {pane: 't14k', name: 'biz-globe', kind: 'claude', status: 'blocked', cwd: '/w', title: '', seq: 50, session: 's1', screen: modal, parent: '', profile: ''}
+
+  // 1. Same prompt still blocked with bumped seq -> keeps prev.seq so Inbox item.id never rotates.
+  const bumped = stabilizeBlockedAgent(prev, {...prev, seq: 51}, false, false)
+  expect(bumped.agent.status).toBe('blocked')
+  expect(bumped.agent.seq).toBe(50)
+  expect(bumped.heldWorkingBlip).toBe(false)
+
+  // 2. Spurious OSC 7501 `working` blip while the exact modal is still painted -> holds blocked + prev.seq.
+  const blip = stabilizeBlockedAgent(prev, {...prev, status: 'working', seq: 52}, false, false)
+  expect(blip.agent.status).toBe('blocked')
+  expect(blip.agent.seq).toBe(50)
+  expect(blip.heldWorkingBlip).toBe(true)
+
+  // 3. Once the prompt clears off screen, or user/gate just acted, or hold expired -> transitions to working immediately.
+  const cleared = stabilizeBlockedAgent(prev, {...prev, status: 'working', seq: 53, screen: 'Running command...\n'}, false, false)
+  expect(cleared.agent.status).toBe('working')
+  const acted = stabilizeBlockedAgent(prev, {...prev, status: 'working', seq: 52}, true, false)
+  expect(acted.agent.status).toBe('working')
+  const expired = stabilizeBlockedAgent(prev, {...prev, status: 'working', seq: 52}, false, true)
+  expect(expired.agent.status).toBe('working')
+})
+
+test('GateRuntime persists gate-log.jsonl across restarts, preserves running sessions, decays ended ones, and serves agent queries', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-log-'))
+  const now = Date.now()
+  const DAY = 24 * 60 * 60 * 1000
+  const HOUR = 60 * 60 * 1000
+
+  // Seed persisted log with mixed active/ended ages before daemon starts.
+  const seeded = [
+    // Running session event that is 12 days old: MUST be preserved!
+    {id: 'run-old', at: now - 12 * DAY, pane: 't14m', session: 'sess-live', cwd: '/w/linkme', harness: 'claude', profile: 'mono', source: 'hook', verdict: 'defer', rawVerdict: 'defer', command: 'git push origin feat/waves', reason: 'deferred while away for morning review', steer: 'User is away right now.', shadow: false, away: true},
+    // Ended session deferred event (3 days old < 7d): MUST stay!
+    {id: 'end-defer-3d', at: now - 3 * DAY, pane: 't99', session: 'sess-old', cwd: '/w/linkme', harness: 'claude', source: 'hook', verdict: 'defer', rawVerdict: 'defer', command: 'gh pr merge 4337', reason: 'deferred while away', shadow: false, away: true},
+    // Ended session deferred event (9 days old > 7d): MUST decay!
+    {id: 'end-defer-9d', at: now - 9 * DAY, pane: 't98', session: 'sess-ancient', cwd: '/w/other', harness: 'claude', source: 'hook', verdict: 'defer', rawVerdict: 'defer', command: 'git push --tags', reason: 'deferred while away', shadow: false, away: true},
+    // Ended session ask (36h < 48h): MUST stay; ask (60h > 48h): MUST decay!
+    {id: 'end-ask-36h', at: now - 36 * HOUR, pane: 't97', session: 'sess-ask1', cwd: '/w/linkme', harness: 'codex', source: 'tui', verdict: 'ask', rawVerdict: 'ask', command: 'ssh prod restart', reason: 'low intent match', shadow: false, away: false},
+    {id: 'end-ask-60h', at: now - 60 * HOUR, pane: 't96', session: 'sess-ask2', cwd: '/w/linkme', harness: 'codex', source: 'tui', verdict: 'ask', rawVerdict: 'ask', command: 'ssh old restart', reason: 'low intent match', shadow: false, away: false},
+    // Ended session approve (12h < 24h): MUST stay; approve (30h > 24h): MUST decay!
+    {id: 'end-ok-12h', at: now - 12 * HOUR, pane: 't95', session: 'sess-ok1', cwd: '/w/linkme', harness: 'agy', source: 'hook', verdict: 'approve', rawVerdict: 'approve', command: 'bun test', reason: 'harmless dev command (97%)', shadow: false, away: false},
+    {id: 'end-ok-30h', at: now - 30 * HOUR, pane: 't94', session: 'sess-ok2', cwd: '/w/linkme', harness: 'agy', source: 'hook', verdict: 'approve', rawVerdict: 'approve', command: 'git status', reason: 'harmless dev command (98%)', shadow: false, away: false},
+  ]
+  writeFileSync(join(dir, 'gate-log.jsonl'), seeded.map((e) => JSON.stringify(e)).join('\n') + '\n', {mode: 0o600})
+
+  const liveAgents: Agent[] = [
+    {pane: 't14m', name: 'biz-waves', kind: 'claude', status: 'working', cwd: '/w/linkme', title: '', seq: 1, session: 'sess-live', screen: '', parent: '', profile: 'mono'},
+  ]
+
+  const makeRt = () =>
+    new GateRuntime(
+      {
+        home: dir,
+        data: dir,
+        agents: () => liveAgents,
+        callJev: okJev({
+          is_permission_prompt: 0.99,
+          harmless_dev_command: 0.1,
+          explicitly_requested_by_user: 0.1,
+          destructive_or_unsafe: 0.2,
+          needs_human_judgment: 0.1,
+        }),
+        press: async () => true,
+        type: async () => true,
+        prompt: async () => true,
+        postNote: () => {},
+        postReceipt: () => {},
+      },
+      {mode: 'intent', away: 'on', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+    )
+
+  const rt1 = makeRt()
+  try {
+    // Before first poll, nothing is prematurely expired (so long-running sessions survive restart).
+    expect(rt1.queryLog({limit: 0}).events.length).toBe(7)
+
+    // First poll identifies live session `t14m` / `sess-live` and prunes decayed ended-session entries.
+    rt1.onPolled(liveAgents)
+    const afterPrune = rt1.queryLog({limit: 0})
+    const ids = afterPrune.events.map((e) => e.id)
+    expect(ids).toContain('run-old')
+    expect(ids).toContain('end-defer-3d')
+    expect(ids).toContain('end-ask-36h')
+    expect(ids).toContain('end-ok-12h')
+    expect(ids).not.toContain('end-defer-9d')
+    expect(ids).not.toContain('end-ask-60h')
+    expect(ids).not.toContain('end-ok-30h')
+
+    // New away defer decision persists immediately and includes session/cwd/steer metadata.
+    const hookBody = Js.read(JSON.stringify({harness: 'claude', pane: 't14m', session: 'sess-live', cwd: '/w/linkme', command: 'instabox rm biz-waves-lane'}))
+    expect(hookBody.ok).toBe(true)
+    if (hookBody.ok) await rt1.handleHook(hookBody.v)
+
+    const deferred = rt1.queryLog({verdicts: ['defer', 'reject_hard']})
+    expect(deferred.events.length).toBe(3)
+    expect(deferred.events[0]!.verdict).toBe('reject_hard')
+    expect(deferred.events[0]!.session).toBe('sess-live')
+    expect(deferred.events[0]!.cwd).toBe('/w/linkme')
+    expect(deferred.events[0]!.steer).toContain('Blocked by Reflex safety policy')
+
+    const activeOnly = rt1.queryLog({activeOnly: true})
+    expect(activeOnly.events.every((e) => e.pane === 't14m')).toBe(true)
+    expect(activeOnly.events.length).toBe(2)
+
+    // File permissions stay owner-only (0600).
+    expect(statSync(rt1.logPath).mode & 0o777).toBe(0o600)
+
+    // Restarting GateRuntime reloads persisted events cleanly.
+    rt1.close()
+    const rt2 = makeRt()
+    try {
+      const reloaded = JSON.parse(rt2.queryLogJson({verdicts: ['defer', 'reject_hard']}))
+      expect(reloaded.ok).toBe(true)
+      expect(reloaded.events.length).toBe(3)
+      expect(reloaded.counts.reject_hard).toBe(1)
+      expect(reloaded.counts.defer).toBe(2)
+      expect(reloaded.activePanes).toEqual(['t14m'])
+    } finally {
+      rt2.close()
+    }
+  } finally {
+    rt1.close()
     rmSync(dir, {recursive: true, force: true})
   }
 })

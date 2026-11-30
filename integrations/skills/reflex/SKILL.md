@@ -1,6 +1,6 @@
 ---
 name: reflex
-description: Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, and fetch files from the Mac that moved it. Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, or when some work would be better on a box of its own (a lane: several agents at once, a heavy loop, work kept apart). Also use it before starting another agent (hc run, a helper, a lane's agents) and whenever the user names a harness profile like claude[work]: agents start in a profile with `reflex profile run`.
+description: Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, fetch files from the Mac that moved it, and inspect Reflex Permission Guard logs (including deferred or blocked commands). Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, when some work would be better on a box of its own (a lane), when checking what Reflex Permission Guard approved, escalated, blocked, or deferred (`reflex gate deferred` / `reflex permissions`), before starting another agent (hc run, a helper, a lane's agents), or whenever the user names a harness profile like claude[work].
 ---
 
 # Moving a session with Reflex
@@ -305,6 +305,30 @@ Rules:
   shows who keeps each and where it is current.
 - Never sign a profile in or out, or make or remove one, unless the user
   asks (`reflex profile login`, `reflex profile rm`).
+
+## Permissions & deferred actions
+
+Reflex's Permission Guard logs every evaluated command (approved, escalated,
+deferred while away, or blocked) to a persisted local log (`gate-log.jsonl`).
+Entries belonging to any **currently running session** persist across daemon
+restarts without age decay; once a session ends, deferred/blocked entries stay
+for **7 days**, escalations for **48 hours**, and routine approvals for
+**24 hours**.
+
+Inspect the permissions list from any Mac or remote box (read-only, no token
+needed):
+
+```sh
+reflex gate deferred                          # everything deferred or blocked (alias: reflex permissions deferred)
+reflex gate deferred --mine                   # deferred/blocked actions in this terminal
+reflex gate deferred --pane t14m --json       # machine-readable JSON for a specific child/sibling pane
+reflex gate log --active                      # all permission events for currently running sessions
+reflex gate log --cwd ~/VCS/app --since 12h   # filter by workspace folder and time window
+reflex gate state                             # current Permission Guard mode, away status, and log counts
+```
+
+Use `--json` when summarizing overnight runs or checking whether a child agent
+had an action deferred for review.
 
 ## When it fails
 

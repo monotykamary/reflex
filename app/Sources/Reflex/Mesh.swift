@@ -124,6 +124,24 @@ final class Bus {
             let up = CoreMachines.known.filter { $0.state == "connected" }.map(\.name)
             let list = (["here (\(Host.current().localizedName ?? "this Mac"), where Reflex runs)"] + up.map { $0 + (Boat.made($0) ? " (\(($0.hasPrefix("lane-") ? "instabox lane" : Sandbox.of($0)?.noun) ?? "sandbox"))" : "") })
             await Boat.reply(m, r.id, ok: true, message: "Machines Reflex reaches:", output: list.joined(separator: "\n"))
+        case "gate_log":
+            // Read-only permission log access for agents on remote machines (`reflex gate log|deferred|state`).
+            var args = r.paths ?? []
+            guard let sub = args.first, ["log", "list", "deferred", "state"].contains(sub) else {
+                await Boat.reply(m, r.id, ok: false, message: "reflex gate log|deferred|state")
+                return
+            }
+            if !pane.isEmpty, let idx = args.firstIndex(of: "--mine") {
+                args.replaceSubrange(idx...idx, with: ["--pane", pane])
+            }
+            Task {
+                do {
+                    let out = try await Boat.reflex(["gate"] + args, timeout: 30)
+                    await Boat.reply(m, r.id, ["ok": 1, "output": out])
+                } catch {
+                    await Boat.reply(m, r.id, ok: false, message: error.localizedDescription)
+                }
+            }
         default:
             await Boat.reply(m, r.id, ok: false, message: "Reflex doesn't know \(r.op)")
         }

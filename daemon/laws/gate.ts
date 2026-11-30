@@ -401,6 +401,90 @@ const uiMaskHeld = () =>
     }),
   }))
 
+// Persisted permission log retention & tiered decay policy.
+const VERDICTS = ['approve', 'defer', 'reject_hard', 'ask'] as const
+const AGE_BANDS = ['le_24h', 'le_48h', 'le_7d', 'gt_7d'] as const
+type LogDecayBug = 'none' | 'drop_active_old' | 'keep_expired_approve' | 'expire_defer_early'
+
+const logRetentionFun = (bug: LogDecayBug = 'none') =>
+  fun('gate log retention')
+    .inputs({
+      activeSession: bool,
+      verdict: oneOf(...VERDICTS),
+      rawVerdict: oneOf(...VERDICTS),
+      ageBand: oneOf(...AGE_BANDS),
+    })
+    .returns(({activeSession, verdict, rawVerdict, ageBand}) => {
+      const effDeferOrHard = verdict
+        .is('defer')
+        .or(verdict.is('reject_hard'))
+        .or(verdict.is('ask').and(rawVerdict.is('defer').or(rawVerdict.is('reject_hard'))))
+      const effAsk = verdict.is('ask').and(rawVerdict.is('ask'))
+      const within24h = ageBand.is('le_24h')
+      const within48h = within24h.or(ageBand.is('le_48h'))
+      const within7d = within48h.or(ageBand.is('le_7d'))
+      const endedKeep = when(
+        effDeferOrHard,
+        bug === 'expire_defer_early' ? within24h : within7d,
+        when(effAsk, within48h, bug === 'keep_expired_approve' ? within7d : within24h),
+      )
+      return {
+        retain: bug === 'drop_active_old' ? endedKeep : activeSession.or(endedKeep),
+      }
+    })
+
+const logRetention = logRetentionFun()
+const activeNeverDecays = logRetention.law(
+  'running_session_never_decays: events from a currently running session never expire by age',
+  ({activeSession}) => [activeSession],
+  ({retain}) => retain,
+)
+const deferKept7d = logRetention.law(
+  'ended_defer_kept_7d: deferred and blocked entries stay reviewable for 7 days',
+  ({verdict, ageBand}) => [verdict.is('defer').or(verdict.is('reject_hard')), ageBand.is('gt_7d').not()],
+  ({retain}) => retain,
+)
+const deferDecaysAfter7d = logRetention.law(
+  'ended_defer_decays_after_7d: ended-session deferred and blocked entries expire past 7 days',
+  ({activeSession, verdict, ageBand}) => [activeSession.not(), verdict.is('defer').or(verdict.is('reject_hard')), ageBand.is('gt_7d')],
+  ({retain}) => retain.not(),
+)
+const askDecaysAfter48h = logRetention.law(
+  'ended_ask_decays_after_48h: ended-session escalations expire past 48 hours',
+  ({activeSession, verdict, rawVerdict, ageBand}) => [
+    activeSession.not(),
+    verdict.is('ask'),
+    rawVerdict.is('ask'),
+    ageBand.is('le_7d').or(ageBand.is('gt_7d')),
+  ],
+  ({retain}) => retain.not(),
+)
+const approveDecaysAfter24h = logRetention.law(
+  'ended_approve_decays_after_24h: ended-session routine approvals expire past 24 hours',
+  ({activeSession, verdict, ageBand}) => [activeSession.not(), verdict.is('approve'), ageBand.is('le_24h').not()],
+  ({retain}) => retain.not(),
+)
+
+const logRetentionHeld = () =>
+  logRetention.compare(({activeSession, verdict, rawVerdict, ageBand}) => {
+    const ageMs =
+      ageBand === 'le_24h'
+        ? GP.GATE_LOG_TTL_APPROVE_MS
+        : ageBand === 'le_48h'
+          ? GP.GATE_LOG_TTL_ASK_MS
+          : ageBand === 'le_7d'
+            ? GP.GATE_LOG_TTL_DEFER_MS
+            : GP.GATE_LOG_TTL_DEFER_MS + 1
+    return {
+      retain: GP.shouldRetainGateLog({
+        activeSession,
+        verdict: verdict as GP.GateVerdict,
+        rawVerdict: rawVerdict as GP.GateVerdict,
+        ageMs,
+      }),
+    }
+  })
+
 export const entries: Entry[] = [
   {
     area: 'permission gate',
@@ -470,5 +554,32 @@ export const entries: Entry[] = [
       {what: 'delaying a hard-never prompt while user is active', decision: uiMaskFun('mask_active_hard_never').law('active_hard_never_never_masks', ({hardNever, away}) => [hardNever, away.not()], ({mask}) => mask.not())},
     ],
     held: [{against: 'GatePolicy.shouldMaskBlockedForUi (exhaustive)', run: uiMaskHeld, exhaustive: true}],
+  },
+  {
+    area: 'permission gate',
+    decisions: [activeNeverDecays, deferKept7d, deferDecaysAfter7d, askDecaysAfter48h, approveDecaysAfter24h],
+    broken: [
+      {
+        what: 'expiring logs of a currently running session by age',
+        decision: logRetentionFun('drop_active_old').law('running_session_never_decays', ({activeSession}) => [activeSession], ({retain}) => retain),
+      },
+      {
+        what: 'keeping ended-session routine approvals past 24 hours',
+        decision: logRetentionFun('keep_expired_approve').law(
+          'ended_approve_decays_after_24h',
+          ({activeSession, verdict, ageBand}) => [activeSession.not(), verdict.is('approve'), ageBand.is('le_24h').not()],
+          ({retain}) => retain.not(),
+        ),
+      },
+      {
+        what: 'expiring deferred items after 24 hours instead of 7 days',
+        decision: logRetentionFun('expire_defer_early').law(
+          'ended_defer_kept_7d',
+          ({verdict, ageBand}) => [verdict.is('defer').or(verdict.is('reject_hard')), ageBand.is('gt_7d').not()],
+          ({retain}) => retain,
+        ),
+      },
+    ],
+    held: [{against: 'GatePolicy.shouldRetainGateLog (exhaustive)', run: logRetentionHeld, exhaustive: true}],
   },
 ]

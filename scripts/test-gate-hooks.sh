@@ -198,4 +198,74 @@ if (typeof oc2["tool.execute.before"] !== "function") throw new Error("opencode 
 if (typeof oc2["chat.message"] !== "function") throw new Error("opencode chat.message hook missing");
 '
 
+# 5. Agent-accessible permission log CLI (`log`, `deferred`, `state`) works both live over gate.sock and offline via gate-log.jsonl.
+python3 - "$d" <<'PY'
+import json, os, socket, subprocess, threading, time
+
+d = __import__("sys").argv[1]
+data_dir = os.path.join(d, "reflex-data")
+os.makedirs(data_dir, exist_ok=True)
+log_path = os.path.join(data_dir, "gate-log.jsonl")
+now = int(time.time() * 1000)
+rows = [
+    {"id": "e1", "at": now - 60000, "pane": "t14m", "session": "s-waves", "cwd": "/Users/dev/linkme", "harness": "claude", "source": "hook", "verdict": "defer", "rawVerdict": "defer", "command": "git push origin feat/waves", "reason": "deferred while away", "shadow": False, "away": True},
+    {"id": "e2", "at": now - 30000, "pane": "t14j", "session": "s-hover", "cwd": "/Users/dev/linkme", "harness": "claude", "source": "hook", "verdict": "reject_hard", "rawVerdict": "reject_hard", "command": "instabox rm biz-hover-rows-lane", "reason": "hard guardrail: cloud VM deletion", "shadow": False, "away": True},
+    {"id": "e3", "at": now - 10000, "pane": "t14n", "session": "s-reflex", "cwd": "/Users/dev/reflex", "harness": "agy", "source": "hook", "verdict": "approve", "rawVerdict": "approve", "command": "bun test", "reason": "harmless dev command (98%)", "shadow": False, "away": False},
+]
+with open(log_path, "w", encoding="utf-8") as f:
+    for r in rows:
+        f.write(json.dumps(r) + "\n")
+
+env = os.environ.copy()
+env["REFLEX_DATA"] = data_dir
+env["REFLEX_GATE_SOCKET"] = os.path.join(data_dir, "missing.sock")
+env["HC_TERMINAL_ID"] = "t14m"
+
+# 5a. Offline fallback reads gate-log.jsonl directly and filters deferred + --mine cleanly.
+r_def = subprocess.run(["sh", "scripts/reflex-gate.sh", "deferred", "--json"], text=True, capture_output=True, env=env, check=True)
+d_def = json.loads(r_def.stdout)
+assert d_def["offline"] is True and len(d_def["events"]) == 2, d_def
+assert {e["id"] for e in d_def["events"]} == {"e1", "e2"}, d_def
+
+r_mine = subprocess.run(["sh", "scripts/reflex-gate.sh", "deferred", "--mine", "--json"], text=True, capture_output=True, env=env, check=True)
+d_mine = json.loads(r_mine.stdout)
+assert [e["id"] for e in d_mine["events"]] == ["e1"], d_mine
+
+r_human = subprocess.run(["sh", "scripts/reflex-gate.sh", "deferred"], text=True, capture_output=True, env=env, check=True)
+assert "[DEFERRED]" in r_human.stdout and "[BLOCKED]" in r_human.stdout and "git push origin feat/waves" in r_human.stdout, r_human.stdout
+
+# 5b. Live gate.sock query handles op=log and op=state.
+sock_path = os.path.join(data_dir, "live-gate.sock")
+seen_ops = []
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+srv.listen(4)
+
+def serve():
+    for _ in range(2):
+        conn, _ = srv.accept()
+        req = json.loads(conn.recv(65536).decode("utf-8").strip())
+        seen_ops.append(req)
+        if req.get("op") == "state":
+            conn.sendall((json.dumps({"ok": True, "mode": "intent", "away": "auto", "isAway": False, "idleSec": 15, "shadow": False, "logPath": log_path, "counts": {"total": 3, "activeSession": 2, "approve": 1, "defer": 1, "reject_hard": 1, "ask": 0}}) + "\n").encode())
+        else:
+            conn.sendall((json.dumps({"ok": True, "mode": "intent", "away": "auto", "isAway": False, "logPath": log_path, "counts": {"total": 3, "activeSession": 2, "approve": 1, "defer": 1, "reject_hard": 1, "ask": 0}, "activePanes": ["t14m"], "activeSessions": ["s-waves"], "events": [rows[0]]}) + "\n").encode())
+        conn.close()
+
+t = threading.Thread(target=serve, daemon=True)
+t.start()
+env["REFLEX_GATE_SOCKET"] = sock_path
+
+r_st = subprocess.run(["sh", "scripts/reflex-gate.sh", "state"], text=True, capture_output=True, env=env, check=True)
+assert "Permission Guard: intent · present" in r_st.stdout and "1 deferred" in r_st.stdout, r_st.stdout
+
+r_live = subprocess.run(["sh", "scripts/reflex-gate.sh", "log", "--deferred", "--active", "--pane", "t14m"], text=True, capture_output=True, env=env, check=True)
+assert "[DEFERRED] [active]" in r_live.stdout and "s-waves" in r_live.stdout, r_live.stdout
+
+t.join(timeout=3)
+srv.close()
+assert seen_ops[0]["op"] == "state", seen_ops
+assert seen_ops[1]["op"] == "log" and seen_ops[1]["verdicts"] == ["defer", "reject_hard"] and seen_ops[1]["activeOnly"] is True and seen_ops[1]["pane"] == "t14m", seen_ops
+PY
+
 echo "gate-hooks: ok"

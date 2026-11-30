@@ -86,8 +86,10 @@ struct Client {
     private struct OkReply: Decodable { var ok: Bool }
 
     @discardableResult
-    func answer(item: Int, key: String) async -> Bool {
-        (try? await post("/api/answer", ["item": item, "key": key], as: OkReply.self))?.ok ?? false
+    func answer(item: Int, pane: String = "", key: String) async -> Bool {
+        var body: [String: Any] = ["item": item, "key": key]
+        if !pane.isEmpty { body["pane"] = pane }
+        return (try? await post("/api/answer", body, as: OkReply.self))?.ok ?? false
     }
     @discardableResult
     func dismiss(_ item: Int) async -> Bool {
@@ -503,7 +505,7 @@ final class Store: ObservableObject {
         s.pending.append(optimistic)
         state = s
         Task {
-            let ok = await Client.local.answer(item: item.id, key: key)
+            let ok = await Client.local.answer(item: item.id, pane: item.pane, key: key)
             if !ok { answering[item.id] = nil }
             await refresh()
         }
