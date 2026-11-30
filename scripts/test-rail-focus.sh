@@ -53,20 +53,20 @@ func runTests() {
     // 1. Popup menu open: never steal key to railKeys and never release/activate background app
     check(
         EdgeReveal.keyAction(under: true, near: true, keepOpen: true, menuOpen: true,
-                             othersKey: false, filtering: false, oursKey: false, otherAppWindowKey: true) == .hold,
+                             othersKey: false, filtering: false, oursKey: false) == .hold,
         "popup menu open while pointer on ⋯ never steals focus back to railKeys"
     )
     check(
         EdgeReveal.keyAction(under: false, near: false, keepOpen: true, menuOpen: true,
-                             othersKey: false, filtering: false, oursKey: true, otherAppWindowKey: false) == .hold,
+                             othersKey: false, filtering: false, oursKey: true) == .hold,
         "moving pointer into popup menu or submenu outside deadzone never activates background app"
     )
 
-    // 2. Any other NSApp key window (e.g. macOS 26 SwiftUI Menu window) never gets stolen from
+    // 2. Ask bar / inbox has focus: rail never overrides it
     check(
         EdgeReveal.keyAction(under: true, near: true, keepOpen: false, menuOpen: false,
-                             othersKey: false, filtering: false, oursKey: false, otherAppWindowKey: true) == .hold,
-        "another Reflex key window is never overridden by railKeys"
+                             othersKey: true, filtering: false, oursKey: false) == .hold,
+        "Ask bar or inbox key window is never overridden by railKeys"
     )
 
     // 3. Crossing the 10 pt gap between column and side panel keeps focus
@@ -75,7 +75,7 @@ func runTests() {
     check(EdgeReveal.isNear(gapPoint, rects: [column, sideTall], deadzone: dz), "gap between column and side stays in deadzone")
     check(
         EdgeReveal.keyAction(under: false, near: true, keepOpen: false, menuOpen: false,
-                             othersKey: false, filtering: false, oursKey: true, otherAppWindowKey: false) == .hold,
+                             othersKey: false, filtering: false, oursKey: true) == .hold,
         "crossing column-to-side gap never unfocuses rail"
     )
 
@@ -86,7 +86,7 @@ func runTests() {
           "pre-shrink filterBounds keeps stranded pointer inside active rail zone")
     check(
         EdgeReveal.keyAction(under: false, near: true, keepOpen: false, menuOpen: false,
-                             othersKey: false, filtering: true, oursKey: true, otherAppWindowKey: false) == .hold,
+                             othersKey: false, filtering: true, oursKey: true) == .hold,
         "searching sessions in AgentList never drops focus when list shrinks"
     )
 
@@ -95,16 +95,28 @@ func runTests() {
     check(!EdgeReveal.isNear(farAway, rects: [column, sideTall], deadzone: dz), "far point is outside deadzone")
     check(
         EdgeReveal.keyAction(under: false, near: false, keepOpen: false, menuOpen: false,
-                             othersKey: false, filtering: false, oursKey: true, otherAppWindowKey: false) == .release,
+                             othersKey: false, filtering: false, oursKey: true) == .release,
         "leaving rail deadzone cleanly returns focus to previous app"
     )
 
-    // 6. Entering rail content acquires keys when no other window is key
+    // 6. Entering rail content acquires keys (both when Reflex terminals are open and when all are closed)
     check(
         EdgeReveal.keyAction(under: true, near: true, keepOpen: false, menuOpen: false,
-                             othersKey: false, filtering: false, oursKey: false, otherAppWindowKey: false) == .acquire,
-        "entering rail content acquires keys"
+                             othersKey: false, filtering: false, oursKey: false) == .acquire,
+        "entering rail content acquires keys for session search"
     )
+
+    // 7. Hover deadzone (generous) vs click-away hit test (exact):
+    //    clicking 20 pt outside the open agent list closes it even though hovering there keeps it open
+    let justOutside = NSPoint(x: sideTall.minX - 20, y: sideTall.midY)
+    check(EdgeReveal.isNear(justOutside, rects: [column, sideTall], deadzone: dz),
+          "hovering 20 pt outside agent list stays inside hover deadzone")
+    check(!EdgeReveal.isInsideExact(justOutside, rects: [column, sideTall]),
+          "clicking 20 pt outside agent list is outside exact click-away bounds")
+    check(EdgeReveal.isInsideExact(NSPoint(x: sideTall.midX, y: sideTall.midY), rects: [column, sideTall]),
+          "clicking inside agent list stays inside exact bounds")
+    check(!EdgeReveal.isInsideExact(strandedPoint, rects: [column, sideShrunk]),
+          "clicking outside shrunk agent list closes it immediately (does not use filterBounds)")
 
     print("Rail focus & menu deadzone: all checks passed")
 }

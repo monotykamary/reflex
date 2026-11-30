@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLink.shared.start()
         RemoteIndex.shared.start()
         Store.shared.start()
+        TailnetState.shared.refresh(autoEnsureHTTPS: Settings.shared.remote)
         setupMainMenu()
         setupStatusItem()
         setupRail()
@@ -552,7 +553,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         kc.identifier = RailKeys.window
         kc.level = .statusBar
         kc.ignoresMouseEvents = true
-        kc.alphaValue = 0
+        kc.alphaValue = 0.001
+        kc.onKeyDown = { Rail.keyEvent($0) }
         railKeys = kc
 
         let sideView = RailSide(openAgent: { [weak self] a in self?.showPane(a.pane) },
@@ -586,7 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.rects = { [weak self] in
             guard let self else { return [] }
             let r = self.railRects()
-            return [r.column, r.side].compactMap { $0 } + self.popupMenuWindows().map(\.frame)
+            return [r.column, r.side].compactMap { $0 }
         }
         edge.tabRect = { [weak self] in self?.tabRect() }
         edge.sliver = { [weak self] in self?.sliver }
@@ -633,6 +635,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { self.placeStrip(); self.updateMouse() }
         }.store(in: &bag)
+        RailModel.shared.$panel.dropFirst().removeDuplicates().sink { [weak self] _ in
+            self?.edge.noteActivity()
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
         RailModel.shared.$filter.dropFirst().removeDuplicates().sink { [weak self] q in
             if !q.isEmpty { self?.edge.noteActivity() }
             DispatchQueue.main.async { self?.updateMouse() }
@@ -646,17 +652,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         command.$size.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateBarMouse() }
         }.store(in: &bag)
-        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                self?.menuTrackingCount += 1
+                guard (note.object as? NSMenu)?.supermenu == nil else { return }
+                self?.menuTracking = true
                 self?.edge.noteActivity()
             }
         }
-        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.menuTrackingCount = max(0, self.menuTrackingCount - 1)
-                self.edge.noteActivity()
+                guard (note.object as? NSMenu)?.supermenu == nil else { return }
+                self?.menuTracking = false
+                self?.edge.noteActivity()
             }
         }
         Store.shared.$state.map { Rail.active($0.agents).map(\.status) + [$0.agents.count.description] }
@@ -691,35 +698,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var clickMonitors: [Any] = []
-    private var menuTrackingCount = 0
-
-    /// Active popup menu, submenu, or popover windows owned by Reflex (SwiftUI
-    /// `Menu` / AppKit `NSMenu` / `.contextMenu`). These live outside the
-    /// rail's fixed column/side rects and must never be treated as click-away
-    /// or unfocused by EdgeReveal.
-    private func popupMenuWindows() -> [NSWindow] {
-        var own = Set(
-            [strip, side, railKeys, tabWindow, sliver, bar, inbox, pairing, menuPanel, settings, onboarding, status?.button?.window]
-                .compactMap { $0 }
-                .map(ObjectIdentifier.init)
-        )
-        for w in popouts.values { own.insert(ObjectIdentifier(w)) }
-        let keyWindow = NSApp.keyWindow
-        return NSApp.windows.filter { w in
-            guard w.isVisible, w.alphaValue > 0, w.frame.width > 2, w.frame.height > 2,
-                  !own.contains(ObjectIdentifier(w)) else { return false }
-            let cls = NSStringFromClass(type(of: w))
-            if cls.contains("ToolTip") || cls.contains("StatusBar") || cls.contains("Cursor") { return false }
-            if w.level.rawValue >= NSWindow.Level.popUpMenu.rawValue && !w.ignoresMouseEvents { return true }
-            if cls.contains("Menu") || cls.contains("PopUp") || cls.contains("Popover") || cls.contains("ContextMenu") { return true }
-            if let parent = w.parent, parent === strip || parent === side || parent === menuPanel || parent === inbox { return true }
-            if let keyWindow, w === keyWindow && !w.ignoresMouseEvents { return true }
-            return false
-        }
-    }
+    private var menuTracking = false
 
     private var hasOpenPopupMenu: Bool {
-        menuTrackingCount > 0 || !popupMenuWindows().isEmpty
+        MoreMenuState.isOpen || menuTracking
     }
 
     /// A click anywhere else closes the inbox, and the rail when it lands
@@ -747,15 +729,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.updateMouse() }
             return e
         } as Any)
+        // Fallback when Reflex is active with all terminal windows closed and
+        // no window is key yet: route typing straight into the open rail.
+        clickMonitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, RailModel.shared.visible, !self.hasOpenPopupMenu, !self.edge.othersKey(),
+                      NSApp.keyWindow == nil else { return false }
+                return Rail.keyEvent(e)
+            }
+            return handled ? nil : e
+        } as Any)
     }
 
     private func clickAway(at p: NSPoint, in window: NSWindow?) {
-        // Never hide the rail or menu bar panel when clicking inside an open
-        // popup menu, submenu, or context menu.
-        let popups = popupMenuWindows()
-        if menuTrackingCount > 0 { return }
-        if let window, popups.contains(where: { $0 === window }) { return }
-        if popups.contains(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) { return }
+        // Never hide the rail or menu bar panel while a menu is tracking.
+        if hasOpenPopupMenu { return }
 
         // The menu bar panel: a click off it closes it (its icon toggles it itself).
         if MenuBarModel.shared.open, !(menuRect()?.contains(p) ?? false),
@@ -769,7 +757,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // (Dev launches that pin the rail open for a screenshot keep it open.)
         let pinned = ProcessInfo.processInfo.environment["REFLEX_SHOW"].map { ["rail", "agents", "railclick"].contains($0) } ?? false
-        if RailModel.shared.visible && !Settings.shared.railAlways && !pinned && !edge.near(p) {
+        // Click-away uses exact visible bounds (not the generous hover deadzone)
+        // so clicking just outside an open agent list immediately closes it.
+        if RailModel.shared.visible && !Settings.shared.railAlways && !pinned && !edge.containsExact(p) {
             // The click is activating whatever it landed on; leave focus to it.
             edge.hide(returnFocus: false)
             closeMenuPanel()
@@ -865,6 +855,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func dismissOverlays() {
         edge.hide(returnFocus: false)
         closeMenuPanel()
+    }
+
+    func noteRailActivity() {
+        edge.noteActivity()
     }
 
     private func updateMouse() {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // The rail, at the right edge of the screen.
@@ -477,6 +478,38 @@ extension Rail {
         return .handled
     }
 
+    /// Direct AppKit `NSEvent` key handler used by `railKeys`'s `KeyPanel` so
+    /// searching sessions and answering questions never depend on SwiftUI
+    /// `@FocusState` inside a 1×1 transparent window.
+    @MainActor static func keyEvent(_ e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection([.command, .control, .option])
+        guard mods.isEmpty else { return false }
+        let rail = RailModel.shared
+        guard rail.visible else { return false }
+        let mode = side(rail, Store.shared, inboxShown: InboxModel.shared.shown)
+        if mode == .agents {
+            if e.keyCode == 53 { rail.filter = ""; return true }
+            if e.keyCode == 51 { if !rail.filter.isEmpty { rail.filter.removeLast() }; return true }
+            let c = e.characters ?? ""
+            if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
+                rail.filter.append(ch)
+                return true
+            }
+            return false
+        }
+        guard mode == .question else { return false }
+        let qs = questions(Store.shared.state.inbox)
+        if e.keyCode == 48, qs.count > 1 {
+            rail.cardIndex = (rail.cardIndex + 1) % qs.count
+            return true
+        }
+        let c = e.characters ?? ""
+        guard let card = card(rail, Store.shared.state.inbox), c.count == 1,
+              card.options.contains(where: { $0.key == c }) else { return false }
+        Store.shared.answer(item: card, key: c)
+        return true
+    }
+
     /// Above and below the dots. A state row (glyph and count) fills more of
     /// its 28 pt than a lone dot, so it gets more room to sit as far from
     /// the capsule's ends as the icons below sit from theirs.
@@ -651,47 +684,163 @@ struct Rail: View {
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
 
-            Menu {
-                if Settings.shared.gateMode != "off" {
-                    Button(Settings.shared.gateAway == "on" ? "Overnight Mode: On" : "Overnight Mode: Auto",
-                           systemImage: Settings.shared.gateAway == "on" ? "moon.fill" : "moon") {
-                        Settings.shared.gateAway = Settings.shared.gateAway == "on" ? "auto" : "on"
-                        Task { await Store.shared.syncGateConfig() }
-                    }
-                    Divider()
-                }
-                Button("Take Reflex with You…", systemImage: "iphone", action: openPhone)
-                Menu("Stream a Mac", systemImage: "display") {
-                    Button("This Mac") { DesktopStream.open("this-mac") }
-                    let macs = DesktopStream.streamableMacs()
-                    if !macs.isEmpty {
-                        Divider()
-                        ForEach(macs, id: \.self) { m in
-                            Button(m) { DesktopStream.open(m) }
-                        }
-                    }
-                    Divider()
-                    Button("Open Reflex Web…") { DesktopStream.openWebApp() }
-                }
-                if Updater.available { Button(updater.menuTitle) { Updater.check() } }
-                ForEach(tools.updates) { u in Button(u.menuTitle) { tools.perform(u) } }
-                Divider()
-                Button("Restart reflexd", action: restart)
-                Button("Open log", action: openLog)
-                Divider()
-                Button("Quit Reflex", action: quit)
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.dim)
+            MoreMenuButton(circle: true, actions: MoreMenuActions(
+                openPhone: openPhone,
+                restart: restart,
+                openLog: openLog,
+                quit: quit
+            ))
+        }
+    }
+}
+
+/// Ground-truth state for the native `⋯` AppKit `NSMenu`. Reset via `defer`
+/// when `NSMenu.popUp` returns, so it can never get stuck open.
+@MainActor
+enum MoreMenuState {
+    static var isOpen = false
+}
+
+struct MoreMenuActions {
+    var openPhone: () -> Void
+    var restart: () -> Void
+    var openLog: () -> Void
+    var quit: () -> Void
+}
+
+private final class MenuActionBox: NSObject {
+    let run: @MainActor () -> Void
+    init(_ run: @escaping @MainActor () -> Void) { self.run = run }
+}
+
+@MainActor
+private final class ClosureMenuTarget: NSObject {
+    static var active: ClosureMenuTarget?
+    @objc func invoke(_ sender: NSMenuItem) {
+        guard let box = sender.representedObject as? MenuActionBox else { return }
+        box.run()
+    }
+}
+
+private final class PassiveAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct AnchorViewFinder: NSViewRepresentable {
+    @Binding var view: NSView?
+    func makeNSView(context: Context) -> PassiveAnchorView {
+        let v = PassiveAnchorView(frame: .zero)
+        DispatchQueue.main.async { self.view = v }
+        return v
+    }
+    func updateNSView(_ nsView: PassiveAnchorView, context: Context) {
+        if view !== nsView {
+            DispatchQueue.main.async { self.view = nsView }
+        }
+    }
+}
+
+/// Native AppKit `NSMenu` trigger for the `⋯` button on both the edge rail and
+/// the menu bar panel. Detaches menu tracking from SwiftUI view updates so
+/// background agent updates never un-highlight items or collapse submenus.
+struct MoreMenuButton: View {
+    var circle: Bool
+    var actions: MoreMenuActions
+    @State private var anchorView: NSView?
+
+    var body: some View {
+        Button(action: showMenu) {
+            if circle {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Ink.dim)
                     .frame(width: 40, height: 40)
                     .raySurface(Circle())
                     .contentShape(Circle())
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Ink.dim)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("More")
         }
+        .buttonStyle(Pressable())
+        .background(AnchorViewFinder(view: $anchorView))
+        .fixedSize()
+        .help("More")
+    }
+
+    @MainActor
+    private func showMenu() {
+        guard let view = anchorView, view.window != nil else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let target = ClosureMenuTarget()
+        ClosureMenuTarget.active = target
+
+        func makeItem(_ title: String, symbol: String? = nil, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(ClosureMenuTarget.invoke(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = MenuActionBox(run)
+            if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+                img.isTemplate = true
+                item.image = img
+            }
+            return item
+        }
+
+        if Settings.shared.gateMode != "off" {
+            let on = Settings.shared.gateAway == "on"
+            menu.addItem(makeItem(on ? "Overnight Mode: On" : "Overnight Mode: Auto",
+                                  symbol: on ? "moon.fill" : "moon") {
+                Settings.shared.gateAway = Settings.shared.gateAway == "on" ? "auto" : "on"
+                Task { await Store.shared.syncGateConfig() }
+            })
+            menu.addItem(.separator())
+        }
+
+        menu.addItem(makeItem("Take Reflex with You…", symbol: "iphone") { actions.openPhone() })
+
+        let streamItem = NSMenuItem(title: "Stream a Mac", action: nil, keyEquivalent: "")
+        if let img = NSImage(systemSymbolName: "display", accessibilityDescription: "Stream a Mac") {
+            img.isTemplate = true
+            streamItem.image = img
+        }
+        let streamMenu = NSMenu(title: "Stream a Mac")
+        streamMenu.autoenablesItems = false
+        streamMenu.addItem(makeItem("This Mac") { DesktopStream.open("this-mac") })
+        let macs = DesktopStream.streamableMacs()
+        if !macs.isEmpty {
+            streamMenu.addItem(.separator())
+            for m in macs {
+                streamMenu.addItem(makeItem(m) { DesktopStream.open(m) })
+            }
+        }
+        streamMenu.addItem(.separator())
+        streamMenu.addItem(makeItem("Open Reflex Web…") { DesktopStream.openWebApp() })
+        streamItem.submenu = streamMenu
+        menu.addItem(streamItem)
+
+        if Updater.available {
+            menu.addItem(makeItem(Updater.shared.menuTitle) { Updater.check() })
+        }
+        for u in Onboarding.shared.updates {
+            menu.addItem(makeItem(u.menuTitle) { Onboarding.shared.perform(u) })
+        }
+        menu.addItem(.separator())
+        menu.addItem(makeItem("Restart reflexd") { actions.restart() })
+        menu.addItem(makeItem("Open log") { actions.openLog() })
+        menu.addItem(.separator())
+        menu.addItem(makeItem("Quit Reflex") { actions.quit() })
+
+        MoreMenuState.isOpen = true
+        defer {
+            MoreMenuState.isOpen = false
+            AppDelegate.current?.noteRailActivity()
+        }
+        let pt = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4)
+        menu.popUp(positioning: nil, at: pt, in: view)
     }
 }
 
@@ -1826,23 +1975,12 @@ extension KeyPress {
 
 /// An invisible window that holds the keyboard while the pointer is on the
 /// rail, so the rail's own windows never become key — becoming key would
-/// switch their glass to its darker active look instantly.
+/// switch their glass to its darker active look instantly. Keystrokes are
+/// handled directly in `KeyPanel.onKeyDown` so filtering works regardless of
+/// SwiftUI `@FocusState` or whether any Reflex terminal window is open.
 struct RailKeys: View {
     static let window = NSUserInterfaceItemIdentifier("reflex.rail-keys")
-    @FocusState private var focused: Bool
     var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .focusable()
-            .focused($focused)
-            .focusEffectDisabled()
-            .onKeyPress(phases: .down) { Rail.key($0) }
-            .onAppear { focused = true }
-            // Only when this panel takes the keys: listening to every window's
-            // didBecomeKey, it grabbed focus from a terminal you'd just switched
-            // to (⌘`, a click), graying it until the edge let go.
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-                if (note.object as? NSWindow)?.identifier == RailKeys.window { focused = true }
-            }
+        Color.clear.frame(width: 1, height: 1)
     }
 }

@@ -42,19 +42,31 @@ struct Tailnet: Equatable {
         clis.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Ask tailscaled; nil when Tailscale is not running here.
-    static func detect() -> Tailnet? {
+    /// Ask Tailscale (preferring the Desktop Tailscale.app CLI before any
+    /// leftover userspace `/var/run/tailscaled.socket`), returning both the
+    /// detected tailnet info and the active CLI path.
+    static func detectWithCLI() -> (tailnet: Tailnet, cli: String?)? {
+        var seen: Set<String> = []
+        for cli in clis where FileManager.default.isExecutableFile(atPath: cli) && seen.insert(cli).inserted {
+            if let t = parse(run(cli, ["status", "--json"]).data) {
+                return (t, cli)
+            }
+        }
         for sock in sockets where FileManager.default.fileExists(atPath: sock) {
             if let t = parse(run("/usr/bin/curl", ["-s", "-m", "2", "--unix-socket", sock, "-H", "Host: local-tailscaled.sock",
-                                                   "http://local-tailscaled.sock/localapi/v0/status"]).data) { return t }
-        }
-        for cli in clis where FileManager.default.isExecutableFile(atPath: cli) {
-            if let t = parse(run(cli, ["status", "--json"]).data) { return t }
+                                                   "http://local-tailscaled.sock/localapi/v0/status"]).data) {
+                return (t, cliPath())
+            }
         }
         if let ip = Remote.addresses.first(where: Remote.isTailscale) {
-            return Tailnet(dns: nil, ip: ip, userspace: false)
+            return (Tailnet(dns: nil, ip: ip, userspace: false), cliPath())
         }
         return nil
+    }
+
+    /// Ask tailscaled; nil when Tailscale is not running here.
+    static func detect() -> Tailnet? {
+        detectWithCLI()?.tailnet
     }
 
     static func parse(_ data: Data?) -> Tailnet? {
@@ -74,8 +86,8 @@ struct Tailnet: Equatable {
     }
 
     /// Inspect `tailscale serve status --json` without modifying anything.
-    static func serveStatus(localPort: Int, dns: String?) -> ServeInfo? {
-        guard let cli = cliPath() else { return nil }
+    static func serveStatus(localPort: Int, dns: String?, cli: String? = nil) -> ServeInfo? {
+        guard let cli = cli ?? cliPath() else { return nil }
         let res = run(cli, ["serve", "status", "--json"])
         guard res.code == 0, let data = res.data else { return nil }
         let root = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
@@ -124,16 +136,17 @@ struct Tailnet: Equatable {
     /// Ensure Reflex has an HTTPS Tailscale Serve endpoint without touching any
     /// port already used by another service (such as port 443).
     static func ensureHTTPS(localPort: Int) -> (url: String?, port: Int?, error: String?) {
-        guard let t = detect() else {
+        guard let detected = detectWithCLI() else {
             return (nil, nil, "Tailscale isn't running on this Mac.")
         }
+        let t = detected.tailnet
         guard let dns = t.dns, !dns.isEmpty else {
             return (nil, nil, "MagicDNS isn't enabled on your tailnet. Enable MagicDNS and HTTPS in Tailscale admin to use HTTPS.")
         }
-        guard let cli = cliPath() else {
+        guard let cli = detected.cli ?? cliPath() else {
             return (nil, nil, "The tailscale CLI wasn't found.")
         }
-        guard let info = serveStatus(localPort: localPort, dns: dns) else {
+        guard let info = serveStatus(localPort: localPort, dns: dns, cli: cli) else {
             return (nil, nil, "Couldn't read `tailscale serve status`.")
         }
         if let existing = info.reflexURL, let port = info.reflexPort {
@@ -156,8 +169,9 @@ struct Tailnet: Equatable {
 
     /// Remove ONLY the Tailscale Serve port that forwards to Reflex's localPort.
     static func disableHTTPS(localPort: Int) {
-        guard let cli = cliPath(),
-              let info = serveStatus(localPort: localPort, dns: nil),
+        let cli = detectWithCLI()?.cli ?? cliPath()
+        guard let cli,
+              let info = serveStatus(localPort: localPort, dns: nil, cli: cli),
               let port = info.reflexPort else { return }
         _ = run(cli, ["serve", "--https=\(port)", "off"])
     }
@@ -199,20 +213,32 @@ final class TailnetState: ObservableObject {
     @Published private(set) var httpsError: String?
     @Published private(set) var configuringHTTPS = false
 
-    func refresh() {
+    func refresh(autoEnsureHTTPS: Bool = false) {
         let localPort = Settings.shared.port
         Task {
-            let (t, serve) = await Blocking.run { () -> (Tailnet?, Tailnet.ServeInfo?) in
-                let t = Tailnet.detect()
-                let s = t.flatMap { Tailnet.serveStatus(localPort: localPort, dns: $0.dns) }
-                return (t, s)
+            let result = await Blocking.run { () -> (Tailnet?, String?, Int?, String?) in
+                guard let detected = Tailnet.detectWithCLI() else { return (nil, nil, nil, nil) }
+                let t = detected.tailnet
+                let s = Tailnet.serveStatus(localPort: localPort, dns: t.dns, cli: detected.cli)
+                if let url = s?.reflexURL {
+                    return (t, url, s?.reflexPort, nil)
+                }
+                if autoEnsureHTTPS, t.dns != nil {
+                    let ensured = Tailnet.ensureHTTPS(localPort: localPort)
+                    return (t, ensured.url, ensured.port, ensured.error)
+                }
+                return (t, nil, nil, nil)
             }
             await MainActor.run {
-                if self.current != t { self.current = t }
-                self.httpsURL = serve?.reflexURL
-                self.httpsPort = serve?.reflexPort
-                if self.httpsURL != nil { self.httpsError = nil }
-                self.checked = true
+                if self.current != result.0 { self.current = result.0 }
+                if self.httpsURL != result.1 { self.httpsURL = result.1 }
+                if self.httpsPort != result.2 { self.httpsPort = result.2 }
+                if result.1 != nil {
+                    if self.httpsError != nil { self.httpsError = nil }
+                } else if let err = result.3, self.httpsError != err {
+                    self.httpsError = err
+                }
+                if !self.checked { self.checked = true }
             }
         }
     }
@@ -254,21 +280,39 @@ final class TailnetState: ObservableObject {
 
 /// Opens Reflex's web app or a Mac's desktop stream (voxl) in the browser at
 /// top level so Chromium Fullscreen Keyboard Lock and WebCodecs work natively.
+/// Prefers the Mac's Tailscale HTTPS URL (auto-provisioning Tailscale Serve
+/// when available), falling back to `http://127.0.0.1:<port>` only when
+/// Tailscale HTTPS is unavailable.
 @MainActor
 enum DesktopStream {
     static func open(_ machine: String = "this-mac") {
-        AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
-        let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
-        guard let url = URL(string: "http://127.0.0.1:\(Settings.shared.port)/desktop/\(encoded)/?t=\(token)") else { return }
-        NSWorkspace.shared.open(url)
+        openPath("/desktop/\(encoded)/")
     }
 
     static func openWebApp() {
+        openPath("/")
+    }
+
+    private static func openPath(_ path: String) {
         AppDelegate.current?.dismissOverlays()
         let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
-        guard let url = URL(string: "http://127.0.0.1:\(Settings.shared.port)/?t=\(token)") else { return }
-        NSWorkspace.shared.open(url)
+        let suffix = "\(path)?t=\(token)"
+        if let base = TailnetState.shared.httpsURL, let url = URL(string: base + suffix) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let port = Settings.shared.port
+        Task {
+            let res = await Blocking.run { Tailnet.ensureHTTPS(localPort: port) }
+            if res.url != nil || res.error != nil {
+                TailnetState.shared.recordHTTPS(url: res.url, port: res.port, error: res.error)
+            }
+            let resolved = res.url ?? "http://127.0.0.1:\(port)"
+            if let url = URL(string: resolved + suffix) {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     /// Connected remote Macs (excludes sandboxes and Linux machines).
