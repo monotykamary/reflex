@@ -18,7 +18,7 @@ import {
   VOXL_IDLE_LIMIT,
   VOXL_MAX_CRASHES,
 } from '../src/voxl-policy.ts'
-import {normalizeMachineId} from '../src/voxl.ts'
+import {normalizeMachineId, parseTailscaleServeUrl, supportsDesktopGrant} from '../src/voxl.ts'
 
 const tempDirs: string[] = []
 const activeDaemons: Daemon[] = []
@@ -531,9 +531,84 @@ process.on('SIGTERM', () => {
       ).json()) as {ok: boolean; desktops: Array<{id: string; phase: string}>}
       expect(listAfter.ok).toBe(true)
       expect(listAfter.desktops.find((x) => x.id === 'this-mac')?.phase).toBe('stopped')
+
+      // 11. /api/auth/grant and /api/desktops/launch mint single-use ?g= bootstrap grants
+      //     (never placing the permanent token in the URL); replay and traversal are rejected.
+      const grantRes = await fetch(`${base}/api/auth/grant`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+        body: '{}',
+      })
+      expect(grantRes.status).toBe(200)
+      const grantJson = (await grantRes.json()) as {ok: boolean; grant: string; url: string}
+      expect(grantJson.ok).toBe(true)
+      expect(grantJson.grant).toMatch(/^[0-9a-f]{32}$/)
+      expect(grantJson.url).not.toContain(token)
+
+      const firstUse = await fetch(`${base}/desktop/this-mac/?g=${grantJson.grant}`, {redirect: 'manual'})
+      expect(firstUse.status).toBe(302)
+      expect(firstUse.headers.get('location')).toBe('/desktop/this-mac/')
+      expect(firstUse.headers.get('set-cookie') || '').toContain('reflex_session=')
+
+      // Replaying the same single-use grant without cookie must NOT authenticate.
+      const replayUse = await fetch(`${base}/desktop/this-mac/?g=${grantJson.grant}`, {redirect: 'manual'})
+      expect(replayUse.status).toBe(302)
+      expect(replayUse.headers.get('location')).toBe('/#desktops')
+      expect(replayUse.headers.get('set-cookie')).toBeNull()
+
+      // Traversal / malformed grant is rejected.
+      const badGrant = await fetch(`${base}/desktop/this-mac/?g=../../token`, {redirect: 'manual'})
+      expect(badGrant.status).toBe(302)
+      expect(badGrant.headers.get('location')).toBe('/#desktops')
+      expect(badGrant.headers.get('set-cookie')).toBeNull()
+
+      // /api/desktops/launch for this-mac returns a local launch URL with ?g=.
+      const launchRes = await fetch(`${base}/api/desktops/launch`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+        body: JSON.stringify({machine: 'this-mac'}),
+      })
+      const launchJson = (await launchRes.json()) as {ok: boolean; mode: string; url: string; cleanUrl: string}
+      expect(launchJson.ok).toBe(true)
+      expect(launchJson.mode).toBe('local')
+      expect(launchJson.url).toContain('/desktop/this-mac/?g=')
+      expect(launchJson.url).not.toContain(token)
     } finally {
       if (prevVoxl === undefined) delete process.env.REFLEX_VOXL
       else process.env.REFLEX_VOXL = prevVoxl
     }
+  })
+
+  test('Tailscale Serve JSON parsing and grant semver detection', () => {
+    const serve443 = JSON.stringify({
+      Web: {
+        'toms-mac-mini.taild0936.ts.net:443': {
+          Handlers: {'/': {Proxy: 'http://127.0.0.1:47823'}},
+        },
+      },
+    })
+    expect(parseTailscaleServeUrl(serve443, 47823)).toBe('https://toms-mac-mini.taild0936.ts.net')
+    expect(parseTailscaleServeUrl(serve443, 9999)).toBeNull()
+
+    const serve8443 = JSON.stringify({
+      Web: {
+        'toms-mac-mini.taild0936.ts.net:443': {
+          Handlers: {'/': {Proxy: 'http://127.0.0.1:3000'}},
+        },
+        'toms-mac-mini.taild0936.ts.net:8443': {
+          Handlers: {'/': {Proxy: 'http://localhost:47823/'}},
+        },
+      },
+    })
+    expect(parseTailscaleServeUrl(serve8443, 47823)).toBe('https://toms-mac-mini.taild0936.ts.net:8443')
+    expect(parseTailscaleServeUrl('{}', 47823)).toBeNull()
+    expect(parseTailscaleServeUrl('not-json', 47823)).toBeNull()
+
+    expect(supportsDesktopGrant('0.1.143')).toBe(true)
+    expect(supportsDesktopGrant('0.1.144')).toBe(true)
+    expect(supportsDesktopGrant('0.2.0')).toBe(true)
+    expect(supportsDesktopGrant('1.0.0')).toBe(true)
+    expect(supportsDesktopGrant('0.1.142')).toBe(false)
+    expect(supportsDesktopGrant('')).toBe(false)
   })
 })
