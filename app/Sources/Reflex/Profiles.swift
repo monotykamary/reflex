@@ -27,8 +27,8 @@ enum Profiles {
     }
 
     /// This Mac's profiles, as specs, sorted.
-    static func local() -> [String] {
-        let root = NSHomeDirectory() + "/.reflex/profiles"
+    static func local(home: String = NSHomeDirectory()) -> [String] {
+        let root = home + "/.reflex/profiles"
         let fm = FileManager.default
         var out: [String] = []
         for h in ["claude", "codex", "agy", "pi", "opencode", "amp", "grok"] {  // (reflex profile's)
@@ -41,21 +41,33 @@ enum Profiles {
         return out
     }
 
+    /// Harnesses that don't require a Reflex profile: still offered bare
+    /// ("pi", "opencode") even when other harnesses have profiles, unless they
+    /// have signed-in profiles of their own.
+    static let bareAllowed = ["pi", "opencode"]
+
     /// What new sessions can start with: this Mac's profiles, in Reflex's
     /// harness order, only those signed in where that is known (`signedIn`).
     /// Your own logins (a bare harness) aren't offered while any profile is:
-    /// only on a Mac with no profile yet.
-    static func choices(signedIn: Set<String>? = nil) -> [String] {
+    /// only on a Mac with no profile yet — except `bareAllowed` (`pi`,
+    /// `opencode`), which are offered bare when they have no profile of their own.
+    static func choices(signedIn: Set<String>? = nil, home: String = NSHomeDirectory()) -> [String] {
+        choices(from: local(home: home), signedIn: signedIn)
+    }
+
+    static func choices(from profiles: [String], signedIn: Set<String>? = nil) -> [String] {
         let order = ProfilesModel.harnesses
         let rank = { (x: String) in (order.firstIndex(of: split(x).kind) ?? order.count, x) }
-        let ps = local().filter { signedIn?.contains($0) ?? true }.sorted { rank($0) < rank($1) }
-        return ps.isEmpty ? Onboarding.harnesses : ps
+        let ps = profiles.filter { signedIn?.contains($0) ?? true }
+        if ps.isEmpty { return Onboarding.harnesses }
+        let bare = bareAllowed.filter { h in !ps.contains { split($0).kind == h } }
+        return (ps + bare).sorted { rank($0) < rank($1) }
     }
 
     /// This Mac's default profile for each harness (`reflex profile default`:
     /// ~/.reflex/profiles/defaults, "claude tom" lines).
-    static func defaults() -> [String: String] {
-        let text = (try? String(contentsOfFile: NSHomeDirectory() + "/.reflex/profiles/defaults", encoding: .utf8)) ?? ""
+    static func defaults(home: String = NSHomeDirectory()) -> [String: String] {
+        let text = (try? String(contentsOfFile: home + "/.reflex/profiles/defaults", encoding: .utf8)) ?? ""
         var out: [String: String] = [:]
         for line in text.split(separator: "\n") {
             let w = line.split(separator: " ", omittingEmptySubsequences: true)
@@ -67,10 +79,10 @@ enum Profiles {
     /// A stored default as one of `choices()`: a harness's default profile
     /// here (else its first) for a bare one or a profile that is gone, and
     /// for a harness with no profile at all, Claude's.
-    static func resolve(_ stored: String) -> String {
-        let options = choices()
+    static func resolve(_ stored: String, home: String = NSHomeDirectory()) -> String {
+        let options = choices(home: home)
         if options.contains(stored) { return stored }
-        let d = defaults()
+        let d = defaults(home: home)
         func of(_ kind: String) -> String? {
             let mine = options.filter { split($0).kind == kind }
             if let p = d[kind], mine.contains(spec(kind, p)) { return spec(kind, p) }
