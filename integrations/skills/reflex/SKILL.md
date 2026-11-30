@@ -224,14 +224,20 @@ box with the repository copied. From a box with no instabox login, the Reflex
 that moved you makes it, with its own. At most 10 lanes are up at once.
 
 A lane is a machine, not one worktree: start a few agents there, each in a
-worktree of its own, and they show up in Reflex like any machine's:
+checkout of its own, and they show up in Reflex like any machine's. Prefer
+`ovnfs` (see `~/.agents/skills/ovnfs/SKILL.md`) over `git worktree add` for
+extra checkouts on the lane, and land (`ovnfs land`) or push each checkout's
+commits back into the lane repo before `reflex lane fetch`:
 
 ```sh
-hc exec --on lane-alg-a -- git -C ~/VCS/gdp-wired worktree add ~/VCS/gdp-wired-alg-a2 -b lane/alg-a2
+WT2=$(hc exec --on lane-alg-a -- ovnfs new ~/VCS/gdp-wired --name alg-a2 --rev HEAD)
 hc run --on lane-alg-a --cwd ~/VCS/gdp-wired-alg-a --bg --name alg-a reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a.md)"
-hc run --on lane-alg-a --cwd ~/VCS/gdp-wired-alg-a2 --bg --name alg-a2 reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a2.md)"
+hc run --on lane-alg-a --cwd "$WT2" --bg --name alg-a2 reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a2.md)"
 hc wait lane-alg-a/alg-a                                     # rather than sleep
 ```
+
+(If `ovnfs` isn't installed on the lane, fall back to
+`hc exec --on lane-alg-a -- git -C ~/VCS/gdp-wired worktree add ~/VCS/gdp-wired-alg-a2 -b lane/alg-a2`.)
 
 When the work is done:
 
