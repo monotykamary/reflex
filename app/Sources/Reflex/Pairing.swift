@@ -45,6 +45,15 @@ final class Pairing: ObservableObject {
                 phase = .failed("Your phone can't reach this Mac yet. Install Tailscale on both — private, and it works anywhere — or allow this Wi-Fi in Settings → Phone.")
                 return
             }
+            if tailnet != nil {
+                let https = await Blocking.run { Tailnet.ensureHTTPS(localPort: s.port) }
+                guard self.code == code else { return }
+                TailnetState.shared.recordHTTPS(url: https.url, port: https.port, error: https.error)
+                if let httpsURL = https.url {
+                    phase = .ready(url: "\(httpsURL)/?p=\(code)")
+                    return
+                }
+            }
             let host = tailnet?.host ?? Remote.addresses.first ?? "127.0.0.1"
             phase = .ready(url: "http://\(host):\(s.port)/?p=\(code)")
         }
@@ -158,10 +167,12 @@ struct PairingCard: View {
     private var footnote: String {
         switch pairing.phase {
         case .paired: return "Add the page to your Home Screen to keep it one tap away."
+        case .ready(let url) where url.hasPrefix("https://"):
+            return "Encrypted over Tailscale HTTPS — unlocks live Mac desktop streaming, clipboard & keyboard lock. Works once, expires in 10 min."
         default:
             return tailnet.current == nil
                 ? "The link works once and expires in 10 minutes. Your phone must be on the same Wi-Fi."
-                : "The link works once and expires in 10 minutes. Over Tailscale, it works anywhere."
+                : "The link works once and expires in 10 minutes. Enable HTTPS in Tailscale DNS to unlock desktop streaming."
         }
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 // First run: six short steps, each one checking itself live — herdr running,
@@ -51,6 +52,11 @@ final class Onboarding: ObservableObject {
     @Published var instaboxVersion: String? { didSet { recount() } }
     @Published var instaboxLatest: String? { didSet { recount() } }
     private var instaboxSeen = ""
+    /// voxl (optional remote desktop streaming sidecar, `tembo/voxl`).
+    @Published var voxlInstalled = false
+    @Published var voxlVersion: String?
+    @Published var screenRecording = false
+    private var voxlSeen = ""
     /// What's out for herdr, jev-fabric, and instabox, for the reminders beside Reflex's own.
     @Published private(set) var updates: [ToolUpdate] = []
     @Published var ping: Ping = .idle
@@ -221,6 +227,47 @@ final class Onboarding: ObservableObject {
     }
 
     private static func which(_ name: String) -> Bool { path(of: name) != nil }
+
+    /// Where the optional `voxl` sidecar binary lives.
+    static func voxlPath() -> String? {
+        if let envBin = ProcessInfo.processInfo.environment["REFLEX_VOXL"],
+           !envBin.isEmpty, FileManager.default.isExecutableFile(atPath: envBin) {
+            return envBin
+        }
+        if let found = path(of: "voxl") { return found }
+        let home = NSHomeDirectory()
+        for p in [home + "/.cargo/bin/voxl", home + "/.local/bin/voxl", "/opt/homebrew/bin/voxl", "/usr/local/bin/voxl"] {
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return nil
+    }
+
+    private func readVoxlVersion() {
+        guard let path = Onboarding.voxlPath() else { voxlSeen = ""; voxlVersion = nil; return }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let date = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date
+        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0)"
+        guard seen != voxlSeen else { return }
+        voxlSeen = seen
+        Task {
+            let v = await Blocking.run { Onboarding.version(of: real, ["--version"]) }
+            await MainActor.run { if self.voxlSeen == seen { self.voxlVersion = v } }
+        }
+    }
+
+    var voxlDetail: String? {
+        guard voxlInstalled else { return nil }
+        if working == Tool.voxl.rawValue { return "Building and installing voxl-server…" }
+        if let why = failures[Tool.voxl.rawValue] { return "Didn't install: \(why)" }
+        if let v = voxlVersion { return "Version \(v). Managed on demand behind Reflex auth." }
+        return "Installed. Managed on demand behind Reflex auth."
+    }
+
+    func openScreenRecordingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     // MARK: jev-fabric's version
 
@@ -591,10 +638,13 @@ final class Onboarding: ObservableObject {
         } else if coreRunning { coreRunning = false }
         jevInstalled = Onboarding.which("jev-fabric")
         instaboxInstalled = Onboarding.which("instabox")
+        voxlInstalled = Onboarding.voxlPath() != nil
+        screenRecording = CGPreflightScreenCaptureAccess()
         readJevVersion()
         readHerdrVersion()
         readCoreVersion()
         readInstaboxVersion()
+        readVoxlVersion()
         installed = Set(Onboarding.harnesses.filter { Onboarding.which($0) })
         let home = NSHomeDirectory()
         unintegrated = Onboarding.harnesses.filter { name in
@@ -668,13 +718,14 @@ final class Onboarding: ObservableObject {
     /// installer: it checks its download and puts one binary in ~/.local/bin,
     /// with no password asked. Reflex runs that for you.
     enum Tool: String {
-        case core = "herdr-core", herdr, jev = "jev-fabric", instabox
+        case core = "herdr-core", herdr, jev = "jev-fabric", instabox, voxl
         var command: String {
             switch self {
             case .core: return "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
             case .herdr: return "curl -fsSL https://herdr.dev/install.sh | sh"
             case .jev: return "curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh"
             case .instabox: return "instabox update"
+            case .voxl: return "brew install x264 opus pkgconf esbuild && cargo install voxl-server"
             }
         }
         /// Where its installer comes from, in a word.
@@ -682,6 +733,7 @@ final class Onboarding: ObservableObject {
             switch self {
             case .jev: return "GitHub"
             case .instabox: return "npm"
+            case .voxl: return "Homebrew & crates.io"
             case .core, .herdr: return "herdr.dev"
             }
         }
@@ -695,11 +747,19 @@ final class Onboarding: ObservableObject {
         // Without pipefail a failed download is an empty script, which "works".
         // The same installer updates: it fetches the newest release.
         let before = tool == .jev ? jevVersion : nil
-        run(tool.rawValue, "set -o pipefail; " + tool.command) { [weak self] in
-            guard let path = tool == .core ? HerdrCore.binary(Daemon.shared.childEnvironment()) : Onboarding.path(of: tool.rawValue) else {
-                return "It ran, but \(tool.rawValue) isn't in ~/.local/bin."
+        let timeout: TimeInterval = tool == .voxl ? 480 : 180
+        run(tool.rawValue, "set -o pipefail; " + tool.command, timeout: timeout) { [weak self] in
+            let resolved: String? = switch tool {
+            case .core: HerdrCore.binary(Daemon.shared.childEnvironment())
+            case .voxl: Onboarding.voxlPath()
+            default: Onboarding.path(of: tool.rawValue)
             }
-            guard tool == .jev else { return nil }  // herdr, herdr-core: the store's next refresh starts its server.
+            guard let path = resolved else {
+                return tool == .voxl
+                    ? "It ran, but voxl wasn't found in ~/.cargo/bin or PATH."
+                    : "It ran, but \(tool.rawValue) isn't in ~/.local/bin."
+            }
+            guard tool == .jev else { return nil }  // herdr, herdr-core, voxl: picked up on demand.
             guard let before else { self?.test(); return nil }
             // Another copy earlier on the PATH would still be the one in use.
             if Onboarding.version(of: path) == before {
@@ -713,14 +773,19 @@ final class Onboarding: ObservableObject {
 
     /// What the row says under its title until the tool is there.
     func installDetail(_ tool: Tool) -> String {
-        if working == tool.rawValue { return "Downloading and checking it…" }
+        if working == tool.rawValue {
+            return tool == .voxl ? "Installing dependencies & compiling voxl-server (a couple minutes)…" : "Downloading and checking it…"
+        }
         if let why = failures[tool.rawValue] { return "Didn't install: \(why)" }
+        if tool == .voxl {
+            return "Optional Parsec replacement: runs voxl-server on demand behind Reflex's Tailscale HTTPS auth. Needs Homebrew and Rust (cargo)."
+        }
         return "Install runs its installer from \(tool.source), into ~/.local/bin."
     }
 
     /// Run a setup command with the login PATH. `after` (when it exited
     /// cleanly) checks that it did what it was for, and says why if not.
-    func run(_ label: String, _ command: String, after: @escaping @MainActor () -> String? = { nil }) {
+    func run(_ label: String, _ command: String, timeout: TimeInterval = 180, after: @escaping @MainActor () -> String? = { nil }) {
         working = label
         failures[label] = nil
         let env = Daemon.shared.childEnvironment()
@@ -737,7 +802,7 @@ final class Onboarding: ObservableObject {
             do {
                 try p.run()
                 // An installer that hangs (no network) is stopped, not waited on forever.
-                DispatchQueue.global().asyncAfter(deadline: .now() + 180) { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
                 let said = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 p.waitUntilExit()
                 if p.terminationStatus != 0 {

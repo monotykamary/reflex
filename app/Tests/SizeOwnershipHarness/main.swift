@@ -41,6 +41,23 @@ import Foundation
         check(core.activeAttaches == 2, "own-size repaint is also read-only")
         if CommandLine.arguments.contains("--check-passive-paint") { exit(failures == 0 ? 0 : 1) }
 
+        // Terminal emulator query replies emitted while feeding a follow-paint
+        // (e.g. Phone fits terminal -> Mac follows -> TUI emits DA/DSR/OSC query)
+        // must NEVER trigger takeSize() or bounce size back to the Mac!
+        b.view.emitQueryReplyOnFeed = true
+        let resizesBeforePhoneTake = core.resizes.count
+        let actionsBeforePhoneTake = core.actions.count
+        a.view.resize(48, 28)
+        await settle()
+        check(core.size == (48, 28), "phone take settles core at phone geometry even when Mac emits query reply on feed")
+        check(b.sizedElsewhere && b.view.pinned?.cols == 48 && b.view.pinned?.rows == 28, "Mac remains pinned to phone size without bouncing back")
+        check(core.resizes.count == resizesBeforePhoneTake + 1, "zero bounce resizes when following window feeds terminal queries")
+        check(!core.actions.dropFirst(actionsBeforePhoneTake).contains(where: { $0.hasPrefix("keys \u{1b}[?62") }),
+              "following window suppresses terminal query replies to the live PTY")
+        b.view.emitQueryReplyOnFeed = false
+        a.view.resize(80, 24)
+        await settle()
+
         b.view.onFocus?(true)
         await settle()
         check(core.size == (100, 30) && a.sizedElsewhere, "focus transfers size without reattaching")

@@ -7,8 +7,14 @@
 //   http    one task per connection: the JSON API and the web remote
 //   exec    one task per dispatch that leaves its undo window
 
-import {createServer, type Socket} from 'node:net'
+import type {ServerWebSocket} from 'bun'
+import {randomBytes} from 'node:crypto'
+import {mkdirSync, writeFileSync} from 'node:fs'
+import type {Socket} from 'node:net'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import * as Core from './core.ts'
+import {CoreStreamClient} from './core-stream.ts'
 import * as Ix from './folders.ts'
 import {sameBlockedPrompt} from './gate.ts'
 import {GateRuntime} from './gate-runtime.ts'
@@ -26,6 +32,8 @@ import * as P from './past.ts'
 import * as R from './route.ts'
 import {isEmpty, lines, orElse, readU32, showU32, trim} from './str.ts'
 import * as Term from './term.ts'
+import {TermWsSession} from './term-ws.ts'
+import {normalizeMachineId, VoxlManager, type VoxlWsBridge} from './voxl.ts'
 
 // Config
 // ------
@@ -197,17 +205,29 @@ export function stabilizeBlockedAgent(
   return {agent: cur, heldWorkingBlip: false}
 }
 
+export type WsData =
+  | {kind: 'state'}
+  | {kind: 'term'; pane: string; cols: number; rows: number; session?: TermWsSession}
+  | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
+
 export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
   readonly gate: GateRuntime
+  readonly coreStream: CoreStreamClient
+  readonly voxl: VoxlManager
   private rawAgents: Agent[] = []
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
   private blipHoldSince = new Map<string, number>()
+  private stateClients = new Set<ServerWebSocket<WsData>>()
+  private lastPushedState = ''
+  private pushScheduled = false
   constructor(readonly cfg: Cfg) {
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
     this.jevSession = new JevSession(cfg.jev)
+    this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
+    this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data})
     this.gate = new GateRuntime({
       home: cfg.home,
       data: cfg.data,
@@ -242,16 +262,46 @@ export class Daemon {
     this.post({m: 'polled', ok: true, agents: this.gate.maskForUi(this.rawAgents)})
   }
 
+  private scheduleStatePush() {
+    if (this.stateClients.size === 0 || this.pushScheduled) return
+    this.pushScheduled = true
+    queueMicrotask(() => {
+      this.pushScheduled = false
+      if (this.stateClients.size === 0) return
+      const json = this.askText({m: 'query'})
+      if (json === this.lastPushedState) return
+      this.lastPushedState = json
+      for (const ws of this.stateClients) {
+        try {
+          ws.sendText(json)
+        } catch {
+          this.stateClients.delete(ws)
+        }
+      }
+    })
+  }
+
   close() {
     this.gate.close()
     this.jevSession.close()
+    this.coreStream.close()
+    this.voxl.close()
+    for (const ws of this.stateClients) {
+      try {
+        ws.close()
+      } catch {}
+    }
+    this.stateClients.clear()
   }
 
   post(msg: Msg) {
     this.actor.post(msg)
+    if (msg.m !== 'tick') this.scheduleStatePush()
   }
   askText(msg: Msg): string {
-    return textOf(this.actor.ask(msg))
+    const out = textOf(this.actor.ask(msg))
+    if (msg.m !== 'query' && msg.m !== 'context' && msg.m !== 'tick') this.scheduleStatePush()
+    return out
   }
 
   // Waiting for a TUI to finish answering: read the pane until two reads agree.
@@ -980,11 +1030,264 @@ export class Daemon {
       // The agents the core lost (a restart, a lost holder): shown to bring back.
       case '/api/stopped':
         return ok(await Hc.listStopped(c.core))
+      case '/api/desktops':
+        return ok(JSON.stringify({ok: true, desktops: await this.voxl.listStatus()}))
+      case '/api/desktops/start': {
+        const machine = t('machine') || 'this-mac'
+        const readOnly = isTrue(t('readOnly'))
+        const res = await this.voxl.ensureStarted(machine, {readOnly, resetBackoff: true})
+        if (!res.ok) return ok(JSON.stringify({ok: false, code: res.code, error: res.error}))
+        const id = normalizeMachineId(machine)
+        return ok(JSON.stringify({ok: true, machine: id, url: `/desktop/${encodeURIComponent(id)}/`}))
+      }
+      case '/api/desktops/stop': {
+        const machine = t('machine') || 'this-mac'
+        return ok(JSON.stringify({ok: this.voxl.stop(machine)}))
+      }
+      case '/api/desktops/stats': {
+        const machine = Http.query(req, 'machine') || 'this-mac'
+        return ok(JSON.stringify(await this.voxl.stats(machine)))
+      }
+      case '/api/desktops/permissions': {
+        const machine = t('machine') || 'this-mac'
+        const pane = t('pane') === 'accessibility' ? 'accessibility' : 'screen'
+        return ok(JSON.stringify(await this.voxl.openPermissions(machine, pane)))
+      }
+      case '/api/auth/cookie':
+        return ok('{"ok":true}')
+      case '/api/upload': {
+        const dataUrl = t('dataUrl')
+        const rawName = t('name') || 'image.png'
+        const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl)
+        if (!m) return Http.json(400, '{"ok":false,"error":"expected a base64 image dataUrl"}')
+        const ext = m[1] === 'jpeg' ? 'jpg' : m[1]!
+        const buf = Buffer.from(m[2]!.replace(/\s+/g, ''), 'base64')
+        if (buf.length === 0 || buf.length > 12 * 1024 * 1024) {
+          return Http.json(400, '{"ok":false,"error":"image must be between 1 byte and 12 MB"}')
+        }
+        const dir = join(tmpdir(), 'reflex-uploads')
+        mkdirSync(dir, {recursive: true, mode: 0o700})
+        const safeBase = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.[^.]+$/, '').slice(0, 40) || 'image'
+        const outPath = join(dir, `${safeBase}-${randomBytes(6).toString('hex')}.${ext}`)
+        writeFileSync(outPath, buf, {mode: 0o600})
+        return ok(JSON.stringify({ok: true, path: outPath, bytes: buf.length}))
+      }
       case 'static':
         return this.serveStatic(req.path === '/' || req.path === '' ? 'index.html' : req.path.slice(1))
       default:
         return Http.json(404, '{"ok":false,"error":"no such endpoint"}')
     }
+  }
+
+  authenticateRequest(req: Request): {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean; viaQueryToken: boolean} {
+    const url = new URL(req.url)
+    const authHeader = req.headers.get('authorization') ?? ''
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+    const headerTok = req.headers.get('x-reflex-token')?.trim() ?? ''
+    const queryTok = url.searchParams.get('t')?.trim() ?? ''
+    const cookieTok = Http.readCookie(req.headers.get('cookie'), Http.SESSION_COOKIE_NAME)
+    const sameOrigin = Http.isSameOriginRequest(req)
+
+    if (bearer && Http.sameSecret(bearer, this.cfg.token)) return {authenticated: true, cookieAuth: false, sameOrigin, viaQueryToken: false}
+    if (headerTok && Http.sameSecret(headerTok, this.cfg.token)) return {authenticated: true, cookieAuth: false, sameOrigin, viaQueryToken: false}
+    if (queryTok && Http.sameSecret(queryTok, this.cfg.token)) return {authenticated: true, cookieAuth: false, sameOrigin, viaQueryToken: true}
+    if (cookieTok && Http.sameSecret(cookieTok, this.cfg.token)) return {authenticated: true, cookieAuth: true, sameOrigin, viaQueryToken: false}
+    return {authenticated: false, cookieAuth: false, sameOrigin, viaQueryToken: false}
+  }
+
+  private async handleBunFetch(req: Request, server: ReturnType<typeof Bun.serve<WsData>>): Promise<Response | undefined> {
+    const url = new URL(req.url)
+    const pathname = url.pathname
+    const auth = this.authenticateRequest(req)
+
+    // Bootstrap redirect: GET /?t=<token> or /desktop/<m>/?t=<token> sets an
+    // HttpOnly session cookie and strips ?t= from the URL bar.
+    if (req.method === 'GET' && auth.authenticated && auth.viaQueryToken && !pathname.startsWith('/api/') && !pathname.startsWith('/ws/')) {
+      const clean = new URL(req.url)
+      clean.searchParams.delete('t')
+      if (/^\/desktop\/[^/]+$/.test(clean.pathname)) clean.pathname += '/'
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: clean.pathname + clean.search,
+          'set-cookie': Http.buildSessionCookie(this.cfg.token, Http.isSecureRequest(req)),
+          'cache-control': 'no-store',
+        },
+      })
+    }
+
+    // WebSocket: live state push (/ws/state)
+    if (pathname === '/ws/state') {
+      if (!auth.authenticated || (auth.cookieAuth && !auth.sameOrigin)) {
+        return new Response('Unauthorized', {status: auth.authenticated ? 403 : 401})
+      }
+      if (server.upgrade(req, {data: {kind: 'state'}})) return undefined
+      return new Response('Upgrade failed', {status: 400})
+    }
+
+    // WebSocket: real-time terminal streaming (/ws/term?pane=...&cols=...&rows=...)
+    if (pathname === '/ws/term') {
+      if (!auth.authenticated || (auth.cookieAuth && !auth.sameOrigin)) {
+        return new Response('Unauthorized', {status: auth.authenticated ? 403 : 401})
+      }
+      const pane = url.searchParams.get('pane') ?? ''
+      if (!pane) return new Response('Missing pane', {status: 400})
+      const cols = Number(url.searchParams.get('cols')) || 80
+      const rows = Number(url.searchParams.get('rows')) || 24
+      if (server.upgrade(req, {data: {kind: 'term', pane, cols, rows}})) return undefined
+      return new Response('Upgrade failed', {status: 400})
+    }
+
+    // Authenticated reverse proxy to on-demand voxl sidecars (/desktop/<machine>/*)
+    const desktopMatch = /^\/desktop\/([^/]+)(\/.*)?$/.exec(pathname)
+    if (desktopMatch) {
+      const rawMachine = decodeURIComponent(desktopMatch[1]!)
+      const rest = desktopMatch[2]
+      if (!auth.authenticated) {
+        if (!rest || rest === '/' || rest === '/index.html') {
+          return new Response(null, {status: 302, headers: {location: '/#desktops'}})
+        }
+        return new Response('Unauthorized', {status: 401})
+      }
+      if (auth.cookieAuth && !auth.sameOrigin) {
+        return new Response('Forbidden', {status: 403})
+      }
+      // Enforce trailing slash so voxl's relative assets (client.js, worker.js,
+      // audio.js, mic.js, ws, files/*) always resolve under /desktop/<machine>/.
+      if (!rest) {
+        return new Response(null, {
+          status: 307,
+          headers: {location: `/desktop/${encodeURIComponent(rawMachine)}/${url.search}`, 'cache-control': 'no-store'},
+        })
+      }
+      if (rest === '/ws' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        if (server.upgrade(req, {data: {kind: 'voxl', machine: rawMachine, auth}})) return undefined
+        return new Response('Upgrade failed', {status: 400})
+      }
+      return this.voxl.proxyHttp(req, rawMachine, rest, auth)
+    }
+
+    // Static assets under web/ (supports binary files: PNG, ICO, SVG, WOFF2, JSON)
+    if (!pathname.startsWith('/api/')) {
+      const name = pathname === '/' || pathname === '' ? 'index.html' : pathname.slice(1)
+      if (!safeName(name) || name.startsWith('.')) return new Response('not found', {status: 404})
+      const file = Bun.file(join(this.cfg.web, name))
+      if (!(await file.exists())) return new Response('not found', {status: 404})
+      const cache = name.startsWith('xterm-') ? 'public, max-age=31536000, immutable' : 'no-store'
+      return new Response(file, {
+        status: 200,
+        headers: {'content-type': Http.contentType(name), 'cache-control': cache},
+      })
+    }
+
+    // JSON API endpoints (/api/*)
+    const ep = ENDPOINTS.has(pathname) ? pathname : 'missing'
+    const open = ep === '/api/health' || ep === '/api/pair'
+    if (!open) {
+      if (!auth.authenticated) return Response.json({ok: false, error: 'bad token'}, {status: 401})
+      if (auth.cookieAuth && !auth.sameOrigin && req.method !== 'GET' && req.method !== 'HEAD') {
+        return Response.json({ok: false, error: 'cross-origin request refused'}, {status: 403})
+      }
+    }
+
+    const bodyText = req.method === 'GET' || req.method === 'HEAD' ? '' : await req.text()
+    const headers: Http.Header[] = []
+    req.headers.forEach((value, name) => headers.push({name: name.toLowerCase(), value}))
+    const query: Http.Header[] = []
+    url.searchParams.forEach((value, name) => query.push({name, value}))
+    const parsedReq: Http.Req = {method: req.method, path: pathname, query, headers, body: bodyText}
+    const parsedBody = Js.read(bodyText)
+
+    const rawResp = await this.endpoint(ep, parsedReq, parsedBody.ok ? parsedBody.v : Js.EMPTY_OBJ)
+    const respStr = typeof rawResp === 'string' ? rawResp : rawResp.toString('utf8')
+    const splitAt = respStr.indexOf('\r\n\r\n')
+    const head = splitAt >= 0 ? respStr.slice(0, splitAt) : ''
+    const respBody = splitAt >= 0 ? respStr.slice(splitAt + 4) : respStr
+    const statusMatch = /^HTTP\/1\.1 (\d+)/.exec(head)
+    const status = statusMatch ? Number(statusMatch[1]) : 200
+    const respHeaders = new Headers({'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'})
+    // Issue HttpOnly session cookie on successful QR pairing or /api/auth/cookie!
+    if ((ep === '/api/pair' || ep === '/api/auth/cookie') && status === 200) {
+      respHeaders.set('set-cookie', Http.buildSessionCookie(this.cfg.token, Http.isSecureRequest(req)))
+    }
+    return new Response(respBody, {status, headers: respHeaders})
+  }
+
+  startServer(port = this.cfg.port, hostname = this.cfg.bind) {
+    return Bun.serve<WsData>({
+      port,
+      hostname,
+      idleTimeout: 120,
+      maxRequestBodySize: 32 * 1024 * 1024,
+      fetch: (req, server) => this.handleBunFetch(req, server),
+      websocket: {
+        maxPayloadLength: 64 * 1024 * 1024,
+        idleTimeout: 120,
+        perMessageDeflate: false,
+        open: (ws) => {
+          const d = ws.data
+          if (d.kind === 'state') {
+            this.stateClients.add(ws)
+            try {
+              ws.sendText(this.askText({m: 'query'}))
+            } catch {}
+            return
+          }
+          if (d.kind === 'term') {
+            const session = new TermWsSession(ws, d.pane, d.cols, d.rows, {
+              coreSock: this.cfg.core,
+              herdrSock: this.cfg.sock,
+              machinesDir: machinesDir(this.cfg),
+              linkSock: this.cfg.link,
+              coreStream: this.coreStream,
+              noteAction: (pane) => this.noteAction(pane),
+            })
+            d.session = session
+            void session.start()
+            return
+          }
+          if (d.kind === 'voxl') {
+            void this.voxl.attachWebSocket(ws, d.machine, d.auth).then((bridge) => {
+              d.bridge = bridge
+            })
+          }
+        },
+        message: (ws, message) => {
+          const d = ws.data
+          if (d.kind === 'state') {
+            if (typeof message === 'string' && message.includes('"ping"')) {
+              try {
+                ws.sendText('{"type":"pong"}')
+              } catch {}
+            }
+            return
+          }
+          if (d.kind === 'term' && d.session) {
+            void d.session.onMessage(message)
+            return
+          }
+          if (d.kind === 'voxl' && d.bridge) {
+            this.voxl.forwardClientWsMessage(d.bridge, message)
+          }
+        },
+        close: (ws) => {
+          const d = ws.data
+          if (d.kind === 'state') {
+            this.stateClients.delete(ws)
+            return
+          }
+          if (d.kind === 'term' && d.session) {
+            d.session.close()
+            d.session = undefined
+            return
+          }
+          if (d.kind === 'voxl' && d.bridge) {
+            this.voxl.closeWebSocket(d.bridge)
+            d.bridge = null
+          }
+        },
+      },
+    })
   }
 
   async dispatch(req: Http.Req): Promise<string | Buffer> {
@@ -1086,6 +1389,13 @@ const ENDPOINTS = new Set([
   '/api/gate/log',
   '/api/gate/config',
   '/api/gate/veto',
+  '/api/desktops',
+  '/api/desktops/start',
+  '/api/desktops/stop',
+  '/api/desktops/stats',
+  '/api/desktops/permissions',
+  '/api/auth/cookie',
+  '/api/upload',
 ])
 
 const isTrue = (s: string) => s === 'true' || s === '1'
@@ -1199,22 +1509,24 @@ async function main() {
   const cfg = load()
   await Host.mkdirP(cfg.data)
   const d = new Daemon(cfg)
+  let server: ReturnType<typeof d.startServer> | null = null
   const shutdown = () => {
+    try {
+      server?.stop(true)
+    } catch {}
     d.close()
     process.exit(0)
   }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
   await d.gate.startSocket()
-  const server = createServer({allowHalfOpen: true}, (s) => d.conn(s))
-  await new Promise<void>((resolve) => {
-    server.once('error', (err) => {
-      process.stderr.write('reflexd: cannot listen on ' + cfg.bind + ':' + showU32(cfg.port) + ': ' + String((err as Error).message) + '\n')
-      d.close()
-      process.exit(1)
-    })
-    server.listen({port: cfg.port, host: cfg.bind, backlog: 512}, () => resolve())
-  })
+  try {
+    server = d.startServer(cfg.port, cfg.bind)
+  } catch (err) {
+    process.stderr.write('reflexd: cannot listen on ' + cfg.bind + ':' + showU32(cfg.port) + ': ' + String((err as Error).message) + '\n')
+    d.close()
+    process.exit(1)
+  }
   const start = Host.nowMs()
   print(readyLine(cfg))
   void d.ticker(start)
@@ -1227,6 +1539,9 @@ async function main() {
     setInterval(() => {
       if (Host.ppid() !== parent) {
         process.stderr.write('reflexd: parent exited\n')
+        try {
+          server?.stop(true)
+        } catch {}
         d.close()
         process.exit(0)
       }

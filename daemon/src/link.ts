@@ -15,6 +15,13 @@ async function call(sock: string, method: string, params: string, timeoutMs: num
   return r.ok ? Js.read(r.v) : r
 }
 
+// Whether a local Mac window on this machine currently has this terminal open.
+export async function hasWindow(sock: string, pane: string): Promise<boolean> {
+  if (!sock || !pane) return false
+  const r = await call(sock, 'window', Js.obj([Js.kv('terminal', Js.str(pane))]), 1500)
+  return r.ok && Js.asBool(Js.get(r.v, 'open'))
+}
+
 // The terminal's screen with its colors, as the app's viewer has it.
 export async function screen(sock: string, pane: string): Promise<Res<string>> {
   const r = await call(sock, 'screen', Js.obj([Js.kv('terminal', Js.str(pane))]), 8000)

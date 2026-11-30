@@ -63,6 +63,10 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             self.type(data)
             return true
         }
+        view.onTerminalResponse = { [weak self] data in
+            guard let self, self.core, !self.sizedElsewhere, self.screened else { return }
+            self.stream?.write(Data(data))
+        }
         view.onResize = { [weak self] cols, rows in
             guard let self, let stream = self.stream else { return }
             if self.sizedElsewhere { return self.takeSize() }
@@ -155,7 +159,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
 
     /// A blank view for the core's paint (CorePaint).
     private func freshScreen() {
-        view.feed(text: CorePaint.blank)
+        view.feedOutput(CorePaint.blank)
         view.resetKeys()
     }
 
@@ -197,8 +201,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                         let first = Date().timeIntervalSince(began)
                         if first > 1 { NSLog("Reflex: %@ showed its screen %.1f s after attaching began", pane, first) }
                     }
+                    self.view.feedOutput(ArraySlice([UInt8](d)))
                     self.screened = true
-                    self.view.feed(byteArray: ArraySlice([UInt8](d)))
                 }, closed: { [weak self] why in self?.coreEnded(why) })
                 if self.view.window?.isKeyWindow == true { s.focus(true) }
                 // Its size now, if the window changed while this opened.
@@ -373,8 +377,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                     self.freshScreen()
                 }
                 guard self.paintStream === s else { return }
+                self.view.feedOutput(ArraySlice([UInt8](d)))
                 self.screened = true
-                self.view.feed(byteArray: ArraySlice([UInt8](d)))
             }, closed: { [weak self, weak s] _ in
                 guard let self, let s else { return }
                 if self.openingPaint === s { self.openingPaint = nil }
@@ -792,6 +796,30 @@ final class AgentTerminalView: LocalProcessTerminalView {
     /// Keys and pastes on their way to the process: true takes them (a shared
     /// terminal types through herdr instead).
     var onInput: ((ArraySlice<UInt8>) -> Bool)?
+    /// Escape-sequence query replies emitted by SwiftTerm during `feed(...)`
+    /// (DA/DSR/OSC/DECRQM). Never user input and never allowed to steal size.
+    var onTerminalResponse: ((ArraySlice<UInt8>) -> Void)?
+    private var feeding = false
+
+    func feedOutput(_ bytes: ArraySlice<UInt8>) {
+        feeding = true
+        defer { feeding = false }
+        feed(byteArray: bytes)
+    }
+
+    func feedOutput(_ text: String) {
+        feeding = true
+        defer { feeding = false }
+        feed(text: text)
+    }
+
+    override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        if feeding {
+            onTerminalResponse?(data)
+            return
+        }
+        super.send(source: source, data: data)
+    }
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
         if let onInput, onInput(data) { return }
@@ -807,8 +835,9 @@ final class AgentTerminalView: LocalProcessTerminalView {
     var onFocus: ((Bool) -> Void)?
     private var grid = (cols: 0, rows: 0)
     /// A grid not this frame's: the terminal's own size while another window
-    /// sets it (TerminalSession.swap). A layout pass at the same frame keeps
-    /// it; a real resize of the window ends it (the window is being used).
+    /// sets it (TerminalSession.swap). A layout pass whose natural cell grid
+    /// didn't change keeps it; a real resize of the window ends it (the window
+    /// is being used).
     private var pinned: (cols: Int, rows: Int)?
 
     /// The grid this window holds, pinned or not.
@@ -822,7 +851,10 @@ final class AgentTerminalView: LocalProcessTerminalView {
         super.setFrameSize(newSize)
         let t = getTerminal()
         if let pinned {
-            if same {
+            // Sub-cell layout jitter, scroller toggles, or SwiftUI overlay pill
+            // passes must never unpin or steal size unless the window's natural
+            // cell grid actually changed.
+            if same || (grid.cols > 0 && t.cols == grid.cols && t.rows == grid.rows) {
                 if t.cols != pinned.cols || t.rows != pinned.rows { pin(pinned) }
                 return
             }

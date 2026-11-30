@@ -145,6 +145,18 @@ struct MenuBarPanel: View {
                     Divider()
                 }
                 Button("Take Reflex with You…", systemImage: "iphone", action: openPhone)
+                Menu("Stream a Mac", systemImage: "display") {
+                    Button("This Mac") { DesktopStream.open("this-mac") }
+                    let macs = DesktopStream.streamableMacs()
+                    if !macs.isEmpty {
+                        Divider()
+                        ForEach(macs, id: \.self) { m in
+                            Button(m) { DesktopStream.open(m) }
+                        }
+                    }
+                    Divider()
+                    Button("Open Reflex Web…") { DesktopStream.openWebApp() }
+                }
                 if Updater.available { Button(updater.menuTitle) { Updater.check() } }
                 ForEach(tools.updates) { u in Button(u.menuTitle) { tools.perform(u) } }
                 Divider()

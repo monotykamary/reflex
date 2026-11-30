@@ -1,0 +1,1740 @@
+// Reflex Web & Mobile PWA Controller
+// - Cookie + Bearer auth with seamless zero-re-pair upgrade (/api/auth/cookie)
+// - Live /ws/state push + resilient fallback polling
+// - Real-time /ws/term xterm.js 6.0 controller (zero Mac-vs-Phone resize flicker)
+// - 3-mode terminal dock: Agent Composer (with image upload & /btw) + Code Keys OSK + Native Keyboard
+// - First-class Voxl Mac Desktop Streaming tab & Fullscreen Keyboard Lock viewer
+
+(() => {
+  const $ = (id) => document.getElementById(id)
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
+  const store = {
+    get: (k, d) => {
+      try {
+        return localStorage.getItem(k) ?? d
+      } catch {
+        return d
+      }
+    },
+    set: (k, v) => {
+      try {
+        localStorage.setItem(k, v)
+      } catch {}
+    },
+  }
+
+  // ---------- Auth & API ----------
+  const qs = new URLSearchParams(location.search)
+  let token = qs.get('t') || ''
+  if (token) {
+    store.set('reflex.token', token)
+    history.replaceState(null, '', location.pathname + location.hash)
+  } else {
+    token = store.get('reflex.token', '')
+  }
+  const pairCode = qs.get('p')
+  let pairError = ''
+  if (pairCode) history.replaceState(null, '', location.pathname + location.hash)
+
+  let authed = !!token
+  let offline = false
+  let state = null
+  let stateWs = null
+  let stateWsRetry = null
+
+  async function api(path, body) {
+    const headers = {'content-type': 'application/json'}
+    if (token) headers.authorization = 'Bearer ' + token
+    const r = await fetch(path, {
+      method: body !== undefined ? 'POST' : 'GET',
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+    if (r.status === 401) throw new Error('token')
+    return r.json()
+  }
+
+  async function ensureSessionCookie() {
+    if (!token) return
+    try {
+      await api('/api/auth/cookie', {})
+    } catch {}
+  }
+
+  // ---------- Themes & Preferences ----------
+  const THEMES = {
+    'Tokyo Night': [
+      '#1a1b26',
+      '#c0caf5',
+      '#15161e #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6 #414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5',
+    ],
+    'Tokyo Night Storm': [
+      '#24283b',
+      '#c0caf5',
+      '#1d202f #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6 #414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5',
+    ],
+    'Tokyo Night Day': [
+      '#e1e2e7',
+      '#3760bf',
+      '#e9e9ed #f52a65 #587539 #8c6c3e #2e7de9 #9854f1 #007197 #6172b0 #a1a6c5 #f52a65 #587539 #8c6c3e #2e7de9 #9854f1 #007197 #3760bf',
+    ],
+    'Catppuccin Mocha': [
+      '#1e1e2e',
+      '#cdd6f4',
+      '#45475a #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #bac2de #585b70 #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #a6adc8',
+    ],
+    'Catppuccin Latte': [
+      '#eff1f5',
+      '#4c4f69',
+      '#5c5f77 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #acb0be #6c6f85 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #bcc0cc',
+    ],
+    Dracula: [
+      '#282a36',
+      '#f8f8f2',
+      '#21222c #ff5555 #50fa7b #f1fa8c #bd93f9 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff',
+    ],
+    'Gruvbox Dark': [
+      '#1d2021',
+      '#ebdbb2',
+      '#282828 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #a89984 #928374 #fb4934 #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2',
+    ],
+    'GitHub Light': [
+      '#ffffff',
+      '#1f2328',
+      '#24292f #cf222e #116329 #4d2d00 #0969da #8250df #1b7c83 #6e7781 #57606a #a40e26 #1a7f37 #633c01 #218bff #a475f9 #3192aa #8c959f',
+    ],
+  }
+
+  let appearance = store.get('reflex.appearance', 'system')
+  let themeName = store.get('reflex.term', 'Auto')
+  if (themeName !== 'Auto' && !THEMES[themeName]) themeName = 'Auto'
+  let fontSize = Number(store.get('reflex.fs', '12')) || 12
+  let kbdScale = store.get('reflex.kbdScale', 'normal')
+  let kbdHaptics = store.get('reflex.haptics', '1') !== '0'
+  let kbdPreview = store.get('reflex.preview', '1') !== '0'
+  let scaleObserver = store.get('reflex.scaleObs', '1') !== '0'
+
+  const mq = matchMedia('(prefers-color-scheme: dark)')
+  const isDark = () => appearance === 'dark' || (appearance === 'system' && mq.matches)
+  const termTheme = () => THEMES[themeName === 'Auto' ? (isDark() ? 'Tokyo Night' : 'Tokyo Night Day') : themeName]
+  const isLightHex = (hex) => {
+    const n = parseInt(hex.slice(1), 16)
+    return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6
+  }
+
+  // ---------- App Navigation & View State ----------
+  let activeTab = 'agents' // 'agents' | 'desktops' | 'settings'
+  let filterMachine = 'all'
+  let filterStatus = 'all'
+  let searchQuery = ''
+  let openPane = ''
+  let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
+  let btwMode = false
+  let termCtrl = null
+  let oskCtrl = null
+  let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
+  let termConn = {live: false, label: ''}
+
+  // Desktops (Voxl) state
+  let desktops = []
+  let desktopsLoading = false
+  let desktopStats = {}
+  let startingMachines = new Set()
+  let activeDesktop = ''
+  let desktopStatsTimer = null
+  let desktopListTimer = null
+  let keyboardLocked = false
+
+  // New Session / Resume sheet state
+  let newSheetTab = 'spawn'
+  let foldersCache = []
+  let selectedFolder = ''
+  let selectedHarness = 'claude'
+  let recentSessions = []
+  let stoppedSessions = []
+
+  const seen = new Set()
+  const fresh = (k) => (seen.has(k) ? '' : (seen.add(k), ' new'))
+  const leaf = (p) => (p || '').split('/').filter(Boolean).pop() || p || ''
+  const word = {working: 'Working', blocked: 'Needs you', done: 'Done', idle: 'Idle'}
+  const norm = (s) => (word[s] ? s : 'idle')
+  const asks = (i) => i.options && i.options.length > 0
+  const ago = (ms) => {
+    const s = Math.max(0, Math.round(((state?.now ?? Date.now()) - ms) / 1000))
+    return s < 10 ? 'now' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'
+  }
+  const glyph = (s) => `<span class="g ${s}"><i></i></span>`
+  const chev = `<svg class="chev" viewBox="0 0 8 13" fill="none"><path d="m1.5 1.5 5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const xIcon = `<svg width="11" height="11" viewBox="0 0 11 11"><path d="m1.5 1.5 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`
+  const machineOf = (a) => a.machine || (a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : '')
+
+  function gist(body) {
+    const out = []
+    let cur = ''
+    const flush = () => {
+      const t = cur.trim()
+      if (t) out.push(t)
+      cur = ''
+    }
+    for (const raw of String(body || '')
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      .split('\n')) {
+      const t = raw.trim()
+      if (!t || /^[─━═—\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(t)) {
+        flush()
+        continue
+      }
+      if (/^[❯>›$]\s*$/.test(t)) {
+        flush()
+        continue
+      }
+      if (/^[*✻✽✶✳✢·⏵⎿]\s*\S+ for \d|esc to interrupt|\? for shortcuts|^⏵⏵|bypass permissions|accept edits/i.test(t)) {
+        flush()
+        continue
+      }
+      const text = t.replace(/^[⏺●•]\s+/, '')
+      if (cur && (raw.startsWith(' ') || !cur.endsWith('.'))) cur += ' ' + text
+      else {
+        flush()
+        cur = text
+      }
+    }
+    flush()
+    return out.slice(-2).join(' ')
+  }
+
+  function setThemeColor() {
+    $('themeColor').content = activeDesktop ? '#000000' : openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
+  }
+
+  function applyTheme() {
+    const t = termTheme()
+    const el = $('session')
+    el.dataset.term = isLightHex(t[0]) ? 'light' : 'dark'
+    el.style.setProperty('--term-bg', t[0])
+    el.style.setProperty('--term-fg', t[1])
+    setThemeColor()
+    termCtrl?.setTheme(t)
+    const sel = $('sTheme')
+    if (sel) {
+      sel.innerHTML = ['Auto', ...Object.keys(THEMES)]
+        .map((n) => `<option value="${esc(n)}"${n === themeName ? ' selected' : ''}>${esc(n)}</option>`)
+        .join('')
+    }
+  }
+
+  function applyAppearance() {
+    if (appearance === 'system') delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = appearance
+    applyTheme()
+    if (activeTab === 'settings') render()
+  }
+
+  mq.addEventListener('change', () => {
+    if (appearance === 'system') applyAppearance()
+  })
+
+  // Visual viewport sync (prevents iOS virtual keyboard overlap)
+  const syncViewport = () => {
+    const h = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight
+    document.documentElement.style.setProperty('--vvh', h + 'px')
+    if (openPane) {
+      window.scrollTo(0, 0)
+      termCtrl?.refit()
+    }
+  }
+  window.visualViewport?.addEventListener('resize', syncViewport)
+  window.addEventListener('resize', syncViewport)
+  syncViewport()
+
+  // ---------- Toasts ----------
+  let toastTimer = null
+  function toast(text, opts = {}) {
+    clearTimeout(toastTimer)
+    $('toast').innerHTML = text
+      ? `<div class="toast${opts.bad ? ' bad' : ''}"><span>${esc(text)}</span>${opts.pane ? `<button type="button" data-open="${esc(opts.pane)}">Open</button>` : ''}</div>`
+      : ''
+    if (text && !opts.sticky) toastTimer = setTimeout(() => toast(''), 5200)
+  }
+
+  let termToastTimer = null
+  function showTermToast(text, opts = {}) {
+    clearTimeout(termToastTimer)
+    const el = $('termToast')
+    el.textContent = text || ''
+    el.hidden = !text
+    el.style.color = opts.bad ? '#ff8c91' : '#fff'
+    if (text) termToastTimer = setTimeout(() => (el.hidden = true), 2600)
+  }
+
+  // ---------- Image Upload Helper ----------
+  async function uploadImageFile(file) {
+    if (!file) return null
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(new Error('read failed'))
+      reader.readAsDataURL(file)
+    })
+    const res = await api('/api/upload', {name: file.name || 'image.png', dataUrl})
+    if (!res.ok) throw new Error(res.error || 'upload failed')
+    return res.path
+  }
+
+  // ---------- Live State WebSocket & Polling ----------
+  function connectStateWs() {
+    if (!authed) return
+    clearTimeout(stateWsRetry)
+    if (stateWs && (stateWs.readyState === WebSocket.OPEN || stateWs.readyState === WebSocket.CONNECTING)) return
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const q = token ? `?t=${encodeURIComponent(token)}` : ''
+    const ws = new WebSocket(`${proto}//${location.host}/ws/state${q}`)
+    stateWs = ws
+    ws.addEventListener('open', () => {
+      offline = false
+    })
+    ws.addEventListener('message', (ev) => {
+      if (typeof ev.data !== 'string') return
+      try {
+        const msg = JSON.parse(ev.data)
+        if (msg.type === 'pong') return
+        if (Array.isArray(msg.agents)) {
+          state = msg
+          offline = false
+          render()
+          if (openPane) renderSessionChrome()
+        }
+      } catch {}
+    })
+    ws.addEventListener('close', () => {
+      if (stateWs === ws) stateWs = null
+      if (!authed) return
+      stateWsRetry = setTimeout(connectStateWs, 2500)
+    })
+  }
+
+  async function refreshState() {
+    try {
+      const next = await api('/api/state')
+      authed = true
+      state = next
+      offline = false
+    } catch (e) {
+      if (e.message === 'token') {
+        authed = false
+        token = ''
+        store.set('reflex.token', '')
+      } else {
+        offline = true
+      }
+    }
+    render()
+    if (openPane) renderSessionChrome()
+  }
+
+  // ---------- Desktops (Voxl) API ----------
+  async function refreshDesktops(quiet = false) {
+    if (!authed) return
+    if (!quiet) {
+      desktopsLoading = true
+      if (activeTab === 'desktops') render()
+    }
+    try {
+      const res = await api('/api/desktops')
+      if (res.ok && Array.isArray(res.desktops)) {
+        desktops = res.desktops
+        for (const d of desktops) {
+          if (d.phase === 'running') {
+            api(`/api/desktops/stats?machine=${encodeURIComponent(d.id)}`)
+              .then((st) => {
+                if (st.ok && st.stats) {
+                  desktopStats[d.id] = st.stats
+                  if (activeTab === 'desktops') render()
+                  if (activeDesktop === d.id) updateDesktopViewerStats()
+                }
+              })
+              .catch(() => {})
+          }
+        }
+      }
+    } catch {}
+    desktopsLoading = false
+    if (activeTab === 'desktops') render()
+    if (activeDesktop) syncDesktopSwitcher()
+  }
+
+  async function startDesktop(machine, {readOnly = false, fullTab = false} = {}) {
+    startingMachines.add(machine)
+    render()
+    try {
+      const res = await api('/api/desktops/start', {machine, readOnly})
+      startingMachines.delete(machine)
+      await refreshDesktops(true)
+      if (!res.ok) {
+        toast(res.error || 'Could not start desktop stream', {bad: true})
+        return
+      }
+      const id = res.machine || machine
+      if (fullTab) {
+        window.open(`/desktop/${encodeURIComponent(id)}/`, '_blank')
+      } else {
+        openDesktopViewer(id)
+      }
+    } catch (err) {
+      startingMachines.delete(machine)
+      render()
+      toast('Could not start stream: ' + (err.message || err), {bad: true})
+    }
+  }
+
+  async function stopDesktop(machine) {
+    try {
+      await api('/api/desktops/stop', {machine})
+      delete desktopStats[machine]
+      if (activeDesktop === machine) closeDesktopViewer()
+      await refreshDesktops(true)
+      toast('Desktop stream stopped')
+    } catch (err) {
+      toast('Failed to stop stream', {bad: true})
+    }
+  }
+
+  async function openMacPermissions(machine, pane) {
+    try {
+      const res = await api('/api/desktops/permissions', {machine, pane})
+      toast(res.message || (res.ok ? 'Opened System Settings' : 'Failed'), {bad: !res.ok})
+    } catch {
+      toast('Could not open System Settings', {bad: true})
+    }
+  }
+
+  // ---------- Live Desktop Viewer + Fullscreen Keyboard Lock ----------
+  const KEY_LOCK_CODES = [
+    'Escape',
+    'Tab',
+    'MetaLeft',
+    'MetaRight',
+    'AltLeft',
+    'AltRight',
+    'ControlLeft',
+    'ControlRight',
+    'KeyW',
+    'KeyT',
+    'KeyN',
+    'KeyR',
+    'KeyQ',
+  ]
+
+  function syncDesktopSwitcher() {
+    const sel = $('dvMachine')
+    const list = desktops.length ? desktops : [{id: activeDesktop || 'this-mac', name: activeDesktop || 'This Mac'}]
+    sel.innerHTML = list
+      .map((d) => `<option value="${esc(d.id)}"${d.id === activeDesktop ? ' selected' : ''}>${esc(d.name || d.id)}</option>`)
+      .join('')
+  }
+
+  function updateDesktopViewerStats() {
+    const st = desktopStats[activeDesktop]
+    const el = $('dvStats')
+    if (!st) {
+      el.textContent = 'Live · voxl'
+      return
+    }
+    const fps = typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null
+    const mbps = typeof st.bitrate_kbps === 'number' ? `${(st.bitrate_kbps / 1000).toFixed(1)} Mbps` : typeof st.bitrate === 'number' ? `${(st.bitrate / 1e6).toFixed(1)} Mbps` : null
+    const viewers = typeof st.clients === 'number' ? `${st.clients} viewer${st.clients === 1 ? '' : 's'}` : null
+    el.textContent = [fps, mbps, viewers].filter(Boolean).join(' · ') || 'Live · voxl'
+  }
+
+  function openDesktopViewer(machine) {
+    activeDesktop = machine
+    $('desktopViewer').hidden = false
+    $('dviewBar').hidden = false
+    $('dvRevealBar').hidden = true
+    syncDesktopSwitcher()
+    updateDesktopViewerStats()
+    setThemeColor()
+    const target = `/desktop/${encodeURIComponent(machine)}/`
+    if ($('dvFrame').getAttribute('src') !== target) {
+      $('dvFrame').setAttribute('src', target)
+    }
+    clearInterval(desktopStatsTimer)
+    desktopStatsTimer = setInterval(async () => {
+      if (!activeDesktop) return
+      try {
+        const res = await api(`/api/desktops/stats?machine=${encodeURIComponent(activeDesktop)}`)
+        if (res.ok && res.stats) {
+          desktopStats[activeDesktop] = res.stats
+          updateDesktopViewerStats()
+        }
+      } catch {}
+    }, 3000)
+  }
+
+  function closeDesktopViewer() {
+    activeDesktop = ''
+    clearInterval(desktopStatsTimer)
+    if (document.fullscreenElement === $('desktopViewer')) {
+      document.exitFullscreen?.().catch(() => {})
+    }
+    try {
+      navigator.keyboard?.unlock?.()
+    } catch {}
+    keyboardLocked = false
+    $('dvKeyLockBadge').hidden = true
+    $('dvFrame').setAttribute('src', 'about:blank')
+    $('desktopViewer').hidden = true
+    setThemeColor()
+    if (location.hash.startsWith('#desktop/')) {
+      history.replaceState(null, '', '#desktops')
+    }
+  }
+
+  document.addEventListener('fullscreenchange', async () => {
+    const isFs = document.fullscreenElement === $('desktopViewer')
+    $('dvFullscreen').textContent = isFs ? 'Exit Fullscreen' : 'Fullscreen'
+    if (isFs && navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+      try {
+        await navigator.keyboard.lock(KEY_LOCK_CODES)
+        keyboardLocked = true
+      } catch {
+        keyboardLocked = false
+      }
+    } else {
+      try {
+        navigator.keyboard?.unlock?.()
+      } catch {}
+      keyboardLocked = false
+    }
+    $('dvKeyLockBadge').hidden = !keyboardLocked
+  })
+
+  $('dvBack').onclick = () => closeDesktopViewer()
+  $('dvMachine').onchange = async (e) => {
+    const next = e.target.value
+    if (!next || next === activeDesktop) return
+    $('dvStats').textContent = 'Starting…'
+    const res = await api('/api/desktops/start', {machine: next})
+    if (res.ok) openDesktopViewer(res.machine || next)
+    else toast(res.error || 'Failed to switch Mac', {bad: true})
+  }
+  $('dvFullscreen').onclick = async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen?.().catch(() => {})
+    } else {
+      await $('desktopViewer').requestFullscreen?.().catch(() => {
+        toast('Fullscreen unavailable — try Full Tab ↗')
+      })
+    }
+  }
+  $('dvFullTab').onclick = () => {
+    if (activeDesktop) window.open(`/desktop/${encodeURIComponent(activeDesktop)}/`, '_blank')
+  }
+  $('dvHideBar').onclick = () => {
+    $('dviewBar').hidden = true
+    $('dvRevealBar').hidden = false
+  }
+  $('dvRevealBar').onclick = () => {
+    $('dviewBar').hidden = false
+    $('dvRevealBar').hidden = true
+  }
+  $('dvStop').onclick = () => {
+    if (activeDesktop) void stopDesktop(activeDesktop)
+  }
+
+  // ---------- Rendering: Shell & Tabs ----------
+  function syncNavChrome() {
+    $('tabbar').hidden = !authed
+    $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane || !!activeDesktop
+    $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
+    const qsCount = state ? state.inbox.filter(asks).length : 0
+    const badge = $('tabNeedsBadge')
+    badge.hidden = qsCount === 0
+    badge.textContent = qsCount > 99 ? '99+' : String(qsCount)
+    for (const btn of $('tabbar').querySelectorAll('button[data-tab]')) {
+      btn.setAttribute('aria-selected', String(btn.dataset.tab === activeTab))
+    }
+  }
+
+  function renderTopBar() {
+    const qsCount = state ? state.inbox.filter(asks).length : 0
+    const working = state ? state.agents.filter((a) => a.status === 'working').length : 0
+    const liveDesktops = desktops.filter((d) => d.phase === 'running').length
+    const statusChip = !state
+      ? `<span class="chip">${offline ? 'Offline' : 'Connecting…'}</span>`
+      : offline
+        ? `<span class="chip bad">Offline</span>`
+        : !state.herdr
+          ? `<span class="chip bad">Core offline</span>`
+          : `<span class="chip">${glyph(working ? 'working' : state.agents.length ? 'done' : 'idle')}${working ? `${working} working` : `${state.agents.length} agent${state.agents.length === 1 ? '' : 's'}`}</span>`
+
+    return `<header class="top">
+      <h1>Reflex</h1>
+      <div class="desktop-tabs" role="tablist">
+        <button type="button" data-tab="agents" aria-selected="${activeTab === 'agents'}">Agents${qsCount ? `<span class="badge-dot">${qsCount}</span>` : ''}</button>
+        <button type="button" data-tab="desktops" aria-selected="${activeTab === 'desktops'}">Desktops${liveDesktops ? `<span class="conn-dot live"></span>` : ''}</button>
+        <button type="button" data-tab="settings" aria-selected="${activeTab === 'settings'}">Settings</button>
+      </div>
+      <div class="top-right">
+        ${statusChip}
+        ${
+          activeTab === 'agents'
+            ? `<button type="button" class="icon-btn" data-new-session aria-label="New or resume session" title="New or resume session"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`
+            : activeTab === 'desktops'
+              ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
+              : ''
+        }
+      </div>
+    </header>`
+  }
+
+  function renderAgentsTab() {
+    if (!state) {
+      return `${renderTopBar()}<div class="section"><div class="group"><div class="empty"><b>${offline ? 'Cannot reach your Mac' : 'Connecting to reflexd…'}</b>${offline ? 'Check Tailscale or Wi-Fi and pull to refresh.' : 'Loading live agents and inbox.'}</div></div></div>`
+    }
+    const s = state
+    const qs = s.inbox.filter(asks)
+    const ups = s.inbox.filter((i) => !asks(i))
+    let h = renderTopBar()
+
+    // Needs You cards
+    if (qs.length) {
+      h += `<div class="section"><div class="label">Needs you <span class="n">${qs.length}</span></div>`
+      h += qs
+        .map((i) => {
+          const pend = s.pending.find((p) => p.item === i.id)
+          const g = gist(i.body)
+          return `<div class="q${i.kind === 'route' ? ' route' : ''}${fresh('q' + i.id)}">
+            <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}
+              <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
+              ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
+            </div>
+            ${g ? `<div class="gist">${esc(g)}</div>` : ''}
+            ${
+              pend
+                ? `<div class="sent">${glyph('working')} ${esc(pend.label.replace(/^→ /, ''))}</div>`
+                : `<div class="opts">${i.options
+                    .map(
+                      (o) =>
+                        `<button type="button" class="opt" data-item="${i.id}" data-key="${esc(o.key)}" data-pane="${esc(i.pane || '')}"><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
+                    )
+                    .join('')}</div>`
+            }
+          </div>`
+        })
+        .join('')
+      h += `</div>`
+    }
+
+    // Machine & status filters
+    const machines = [...new Set(s.agents.map((a) => machineOf(a)).filter(Boolean))].sort()
+    if (machines.length > 0 || s.agents.length > 3) {
+      h += `<div class="filters">`
+      if (machines.length > 0) {
+        h += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
+        h += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
+        for (const m of machines) {
+          h += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
+        }
+      }
+      if (s.agents.length > 3) {
+        for (const [k, lbl] of [
+          ['all', 'All'],
+          ['working', 'Working'],
+          ['blocked', 'Needs you'],
+          ['done', 'Done'],
+        ]) {
+          if (k === 'all' && machines.length > 0) continue
+          h += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
+        }
+      }
+      h += `</div>`
+    }
+
+    if (s.agents.length > 5) {
+      h += `<div class="search-row"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.45"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="agentSearch" placeholder="Filter agents, folders, or machines…" value="${esc(searchQuery)}"></div>`
+    }
+
+    // Agents list (hierarchical)
+    const order = {blocked: 0, working: 1, done: 2, idle: 3}
+    const qLower = searchQuery.trim().toLowerCase()
+    const filtered = s.agents.filter((a) => {
+      const m = machineOf(a)
+      if (filterMachine === 'local' && m) return false
+      if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
+      if (filterStatus !== 'all' && norm(a.status) !== filterStatus) return false
+      if (qLower) {
+        const hay = `${a.title || ''} ${a.kind || ''} ${a.cwd || ''} ${m}`.toLowerCase()
+        if (!hay.includes(qLower)) return false
+      }
+      return true
+    })
+
+    const sorted = [...filtered].sort((a, b) => order[norm(a.status)] - order[norm(b.status)])
+    const listed = new Set(sorted.map((a) => a.pane))
+    const up = (a) => (a.parent && a.parent !== a.pane && listed.has(a.parent) ? a.parent : null)
+    const agents = []
+    const depth = {}
+    const placed = new Set()
+    const put = (a, d) => {
+      if (placed.has(a.pane)) return
+      placed.add(a.pane)
+      agents.push(a)
+      depth[a.pane] = Math.min(d, 3)
+      sorted.filter((c) => up(c) === a.pane).forEach((c) => put(c, d + 1))
+    }
+    sorted.filter((a) => !up(a)).forEach((a) => put(a, 0))
+    sorted.forEach((a) => put(a, 0))
+
+    h += `<div class="section"><div class="label">Agents ${agents.length ? `<span class="n">${agents.length}</span>` : ''}<button type="button" class="act" data-new-session>+ New / Resume</button></div>`
+    h += agents.length
+      ? `<div class="group">` +
+        agents
+          .map((a) => {
+            const m = machineOf(a)
+            return `<button type="button" class="row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
+              ${glyph(norm(a.status))}
+              <div class="text">
+                <div class="t1"><span>${esc(a.title || `${a.kind} · ${leaf(a.cwd)}`)}</span>${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
+                <div class="t2">${esc(a.kind)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
+              </div>
+              ${chev}
+            </button>`
+          })
+          .join('') +
+        `</div>`
+      : `<div class="group"><div class="empty"><b>${s.agents.length ? 'No matching agents' : 'No agents running'}</b>${s.agents.length ? 'Try clearing your filter above.' : 'Ask below or tap + New / Resume to launch one.'}</div></div>`
+    h += `</div>`
+
+    // Updates
+    if (ups.length) {
+      h += `<div class="section"><div class="label">Updates <span class="n">${ups.length}</span><button type="button" class="act" data-clearall>Clear</button></div><div class="group">`
+      h += ups
+        .map((i) => {
+          const g = gist(i.body)
+          const bg = i.pane.startsWith('bg:')
+          return `<div class="row${fresh('u' + i.id)}"${bg ? '' : ` data-open="${esc(i.pane)}" role="button"`}>
+            ${glyph(bg ? (i.title.startsWith('needs') ? 'blocked' : 'done') : i.kind === 'ready' || i.kind === 'reply' ? 'done' : 'idle')}
+            <div class="text"><div class="t1">${esc(i.agent)}</div><div class="t2">${esc(i.title)}</div>${g ? `<div class="gist">${esc(g)}</div>` : ''}</div>
+            <span class="side">${ago(i.at)}</span>
+            <button type="button" class="x" data-dismiss="${i.id}" aria-label="Clear">${xIcon}</button>
+          </div>`
+        })
+        .join('')
+      h += `</div></div>`
+    } else if (!qs.length && s.agents.length) {
+      h += `<div class="section"><div class="group allclear">
+        <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><circle cx="11" cy="11" r="10" stroke="currentColor" stroke-width="1.6"/><path d="m6.5 11.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div><b>All clear</b><span>Nothing needs you right now.</span></div>
+      </div></div>`
+    }
+
+    const recent = (s.receipts || []).slice(0, 4)
+    if (recent.length) {
+      h += `<div class="section"><div class="label">Recently</div><div class="activity">${recent
+        .map((r) => `<div class="${r.ok ? '' : 'bad'}">${esc(r.label.replace(/^→ /, ''))} · ${esc(r.detail)}</div>`)
+        .join('')}</div></div>`
+    }
+    return h
+  }
+
+  function renderDesktopsTab() {
+    const isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '[::1]'
+    let h = renderTopBar()
+
+    if (!isSecure) {
+      h += `<div class="callout">
+        <div>
+          <b>Enable Tailscale HTTPS for Mac desktop streaming</b>
+          Browsers require HTTPS (or localhost) for WebCodecs hardware video decoding, clipboard sync, and Fullscreen Keyboard Lock. Turn on HTTPS in <b>Reflex → Settings → Phone → Enable HTTPS</b>.
+        </div>
+      </div>`
+    }
+
+    if (desktopsLoading && desktops.length === 0) {
+      h += `<div class="section"><div class="group"><div class="empty"><b>Discovering your Macs…</b>Checking this Mac and connected herdr-core machines.</div></div></div>`
+      return h
+    }
+
+    if (desktops.length === 0) {
+      h += `<div class="section"><div class="group"><div class="empty"><b>No Macs found yet</b>This Mac and any Macs added in Reflex → Settings → Machines show up here for Parsec-grade streaming via voxl.</div></div></div>`
+      return h
+    }
+
+    h += `<div class="section"><div class="label">Your Macs <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
+    h += desktops
+      .map((d) => {
+        const starting = startingMachines.has(d.id) || d.phase === 'starting'
+        const live = d.phase === 'running'
+        const st = desktopStats[d.id]
+        const dotClass = live ? 'live' : starting ? 'starting' : d.error || !d.online ? 'err' : ''
+        const statusLine = starting
+          ? 'Waking display & starting voxl…'
+          : live
+            ? [
+                'Streaming',
+                d.viewers ? `${d.viewers} viewer${d.viewers === 1 ? '' : 's'}` : null,
+                st && typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : !d.online
+              ? 'Offline'
+              : d.voxlInstalled === false
+                ? 'voxl-server not installed'
+                : d.voxlVersion
+                  ? `Ready · voxl ${d.voxlVersion}`
+                  : 'Ready · starts on demand'
+
+        let errBlock = ''
+        if (d.error && !live) {
+          const showInstall = d.errorCode === 'not_installed'
+          const showScreenPerm = d.errorCode === 'screen_recording_denied'
+          const showAccPerm = d.errorCode === 'accessibility_denied' || d.accessibilityWarning
+          errBlock = `<div class="dcard-err">
+            ${esc(d.error)}
+            ${showInstall ? `<div class="dcard-cmd">brew install x264 opus pkgconf esbuild && cargo install voxl-server</div>` : ''}
+            ${
+              showScreenPerm
+                ? `<div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="screen">Open Screen Recording Settings</button></div>`
+                : ''
+            }
+            ${
+              showAccPerm
+                ? `<div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="accessibility">Open Accessibility Settings</button></div>`
+                : ''
+            }
+          </div>`
+        } else if (d.accessibilityWarning && live) {
+          errBlock = `<div class="dcard-err">
+            Accessibility permission is missing on ${esc(d.name || d.id)} — video works, but remote mouse/keyboard input is blocked.
+            <div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="accessibility">Open Accessibility Settings</button></div>
+          </div>`
+        } else if (d.voxlInstalled === false && !live) {
+          errBlock = `<div class="dcard-err">
+            Install <b>voxl-server</b> on ${d.local ? 'this Mac' : esc(d.name || d.id)} (or click Install in Reflex → Settings → Setup):
+            <div class="dcard-cmd">brew install x264 opus pkgconf esbuild && cargo install voxl-server</div>
+          </div>`
+        }
+
+        return `<div class="dcard${live ? ' live' : ''}">
+          <div class="dcard-head">
+            <div class="dcard-icon${d.local ? ' local' : ''}">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+              <span class="dot ${dotClass}"></span>
+            </div>
+            <div class="dcard-meta">
+              <b>${esc(d.name || d.id)}</b>
+              <span>${d.local ? 'This Mac · local sidecar' : `Remote Mac · ${esc(d.host || d.id)}`}${d.model ? ` · ${esc(d.model)}` : ''}</span>
+            </div>
+          </div>
+          <div class="dcard-status">${esc(statusLine)}${d.readOnly ? ' · Watch only' : ''}</div>
+          ${errBlock}
+          <div class="dcard-actions">
+            <button type="button" class="btn primary" data-stream="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>${starting ? 'Starting…' : live ? 'Connect' : 'Stream'}</button>
+            <button type="button" class="btn" data-stream-tab="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''} title="Open top-level tab for native Chromium Fullscreen Keyboard Lock">Full Tab ↗</button>
+            ${!live ? `<button type="button" class="btn" data-stream-ro="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>Watch Only</button>` : ''}
+            ${live ? `<button type="button" class="btn danger" data-stream-stop="${esc(d.id)}">Stop</button>` : ''}
+          </div>
+        </div>`
+      })
+      .join('')
+    h += `</div></div>`
+
+    h += `<div class="section"><div class="group"><div class="pref-row"><div><b>Zero-password proxy</b><span>Reflex injects a per-launch 128-bit VOXL_PASSWORD on loopback and stops idle sidecars automatically. Open <b>Full Tab ↗</b> (or click Fullscreen) in Chromium to capture ⌘Tab, ⌘W, and Esc.</span></div></div></div></div>`
+    return h
+  }
+
+  function renderSettingsTab() {
+    const autoTheme = THEMES[isDark() ? 'Tokyo Night' : 'Tokyo Night Day']
+    const themeTile = (name, t, label) =>
+      `<button type="button" class="theme" data-set-term="${esc(name)}" aria-pressed="${themeName === name}"><span class="swatch" style="background:${t[0]};color:${t[2].split(' ')[4]}">Aa</span><span>${esc(label)}</span></button>`
+
+    let h = renderTopBar()
+    h += `<div class="section"><div class="label">Appearance</div><div class="group" style="padding:14px">
+      <div class="seg">${[
+        ['system', 'System'],
+        ['light', 'Light'],
+        ['dark', 'Dark'],
+      ]
+        .map(([v, l]) => `<button type="button" data-set-appearance="${v}" aria-pressed="${appearance === v}">${l}</button>`)
+        .join('')}</div>
+    </div></div>`
+
+    h += `<div class="section"><div class="label">Terminal Theme</div><div class="group" style="padding:14px">
+      <div class="themes">${themeTile('Auto', autoTheme, 'Auto')}${Object.keys(THEMES)
+        .map((n) => themeTile(n, THEMES[n], n))
+        .join('')}</div>
+    </div></div>`
+
+    h += `<div class="section"><div class="label">Mobile Terminal & Code Keyboard</div><div class="group">
+      <div class="pref-row">
+        <div><b>Font size</b><span>Pinch to zoom inside any terminal.</span></div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="btn sm" data-fs-delta="-1">−</button>
+          <span style="font:600 13px var(--mono);min-width:32px;text-align:center">${fontSize}px</span>
+          <button type="button" class="btn sm" data-fs-delta="1">+</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <div><b>Scale Mac-sized terminal</b><span>Fit a wider Mac window cleanly without taking its size.</span></div>
+        <button type="button" class="btn sm" data-toggle-scale>${scaleObserver ? 'On' : 'Pan 1:1'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Code Keyboard height</b><span>Size of keys in the custom programmer keyboard.</span></div>
+        <div class="seg" style="width:190px">${[
+          ['compact', 'S'],
+          ['normal', 'M'],
+          ['tall', 'L'],
+        ]
+          .map(([v, l]) => `<button type="button" data-kbd-scale="${v}" aria-pressed="${kbdScale === v}">${l}</button>`)
+          .join('')}</div>
+      </div>
+      <div class="pref-row">
+        <div><b>Key callout popup</b><span>Show magnified symbol above finger when swiping corners.</span></div>
+        <button type="button" class="btn sm" data-toggle-preview>${kbdPreview ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Haptic feedback</b><span>Subtle tap vibration on supported phones.</span></div>
+        <button type="button" class="btn sm" data-toggle-haptics>${kbdHaptics ? 'On' : 'Off'}</button>
+      </div>
+    </div></div>`
+
+    h += `<div class="section"><div class="label">Connection</div><div class="group">
+      <div class="pref-row"><div><b>Origin</b><span>${esc(location.origin)} (${location.protocol === 'https:' ? 'HTTPS secure context' : location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'Local secure context' : 'HTTP — enable Tailscale HTTPS'})</span></div></div>
+      <div class="pref-row">
+        <div><b>Sign out this browser</b><span>Clears local token; scan a fresh QR code on your Mac to pair again.</span></div>
+        <button type="button" class="btn sm danger" data-signout>Sign Out</button>
+      </div>
+    </div></div>`
+
+    return h
+  }
+
+  function render() {
+    syncNavChrome()
+    const shell = $('shell')
+    if (!authed) {
+      shell.innerHTML = `<div class="lock"><div><b>${pairError ? 'This code has been used' : 'Pair with your Mac'}</b>${
+        pairError
+          ? 'Each code works once, for ten minutes. Make a new one on your Mac: ⋯ on the rail → Take Reflex with You.'
+          : 'On your Mac, click ⋯ on the rail → Take Reflex with You, and scan the QR code.'
+      }</div></div>`
+      return
+    }
+    const prevSearchFocus = document.activeElement?.id === 'agentSearch'
+    const selPos = prevSearchFocus ? document.activeElement.selectionStart : null
+
+    if (activeTab === 'agents') shell.innerHTML = renderAgentsTab()
+    else if (activeTab === 'desktops') shell.innerHTML = renderDesktopsTab()
+    else shell.innerHTML = renderSettingsTab()
+
+    if (prevSearchFocus) {
+      const inp = $('agentSearch')
+      if (inp) {
+        inp.focus()
+        if (selPos !== null) inp.setSelectionRange(selPos, selPos)
+      }
+    }
+  }
+
+  function switchTab(next) {
+    activeTab = next
+    clearInterval(desktopListTimer)
+    if (next === 'desktops') {
+      void refreshDesktops()
+      desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
+    }
+    render()
+  }
+
+  // ---------- Terminal Session Management ----------
+  function ensureTerminalController() {
+    if (termCtrl) return termCtrl
+    termCtrl = new window.ReflexTerminal({
+      stageEl: $('termStage'),
+      mountEl: $('termMount'),
+      touchEl: $('termTouch'),
+      fontSize,
+      scaleObserver,
+      getToken: () => token,
+      getThemeTuple: () => termTheme(),
+      onStateChange: (st) => {
+        termState = st
+        renderSizePill()
+      },
+      onConnectionChange: (live, label) => {
+        termConn = {live, label}
+        renderSessionChrome()
+      },
+      onToast: (msg, opts) => showTermToast(msg, opts),
+      onFontSizeChange: (fs) => {
+        fontSize = fs
+        store.set('reflex.fs', String(fs))
+        $('sFontLabel').textContent = String(fs)
+      },
+      onScrollStateChange: (up) => {
+        $('jumpBottom').hidden = !up
+      },
+    })
+    return termCtrl
+  }
+
+  function renderSizePill() {
+    const pill = $('sizePill')
+    $('sScaleState').textContent = scaleObserver ? 'On' : 'Off'
+    if (!openPane) {
+      pill.hidden = true
+      return
+    }
+    if (termState.owner === 'other') {
+      pill.hidden = false
+      pill.innerHTML = `<span>Mac</span><span class="dim">${termState.ptyCols}×${termState.ptyRows}</span><button type="button" data-term-scale>${scaleObserver ? '1:1' : 'Scale'}</button><button type="button" class="fit-btn" data-term-take>Fit to phone</button>`
+      $('sTakeOrRelease').textContent = 'Fit terminal to phone'
+      return
+    }
+    if (termState.owner === 'phone' && termState.macOpen) {
+      pill.hidden = false
+      pill.innerHTML = `<span>Phone</span><span class="dim">${termState.ptyCols}×${termState.ptyRows}</span><button type="button" data-term-release>Release</button>`
+      $('sTakeOrRelease').textContent = 'Give size back to Mac'
+      return
+    }
+    pill.hidden = true
+    $('sTakeOrRelease').textContent = 'Fit terminal to phone'
+  }
+
+  function renderSessionChrome() {
+    if (!openPane) return
+    const a = state?.agents.find((x) => x.pane === openPane)
+    $('sTitle').textContent = a ? a.title || `${a.kind} · ${leaf(a.cwd)}` : openPane
+    const st = a ? norm(a.status) : 'idle'
+    $('sGlyph').className = 'g ' + st
+    const m = a ? machineOf(a) : ''
+    const statusParts = [a ? word[st] : 'Live', m || null, termConn.label === 'reconnecting' ? 'Reconnecting…' : null].filter(Boolean)
+    $('sStatus').textContent = statusParts.join(' · ')
+    $('sConnDot').className = 'conn-dot ' + (termConn.live ? 'live' : termConn.label === 'reconnecting' ? 'reconnecting' : '')
+    $('sFontLabel').textContent = String(fontSize)
+    renderKeybar()
+  }
+
+  function renderKeybar() {
+    const q = state?.inbox.find((i) => i.pane === openPane && asks(i))
+    const qBtns = q
+      ? q.options
+          .map(
+            (o) =>
+              `<button type="button" class="k num" data-item="${q.id}" data-key="${esc(o.key)}" data-pane="${esc(q.pane)}">${esc(o.key)} ${esc(o.label.slice(0, 14))}</button>`,
+          )
+          .join('') + `<span class="k sep"></span>`
+      : ''
+    const keys = [
+      ['Esc', '\x1b'],
+      ['Tab', '\t'],
+      ['⇧Tab', '\x1b[Z'],
+      ['^C', '\x03'],
+      ['^D', '\x04'],
+      ['^O', '\x0f'],
+      ['^Z', '\x1a'],
+      ['↑', '\x1b[A'],
+      ['↓', '\x1b[B'],
+      ['←', '\x1b[D'],
+      ['→', '\x1b[C'],
+      ['Home', '\x1b[H'],
+      ['End', '\x1b[F'],
+    ]
+    $('keybar').innerHTML =
+      qBtns + keys.map(([lbl, seq]) => `<button type="button" class="k" data-raw="${esc(seq)}">${esc(lbl)}</button>`).join('')
+  }
+
+  function renderSwitcher() {
+    const sw = $('sSwitcher')
+    const agents = state?.agents || []
+    if (!agents.length) {
+      sw.innerHTML = `<div style="padding:14px;text-align:center;opacity:.65;font-size:13px">No other agents</div>`
+      return
+    }
+    sw.innerHTML = agents
+      .map((a) => {
+        const m = machineOf(a)
+        return `<button type="button" class="${a.pane === openPane ? 'active' : ''}" data-switch-pane="${esc(a.pane)}">
+          ${glyph(norm(a.status))}
+          <div class="stext"><b>${esc(a.title || `${a.kind} · ${leaf(a.cwd)}`)}</b><span>${esc(a.kind)} · ${esc(leaf(a.cwd))}${m ? ` · ${esc(m)}` : ''}</span></div>
+        </button>`
+      })
+      .join('')
+  }
+
+  function renderSessionDock() {
+    for (const btn of $('inputModeSeg').querySelectorAll('button[data-imode]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.imode === inputMode))
+    }
+    const body = $('sdockBody')
+    oskCtrl?.destroy()
+    oskCtrl = null
+
+    if (inputMode === 'osk') {
+      const host = document.createElement('div')
+      body.innerHTML = ''
+      body.appendChild(host)
+      oskCtrl = window.ReflexKeyboard.create(host, {
+        onData: (seq) => termCtrl?.sendInput(seq),
+        getHaptics: () => kbdHaptics,
+        getPreview: () => kbdPreview,
+      })
+      oskCtrl.setScale(kbdScale)
+      setTimeout(() => termCtrl?.refit(), 60)
+      return
+    }
+
+    if (inputMode === 'sys') {
+      body.innerHTML = `<div class="live-sys">
+        <span>System keyboard active — type or dictate directly</span>
+        <button type="button" id="sysFocusBtn">Focus</button>
+        <button type="button" id="sysDoneBtn">Hide</button>
+      </div>`
+      $('sysFocusBtn').onclick = () => $('ghost').focus({preventScroll: true})
+      $('sysDoneBtn').onclick = () => {
+        $('ghost').blur()
+        setInputMode('compose')
+      }
+      $('ghost').focus({preventScroll: true})
+      setTimeout(() => termCtrl?.refit(), 120)
+      return
+    }
+
+    // Composer mode (message + image attach + /btw toggle)
+    body.innerHTML = `<form class="compose" id="sForm">
+      <input type="file" id="sFile" accept="image/*" hidden>
+      <button type="button" class="attach-btn" id="sAttach" aria-label="Attach image" title="Attach image">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
+      <button type="button" class="attach-btn${btwMode ? ' active' : ''}" id="sBtw" aria-label="Side question (/btw)" title="Side question (/btw)" style="font:700 11px var(--mono);width:auto;padding:0 8px">/btw</button>
+      <textarea id="sInput" rows="1" placeholder="${btwMode ? 'Side question (doesn’t interrupt agent)…' : 'Message agent…'}" enterkeyhint="send" autocomplete="off"></textarea>
+      <button type="submit" class="send" id="sSend" aria-label="Send" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </form>`
+
+    const inp = $('sInput')
+    const sendBtn = $('sSend')
+    const autosize = () => {
+      inp.style.height = 'auto'
+      inp.style.height = Math.min(inp.scrollHeight, 120) + 'px'
+    }
+    inp.addEventListener('input', () => {
+      autosize()
+      sendBtn.disabled = !inp.value.trim()
+    })
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        $('sForm').requestSubmit()
+      }
+    })
+    $('sBtw').onclick = () => {
+      btwMode = !btwMode
+      renderSessionDock()
+    }
+    $('sAttach').onclick = () => $('sFile').click()
+    $('sFile').onchange = async (e) => {
+      const file = e.target.files?.[0]
+      e.target.value = ''
+      if (!file) return
+      showTermToast('Uploading image…')
+      try {
+        const path = await uploadImageFile(file)
+        if (path) {
+          inp.value = (inp.value ? inp.value.trimEnd() + ' ' : '') + path + ' '
+          autosize()
+          sendBtn.disabled = !inp.value.trim()
+          inp.focus()
+          showTermToast('Attached ' + leaf(path))
+        }
+      } catch (err) {
+        showTermToast(err.message || 'Upload failed', {bad: true})
+      }
+    }
+    $('sForm').onsubmit = async (e) => {
+      e.preventDefault()
+      const text = inp.value.trim()
+      if (!text || !openPane) return
+      inp.value = ''
+      autosize()
+      sendBtn.disabled = true
+      const a = state?.agents.find((x) => x.pane === openPane)
+      try {
+        if (btwMode) {
+          const r = await api('/api/side', {pane: openPane, text})
+          showTermToast(r.ok ? 'Sent side question' : r.error || 'Failed', {bad: !r.ok})
+          btwMode = false
+          renderSessionDock()
+        } else {
+          await api('/api/send', {pane: openPane, text, label: a ? a.title || leaf(a.cwd) : openPane})
+          showTermToast('Sent')
+        }
+      } catch {
+        showTermToast('Failed to send', {bad: true})
+      }
+    }
+    setTimeout(() => termCtrl?.refit(), 60)
+  }
+
+  function setInputMode(mode) {
+    inputMode = mode
+    store.set('reflex.imode', mode)
+    if (mode !== 'sys') $('ghost').blur()
+    renderSessionDock()
+  }
+
+  function openSession(pane) {
+    openPane = pane
+    $('sMenu').hidden = true
+    $('sSwitcher').hidden = true
+    $('session').classList.add('on')
+    $('session').setAttribute('aria-hidden', 'false')
+    syncNavChrome()
+    applyTheme()
+    renderSessionChrome()
+    renderSessionDock()
+    const ctrl = ensureTerminalController()
+    ctrl.open(pane)
+    setTimeout(() => ctrl.refit(), 280)
+  }
+
+  function closeSession() {
+    if (!openPane) return
+    openPane = ''
+    $('ghost').blur()
+    $('sMenu').hidden = true
+    $('sSwitcher').hidden = true
+    $('session').classList.remove('on')
+    $('session').setAttribute('aria-hidden', 'true')
+    termCtrl?.close()
+    syncNavChrome()
+    setThemeColor()
+  }
+
+  // Native system keyboard ghost textarea piping (proper IME/composition support)
+  let composing = false
+  const ghost = $('ghost')
+  ghost.addEventListener('compositionstart', () => (composing = true))
+  ghost.addEventListener('compositionend', (e) => {
+    composing = false
+    if (e.data) termCtrl?.sendInput(e.data)
+    ghost.value = ''
+  })
+  ghost.addEventListener('input', () => {
+    if (composing || !ghost.value) return
+    termCtrl?.sendInput(ghost.value.replace(/\n/g, '\r'))
+    ghost.value = ''
+  })
+  ghost.addEventListener('keydown', (e) => {
+    if (composing) return
+    const map = {
+      Backspace: '\x7f',
+      Enter: e.shiftKey ? '\x1b\r' : '\r',
+      Tab: e.shiftKey ? '\x1b[Z' : '\t',
+      Escape: '\x1b',
+      ArrowUp: '\x1b[A',
+      ArrowDown: '\x1b[B',
+      ArrowLeft: '\x1b[D',
+      ArrowRight: '\x1b[C',
+      Delete: '\x1b[3~',
+    }
+    if (map[e.key]) {
+      e.preventDefault()
+      termCtrl?.sendInput(map[e.key])
+    }
+  })
+
+  // ---------- New Session & Resume Sheet ----------
+  async function openNewSheet(tab = 'spawn') {
+    newSheetTab = tab
+    $('newSheet').hidden = false
+    renderNewSheet()
+    if (tab === 'spawn') {
+      try {
+        const res = await api('/api/folders?q=')
+        foldersCache = res.folders || []
+        if (!selectedFolder && foldersCache[0]) selectedFolder = foldersCache[0].path
+        renderNewSheet()
+      } catch {}
+    } else {
+      try {
+        const [sess, stop] = await Promise.all([api('/api/sessions').catch(() => ({})), api('/api/stopped').catch(() => ({}))])
+        recentSessions = sess.sessions || []
+        stoppedSessions = stop.stopped || stop.terminals || []
+        renderNewSheet()
+      } catch {}
+    }
+  }
+
+  function renderNewSheet() {
+    for (const b of $('newSheetTabs').querySelectorAll('button[data-newtab]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.newtab === newSheetTab))
+    }
+    const body = $('newSheetBody')
+    if (newSheetTab === 'spawn') {
+      body.innerHTML = `
+        <h3>Project folder</h3>
+        <input class="field" id="nsFolderQuery" placeholder="Search folders…" autocomplete="off">
+        <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache)}</div>
+        <h3>Agent</h3>
+        <div class="filters" id="nsHarnesses">${['claude', 'pi', 'codex', 'agy', 'opencode']
+          .map((k) => `<button type="button" class="pill" data-pick-harness="${k}" aria-pressed="${selectedHarness === k}">${k}</button>`)
+          .join('')}</div>
+        <h3>Initial prompt (optional)</h3>
+        <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?"></textarea>
+        <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session</button>`
+
+      $('nsFolderQuery').addEventListener('input', async (e) => {
+        try {
+          const res = await api(`/api/folders?q=${encodeURIComponent(e.target.value)}`)
+          foldersCache = res.folders || []
+          $('nsFolders').innerHTML = renderFolderItems(foldersCache)
+        } catch {}
+      })
+      $('nsStartBtn').onclick = async () => {
+        if (!selectedFolder) return
+        const text = $('nsPrompt').value.trim()
+        $('newSheet').hidden = true
+        toast(`Starting ${selectedHarness} in ${leaf(selectedFolder)}…`)
+        try {
+          await api('/api/spawn', {cwd: selectedFolder, kind: selectedHarness, text})
+          await refreshState()
+        } catch {
+          toast('Could not start session', {bad: true})
+        }
+      }
+      return
+    }
+
+    // Resume Recent tab
+    const items = recentSessions.slice(0, 20)
+    body.innerHTML = `<h3>Recent sessions</h3>${
+      items.length
+        ? `<div class="folder-list" style="max-height:360px">${items
+            .map(
+              (s) => `<button type="button" class="folder-item" data-resume-idx="${items.indexOf(s)}">
+                <b>${esc(s.title || leaf(s.cwd) || s.kind)}</b>
+                <span>${esc(s.kind)} · ${esc(s.short || leaf(s.cwd))}${s.age ? ` · ${esc(s.age)}` : ''}</span>
+              </button>`,
+            )
+            .join('')}</div>`
+        : `<div class="empty"><b>No recent sessions</b>Finished Claude, pi, and Codex sessions appear here to resume in one tap.</div>`
+    }`
+  }
+
+  function renderFolderItems(list) {
+    if (!list.length) return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">No matching folders</div>`
+    return list
+      .slice(0, 24)
+      .map(
+        (f) => `<button type="button" class="folder-item" data-pick-folder="${esc(f.path)}" aria-selected="${f.path === selectedFolder}">
+          <b>${esc(f.name || leaf(f.path))}</b>
+          <span>${esc(f.short || f.path)}${f.branch ? ` · ${esc(f.branch)}` : ''}</span>
+        </button>`,
+      )
+      .join('')
+  }
+
+  // ---------- Global Ask Composer ----------
+  const askText = $('askText')
+  const askSend = $('askSend')
+  const autosizeAsk = () => {
+    askText.style.height = 'auto'
+    askText.style.height = Math.min(askText.scrollHeight, 132) + 'px'
+  }
+  askText.addEventListener('input', () => {
+    autosizeAsk()
+    askSend.disabled = !askText.value.trim()
+  })
+  askText.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      $('ask').requestSubmit()
+    }
+  })
+  $('askAttach').onclick = () => $('askFile').click()
+  $('askFile').onchange = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    toast('Uploading image…', {sticky: true})
+    try {
+      const path = await uploadImageFile(file)
+      if (path) {
+        askText.value = (askText.value ? askText.value.trimEnd() + ' ' : '') + path + ' '
+        autosizeAsk()
+        askSend.disabled = !askText.value.trim()
+        askText.focus()
+        toast('Attached ' + leaf(path))
+      }
+    } catch (err) {
+      toast(err.message || 'Upload failed', {bad: true})
+    }
+  }
+  $('ask').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const text = askText.value.trim()
+    if (!text) return
+    askText.value = ''
+    autosizeAsk()
+    askSend.disabled = true
+    toast('Jev is routing…', {sticky: true})
+    try {
+      const r = await api('/api/route', {text})
+      const d = r.route || {}
+      if (d.decision === 'go') toast(d.label ? d.label.replace(/^→ /, 'Sent to ') : 'Sent', {pane: d.action && d.action.pane})
+      else if (d.decision === 'choose') toast("Jev isn't sure — pick one under Needs you")
+      else toast("Couldn't route: " + (d.error || r.error || 'no answer'), {bad: true})
+    } catch {
+      toast("Couldn't reach your Mac", {bad: true})
+    }
+    void refreshState()
+  })
+
+  // ---------- Event Delegation ----------
+  $('sBack').onclick = () => closeSession()
+  $('sTitleBtn').onclick = (e) => {
+    e.stopPropagation()
+    $('sMenu').hidden = true
+    const sw = $('sSwitcher')
+    sw.hidden = !sw.hidden
+    if (!sw.hidden) renderSwitcher()
+  }
+  $('sMore').onclick = (e) => {
+    e.stopPropagation()
+    $('sSwitcher').hidden = true
+    $('sMenu').hidden = !$('sMenu').hidden
+  }
+  $('sTheme').onchange = (e) => {
+    themeName = e.target.value
+    store.set('reflex.term', themeName)
+    applyTheme()
+  }
+  $('sSmaller').onclick = () => termCtrl?.setFontSize(fontSize - 1)
+  $('sLarger').onclick = () => termCtrl?.setFontSize(fontSize + 1)
+  $('sScaleToggle').onclick = () => {
+    scaleObserver = !scaleObserver
+    store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
+    termCtrl?.setScaleObserver(scaleObserver)
+    $('sMenu').hidden = true
+  }
+  $('sTakeOrRelease').onclick = () => {
+    $('sMenu').hidden = true
+    if (termState.owner === 'phone' && termState.macOpen) termCtrl?.releaseSize()
+    else termCtrl?.takeSize()
+  }
+  $('sCopyScreen').onclick = () => {
+    $('sMenu').hidden = true
+    const text = termCtrl?.copyVisibleText() || ''
+    navigator.clipboard?.writeText(text).then(
+      () => showTermToast('Copied visible screen'),
+      () => showTermToast('Clipboard unavailable', {bad: true}),
+    )
+  }
+  $('sPaste').onclick = async () => {
+    $('sMenu').hidden = true
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text) termCtrl?.sendInput(text)
+    } catch {
+      showTermToast('Clipboard paste blocked', {bad: true})
+    }
+  }
+  $('sFocusMac').onclick = async () => {
+    $('sMenu').hidden = true
+    if (openPane) {
+      await api('/api/focus', {pane: openPane}).catch(() => {})
+      showTermToast('Brought to front on Mac')
+    }
+  }
+  $('jumpBottom').onclick = () => termCtrl?.scrollToBottom()
+  $('newSheetClose').onclick = () => ($('newSheet').hidden = true)
+  $('newSheet').addEventListener('click', (e) => {
+    if (e.target === $('newSheet')) $('newSheet').hidden = true
+  })
+
+  document.addEventListener('input', (e) => {
+    if (e.target?.id === 'agentSearch') {
+      searchQuery = e.target.value
+      render()
+    }
+  })
+
+  document.addEventListener('click', async (e) => {
+    const target = e.target
+    if (!target.closest('#sMenu') && !target.closest('#sMore')) $('sMenu').hidden = true
+    if (!target.closest('#sSwitcher') && !target.closest('#sTitleBtn')) $('sSwitcher').hidden = true
+
+    // Tab switching
+    const tabBtn = target.closest('[data-tab]')
+    if (tabBtn) {
+      switchTab(tabBtn.dataset.tab)
+      return
+    }
+
+    // Input mode switching
+    const imodeBtn = target.closest('[data-imode]')
+    if (imodeBtn) {
+      setInputMode(imodeBtn.dataset.imode)
+      return
+    }
+
+    // Terminal size-pill actions
+    if (target.closest('[data-term-take]')) {
+      termCtrl?.takeSize()
+      return
+    }
+    if (target.closest('[data-term-release]')) {
+      termCtrl?.releaseSize()
+      return
+    }
+    if (target.closest('[data-term-scale]')) {
+      scaleObserver = !scaleObserver
+      store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
+      termCtrl?.setScaleObserver(scaleObserver)
+      return
+    }
+
+    // Quick TUI raw keybar
+    const rawKey = target.closest('[data-raw]')
+    if (rawKey) {
+      termCtrl?.sendInput(rawKey.dataset.raw)
+      return
+    }
+
+    // Session switcher
+    const swBtn = target.closest('[data-switch-pane]')
+    if (swBtn) {
+      $('sSwitcher').hidden = true
+      openSession(swBtn.dataset.switchPane)
+      return
+    }
+
+    // Filters
+    const fm = target.closest('[data-fmachine]')
+    if (fm) {
+      filterMachine = fm.dataset.fmachine
+      render()
+      return
+    }
+    const fs = target.closest('[data-fstatus]')
+    if (fs) {
+      filterStatus = fs.dataset.fstatus
+      render()
+      return
+    }
+
+    // New Session / Resume sheet
+    if (target.closest('[data-new-session]')) {
+      void openNewSheet('spawn')
+      return
+    }
+    const nt = target.closest('[data-newtab]')
+    if (nt) {
+      void openNewSheet(nt.dataset.newtab)
+      return
+    }
+    const pf = target.closest('[data-pick-folder]')
+    if (pf) {
+      selectedFolder = pf.dataset.pickFolder
+      renderNewSheet()
+      return
+    }
+    const ph = target.closest('[data-pick-harness]')
+    if (ph) {
+      selectedHarness = ph.dataset.pickHarness
+      renderNewSheet()
+      return
+    }
+    const ri = target.closest('[data-resume-idx]')
+    if (ri) {
+      const s = recentSessions[Number(ri.dataset.resumeIdx)]
+      if (s) {
+        $('newSheet').hidden = true
+        toast(`Resuming ${s.title || leaf(s.cwd)}…`)
+        await api('/api/resume', {cwd: s.cwd, kind: s.kind, session: s.session, label: s.title || leaf(s.cwd)}).catch(() => {})
+        void refreshState()
+      }
+      return
+    }
+
+    // Desktops (Voxl) actions
+    if (target.closest('[data-refresh-desktops]')) {
+      void refreshDesktops()
+      return
+    }
+    const streamBtn = target.closest('[data-stream]')
+    if (streamBtn) {
+      void startDesktop(streamBtn.dataset.stream)
+      return
+    }
+    const streamTab = target.closest('[data-stream-tab]')
+    if (streamTab) {
+      void startDesktop(streamTab.dataset.streamTab, {fullTab: true})
+      return
+    }
+    const streamRo = target.closest('[data-stream-ro]')
+    if (streamRo) {
+      void startDesktop(streamRo.dataset.streamRo, {readOnly: true})
+      return
+    }
+    const streamStop = target.closest('[data-stream-stop]')
+    if (streamStop) {
+      void stopDesktop(streamStop.dataset.streamStop)
+      return
+    }
+    const permBtn = target.closest('[data-perm-machine]')
+    if (permBtn) {
+      void openMacPermissions(permBtn.dataset.permMachine, permBtn.dataset.permPane)
+      return
+    }
+
+    // Settings controls
+    const setApp = target.closest('[data-set-appearance]')
+    if (setApp) {
+      appearance = setApp.dataset.setAppearance
+      store.set('reflex.appearance', appearance)
+      applyAppearance()
+      return
+    }
+    const setTermBtn = target.closest('[data-set-term]')
+    if (setTermBtn) {
+      themeName = setTermBtn.dataset.setTerm
+      store.set('reflex.term', themeName)
+      applyTheme()
+      render()
+      return
+    }
+    const fsDelta = target.closest('[data-fs-delta]')
+    if (fsDelta) {
+      fontSize = Math.max(9, Math.min(22, fontSize + Number(fsDelta.dataset.fsDelta)))
+      store.set('reflex.fs', String(fontSize))
+      termCtrl?.setFontSize(fontSize)
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-scale]')) {
+      scaleObserver = !scaleObserver
+      store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
+      termCtrl?.setScaleObserver(scaleObserver)
+      render()
+      return
+    }
+    const kScale = target.closest('[data-kbd-scale]')
+    if (kScale) {
+      kbdScale = kScale.dataset.kbdScale
+      store.set('reflex.kbdScale', kScale.dataset.kbdScale)
+      oskCtrl?.setScale(kbdScale)
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-preview]')) {
+      kbdPreview = !kbdPreview
+      store.set('reflex.preview', kbdPreview ? '1' : '0')
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-haptics]')) {
+      kbdHaptics = !kbdHaptics
+      store.set('reflex.haptics', kbdHaptics ? '1' : '0')
+      render()
+      return
+    }
+    if (target.closest('[data-signout]')) {
+      token = ''
+      authed = false
+      store.set('reflex.token', '')
+      stateWs?.close()
+      render()
+      return
+    }
+
+    // Inbox & Agent actions
+    const act = target.closest('[data-dismiss],[data-item],[data-open],[data-clearall]')
+    if (!act) return
+    if (act.dataset.dismiss) {
+      e.stopPropagation()
+      const id = Number(act.dataset.dismiss)
+      if (state) state.inbox = state.inbox.filter((i) => i.id !== id)
+      render()
+      await api('/api/dismiss', {item: id}).catch(() => {})
+      void refreshState()
+    } else if (act.dataset.item) {
+      await api('/api/answer', {item: Number(act.dataset.item), key: act.dataset.key, pane: act.dataset.pane || ''}).catch(() => {})
+      void refreshState()
+    } else if (act.hasAttribute('data-clearall')) {
+      const ids = (state?.inbox || []).filter((i) => !asks(i)).map((i) => i.id)
+      if (state) state.inbox = state.inbox.filter(asks)
+      render()
+      for (const id of ids) await api('/api/dismiss', {item: id}).catch(() => {})
+      void refreshState()
+    } else if (act.dataset.open) {
+      openSession(act.dataset.open)
+    }
+  })
+
+  // Hash routing (#desktops, #desktop/<machine>)
+  function handleHash() {
+    if (!authed) return
+    const h = location.hash
+    if (h === '#desktops') {
+      switchTab('desktops')
+    } else if (h.startsWith('#desktop/')) {
+      const m = decodeURIComponent(h.slice('#desktop/'.length))
+      if (m) {
+        switchTab('desktops')
+        void startDesktop(m)
+      }
+    }
+  }
+  window.addEventListener('hashchange', handleHash)
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && authed) {
+      void refreshState()
+      connectStateWs()
+      if (activeTab === 'desktops') void refreshDesktops(true)
+    }
+  })
+
+  // ---------- Boot ----------
+  async function boot() {
+    applyAppearance()
+    if (pairCode) {
+      try {
+        const r = await api('/api/pair', {code: pairCode})
+        if (r.ok && r.token) {
+          token = r.token
+          authed = true
+          store.set('reflex.token', token)
+        } else {
+          pairError = r.error || 'expired'
+        }
+      } catch {
+        pairError = 'expired'
+      }
+    } else if (token) {
+      await ensureSessionCookie()
+    }
+    await refreshState()
+    if (authed) {
+      connectStateWs()
+      void refreshDesktops(true)
+      handleHash()
+    }
+    // Gentle fallback poll when WS is down
+    setInterval(() => {
+      if (authed && (!stateWs || stateWs.readyState !== WebSocket.OPEN)) {
+        void refreshState()
+      }
+    }, 8000)
+  }
+
+  void boot()
+})()

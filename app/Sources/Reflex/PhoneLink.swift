@@ -62,9 +62,19 @@ final class PhoneScreens {
         v.used = Date()
         do {
             switch method {
+            case "window":
+                return ["ok": true, "open": inWindow(pane)]
             case "screen":
                 try await v.open()
-                return ["ok": true, "text": v.ansi()]
+                return [
+                    "ok": true,
+                    "text": v.ansi(),
+                    "cols": v.cols,
+                    "rows": v.rows,
+                    "owned": v.sized,
+                    "held": !v.sized && inWindow(pane),
+                    "gen": v.gen,
+                ]
             case "type":
                 try await v.open(active: true)
                 v.type(p["text"] as? String ?? "")
@@ -73,12 +83,16 @@ final class PhoneScreens {
                 let take = (p["take"] as? Bool) == true
                 if !take && !v.sized && inWindow(pane) {
                     try await v.open()
-                    return ["ok": false, "held": true]
+                    return ["ok": false, "held": true, "cols": v.cols, "rows": v.rows, "gen": v.gen]
                 }
-                try await v.open(active: true)
-                if let cols = p["cols"] as? Int, let rows = p["rows"] as? Int, cols > 0, rows > 0 { v.size(cols: cols, rows: rows) }
+                let wantCols = p["cols"] as? Int
+                let wantRows = p["rows"] as? Int
+                let targetCols = (wantCols ?? 0) > 0 ? wantCols : nil
+                let targetRows = (wantRows ?? 0) > 0 ? wantRows : nil
+                try await v.open(active: true, cols: targetCols, rows: targetRows)
+                if let cols = targetCols, let rows = targetRows { v.size(cols: cols, rows: rows) }
                 if let dir = p["scroll"] as? String, dir == "up" || dir == "down" { v.scroll(up: dir == "up", lines: p["n"] as? Int ?? 3) }
-                return ["ok": true, "held": false]
+                return ["ok": true, "held": false, "cols": v.cols, "rows": v.rows, "gen": v.gen]
             default:
                 return ["ok": false, "error": "unknown method \(method)"]
             }
@@ -92,19 +106,27 @@ final class PhoneScreens {
 final class PhoneViewer: TerminalDelegate {
     let pane: String
     var used = Date()
-    /// The phone set its size (or typed): it is an active viewer.
+    /// The phone set its size (or typed) and still owns the terminal's size.
+    /// Cleared immediately when another viewer resizes the terminal.
     private(set) var sized = false
+    /// Monotonic ownership/size generation for fencing stale frames.
+    private(set) var gen = 0
     private var active = false
     private var stream: CoreStream?
+    private var facts: CoreStream?
+    private var factsLine = Data()
+    private var asked: (cols: Int, rows: Int)?
     private var opening: Task<Void, Error>?
     private lazy var term = Terminal(delegate: self, options: TerminalOptions(cols: 80, rows: 24, scrollback: 2000))
 
     init(pane: String) { self.pane = pane }
 
     /// Attached (watching, or `active`: typing and sizing too). A watcher
-    /// opens at the terminal's own size, so looking never resizes it. One
-    /// opening at a time: a request that arrives meanwhile waits for it.
-    func open(active want: Bool = false) async throws {
+    /// opens at the terminal's own size, so looking never resizes it. An
+    /// active open with phone dimensions attaches at those dimensions directly,
+    /// never resizing through the Mac's old size first. One opening at a time:
+    /// a request that arrives meanwhile waits for it.
+    func open(active want: Bool = false, cols wantCols: Int? = nil, rows wantRows: Int? = nil) async throws {
         while let opening { _ = try? await opening.value }
         if stream != nil && (active || !want) { return }
         let task = Task { @MainActor [weak self] in
@@ -114,8 +136,19 @@ final class PhoneViewer: TerminalDelegate {
             defer { self.opening = nil }
             stream?.close()
             stream = nil
-            let t = try await HerdrCore.call("terminal.get", ["terminal": pane])
-            let cols = max(20, t["cols"] as? Int ?? 80), rows = max(5, t["rows"] as? Int ?? 24)
+            let cols: Int
+            let rows: Int
+            if want, let wc = wantCols, let wr = wantRows, wc > 0, wr > 0 {
+                cols = max(20, wc)
+                rows = max(5, wr)
+                asked = (cols, rows)
+                sized = true
+                gen += 1
+            } else {
+                let t = try await HerdrCore.call("terminal.get", ["terminal": pane])
+                cols = max(20, t["cols"] as? Int ?? 80)
+                rows = max(5, t["rows"] as? Int ?? 24)
+            }
             term = Terminal(delegate: self, options: TerminalOptions(cols: cols, rows: rows, scrollback: 2000))
             let s = try await CoreLink.shared.attach(pane, cols: cols, rows: rows, history: 500, observe: !want)
             s.start(data: { [weak self] d in self?.term.feed(byteArray: [UInt8](d)) },
@@ -123,29 +156,107 @@ final class PhoneViewer: TerminalDelegate {
                         guard let self, self.stream === s else { return }
                         self.stream = nil
                         self.active = false
+                        self.sized = false
                     })
             stream = s
             active = want
+            followFacts()
         }
         opening = task
         try await task.value
     }
 
+    private func followFacts() {
+        guard facts == nil else { return }
+        let pane = pane
+        Task { @MainActor [weak self] in
+            guard let s = try? await CoreLink.shared.subscribe(pane) else { return }
+            guard let self, self.stream != nil, self.facts == nil else { return s.close() }
+            self.facts = s
+            s.start(data: { [weak self] d in self?.gotFacts(d) },
+                    closed: { [weak self, weak s] _ in
+                        guard let self, self.facts === s else { return }
+                        self.facts = nil
+                    })
+        }
+    }
+
+    private func gotFacts(_ d: Data) {
+        factsLine.append(d)
+        while let nl = factsLine.firstIndex(of: 0x0a) {
+            let line = factsLine[factsLine.startIndex..<nl]
+            factsLine.removeSubrange(factsLine.startIndex...nl)
+            guard let v = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let p = v["params"] as? [String: Any], p["type"] as? String == "size",
+                  let size = p["data"] as? [String: Any],
+                  let cols = size["cols"] as? Int, let rows = size["rows"] as? Int,
+                  cols > 0, rows > 0 else { continue }
+            if let asked, asked.cols == cols && asked.rows == rows {
+                continue
+            }
+            // Another viewer (e.g. a Mac window) took ownership and resized the PTY.
+            // Drop phone ownership immediately so passive refits never steal back.
+            asked = nil
+            if sized {
+                sized = false
+                gen += 1
+            }
+            refreshObserver(cols: cols, rows: rows)
+        }
+    }
+
+    private func refreshObserver(cols: Int, rows: Int) {
+        let pane = pane
+        let c = max(20, cols), r = max(5, rows)
+        Task { @MainActor [weak self] in
+            guard let self, !self.sized else { return }
+            guard let s = try? await CoreLink.shared.attach(pane, cols: c, rows: r, history: 500, observe: true) else { return }
+            guard !self.sized else { return s.close() }
+            self.stream?.close()
+            self.term = Terminal(delegate: self, options: TerminalOptions(cols: c, rows: r, scrollback: 2000))
+            self.stream = s
+            self.active = false
+            s.start(data: { [weak self] d in self?.term.feed(byteArray: [UInt8](d)) },
+                    closed: { [weak self, weak s] _ in
+                        guard let self, self.stream === s else { return }
+                        self.stream = nil
+                        self.active = false
+                    })
+        }
+    }
+
     func close() {
         stream?.close()
         stream = nil
+        facts?.close()
+        facts = nil
+        factsLine = Data()
+        active = false
+        sized = false
+        asked = nil
     }
 
     func type(_ text: String) {
-        sized = true
+        if !sized {
+            sized = true
+            gen += 1
+        }
         stream?.write(Data(text.utf8))
     }
 
+    var cols: Int { term.cols }
+    var rows: Int { term.rows }
+
     func size(cols: Int, rows: Int) {
-        sized = true
-        guard cols != term.cols || rows != term.rows else { return }
-        term.resize(cols: cols, rows: rows)
-        stream?.resize(cols: cols, rows: rows)
+        let c = max(20, cols), r = max(5, rows)
+        asked = (c, r)
+        if !sized {
+            sized = true
+            gen += 1
+        }
+        guard c != term.cols || r != term.rows else { return }
+        term.resize(cols: c, rows: r)
+        stream?.resize(cols: c, rows: r)
     }
 
     /// A swipe: wheel events for a program that takes the mouse, arrows in
@@ -252,10 +363,10 @@ final class PhoneViewer: TerminalDelegate {
     // MARK: TerminalDelegate
 
     /// Its answers to the program's queries (the core answers most itself):
-    /// sent on only by an active viewer, as a window's would be.
+    /// sent on only while this viewer is the active size owner.
     nonisolated func send(source: Terminal, data: ArraySlice<UInt8>) {
         let bytes = Data(data)
-        Task { @MainActor in if self.active { self.stream?.write(bytes) } }
+        Task { @MainActor in if self.active && self.sized { self.stream?.write(bytes) } }
     }
 
     nonisolated func showCursor(source: Terminal) {}
