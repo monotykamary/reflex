@@ -3,9 +3,9 @@
 import {mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import * as L from './lease'
-import {callJson, machines, type Meta} from './net'
+import {callJson, listMachines, type Meta} from './net'
 import {parse, os, type Profile} from './profile'
-import {clearOutbox, known, load, myId, outbox, peers, save, savePeers, setOutbox, withProfile, type Outbox, type PState} from './state'
+import {clearOutbox, known, load, myId, outbox, peers, save, savePeers, setOutbox, withProfile, type Outbox, type Peer, type PState} from './state'
 import {storeFor, type Store} from './stores'
 import {ago, fail, now, say} from './util'
 
@@ -23,15 +23,54 @@ export function meta(): Meta {
 }
 
 // Every machine herdr-core reaches, with what it knows (those without reflex-keys left out).
+// Also prunes peers and acked records for machines herdr-core no longer has (or whose id changed).
 export async function survey(): Promise<Map<string, Meta>> {
-  const names = await machines()
+  const list = await listMachines()
+  const names = (list ?? []).filter(m => m.state === 'connected').map(m => m.name)
   const got = await Promise.allSettled(names.map(n => callJson<Meta>(n, ['meta'])))
   const metas = new Map<string, Meta>(), seen = peers()
   got.forEach((g, i) => {
-    if (g.status === 'fulfilled' && g.value?.id) { metas.set(names[i], g.value); seen[names[i]] = {id: g.value.id, os: g.value.os, at: now()} }
+    if (g.status === 'fulfilled' && g.value?.id) {
+      const name = names[i], id = g.value.id
+      metas.set(name, g.value)
+      for (const [oldName, pr] of Object.entries(seen)) if (oldName !== name && pr.id === id) delete seen[oldName]
+      seen[name] = {id, os: g.value.os, at: now()}
+    }
   })
+  if (list !== null) await pruneGone(new Set(list.map(m => m.name)), metas, seen)
   savePeers(seen)
   return metas
+}
+
+async function pruneGone(live: Set<string>, metas: Map<string, Meta>, seen: Record<string, Peer>) {
+  const me = myId()
+  const liveNameById = new Map<string, string>()
+  for (const [name, m] of metas) liveNameById.set(m.id, name)
+
+  const keepPeerIds = new Set<string>()
+  for (const key of known()) {
+    await withProfile(key, async () => {
+      const st = load(key)
+      if (st.lease.holder) keepPeerIds.add(st.lease.holder)
+      const o = outbox(key)
+      if (o?.to) keepPeerIds.add(o.to)
+      let changed = false
+      for (const [id, a] of Object.entries(st.acked)) {
+        const currentName = liveNameById.get(id)
+        if (currentName && a.name !== currentName) { a.name = currentName; changed = true }
+        const expectedId = metas.get(a.name)?.id ?? seen[a.name]?.id
+        if (id === me || !live.has(a.name) || (expectedId && expectedId !== id)) {
+          delete st.acked[id]
+          changed = true
+        }
+      }
+      if (changed) save(key, st)
+    })
+  }
+  const livePeerIds = new Set(Object.entries(seen).filter(([n]) => live.has(n)).map(([, pr]) => pr.id))
+  for (const [name, pr] of Object.entries(seen)) {
+    if (!live.has(name) && (!keepPeerIds.has(pr.id) || livePeerIds.has(pr.id))) delete seen[name]
+  }
 }
 
 const nameOf = (id: string, metas?: Map<string, Meta>): string | undefined => {
@@ -108,20 +147,23 @@ async function push(p: Profile, store: Store, metas: Map<string, Meta>, lines: s
     if (st.lease.holder === me && their.epoch < st.lease.epoch && their.gen >= st.lease.gen) {
       st = await withProfile(p.key, async () => { const s = load(p.key); s.lease = {...s.lease, gen: their.gen + 1}; save(p.key, s); return s })
     }
-    if (!(their.epoch < st.lease.epoch || L.newer(st.lease, their))) { ack(p.key, m.id, name, their); continue }
+    if (!(their.epoch < st.lease.epoch || L.newer(st.lease, their))) { await ack(p.key, m.id, name, their); continue }
     const pl: Payload = {v: 1, kind: 'copy', spec: p.key, from: me, stamp: L.stamp(st.lease), content: snap.content}
     try {
       const res = await callJson<Result>(name, ['receive'], JSON.stringify(pl))
-      ack(p.key, m.id, name, res.lease)
+      await ack(p.key, m.id, name, res.lease)
       lines.push(`${p.key}: ${name} ${res.kind === 'apply' ? 'took' : res.kind === 'conflict' ? 'REFUSED' : 'kept its own'} gen ${st.lease.gen}${res.why ? ` (${res.why})` : ''}`)
     } catch (e: any) { lines.push(`${p.key}: couldn't push to ${name}: ${e.message}`) }
   }
 }
 
-function ack(key: string, id: string, name: string, l: L.Lease) {
-  const st = load(key)
-  st.acked[id] = {name, epoch: l.epoch, gen: l.gen, at: now()}
-  save(key, st)
+async function ack(key: string, id: string, name: string, l: L.Lease) {
+  await withProfile(key, async () => {
+    const st = load(key)
+    for (const [otherId, a] of Object.entries(st.acked)) if (otherId !== id && a.name === name) delete st.acked[otherId]
+    st.acked[id] = {name, epoch: l.epoch, gen: l.gen, at: now()}
+    save(key, st)
+  })
 }
 
 // ---- the holder's work -------------------------------------------------------------
@@ -179,7 +221,7 @@ async function deliver(key: string, o: Outbox, metas: Map<string, Meta>, lines: 
     const res = await callJson<Result>(name, ['receive'], JSON.stringify(pl))
     if (res.kind === 'apply' || (res.kind === 'ignore' && res.lease.holder === o.to && res.lease.epoch === o.stamp.epoch)) {
       clearOutbox(key)
-      ack(key, o.to, name, res.lease)
+      await ack(key, o.to, name, res.lease)
       lines.push(`${key}: handed to ${name} (epoch ${o.stamp.epoch})`)
       return true
     }
@@ -348,6 +390,9 @@ export type Status = {
 
 export async function status(): Promise<Status[]> {
   const me = myId(), out: Status[] = []
+  const list = await listMachines()
+  const live = list === null ? null : new Set(list.map(m => m.name))
+  const seen = peers()
   for (const key of known()) {
     const p = parse(key), store = storeFor(p), st: PState = load(key), warnings: string[] = []
     let c: any = null, login: Status['login'] = 'none'
@@ -359,7 +404,9 @@ export async function status(): Promise<Status[]> {
     if (st.lease.holder === me && store.rotates && login !== 'usable') warnings.push('this is the holder but its store has no usable login')
     if (st.lease.holder !== me && store.rotates && login === 'usable') warnings.push('a usable refresh token on a machine that is not the holder')
     const o = outbox(key)
-    const acks = Object.values(st.acked)
+    const acks = Object.entries(st.acked)
+      .filter(([id, a]) => id !== me && (live === null || live.has(a.name)) && (!seen[a.name] || seen[a.name].id === id))
+      .map(([, a]) => a)
     out.push({
       profile: key, holder: shown(st.lease.holder), holderId: st.lease.holder, here: st.lease.holder === me ? 'holder' : 'receiver',
       epoch: st.lease.epoch, gen: st.lease.gen, login, where: store.where, expires, loginEnds, refreshed: st.refreshed ?? null,

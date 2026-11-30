@@ -145,6 +145,76 @@ describe('claude[work]', () => {
     ok(w.run('studio', ['tick']))
     expect('refreshToken' in readJ(claudeFile(w, 'studio')).claudeAiOauth).toBe(false)
   })
+
+  test('removed machines leave status immediately and are pruned on tick; offline machines stay; hc failure never wipes state', () => {
+    const w = world({work: 'darwin', studio: 'darwin', box: 'linux', tmpl: 'linux'})
+    worlds.push(w)
+    process.env.WORLD = w.root
+    signInClaude(w, 'work', 'rem')
+    ok(w.run('work', ['seed', 'claude[work]']))
+    expect(status(w, 'work')[0]).toMatchObject({current: ['box', 'studio', 'tmpl'], behind: []})
+
+    // box pauses/goes offline (stays in hc); tmpl is destroyed (removed from hc).
+    w.down('box')
+    w.remove('tmpl')
+
+    // Even before the next tick, status omits tmpl while keeping offline box.
+    expect(status(w, 'work')[0]).toMatchObject({current: ['box', 'studio'], behind: []})
+
+    // Refresh on holder and tick: tmpl is pruned from disk (acked & peers); offline box remains behind.
+    daemonRefresh(w, 'work')
+    ok(w.run('work', ['tick']))
+    expect(status(w, 'work')[0]).toMatchObject({gen: 2, current: ['studio'], behind: ['box (gen 1)']})
+    const prof = readJ(w.path('work', '.reflex', 'keys', 'profiles', 'claude[work].json'))
+    const peerMap = readJ(w.path('work', '.reflex', 'keys', 'peers.json'))
+    expect(Object.keys(prof.acked).sort()).toEqual(['box-id', 'studio-id'])
+    expect(Object.keys(peerMap).sort()).toEqual(['box', 'studio'])
+
+    // If herdr-core fails to answer, nothing is pruned or hidden.
+    w.failHc(true)
+    ok(w.run('work', ['tick']))
+    expect(status(w, 'work')[0]).toMatchObject({gen: 2, current: ['studio'], behind: ['box (gen 1)']})
+    expect(Object.keys(readJ(w.path('work', '.reflex', 'keys', 'profiles', 'claude[work].json')).acked).sort()).toEqual(['box-id', 'studio-id'])
+    expect(Object.keys(readJ(w.path('work', '.reflex', 'keys', 'peers.json'))).sort()).toEqual(['box', 'studio'])
+    w.failHc(false)
+  })
+
+  test('recreating a sandbox under the same name or renaming a machine leaves no ghost entries', () => {
+    const w = setup()
+    signInClaude(w, 'work', 'ren')
+    ok(w.run('work', ['seed', 'claude[work]']))
+    expect(status(w, 'work')[0]).toMatchObject({current: ['box', 'studio'], behind: []})
+
+    // Recreate box with a new Reflex id, and rename studio -> studio2 (same id).
+    w.recreate('box', 'linux', 'box-reborn-id')
+    w.rename('studio', 'studio2')
+    daemonRefresh(w, 'work')
+    ok(w.run('work', ['tick']))
+
+    expect(status(w, 'work')[0]).toMatchObject({gen: 2, current: ['box', 'studio2'], behind: []})
+    const prof = readJ(w.path('work', '.reflex', 'keys', 'profiles', 'claude[work].json'))
+    const peerMap = readJ(w.path('work', '.reflex', 'keys', 'peers.json'))
+    expect(Object.keys(prof.acked).sort()).toEqual(['box-reborn-id', 'studio-id'])
+    expect(prof.acked['studio-id'].name).toBe('studio2')
+    expect(Object.keys(peerMap).sort()).toEqual(['box', 'studio2'])
+    expect(peerMap.box.id).toBe('box-reborn-id')
+  })
+
+  test('peers keeps a gone holder name for display until another machine takes over', () => {
+    const w = setup()
+    signInClaude(w, 'work', 'hld')
+    ok(w.run('work', ['seed', 'claude[work]']))
+    ok(w.run('studio', ['tick']))
+    w.remove('work')
+    ok(w.run('studio', ['tick']))
+    expect(status(w, 'studio')[0]).toMatchObject({here: 'receiver', holder: 'work'})
+    expect(readJ(w.path('studio', '.reflex', 'keys', 'peers.json')).work?.id).toBe('work-id')
+
+    signInClaude(w, 'studio', 'hld')
+    ok(w.run('studio', ['hold', 'claude[work]', '--on', 'here', '--force']))
+    ok(w.run('studio', ['tick']))
+    expect(readJ(w.path('studio', '.reflex', 'keys', 'peers.json')).work).toBeUndefined()
+  })
 })
 
 describe('codex[w] and pi[w]', () => {
