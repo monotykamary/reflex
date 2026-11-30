@@ -20,13 +20,41 @@ final class EdgeReveal {
     var delay: TimeInterval { Settings.shared.edgeDelay }
     let tabIntent: TimeInterval = 0.12
     /// How far outside the rail the pointer may stray before it starts closing.
-    let deadzone = CGSize(width: 40, height: 32)
+    let deadzone = CGSize(width: 48, height: 36)
 
-    /// Whether a point is on the open rail or within its dead zone.
+    /// Bounding footprint of the side panel while a search filter is active so
+    /// shrinking the filtered list never strands the pointer outside the rail.
+    private var filterBounds: NSRect?
+
+    /// Whether a point is on the open rail or within its dead zone (including
+    /// the bridged gap between column and side, and the pre-shrink search area).
     func near(_ p: NSPoint) -> Bool {
-        rects().contains { $0.insetBy(dx: -deadzone.width, dy: -deadzone.height).contains(p) }
+        EdgeReveal.isNear(p, rects: rects(), filterBounds: filterBounds, deadzone: deadzone)
     }
-    let grace: TimeInterval = 0.5
+
+    static func isNear(_ p: NSPoint, rects: [NSRect], filterBounds: NSRect? = nil, deadzone: CGSize) -> Bool {
+        if rects.contains(where: { $0.insetBy(dx: -deadzone.width, dy: -deadzone.height).contains(p) }) {
+            return true
+        }
+        if let fb = filterBounds, fb.insetBy(dx: -deadzone.width, dy: -deadzone.height).contains(p) {
+            return true
+        }
+        // Bridge any horizontal gap between two rail surfaces (e.g. column and side).
+        if rects.count >= 2, let u = unionRect(rects) {
+            if u.insetBy(dx: -deadzone.width, dy: -deadzone.height).contains(p) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func unionRect(_ rects: [NSRect]) -> NSRect? {
+        guard var u = rects.first else { return nil }
+        for r in rects.dropFirst() { u = u.union(r) }
+        return u
+    }
+
+    let grace: TimeInterval = 0.55
     let tolerance: CGFloat = 6
 
     /// Anchor the rail at a height on a screen.
@@ -34,8 +62,8 @@ final class EdgeReveal {
     var panel: () -> NSWindow? = { nil }
     /// The window beside the column (question card, agent list).
     var side: () -> NSWindow? = { nil }
-    /// Where the open rail's content is on screen — the column, and what sits
-    /// beside it when that takes clicks. (Its windows are larger, and clear.)
+    /// Where the open rail's content is on screen — the column, what sits
+    /// beside it when that takes clicks, and any open popup menu windows.
     var rects: () -> [NSRect] = { [] }
     /// Where the edge tab is on screen.
     var tabRect: () -> NSRect? = { nil }
@@ -45,6 +73,8 @@ final class EdgeReveal {
     var tabShown: () -> Bool = { false }
     var anchor: () -> (NSScreen, CGFloat)? = { nil }
     var keepOpen: () -> Bool = { false }
+    /// A popup menu, submenu, or context menu owned by Reflex is open.
+    var menuOpen: () -> Bool = { false }
     /// Another Reflex panel (the bar, the inbox) has the keys: leave them there.
     var othersKey: () -> Bool = { false }
     var onReveal: () -> Void = {}
@@ -53,6 +83,27 @@ final class EdgeReveal {
     /// The edge's windows (tab, sliver, column, side): hidden on a screen a
     /// full-screen app has.
     var windows: () -> [NSWindow] = { [] }
+
+    /// Pure focus action for one rail tick: acquire keys on entering visible
+    /// content, hold keys across gaps/deadzone/search shrink, and never fight
+    /// an open popup menu or another Reflex window.
+    enum KeyAction: Equatable { case hold, acquire, release }
+
+    static func keyAction(under: Bool, near: Bool, keepOpen: Bool, menuOpen: Bool,
+                          othersKey: Bool, filtering: Bool, oursKey: Bool, otherAppWindowKey: Bool) -> KeyAction {
+        if menuOpen || othersKey || otherAppWindowKey { return .hold }
+        if under { return oursKey ? .hold : .acquire }
+        if oursKey {
+            if near || keepOpen || filtering { return .hold }
+            return .release
+        }
+        return .hold
+    }
+
+    /// Extend the rail's hold window when the user types into the search filter.
+    func noteActivity() {
+        holdUntil = max(holdUntil, now + max(grace, 1.5))
+    }
 
     /// Screens a full-screen app covers, looked at twice a second.
     private var covered: [NSScreen] = []
@@ -114,14 +165,26 @@ final class EdgeReveal {
             return
         }
         if rail.visible {
-            let under = rects().contains { $0.contains(p) }
-            if under || near(p) || keepOpen() {
+            let currentRects = rects()
+            let menu = menuOpen()
+            let filtering = rail.panel == .agents && !rail.filter.isEmpty
+            // Remember the largest side footprint while the agents list is open
+            // so narrowing it via search never strands the cursor outside the rail.
+            if rail.panel == .agents, let u = EdgeReveal.unionRect(currentRects) {
+                filterBounds = filterBounds.map { $0.union(u) } ?? u
+            } else if !filtering {
+                filterBounds = nil
+            }
+            let under = currentRects.contains { $0.contains(p) }
+            let isNear = under || near(p)
+            let stay = keepOpen() || menu
+            if isNear || stay {
                 holdUntil = max(holdUntil, now + grace)
             }
-            let hovering = under || debugHover
+            let hovering = under || menu || debugHover
             if rail.hovering != hovering { rail.hovering = hovering }
-            takeKeys(under)
-            if now > holdUntil { hide() }
+            takeKeys(under: under, near: isNear, keepOpen: stay, menuOpen: menu, filtering: filtering)
+            if !menu && now > holdUntil { hide() }
             return
         }
         // The bar or inbox is up: the edge stays quiet.
@@ -157,22 +220,31 @@ final class EdgeReveal {
         }
     }
 
-    /// Over the rail: the window under the pointer takes the keys. Off it:
-    /// the app you were in gets them back.
-    private func takeKeys(_ under: Bool) {
+    /// Over the rail: the invisible keys panel takes keystrokes while the
+    /// pointer is over or near the rail. Never steals key from an open popup
+    /// menu or another Reflex window, and never drops focus across gaps or
+    /// while searching sessions.
+    private func takeKeys(under: Bool, near: Bool, keepOpen: Bool, menuOpen: Bool, filtering: Bool) {
         if othersKey() { lent = nil; return }
+        if menuOpen { return }
         if let p0 = shownAt {
             let p = NSEvent.mouseLocation
             if hypot(p.x - p0.x, p.y - p0.y) < 4 { return }
             shownAt = nil
         }
-        if under {
-            guard !ours.contains(where: \.isKeyWindow) else { return }
+        let oursKey = ours.contains(where: \.isKeyWindow)
+        let otherAppWindowKey = NSApp.keyWindow.map { kw in !ours.contains { $0 === kw } } ?? false
+        switch EdgeReveal.keyAction(under: under, near: near, keepOpen: keepOpen, menuOpen: menuOpen,
+                                    othersKey: false, filtering: filtering, oursKey: oursKey,
+                                    otherAppWindowKey: otherAppWindowKey) {
+        case .acquire:
             let front = NSWorkspace.shared.frontmostApplication
             lent = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
             keys()?.makeKey()
-        } else if ours.contains(where: \.isKeyWindow) {
+        case .release:
             returnKeys()
+        case .hold:
+            break
         }
     }
 
@@ -224,6 +296,7 @@ final class EdgeReveal {
     func hide(returnFocus: Bool = true) {
         let rail = RailModel.shared
         guard rail.visible else { return }
+        filterBounds = nil
         if returnFocus { returnKeys() } else { lent = nil }
         rail.hovering = false
         rail.visible = false
