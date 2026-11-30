@@ -31,14 +31,25 @@ enum HerdrCore {
     var ownGrid: (cols: Int, rows: Int)
     var pinned: (cols: Int, rows: Int)?
     var onInput: ((ArraySlice<UInt8>) -> Bool)?
+    var onTerminalResponse: ((ArraySlice<UInt8>) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onFocus: ((Bool) -> Void)?
     var frames: [String] = []
+    /// Simulates a terminal query inside incoming PTY output (e.g. DA/DSR/OSC)
+    /// that causes SwiftTerm to reply synchronously during `feedOutput`.
+    var emitQueryReplyOnFeed = false
     init(cols: Int, rows: Int) { ownGrid = (cols, rows) }
     func pin(_ size: (cols: Int, rows: Int)?) { pinned = size }
     func feed(text: String) {}
+    func feedOutput(_ text: String) { feed(text: text) }
     func resetKeys() {}
     func feed(byteArray: ArraySlice<UInt8>) { frames.append(String(decoding: byteArray, as: UTF8.self)) }
+    func feedOutput(_ bytes: ArraySlice<UInt8>) {
+        feed(byteArray: bytes)
+        if emitQueryReplyOnFeed {
+            onTerminalResponse?(Array("\u{1b}[?62;4c".utf8)[...])
+        }
+    }
     func resize(_ cols: Int, _ rows: Int) {
         ownGrid = (cols, rows)
         pinned = nil

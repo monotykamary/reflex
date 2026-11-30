@@ -1,0 +1,539 @@
+import {afterEach, describe, expect, test} from 'bun:test'
+import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import * as Http from '../src/http.ts'
+import {Daemon, type Cfg} from '../src/main.ts'
+import {
+  canForwardTerminalQuery,
+  EMPTY_SIZE_OWNERSHIP,
+  shouldAcceptFrameGen,
+  shouldUnpinOnFrameResize,
+  stepSizeOwnership,
+} from '../src/size-policy.ts'
+import {
+  canProxyDesktopRequest,
+  EMPTY_VOXL_LIFECYCLE,
+  stepVoxlLifecycle,
+  VOXL_IDLE_LIMIT,
+  VOXL_MAX_CRASHES,
+} from '../src/voxl-policy.ts'
+import {normalizeMachineId} from '../src/voxl.ts'
+
+const tempDirs: string[] = []
+const activeDaemons: Daemon[] = []
+const activeServers: Array<{stop: (closeActive?: boolean) => void}> = []
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function makeCfg(dataDir: string, webDir: string, token = 'test-secret-token-12345'): Cfg {
+  return {
+    sock: join(dataDir, 'herdr.sock'),
+    core: join(dataDir, 'core.sock'),
+    shell: '/bin/sh',
+    backend: 'core',
+    link: join(dataDir, 'link.sock'),
+    bind: '127.0.0.1',
+    port: 0,
+    token,
+    jev: 'jev-fabric',
+    harness: 'claude',
+    threshold: 6000,
+    home: dataDir,
+    data: dataDir,
+    web: webDir,
+    scan: '/usr/bin/true',
+    fork: '/usr/bin/true',
+    undo: 0,
+    shown: false,
+  }
+}
+
+afterEach(() => {
+  for (const s of activeServers.splice(0)) {
+    try {
+      s.stop(true)
+    } catch {}
+  }
+  for (const d of activeDaemons.splice(0)) {
+    try {
+      d.close()
+    } catch {}
+  }
+  for (const dir of tempDirs.splice(0)) {
+    try {
+      rmSync(dir, {recursive: true, force: true})
+    } catch {}
+  }
+})
+
+describe('size-ownership flicker prevention', () => {
+  test('Mac open -> Phone open -> Phone takes -> Mac query reply & sub-cell jitter never steal back', () => {
+    let s = {...EMPTY_SIZE_OWNERSHIP}
+    s = stepSizeOwnership(s, 'mac_open')
+    expect(s.owner).toBe('mac')
+    expect(s.macView).toBe('own')
+
+    // Phone opens while Mac window is open: stays observing, Mac keeps ownership
+    s = stepSizeOwnership(s, 'phone_open')
+    expect(s.owner).toBe('mac')
+    expect(s.phoneView).toBe('observing')
+
+    // Phone passive refit while observing must NOT steal from Mac
+    const genBefore = s.gen
+    s = stepSizeOwnership(s, 'phone_passive_refit')
+    expect(s.owner).toBe('mac')
+    expect(s.phoneView).toBe('observing')
+    expect(s.gen).toBe(genBefore)
+
+    // User taps "Fit to phone": Phone owns size, Mac cleanly yields to following
+    s = stepSizeOwnership(s, 'phone_take')
+    expect(s.owner).toBe('phone')
+    expect(s.phoneView).toBe('owning')
+    expect(s.macView).toBe('following')
+    expect(s.gen).toBeGreaterThan(genBefore)
+
+    // Mac receives PTY paint and emits query reply / sub-cell jitter: MUST NOT bounce
+    const phoneGen = s.gen
+    s = stepSizeOwnership(s, 'mac_follow_paint')
+    s = stepSizeOwnership(s, 'mac_query_reply')
+    s = stepSizeOwnership(s, 'mac_layout_jitter')
+    expect(s.owner).toBe('phone')
+    expect(s.macView).toBe('following')
+    expect(s.gen).toBe(phoneGen)
+
+    expect(canForwardTerminalQuery('mac', 'phone', false)).toBe(false)
+    expect(canForwardTerminalQuery('phone', 'phone', true)).toBe(false)
+    expect(canForwardTerminalQuery('phone', 'phone', false)).toBe(true)
+
+    // Mac SwiftUI overlay pill causes sub-cell frame resize with same cell grid: MUST NOT unpin
+    expect(shouldUnpinOnFrameResize(true, false, false)).toBe(false)
+    expect(shouldUnpinOnFrameResize(true, true, false)).toBe(true)
+    expect(shouldUnpinOnFrameResize(true, false, true)).toBe(true)
+
+    // Mac explicit focus/drag reclaims ownership cleanly, Phone yields to following
+    s = stepSizeOwnership(s, 'mac_focus')
+    expect(s.owner).toBe('mac')
+    expect(s.macView).toBe('own')
+    expect(s.phoneView).toBe('following')
+    expect(s.gen).toBeGreaterThan(phoneGen)
+
+    // Stale frame from Phone's previous generation is rejected
+    expect(shouldAcceptFrameGen(phoneGen, s.gen)).toBe(false)
+    expect(shouldAcceptFrameGen(s.gen, s.gen)).toBe(true)
+  })
+})
+
+describe('voxl lifecycle & reverse-proxy policy', () => {
+  test('on-demand start -> viewer join/leave -> idle auto-stop -> crash backoff', () => {
+    let s = {...EMPTY_VOXL_LIFECYCLE}
+    s = stepVoxlLifecycle(s, 'request_start')
+    expect(s.phase).toBe('starting')
+    expect(s.hasSecret).toBe(true)
+
+    s = stepVoxlLifecycle(s, 'healthy')
+    expect(s.phase).toBe('running')
+
+    s = stepVoxlLifecycle(s, 'viewer_join')
+    expect(s.viewers).toBe(1)
+
+    // Idle ticks do nothing while a viewer is connected
+    for (let i = 0; i < VOXL_IDLE_LIMIT + 3; i++) {
+      s = stepVoxlLifecycle(s, 'idle_tick')
+      expect(s.phase).toBe('running')
+    }
+
+    s = stepVoxlLifecycle(s, 'viewer_leave')
+    expect(s.viewers).toBe(0)
+
+    for (let i = 0; i < VOXL_IDLE_LIMIT - 1; i++) {
+      s = stepVoxlLifecycle(s, 'idle_tick')
+      expect(s.phase).toBe('running')
+    }
+    s = stepVoxlLifecycle(s, 'idle_tick')
+    expect(s.phase).toBe('stopped')
+    expect(s.hasSecret).toBe(false)
+
+    // Crash backoff caps at VOXL_MAX_CRASHES
+    for (let i = 0; i < VOXL_MAX_CRASHES; i++) {
+      s = stepVoxlLifecycle(s, 'request_start')
+      s = stepVoxlLifecycle(s, 'process_exit')
+    }
+    expect(s.phase).toBe('backoff')
+    expect(s.crashes).toBe(VOXL_MAX_CRASHES)
+
+    // Explicit reset recovers cleanly
+    s = stepVoxlLifecycle(s, 'reset_backoff')
+    expect(s.phase).toBe('stopped')
+    expect(s.crashes).toBe(0)
+  })
+
+  test('proxy access gate enforces auth, same-origin CSRF, valid machine, per-launch secret, and loopback upstream', () => {
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: true,
+        sameOrigin: true,
+        machineValid: true,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: true,
+      }),
+    ).toBe(true)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: false,
+        cookieAuth: false,
+        sameOrigin: true,
+        machineValid: true,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: true,
+      }),
+    ).toBe(false)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: true,
+        sameOrigin: false,
+        machineValid: true,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: true,
+      }),
+    ).toBe(false)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: false,
+        sameOrigin: false,
+        machineValid: true,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: true,
+      }),
+    ).toBe(true)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: true,
+        sameOrigin: true,
+        machineValid: true,
+        hasPerLaunchSecret: false,
+        loopbackUpstream: true,
+      }),
+    ).toBe(false)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: true,
+        sameOrigin: true,
+        machineValid: true,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: false,
+      }),
+    ).toBe(false)
+    expect(
+      canProxyDesktopRequest({
+        authenticated: true,
+        cookieAuth: true,
+        sameOrigin: true,
+        machineValid: false,
+        hasPerLaunchSecret: true,
+        loopbackUpstream: true,
+      }),
+    ).toBe(false)
+  })
+
+  test('HTTP helpers handle cookies, constant-time secret comparison, and machine IDs', () => {
+    expect(Http.sameSecret('abc123', 'abc123')).toBe(true)
+    expect(Http.sameSecret('abc123', 'abc124')).toBe(false)
+    expect(Http.sameSecret('abc', 'abcd')).toBe(false)
+    expect(Http.readCookie('foo=1; reflex_session=tok99; bar=2', Http.SESSION_COOKIE_NAME)).toBe('tok99')
+    expect(Http.buildSessionCookie('sec', true)).toContain('HttpOnly')
+    expect(Http.buildSessionCookie('sec', true)).toContain('Secure')
+    expect(Http.buildSessionCookie('sec', false)).not.toContain('Secure')
+    expect(normalizeMachineId('this-mac')).toBe('this-mac')
+    expect(normalizeMachineId('.')).toBe('this-mac')
+    expect(normalizeMachineId('mac-mini.local')).toBe('mac-mini.local')
+    expect(normalizeMachineId('../evil')).toBe('')
+  })
+})
+
+async function canLoopback(): Promise<boolean> {
+  try {
+    const s = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response('ok'),
+    })
+    try {
+      const r = await fetch(`http://127.0.0.1:${s.port}/`)
+      return r.ok
+    } finally {
+      s.stop(true)
+    }
+  } catch {
+    return false
+  }
+}
+
+describe('live HTTP + WebSocket + mock voxl sidecar integration', () => {
+  test('auth cookies, CSRF protection, /api/upload, /ws/state, and /desktop/this-mac HTTP+WS proxy', async () => {
+    if (!(await canLoopback())) {
+      console.log('skipping loopback network integration test inside restricted sandbox')
+      return
+    }
+
+    const dataDir = makeTempDir('reflex-data-')
+    const webDir = makeTempDir('reflex-web-')
+    writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Reflex</title>')
+
+    // Create a mock `voxl` executable powered by Bun that mirrors tembo/voxl's
+    // exact CLI flags, VOXL_PASSWORD env auth, /healthz, /stats, static assets, and /ws!
+    const mockVoxlPath = join(dataDir, 'mock-voxl')
+    const metaPath = join(dataDir, 'mock-voxl-meta.json')
+    const bunBin = process.execPath
+    const mockScript = `#!${bunBin}
+const args = process.argv.slice(2)
+const portArg = args.find((a) => a.startsWith('--port='))?.split('=')[1] || '0'
+const port = Number(portArg)
+const password = process.env.VOXL_PASSWORD || ''
+const readOnly = args.includes('--read-only')
+
+await Bun.write(${JSON.stringify(metaPath)}, JSON.stringify({
+  args,
+  hasPasswordEnv: password.length >= 16,
+  passwordInArgs: args.some((a) => password && a.includes(password)),
+  readOnly,
+}))
+
+function checkAuth(req) {
+  if (!password) return true
+  const auth = req.headers.get('authorization') || ''
+  return auth === 'Bearer ' + password
+}
+
+const server = Bun.serve({
+  port,
+  hostname: '127.0.0.1',
+  fetch(req, srv) {
+    const url = new URL(req.url)
+    if (url.pathname === '/healthz') return new Response('ok')
+    if (!checkAuth(req)) {
+      return new Response('Unauthorized', {status: 401, headers: {'www-authenticate': 'Bearer realm="voxl"'}})
+    }
+    if (url.pathname === '/ws') {
+      if (srv.upgrade(req, {data: {}})) return undefined
+      return new Response('upgrade failed', {status: 400})
+    }
+    if (url.pathname === '/stats') {
+      return Response.json({fps: 60, bitrate_kbps: 4500, clients: 1, readOnly})
+    }
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      return new Response('<html><title>Mock Voxl</title><script src="client.js"></script></html>', {
+        headers: {'content-type': 'text/html; charset=utf-8', 'www-authenticate': 'should-be-stripped'},
+      })
+    }
+    if (url.pathname === '/client.js') {
+      return new Response('console.log("mock-voxl-client")', {headers: {'content-type': 'application/javascript'}})
+    }
+    return new Response('not found', {status: 404})
+  },
+  websocket: {
+    message(ws, msg) {
+      if (typeof msg === 'string') {
+        ws.sendText('echo:' + msg)
+      } else {
+        const bytes = new Uint8Array(msg)
+        const out = new Uint8Array(bytes.length + 1)
+        out[0] = 0xaa
+        out.set(bytes, 1)
+        ws.sendBinary(out)
+      }
+    },
+  },
+})
+
+process.on('SIGTERM', () => {
+  server.stop(true)
+  process.exit(0)
+})
+`
+    writeFileSync(mockVoxlPath, mockScript)
+    chmodSync(mockVoxlPath, 0o755)
+
+    const prevVoxl = process.env.REFLEX_VOXL
+    process.env.REFLEX_VOXL = mockVoxlPath
+    try {
+      const token = 'reflex-e2e-token-987654'
+      const d = new Daemon(makeCfg(dataDir, webDir, token))
+      activeDaemons.push(d)
+      const server = d.startServer(0, '127.0.0.1')
+      activeServers.push(server)
+      const base = `http://127.0.0.1:${server.port}`
+
+      // 1. Unauthenticated API rejected, /desktop redirects to /#desktops
+      const unauthApi = await fetch(`${base}/api/state`)
+      expect(unauthApi.status).toBe(401)
+      const unauthDesktop = await fetch(`${base}/desktop/this-mac/`, {redirect: 'manual'})
+      expect(unauthDesktop.status).toBe(302)
+      expect(unauthDesktop.headers.get('location')).toBe('/#desktops')
+
+      // 2. Bootstrap /?t=<token> sets HttpOnly cookie and strips ?t=
+      const bootRes = await fetch(`${base}/?t=${token}`, {redirect: 'manual'})
+      expect(bootRes.status).toBe(302)
+      expect(bootRes.headers.get('location')).toBe('/')
+      const setCookie = bootRes.headers.get('set-cookie') || ''
+      expect(setCookie).toContain('reflex_session=')
+      expect(setCookie).toContain('HttpOnly')
+      const cookieHeader = setCookie.split(';')[0]!
+
+      // 3. Cookie auth works on same-origin requests, blocks cross-origin CSRF POST
+      const okState = await fetch(`${base}/api/state`, {headers: {cookie: cookieHeader}})
+      expect(okState.status).toBe(200)
+      const csrfPost = await fetch(`${base}/api/desktops/stop`, {
+        method: 'POST',
+        headers: {
+          cookie: cookieHeader,
+          origin: 'https://evil.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({machine: 'this-mac'}),
+      })
+      expect(csrfPost.status).toBe(403)
+
+      // 4. /api/upload saves a valid base64 PNG safely
+      const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+      const upRes = await fetch(`${base}/api/upload`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+        body: JSON.stringify({name: 'shot.png', dataUrl: tinyPng}),
+      })
+      expect(upRes.status).toBe(200)
+      const upJson = (await upRes.json()) as {ok: boolean; path: string; bytes: number}
+      expect(upJson.ok).toBe(true)
+      expect(upJson.path.endsWith('.png')).toBe(true)
+      expect(upJson.bytes).toBeGreaterThan(20)
+      rmSync(upJson.path, {force: true})
+
+      // 5. /ws/state pushes initial state and live updates when actor changes
+      const stateMsgs: string[] = []
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws/state`, {
+          headers: {cookie: cookieHeader, origin: base},
+        })
+        const timer = setTimeout(() => {
+          ws.close()
+          reject(new Error('ws/state timed out'))
+        }, 4000)
+        ws.addEventListener('message', (ev) => {
+          stateMsgs.push(String(ev.data))
+          if (stateMsgs.length === 1) {
+            d.post({m: 'post', kind: 'note', pane: 't1', agent: 'claude', title: 'hi', body: 'done', opts: []})
+          } else if (stateMsgs.length >= 2) {
+            clearTimeout(timer)
+            ws.close()
+            resolve()
+          }
+        })
+        ws.addEventListener('error', (err) => {
+          clearTimeout(timer)
+          reject(err)
+        })
+      })
+      expect(stateMsgs.length).toBeGreaterThanOrEqual(2)
+      expect(stateMsgs[1]).toContain('"title":"hi"')
+
+      // 6. /desktop/this-mac without trailing slash -> 307 trailing slash redirect
+      const slashRes = await fetch(`${base}/desktop/this-mac`, {
+        headers: {cookie: cookieHeader},
+        redirect: 'manual',
+      })
+      expect(slashRes.status).toBe(307)
+      expect(slashRes.headers.get('location')).toBe('/desktop/this-mac/')
+
+      // 7. /desktop/this-mac/ launches mock voxl on demand, injects VOXL_PASSWORD in env (not args),
+      //    strips www-authenticate, and proxies HTML + relative assets cleanly!
+      const deskHtmlRes = await fetch(`${base}/desktop/this-mac/`, {headers: {cookie: cookieHeader}})
+      expect(deskHtmlRes.status).toBe(200)
+      expect(deskHtmlRes.headers.get('www-authenticate')).toBeNull()
+      expect(await deskHtmlRes.text()).toContain('Mock Voxl')
+
+      const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as {
+        args: string[]
+        hasPasswordEnv: boolean
+        passwordInArgs: boolean
+      }
+      expect(meta.hasPasswordEnv).toBe(true)
+      expect(meta.passwordInArgs).toBe(false)
+      expect(meta.args.some((a) => a.startsWith('--allowed-hosts=127.0.0.1,localhost'))).toBe(true)
+
+      const jsRes = await fetch(`${base}/desktop/this-mac/client.js`, {headers: {cookie: cookieHeader}})
+      expect(jsRes.status).toBe(200)
+      expect(await jsRes.text()).toContain('mock-voxl-client')
+
+      // 8. /api/desktops/stats returns upstream telemetry
+      const statsRes = await fetch(`${base}/api/desktops/stats?machine=this-mac`, {
+        headers: {authorization: `Bearer ${token}`},
+      })
+      const statsJson = (await statsRes.json()) as {ok: boolean; stats?: {fps: number}}
+      expect(statsJson.ok).toBe(true)
+      expect(statsJson.stats?.fps).toBe(60)
+
+      // 9. /desktop/this-mac/ws proxies both text and binary frames cleanly through voxl Bearer auth
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/desktop/this-mac/ws`, {
+          headers: {cookie: cookieHeader, origin: base},
+        })
+        ws.binaryType = 'arraybuffer'
+        let gotText = false
+        let gotBin = false
+        const timer = setTimeout(() => {
+          ws.close()
+          reject(new Error('voxl ws proxy timed out'))
+        }, 5000)
+        ws.addEventListener('open', () => {
+          ws.send('hello-voxl')
+          ws.send(new Uint8Array([1, 2, 3, 4]))
+        })
+        ws.addEventListener('message', (ev) => {
+          if (typeof ev.data === 'string') {
+            expect(ev.data).toBe('echo:hello-voxl')
+            gotText = true
+          } else {
+            const bytes = new Uint8Array(ev.data as ArrayBuffer)
+            expect(Array.from(bytes)).toEqual([0xaa, 1, 2, 3, 4])
+            gotBin = true
+          }
+          if (gotText && gotBin) {
+            clearTimeout(timer)
+            ws.close()
+            resolve()
+          }
+        })
+        ws.addEventListener('error', (err) => {
+          clearTimeout(timer)
+          reject(err)
+        })
+      })
+
+      // 10. Explicit stop terminates the sidecar cleanly
+      const stopRes = await fetch(`${base}/api/desktops/stop`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+        body: JSON.stringify({machine: 'this-mac'}),
+      })
+      expect((await stopRes.json()) as {ok: boolean}).toEqual({ok: true})
+
+      const listAfter = (await (
+        await fetch(`${base}/api/desktops`, {headers: {authorization: `Bearer ${token}`}})
+      ).json()) as {ok: boolean; desktops: Array<{id: string; phase: string}>}
+      expect(listAfter.ok).toBe(true)
+      expect(listAfter.desktops.find((x) => x.id === 'this-mac')?.phase).toBe('stopped')
+    } finally {
+      if (prevVoxl === undefined) delete process.env.REFLEX_VOXL
+      else process.env.REFLEX_VOXL = prevVoxl
+    }
+  })
+})

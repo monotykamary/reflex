@@ -7,10 +7,12 @@ import {entries as inbox} from './inbox.ts'
 import type {Row} from './kit.ts'
 import {run} from './kit.ts'
 import {entries as routing} from './routing.ts'
+import {entries as size} from './size.ts'
 import {entries as undo} from './undo.ts'
+import {entries as voxl} from './voxl.ts'
 
 export function allRows(): Row[] {
-  return [...undo, ...inbox, ...routing, ...gate].flatMap(run)
+  return [...undo, ...inbox, ...routing, ...gate, ...size, ...voxl].flatMap(run)
 }
 
 if (import.meta.main) {

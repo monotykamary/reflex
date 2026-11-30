@@ -323,7 +323,7 @@ final class FileAccess: ObservableObject {
         recheck { self.check() }
     }
 
-    /// The same on another Mac's screen (someone there, or Parsec, clicks).
+    /// The same on another Mac's screen (someone there, or via Desktop Stream, clicks).
     func allow(on machine: String) {
         Task {
             _ = await Boat.runAt("open '\(Self.pane)'; b=$(command -v herdr-core || echo \"$HOME/.local/bin/herdr-core\"); open -R \"$(readlink -f \"$b\" 2>/dev/null || echo \"$b\")\"",

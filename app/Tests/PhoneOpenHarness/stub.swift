@@ -41,6 +41,9 @@ final class CoreLink {
         modes.append(observe)
         return CoreStream()
     }
+    func subscribe(_ pane: String) async throws -> CoreStream {
+        CoreStream()
+    }
 }
 
 @MainActor

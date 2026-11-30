@@ -139,6 +139,56 @@ export function contentType(path: string): string {
   if (path.endsWith('.js')) return 'text/javascript; charset=utf-8'
   if (path.endsWith('.css')) return 'text/css; charset=utf-8'
   if (path.endsWith('.svg')) return 'image/svg+xml'
-  if (path.endsWith('.json')) return 'application/json; charset=utf-8'
+  if (path.endsWith('.json') || path.endsWith('.webmanifest')) return 'application/json; charset=utf-8'
+  if (path.endsWith('.png')) return 'image/png'
+  if (path.endsWith('.ico')) return 'image/x-icon'
+  if (path.endsWith('.woff2')) return 'font/woff2'
   return 'text/plain; charset=utf-8'
+}
+
+export const SESSION_COOKIE_NAME = 'reflex_session'
+
+// Constant-time string comparison for bearer tokens and session cookies.
+export function sameSecret(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+export function readCookie(cookieHeader: string | null, name: string): string {
+  if (!cookieHeader) return ''
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 0) continue
+    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
+  }
+  return ''
+}
+
+export function isSameOriginRequest(req: Request): boolean {
+  const origin = req.headers.get('origin')
+  if (!origin) return true
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || ''
+  if (!host) return false
+  try {
+    const u = new URL(origin)
+    return u.host.toLowerCase() === host.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+export function buildSessionCookie(secret: string, secure: boolean): string {
+  return `${SESSION_COOKIE_NAME}=${secret}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure ? '; Secure' : ''}`
+}
+
+export function isSecureRequest(req: Request): boolean {
+  const proto = req.headers.get('x-forwarded-proto')?.toLowerCase()
+  if (proto === 'https') return true
+  try {
+    return new URL(req.url).protocol === 'https:'
+  } catch {
+    return false
+  }
 }

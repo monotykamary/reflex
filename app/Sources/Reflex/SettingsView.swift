@@ -65,7 +65,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .projects: return "The folders Reflex can start new sessions in."
         case .machines: return "Your Macs and your boat and instabox sandboxes, one mesh: their sessions show up here with this Mac's, and move between them."
         case .profiles: return "Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine, and a machine can start in one by default."
-        case .phone: return "Answer your agents from your phone."
+        case .phone: return "Control your agents and stream your Macs from your phone or browser."
         case .setup: return "Everything Reflex needs, checked live."
         case .about: return "Reflex, herdr and Jev."
         }
@@ -79,10 +79,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty"
         case .routing: return "jev provider api key keychain credential typesafe openrouter vercel subq test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
-        case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume"
+        case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
-        case .phone: return "remote qr tailscale network link token"
-        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide"
+        case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen"
+        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream"
         case .about: return "version"
         }
     }
@@ -1077,7 +1077,15 @@ private struct MachineCardsSection: View {
         return MachineCard(name: Boat.here, title: Host.current().localizedName ?? "This Mac",
                            subtitle: "This Mac" + (kinds.models[Boat.here].map { " · \($0)" } ?? ""),
                            symbol: kinds.symbol(Boat.here), tint: Color(red: 0.36, green: 0.39, blue: 0.47),
-                           status: (Tone.done, count(n)), hint: "Where this Reflex runs")
+                           status: (Tone.done, count(n)),
+                           action: ("Stream", { DesktopStream.open("this-mac") }, false),
+                           menu: AnyView(Group {
+                               Button("Stream Screen (voxl)") { DesktopStream.open("this-mac") }
+                               Button("Open Reflex Web…") { DesktopStream.openWebApp() }
+                               Divider()
+                               Button("Screen Recording Settings…") { Onboarding.shared.openScreenRecordingSettings() }
+                           }),
+                           hint: "Where this Reflex runs")
     }
 
     private func status(_ m: CoreMachines.Machine, agents: Int) -> (tone: Color, text: String) {
@@ -1104,14 +1112,21 @@ private struct MachineCardsSection: View {
         }
     }
 
-    /// The one button a card shows: Resume a stopped sandbox, Reconnect a
-    /// machine that dropped.
+    private func isMac(_ m: CoreMachines.Machine) -> Bool {
+        !Boat.made(m.name) && !CoreMachines.sharedByReflex(m.name) && kinds.models[m.name] != "Linux"
+    }
+
+    /// The one button a card shows: Stream a connected Mac, Resume a stopped
+    /// sandbox, or Reconnect a machine that dropped.
     private func action(_ m: CoreMachines.Machine) -> (label: String, run: () -> Void, disabled: Bool)? {
         let name = m.name
         if lifetime.resuming.contains(name) { return ("Resuming…", {}, true) }
         if lifetime.isDown(name) { return ("Resume", { BoatLifetime.shared.resume(name) }, false) }
         if reconnecting.contains(name) { return ("Connecting…", {}, true) }
-        if m.state == "connected" || m.state == "connecting" { return nil }
+        if m.state == "connected" {
+            return isMac(m) ? ("Stream", { DesktopStream.open(name) }, false) : nil
+        }
+        if m.state == "connecting" { return nil }
         return ("Reconnect", {
             reconnecting.insert(name)
             Task { @MainActor in
@@ -1124,6 +1139,12 @@ private struct MachineCardsSection: View {
     }
 
     @ViewBuilder private func menu(_ m: CoreMachines.Machine, movable: [AgentInfo]) -> some View {
+        if isMac(m) {
+            Button("Stream Screen (voxl)") { DesktopStream.open(m.name) }
+                .disabled(m.state != "connected")
+                .help("Opens \(m.name)'s screen over voxl through Reflex's authenticated browser proxy.")
+            Divider()
+        }
         Button("Open Terminal There") { OpenIn.openShell(on: m.name, cwd: "") }
             .disabled(m.state != "connected" || OpenIn.terminal == nil)
         Button(movable.isEmpty ? "Move Its Sessions Here" : "Move Its \(movable.count) Session\(movable.count == 1 ? "" : "s") Here") {
@@ -1134,7 +1155,7 @@ private struct MachineCardsSection: View {
         if !Boat.made(m.name), kinds.models[m.name].map({ $0 != "Linux" }) ?? false {
             Button(FileAccess.shared.remote[m.name] == true ? "Its Files Are Allowed" : "Allow Its Files…") { FileAccess.shared.allow(on: m.name) }
                 .disabled(m.state != "connected" || FileAccess.shared.remote[m.name] == true)
-                .help("Opens Full Disk Access on \(m.name)'s screen with herdr-core shown in Finder: someone there (or Parsec) drags it in.")
+                .help("Opens Full Disk Access on \(m.name)'s screen with herdr-core shown in Finder: someone there (or via Desktop Stream) drags it in.")
         }
         // A sandbox up: paused now (an instabox box keeps its programs and
         // costs only its disk) or turned off (stopped; all boat can do).
@@ -1470,6 +1491,9 @@ private struct PhonePane: View {
 
     private var reach: String {
         guard s.remote else { return "Off: the phone link doesn't work; only this Mac can reach reflexd." }
+        if let url = tailnet.httpsURL {
+            return "Encrypted over Tailscale HTTPS (\(url)): agents, terminals, and live Mac desktop streaming work anywhere."
+        }
         guard let t = tailnet.current else {
             return s.remoteLAN ? "reflexd listens on this Wi-Fi (unencrypted)." : "Needs Tailscale, or this Wi-Fi allowed below."
         }
@@ -1481,8 +1505,16 @@ private struct PhonePane: View {
         Form {
             Section { PaneHeader(pane: .phone) }
             Section {
-                Toggle(isOn: Binding(get: { s.remote }, set: { s.remote = $0; Daemon.shared.restart() })) {
-                    RowLabel("Allow the phone remote", reach)
+                Toggle(isOn: Binding(get: { s.remote }, set: { on in
+                    s.remote = on
+                    Daemon.shared.restart()
+                    if on {
+                        if tailnet.current != nil { tailnet.enableHTTPS() }
+                    } else {
+                        tailnet.disableHTTPS()
+                    }
+                })) {
+                    RowLabel("Allow the phone & web remote", reach)
                 }
                 LabeledContent {
                     if let t = tailnet.current {
@@ -1494,6 +1526,31 @@ private struct PhonePane: View {
                     RowLabel("Tailscale", tailnet.current.map { $0.userspace ? "Running headless (userspace networking)." : "Running." }
                              ?? "Install Tailscale on this Mac and your phone for a private link that works anywhere.")
                 }
+                if tailnet.current != nil {
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            if let url = tailnet.httpsURL {
+                                Button("Copy URL") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(url, forType: .string)
+                                }
+                                Button("Turn Off") { tailnet.disableHTTPS() }
+                            } else {
+                                if tailnet.httpsError?.contains("Tailscale Admin") == true,
+                                   let admin = URL(string: "https://login.tailscale.com/admin/dns") {
+                                    Button("Tailscale DNS…") { NSWorkspace.shared.open(admin) }
+                                }
+                                Button(tailnet.configuringHTTPS ? "Enabling…" : "Enable HTTPS") { tailnet.enableHTTPS() }
+                                    .disabled(tailnet.configuringHTTPS)
+                            }
+                        }
+                    } label: {
+                        RowLabel("Tailscale HTTPS",
+                                 tailnet.httpsURL.map { "Serving at \($0). Leaves other Tailscale Serve ports untouched." }
+                                 ?? tailnet.httpsError
+                                 ?? "Recommended: wraps Reflex in TLS so phone and desktop browsers allow WebCodecs desktop streaming, clipboard, and keyboard lock.")
+                    }
+                }
                 if tailnet.checked && tailnet.current == nil {
                     Toggle(isOn: Binding(get: { s.remoteLAN }, set: { s.remoteLAN = $0; if s.remote { Daemon.shared.restart() } })) {
                         RowLabel("Allow on this Wi-Fi", "Unencrypted: anyone on the network could read what passes — including the key that types into your agents. Only on networks you trust.")
@@ -1503,15 +1560,18 @@ private struct PhonePane: View {
             .onAppear { tailnet.refresh() }
             Section {
                 LabeledContent {
-                    Button("Pair a Phone…") { AppDelegate.current?.showPairing() }
+                    HStack(spacing: 8) {
+                        Button("Open Web App") { DesktopStream.openWebApp() }
+                        Button("Pair a Phone…") { AppDelegate.current?.showPairing() }
+                    }
                 } label: {
-                    RowLabel("Your phone", "Shows a code to scan. It works once and expires in 10 minutes — the same as ⋯ → Take Reflex with You on the rail.")
+                    RowLabel("Phone & Browser", "Shows a one-time QR code (expires in 10 min) that signs your phone into agents, terminals, and Mac desktop streams.")
                 }
                 if s.remote {
                     LabeledContent {
                         Button("Sign Out Phones") { Settings.rotateToken(); Daemon.shared.restart() }
                     } label: {
-                        RowLabel("Sign out", "Every phone that paired needs a new code.")
+                        RowLabel("Sign out", "Every phone and browser session needs a new code.")
                     }
                 }
             }
@@ -1611,8 +1671,25 @@ private struct SetupPane: View {
                 }
             }
             Section("Keys") {
-                CheckRow(ok: o.trusted, title: "Accessibility", detail: o.trusted ? "⌥⌥ works in every app." : "Lets Reflex hear ⌥⌥ in other apps.") {
+                CheckRow(ok: o.trusted, title: "Accessibility", detail: o.trusted ? "⌥⌥ works in every app, and voxl can forward keyboard & mouse input." : "Lets Reflex hear ⌥⌥ in other apps and lets voxl forward remote input.") {
                     Button("Allow…") { AccessGuide.shared.start() }
+                }
+            }
+            Section("Desktop Streaming (voxl)") {
+                CheckRow(ok: o.voxlInstalled, title: "voxl installed",
+                         detail: o.voxlInstalled ? o.voxlDetail : o.installDetail(.voxl),
+                         showAccessory: o.voxlInstalled) {
+                    if o.voxlInstalled {
+                        Button("Stream This Mac") { DesktopStream.open("this-mac") }
+                    } else {
+                        installButtons(.voxl)
+                    }
+                }
+                CheckRow(ok: o.screenRecording, title: "Screen Recording",
+                         detail: o.screenRecording
+                             ? "Allowed: voxl can capture this Mac's display on demand."
+                             : "Required by voxl to capture this Mac's screen. Add Reflex (or voxl) in Privacy & Security → Screen & System Audio Recording.") {
+                    Button("Allow…") { o.openScreenRecordingSettings() }
                 }
             }
             Section {
