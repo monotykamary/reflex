@@ -953,9 +953,17 @@ private struct MachineCard: View {
                 }
                 Spacer(minLength: 4)
                 if let menu {
-                    Menu { menu } label: { Image(systemName: "ellipsis.circle").font(.system(size: 15)) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .foregroundStyle(.secondary)
+                    Menu { menu } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24, alignment: .topTrailing)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
