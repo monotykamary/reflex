@@ -250,6 +250,17 @@ export type ScreenPromptAnalysis = {
   truncated: boolean
 }
 
+// Strip dynamic timers, countdowns, elapsed durations, and spinner glyphs so
+// live TUI chrome never churns prompt identity across polls.
+export function normalizeForPromptSig(s: string): string {
+  return s
+    .replace(/\bin\s+(?:about\s+)?(?:\d+:\d{2}|\d+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes))\b/gi, 'in <timer>')
+    .replace(/\bfor\s+(?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/gi, 'for <timer>')
+    .replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◑◒◓✶✳✢✻✽]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const PERM_HEADINGS = [
   'run this command?',
   'requesting permission for:',
@@ -474,9 +485,18 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   if (cmdEntries.length === 0) {
     for (let idx = tail.length - 1; idx >= 0; idx--) {
       const raw = tail[idx]!
-      const t = trim(raw)
+      const t = trim(raw).replace(/^[⏺●•]\s+/, '')
       if (/^(?:Bash|Command|Run)\s*\(/i.test(t)) {
-        cmdEntries.unshift({raw, trimmed: t})
+        cmdEntries.push({raw, trimmed: t})
+        let closed = t.includes(')')
+        for (let j = idx + 1; j < tail.length && !closed; j++) {
+          const craw = tail[j]!
+          const ct = trim(craw)
+          if (!ct || /^[└⎿]/.test(ct) || SOLID_RULE_RE.test(ct) || DASHED_RULE_RE.test(ct)) break
+          cmdEntries.push({raw: craw, trimmed: ct})
+          if (ct.includes(')')) closed = true
+        }
+        if (!closed) sawMoreLines = true
         break
       }
     }
@@ -509,7 +529,7 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   const truncated =
     command.length === 0 ||
     sawMoreLines ||
-    /(?:\.\.\.|…)\s*$/.test(command) ||
+    /(?:\.\.\.|…)\)?\s*$/.test(command) ||
     (lowerTail.includes('edit/expand command') && command.includes('...'))
 
   return {
@@ -522,6 +542,48 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
     reason,
     truncated,
   }
+}
+
+function promptQuestionAnchor(screen: string): string {
+  const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
+  const rawTail = ls.slice(Math.max(0, ls.length - 32))
+  let start = 0
+  for (let i = rawTail.length - 1; i >= 0; i--) {
+    if (SOLID_RULE_RE.test(trim(rawTail[i]!))) {
+      start = i + 1
+      break
+    }
+  }
+  const region = rawTail
+    .slice(start)
+    .map((l) => trim(l))
+    .filter((l) => l && !CLAUDE_SAFETY_FOOTER_RE.test(l) && !/^[>›❯]?\s*[1-9][.)]\s/.test(l) && !/^(?:esc to cancel|↑\/↓)/i.test(l))
+  return normalizeForPromptSig(region.slice(-6).join(' '))
+}
+
+// Whether two blocked terminal screens present the same active prompt (ignoring
+// dynamic countdown timers, spinners, and parallel tool output above the modal).
+export function sameBlockedPrompt(
+  prevScreen: string,
+  prevOpts: readonly Opt[],
+  curScreen: string,
+  curOpts: readonly Opt[],
+): boolean {
+  const prevSig = prevOpts.map((o) => o.key + o.label + '|').join('')
+  const curSig = curOpts.map((o) => o.key + o.label + '|').join('')
+  if (!prevSig || !curSig || prevSig !== curSig) return false
+  const aPrev = analyzeScreenPrompt(prevScreen, prevOpts)
+  const aCur = analyzeScreenPrompt(curScreen, curOpts)
+  if (aPrev.isPermissionPrompt !== aCur.isPermissionPrompt) return false
+  if (aPrev.isPermissionPrompt) {
+    const pCmd = normalizeForPromptSig(aPrev.command || aPrev.reason)
+    const cCmd = normalizeForPromptSig(aCur.command || aCur.reason)
+    if (pCmd || cCmd) return pCmd === cCmd
+    const pAnchor = promptQuestionAnchor(prevScreen)
+    const cAnchor = promptQuestionAnchor(curScreen)
+    if (pAnchor && cAnchor) return pAnchor === cAnchor
+  }
+  return true
 }
 
 // ---------------------------------------------------------------------------

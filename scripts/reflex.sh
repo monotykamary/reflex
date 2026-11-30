@@ -63,6 +63,8 @@
 #   reflex id                       this machine's Reflex id
 #   reflex skill install [--on MACHINE]
 #   reflex install                  link this script as ~/.local/bin/reflex
+#   reflex gate log|deferred|state  inspect persisted permission decisions & deferred actions
+#   reflex permissions [ARGS...]    shortcut for `reflex gate log` (works on remote boxes too)
 #   reflex keys install             this Mac: reflex-keys (the login holder) and its service
 #   reflex keys send MACHINE        reflex-keys there, to receive logins
 #   reflex keys ARGS...             reflex-keys itself (seed SPEC, hold SPEC --on M, status)
@@ -2137,8 +2139,22 @@ keys() {
 }
 
 gate() {
-  [ -x "$HERE/reflex-gate.sh" ] || die "reflex-gate.sh isn't next to this script"
-  exec "$HERE/reflex-gate.sh" "$@"
+  if [ -x "$HERE/reflex-gate.sh" ]; then
+    exec "$HERE/reflex-gate.sh" "$@"
+  fi
+  # On remote boxes (instabox / lanes) without a local reflexd, read-only log
+  # inspection goes over the bus to the Mac running Reflex.
+  case ${1:-} in
+    log|list|deferred|state) ask_home gate_log 30 -- "$@" ;;
+    *) die "reflex-gate.sh isn't on this machine (use 'reflex gate log|deferred|state')" ;;
+  esac
+}
+
+permissions() {
+  case ${1:-} in
+    log|list|deferred|state) gate "$@" ;;
+    *) gate log "$@" ;;
+  esac
 }
 
 install() {
@@ -2184,6 +2200,7 @@ case $cmd in
   mesh) [ "${1:-}" = sync ] || die "mesh sync"; mesh_sync ;;
   install) install ;;
   gate) gate "$@" ;;
+  permissions) permissions "$@" ;;
   profile) profile "$@" ;;
   keys) keys "$@" ;;
   ""|-h|--help|help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;

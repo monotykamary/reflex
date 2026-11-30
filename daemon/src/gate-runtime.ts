@@ -4,9 +4,9 @@
 //   - Watches blocked TUI panes (Codex, unhooked panes, owned cloud boxes)
 //   - Enforces gdp-wired per-pane anti-thrash, veto, and stale-prompt invariants
 
-import {chmodSync, existsSync, unlinkSync} from 'node:fs'
+import {appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 import * as Core from './core.ts'
 import {normalizeProfile} from './context.ts'
 import {paneMachine} from './folders.ts'
@@ -18,17 +18,23 @@ import {
   type GateConfig,
   type GateEvaluation,
   type GateRequest,
+  normalizeForPromptSig,
   type ScreenPromptAnalysis,
 } from './gate.ts'
 import {
   type AwayMode,
   canFireGatePress,
   cmdHash32,
+  effectiveLogVerdict,
   EMPTY_PANE_GATE,
+  GATE_LOG_MAX_ENTRIES,
+  GATE_LOG_MAX_PER_ACTIVE_SESSION,
+  gateLogPriority,
   type GateMode,
   type GateVerdict,
   type PaneGateState,
   shouldMaskBlockedForUi,
+  shouldRetainGateLog,
   stepPaneGate,
 } from './gate-policy.ts'
 import * as Host from './host.ts'
@@ -37,16 +43,33 @@ import type {J} from './js.ts'
 import type {Agent} from './model.ts'
 
 export type GateEvent = {
+  id: string
   at: number
   pane: string
+  session: string
+  cwd: string
   harness: string
+  profile?: string
   source: 'hook' | 'tui'
-  verdict: string
-  rawVerdict: string
+  verdict: GateVerdict
+  rawVerdict: GateVerdict
   command: string
   reason: string
+  steer?: string
   shadow: boolean
+  away: boolean
   jevMs?: number
+}
+
+export type GateLogFilter = {
+  verdicts?: string[]
+  pane?: string
+  session?: string
+  cwd?: string
+  harness?: string
+  sinceMs?: number
+  activeOnly?: boolean
+  limit?: number
 }
 
 export type GateHost = {
@@ -80,7 +103,7 @@ type PaneHookContext = {
   cwd: string
 }
 
-const MAX_RECENT = 30
+const MAX_STATUS_RECENT = 50
 const MAX_SENT_HISTORY = 8
 const MAX_HOOK_DECISIONS = 16
 const HOOK_DEDUPE_MS = 4000
@@ -91,7 +114,12 @@ const EVAL_MASK_MAX_MS = 8000
 const SETTLED_GRACE_MS = 2500
 const REMOTE_GRACE_MS = 3000
 const PAINT_GRACE_MS = 1200
-const MAX_TUI_EVALS_PER_SEQ = 6
+const ESCALATED_RETAIN_MS = 30000
+const TUI_EVAL_WINDOW_MS = 60000
+const MAX_TUI_EVALS_PER_WINDOW = 4
+const LOG_COMPACT_INTERVAL_MS = 10 * 60 * 1000
+const LOG_COMPACT_EVERY_APPENDS = 50
+const COMMAND_LOG_CLIP = 400
 
 function compactCmd(cmd: string): string {
   return cmd.replace(/\s+/g, '')
@@ -102,12 +130,69 @@ function compactCmdHash(cmd: string): number {
   return t ? cmdHash32(t) : 0
 }
 
-// Strip ticking countdown/timer fragments so dynamic clocks inside prompt chrome
-// never churn tuiPromptSig across polls.
-function normalizeForPromptSig(s: string): string {
-  return s
-    .replace(/\bin\s+(?:about\s+)?(?:\d+:\d{2}|\d+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes))\b/gi, 'in <timer>')
-    .trim()
+function parseVerdict(s: string, fallback: GateVerdict = 'ask'): GateVerdict {
+  return s === 'approve' || s === 'defer' || s === 'reject_hard' || s === 'ask' ? s : fallback
+}
+
+function gateEventJson(e: GateEvent): string {
+  return Js.obj([
+    Js.kv('id', Js.str(e.id)),
+    Js.kv('at', Js.nat(Math.max(0, Math.floor(e.at)))),
+    Js.kv('pane', Js.str(e.pane)),
+    Js.kv('session', Js.str(e.session)),
+    Js.kv('cwd', Js.str(e.cwd)),
+    Js.kv('harness', Js.str(e.harness)),
+    ...(e.profile ? [Js.kv('profile', Js.str(e.profile))] : []),
+    Js.kv('source', Js.str(e.source)),
+    Js.kv('verdict', Js.str(e.verdict)),
+    Js.kv('rawVerdict', Js.str(e.rawVerdict)),
+    Js.kv('command', Js.str(e.command)),
+    Js.kv('reason', Js.str(e.reason)),
+    ...(e.steer ? [Js.kv('steer', Js.str(e.steer))] : []),
+    Js.kv('shadow', Js.bool(e.shadow)),
+    Js.kv('away', Js.bool(e.away)),
+    ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
+  ])
+}
+
+function numOf(v: J | undefined): number | undefined {
+  if (!v || v.t !== 'num') return undefined
+  const n = Number(v.lex)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | undefined {
+  const r = Js.read(line)
+  if (!r.ok) return undefined
+  const v = r.v
+  const atNum = numOf(Js.get(v, 'at'))
+  const at = atNum !== undefined && atNum >= 0 ? Math.floor(atNum) : 0
+  if (at <= 0) return undefined
+  const verdict = parseVerdict(Js.textAt(v, 'verdict'))
+  const rawVerdict = parseVerdict(Js.textAt(v, 'rawVerdict'), verdict)
+  const source = Js.textAt(v, 'source') === 'hook' ? 'hook' : 'tui'
+  const jevNum = numOf(Js.get(v, 'jevMs'))
+  const jevMs = jevNum !== undefined ? Math.max(0, Math.floor(jevNum)) : undefined
+  const profile = Js.textAt(v, 'profile') || undefined
+  const steer = Js.textAt(v, 'steer') || undefined
+  return {
+    id: Js.textAt(v, 'id') || `${at}-${fallbackSeq}`,
+    at,
+    pane: Js.textAt(v, 'pane'),
+    session: Js.textAt(v, 'session'),
+    cwd: Js.textAt(v, 'cwd'),
+    harness: Js.textAt(v, 'harness') || 'unknown',
+    ...(profile ? {profile} : {}),
+    source,
+    verdict,
+    rawVerdict,
+    command: Js.textAt(v, 'command'),
+    reason: Js.textAt(v, 'reason'),
+    ...(steer ? {steer} : {}),
+    shadow: Js.asBool(Js.get(v, 'shadow')),
+    away: Js.asBool(Js.get(v, 'away')),
+    ...(jevMs !== undefined ? {jevMs} : {}),
+  }
 }
 
 // Match a TUI-scraped (possibly wrapped or ellipsized) command against a verified
@@ -200,14 +285,20 @@ export class GateRuntime {
   private hookSettledUntil = new Map<string, number>()
   private tuiBusyUntil = new Map<string, {promptKey: string; until: number}>()
   private tuiSettled = new Map<string, {promptKey: string; until: number}>()
-  private escalatedPrompts = new Map<string, {promptKey: string; seq: number}>() // pane -> escalated prompt + seq
-  private tuiEvalStreak = new Map<string, {seq: number; optsSig: string; count: number}>() // anti-thrash cap per (pane, seq, optsSig)
+  private escalatedPrompts = new Map<string, {promptKey: string; promptSig: string; optsSig: string; seq: number; at: number}>()
+  private tuiEvalStreak = new Map<string, {optsSig: string; windowStart: number; count: number}>() // anti-thrash sliding-window cap per (pane, optsSig)
   private remoteGrace = new Map<string, {promptKey: string; until: number}>()
   private paintGrace = new Map<string, number>()
   private unmaskTimers = new Map<string, {until: number; timer: ReturnType<typeof setTimeout>}>()
-  private recent: GateEvent[] = []
+  private events: GateEvent[] = []
+  private eventSeq = 0
+  private hasLiveAgents = false
+  private lastCompactAt = 0
+  private appendsSinceCompact = 0
+  private logDirty = false
   private sockServer: Server | null = null
   readonly sockPath: string
+  readonly logPath: string
 
   constructor(
     private readonly host: GateHost,
@@ -215,6 +306,8 @@ export class GateRuntime {
   ) {
     this.cfg = initial ? {...initial} : loadGateConfigFromEnv()
     this.sockPath = join(host.data, 'gate.sock')
+    this.logPath = join(host.data, 'gate-log.jsonl')
+    this.loadPersistedLog()
   }
 
   config(): GateConfig {
@@ -345,12 +438,233 @@ export class GateRuntime {
     return existsSync(join(this.host.data, 'boat', 'machines', m))
   }
 
+  private loadPersistedLog() {
+    try {
+      if (!existsSync(this.logPath)) return
+      const raw = readFileSync(this.logPath, 'utf8')
+      const seen = new Set<string>()
+      const loaded: GateEvent[] = []
+      let seq = 0
+      for (const line of raw.split('\n')) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        const ev = parseGateEventLine(trimmed, ++seq)
+        if (!ev || seen.has(ev.id)) continue
+        seen.add(ev.id)
+        loaded.push(ev)
+      }
+      loaded.sort((a, b) => b.at - a.at)
+      this.events = loaded
+    } catch {}
+  }
+
+  private activeSets(agents: readonly Agent[]): {panes: Set<string>; sessions: Set<string>} {
+    const panes = new Set<string>()
+    const sessions = new Set<string>()
+    for (const a of agents) {
+      if (a.pane) panes.add(a.pane)
+      if (a.session) sessions.add(a.session)
+    }
+    return {panes, sessions}
+  }
+
+  private isEventActive(e: GateEvent, activePanes: ReadonlySet<string>, activeSessions: ReadonlySet<string>): boolean {
+    return Boolean((e.pane && activePanes.has(e.pane)) || (e.session && activeSessions.has(e.session)))
+  }
+
+  // Prune decayed ended-session entries while preserving every running session's
+  // events, and atomically compact gate-log.jsonl so disk usage stays bounded.
+  pruneAndCompact(agents: readonly Agent[], forceWrite = false, now = Date.now()): number {
+    const {panes: activePanes, sessions: activeSessions} = this.activeSets(agents)
+    const before = this.events.length
+
+    // 1. Age-based tiered decay (running sessions never expire by age).
+    const retained = this.events.filter((e) =>
+      shouldRetainGateLog({
+        activeSession: this.isEventActive(e, activePanes, activeSessions),
+        verdict: e.verdict,
+        rawVerdict: e.rawVerdict,
+        ageMs: Math.max(0, now - e.at),
+      }),
+    )
+
+    // 2. Per-active-session safety cap (prefer defer/reject_hard/ask over routine approve).
+    const perSessionBuckets = new Map<string, GateEvent[]>()
+    const endedEvents: GateEvent[] = []
+    for (const e of retained) {
+      if (this.isEventActive(e, activePanes, activeSessions)) {
+        const key = e.session || e.pane
+        const list = perSessionBuckets.get(key)
+        if (list) list.push(e)
+        else perSessionBuckets.set(key, [e])
+      } else {
+        endedEvents.push(e)
+      }
+    }
+
+    const capped: GateEvent[] = [...endedEvents]
+    for (const list of perSessionBuckets.values()) {
+      if (list.length <= GATE_LOG_MAX_PER_ACTIVE_SESSION) {
+        capped.push(...list)
+      } else {
+        list.sort((a, b) => {
+          const pd = gateLogPriority(true, b.verdict, b.rawVerdict) - gateLogPriority(true, a.verdict, a.rawVerdict)
+          return pd !== 0 ? pd : b.at - a.at
+        })
+        capped.push(...list.slice(0, GATE_LOG_MAX_PER_ACTIVE_SESSION))
+      }
+    }
+
+    // 3. Global cap (running sessions > ended defer/reject_hard/ask > ended approve).
+    let next = capped
+    if (next.length > GATE_LOG_MAX_ENTRIES) {
+      next.sort((a, b) => {
+        const pa = gateLogPriority(this.isEventActive(a, activePanes, activeSessions), a.verdict, a.rawVerdict)
+        const pb = gateLogPriority(this.isEventActive(b, activePanes, activeSessions), b.verdict, b.rawVerdict)
+        return pb !== pa ? pb - pa : b.at - a.at
+      })
+      next = next.slice(0, GATE_LOG_MAX_ENTRIES)
+    }
+
+    next.sort((a, b) => b.at - a.at)
+    const dropped = before - next.length
+    this.events = next
+    this.lastCompactAt = now
+
+    if (dropped > 0 || forceWrite || this.appendsSinceCompact >= LOG_COMPACT_EVERY_APPENDS) {
+      this.writeCompactedLog()
+      this.appendsSinceCompact = 0
+      this.logDirty = false
+    }
+    return dropped
+  }
+
+  private writeCompactedLog() {
+    try {
+      mkdirSync(dirname(this.logPath), {recursive: true})
+      const tmp = `${this.logPath}.tmp-${process.pid}`
+      // Persist oldest-to-newest so future appends preserve chronological file order.
+      const body =
+        this.events.length === 0
+          ? ''
+          : [...this.events]
+              .reverse()
+              .map(gateEventJson)
+              .join('\n') + '\n'
+      writeFileSync(tmp, body, {encoding: 'utf8', mode: 0o600})
+      try {
+        chmodSync(tmp, 0o600)
+      } catch {}
+      renameSync(tmp, this.logPath)
+    } catch {}
+  }
+
   private recordEvent(ev: GateEvent) {
-    this.recent = [ev, ...this.recent].slice(0, MAX_RECENT)
+    this.events = [ev, ...this.events]
+    this.appendsSinceCompact++
+    this.logDirty = true
+    try {
+      mkdirSync(dirname(this.logPath), {recursive: true})
+      const existed = existsSync(this.logPath)
+      appendFileSync(this.logPath, gateEventJson(ev) + '\n', {encoding: 'utf8', mode: 0o600})
+      if (!existed) {
+        try {
+          chmodSync(this.logPath, 0o600)
+        } catch {}
+      }
+    } catch {}
+    if (this.hasLiveAgents && (this.appendsSinceCompact >= LOG_COMPACT_EVERY_APPENDS || this.events.length > GATE_LOG_MAX_ENTRIES + 100)) {
+      this.pruneAndCompact(this.host.agents(), true)
+    }
+  }
+
+  private logCounts(activePanes: ReadonlySet<string>, activeSessions: ReadonlySet<string>) {
+    let activeSession = 0
+    let approve = 0
+    let defer = 0
+    let reject_hard = 0
+    let ask = 0
+    for (const e of this.events) {
+      if (this.isEventActive(e, activePanes, activeSessions)) activeSession++
+      const eff = effectiveLogVerdict(e.verdict, e.rawVerdict)
+      if (eff === 'approve') approve++
+      else if (eff === 'defer') defer++
+      else if (eff === 'reject_hard') reject_hard++
+      else ask++
+    }
+    return {total: this.events.length, activeSession, approve, defer, reject_hard, ask}
+  }
+
+  queryLog(filter: GateLogFilter = {}): {
+    events: GateEvent[]
+    counts: {total: number; activeSession: number; approve: number; defer: number; reject_hard: number; ask: number}
+    activePanes: string[]
+    activeSessions: string[]
+  } {
+    const {panes: activePanes, sessions: activeSessions} = this.activeSets(this.host.agents())
+    const verdicts = filter.verdicts && filter.verdicts.length > 0 ? new Set(filter.verdicts) : undefined
+    const pane = filter.pane?.trim() || ''
+    const session = filter.session?.trim() || ''
+    const cwd = filter.cwd?.trim() || ''
+    const harness = filter.harness?.trim() || ''
+    const sinceMs = filter.sinceMs && filter.sinceMs > 0 ? filter.sinceMs : 0
+    const activeOnly = Boolean(filter.activeOnly)
+    const limit = filter.limit === undefined ? 50 : filter.limit
+
+    const out: GateEvent[] = []
+    for (const e of this.events) {
+      if (sinceMs && e.at < sinceMs) continue
+      if (verdicts && !verdicts.has(e.verdict) && !(e.shadow && verdicts.has(e.rawVerdict))) continue
+      if (pane && e.pane !== pane && !(pane.indexOf('/') < 0 && e.pane.endsWith('/' + pane))) continue
+      if (session && e.session !== session) continue
+      if (harness && e.harness !== harness) continue
+      if (cwd && e.cwd !== cwd && !e.cwd.startsWith(cwd + '/') && !e.cwd.includes(cwd)) continue
+      if (activeOnly && !this.isEventActive(e, activePanes, activeSessions)) continue
+      out.push(e)
+      if (limit > 0 && out.length >= limit) break
+    }
+    return {
+      events: out,
+      counts: this.logCounts(activePanes, activeSessions),
+      activePanes: [...activePanes],
+      activeSessions: [...activeSessions],
+    }
+  }
+
+  queryLogJson(filter: GateLogFilter = {}): string {
+    const c = this.cfg
+    const res = this.queryLog(filter)
+    return Js.obj([
+      Js.kv('ok', 'true'),
+      Js.kv('mode', Js.str(c.mode)),
+      Js.kv('away', Js.str(c.away)),
+      Js.kv('isAway', Js.bool(this.isAway())),
+      Js.kv('idleSec', Js.num(this.idleSec)),
+      Js.kv('awayIdleSec', Js.num(c.awayIdleSec)),
+      Js.kv('undoMs', Js.num(c.undoMs)),
+      Js.kv('shadow', Js.bool(c.shadow)),
+      Js.kv('logPath', Js.str(this.logPath)),
+      Js.kv(
+        'counts',
+        Js.obj([
+          Js.kv('total', Js.num(res.counts.total)),
+          Js.kv('activeSession', Js.num(res.counts.activeSession)),
+          Js.kv('approve', Js.num(res.counts.approve)),
+          Js.kv('defer', Js.num(res.counts.defer)),
+          Js.kv('reject_hard', Js.num(res.counts.reject_hard)),
+          Js.kv('ask', Js.num(res.counts.ask)),
+        ]),
+      ),
+      Js.kv('activePanes', Js.arr(res.activePanes.map(Js.str))),
+      Js.kv('activeSessions', Js.arr(res.activeSessions.map(Js.str))),
+      Js.kv('events', Js.arr(res.events.map(gateEventJson))),
+    ])
   }
 
   statusJson(): string {
     const c = this.cfg
+    const {panes: activePanes, sessions: activeSessions} = this.activeSets(this.host.agents())
+    const counts = this.logCounts(activePanes, activeSessions)
     return Js.obj([
       Js.kv('ok', 'true'),
       Js.kv('mode', Js.str(c.mode)),
@@ -362,25 +676,19 @@ export class GateRuntime {
       Js.kv('shadow', Js.bool(c.shadow)),
       Js.kv('overnightDesign', Js.bool(c.overnightDesign)),
       Js.kv('sock', Js.str(this.sockPath)),
+      Js.kv('logPath', Js.str(this.logPath)),
       Js.kv(
-        'recent',
-        Js.arr(
-          this.recent.map((e) =>
-            Js.obj([
-              Js.kv('at', Js.nat(Math.max(0, Math.floor(e.at)))),
-              Js.kv('pane', Js.str(e.pane)),
-              Js.kv('harness', Js.str(e.harness)),
-              Js.kv('source', Js.str(e.source)),
-              Js.kv('verdict', Js.str(e.verdict)),
-              Js.kv('rawVerdict', Js.str(e.rawVerdict)),
-              Js.kv('command', Js.str(e.command)),
-              Js.kv('reason', Js.str(e.reason)),
-              Js.kv('shadow', Js.bool(e.shadow)),
-              ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
-            ]),
-          ),
-        ),
+        'counts',
+        Js.obj([
+          Js.kv('total', Js.num(counts.total)),
+          Js.kv('activeSession', Js.num(counts.activeSession)),
+          Js.kv('approve', Js.num(counts.approve)),
+          Js.kv('defer', Js.num(counts.defer)),
+          Js.kv('reject_hard', Js.num(counts.reject_hard)),
+          Js.kv('ask', Js.num(counts.ask)),
+        ]),
       ),
+      Js.kv('recent', Js.arr(this.events.slice(0, MAX_STATUS_RECENT).map(gateEventJson))),
     ])
   }
 
@@ -410,6 +718,9 @@ export class GateRuntime {
     for (const timer of this.pendingTimers.values()) clearTimeout(timer)
     this.pendingTimers.clear()
     this.clearAllMaskState()
+    if (this.hasLiveAgents && this.logDirty) {
+      this.pruneAndCompact(this.host.agents(), true)
+    }
     if (this.sockServer) {
       try {
         this.sockServer.close()
@@ -456,9 +767,42 @@ export class GateRuntime {
     })
   }
 
+  private parseLogFilter(v: J): GateLogFilter {
+    const verdictRaw = Js.textAt(v, 'verdict')
+    const verdictArr = Js.asList(Js.get(v, 'verdicts'))
+      .map((x) => Js.textOf(x).trim())
+      .filter(Boolean)
+    const verdicts =
+      verdictArr.length > 0
+        ? verdictArr
+        : verdictRaw
+          ? verdictRaw
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined
+    const sinceNum = numOf(Js.get(v, 'sinceMs'))
+    const sinceMs = sinceNum !== undefined && sinceNum > 0 ? Math.floor(sinceNum) : undefined
+    const limitNum = numOf(Js.get(v, 'limit'))
+    const limit = limitNum !== undefined ? Math.max(0, Math.floor(limitNum)) : undefined
+    return {
+      verdicts,
+      pane: Js.textAt(v, 'pane') || undefined,
+      session: Js.textAt(v, 'session') || undefined,
+      cwd: Js.textAt(v, 'cwd') || undefined,
+      harness: Js.textAt(v, 'harness') || undefined,
+      sinceMs,
+      activeOnly: Js.asBool(Js.get(v, 'activeOnly')),
+      limit,
+    }
+  }
+
   private async handleHookLine(line: string): Promise<string> {
     const parsed = Js.read(line)
     if (!parsed.ok) return '{"ok":false,"decision":"ask","reason":"invalid json"}'
+    const op = Js.textAt(parsed.v, 'op')
+    if (op === 'log') return this.queryLogJson(this.parseLogFilter(parsed.v))
+    if (op === 'state' || op === 'status') return this.statusJson()
     return this.handleHook(parsed.v)
   }
 
@@ -618,12 +962,21 @@ export class GateRuntime {
           this.scheduleUnmask(pane, until)
         } else {
           this.hookSettledUntil.delete(pane)
+          // Mark live blocked pane escalated immediately so subsequent polls never re-mask it.
+          const curLive = Core.findAgent(this.host.agents(), pane)
+          if (curLive && Core.isBlocked(curLive.status)) {
+            const curOpts = curLive.screen ? Core.options(curLive.screen, pane) : []
+            const curOptsSig = Core.optsSig(curOpts)
+            const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(curLive.screen, curOpts)) : ''
+            const curPromptKey = curPromptSig ? `${curLive.seq}|${curPromptSig}` : ''
+            this.escalatedPrompts.set(pane, {promptKey: curPromptKey, promptSig: curPromptSig, optsSig: curOptsSig, seq: curLive.seq, at: doneAt})
+          }
           this.host.republish?.()
         }
       }
     }
 
-    this.afterDecision('hook', pane, harness, cwd, ev)
+    this.afterDecision('hook', pane, session, harness, profile, cwd, away, ev)
 
     return Js.obj([
       Js.kv('ok', 'true'),
@@ -637,6 +990,12 @@ export class GateRuntime {
 
   // Called by reflexd's poller after every poll snapshot.
   onPolled(agents: readonly Agent[]) {
+    const now = Date.now()
+    this.hasLiveAgents = true
+    if (this.lastCompactAt === 0 || now - this.lastCompactAt >= LOG_COMPACT_INTERVAL_MS) {
+      this.pruneAndCompact(agents, this.lastCompactAt === 0 && this.events.length > 0, now)
+    }
+
     // 1. Deliver single-flight async steer once a deferred pane settles to idle/finished.
     for (const a of agents) {
       const steer = this.pendingSteerText.get(a.pane)
@@ -649,7 +1008,10 @@ export class GateRuntime {
       }
     }
 
-    // 2. Clear pending timers / seen prompts for panes that unblocked.
+    // 2. Clear pending timers / transient masks for panes that unblocked.
+    //    Retain escalatedPrompts and tuiEvalStreak across brief transient blips
+    //    (cleared immediately on noteUserTurn / noteUserVeto) so parallel tool
+    //    activity never wipes escalation state or re-flashes a visible ask card.
     const blockedPanes = new Set<string>()
     for (const a of agents) {
       if (Core.isBlocked(a.status)) blockedPanes.add(a.pane)
@@ -669,11 +1031,15 @@ export class GateRuntime {
     for (const pane of this.tuiSettled.keys()) {
       if (!blockedPanes.has(pane)) this.tuiSettled.delete(pane)
     }
-    for (const pane of this.escalatedPrompts.keys()) {
-      if (!blockedPanes.has(pane)) this.escalatedPrompts.delete(pane)
+    for (const [pane, esc] of this.escalatedPrompts) {
+      if (!blockedPanes.has(pane) && now - esc.at >= ESCALATED_RETAIN_MS) {
+        this.escalatedPrompts.delete(pane)
+      }
     }
-    for (const pane of this.tuiEvalStreak.keys()) {
-      if (!blockedPanes.has(pane)) this.tuiEvalStreak.delete(pane)
+    for (const [pane, streak] of this.tuiEvalStreak) {
+      if (!blockedPanes.has(pane) && now - streak.windowStart >= TUI_EVAL_WINDOW_MS) {
+        this.tuiEvalStreak.delete(pane)
+      }
     }
     for (const pane of this.remoteGrace.keys()) {
       if (!blockedPanes.has(pane)) this.remoteGrace.delete(pane)
@@ -688,7 +1054,6 @@ export class GateRuntime {
     if (this.cfg.mode === 'off') return
 
     // 3. Evaluate newly blocked panes owned by this Mac (Codex, unhooked panes, owned cloud boxes).
-    const now = Date.now()
     const approveFallbackMs = this.host.hookApproveFallbackMs ?? HOOK_APPROVE_FALLBACK_MS
     for (const [pane, decs] of this.hookDecisions) {
       const fresh = decs.filter((d) => now - d.at < HOOK_DECISION_TTL_MS)
@@ -714,9 +1079,24 @@ export class GateRuntime {
         continue
       }
 
+      // If this exact prompt was already escalated on this pane (even across a seq
+      // bump or a brief parallel-tool working blip), keep it pinned escalated with
+      // zero re-evaluation and zero re-masking.
+      const prevEsc = this.escalatedPrompts.get(a.pane)
+      if (
+        prevEsc &&
+        ((prevEsc.promptKey && prevEsc.promptKey === promptKey) ||
+          (promptSig && prevEsc.promptSig === promptSig && now - prevEsc.at < ESCALATED_RETAIN_MS))
+      ) {
+        this.seenPrompts.set(a.pane, promptKey)
+        this.escalatedPrompts.set(a.pane, {promptKey, promptSig, optsSig, seq: a.seq, at: now})
+        continue
+      }
+
       // Bridge recent hook decisions onto TUI prompts on the same pane (supporting
       // parallel multi-tool batches and wrapped/ellipsized long commands):
-      // - Hook 'ask' -> mark seen + escalated immediately (no re-eval, no flash).
+      // - Hook 'ask' -> mark seen + escalated immediately (no re-eval, no flash);
+      //   keep the hook 'ask' entry until TTL / next turn so a later seq bump stays bridged.
       // - Hook 'approve' -> if the harness still shows a TUI prompt for the same
       //   command after a short grace (e.g. agy BypassSandbox), press one-time Yes
       //   directly without calling Jev a second time or logging a duplicate tui row.
@@ -724,8 +1104,8 @@ export class GateRuntime {
       const decs = this.hookDecisions.get(a.pane)
       if (decs && decs.length > 0) {
         let matchIdx = findUniqueHookMatch(decs, analysis.command, now)
-        if (matchIdx < 0) {
-          // Fallback for recent hook escalations when screen command couldn't be scraped.
+        if (matchIdx < 0 && !scrHash) {
+          // Fallback for recent hook escalations only when the screen command couldn't be scraped.
           for (let i = decs.length - 1; i >= 0; i--) {
             const d = decs[i]!
             if (d.verdict === 'ask' && now - d.at < HOOK_DEDUPE_MS) {
@@ -738,9 +1118,7 @@ export class GateRuntime {
           const dec = decs[matchIdx]!
           if (dec.verdict === 'ask') {
             this.seenPrompts.set(a.pane, promptKey)
-            this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
-            decs.splice(matchIdx, 1)
-            if (decs.length === 0) this.hookDecisions.delete(a.pane)
+            this.escalatedPrompts.set(a.pane, {promptKey, promptSig, optsSig, seq: a.seq, at: now})
             continue
           }
           if (dec.verdict === 'approve') {
@@ -766,37 +1144,42 @@ export class GateRuntime {
       const recentHook = this.hookHandledAt.get(a.pane)
       if (recentHook && now - recentHook < (scrHash ? approveFallbackMs : HOOK_DEDUPE_MS)) continue
 
-      // Hard cap per (pane, seq, optsSig) so unforeseen dynamic screen chrome can
-      // never cause an unbounded Jev re-evaluation loop.
+      // Sliding-window cap per (pane, optsSig) — survives seq bumps so unforeseen
+      // dynamic screen chrome or parallel tool updates can never cause a loop.
       const prevStreak = this.tuiEvalStreak.get(a.pane)
-      if (prevStreak && prevStreak.seq === a.seq && prevStreak.optsSig === optsSig) {
-        if (prevStreak.count >= MAX_TUI_EVALS_PER_SEQ) {
+      if (prevStreak && prevStreak.optsSig === optsSig && now - prevStreak.windowStart < TUI_EVAL_WINDOW_MS) {
+        if (prevStreak.count >= MAX_TUI_EVALS_PER_WINDOW) {
           this.seenPrompts.set(a.pane, promptKey)
-          this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
+          this.escalatedPrompts.set(a.pane, {promptKey, promptSig, optsSig, seq: a.seq, at: now})
           continue
         }
-        this.tuiEvalStreak.set(a.pane, {seq: a.seq, optsSig, count: prevStreak.count + 1})
+        this.tuiEvalStreak.set(a.pane, {optsSig, windowStart: prevStreak.windowStart, count: prevStreak.count + 1})
       } else {
-        this.tuiEvalStreak.set(a.pane, {seq: a.seq, optsSig, count: 1})
+        this.tuiEvalStreak.set(a.pane, {optsSig, windowStart: now, count: 1})
       }
 
       this.seenPrompts.set(a.pane, promptKey)
 
       const hardNever = checkHardNever(analysis.command).blocked
-      const alreadyEscalatedThisSeq = this.escalatedPrompts.get(a.pane)?.seq === a.seq
+      const alreadyEscalated = Boolean(
+        prevEsc &&
+          (prevEsc.seq === a.seq ||
+            (promptSig && prevEsc.promptSig === promptSig) ||
+            (prevEsc.optsSig === optsSig && now - prevEsc.at < ESCALATED_RETAIN_MS)),
+      )
       const canMaskEval =
         !this.cfg.shadow &&
         !analysis.truncated &&
         Boolean(analysis.oneTimeYesKey) &&
         !this.paneState(a.pane).vetoed &&
-        !alreadyEscalatedThisSeq &&
+        !alreadyEscalated &&
         !(hardNever && !this.isAway())
       if (canMaskEval) {
         const until = Date.now() + EVAL_MASK_MAX_MS
         this.tuiBusyUntil.set(a.pane, {promptKey, until})
         this.scheduleUnmask(a.pane, until)
       } else {
-        this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
+        this.escalatedPrompts.set(a.pane, {promptKey, promptSig, optsSig, seq: a.seq, at: now})
       }
 
       this.inFlight.add(a.pane)
@@ -821,6 +1204,7 @@ export class GateRuntime {
       if (!Core.isBlocked(a.status)) return a
       const opts = a.screen ? Core.options(a.screen, a.pane) : []
       const optsSig = Core.optsSig(opts)
+      let promptSig = ''
       let promptKey = ''
       let nonPermPrompt = false
       let hardNever = false
@@ -828,13 +1212,20 @@ export class GateRuntime {
       if (optsSig) {
         this.paintGrace.delete(a.pane)
         const analysis = analyzeScreenPrompt(a.screen, opts)
-        promptKey = `${a.seq}|${tuiPromptSig(optsSig, analysis)}`
+        promptSig = tuiPromptSig(optsSig, analysis)
+        promptKey = `${a.seq}|${promptSig}`
         nonPermPrompt = !analysis.isPermissionPrompt
         hardNever = analysis.isPermissionPrompt && checkHardNever(analysis.command).blocked
         remoteEligible = analysis.isPermissionPrompt && !analysis.truncated && Boolean(analysis.oneTimeYesKey)
       }
       const esc = this.escalatedPrompts.get(a.pane)
-      const escalated = Boolean(esc && ((promptKey && esc.promptKey === promptKey) || esc.seq === a.seq))
+      const escalated = Boolean(
+        esc &&
+          ((promptKey && esc.promptKey === promptKey) ||
+            esc.seq === a.seq ||
+            (promptSig && esc.promptSig === promptSig) ||
+            (!optsSig && now - esc.at < ESCALATED_RETAIN_MS)),
+      )
       const hookBusy = (this.hookInFlight.get(a.pane)?.until ?? 0) > now
       const hookSettled = (this.hookSettledUntil.get(a.pane) ?? 0) > now
       const tb = this.tuiBusyUntil.get(a.pane)
@@ -957,11 +1348,18 @@ export class GateRuntime {
     }
 
     const st0 = this.paneState(a.pane)
-    const ev = await evaluateGate(req, this.cfg, this.isAway(), st0, this.host.home, this.host.callJev)
-    this.afterDecision('tui', a.pane, a.kind || 'agent', a.cwd, ev)
+    const away = this.isAway()
+    const optsSig = Core.optsSig(opts)
+    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev)
+    this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)
 
     if (!this.matchesPrompt(a, promptSig)) {
       this.tuiBusyUntil.delete(a.pane)
+      if (ev.verdict === 'ask' || this.cfg.shadow) {
+        const cur = Core.findAgent(this.host.agents(), a.pane)
+        const curSeq = cur && Core.isBlocked(cur.status) ? cur.seq : a.seq
+        this.escalatedPrompts.set(a.pane, {promptKey: `${curSeq}|${promptSig}`, promptSig, optsSig, seq: curSeq, at: Date.now()})
+      }
       this.host.republish?.()
       return
     }
@@ -998,21 +1396,37 @@ export class GateRuntime {
 
     // Escalated to user (`ask`, shadow mode, or missing keys): unmask immediately.
     this.tuiBusyUntil.delete(a.pane)
-    this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
+    this.escalatedPrompts.set(a.pane, {promptKey, promptSig, optsSig, seq: a.seq, at: Date.now()})
     this.host.republish?.()
   }
 
-  private afterDecision(source: 'hook' | 'tui', pane: string, harness: string, cwd: string, ev: GateEvaluation) {
+  private afterDecision(
+    source: 'hook' | 'tui',
+    pane: string,
+    session: string,
+    harness: string,
+    profile: string,
+    cwd: string,
+    away: boolean,
+    ev: GateEvaluation,
+  ) {
+    const at = Date.now()
     this.recordEvent({
-      at: Date.now(),
+      id: `${at}-${++this.eventSeq}`,
+      at,
       pane,
+      session,
+      cwd,
       harness,
+      ...(profile ? {profile} : {}),
       source,
       verdict: ev.verdict,
       rawVerdict: ev.rawVerdict,
-      command: clip(ev.command, 140),
+      command: clip(ev.command, COMMAND_LOG_CLIP),
       reason: ev.reason,
+      ...(ev.steer ? {steer: ev.steer} : {}),
       shadow: this.cfg.shadow,
+      away,
       jevMs: ev.jevMs,
     })
 

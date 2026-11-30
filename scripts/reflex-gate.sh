@@ -7,10 +7,13 @@
 #   Strictly inert outside Reflex-managed terminals (HC_TERMINAL_ID / HERDR_PANE_ID)
 #   and always fails open (exit 0, empty stdout) on any error or when reflexd is off.
 #
-# Management (called by `reflex gate ...` and Reflex Settings):
+# Management & inspection (called by `reflex gate ...`, `reflex permissions ...`, and Reflex Settings):
 #   reflex-gate.sh install [agy|claude|pi|opencode...]
 #   reflex-gate.sh uninstall [agy|claude|pi|opencode...]
 #   reflex-gate.sh status [--json]
+#   reflex-gate.sh log [--deferred] [--verdict V,...] [--pane P|--mine] [--session S] [--cwd DIR] [--harness H] [--since DUR] [--active] [--limit N|--all] [--json]
+#   reflex-gate.sh deferred [same filters as log]
+#   reflex-gate.sh state [--json]
 set -eu
 
 SELF=$0
@@ -30,6 +33,277 @@ case "$REAL_HOME" in
 esac
 
 case "$SUB" in
+  log|list|deferred|state)
+    DATA_DIR="${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}"
+    SOCK="${REFLEX_GATE_SOCKET:-$DATA_DIR/gate.sock}"
+    LOG_PATH="${REFLEX_GATE_LOG:-$DATA_DIR/gate-log.jsonl}"
+    exec python3 - "$SUB" "$SOCK" "$LOG_PATH" "$@" <<'PY'
+import datetime, json, os, re, socket, sys, time
+
+sub, sock_path, log_path = sys.argv[1:4]
+args = sys.argv[4:]
+
+def usage():
+    print(
+        "Usage:\n"
+        "  reflex gate log [options]       View permission gate decision log\n"
+        "  reflex gate deferred [options]  View deferred and blocked actions\n"
+        "  reflex gate state [--json]      View live Permission Guard state & counts\n\n"
+        "Options:\n"
+        "  --deferred           Filter to defer and reject_hard decisions\n"
+        "  --verdict LIST       Comma-separated verdicts: defer,reject_hard,ask,approve\n"
+        "  --pane PANE          Filter by pane id (e.g. t14m or workbench/t3)\n"
+        "  --mine               Filter to current Reflex terminal ($HC_TERMINAL_ID)\n"
+        "  --session ID         Filter by agent session id\n"
+        "  --cwd PATH           Filter by working directory prefix/substring\n"
+        "  --harness NAME       Filter by harness (claude, agy, codex, pi, opencode)\n"
+        "  --since DUR|MS       Only entries since duration (30m, 2h, 7d) or epoch ms\n"
+        "  --active             Only entries belonging to currently running sessions\n"
+        "  --limit N | --all    Max entries to return (default 50; --all returns all)\n"
+        "  --json               Output structured JSON"
+    )
+
+if any(a in ("-h", "--help") for a in args):
+    usage()
+    sys.exit(0)
+
+def parse_since(raw):
+    s = raw.strip()
+    m = re.fullmatch(r"(\d+)\s*([smhdw])", s, re.IGNORECASE)
+    if m:
+        n = int(m.group(1))
+        unit = m.group(2).lower()
+        mult = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+        return int((time.time() - n * mult) * 1000)
+    if s.isdigit():
+        v = int(s)
+        return v if v >= 1_000_000_000_000 else v * 1000
+    raise SystemExit(f"reflex gate: invalid --since value: {raw!r} (use e.g. 30m, 2h, 7d, or epoch ms)")
+
+as_json = False
+verdicts = ["defer", "reject_hard"] if sub == "deferred" else []
+pane = ""
+session = ""
+cwd = ""
+harness = ""
+since_ms = 0
+active_only = False
+limit = 50
+
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "--json":
+        as_json = True
+    elif a == "--deferred":
+        verdicts = ["defer", "reject_hard"]
+    elif a == "--active":
+        active_only = True
+    elif a == "--all":
+        limit = 0
+    elif a == "--mine":
+        pane = os.environ.get("HC_TERMINAL_ID") or os.environ.get("HERDR_PANE_ID") or ""
+        if not pane:
+            raise SystemExit("reflex gate: --mine requires HC_TERMINAL_ID or HERDR_PANE_ID")
+    elif a in ("--verdict", "--pane", "--session", "--cwd", "--harness", "--since", "--limit"):
+        if i + 1 >= len(args):
+            raise SystemExit(f"reflex gate: {a} requires a value")
+        val = args[i + 1]
+        i += 1
+        if a == "--verdict":
+            verdicts = [x.strip() for x in val.split(",") if x.strip()]
+        elif a == "--pane":
+            pane = val.strip()
+        elif a == "--session":
+            session = val.strip()
+        elif a == "--cwd":
+            cwd = val.strip()
+        elif a == "--harness":
+            harness = val.strip()
+        elif a == "--since":
+            since_ms = parse_since(val)
+        elif a == "--limit":
+            limit = max(0, int(val))
+    else:
+        raise SystemExit(f"reflex gate {sub}: unknown option {a!r} (try --help)")
+    i += 1
+
+def query_socket(payload):
+    if not os.path.exists(sock_path):
+        return None
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(5.0)
+        s.connect(sock_path)
+        s.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            chunks.append(b)
+            if b"\n" in b:
+                break
+        s.close()
+        line = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+        return json.loads(line) if line else None
+    except Exception:
+        return None
+
+def load_offline():
+    events = []
+    if os.path.isfile(log_path):
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                t = line.strip()
+                if not t:
+                    continue
+                try:
+                    ev = json.loads(t)
+                    if isinstance(ev, dict) and isinstance(ev.get("at"), (int, float)):
+                        events.append(ev)
+                except Exception:
+                    pass
+    events.sort(key=lambda e: e.get("at", 0), reverse=True)
+    counts = {"total": len(events), "activeSession": 0, "approve": 0, "defer": 0, "reject_hard": 0, "ask": 0}
+    for e in events:
+        v = e.get("verdict") or "ask"
+        rv = e.get("rawVerdict") or v
+        eff = rv if (v == "ask" and rv != "ask") else v
+        if eff in counts:
+            counts[eff] += 1
+        else:
+            counts["ask"] += 1
+
+    vset = set(verdicts) if verdicts else None
+    out = []
+    for e in events:
+        if since_ms and e.get("at", 0) < since_ms:
+            continue
+        if vset and e.get("verdict") not in vset and not (e.get("shadow") and e.get("rawVerdict") in vset):
+            continue
+        ep = str(e.get("pane") or "")
+        if pane and ep != pane and not ("/" not in pane and ep.endswith("/" + pane)):
+            continue
+        if session and str(e.get("session") or "") != session:
+            continue
+        if harness and str(e.get("harness") or "") != harness:
+            continue
+        ecwd = str(e.get("cwd") or "")
+        if cwd and ecwd != cwd and not ecwd.startswith(cwd + "/") and cwd not in ecwd:
+            continue
+        if active_only:
+            continue
+        out.append(e)
+        if limit > 0 and len(out) >= limit:
+            break
+    return {
+        "ok": True,
+        "offline": True,
+        "logPath": log_path,
+        "counts": counts,
+        "activePanes": [],
+        "activeSessions": [],
+        "events": out,
+    }
+
+if sub == "state":
+    resp = query_socket({"op": "state"})
+    if resp is None:
+        resp = load_offline()
+    if as_json:
+        print(json.dumps(resp, indent=2))
+        sys.exit(0)
+    counts = resp.get("counts") or {}
+    if resp.get("offline"):
+        print(f"Permission Guard: offline (reading {resp.get('logPath', log_path)})")
+    else:
+        presence = "away" if resp.get("isAway") else "present"
+        shadow = " · shadow" if resp.get("shadow") else ""
+        print(f"Permission Guard: {resp.get('mode', '?')} · {presence} (idle {resp.get('idleSec', 0)}s){shadow}")
+    print(
+        f"Log: {counts.get('total', 0)} total "
+        f"({counts.get('activeSession', 0)} active-session, "
+        f"{counts.get('defer', 0)} deferred, "
+        f"{counts.get('reject_hard', 0)} blocked, "
+        f"{counts.get('ask', 0)} escalated, "
+        f"{counts.get('approve', 0)} approved)"
+    )
+    print(f"File: {resp.get('logPath', log_path)}")
+    sys.exit(0)
+
+req = {"op": "log", "limit": limit}
+if verdicts:
+    req["verdicts"] = verdicts
+if pane:
+    req["pane"] = pane
+if session:
+    req["session"] = session
+if cwd:
+    req["cwd"] = cwd
+if harness:
+    req["harness"] = harness
+if since_ms:
+    req["sinceMs"] = since_ms
+if active_only:
+    req["activeOnly"] = True
+
+resp = query_socket(req)
+if resp is None:
+    resp = load_offline()
+
+if as_json:
+    print(json.dumps(resp, indent=2))
+    sys.exit(0)
+
+counts = resp.get("counts") or {}
+active_panes = set(resp.get("activePanes") or [])
+active_sessions = set(resp.get("activeSessions") or [])
+events = resp.get("events") or []
+
+if resp.get("offline"):
+    hdr = f"Permission log (offline: {resp.get('logPath', log_path)})"
+else:
+    presence = "away" if resp.get("isAway") else "present"
+    hdr = f"Permission Guard: {resp.get('mode', '?')} · {presence}"
+print(
+    f"{hdr} · {counts.get('total', len(events))} logged "
+    f"({counts.get('defer', 0)} deferred, {counts.get('reject_hard', 0)} blocked, "
+    f"{counts.get('ask', 0)} escalated, {counts.get('approve', 0)} approved)"
+)
+
+if not events:
+    label = "deferred or blocked" if verdicts == ["defer", "reject_hard"] else "matching"
+    print(f"No {label} permission decisions found.")
+    sys.exit(0)
+
+badges = {"approve": "APPROVED", "defer": "DEFERRED", "reject_hard": "BLOCKED", "ask": "ESCALATED"}
+for e in events:
+    at_ms = int(e.get("at") or 0)
+    ts = datetime.datetime.fromtimestamp(at_ms / 1000.0).strftime("%Y-%m-%d %H:%M:%S") if at_ms > 0 else "unknown"
+    v = e.get("rawVerdict") or e.get("verdict") or "ask"
+    badge = badges.get(v, v.upper())
+    if e.get("shadow"):
+        badge = "SHADOW:" + badge
+    ep = str(e.get("pane") or "")
+    es = str(e.get("session") or "")
+    is_act = (ep and ep in active_panes) or (es and es in active_sessions)
+    act_tag = " [active]" if is_act else ""
+    harness_name = str(e.get("harness") or "unknown")
+    if e.get("profile"):
+        harness_name = f"{harness_name}[{e['profile']}]"
+    ecwd = str(e.get("cwd") or "")
+    folder = os.path.basename(ecwd.rstrip("/")) if ecwd else ""
+    where = " · ".join([x for x in (harness_name, ep or None, folder or None) if x])
+    print(f"\n{ts}  [{badge}]{act_tag}  {where}  ({e.get('source', 'tui')})")
+    if e.get("command"):
+        print(f"  cmd:    {e['command']}")
+    if e.get("reason"):
+        print(f"  reason: {e['reason']}")
+    if es:
+        print(f"  sess:   {es}")
+PY
+    ;;
   install|uninstall|status)
     exec python3 - "$SUB" "$HERE" "$REAL_HOME" "$@" <<'PY'
 import glob, json, os, shlex, shutil, sys

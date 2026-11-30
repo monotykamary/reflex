@@ -10,6 +10,7 @@
 import {createServer, type Socket} from 'node:net'
 import * as Core from './core.ts'
 import * as Ix from './folders.ts'
+import {sameBlockedPrompt} from './gate.ts'
 import {GateRuntime} from './gate-runtime.ts'
 import * as Hc from './hc.ts'
 import * as Herdr from './herdr.ts'
@@ -164,12 +165,46 @@ function stdoutOf(r: Res<Host.Ran>): Res<string> {
 
 const textOr = (r: Res<string>, prev: string) => (r.ok ? r.v : prev)
 
+const RECENT_ACTION_GRACE_MS = 2500
+const MAX_WORKING_BLIP_HOLD_MS = 10000
+
+// Keep a blocked prompt stable across spurious status_ms (seq) bumps and
+// transient parallel-tool `working` blips when the exact same active prompt is
+// still painted on screen, so Inbox cards never flicker or rotate item IDs.
+export function stabilizeBlockedAgent(
+  prev: Agent | undefined,
+  cur: Agent,
+  recentlyActed: boolean,
+  blipHoldExpired: boolean,
+): {agent: Agent; heldWorkingBlip: boolean} {
+  if (!prev || !Core.isBlocked(prev.status)) return {agent: cur, heldWorkingBlip: false}
+  const prevOpts = prev.screen ? Core.options(prev.screen, '') : []
+  const prevSig = Core.optsSig(prevOpts)
+  if (!prevSig) return {agent: cur, heldWorkingBlip: false}
+  const curOpts = cur.screen ? Core.options(cur.screen, '') : []
+  const curSig = Core.optsSig(curOpts)
+
+  if (Core.isBlocked(cur.status)) {
+    if (prev.seq !== cur.seq && (!curSig || sameBlockedPrompt(prev.screen, prevOpts, cur.screen, curOpts))) {
+      return {agent: {...cur, seq: prev.seq}, heldWorkingBlip: false}
+    }
+    return {agent: cur, heldWorkingBlip: false}
+  }
+
+  if (cur.status === 'working' && !recentlyActed && !blipHoldExpired && curSig && sameBlockedPrompt(prev.screen, prevOpts, cur.screen, curOpts)) {
+    return {agent: {...cur, status: 'blocked', seq: prev.seq}, heldWorkingBlip: true}
+  }
+  return {agent: cur, heldWorkingBlip: false}
+}
+
 export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
   readonly gate: GateRuntime
   private rawAgents: Agent[] = []
   private lastPollOk = false
+  private recentActionAt = new Map<string, number>()
+  private blipHoldSince = new Map<string, number>()
   constructor(readonly cfg: Cfg) {
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
     this.jevSession = new JevSession(cfg.jev)
@@ -178,13 +213,28 @@ export class Daemon {
       data: cfg.data,
       agents: () => this.rawAgents,
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
-      press: async (pane, key) => (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok,
-      type: async (pane, text) => (await this.sendText(pane, text)).ok,
-      prompt: async (pane, text) => (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok,
+      press: async (pane, key) => {
+        this.noteAction(pane)
+        return (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok
+      },
+      type: async (pane, text) => {
+        this.noteAction(pane)
+        return (await this.sendText(pane, text)).ok
+      },
+      prompt: async (pane, text) => {
+        this.noteAction(pane)
+        return (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok
+      },
       postNote: (pane, agent, title, body) => this.post({m: 'post', kind: 'note', pane, agent, title, body, opts: []}),
       postReceipt: (label, ok, detail) => this.post({m: 'receipted', id: 0, label, ok, detail}),
       republish: () => this.republishUi(),
     })
+  }
+
+  private noteAction(pane: string) {
+    if (!pane) return
+    this.recentActionAt.set(pane, Date.now())
+    this.blipHoldSince.delete(pane)
   }
 
   private republishUi() {
@@ -410,13 +460,16 @@ export class Daemon {
     switch (a.type) {
       case 'prompt': {
         // A prompt to a live session: delivered, then watched until it runs.
+        this.noteAction(a.pane)
         const r = await Term.prompt(at(c, a.pane), Term.bare(a.pane), a.text)
         if (r.ok) this.confirmStart(true, at(c, a.pane), Term.bare(a.pane), a.text)
         return okDetail(r, 'sent')
       }
       case 'press':
+        this.noteAction(a.pane)
         return okDetail(await Term.press(at(c, a.pane), Term.bare(a.pane), a.key), 'pressed ' + a.key)
       case 'btw': {
+        this.noteAction(a.pane)
         const r = await Term.prompt(at(c, a.pane), Term.bare(a.pane), '/btw ' + a.text)
         void this.captureBtw(a.pane, label)
         return okDetail(r, 'asked with /btw')
@@ -475,12 +528,42 @@ export class Daemon {
   async screens(cur: Agent[], prev: Agent[]): Promise<Agent[]> {
     const out: Agent[] = []
     for (const a of cur) {
-      if (!wantsScreen(Core.findAgent(prev, a.pane), a)) {
+      const p = Core.findAgent(prev, a.pane)
+      if (!wantsScreen(p, a)) {
         out.push(a)
         continue
       }
-      const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), a.status === 'blocked' ? 'detection' : 'recent_unwrapped', 40)
+      const detect = a.status === 'blocked' || (p !== undefined && Core.isBlocked(p.status) && a.status === 'working')
+      const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), detect ? 'detection' : 'recent_unwrapped', 40)
       out.push({...a, screen: textOr(r, '')})
+    }
+    return out
+  }
+
+  private stabilizeAgents(cur: Agent[], prev: Agent[]): Agent[] {
+    const now = Date.now()
+    const livePanes = new Set<string>()
+    const out: Agent[] = []
+    for (const a of cur) {
+      livePanes.add(a.pane)
+      const p = Core.findAgent(prev, a.pane)
+      const actAt = this.recentActionAt.get(a.pane) ?? 0
+      const recentlyActed = actAt > 0 && now - actAt < RECENT_ACTION_GRACE_MS
+      const holdStart = this.blipHoldSince.get(a.pane)
+      const expired = holdStart !== undefined && now - holdStart >= MAX_WORKING_BLIP_HOLD_MS
+      const {agent, heldWorkingBlip} = stabilizeBlockedAgent(p, a, recentlyActed, expired)
+      if (heldWorkingBlip) {
+        if (holdStart === undefined) this.blipHoldSince.set(a.pane, now)
+      } else {
+        this.blipHoldSince.delete(a.pane)
+      }
+      out.push(agent)
+    }
+    for (const pane of this.blipHoldSince.keys()) {
+      if (!livePanes.has(pane)) this.blipHoldSince.delete(pane)
+    }
+    for (const [pane, atMs] of this.recentActionAt) {
+      if (!livePanes.has(pane) || now - atMs >= RECENT_ACTION_GRACE_MS * 4) this.recentActionAt.delete(pane)
     }
     return out
   }
@@ -509,7 +592,8 @@ export class Daemon {
         const busy = await this.readBusy()
         const cs = c.ok ? [...marks(c.v.agents, busy), ...onDown(c.v.down, kept(true, prev))] : keptIf(cm, true, prev)
         const hs = h.ok ? marks(h.v, busy) : keptIf(hm, false, prev)
-        const xs = await this.screens([...cs, ...hs, ...remote], prev)
+        const rawXs = await this.screens([...cs, ...hs, ...remote], prev)
+        const xs = this.stabilizeAgents(rawXs, prev)
         // Your agents can be reached: through the core or herdr (sessions
         // start in herdr while the core isn't there), or through herdr when you
         // chose it. The core counts as unreachable only once it has missed a
@@ -775,6 +859,7 @@ export class Daemon {
       case '/api/explain':
         return ok(await this.explain(t('text'), t('memory'), t('machine')))
       case '/api/send':
+        this.noteAction(t('pane'))
         this.gate.noteUserTurn(t('pane'), t('text'))
         return ok(this.askText({m: 'enqueue', action: {type: 'prompt', pane: t('pane'), text: t('text')}, label: '→ ' + orElse(t('label'), t('pane')), item: 0}))
       // `profile`: the harness profile to start it in ("" or none: your own,
@@ -790,19 +875,31 @@ export class Daemon {
       case '/api/cancel':
         return ok(this.askText({m: 'cancel', id: Js.asU32(Js.get(body, 'id'), 0)}))
       case '/api/answer': {
-        const item = Js.asU32(Js.get(body, 'item'), 0)
+        let item = Js.asU32(Js.get(body, 'item'), 0)
+        const paneHint = t('pane')
         const key = t('key')
         print('answer item ' + showU32(item) + ' key ' + key + ' from ' + Http.header(req, 'user-agent'))
-        // Detect manual rejection ("No"/"Reject"/"Cancel"/"Deny") to veto gate on that pane.
+        // Detect manual rejection ("No"/"Reject"/"Cancel"/"Deny") to veto gate on that pane,
+        // and fall back to the pane's current live ask item if item.id rotated mid-click.
         const st = Js.read(this.askText({m: 'query'}))
         if (st.ok) {
           const inbox = Js.asList(Js.get(st.v, 'inbox'))
-          const found = inbox.find((it) => Js.asU32(Js.get(it, 'id'), 0) === item)
+          let found = inbox.find((it) => Js.asU32(Js.get(it, 'id'), 0) === item)
+          if (!found && paneHint) {
+            found = inbox.find(
+              (it) =>
+                Js.textAt(it, 'kind') === 'ask' &&
+                Js.textAt(it, 'pane') === paneHint &&
+                Js.asList(Js.get(it, 'options')).some((o) => Js.textAt(o, 'key') === key),
+            )
+            if (found) item = Js.asU32(Js.get(found, 'id'), item)
+          }
           if (found) {
             const pane = Js.textAt(found, 'pane')
             const chosen = Js.asList(Js.get(found, 'options')).find((o) => Js.textAt(o, 'key') === key)
             const lbl = chosen ? Js.textAt(chosen, 'label').trim() : ''
             if (pane) {
+              this.noteAction(pane)
               if (/^(?:no\b|reject\b|deny\b|cancel\b|decline\b)/i.test(lbl)) this.gate.noteUserVeto(pane)
               else this.gate.noteUserTurn(pane)
             }
@@ -833,6 +930,24 @@ export class Daemon {
         return ok(await this.gate.handleHook(body))
       case '/api/gate/status':
         return ok(this.gate.statusJson())
+      case '/api/gate/log': {
+        const q = (k: string) => Http.query(req, k)
+        const verdictQ = q('verdict')
+        const sinceRaw = Number(q('since'))
+        const limitRaw = q('limit')
+        return ok(
+          this.gate.queryLogJson({
+            verdicts: verdictQ ? verdictQ.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+            pane: q('pane') || undefined,
+            session: q('session') || undefined,
+            cwd: q('cwd') || undefined,
+            harness: q('harness') || undefined,
+            sinceMs: Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : undefined,
+            activeOnly: isTrue(q('active')),
+            limit: limitRaw ? readU32(limitRaw) ?? 50 : undefined,
+          }),
+        )
+      }
       case '/api/gate/config':
         this.gate.updateConfig(body)
         return ok(this.gate.statusJson())
@@ -846,8 +961,10 @@ export class Daemon {
       case '/api/note':
         return ok(this.askText({m: 'post', kind: 'note', pane: t('pane'), agent: t('agent'), title: t('title'), body: t('body'), opts: []}))
       case '/api/keys':
+        this.noteAction(t('pane'))
         return ok(paneJson(okDetail(await Term.press(at(c, t('pane')), Term.bare(t('pane')), t('key')), 'pressed')))
       case '/api/text':
+        this.noteAction(t('pane'))
         return ok(paneJson(okDetail(await this.sendText(t('pane'), t('text')), 'typed')))
       case '/api/term':
         return ok(await this.termControl(body))
@@ -966,6 +1083,7 @@ const ENDPOINTS = new Set([
   '/api/jev/ping',
   '/api/gate',
   '/api/gate/status',
+  '/api/gate/log',
   '/api/gate/config',
   '/api/gate/veto',
 ])
@@ -1042,10 +1160,14 @@ const keptIf = (misses: number, core: boolean, prev: Agent[]) => (misses < GRACE
 const onDown = (down: string[], xs: Agent[]) => xs.filter((a) => down.includes(Herdr.machine(a.pane)))
 
 // A blocked agent's screen is read every poll: its question can change while
-// it stays blocked (the next question, a ticked box, the review).
+// it stays blocked (the next question, a ticked box, the review). Also read one
+// screen on blocked -> working transitions so spurious parallel-tool status
+// blips while a modal is still painted don't flicker the Inbox card out.
 function wantsScreen(prev: Agent | undefined, a: Agent): boolean {
   if (!prev) return Core.isBlocked(a.status) || Core.isReady(a.status)
-  return Core.isBlocked(a.status) || ((prev.seq !== a.seq || showStatus(prev.status) !== showStatus(a.status)) && Core.isReady(a.status))
+  if (Core.isBlocked(a.status)) return true
+  if (Core.isBlocked(prev.status) && a.status === 'working') return true
+  return (prev.seq !== a.seq || showStatus(prev.status) !== showStatus(a.status)) && Core.isReady(a.status)
 }
 
 const scopeAgents = (m: string, xs: Agent[]) => (isEmpty(m) ? xs : Herdr.on(m, xs))

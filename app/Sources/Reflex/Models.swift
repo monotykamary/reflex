@@ -258,17 +258,44 @@ struct FoldersResponse: Codable {
 }
 
 struct GateEventInfo: Codable, Identifiable, Hashable {
+    var eventId: String?
     var at: Int
     var pane: String
+    var session: String?
+    var cwd: String?
     var harness: String
+    var profile: String?
     var source: String
     var verdict: String
     var rawVerdict: String
     var command: String
     var reason: String
+    var steer: String?
     var shadow: Bool
+    var away: Bool?
     var jevMs: Int?
-    var id: String { "\(at)-\(pane)-\(command.prefix(24))" }
+    var id: String { eventId ?? "\(at)-\(pane)-\(command.prefix(24))" }
+
+    enum CodingKeys: String, CodingKey {
+        case eventId = "id"
+        case at, pane, session, cwd, harness, profile, source, verdict, rawVerdict, command, reason, steer, shadow, away, jevMs
+    }
+}
+
+struct GateLogCounts: Codable, Equatable {
+    var total: Int
+    var activeSession: Int
+    var approve: Int
+    var deferCount: Int
+    var rejectHard: Int
+    var ask: Int
+
+    enum CodingKeys: String, CodingKey {
+        case total, activeSession, approve
+        case deferCount = "defer"
+        case rejectHard = "reject_hard"
+        case ask
+    }
 }
 
 struct GateStatusInfo: Codable, Equatable {
@@ -281,6 +308,8 @@ struct GateStatusInfo: Codable, Equatable {
     var undoMs: Int
     var shadow: Bool
     var sock: String
+    var logPath: String?
+    var counts: GateLogCounts?
     var recent: [GateEventInfo]
 }
 
