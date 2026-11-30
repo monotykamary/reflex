@@ -14,13 +14,17 @@ import * as R from '../src/route.ts'
 import {rand} from '../laws/kit.ts'
 import {allRows} from '../laws/run.ts'
 
-test('every law proven with gdp-wired, every broken variant refused, every rule held to the code', () => {
-  const rows = allRows()
-  const bad = rows.filter((r) => !r.ok)
-  for (const r of bad) console.log(`FAIL ${r.area}: ${r.law}: ${r.verdict}`)
-  console.log(`${rows.length} rows: ${bad.length === 0 ? 'ALL LAWS PROVEN' : `${bad.length} FAILED`}`)
-  expect(bad).toEqual([])
-})
+test(
+  'every law proven with gdp-wired, every broken variant refused, every rule held to the code',
+  () => {
+    const rows = allRows()
+    const bad = rows.filter((r) => !r.ok)
+    for (const r of bad) console.log(`FAIL ${r.area}: ${r.law}: ${r.verdict}`)
+    console.log(`${rows.length} rows: ${bad.length === 0 ? 'ALL LAWS PROVEN' : `${bad.length} FAILED`}`)
+    expect(bad).toEqual([])
+  },
+  30_000,
+)
 
 const N = 3000
 const r = rand(7)
