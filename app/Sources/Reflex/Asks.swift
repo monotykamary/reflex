@@ -360,6 +360,10 @@ final class Asks: ObservableObject {
         trimmed.count >= 4 && trimmed.allSatisfy { ruleChars.contains($0) }
     }
 
+    nonisolated private static func isDashedRule(_ trimmed: String) -> Bool {
+        trimmed.count >= 4 && trimmed.allSatisfy { $0 == "╌" || $0 == "┄" }
+    }
+
     nonisolated private static func isTabBar(_ trimmed: String) -> Bool {
         trimmed.contains("☐") || trimmed.contains("☒") || trimmed.contains("✔ Submit") || trimmed.hasPrefix("←")
     }
@@ -499,10 +503,38 @@ final class Asks: ObservableObject {
         var ruleHeader: String?
         var hitRule = false
         var startIndex = optStart
+        var inDashedBox = false
         var i = optStart - 1
         while i >= 0, collected.count < 40 {
             let raw = stripBoxKeepIndent(rawLines[i])
             let t = raw.trimmingCharacters(in: .whitespaces)
+            if isDashedRule(t) {
+                if inDashedBox {
+                    inDashedBox = false
+                    collected.insert(raw, at: 0)
+                    startIndex = i
+                    i -= 1
+                    continue
+                }
+                // Claude Code 2.1+ wraps Bash/Run command bodies inside a pair of `╌` dashed rules:
+                // keep walking past the inner box so the title and command stay inside the section.
+                var hasMatchingTop = false
+                var k = i - 1
+                let lo = max(0, i - 35)
+                while k >= lo {
+                    let kt = stripBox(rawLines[k])
+                    if isDashedRule(kt) { hasMatchingTop = true; break }
+                    if isRule(kt) || isTabBar(kt) || isTranscriptBoundary(kt) { break }
+                    k -= 1
+                }
+                if hasMatchingTop {
+                    inDashedBox = true
+                    collected.insert(raw, at: 0)
+                    startIndex = i
+                    i -= 1
+                    continue
+                }
+            }
             if isRule(t) {
                 hitRule = true
                 var j = i - 1
@@ -513,7 +545,7 @@ final class Asks: ObservableObject {
                 }
                 break
             }
-            if isTabBar(t) || isTranscriptBoundary(t) { break }
+            if !inDashedBox && (isTabBar(t) || isTranscriptBoundary(t)) { break }
             collected.insert(raw, at: 0)
             startIndex = i
             i -= 1
@@ -576,7 +608,8 @@ final class Asks: ObservableObject {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         let l = t.lowercased()
-        if l == "bash command" || l == "shell command" || l == "run command" || l == "command" { return "Command" }
+        if l == "bash command" || l == "shell command" || l == "run command" || l == "command"
+            || l.hasPrefix("bash command (") || l.hasPrefix("run command (") { return "Command" }
         if l.hasPrefix("edit") || l.hasPrefix("update file") || l.hasPrefix("patch") { return "Edit" }
         if l.hasPrefix("write") || l.hasPrefix("create file") { return "Write" }
         if l.hasPrefix("read file") { return "Read" }
@@ -713,8 +746,38 @@ final class Asks: ObservableObject {
         return ParsedPrompt(header: header, question: question, code: code, note: note)
     }
 
-    /// Parses Claude-style ruled/titled permission blocks ("Bash command\n\n  git push\n\nDo you want to proceed?").
+    /// Parses Claude-style ruled/titled permission blocks ("Bash command\n\n  git push\n\nDo you want to proceed?"),
+    /// including Claude Code 2.1+'s `╌` dashed command box layout.
     nonisolated private static func parseTitledBlock(_ lines: [String], ruleHeader: String?) -> ParsedPrompt? {
+        if let openDash = lines.firstIndex(where: { isDashedRule($0.trimmingCharacters(in: .whitespaces)) }),
+           let closeDash = lines.lastIndex(where: { isDashedRule($0.trimmingCharacters(in: .whitespaces)) }),
+           closeDash > openDash {
+            let above = lines[..<openDash].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let inside = Array(lines[(openDash + 1)..<closeDash])
+            let below = Array(lines[(closeDash + 1)...])
+            let titleLine = above.first
+            let header = canonicalHeader(titleLine) ?? canonicalHeader(ruleHeader) ?? "Command"
+            let descLines = Array(above.dropFirst()).filter { $0.lowercased() != "run shell command" }
+            let code = dedent(inside)
+            let belowParas = splitParagraphs(below).map { joinProse($0) }.filter { !$0.isEmpty }
+            let promptQ = belowParas.last
+            let reason = descLines.isEmpty ? nil : joinProse(descLines)
+            let noteLines = belowParas.count > 1 ? Array(belowParas.dropLast()) : []
+            let question: String
+            let note: String?
+            if let reason, promptQ == nil || isGenericPrompt(promptQ!) {
+                question = reason
+                note = noteLines.isEmpty ? nil : noteLines.joined(separator: "\n")
+            } else {
+                question = promptQ ?? reason ?? "Run this command?"
+                let extras = ([reason].compactMap { $0 }) + noteLines
+                note = extras.isEmpty ? nil : extras.joined(separator: "\n")
+            }
+            if !code.isEmpty {
+                return ParsedPrompt(header: header, question: question, code: code, note: note)
+            }
+        }
+
         let paras = splitParagraphs(lines)
         guard paras.count >= 2 else { return nil }
         let firstText = joinProse(paras[0])

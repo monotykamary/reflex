@@ -91,6 +91,7 @@ const EVAL_MASK_MAX_MS = 8000
 const SETTLED_GRACE_MS = 2500
 const REMOTE_GRACE_MS = 3000
 const PAINT_GRACE_MS = 1200
+const MAX_TUI_EVALS_PER_SEQ = 6
 
 function compactCmd(cmd: string): string {
   return cmd.replace(/\s+/g, '')
@@ -99,6 +100,14 @@ function compactCmd(cmd: string): string {
 function compactCmdHash(cmd: string): number {
   const t = compactCmd(cmd)
   return t ? cmdHash32(t) : 0
+}
+
+// Strip ticking countdown/timer fragments so dynamic clocks inside prompt chrome
+// never churn tuiPromptSig across polls.
+function normalizeForPromptSig(s: string): string {
+  return s
+    .replace(/\bin\s+(?:about\s+)?(?:\d+:\d{2}|\d+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes))\b/gi, 'in <timer>')
+    .trim()
 }
 
 // Match a TUI-scraped (possibly wrapped or ellipsized) command against a verified
@@ -137,7 +146,7 @@ function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, n
 function tuiPromptSig(optsSig: string, analysis: ScreenPromptAnalysis): string {
   if (!optsSig) return ''
   if (!analysis.isPermissionPrompt) return optsSig
-  const h = compactCmdHash(analysis.command || analysis.reason)
+  const h = compactCmdHash(normalizeForPromptSig(analysis.command || analysis.reason))
   return h ? `${optsSig}#${h}` : optsSig
 }
 
@@ -191,7 +200,8 @@ export class GateRuntime {
   private hookSettledUntil = new Map<string, number>()
   private tuiBusyUntil = new Map<string, {promptKey: string; until: number}>()
   private tuiSettled = new Map<string, {promptKey: string; until: number}>()
-  private escalatedPrompts = new Map<string, string>() // pane -> promptKey explicitly escalated to user
+  private escalatedPrompts = new Map<string, {promptKey: string; seq: number}>() // pane -> escalated prompt + seq
+  private tuiEvalStreak = new Map<string, {seq: number; optsSig: string; count: number}>() // anti-thrash cap per (pane, seq, optsSig)
   private remoteGrace = new Map<string, {promptKey: string; until: number}>()
   private paintGrace = new Map<string, number>()
   private unmaskTimers = new Map<string, {until: number; timer: ReturnType<typeof setTimeout>}>()
@@ -304,6 +314,7 @@ export class GateRuntime {
     this.tuiBusyUntil.delete(pane)
     this.tuiSettled.delete(pane)
     this.escalatedPrompts.delete(pane)
+    this.tuiEvalStreak.delete(pane)
     this.remoteGrace.delete(pane)
     this.paintGrace.delete(pane)
     this.clearUnmaskTimer(pane)
@@ -315,6 +326,7 @@ export class GateRuntime {
     this.tuiBusyUntil.clear()
     this.tuiSettled.clear()
     this.escalatedPrompts.clear()
+    this.tuiEvalStreak.clear()
     this.remoteGrace.clear()
     this.paintGrace.clear()
     for (const u of this.unmaskTimers.values()) clearTimeout(u.timer)
@@ -660,6 +672,9 @@ export class GateRuntime {
     for (const pane of this.escalatedPrompts.keys()) {
       if (!blockedPanes.has(pane)) this.escalatedPrompts.delete(pane)
     }
+    for (const pane of this.tuiEvalStreak.keys()) {
+      if (!blockedPanes.has(pane)) this.tuiEvalStreak.delete(pane)
+    }
     for (const pane of this.remoteGrace.keys()) {
       if (!blockedPanes.has(pane)) this.remoteGrace.delete(pane)
     }
@@ -723,7 +738,7 @@ export class GateRuntime {
           const dec = decs[matchIdx]!
           if (dec.verdict === 'ask') {
             this.seenPrompts.set(a.pane, promptKey)
-            this.escalatedPrompts.set(a.pane, promptKey)
+            this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
             decs.splice(matchIdx, 1)
             if (decs.length === 0) this.hookDecisions.delete(a.pane)
             continue
@@ -751,21 +766,37 @@ export class GateRuntime {
       const recentHook = this.hookHandledAt.get(a.pane)
       if (recentHook && now - recentHook < (scrHash ? approveFallbackMs : HOOK_DEDUPE_MS)) continue
 
+      // Hard cap per (pane, seq, optsSig) so unforeseen dynamic screen chrome can
+      // never cause an unbounded Jev re-evaluation loop.
+      const prevStreak = this.tuiEvalStreak.get(a.pane)
+      if (prevStreak && prevStreak.seq === a.seq && prevStreak.optsSig === optsSig) {
+        if (prevStreak.count >= MAX_TUI_EVALS_PER_SEQ) {
+          this.seenPrompts.set(a.pane, promptKey)
+          this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
+          continue
+        }
+        this.tuiEvalStreak.set(a.pane, {seq: a.seq, optsSig, count: prevStreak.count + 1})
+      } else {
+        this.tuiEvalStreak.set(a.pane, {seq: a.seq, optsSig, count: 1})
+      }
+
       this.seenPrompts.set(a.pane, promptKey)
 
       const hardNever = checkHardNever(analysis.command).blocked
+      const alreadyEscalatedThisSeq = this.escalatedPrompts.get(a.pane)?.seq === a.seq
       const canMaskEval =
         !this.cfg.shadow &&
         !analysis.truncated &&
         Boolean(analysis.oneTimeYesKey) &&
         !this.paneState(a.pane).vetoed &&
+        !alreadyEscalatedThisSeq &&
         !(hardNever && !this.isAway())
       if (canMaskEval) {
         const until = Date.now() + EVAL_MASK_MAX_MS
         this.tuiBusyUntil.set(a.pane, {promptKey, until})
         this.scheduleUnmask(a.pane, until)
       } else {
-        this.escalatedPrompts.set(a.pane, promptKey)
+        this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
       }
 
       this.inFlight.add(a.pane)
@@ -802,7 +833,8 @@ export class GateRuntime {
         hardNever = analysis.isPermissionPrompt && checkHardNever(analysis.command).blocked
         remoteEligible = analysis.isPermissionPrompt && !analysis.truncated && Boolean(analysis.oneTimeYesKey)
       }
-      const escalated = Boolean(promptKey) && this.escalatedPrompts.get(a.pane) === promptKey
+      const esc = this.escalatedPrompts.get(a.pane)
+      const escalated = Boolean(esc && ((promptKey && esc.promptKey === promptKey) || esc.seq === a.seq))
       const hookBusy = (this.hookInFlight.get(a.pane)?.until ?? 0) > now
       const hookSettled = (this.hookSettledUntil.get(a.pane) ?? 0) > now
       const tb = this.tuiBusyUntil.get(a.pane)
@@ -966,7 +998,7 @@ export class GateRuntime {
 
     // Escalated to user (`ask`, shadow mode, or missing keys): unmask immediately.
     this.tuiBusyUntil.delete(a.pane)
-    this.escalatedPrompts.set(a.pane, promptKey)
+    this.escalatedPrompts.set(a.pane, {promptKey, seq: a.seq})
     this.host.republish?.()
   }
 
