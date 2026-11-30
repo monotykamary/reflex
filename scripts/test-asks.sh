@@ -295,6 +295,28 @@ check(claudeActive?.header == "Command", "transcript claude header")
 check(claudeActive?.question == "Tag release", "transcript claude picked active tool: \(String(describing: claudeActive?.question))")
 check(claudeActive?.code == "git tag v0.1.119", "transcript claude picked active cmd: \(String(describing: claudeActive?.code))")
 
+// 8. Claude Code 2.1+ dashed Bash command box (remote / screen-only, with default "Run shell command" + warning + countdown)
+let claudeDashedScreen = """
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Run shell command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ S=/tmp/work; rm -rf $S/gate
+ instabox push lane $S/gate/changed.tgz /data/gate/changed.tgz
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Dangerous rm operation targeting variable path
+ ⚠ Claude Code will automatically block this request in 0:42, to avoid holding up an unattended session
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+let claudeDashed = Asks.fromScreen(makeItem([("1", "Yes"), ("2", "No")]), claudeDashedScreen)
+check(claudeDashed?.header == "Command", "claude dashed header: \(String(describing: claudeDashed?.header))")
+check(claudeDashed?.code == "S=/tmp/work; rm -rf $S/gate\ninstabox push lane $S/gate/changed.tgz /data/gate/changed.tgz",
+      "claude dashed code: \(String(describing: claudeDashed?.code))")
+check(claudeDashed?.question == "Do you want to proceed?", "claude dashed question: \(String(describing: claudeDashed?.question))")
+
 print("Asks.swift permission & question parsing: ok")
 EOF
 

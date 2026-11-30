@@ -940,3 +940,148 @@ test('interactive question-tool answers and bounded user-global rules across har
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('Claude Code 2.1+ dashed Bash/Run command boxes strip borders, descriptions, and ticking auto-deny countdowns cleanly', async () => {
+  // 1. Unfitted dashed Bash command with default "Run shell command" + safetyCheck warning + ticking countdown.
+  const mkClaudeDashed = (countdown: string) =>
+    [
+      '────────────────────────────────────────────────────────────────────────────────',
+      ' Bash command',
+      ' Run shell command',
+      '╌'.repeat(120),
+      ' S=/private/tmp/claude-501/scratchpad; rm -rf $S/gate; mkdir -p $S/gate',
+      ' L=biz-globe-lane',
+      " instabox exec $L -- bash -c 'mkdir -p /data/gate'",
+      '╌'.repeat(120),
+      ' Dangerous rm operation targeting variable path',
+      ` ⚠ Claude Code will automatically block this request in ${countdown}, to avoid holding up an unattended session`,
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+    ].join('\n')
+
+  const s1 = mkClaudeDashed('0:42')
+  const s2 = mkClaudeDashed('0:41')
+  const a1 = analyzeScreenPrompt(s1, Core.options(s1, 't14k'))
+  const a2 = analyzeScreenPrompt(s2, Core.options(s2, 't14k'))
+  expect(a1.isPermissionPrompt).toBe(true)
+  expect(a1.truncated).toBe(false)
+  expect(a1.oneTimeYesKey).toBe('1')
+  expect(a1.rejectKey).toBe('2')
+  expect(a1.command).toBe(
+    [
+      'S=/private/tmp/claude-501/scratchpad; rm -rf $S/gate; mkdir -p $S/gate',
+      'L=biz-globe-lane',
+      "instabox exec $L -- bash -c 'mkdir -p /data/gate'",
+    ].join('\n'),
+  )
+  expect(a1.command).not.toContain('Run shell command')
+  expect(a1.command).not.toContain('╌')
+  expect(a1.command).not.toContain('0:42')
+  expect(a1.reason).toBe('')
+  expect(a1.command).toBe(a2.command)
+
+  // 2. Fitted "Run command (unsandboxed)" with custom description and clipped "+5 lines (ctrl+o to see more)".
+  const fittedScreen = [
+    '────────────────────────────────────────────────────────────────────────────────',
+    ' Run command (unsandboxed)',
+    ' Deploy release bundle to staging',
+    '╌'.repeat(100),
+    ' sh scripts/deploy.sh --env staging',
+    ' +5 lines (ctrl+o to see more)',
+    '╌'.repeat(100),
+    ' ❯ 1. Yes',
+    '   2. No',
+  ].join('\n')
+  const fitted = analyzeScreenPrompt(fittedScreen, Core.options(fittedScreen, 't14k'))
+  expect(fitted.isPermissionPrompt).toBe(true)
+  expect(fitted.truncated).toBe(true)
+  expect(fitted.command).toBe('sh scripts/deploy.sh --env staging')
+  expect(fitted.reason).toBe('Deploy release bundle to staging')
+
+  // 3. Accessibility mode (no dashed borders) skips "Run shell command" and stops before countdown footer.
+  const a11yScreen = [
+    '────────────────────────────────────────────────────────────────────────────────',
+    ' Bash command',
+    ' Run shell command',
+    ' bun test daemon/tests',
+    ' ⚠ Claude Code will automatically block this request in about 42 seconds, to avoid holding up an unattended session',
+    '',
+    ' Do you want to proceed?',
+    ' ❯ 1. Yes',
+    '   2. No',
+  ].join('\n')
+  const a11y = analyzeScreenPrompt(a11yScreen, Core.options(a11yScreen, 't14k'))
+  expect(a11y.isPermissionPrompt).toBe(true)
+  expect(a11y.command).toBe('bun test daemon/tests')
+  expect(a11y.command).not.toContain('42 seconds')
+
+  // 4. matchPendingCommand recovers the full unwrapped transcript command even when the TUI screen
+  //    contains surrounding chrome or clipped lines without trailing `...`.
+  const dir = mkdtempSync(join(tmpdir(), 'rx-claude-dashed-'))
+  try {
+    const repo = join(dir, 'repo')
+    mkdirSync(repo, {recursive: true})
+    const claudeDir = join(dir, '.claude', 'projects', repo.replace(/[^A-Za-z0-9-]/g, '-'))
+    mkdirSync(claudeDir, {recursive: true})
+    const fullCmd = "S=/tmp/work; rm -rf $S/gate; instabox exec lane-1 -- bash -c 'echo ok'"
+    writeFileSync(
+      join(claudeDir, 'sess-dashed.jsonl'),
+      [
+        JSON.stringify({type: 'user', message: {role: 'user', content: 'Sync branch to lane-1'}}),
+        JSON.stringify({
+          type: 'assistant',
+          message: {role: 'assistant', content: [{type: 'tool_use', id: 'tu-1', name: 'Bash', input: {command: fullCmd}}]},
+        }),
+      ].join('\n') + '\n',
+    )
+
+    let sentCmd = ''
+    const ev = await evaluateGate(
+      {
+        source: 'tui',
+        harness: 'claude',
+        pane: 't14k',
+        profile: '',
+        session: 'sess-dashed',
+        cwd: repo,
+        machine: '',
+        tool: 'command',
+        // Clipped prefix without trailing ellipsis (e.g. box clipped lines silently):
+        command: 'S=/tmp/work; rm -rf $S/gate; instabox exec lane-1',
+        reason: '',
+        truncated: false,
+        isPermPrompt: true,
+        hasOneTimeYes: true,
+      },
+      {...DEFAULT_GATE_CONFIG, mode: 'intent'},
+      false,
+      EMPTY_PANE_GATE,
+      dir,
+      async (line) => {
+        sentCmd = JSON.parse(line).request.state.command
+        return (
+          '{"ready":{}}\n' +
+          JSON.stringify({
+            id: 1,
+            ok: true,
+            result: {
+              answers: {
+                is_permission_prompt: {noul: 0.99},
+                harmless_dev_command: {noul: 0.1},
+                explicitly_requested_by_user: {noul: 0.9},
+                destructive_or_unsafe: {noul: 0.1},
+                needs_human_judgment: {noul: 0.05},
+              },
+            },
+          })
+        )
+      },
+    )
+    expect(sentCmd).toBe(fullCmd)
+    expect(ev.verdict).toBe('approve')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

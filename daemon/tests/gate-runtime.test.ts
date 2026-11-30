@@ -713,3 +713,121 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without flashing and never re-masks an escalated seq', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-countdown-'))
+  let jevCalls = 0
+  let republishes = 0
+  let liveAgents: Agent[] = []
+
+  const rt = new GateRuntime(
+    {
+      home: dir,
+      data: dir,
+      agents: () => liveAgents,
+      callJev: async () => {
+        jevCalls++
+        return (
+          '{"ready":{}}\n' +
+          JSON.stringify({
+            id: 1,
+            ok: true,
+            result: {
+              answers: {
+                is_permission_prompt: {noul: 0.99},
+                harmless_dev_command: {noul: 0.1},
+                explicitly_requested_by_user: {noul: 0.25},
+                destructive_or_unsafe: {noul: 0.15},
+                needs_human_judgment: {noul: 0.1},
+              },
+            },
+          })
+        )
+      },
+      press: async () => true,
+      type: async () => true,
+      prompt: async () => true,
+      postNote: () => {},
+      postReceipt: () => {},
+      republish: () => {
+        republishes++
+      },
+    },
+    {mode: 'intent', away: 'off', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+  )
+
+  const mkClaudeCountdown = (t: string) =>
+    [
+      '────────────────────────────────────────────────────────────────────────────────',
+      ' Bash command',
+      ' Run shell command',
+      '╌'.repeat(120),
+      ' S=/private/tmp/scratch; rm -rf $S/gate; instabox exec lane -- sudo systemctl disable --now svc',
+      '╌'.repeat(120),
+      ' Dangerous rm operation targeting variable path',
+      ` ⚠ Claude Code will automatically block this request in ${t}, to avoid holding up an unattended session`,
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+    ].join('\n')
+
+  try {
+    // 1. Poll 1: evaluates once, escalates, and unmasks to 'blocked'.
+    liveAgents = [
+      {pane: 't14k', name: 'biz-globe', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 100, session: '', screen: mkClaudeCountdown('0:42'), parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(30)
+    expect(jevCalls).toBe(1)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+    const recent1 = JSON.parse(rt.statusJson()).recent
+    expect(recent1.length).toBe(1)
+    expect(recent1[0].command).toContain('S=/private/tmp/scratch')
+    expect(recent1[0].command).not.toContain('Run shell command')
+    const repubAfter1 = republishes
+
+    // 2. Subsequent polls as the 1s countdown ticks (0:41, 0:40, 0:39): ZERO extra Jev calls,
+    //    ZERO re-masking to 'working', ZERO republishes.
+    for (const tick of ['0:41', '0:40', '0:39']) {
+      liveAgents = [{...liveAgents[0]!, screen: mkClaudeCountdown(tick)}]
+      rt.onPolled(liveAgents)
+      expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+      await Host.sleep(20)
+    }
+    expect(jevCalls).toBe(1)
+    expect(republishes).toBe(repubAfter1)
+
+    // 3. Defense-in-depth: even if an unknown harness mutates non-timer text inside an already-escalated
+    //    prompt at the same seq, maskForUi NEVER flashes back to 'working', and Jev calls are strictly capped.
+    const mkMutating = (nonce: string) =>
+      [
+        'Would you like to run the following command?',
+        '',
+        `$ echo ${nonce}`,
+        '',
+        '› 1. Yes, proceed (y)',
+        '  2. No, cancel (esc)',
+      ].join('\n')
+
+    liveAgents = [
+      {pane: 't99', name: 'mut', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 200, session: '', screen: mkMutating('v0'), parent: '', profile: ''},
+    ]
+    rt.onPolled(liveAgents)
+    await Host.sleep(25)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    for (let i = 1; i <= 10; i++) {
+      liveAgents = [{...liveAgents[0]!, screen: mkMutating(`v${i}`)}]
+      rt.onPolled(liveAgents)
+      // Already escalated at seq=200 -> MUST stay visible ('blocked'), never flash to 'working'!
+      expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+      await Host.sleep(15)
+    }
+    // 1 initial + 5 more = 6 max evaluations for the same (pane, seq, optsSig), not 11.
+    expect(jevCalls).toBe(1 + 6)
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

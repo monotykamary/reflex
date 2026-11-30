@@ -269,6 +269,19 @@ const YES_RE = /^(?:yes\b|allow once\b|allow\b|approve\b|proceed\b|run\b)/i
 const NO_RE = /^(?:no\b|reject\b|deny\b|cancel\b|decline\b)/i
 const INLINE_FEEDBACK_RE = /\b(?:tell\s+\w+\s+what to do|provide feedback|with reason)\b/i
 const CHECKBOX_RE = /^\[[ ✔✓x]\]/i
+const SOLID_RULE_RE = /^[─━═-]{12,}$/
+const DASHED_RULE_RE = /^[╌┄]{12,}$/
+const CLAUDE_CMD_TITLE_RE = /^(?:Bash command|Run command)(?:\s*\([^)]+\))?$/i
+const CLAUDE_BASH_TITLE_RE = /^Bash command(?:\s*\([^)]+\))?$/i
+const CLAUDE_MORE_LINES_RE = /^(?:[…•]\s*)?\+\d+\s+(?:more\s+)?lines?\b|^\d+\s+lines?\s+above\b|\bctrl\+o\b.*\b(?:see more|see the first lines|expand)\b/i
+const CLAUDE_SAFETY_FOOTER_RE = /^(?:[⚠!]\s*)?(?:Claude Code will automatically block this request in\b|Auto mode needs your confirmation\b)/i
+
+function hasPermissionRegion(rawLines: readonly string[]): boolean {
+  const lower = rawLines.join('\n').toLowerCase()
+  if (PERM_HEADINGS.some((h) => lower.includes(h))) return true
+  if (rawLines.some((l) => CLAUDE_BASH_TITLE_RE.test(trim(l)))) return true
+  return rawLines.some((l) => CLAUDE_CMD_TITLE_RE.test(trim(l))) && rawLines.some((l) => DASHED_RULE_RE.test(trim(l)))
+}
 
 export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): ScreenPromptAnalysis {
   if (opts.length < 2) {
@@ -299,11 +312,11 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   }
 
   // Extract the active prompt region above the bottom options (at most 48 lines),
-  // anchored after the nearest horizontal rule so earlier scrollback doesn't leak in.
+  // anchored after the nearest solid horizontal rule so earlier scrollback doesn't
+  // leak in (while keeping Claude Code's inner `╌` dashed command borders intact).
   const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
   const rawTail = ls.slice(Math.max(0, ls.length - 48))
-  const lowerRaw = rawTail.join('\n').toLowerCase()
-  const hasPermHeading = PERM_HEADINGS.some((h) => lowerRaw.includes(h))
+  const hasPermHeading = hasPermissionRegion(rawTail)
 
   if (!hasPermHeading || !oneTimeYesKey) {
     return {isPermissionPrompt: false, oneTimeYesKey, rejectKey, inlineReject, isCodexAbort, command: '', reason: '', truncated: false}
@@ -312,9 +325,8 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   let anchorIdx = 0
   for (let i = rawTail.length - 1; i >= 0; i--) {
     const t = trim(rawTail[i]!)
-    if (/^[─━═-]{12,}$/.test(t)) {
-      const below = rawTail.slice(i + 1).join('\n').toLowerCase()
-      if (PERM_HEADINGS.some((h) => below.includes(h))) {
+    if (SOLID_RULE_RE.test(t)) {
+      if (hasPermissionRegion(rawTail.slice(i + 1))) {
         anchorIdx = i + 1
         break
       }
@@ -330,7 +342,9 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   let inReason = false
   let inCmd = false
   let claudeBox = false
-  for (const raw of tail) {
+  let sawMoreLines = false
+  for (let idx = 0; idx < tail.length; idx++) {
+    const raw = tail[idx]!
     const t = trim(raw)
     if (/^Reason:\s*/i.test(t)) {
       const first = t.replace(/^Reason:\s*/i, '').trim()
@@ -348,15 +362,67 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
       cmdEntries.length = 0
       continue
     }
-    if (/^Bash command$/i.test(t)) {
+    if (CLAUDE_CMD_TITLE_RE.test(t)) {
       inReason = false
+      cmdEntries.length = 0
+      // Claude Code 2.1+ wraps Bash/Run command bodies inside a `╌` dashed border
+      // (`xu`), with the optional description ("Run shell command" by default)
+      // above the top border and any safety warning / auto-deny countdown below
+      // the bottom border. Parse strictly inside the dashed box when present.
+      let openDash = -1
+      for (let j = idx + 1; j < tail.length; j++) {
+        const jt = trim(tail[j]!)
+        if (DASHED_RULE_RE.test(jt)) {
+          openDash = j
+          break
+        }
+        if (
+          SOLID_RULE_RE.test(jt) ||
+          /^(?:Run this command\?|Do you want to |Would you like to |Allow |[>›❯]?\s*1[.)]\s|↑\/↓|esc to cancel)/i.test(jt)
+        ) {
+          break
+        }
+      }
+      if (openDash >= 0) {
+        for (let j = idx + 1; j < openDash; j++) {
+          const dt = trim(tail[j]!)
+          if (dt && !/^Run shell command$/i.test(dt)) reasonLines.push(dt)
+        }
+        let closeIdx = tail.length - 1
+        for (let j = openDash + 1; j < tail.length; j++) {
+          const craw = tail[j]!
+          const ct = trim(craw)
+          if (DASHED_RULE_RE.test(ct)) {
+            closeIdx = j
+            break
+          }
+          if (
+            SOLID_RULE_RE.test(ct) ||
+            /^(?:Run this command\?|Do you want to |Would you like to |Allow |[>›❯]?\s*1[.)]\s|↑\/↓|esc to cancel)/i.test(ct) ||
+            CLAUDE_SAFETY_FOOTER_RE.test(ct)
+          ) {
+            closeIdx = j - 1
+            break
+          }
+          if (!ct) continue
+          if (CLAUDE_MORE_LINES_RE.test(ct)) {
+            sawMoreLines = true
+            continue
+          }
+          const cleanRaw = craw.replace(/^(\s*)\$\s+/, '$1')
+          cmdEntries.push({raw: cleanRaw, trimmed: ct.replace(/^\$\s+/, '')})
+        }
+        inCmd = false
+        claudeBox = false
+        idx = closeIdx
+        continue
+      }
       inCmd = true
       claudeBox = true
-      cmdEntries.length = 0
       continue
     }
     if (inReason) {
-      if (!t || /^(?:Run this command\?|Do you want to |[>›❯]?\s*1[.)]\s|\$\s)/i.test(t)) {
+      if (!t || /^(?:Run this command\?|Do you want to |[>›❯]?\s*1[.)]\s|\$\s)/i.test(t) || CLAUDE_SAFETY_FOOTER_RE.test(t)) {
         inReason = false
       } else {
         reasonLines.push(t)
@@ -366,7 +432,10 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
     if (inCmd) {
       if (
         !t ||
-        /^(?:Run this command\?|Do you want to |Would you like to |Allow |[>›❯]?\s*1[.)]\s|↑\/↓|esc to cancel)/i.test(t)
+        DASHED_RULE_RE.test(t) ||
+        SOLID_RULE_RE.test(t) ||
+        /^(?:Run this command\?|Do you want to |Would you like to |Allow |[>›❯]?\s*1[.)]\s|↑\/↓|esc to cancel)/i.test(t) ||
+        CLAUDE_SAFETY_FOOTER_RE.test(t)
       ) {
         if (cmdEntries.length > 0) {
           inCmd = false
@@ -374,11 +443,23 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
         }
         continue
       }
+      if (CLAUDE_MORE_LINES_RE.test(t)) {
+        sawMoreLines = true
+        if (cmdEntries.length > 0) {
+          inCmd = false
+          claudeBox = false
+        }
+        continue
+      }
       if (claudeBox && cmdEntries.length > 0 && /^\s{2,}/.test(raw) && !/^\s{2,}[|&;\\]/.test(raw)) {
-        // Claude Code's Bash box shows the command first, then an indented prose description line.
+        // Classic Claude Code Bash box shows the command first, then an indented prose description line.
         if (reasonLines.length === 0) reasonLines.push(t)
         inCmd = false
         claudeBox = false
+        continue
+      }
+      if (claudeBox && cmdEntries.length === 0 && /^Run shell command$/i.test(t)) {
+        // Accessibility mode (no dashed border): skip generic placeholder above the real command.
         continue
       }
       const cleanRaw = raw.replace(/^(\s*)\$\s+/, '$1')
@@ -427,6 +508,7 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   const reason = reasonLines.join(' ').trim()
   const truncated =
     command.length === 0 ||
+    sawMoreLines ||
     /(?:\.\.\.|…)\s*$/.test(command) ||
     (lowerTail.includes('edit/expand command') && command.includes('...'))
 
@@ -682,13 +764,48 @@ function matchPendingCommand(
   for (let i = candidates.length - 1; i >= 0; i--) {
     if (compactCommand(candidates[i]!.command) === want) return candidates[i]!
   }
+  // 1b. Unambiguous containment / prefix match against unanswered transcript commands:
+  // heals screen-clipped tails (without trailing `...`) and any unexpected TUI chrome
+  // wrapping the full command, while refusing if two distinct candidates match.
+  if (want.length >= 12) {
+    let hit: PendingToolCommand | undefined
+    let hitCompact = ''
+    let ambiguous = false
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const c = candidates[i]!
+      const cc = compactCommand(c.command)
+      const matched = cc.startsWith(want) || (cc.length >= 12 && want.includes(cc))
+      if (!matched) continue
+      if (!hit) {
+        hit = c
+        hitCompact = cc
+      } else if (cc !== hitCompact) {
+        ambiguous = true
+        break
+      }
+    }
+    if (hit && !ambiguous) return hit
+  }
   // 2. Prefix match when the TUI command is truncated with `...` or `…`.
   if (truncated) {
     const prefix = compactCommand(screenCmd.replace(/(?:\.\.\.|…)\s*$/, ''))
     if (prefix.length >= 6) {
+      let hit: PendingToolCommand | undefined
+      let hitCompact = ''
+      let ambiguous = false
       for (let i = candidates.length - 1; i >= 0; i--) {
-        if (compactCommand(candidates[i]!.command).startsWith(prefix)) return candidates[i]!
+        const c = candidates[i]!
+        const cc = compactCommand(c.command)
+        if (!cc.startsWith(prefix)) continue
+        if (!hit) {
+          hit = c
+          hitCompact = cc
+        } else if (cc !== hitCompact) {
+          ambiguous = true
+          break
+        }
       }
+      if (hit && !ambiguous) return hit
     }
     // Single unambiguous pending command fallback when screen truncation hid the tail.
     if (candidates.length === 1) return candidates[0]!
