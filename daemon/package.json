@@ -12,8 +12,8 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "gdp-wired": "^0.63.0",
-    "gdp-wired-cli": "^0.63.0",
+    "gdp-wired": "^0.64.0",
+    "gdp-wired-cli": "^0.64.0",
     "typescript": "^7.0.2"
   }
 }

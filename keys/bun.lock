@@ -6,7 +6,7 @@
       "name": "reflex-keys",
       "devDependencies": {
         "@types/bun": "^1.4.5",
-        "gdp-wired": "0.63.0",
+        "gdp-wired": "0.64.0",
       },
     },
   },
@@ -17,7 +17,7 @@
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
-    "gdp-wired": ["gdp-wired@0.63.0", "", { "peerDependencies": { "@gdp-ts/core": ">=0.1.0", "typescript": ">=5.0.0" }, "optionalPeers": ["@gdp-ts/core", "typescript"], "bin": { "gdp-wired": "dist/core/cli.js", "gdp-wired-check": "dist/interchange/cli.js", "gdp-wired-agent-consult": "dist/core/agent-consult/cli.js" } }, "sha512-J8L7qQJ9u5dTjVrCN89kdTl5Vxj3g5/HaTULHeMXvWbYqVp5CDyYW5BQleUEuFbTpqWaHYKI7cNwTpzTYsSuRw=="],
+    "gdp-wired": ["gdp-wired@0.64.0", "", { "peerDependencies": { "@gdp-ts/core": ">=0.1.0", "typescript": ">=5.0.0" }, "optionalPeers": ["@gdp-ts/core", "typescript"], "bin": { "gdp-wired": "dist/core/cli.js", "gdp-wired-check": "dist/interchange/cli.js", "gdp-wired-agent-consult": "dist/core/agent-consult/cli.js" } }, "sha512-62d13vMKrCgzKPGG0MAetgwViQGZh+dI0a/nMRAxsHnO4c8VnJcLbgHQFvpD/Kf5g2fjYt46Gh09pb9aYM6jYA=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }
