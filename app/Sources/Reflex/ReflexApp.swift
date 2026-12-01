@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bar: KeyPanel?
     private var inbox: KeyPanel?
     private var pairing: KeyPanel?
+    private var desktops: KeyPanel?
     private var settings: NSWindow?
     private var popouts: [String: NSWindow] = [:]
     /// The sessions with a terminal window open here (a boat machine with
@@ -463,6 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     openInbox: { [weak self] in self?.showInbox() },
                                     openSettings: { [weak self] in self?.showSettings() },
                                     openPhone: { [weak self] in self?.showPairing() },
+                                    openDesktops: { [weak self] in self?.showDesktops() },
                                     restart: { Daemon.shared.restart() },
                                     openLog: { NSWorkspace.shared.open(Daemon.logURL) },
                                     quit: { NSApp.terminate(nil) },
@@ -542,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         restart: { Daemon.shared.restart() },
                         openLog: { NSWorkspace.shared.open(Daemon.logURL) },
                         openPhone: { [weak self] in self?.showPairing() },
+                        openDesktops: { [weak self] in self?.showDesktops() },
                         quit: { NSApp.terminate(nil) })
         // Neither rail window ever becomes key (see RailKeys); clicks still land.
         let p = Panels.floating(view, size: NSSize(width: 30, height: 100), key: false)
@@ -855,6 +858,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func dismissOverlays() {
         edge.hide(returnFocus: false)
         closeMenuPanel()
+        if DesktopsModel.shared.shown { hideDesktops() }
     }
 
     func noteRailActivity() {
@@ -970,9 +974,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func checkForUpdates() { Updater.check() }
 
     @objc func showPairing() {
+        if Pairing.shared.shown { hidePairing(); return }
         edge.hide(returnFocus: false)
         closeMenuPanel()
         if InboxModel.shared.shown { hideInbox() }
+        if DesktopsModel.shared.shown { hideDesktops() }
         if pairing == nil {
             let view = PairingHost(done: { [weak self] in self?.hidePairing() })
             let p = Panels.floating(view, size: NSSize(width: 340, height: 560), key: true)
@@ -994,6 +1000,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Pairing.shared.stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
             if !Pairing.shared.shown { self?.pairing?.orderOut(nil) }
+        }
+    }
+
+    @objc func showDesktops() {
+        if DesktopsModel.shared.shown { hideDesktops(); return }
+        edge.hide(returnFocus: false)
+        closeMenuPanel()
+        if InboxModel.shared.shown { hideInbox() }
+        if Pairing.shared.shown { hidePairing() }
+        if desktops == nil {
+            let view = DesktopsHost(
+                openQR: { [weak self] in self?.showPairing() },
+                openSetup: { [weak self] in
+                    self?.hideDesktops()
+                    self?.showSettings(pane: .setup)
+                },
+                done: { [weak self] in self?.hideDesktops() }
+            )
+            let p = Panels.floating(view, size: NSSize(width: 380, height: 580), key: true)
+            p.onEscape = { [weak self] in self?.hideDesktops() }
+            desktops = p
+        }
+        guard let w = desktops else { return }
+        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
+        let y = min(max((railY ?? s.midY) - 290, s.minY), s.maxY - 580)
+        w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 380, y: y, width: 380, height: 580), display: true)
+        DesktopsModel.shared.refresh()
+        AppDelegate.activateSelf()
+        w.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { DesktopsModel.shared.shown = true }
+    }
+
+    private func hideDesktops() {
+        DesktopsModel.shared.shown = false
+        DesktopsModel.shared.stopPolling()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
+            if !DesktopsModel.shared.shown { self?.desktops?.orderOut(nil) }
         }
     }
 

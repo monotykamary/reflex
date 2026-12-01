@@ -156,6 +156,32 @@ struct Client {
         await post("/api/gate/veto", ["pane": pane])
     }
 
+    struct DesktopInfo: Decodable, Identifiable, Equatable {
+        var id: String
+        var name: String
+        var local: Bool
+        var online: Bool
+        var host: String?
+        var model: String?
+        var phase: String
+        var viewers: Int
+        var readOnly: Bool?
+        var voxlInstalled: Bool?
+        var voxlVersion: String?
+        var errorCode: String?
+        var error: String?
+        var accessibilityWarning: Bool?
+        var micDevice: String?
+        var micMissingLoopback: Bool?
+        var url: String?
+        var directUrl: String?
+    }
+
+    struct DesktopsListResponse: Decodable {
+        var ok: Bool
+        var desktops: [DesktopInfo]?
+    }
+
     struct DesktopLaunchResponse: Decodable {
         var ok: Bool
         var mode: String?
@@ -171,6 +197,23 @@ struct Client {
         var grant: String?
         var baseUrl: String?
         var url: String?
+    }
+
+    func desktops() async -> [DesktopInfo]? {
+        var r = request("/api/desktops")
+        r.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: r),
+              let res = try? JSONDecoder().decode(DesktopsListResponse.self, from: data),
+              res.ok else { return nil }
+        return res.desktops ?? []
+    }
+
+    func desktopStop(_ machine: String) async -> Bool {
+        var r = request("/api/desktops/stop", body: ["machine": machine])
+        r.timeoutInterval = 8
+        guard let (_, resp) = try? await URLSession.shared.data(for: r),
+              let http = resp as? HTTPURLResponse else { return false }
+        return http.statusCode == 200
     }
 
     /// Resolve the best URL to stream a Mac: direct to the remote Mac's own

@@ -39,6 +39,7 @@ struct MenuBarPanel: View {
     var openInbox: () -> Void
     var openSettings: () -> Void
     var openPhone: () -> Void
+    var openDesktops: () -> Void
     var restart: () -> Void
     var openLog: () -> Void
     var quit: () -> Void
@@ -133,10 +134,11 @@ struct MenuBarPanel: View {
         HStack(spacing: 2) {
             action("tray", "Inbox", badge: store.state.inbox.count, openInbox)
             action("sparkle", "Ask (⌥⌥)") { openBar(nil) }
+            action("qrcode", "Pair Phone (QR)", openPhone)
+            action("display", "Desktops & Stream a Mac", openDesktops)
             action("gearshape", "Settings", openSettings)
             Spacer(minLength: 8)
             MoreMenuButton(circle: false, actions: MoreMenuActions(
-                openPhone: openPhone,
                 restart: restart,
                 openLog: openLog,
                 quit: quit

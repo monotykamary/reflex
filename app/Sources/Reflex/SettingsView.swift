@@ -1488,6 +1488,7 @@ private struct MachineActions: View {
 private struct PhonePane: View {
     @ObservedObject var s = Settings.shared
     @ObservedObject var tailnet = TailnetState.shared
+    @ObservedObject var o = Onboarding.shared
 
     private var reach: String {
         guard s.remote else { return "Off: the phone link doesn't work; only this Mac can reach reflexd." }
@@ -1558,6 +1559,49 @@ private struct PhonePane: View {
                 }
             }
             .onAppear { tailnet.refresh() }
+            Section("Desktop Streaming & Audio") {
+                CheckRow(ok: Onboarding.shared.voxlInstalled, title: "voxl installed",
+                         detail: Onboarding.shared.voxlInstalled ? Onboarding.shared.voxlDetail : Onboarding.shared.installDetail(.voxl),
+                         showAccessory: true) {
+                    if Onboarding.shared.voxlInstalled {
+                        Button("Stream This Mac") { DesktopStream.open("this-mac") }
+                    } else {
+                        Button(Onboarding.shared.installLabel(.voxl)) { Onboarding.shared.install(.voxl) }
+                            .disabled(Onboarding.shared.working != nil)
+                    }
+                }
+                CheckRow(ok: Onboarding.shared.screenRecording, title: "Screen Recording",
+                         detail: Onboarding.shared.screenRecording
+                             ? "Allowed: this Mac can stream its screen."
+                             : "Required to capture this Mac's screen for remote streaming.") {
+                    Button("Allow…") { Onboarding.shared.openScreenRecordingSettings() }
+                }
+                CheckRow(ok: Onboarding.shared.blackHoleReady, title: "BlackHole 2ch (Phone Mic)",
+                         detail: Onboarding.shared.blackHoleDetail,
+                         showAccessory: true) {
+                    if Onboarding.shared.blackHoleReady {
+                        Button("Sound Settings…") { Onboarding.shared.openSoundSettings() }
+                    } else if Onboarding.shared.blackHoleDriverOnDisk {
+                        Button(Onboarding.shared.working == "blackhole-2ch" ? "Reloading…" : "Reload Audio") { Onboarding.shared.reloadCoreAudio() }
+                            .disabled(Onboarding.shared.working != nil)
+                    } else {
+                        HStack(spacing: 6) {
+                            if Onboarding.shared.failures["blackhole-2ch"] != nil {
+                                Button("Copy Brew") { Onboarding.shared.copy("brew install --cask blackhole-2ch") }
+                            }
+                            Button(Onboarding.shared.working == "blackhole-2ch" ? "Installing…" : "Install") { Onboarding.shared.installBlackHole() }
+                                .disabled(Onboarding.shared.working != nil)
+                        }
+                    }
+                }
+                CheckRow(ok: Onboarding.shared.micAllowed, title: "Microphone",
+                         detail: Onboarding.shared.micAllowed
+                             ? "Allowed: native desktop viewer can send your mic to another Mac."
+                             : "Allows Reflex's native desktop viewer to stream your microphone into another Mac.") {
+                    Button("Allow…") { Onboarding.shared.requestMicrophone() }
+                }
+            }
+            .onAppear { Onboarding.shared.refresh() }
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -1690,6 +1734,40 @@ private struct SetupPane: View {
                              ? "Allowed: voxl can capture this Mac's display on demand."
                              : "Required by voxl to capture this Mac's screen. Add Reflex (or voxl) in Privacy & Security → Screen & System Audio Recording.") {
                     Button("Allow…") { o.openScreenRecordingSettings() }
+                }
+                CheckRow(ok: o.blackHoleReady, title: "BlackHole 2ch (Phone Mic Passthrough)",
+                         detail: o.blackHoleDetail,
+                         showAccessory: true) {
+                    if o.blackHoleReady {
+                        HStack(spacing: 6) {
+                            Button("Audio MIDI…") { o.openAudioMIDISetup() }
+                            Button("Sound…") { o.openSoundSettings() }
+                        }
+                    } else if o.blackHoleDriverOnDisk {
+                        Button(o.working == "blackhole-2ch" ? "Reloading…" : "Reload Audio") { o.reloadCoreAudio() }
+                            .disabled(o.working != nil)
+                    } else {
+                        HStack(spacing: 6) {
+                            if o.failures["blackhole-2ch"] != nil {
+                                Button("Copy Command") { o.copy("brew install --cask blackhole-2ch") }
+                            }
+                            Button(o.working == "blackhole-2ch" ? "Installing…" : "Install") { o.installBlackHole() }
+                                .disabled(o.working != nil)
+                                .help("Downloads verified BlackHole 2ch pkg and reloads CoreAudio")
+                        }
+                    }
+                }
+                CheckRow(ok: o.micAllowed, title: "Microphone",
+                         detail: o.micAllowed
+                             ? "Allowed: Reflex's native viewer can send your microphone to a streamed Mac."
+                             : "Required to send microphone audio when streaming another Mac inside Reflex.") {
+                    Button("Allow…") { o.requestMicrophone() }
+                }
+                CheckRow(ok: o.cameraAllowed, title: "Camera",
+                         detail: o.cameraAllowed
+                             ? "Allowed: Reflex can access the camera for remote video sessions."
+                             : "Optional permission for camera access in Reflex remote sessions.") {
+                    Button("Allow…") { o.requestCamera() }
                 }
             }
             Section {

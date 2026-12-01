@@ -161,6 +161,14 @@
     return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg>`
   }
 
+  let openPane = ''
+  let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
+  let btwMode = false
+  let termCtrl = null
+  let oskCtrl = null
+  let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
+  let termConn = {live: false, label: ''}
+
   // Dynamic device posture detection (seamless Honor Magic / Android Desktop Mode transfer)
   const finePointerMq = matchMedia('(pointer: fine) and (hover: hover)')
   const wideViewportMq = matchMedia('(min-width: 760px)')
@@ -186,13 +194,6 @@
     },
     {capture: true, passive: true},
   )
-  let openPane = ''
-  let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
-  let btwMode = false
-  let termCtrl = null
-  let oskCtrl = null
-  let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
-  let termConn = {live: false, label: ''}
 
   // Desktops (Voxl) state
   let desktops = []

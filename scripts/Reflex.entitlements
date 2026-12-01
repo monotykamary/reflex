@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The hardened runtime with no exceptions: Reflex needs none (no JIT, no
-     plug-ins, no Apple Events). Accessibility is granted by the user. -->
+<!-- Hardened runtime entitlements: mic & camera access for native desktop
+     streaming sessions. Accessibility & Screen Recording are granted via TCC. -->
 <plist version="1.0">
-<dict/>
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.device.camera</key><true/>
+</dict>
 </plist>

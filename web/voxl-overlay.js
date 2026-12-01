@@ -17,6 +17,7 @@
   window.__reflexVoxlOverlay = true
 
   const inIframe = window !== window.top
+  const nativeHost = Boolean(window.webkit?.messageHandlers?.reflexNative)
   const clientIsMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
   // Always prefer trackpad mode when entering fullscreen on touch screens.
@@ -551,12 +552,13 @@
     topBar.id = 'rx-bar'
     topBar.className = 'rx-ov'
     topBar.innerHTML = `
-      <button type="button" class="rx-btn" data-rx="back">‹ Reflex</button>
+      <button type="button" class="rx-btn" data-rx="back">${nativeHost ? 'Close' : '‹ Reflex'}</button>
       <span class="rx-stat" data-rx="stat">Live</span>
       <span class="rx-stat lock" data-rx="lock" hidden>Keys Locked</span>
       <button type="button" class="rx-btn" data-rx="mic" hidden>Mic</button>
       <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
       <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
+      ${nativeHost ? '<button type="button" class="rx-btn" data-rx="browser">Browser ↗</button>' : ''}
       <button type="button" class="rx-btn" data-rx="fs">Fullscreen</button>
       <button type="button" class="rx-btn" data-rx="hide">Hide</button>
     `
@@ -567,8 +569,15 @@
       if (!btn) return
       switch (btn.dataset.rx) {
         case 'back':
+          if (nativeHost) {
+            window.webkit.messageHandlers.reflexNative.postMessage({action: 'close'})
+            break
+          }
           if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
           location.href = '/#desktops'
+          break
+        case 'browser':
+          if (nativeHost) window.webkit.messageHandlers.reflexNative.postMessage({action: 'openBrowser'})
           break
         case 'mic':
           document.getElementById('mic-btn')?.click()
@@ -582,6 +591,10 @@
           setHoldBar(!holdBarOpen)
           break
         case 'fs':
+          if (nativeHost) {
+            window.webkit.messageHandlers.reflexNative.postMessage({action: 'toggleFullscreen'})
+            break
+          }
           if (document.fullscreenElement) {
             document.exitFullscreen?.().catch(() => {})
           } else {
@@ -594,6 +607,31 @@
       }
     })
     document.body.appendChild(topBar)
+
+    window.__reflexNativeFullscreen = (fs, captured) => {
+      keysLocked = Boolean(fs && captured)
+      applyFullscreenState(Boolean(fs))
+      if (fs && captured) {
+        keysLocked = true
+        syncTopBarState()
+      }
+    }
+    window.__reflexNativeKey = (type, key, code, mods) => {
+      const surface = document.getElementById('surface') || document.getElementById('kbd')
+      if (!surface) return
+      const ev = new KeyboardEvent(type, {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+        metaKey: Boolean(mods?.meta),
+        ctrlKey: Boolean(mods?.ctrl),
+        altKey: Boolean(mods?.alt),
+        shiftKey: Boolean(mods?.shift),
+        repeat: Boolean(mods?.repeat),
+      })
+      surface.dispatchEvent(ev)
+    }
 
     document.addEventListener('fullscreenchange', () => {
       applyFullscreenState(Boolean(document.fullscreenElement))

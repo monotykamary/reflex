@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, test} from 'bun:test'
 import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
+import vm from 'node:vm'
 import * as Http from '../src/http.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
 import {
@@ -682,5 +683,301 @@ sleep 30
       new Promise<number>((r) => setTimeout(() => r(-1), 3000)),
     ])
     expect(exitCode).not.toBe(-1)
+  })
+})
+
+describe('web client runtime boot smoke tests', () => {
+  function makeStubEl(id = '', tag = 'div') {
+    const classes = new Set<string>()
+    const attrs = new Map<string, string>()
+    const children: any[] = []
+    const el: any = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      scrollHeight: 24,
+      dataset: {},
+      style: {
+        setProperty() {},
+        removeProperty() {},
+      },
+      classList: {
+        add(...cs: string[]) {
+          cs.forEach((c) => classes.add(c))
+        },
+        remove(...cs: string[]) {
+          cs.forEach((c) => classes.delete(c))
+        },
+        toggle(c: string, force?: boolean) {
+          if (force === undefined) {
+            if (classes.has(c)) classes.delete(c)
+            else classes.add(c)
+          } else if (force) classes.add(c)
+          else classes.delete(c)
+          return classes.has(c)
+        },
+        contains(c: string) {
+          return classes.has(c)
+        },
+      },
+      setAttribute(k: string, v: string) {
+        attrs.set(k, String(v))
+      },
+      getAttribute(k: string) {
+        return attrs.get(k) ?? null
+      },
+      hasAttribute(k: string) {
+        return attrs.has(k)
+      },
+      appendChild(child: any) {
+        children.push(child)
+        return child
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return true
+      },
+      querySelector() {
+        return null
+      },
+      querySelectorAll() {
+        return []
+      },
+      closest() {
+        return null
+      },
+      focus() {},
+      blur() {},
+      click() {},
+      setSelectionRange() {},
+      contentWindow: {postMessage() {}},
+    }
+    return el
+  }
+
+  test('web/app.js boots cleanly against web/index.html IDs with zero TDZ or missing-element errors', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      els.set(m[1]!, makeStubEl(m[1]!))
+    }
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-smoke-123']])
+
+    const timers: any[] = []
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout(fn: any, ms: number) {
+        const id = {fn, ms}
+        timers.push(id)
+        return id
+      },
+      clearTimeout() {},
+      setInterval() {
+        return 1
+      },
+      clearInterval() {},
+      requestAnimationFrame() {
+        return 1
+      },
+      performance: {now: () => 0},
+      location: {
+        protocol: 'https:',
+        hostname: 'toms-macbook-air-1.taild0936.ts.net',
+        origin: 'https://toms-macbook-air-1.taild0936.ts.net',
+        pathname: '/',
+        search: '',
+        hash: '',
+        href: 'https://toms-macbook-air-1.taild0936.ts.net/',
+      },
+      history: {replaceState() {}, pushState() {}},
+      navigator: {platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, String(v))
+        },
+        removeItem: (k: string) => {
+          storage.delete(k)
+        },
+      },
+      matchMedia: (q: string) => ({
+        matches: q.includes('pointer: fine') || q.includes('min-width: 760px'),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+      fetch: async (path: string) => ({
+        status: 200,
+        ok: true,
+        json: async () =>
+          path.startsWith('/api/desktops')
+            ? {
+                ok: true,
+                desktops: [
+                  {
+                    id: 'this-mac',
+                    name: 'MacBook Air',
+                    local: true,
+                    online: true,
+                    phase: 'running',
+                    viewers: 0,
+                    voxlInstalled: true,
+                    voxlVersion: '0.4.0',
+                    micDevice: 'BlackHole 2ch',
+                    micMissingLoopback: false,
+                    url: '/desktop/this-mac/',
+                  },
+                ],
+              }
+            : {
+                ok: true,
+                herdr: true,
+                agents: [
+                  {pane: 't1', kind: 'claude', profile: 'tom', title: 'Fix bug', cwd: '/repo/reflex', status: 'working'},
+                  {pane: 'mini/t2', kind: 'agy', profile: 'mono', title: 'Review', cwd: '/repo/app', status: 'done'},
+                ],
+                inbox: [],
+                pending: [],
+                receipts: [],
+              },
+      }),
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById(id: string) {
+          const found = els.get(id)
+          if (!found) throw new Error(`Missing DOM id referenced by app.js: #${id}`)
+          return found
+        },
+        querySelector(sel: string) {
+          if (sel.includes('theme-color')) return metaTheme
+          return null
+        },
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      visualViewport: {height: 800, offsetTop: 0, addEventListener() {}},
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+      open() {
+        return null
+      },
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(docEl.dataset.posture).toBe('desktop')
+    const shellHtml = els.get('shell')!.innerHTML as string
+    expect(shellHtml).toContain('/favicon.png')
+    expect(shellHtml).toContain('/logos/claude.png')
+    expect(shellHtml).toContain('/logos/agy.png')
+    expect(shellHtml).toContain('id="agentSearch"')
+  })
+
+  test('web/voxl-overlay.js boots cleanly in both top-level and iframe modes', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+
+    for (const inIframe of [false, true]) {
+      const headEl = makeStubEl('head', 'head')
+      const bodyEl = makeStubEl('body', 'body')
+      const toolsEl = makeStubEl('tools', 'div')
+      const tpBtn = makeStubEl('tp-btn', 'button')
+      const micBtn = makeStubEl('mic-btn', 'button')
+      const surfaceEl = makeStubEl('surface', 'canvas')
+      const byId: Record<string, any> = {
+        tools: toolsEl,
+        'tp-btn': tpBtn,
+        'mic-btn': micBtn,
+        surface: surfaceEl,
+      }
+      const ctx: any = {
+        console,
+        Set,
+        Map,
+        Array,
+        Object,
+        Boolean,
+        String,
+        Number,
+        Math,
+        performance: {now: () => 0},
+        setTimeout() {
+          return 1
+        },
+        clearTimeout() {},
+        setInterval() {
+          return 1
+        },
+        clearInterval() {},
+        location: {origin: 'https://toms-mac-mini.taild0936.ts.net', href: 'https://toms-mac-mini.taild0936.ts.net/desktop/this-mac/'},
+        navigator: {platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh)'},
+        localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+        matchMedia: () => ({matches: false, addEventListener() {}}),
+        document: {
+          head: headEl,
+          body: bodyEl,
+          documentElement: makeStubEl('html', 'html'),
+          fullscreenElement: null,
+          getElementById: (id: string) => byId[id] ?? null,
+          createElement: (tag: string) => makeStubEl('', tag),
+          addEventListener() {},
+        },
+        innerWidth: 1280,
+        innerHeight: 800,
+        addEventListener() {},
+        parent: {postMessage() {}},
+      }
+      ctx.window = ctx
+      ctx.top = inIframe ? {} : ctx
+
+      vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+      expect(ctx.__reflexVoxlOverlay).toBe(true)
+    }
   })
 })
