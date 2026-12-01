@@ -878,7 +878,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let w = desktops, w.isVisible else { return nil }
         let s = DesktopsModel.shared.cardSize
         guard s.width > 0, s.height > 0 else { return w.frame }
-        return NSRect(x: w.frame.maxX - 16 - s.width, y: w.frame.maxY - 16 - s.height, width: s.width, height: s.height)
+        let h = min(s.height, max(0, w.frame.height - 32))
+        return NSRect(x: w.frame.maxX - 16 - s.width, y: w.frame.maxY - 16 - h, width: s.width, height: h)
     }
 
     func dismissOverlays() {
