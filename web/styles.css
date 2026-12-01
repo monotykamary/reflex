@@ -1424,6 +1424,11 @@ button:disabled {
   scrollbar-width: none;
 }
 
+.dview:fullscreen .dview-bar,
+.dview:-webkit-full-screen .dview-bar {
+  padding-top: max(54px, calc(env(safe-area-inset-top) + 12px));
+}
+
 .dview-bar::-webkit-scrollbar {
   display: none;
 }
@@ -1511,9 +1516,9 @@ button:disabled {
 
 .dview-reveal {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 8px);
+  top: max(54px, calc(env(safe-area-inset-top) + 14px));
   left: 50%;
-  transform: translate(-50%, -56px);
+  transform: translate(-50%, -84px);
   z-index: 6;
   height: 30px;
   padding: 0 12px 0 8px;
@@ -1533,6 +1538,14 @@ button:disabled {
   opacity: 0;
   pointer-events: none;
   transition: transform 0.18s var(--out), opacity 0.16s ease;
+}
+
+@media (pointer: coarse) {
+  .dview-reveal {
+    top: auto;
+    bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+    transform: translate(-50%, 84px);
+  }
 }
 
 .dview-reveal.show {
