@@ -429,6 +429,9 @@ final class Onboarding: ObservableObject {
         if cameraExtensionReady {
             return "Ready: select \"Reflex Camera\" in Zoom, Meet, FaceTime, or Chrome."
         }
+        if mgr.needsRelaunch {
+            return "Reflex Camera is enabled — relaunch Reflex to connect to the updated webcam."
+        }
         if mgr.pendingApproval {
             return "Waiting for approval in System Settings → Login Items & Extensions → Camera Extensions."
         }
@@ -822,7 +825,7 @@ final class Onboarding: ObservableObject {
         screenRecording = CGPreflightScreenCaptureAccess()
         blackHoleDeviceName = Onboarding.detectLoopbackAudioDevice()
         blackHoleDriverOnDisk = blackHoleDeviceName != nil || Onboarding.blackHoleDriverExists()
-        cameraExtensionReady = CMIOCameraDiscovery.isPresent()
+        cameraExtensionReady = CameraExtensionManager.shared.isDeviceReady()
         micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
         readJevVersion()

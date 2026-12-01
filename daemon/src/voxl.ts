@@ -282,7 +282,7 @@ function randomSecret(): string {
   return randomBytes(16).toString('hex')
 }
 
-function classifyStderr(text: string): {code: DesktopErrorCode; message: string; accessibilityWarning: boolean} {
+export function classifyStderr(text: string): {code: DesktopErrorCode; message: string; accessibilityWarning: boolean} {
   const accessibilityWarning = /Accessibility permission is missing/i.test(text)
   if (/VOXL_ERR:not_installed/i.test(text)) {
     return {
@@ -291,7 +291,16 @@ function classifyStderr(text: string): {code: DesktopErrorCode; message: string;
       accessibilityWarning,
     }
   }
-  if (/Screen Recording permission is missing|is Screen Recording allowed/i.test(text)) {
+  // Only classify as Screen Recording denial when voxl explicitly failed the
+  // CGPreflightScreenCaptureAccess check or ScreenCaptureKit reported a TCC
+  // denial. voxl appends "(is Screen Recording allowed...?)" to *every*
+  // shareable_display() error — including "display N is not available for
+  // capture" when a headless/sleeping Mac's display hasn't woken up yet.
+  if (
+    /Screen Recording permission is missing|declined TCC|user declined|(?:not authorized|permission denied).*screen/i.test(
+      text,
+    )
+  ) {
     return {
       code: 'screen_recording_denied',
       message:
@@ -299,10 +308,14 @@ function classifyStderr(text: string): {code: DesktopErrorCode; message: string;
       accessibilityWarning,
     }
   }
-  if (/display is asleep|display asleep|waking the display/i.test(text)) {
+  if (
+    /display\s+\d+\s+is not available for capture|no display\b|display is no longer connected|display is asleep|display asleep|waking the display|no shareable content|timed out listing displays/i.test(
+      text,
+    )
+  ) {
     return {
       code: 'display_asleep',
-      message: 'The display is asleep or disconnected. Retry to wake the display.',
+      message: 'The display is asleep or offline (common on headless Macs). Retry to wake the display.',
       accessibilityWarning,
     }
   }
@@ -314,6 +327,30 @@ function classifyStderr(text: string): {code: DesktopErrorCode; message: string;
     }
   }
   return {code: '', message: '', accessibilityWarning}
+}
+
+function wakeMacDisplay(seconds = 15): void {
+  if (process.platform !== 'darwin' || !existsSync('/usr/bin/caffeinate')) return
+  try {
+    const p = Bun.spawn(['/usr/bin/caffeinate', '-u', '-t', String(seconds)], {
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    p.unref?.()
+  } catch {}
+}
+
+function keepMacDisplayAwakeForPid(pid: number): void {
+  if (process.platform !== 'darwin' || pid <= 0 || !existsSync('/usr/bin/caffeinate')) return
+  try {
+    const p = Bun.spawn(['/usr/bin/caffeinate', '-d', '-w', String(pid)], {
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    p.unref?.()
+  } catch {}
 }
 
 // POSIX remote launcher: reads VOXL_PASSWORD on stdin line 1 (never in ps aux),
@@ -332,6 +369,9 @@ export const REMOTE_VOXL_LAUNCHER = [
   'bin=$(command -v voxl 2>/dev/null || true)',
   '[ -n "$bin" ] || { echo "VOXL_ERR:not_installed" >&2; exit 127; }',
   'os=$(uname -s 2>/dev/null || echo "")',
+  'if [ "$os" = "Darwin" ] && [ -x /usr/bin/caffeinate ]; then',
+  '  /usr/bin/caffeinate -u -t 15 </dev/null >/dev/null 2>&1 3<&- &',
+  'fi',
   'if [ "$os" = "Linux" ]; then',
   '  if [ -z "${DISPLAY:-}" ]; then',
   '    for xs in /tmp/.X11-unix/X*; do',
@@ -704,10 +744,25 @@ export class VoxlManager {
     }
 
     entry.readOnly = wantReadOnly
-    entry.startingPromise = this.launchSidecar(entry).finally(() => {
+    entry.startingPromise = this.launchSidecarWithWakeRetry(entry).finally(() => {
       entry.startingPromise = null
     })
     return entry.startingPromise
+  }
+
+  private async launchSidecarWithWakeRetry(entry: SidecarEntry): Promise<StartResult> {
+    const first = await this.launchSidecar(entry)
+    if (first.ok || first.code !== 'display_asleep') return first
+    if (!entry.local || process.platform !== 'darwin') return first
+    // Display was asleep (common on headless Macs with virtual displays):
+    // assert UserIsActive via caffeinate -u, wait briefly for WindowServer to
+    // bring the display online, and retry once transparently.
+    wakeMacDisplay(20)
+    await Host.sleep(1200)
+    if (entry.state.phase === 'backoff') {
+      entry.state = stepVoxlLifecycle(entry.state, 'reset_backoff')
+    }
+    return this.launchSidecar(entry)
   }
 
   private async launchSidecar(entry: SidecarEntry): Promise<StartResult> {
@@ -742,6 +797,7 @@ export class VoxlManager {
         this.cleanupEntryProcess(entry, 'not_installed', 'voxl is not installed on this Mac (brew install x264 opus pkgconf esbuild && cargo install voxl-server).')
         return {ok: false, code: 'not_installed', error: entry.errorMessage}
       }
+      wakeMacDisplay(15)
       const faviconPath = this.cfg.web ? join(this.cfg.web, 'favicon.png') : ''
       const args = [
         bin,
@@ -925,7 +981,9 @@ export class VoxlManager {
             entry.state = stepVoxlLifecycle(entry.state, 'healthy')
             const diag = classifyStderr(entry.stderrTail)
             entry.accessibilityWarning = diag.accessibilityWarning
-            if (!entry.local) {
+            if (entry.local) {
+              keepMacDisplayAwakeForPid(proc.pid)
+            } else {
               this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: true, version: '', os: 'macos', model: ''})
             }
             return {ok: true, port: localPort, secret, prefix: upstreamPrefix}

@@ -1489,6 +1489,7 @@ private struct PhonePane: View {
     @ObservedObject var s = Settings.shared
     @ObservedObject var tailnet = TailnetState.shared
     @ObservedObject var o = Onboarding.shared
+    @ObservedObject var camExt = CameraExtensionManager.shared
 
     private var reach: String {
         guard s.remote else { return "Off: the phone link doesn't work; only this Mac can reach reflexd." }
@@ -1594,18 +1595,20 @@ private struct PhonePane: View {
                         }
                     }
                 }
-                CheckRow(ok: Onboarding.shared.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
-                         detail: Onboarding.shared.cameraExtensionDetail,
+                CheckRow(ok: o.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
+                         detail: o.cameraExtensionDetail,
                          showAccessory: true) {
-                    if Onboarding.shared.cameraExtensionReady {
-                        Button("Extensions…") { Onboarding.shared.openCameraExtensionSettings() }
-                    } else if CameraExtensionManager.shared.pendingApproval {
-                        Button("Approve…") { Onboarding.shared.openCameraExtensionSettings() }
+                    if o.cameraExtensionReady {
+                        Button("Extensions…") { o.openCameraExtensionSettings() }
+                    } else if camExt.needsRelaunch {
+                        Button("Relaunch") { camExt.relaunchApp() }
+                    } else if camExt.pendingApproval {
+                        Button("Approve…") { o.openCameraExtensionSettings() }
                     } else {
-                        Button(CameraExtensionManager.shared.activating ? "Enabling…" : "Enable") {
-                            Onboarding.shared.enableCameraExtension()
+                        Button(camExt.activating ? "Enabling…" : "Enable") {
+                            o.enableCameraExtension()
                         }
-                        .disabled(CameraExtensionManager.shared.activating)
+                        .disabled(camExt.activating)
                     }
                 }
                 CheckRow(ok: Onboarding.shared.micAllowed, title: "Microphone",
@@ -1667,6 +1670,7 @@ private struct SetupPane: View {
     @ObservedObject var o = Onboarding.shared
     @ObservedObject var s = Settings.shared
     @ObservedObject var store = Store.shared
+    @ObservedObject var camExt = CameraExtensionManager.shared
     var openTour: () -> Void = { AppDelegate.current?.showOnboarding() }
 
     var body: some View {
@@ -1776,13 +1780,15 @@ private struct SetupPane: View {
                          showAccessory: true) {
                     if o.cameraExtensionReady {
                         Button("Extensions…") { o.openCameraExtensionSettings() }
-                    } else if CameraExtensionManager.shared.pendingApproval {
+                    } else if camExt.needsRelaunch {
+                        Button("Relaunch") { camExt.relaunchApp() }
+                    } else if camExt.pendingApproval {
                         Button("Approve…") { o.openCameraExtensionSettings() }
                     } else {
-                        Button(CameraExtensionManager.shared.activating ? "Enabling…" : "Enable") {
+                        Button(camExt.activating ? "Enabling…" : "Enable") {
                             o.enableCameraExtension()
                         }
-                        .disabled(CameraExtensionManager.shared.activating)
+                        .disabled(camExt.activating)
                     }
                 }
                 CheckRow(ok: o.micAllowed, title: "Microphone",
