@@ -1419,4 +1419,101 @@ describe('web client runtime boot smoke tests', () => {
     expect(pick(macDevs, 'camo')?.deviceId).toBe('camo')
     expect(pick(macDevs, 'rx')?.deviceId).toBe('ft')
   })
+
+  test('web/voxl-overlay.js locks #kbd against IME popup in Android Desktop Mode and avoids top-bar collisions', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+    expect(code).toContain('body.reflex-android.reflex-fs-clean')
+    expect(code).toContain('body.reflex-bar-bottom')
+    expect(code).toContain('data-rx="dock-pos"')
+    expect(code).toContain('inRightEdge')
+    expect(code).toContain("document.getElementById('pointer')")
+
+    // Simulate Android Desktop Mode: Android UA + fine mouse pointer + wide external display (1920x1080)
+    const headEl = makeStubEl('head', 'head')
+    const bodyEl = makeStubEl('body', 'body')
+    const toolsEl = makeStubEl('tools', 'div')
+    const tpBtn = makeStubEl('tp-btn', 'button')
+    const micBtn = makeStubEl('mic-btn', 'button')
+    const kbdEl = makeStubEl('kbd', 'textarea')
+    let nativeFocusCalls = 0
+    kbdEl.focus = () => {
+      nativeFocusCalls++
+    }
+    const surfaceEl = makeStubEl('surface', 'div')
+    const pointerEl = makeStubEl('pointer', 'div')
+    const byId: Record<string, any> = {
+      tools: toolsEl,
+      'tp-btn': tpBtn,
+      'mic-btn': micBtn,
+      kbd: kbdEl,
+      surface: surfaceEl,
+      pointer: pointerEl,
+    }
+    const ctx: any = {
+      console,
+      Map,
+      Set,
+      WeakSet,
+      Promise,
+      URL,
+      Uint8Array,
+      Uint16Array,
+      Math,
+      JSON,
+      Date,
+      performance: {now: () => 1000},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      KeyboardEvent: class {
+        type: string
+        constructor(type: string, opts: any) {
+          this.type = type
+          Object.assign(this, opts)
+        }
+      },
+      navigator: {
+        platform: 'Linux armv81',
+        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36',
+        maxTouchPoints: 5,
+      },
+      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/mini/', protocol: 'https:'},
+      localStorage: {getItem: () => null, setItem() {}},
+      matchMedia: (q: string) => ({
+        matches: q.includes('pointer: fine') || q.includes('hover: hover'),
+        addEventListener() {},
+      }),
+      innerWidth: 1920,
+      innerHeight: 1080,
+      document: {
+        head: headEl,
+        body: bodyEl,
+        documentElement: makeStubEl('html', 'html'),
+        activeElement: null,
+        fullscreenElement: null,
+        createElement: (tag: string) => makeStubEl('', tag),
+        getElementById: (id: string) => byId[id] ?? null,
+        addEventListener() {},
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    ctx.window = ctx
+    ctx.top = ctx
+    ctx.parent = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+    // In Android Desktop Mode, #kbd must stay locked (disabled + readOnly + inputmode=none)
+    // and calling kbd.focus() (as voxl's pointer.ts does on click) must NOT invoke native focus!
+    expect(kbdEl.getAttribute('inputmode')).toBe('none')
+    expect(kbdEl.readOnly).toBe(true)
+    expect(kbdEl.disabled).toBe(true)
+    expect(bodyEl.classList.contains('reflex-android')).toBe(true)
+    kbdEl.focus({preventScroll: true})
+    expect(nativeFocusCalls).toBe(0)
+  })
 })
