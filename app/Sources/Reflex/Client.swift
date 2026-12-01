@@ -162,6 +162,7 @@ struct Client {
         var local: Bool
         var online: Bool
         var host: String?
+        var os: String?
         var model: String?
         var phase: String
         var viewers: Int

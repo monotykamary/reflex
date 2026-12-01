@@ -275,6 +275,11 @@
   let keysLocked = false
   let softKbdWanted = false
   let cursorIsText = false
+  let lastPhysicalKeyAt = 0
+  let swapCmdCtrl = false
+  try {
+    swapCmdCtrl = localStorage.getItem('reflex-swap-cmd-ctrl') === '1'
+  } catch {}
   const cursorTextCache = new Map() // dataUrl -> boolean
 
   // Detect macOS I-beam text cursor from voxl's live cursor bitmap.
@@ -438,6 +443,108 @@
         true,
       )
     }
+  }
+
+  // ---------- External Bluetooth Keyboard + Homerow Hold Bridge ----------
+  // 1. voxl only attaches keydown/keyup to #kbd and #surface. On mobile when #kbd
+  //    is blurred (so the soft keyboard stays closed), physical Bluetooth keyboard
+  //    events target document.body and would be dropped unless forwarded to #surface.
+  // 2. Suppresses repeated keydown bursts (e.repeat) for modifier keys so holding a
+  //    modifier / Homerow trigger sends clean native press/release transitions.
+  // 3. Optional Swap ⌘/⌃ toggle cancels voxl's Android Ctrl<->Cmd swap when using
+  //    a Mac-layout Bluetooth keyboard paired to an Android phone/tablet.
+  const MOD_CODES = new Set([
+    'MetaLeft',
+    'MetaRight',
+    'OSLeft',
+    'OSRight',
+    'ControlLeft',
+    'ControlRight',
+    'AltLeft',
+    'AltRight',
+    'ShiftLeft',
+    'ShiftRight',
+    'CapsLock',
+  ])
+  const forwardedKeyEvents = new WeakSet()
+
+  function maybeSwapCodeAndKey(code, key) {
+    if (!swapCmdCtrl) return {code, key}
+    if (code === 'MetaLeft' || code === 'OSLeft') return {code: 'ControlLeft', key: 'Control'}
+    if (code === 'MetaRight' || code === 'OSRight') return {code: 'ControlRight', key: 'Control'}
+    if (code === 'ControlLeft') return {code: 'MetaLeft', key: 'Meta'}
+    if (code === 'ControlRight') return {code: 'MetaRight', key: 'Meta'}
+    return {code, key}
+  }
+
+  function installExternalKeyboardBridge() {
+    const onPhysicalKey = (e) => {
+      if (forwardedKeyEvents.has(e) || e.isComposing) return
+      const target = e.target
+      const kbd = document.getElementById('kbd')
+      const surface = document.getElementById('surface')
+      if (!surface) return
+
+      // Don't hijack typing inside Reflex/voxl form controls (file dialogs, selects, etc.)
+      if (
+        target &&
+        target !== kbd &&
+        target !== surface &&
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        const tag = (target.tagName || '').toUpperCase()
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return
+        if (target.closest && (target.closest('#rx-bar') || target.closest('#files'))) return
+      }
+
+      // Track recent physical keyboard usage (Android/iOS soft keyboards emit key='Unidentified' / empty code)
+      if (e.code && e.key !== 'Unidentified' && e.key !== 'Process') {
+        lastPhysicalKeyAt = performance.now()
+      }
+
+      // Suppress modifier key auto-repeat while held (matches native macOS hardware for Homerow hold triggers)
+      if (e.type === 'keydown' && e.repeat && MOD_CODES.has(e.code)) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return
+      }
+
+      const mapped = maybeSwapCodeAndKey(e.code, e.key)
+      const needsSwap = mapped.code !== e.code
+      const missedVoxl = target !== kbd && target !== surface
+
+      if (!needsSwap && !missedVoxl) return
+
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const synth = new KeyboardEvent(e.type, {
+        key: mapped.key,
+        code: mapped.code,
+        location: e.location,
+        repeat: e.repeat,
+        bubbles: true,
+        cancelable: true,
+        metaKey: swapCmdCtrl ? e.ctrlKey : e.metaKey,
+        ctrlKey: swapCmdCtrl ? e.metaKey : e.ctrlKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+      })
+      forwardedKeyEvents.add(synth)
+      surface.dispatchEvent(synth)
+    }
+
+    window.addEventListener('keydown', onPhysicalKey, true)
+    window.addEventListener('keyup', onPhysicalKey, true)
+  }
+
+  function toggleSwapCmdCtrl() {
+    swapCmdCtrl = !swapCmdCtrl
+    try {
+      localStorage.setItem('reflex-swap-cmd-ctrl', swapCmdCtrl ? '1' : '0')
+    } catch {}
+    syncTopBarState()
+    showCamToast(swapCmdCtrl ? 'Swapped ⌘ / ⌃ for external keyboard' : 'Default ⌘ / ⌃ mapping', 2000)
   }
 
   function focusVoxlInput() {
@@ -700,6 +807,8 @@
     }
     const fBtn = topBar.querySelector('[data-rx="fs"]')
     if (fBtn) fBtn.textContent = isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'
+    const swBtn = topBar.querySelector('[data-rx="swap-mod"]')
+    if (swBtn) swBtn.classList.toggle('on', swapCmdCtrl)
   }
 
   function setUiOpen(open) {
@@ -1224,6 +1333,7 @@
       <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
       <button type="button" class="rx-btn" data-rx="kbd">Keyboard</button>
       <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
+      <button type="button" class="rx-btn" data-rx="swap-mod" title="Swap Command and Control for an external Mac/Windows Bluetooth keyboard">⌘↔⌃</button>
       ${nativeHost ? '<button type="button" class="rx-btn" data-rx="browser">Browser ↗</button>' : ''}
       <button type="button" class="rx-btn" data-rx="fs">Fullscreen</button>
       <button type="button" class="rx-btn" data-rx="hide">Hide</button>
@@ -1264,6 +1374,9 @@
           break
         case 'hold':
           setHoldBar(!holdBarOpen)
+          break
+        case 'swap-mod':
+          toggleSwapCmdCtrl()
           break
         case 'fs':
           if (nativeHost) {
@@ -1423,8 +1536,10 @@
         const dist = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y)
         tapStart = null
         if (dt < 300 && dist <= 12) {
-          // Only open soft keyboard when tapping a text area (I-beam cursor); dismiss otherwise.
-          setTouchSoftKeyboard(cursorIsText)
+          // Only open soft keyboard when tapping a text area (I-beam cursor) and no
+          // physical Bluetooth keyboard was just used; dismiss otherwise.
+          const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
+          setTouchSoftKeyboard(cursorIsText && !recentPhysical)
         }
       } else if (tapStart && e.pointerId === tapStart.id) {
         tapStart = null
@@ -1478,6 +1593,7 @@
 
   // Initial sync once voxl finishes setting up #tools, #cursor, and #kbd
   installMobileKeyboardGuard()
+  installExternalKeyboardBridge()
   syncCursorWatcher()
   setTimeout(() => {
     syncPostureTools()
