@@ -62,6 +62,7 @@ type SidecarEntry = {
   state: VoxlLifecycleState
   port: number
   secret: string
+  upstreamPrefix: string
   readOnly: boolean
   proc: ReturnType<typeof Bun.spawn> | null
   stdin: import('bun').FileSink | null
@@ -75,7 +76,7 @@ type SidecarEntry = {
 }
 
 export type StartResult =
-  | {ok: true; port: number; secret: string}
+  | {ok: true; port: number; secret: string; prefix: string}
   | {ok: false; code: DesktopErrorCode; error: string}
 
 export type DesktopStatus = {
@@ -268,27 +269,49 @@ function classifyStderr(text: string): {code: DesktopErrorCode; message: string;
 // POSIX remote launcher: reads VOXL_PASSWORD on stdin line 1 (never in ps aux),
 // starts voxl strictly on remote 127.0.0.1:<port>, and terminates voxl the moment
 // SSH stdin closes (EOF) so remote Macs never leak orphaned voxl processes.
-const REMOTE_VOXL_LAUNCHER = [
-  'IFS= read -r VOXL_PASSWORD || exit 1',
+//
+// IMPORTANT: In non-interactive POSIX /bin/sh, background commands (`&`) get
+// stdin redirected to /dev/null unless explicitly redirected from another FD.
+// Duplicating stdin to FD 3 (`exec 3<&0`) before backgrounding ensures `cat <&3`
+// blocks until the real SSH pipe hits EOF instead of immediately sending SIGTERM (143).
+export const REMOTE_VOXL_LAUNCHER = [
+  'exec 3<&0',
+  'IFS= read -r VOXL_PASSWORD <&3 || exit 1',
   'export VOXL_PASSWORD',
   'PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
   'bin=$(command -v voxl 2>/dev/null || true)',
   '[ -n "$bin" ] || { echo "VOXL_ERR:not_installed" >&2; exit 127; }',
   'port=$1; title=$2; ro=$3',
   'if [ "$ro" = "1" ]; then',
-  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only </dev/null &',
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only </dev/null 3<&- &',
   'else',
-  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" </dev/null &',
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" </dev/null 3<&- &',
   'fi',
   'vpid=$!',
   'trap \'kill "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null\' INT TERM HUP',
-  '(cat >/dev/null 2>&1; kill "$vpid" 2>/dev/null) &',
+  '(cat <&3 >/dev/null 2>&1; kill "$vpid" 2>/dev/null) &',
   'wpid=$!',
+  'exec 3<&-',
   'wait "$vpid"',
   'rc=$?',
   'kill "$wpid" 2>/dev/null || true',
   'exit "$rc"',
 ].join('\n')
+
+// Probe a remote Mac for a live GUI-session reflexd so hub-proxied streams can
+// relay to the remote Mac's own reflexd (/desktop/this-mac/*), inheriting
+// Reflex.app's macOS Screen Recording & Accessibility TCC permissions rather
+// than spawning voxl under sshd-keygen-wrapper.
+const REMOTE_REFLEXD_RELAY_PROBE = [
+  'set -u',
+  'port=$(defaults read dev.reflex.app port 2>/dev/null || echo 47823)',
+  'case "$port" in ""|*[!0-9]*) port=47823 ;; esac',
+  'health=$(curl -fsS -m 1 "http://127.0.0.1:$port/api/health" 2>/dev/null || true)',
+  'case "$health" in *\'"reflexd"\'*) ;; *) exit 1 ;; esac',
+  'tok=$(cat "$HOME/Library/Application Support/Reflex/token" 2>/dev/null || true)',
+  '[ -n "$tok" ] || exit 1',
+  'printf "PORT=%s\\nTOKEN=%s\\n" "$port" "$tok"',
+].join('\n') + '\n'
 
 function shSingleQuote(s: string): string {
   return "'" + s.replace(/'/g, "'\\''") + "'"
@@ -530,6 +553,7 @@ export class VoxlManager {
       state: {...EMPTY_VOXL_LIFECYCLE},
       port: 0,
       secret: '',
+      upstreamPrefix: '',
       readOnly,
       proc: null,
       stdin: null,
@@ -566,7 +590,7 @@ export class VoxlManager {
     if (entry.state.phase === 'running' && entry.port > 0 && entry.secret) {
       entry.state = stepVoxlLifecycle(entry.state, 'request_start')
       entry.lastActivityAt = Date.now()
-      return {ok: true, port: entry.port, secret: entry.secret}
+      return {ok: true, port: entry.port, secret: entry.secret, prefix: entry.upstreamPrefix}
     }
 
     if (entry.startingPromise) return entry.startingPromise
@@ -603,10 +627,13 @@ export class VoxlManager {
       return {ok: false, code: 'start_failed', error: String((err as Error)?.message ?? err)}
     }
 
-    const secret = randomSecret()
+    let secret = randomSecret()
+    let upstreamPrefix = ''
+    let remoteRelay = false
     entry.state = stepVoxlLifecycle(entry.state, 'request_start')
     entry.port = localPort
     entry.secret = secret
+    entry.upstreamPrefix = ''
     entry.startedAt = Date.now()
     entry.lastActivityAt = Date.now()
 
@@ -638,45 +665,85 @@ export class VoxlManager {
       }
       entry.stdin = null
     } else {
-      const remotePort = pickRemotePort()
-      const remoteCmd = `sh -c ${shSingleQuote(REMOTE_VOXL_LAUNCHER)} reflex-voxl ${remotePort} ${shSingleQuote(entry.title)} ${entry.readOnly ? '1' : '0'}`
-      const args = [
-        '/usr/bin/ssh',
-        '-o',
-        'BatchMode=yes',
-        '-o',
-        'ExitOnForwardFailure=yes',
-        '-o',
-        'ServerAliveInterval=15',
-        '-o',
-        'ServerAliveCountMax=3',
-        '-o',
-        'ConnectTimeout=12',
-        '-o',
-        'ControlMaster=no',
-        '-o',
-        'ControlPath=none',
-        '-L',
-        `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-        entry.target,
-        '--',
-        remoteCmd,
-      ]
-      try {
-        proc = Bun.spawn(args, {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe'})
-      } catch (err) {
-        this.cleanupEntryProcess(entry, 'ssh_failed', `Failed to launch SSH tunnel: ${String((err as Error)?.message ?? err)}`)
-        return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
-      }
-      const sink = proc.stdin as import('bun').FileSink
-      entry.stdin = sink
-      try {
-        // Send VOXL_PASSWORD on line 1, keeping stdin open so EOF stops remote voxl.
-        sink.write(secret + '\n')
-        await sink.flush()
-      } catch (err) {
-        this.cleanupEntryProcess(entry, 'ssh_failed', `SSH tunnel closed before auth: ${String((err as Error)?.message ?? err)}`)
-        return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
+      // Prefer relaying over SSH to the remote Mac's own GUI reflexd so voxl
+      // runs under Reflex.app's macOS Screen Recording & Accessibility TCC
+      // permissions (rather than sshd-keygen-wrapper).
+      const relay = await this.probeRemoteReflexd(entry.target)
+      if (relay) {
+        remoteRelay = true
+        secret = relay.token
+        upstreamPrefix = `/desktop/${LOCAL_DESKTOP_ID}`
+        entry.secret = secret
+        entry.upstreamPrefix = upstreamPrefix
+        const args = [
+          '/usr/bin/ssh',
+          '-N',
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'ExitOnForwardFailure=yes',
+          '-o',
+          'ServerAliveInterval=15',
+          '-o',
+          'ServerAliveCountMax=3',
+          '-o',
+          'ConnectTimeout=12',
+          '-o',
+          'ControlMaster=no',
+          '-o',
+          'ControlPath=none',
+          '-L',
+          `127.0.0.1:${localPort}:127.0.0.1:${relay.port}`,
+          entry.target,
+        ]
+        try {
+          proc = Bun.spawn(args, {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe'})
+        } catch (err) {
+          this.cleanupEntryProcess(entry, 'ssh_failed', `Failed to launch SSH relay: ${String((err as Error)?.message ?? err)}`)
+          return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
+        }
+        entry.stdin = null
+      } else {
+        const remotePort = pickRemotePort()
+        const remoteCmd = `sh -c ${shSingleQuote(REMOTE_VOXL_LAUNCHER)} reflex-voxl ${remotePort} ${shSingleQuote(entry.title)} ${entry.readOnly ? '1' : '0'}`
+        const args = [
+          '/usr/bin/ssh',
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'ExitOnForwardFailure=yes',
+          '-o',
+          'ServerAliveInterval=15',
+          '-o',
+          'ServerAliveCountMax=3',
+          '-o',
+          'ConnectTimeout=12',
+          '-o',
+          'ControlMaster=no',
+          '-o',
+          'ControlPath=none',
+          '-L',
+          `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+          entry.target,
+          '--',
+          remoteCmd,
+        ]
+        try {
+          proc = Bun.spawn(args, {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe'})
+        } catch (err) {
+          this.cleanupEntryProcess(entry, 'ssh_failed', `Failed to launch SSH tunnel: ${String((err as Error)?.message ?? err)}`)
+          return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
+        }
+        const sink = proc.stdin as import('bun').FileSink
+        entry.stdin = sink
+        try {
+          // Send VOXL_PASSWORD on line 1, keeping stdin open so EOF stops remote voxl.
+          sink.write(secret + '\n')
+          await sink.flush()
+        } catch (err) {
+          this.cleanupEntryProcess(entry, 'ssh_failed', `SSH tunnel closed before auth: ${String((err as Error)?.message ?? err)}`)
+          return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
+        }
       }
     }
 
@@ -694,6 +761,7 @@ export class VoxlManager {
         entry.state = stepVoxlLifecycle(entry.state, 'process_exit')
         entry.port = 0
         entry.secret = ''
+        entry.upstreamPrefix = ''
         if (diag.code) {
           entry.errorCode = diag.code
           entry.errorMessage = diag.message
@@ -710,7 +778,7 @@ export class VoxlManager {
       }
     })
 
-    // Poll /healthz on 127.0.0.1:<localPort> until ready (allows display wake up to 15s).
+    // Poll until ready (allows display wake / SSH tunnel setup up to 15s).
     const deadline = Date.now() + 15_000
     while (Date.now() < deadline) {
       if (entry.proc !== proc) {
@@ -720,16 +788,45 @@ export class VoxlManager {
         return {ok: false, code, error: msg}
       }
       try {
-        const res = await fetch(`http://127.0.0.1:${localPort}/healthz`, {signal: AbortSignal.timeout(700)})
-        if (res.ok) {
-          if (entry.proc !== proc) break
-          entry.state = stepVoxlLifecycle(entry.state, 'healthy')
-          const diag = classifyStderr(entry.stderrTail)
-          entry.accessibilityWarning = diag.accessibilityWarning
-          if (!entry.local) {
-            this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: true, version: '', os: 'macos', model: ''})
+        if (remoteRelay) {
+          const healthRes = await fetch(`http://127.0.0.1:${localPort}/api/health`, {signal: AbortSignal.timeout(700)})
+          if (healthRes.ok) {
+            const startRes = await fetch(`http://127.0.0.1:${localPort}/api/desktops/start`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${secret}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({machine: LOCAL_DESKTOP_ID, readOnly: entry.readOnly}),
+              signal: AbortSignal.timeout(15_000),
+            })
+            const body = (await startRes.json()) as {ok?: boolean; code?: DesktopErrorCode; error?: string}
+            if (body.ok) {
+              if (entry.proc !== proc) break
+              entry.state = stepVoxlLifecycle(entry.state, 'healthy')
+              this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: true, version: '', os: 'macos', model: ''})
+              return {ok: true, port: localPort, secret, prefix: upstreamPrefix}
+            }
+            const errCode: DesktopErrorCode = body.code || 'start_failed'
+            const errMsg = body.error || `Remote Reflex could not start voxl on ${entry.machineId}.`
+            if (errCode === 'not_installed') {
+              this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: false, version: '', os: 'macos', model: ''})
+            }
+            this.cleanupEntryProcess(entry, errCode, errMsg)
+            return {ok: false, code: errCode, error: errMsg}
           }
-          return {ok: true, port: localPort, secret}
+        } else {
+          const res = await fetch(`http://127.0.0.1:${localPort}/healthz`, {signal: AbortSignal.timeout(700)})
+          if (res.ok) {
+            if (entry.proc !== proc) break
+            entry.state = stepVoxlLifecycle(entry.state, 'healthy')
+            const diag = classifyStderr(entry.stderrTail)
+            entry.accessibilityWarning = diag.accessibilityWarning
+            if (!entry.local) {
+              this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: true, version: '', os: 'macos', model: ''})
+            }
+            return {ok: true, port: localPort, secret, prefix: upstreamPrefix}
+          }
         }
       } catch {
         // still starting / waking display / establishing SSH forward
@@ -744,6 +841,24 @@ export class VoxlManager {
     entry.errorCode = code
     entry.errorMessage = msg
     return {ok: false, code, error: msg}
+  }
+
+  private async probeRemoteReflexd(target: string): Promise<{port: number; token: string} | null> {
+    const r = await Host.run(
+      '/usr/bin/ssh',
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', target, '--', '/bin/sh', '-s'],
+      REMOTE_REFLEXD_RELAY_PROBE,
+      8192,
+      5000,
+    )
+    if (!r.ok || r.v.status !== 0) return null
+    const portMatch = /^PORT=(\d+)$/m.exec(r.v.out)
+    const tokMatch = /^TOKEN=(.+)$/m.exec(r.v.out)
+    if (!portMatch || !tokMatch) return null
+    const port = Number(portMatch[1])
+    const token = tokMatch[1]!.trim()
+    if (!Number.isFinite(port) || port <= 0 || !token) return null
+    return {port, token}
   }
 
   private drainLogs(entry: SidecarEntry, proc: ReturnType<typeof Bun.spawn>, stream: ReadableStream<Uint8Array>) {
@@ -771,6 +886,7 @@ export class VoxlManager {
     entry.state = stepVoxlLifecycle(entry.state, 'stop')
     entry.port = 0
     entry.secret = ''
+    entry.upstreamPrefix = ''
     entry.errorCode = code
     entry.errorMessage = message
   }
@@ -807,6 +923,7 @@ export class VoxlManager {
     entry.state = stepVoxlLifecycle(entry.state, 'stop')
     entry.port = 0
     entry.secret = ''
+    entry.upstreamPrefix = ''
     return true
   }
 
@@ -818,16 +935,17 @@ export class VoxlManager {
         this.killProcess(entry)
         entry.port = 0
         entry.secret = ''
+        entry.upstreamPrefix = ''
       }
     }
   }
 
-  getRunningUpstream(rawMachine: string): {machineId: string; port: number; secret: string} | null {
+  getRunningUpstream(rawMachine: string): {machineId: string; port: number; secret: string; prefix: string} | null {
     const id = normalizeMachineId(rawMachine)
     if (!id) return null
     const entry = this.entries.get(id)
     if (!entry || entry.state.phase !== 'running' || entry.port <= 0 || !entry.secret) return null
-    return {machineId: id, port: entry.port, secret: entry.secret}
+    return {machineId: id, port: entry.port, secret: entry.secret, prefix: entry.upstreamPrefix}
   }
 
   // Authenticated HTTP reverse proxy for /desktop/<machine>/<subpath>.
@@ -866,10 +984,11 @@ export class VoxlManager {
     if (entry) entry.lastActivityAt = Date.now()
 
     const url = new URL(req.url)
-    // Strip Reflex's own ?t= if present, never leaking Reflex's token to voxl.
+    // Strip Reflex's own ?t= / ?g= if present, never leaking credentials to voxl.
     url.searchParams.delete('t')
+    url.searchParams.delete('g')
     const qs = url.searchParams.toString()
-    const upstreamUrl = `http://127.0.0.1:${started.port}${subpath}${qs ? '?' + qs : ''}`
+    const upstreamUrl = `http://127.0.0.1:${started.port}${started.prefix}${subpath}${qs ? '?' + qs : ''}`
 
     const headers = new Headers()
     for (const [k, v] of req.headers.entries()) {
@@ -965,7 +1084,7 @@ export class VoxlManager {
 
     // Bun's WebSocket constructor accepts custom headers on server side.
     const WsCtor = WebSocket as unknown as new (url: string, opts: {headers: Record<string, string>}) => WebSocket
-    const upstream = new WsCtor(`ws://127.0.0.1:${started.port}/ws`, {
+    const upstream = new WsCtor(`ws://127.0.0.1:${started.port}${started.prefix}/ws`, {
       headers: {
         Authorization: `Bearer ${started.secret}`,
         Host: `127.0.0.1:${started.port}`,
@@ -1060,12 +1179,16 @@ export class VoxlManager {
     const up = this.getRunningUpstream(rawMachine)
     if (!up) return {ok: false, error: 'not running'}
     try {
-      const res = await fetch(`http://127.0.0.1:${up.port}/stats`, {
+      const targetUrl = up.prefix
+        ? `http://127.0.0.1:${up.port}/api/desktops/stats?machine=${LOCAL_DESKTOP_ID}`
+        : `http://127.0.0.1:${up.port}/stats`
+      const res = await fetch(targetUrl, {
         headers: {Authorization: `Bearer ${up.secret}`, Host: `127.0.0.1:${up.port}`},
         signal: AbortSignal.timeout(2000),
       })
       if (!res.ok) return {ok: false, error: `HTTP ${res.status}`}
       const data = (await res.json()) as Record<string, unknown>
+      if (up.prefix) return data
       return {ok: true, stats: data}
     } catch (err) {
       return {ok: false, error: String((err as Error)?.message ?? err)}

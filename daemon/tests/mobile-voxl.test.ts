@@ -18,7 +18,7 @@ import {
   VOXL_IDLE_LIMIT,
   VOXL_MAX_CRASHES,
 } from '../src/voxl-policy.ts'
-import {normalizeMachineId, parseTailscaleServeUrl, supportsDesktopGrant} from '../src/voxl.ts'
+import {normalizeMachineId, parseTailscaleServeUrl, REMOTE_VOXL_LAUNCHER, supportsDesktopGrant} from '../src/voxl.ts'
 
 const tempDirs: string[] = []
 const activeDaemons: Daemon[] = []
@@ -610,5 +610,57 @@ process.on('SIGTERM', () => {
     expect(supportsDesktopGrant('1.0.0')).toBe(true)
     expect(supportsDesktopGrant('0.1.142')).toBe(false)
     expect(supportsDesktopGrant('')).toBe(false)
+  })
+
+  test('REMOTE_VOXL_LAUNCHER stays alive while stdin stays open and kills voxl on EOF (no status 143 bug)', async () => {
+    const binDir = makeTempDir('reflex-remote-launcher-')
+    const outPath = join(binDir, 'seen.txt')
+    const fakeVoxl = join(binDir, 'voxl')
+    writeFileSync(
+      fakeVoxl,
+      `#!/bin/sh
+printf '%s|%s\n' "$VOXL_PASSWORD" "$*" > ${JSON.stringify(outPath)}
+sleep 30
+`,
+    )
+    chmodSync(fakeVoxl, 0o755)
+
+    const proc = Bun.spawn(
+      ['/bin/sh', '-c', REMOTE_VOXL_LAUNCHER, 'reflex-voxl', '45123', 'Mini — Reflex', '0'],
+      {
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: {...process.env, HOME: binDir, PATH: `${binDir}:/usr/bin:/bin`},
+      },
+    )
+    const sink = proc.stdin as import('bun').FileSink
+    sink.write('pw-super-secret\n')
+    await sink.flush()
+
+    // Must remain alive (previous POSIX background-stdin bug exited immediately with status 143).
+    let exitedEarly = false
+    const race = await Promise.race([
+      proc.exited.then((code) => {
+        exitedEarly = true
+        return code
+      }),
+      new Promise<null>((r) => setTimeout(() => r(null), 500)),
+    ])
+    expect(exitedEarly).toBe(false)
+    expect(race).toBeNull()
+
+    const seen = readFileSync(outPath, 'utf8').trim()
+    expect(seen.startsWith('pw-super-secret|')).toBe(true)
+    expect(seen).toContain('--port=45123')
+    expect(seen).not.toContain('--password')
+
+    // Closing stdin (simulating SSH disconnect/stop) must terminate remote voxl promptly.
+    await sink.end()
+    const exitCode = await Promise.race([
+      proc.exited,
+      new Promise<number>((r) => setTimeout(() => r(-1), 3000)),
+    ])
+    expect(exitCode).not.toBe(-1)
   })
 })
