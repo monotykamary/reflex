@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLink.shared.start()
         RemoteIndex.shared.start()
         Store.shared.start()
+        CameraSinkBridge.shared.start()
         TailnetState.shared.refresh(autoEnsureHTTPS: Settings.shared.remote)
         setupMainMenu()
         setupStatusItem()
@@ -762,7 +763,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closeMenuPanel()
         }
         let mine = [strip, side, railKeys, inbox, pairing].compactMap { $0 }
-        if let window, mine.contains(where: { $0 === window }) { return }
+        if DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false),
+           window == nil || window !== desktops {
+            hideDesktops()
+        }
+        if let window, window === desktops, DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false) {
+            hideDesktops()
+            return
+        }
+        if let window, mine.contains(where: { $0 === window }) || window === desktops { return }
         if InboxModel.shared.shown, !(inboxRect()?.contains(p) ?? false) {
             hideInbox()
         }
@@ -863,6 +872,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSRect(x: w.frame.maxX - m.width, y: w.frame.maxY - h, width: m.width, height: h)
     }
 
+    /// The visible Desktops card inside its padded transparent panel.
+    private func desktopsRect() -> NSRect? {
+        guard let w = desktops, w.isVisible else { return nil }
+        let s = DesktopsModel.shared.cardSize
+        guard s.width > 0, s.height > 0 else { return w.frame }
+        return NSRect(x: w.frame.maxX - 16 - s.width, y: w.frame.maxY - 16 - s.height, width: s.width, height: s.height)
+    }
+
     func dismissOverlays() {
         edge.hide(returnFocus: false)
         closeMenuPanel()
@@ -890,6 +907,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gate(strip, r.column)
         gate(side, r.side)
         if let ib = inbox, ib.isVisible { gate(ib, inboxRect()) }
+        if let dk = desktops, dk.isVisible { gate(dk, desktopsRect()) }
         if let mp = menuPanel, mp.isVisible { gate(mp, menuRect()) }
     }
 

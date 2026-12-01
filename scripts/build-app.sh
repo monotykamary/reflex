@@ -82,6 +82,37 @@ cp integrations/skills/reflex/SKILL.md "$app/Contents/Resources/integrations/ski
 # The commit itself is kept in ReflexCommit.
 build_number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)
 commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+version=$(cat "$root/VERSION")
+
+# CoreMediaIO Camera System Extension ("Reflex Camera")
+cam_bin="$(dirname "$bin")/ReflexCamera"
+if [ -x "$cam_bin" ]; then
+  cam_ext="$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
+  mkdir -p "$cam_ext/Contents/MacOS"
+  cp "$cam_bin" "$cam_ext/Contents/MacOS/dev.reflex.app.camera"
+  cat > "$cam_ext/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.reflex.app.camera</string>
+  <key>CFBundleName</key><string>Reflex Camera</string>
+  <key>CFBundleDisplayName</key><string>Reflex Camera</string>
+  <key>CFBundleExecutable</key><string>dev.reflex.app.camera</string>
+  <key>CFBundlePackageType</key><string>SYSX</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build_number</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>NSSystemExtensionUsageDescription</key><string>Provides the Reflex Camera virtual webcam so your phone or remote Mac camera can be used in meetings.</string>
+  <key>CMIOExtension</key>
+  <dict>
+    <key>CMIOExtensionMachServiceName</key><string>35R8MS8N5Q.dev.reflex.app.camera</string>
+  </dict>
+</dict>
+</plist>
+EOF
+fi
+
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -92,7 +123,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>Reflex</string>
   <key>CFBundleExecutable</key><string>Reflex</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$(cat "$root/VERSION")</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$build_number</string>
   <key>ReflexCommit</key><string>$commit</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -107,6 +138,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 codesign --force --sign - "$app/Contents/Frameworks/Sparkle.framework"
+if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension" ]; then
+  codesign --force --sign - "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
+fi
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflexd"
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflex-keys"
 codesign --force --sign - "$app"

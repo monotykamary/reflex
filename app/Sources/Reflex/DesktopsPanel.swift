@@ -12,6 +12,7 @@ final class DesktopsModel: ObservableObject {
     static let shared = DesktopsModel()
 
     @Published var shown = false
+    @Published var cardSize: CGSize = .zero
     @Published private(set) var items: [Client.DesktopInfo] = []
     @Published private(set) var loading = false
     @Published var launching: Set<String> = []
@@ -65,13 +66,14 @@ final class DesktopsModel: ObservableObject {
 struct DesktopsCard: View {
     @ObservedObject var model = DesktopsModel.shared
     @ObservedObject var o = Onboarding.shared
+    @ObservedObject var camExt = CameraExtensionManager.shared
     @ObservedObject var tailnet = TailnetState.shared
     var openQR: () -> Void
     var openSetup: () -> Void
     var done: () -> Void
 
     private var missingAny: Bool {
-        !o.voxlInstalled || !o.screenRecording || !o.trusted || !o.blackHoleReady || !o.micAllowed || (tailnet.current != nil && tailnet.httpsURL == nil)
+        !o.voxlInstalled || !o.screenRecording || !o.trusted || !o.blackHoleReady || !o.cameraExtensionReady || !o.micAllowed || (tailnet.current != nil && tailnet.httpsURL == nil)
     }
 
     var body: some View {
@@ -134,10 +136,6 @@ struct DesktopsCard: View {
                             onStream: {
                                 done()
                                 DesktopStream.open(d.id, title: d.name)
-                            },
-                            onBrowser: {
-                                done()
-                                DesktopStream.openInBrowser(d.id)
                             },
                             onStop: { model.stop(d.id) }
                         )
@@ -220,6 +218,24 @@ struct DesktopsCard: View {
                             ) { o.installBlackHole() }
                         }
                     }
+                    if !o.cameraExtensionReady {
+                        if camExt.pendingApproval {
+                            setupRow(
+                                ok: false,
+                                title: "Reflex Camera",
+                                detail: "Approve in System Settings → Camera Extensions",
+                                actionTitle: "Approve…"
+                            ) { o.openCameraExtensionSettings() }
+                        } else {
+                            setupRow(
+                                ok: false,
+                                title: "Reflex Camera",
+                                detail: camExt.lastError ?? (camExt.activating ? "Activating virtual webcam…" : "Phone & remote camera passthrough"),
+                                actionTitle: camExt.activating ? "Enabling…" : "Enable",
+                                disabled: camExt.activating
+                            ) { o.enableCameraExtension() }
+                        }
+                    }
                     if !o.micAllowed {
                         setupRow(
                             ok: false,
@@ -273,6 +289,7 @@ struct DesktopsCard: View {
         .padding(16)
         .frame(width: 376)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { model.cardSize = $0 }
         .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
     }
@@ -281,6 +298,7 @@ struct DesktopsCard: View {
         var parts: [String] = []
         if let v = o.voxlVersion { parts.append("voxl \(v)") } else { parts.append("voxl") }
         if let bh = o.blackHoleDeviceName { parts.append(bh) }
+        if o.cameraExtensionReady { parts.append("Reflex Camera") }
         if tailnet.httpsURL != nil { parts.append("HTTPS") }
         return "Ready · " + parts.joined(separator: " · ")
     }
@@ -333,7 +351,6 @@ private struct DesktopMachineRow: View {
     var isLaunching: Bool
     var isStopping: Bool
     var onStream: () -> Void
-    var onBrowser: () -> Void
     var onStop: () -> Void
 
     private var iconName: String {
@@ -415,21 +432,11 @@ private struct DesktopMachineRow: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(Ink.text)
-                            .padding(.horizontal, 11).padding(.vertical, 5)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
                             .rayPill(Capsule())
                     }
                     .buttonStyle(Pressable())
                     .disabled(isLaunching)
-
-                    Button(action: onBrowser) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Ink.dim)
-                            .frame(width: 26, height: 26)
-                            .rayPill(Circle())
-                    }
-                    .buttonStyle(Pressable())
-                    .help("Open in Browser")
                 }
                 .layoutPriority(1)
             }

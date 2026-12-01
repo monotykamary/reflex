@@ -559,6 +559,8 @@
     $('dviewBar').hidden = false
     hideDvPill()
     $('dvMic').hidden = true
+    $('dvCam').hidden = true
+    $('dvCamFlip').hidden = true
     $('dvHoldKeys').classList.remove('on')
     syncDesktopSwitcher()
     updateDesktopViewerStats()
@@ -640,7 +642,11 @@
       $('dvMic').hidden = !msg.micAvailable
       $('dvMic').classList.toggle('mic-on', Boolean(msg.micOn))
       $('dvMic').textContent = msg.micOn ? '● Mic On' : 'Mic'
-      $('dvPillMicDot').hidden = !msg.micOn
+      $('dvCam').hidden = !msg.camAvailable
+      $('dvCam').classList.toggle('cam-on', Boolean(msg.camOn))
+      $('dvCam').textContent = msg.camStarting ? 'Cam…' : msg.camOn ? '● Cam On' : 'Cam'
+      $('dvCamFlip').hidden = !msg.camOn || !msg.camCanFlip
+      $('dvPillMicDot').hidden = !msg.micOn && !msg.camOn
       $('dvTrackpad').classList.toggle('on', Boolean(msg.trackpadOn))
       $('dvTrackpad').textContent = msg.trackpadOn ? 'Trackpad On' : 'Trackpad'
       dvHoldOpen = Boolean(msg.holdBarOpen)
@@ -680,6 +686,8 @@
     else toast(res.error || 'Failed to switch Mac', {bad: true})
   }
   $('dvMic').onclick = () => postToDesktopFrame({type: 'reflex:click-mic'})
+  $('dvCam').onclick = () => postToDesktopFrame({type: 'reflex:click-cam'})
+  $('dvCamFlip').onclick = () => postToDesktopFrame({type: 'reflex:click-cam-flip'})
   $('dvTrackpad').onclick = () => postToDesktopFrame({type: 'reflex:click-tp'})
   $('dvHoldKeys').onclick = () => {
     dvHoldOpen = !dvHoldOpen

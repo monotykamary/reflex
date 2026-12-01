@@ -32,7 +32,24 @@ codesign --force --options runtime $stamp --sign "$identity" "$fw/Updater.app"
 codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Frameworks/Sparkle.framework"
 codesign --force --options runtime $stamp --entitlements scripts/bun.entitlements --sign "$identity" "$app/Contents/Resources/reflexd"
 codesign --force --options runtime $stamp --entitlements scripts/bun.entitlements --sign "$identity" "$app/Contents/Resources/reflex-keys"
-codesign --force --options runtime $stamp --entitlements scripts/Reflex.entitlements --sign "$identity" "$app"
+
+# Embed Developer ID provisioning profiles and sign the Reflex Camera CMIOExtension
+# when signing with a Developer ID certificate.
+app_entitlements="scripts/Reflex.entitlements"
+cam_ext="$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
+prov_app="${PROVISION_APP:-$HOME/.config/reflex/signing/Reflex.provisionprofile}"
+prov_cam="${PROVISION_CAMERA:-$HOME/.config/reflex/signing/ReflexCamera.provisionprofile}"
+if [ "$identity" != "-" ] && [ -f "$prov_app" ] && [ -f "$prov_cam" ] && [ -d "$cam_ext" ]; then
+  echo "embedding Developer ID profiles for Reflex Camera CMIOExtension"
+  cp "$prov_cam" "$cam_ext/Contents/embedded.provisionprofile"
+  cp "$prov_app" "$app/Contents/embedded.provisionprofile"
+  codesign --force --options runtime $stamp --entitlements scripts/ReflexCamera.entitlements --sign "$identity" "$cam_ext"
+  app_entitlements="scripts/Reflex.DeveloperID.entitlements"
+elif [ -d "$cam_ext" ]; then
+  codesign --force --options runtime $stamp --sign "$identity" "$cam_ext"
+fi
+
+codesign --force --options runtime $stamp --entitlements "$app_entitlements" --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 
 dmg=build/Reflex-$version.dmg

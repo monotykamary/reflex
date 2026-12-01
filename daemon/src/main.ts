@@ -14,6 +14,7 @@ import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
+import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreStreamClient} from './core-stream.ts'
 import * as Ix from './folders.ts'
@@ -34,7 +35,7 @@ import * as R from './route.ts'
 import {isEmpty, lines, orElse, readU32, showU32, trim} from './str.ts'
 import * as Term from './term.ts'
 import {TermWsSession} from './term-ws.ts'
-import {normalizeMachineId, VoxlManager, type VoxlWsBridge} from './voxl.ts'
+import {LOCAL_DESKTOP_ID, normalizeMachineId, VoxlManager, type VoxlWsBridge} from './voxl.ts'
 
 // Config
 // ------
@@ -210,6 +211,8 @@ export type WsData =
   | {kind: 'state'}
   | {kind: 'term'; pane: string; cols: number; rows: number; session?: TermWsSession}
   | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
+  | {kind: 'cam-local'; role: CamRole}
+  | {kind: 'cam-remote'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
 
 export class Daemon {
   readonly actor: Actor
@@ -217,6 +220,7 @@ export class Daemon {
   readonly gate: GateRuntime
   readonly coreStream: CoreStreamClient
   readonly voxl: VoxlManager
+  readonly cam = new CameraRelay()
   private rawAgents: Agent[] = []
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
@@ -1215,6 +1219,15 @@ export class Daemon {
       return new Response('Upgrade failed', {status: 400})
     }
 
+    // Camera passthrough WebSocket (/ws/cam?role=source|sink)
+    if (pathname === '/ws/cam') {
+      if (!auth.authenticated) return new Response('Unauthorized', {status: 401})
+      if (auth.cookieAuth && !auth.sameOrigin) return new Response('Forbidden', {status: 403})
+      const role: CamRole = url.searchParams.get('role') === 'sink' ? 'sink' : 'source'
+      if (server.upgrade(req, {data: {kind: 'cam-local', role}})) return undefined
+      return new Response('Upgrade failed', {status: 400})
+    }
+
     // Authenticated reverse proxy to on-demand voxl sidecars (/desktop/<machine>/*)
     const desktopMatch = /^\/desktop\/([^/]+)(\/.*)?$/.exec(pathname)
     if (desktopMatch) {
@@ -1239,6 +1252,16 @@ export class Daemon {
       }
       if (rest === '/ws' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
         if (server.upgrade(req, {data: {kind: 'voxl', machine: rawMachine, auth}})) return undefined
+        return new Response('Upgrade failed', {status: 400})
+      }
+      if (rest === '/cam' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        const machineId = normalizeMachineId(rawMachine)
+        if (!machineId) return new Response('Invalid machine', {status: 400})
+        if (machineId === LOCAL_DESKTOP_ID) {
+          if (server.upgrade(req, {data: {kind: 'cam-local', role: 'source'}})) return undefined
+        } else {
+          if (server.upgrade(req, {data: {kind: 'cam-remote', machine: machineId, auth}})) return undefined
+        }
         return new Response('Upgrade failed', {status: 400})
       }
       return this.voxl.proxyHttp(req, rawMachine, rest, auth)
@@ -1350,6 +1373,16 @@ export class Daemon {
             void this.voxl.attachWebSocket(ws, d.machine, d.auth).then((bridge) => {
               d.bridge = bridge
             })
+            return
+          }
+          if (d.kind === 'cam-local') {
+            this.cam.attach(ws, d.role)
+            return
+          }
+          if (d.kind === 'cam-remote') {
+            void this.voxl.attachCameraWebSocket(ws, d.machine, d.auth).then((bridge) => {
+              d.bridge = bridge
+            })
           }
         },
         message: (ws, message) => {
@@ -1368,6 +1401,14 @@ export class Daemon {
           }
           if (d.kind === 'voxl' && d.bridge) {
             this.voxl.forwardClientWsMessage(d.bridge, message)
+            return
+          }
+          if (d.kind === 'cam-local') {
+            this.cam.onMessage(ws, d.role, message)
+            return
+          }
+          if (d.kind === 'cam-remote' && d.bridge) {
+            this.voxl.forwardClientWsMessage(d.bridge, message)
           }
         },
         close: (ws) => {
@@ -1382,6 +1423,15 @@ export class Daemon {
             return
           }
           if (d.kind === 'voxl' && d.bridge) {
+            this.voxl.closeWebSocket(d.bridge)
+            d.bridge = null
+            return
+          }
+          if (d.kind === 'cam-local') {
+            this.cam.detach(ws, d.role)
+            return
+          }
+          if (d.kind === 'cam-remote' && d.bridge) {
             this.voxl.closeWebSocket(d.bridge)
             d.bridge = null
           }

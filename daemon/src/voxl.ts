@@ -190,6 +190,7 @@ export type VoxlWsBridge = {
   upstream: WebSocket | null
   queued: Array<string | Uint8Array>
   closed: boolean
+  isCamera?: boolean
 }
 
 export function normalizeMachineId(raw: string): string {
@@ -1206,10 +1207,108 @@ export class VoxlManager {
       bridge.upstream = null
     }
     const entry = this.entries.get(bridge.machineId)
-    if (entry) {
+    if (entry && !bridge.isCamera) {
       entry.state = stepVoxlLifecycle(entry.state, 'viewer_leave')
       entry.lastActivityAt = Date.now()
     }
+  }
+
+  async attachCameraWebSocket(
+    clientWs: ServerWebSocket<unknown>,
+    rawMachine: string,
+    auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean},
+  ): Promise<VoxlWsBridge | null> {
+    const id = normalizeMachineId(rawMachine)
+    if (!id || id === LOCAL_DESKTOP_ID) {
+      clientWs.close(1008, 'invalid remote machine')
+      return null
+    }
+    const started = await this.ensureStarted(id)
+    if (!started.ok) {
+      clientWs.close(1011, started.error.slice(0, 120))
+      return null
+    }
+    const allowed = canProxyDesktopRequest({
+      authenticated: auth.authenticated,
+      cookieAuth: auth.cookieAuth,
+      sameOrigin: auth.sameOrigin,
+      machineValid: Boolean(id),
+      hasPerLaunchSecret: started.secret.length > 0,
+      loopbackUpstream: started.port > 0,
+    })
+    if (!allowed) {
+      clientWs.close(1008, 'forbidden')
+      return null
+    }
+    if (!started.prefix) {
+      clientWs.close(1011, 'remote reflexd camera relay unavailable')
+      return null
+    }
+
+    const bridge: VoxlWsBridge = {
+      machineId: id,
+      upstream: null,
+      queued: [],
+      closed: false,
+      isCamera: true,
+    }
+
+    const WsCtor = WebSocket as unknown as new (url: string, opts: {headers: Record<string, string>}) => WebSocket
+    const upstream = new WsCtor(`ws://127.0.0.1:${started.port}/ws/cam?role=source`, {
+      headers: {
+        Authorization: `Bearer ${started.secret}`,
+        Host: `127.0.0.1:${started.port}`,
+      },
+    })
+    upstream.binaryType = 'arraybuffer'
+    bridge.upstream = upstream
+
+    upstream.addEventListener('open', () => {
+      if (bridge.closed) {
+        try {
+          upstream.close()
+        } catch {}
+        return
+      }
+      const pending = bridge.queued
+      bridge.queued = []
+      for (const msg of pending) {
+        try {
+          upstream.send(msg)
+        } catch {}
+      }
+    })
+
+    upstream.addEventListener('message', (ev) => {
+      if (bridge.closed) return
+      try {
+        if (typeof ev.data === 'string') clientWs.sendText(ev.data)
+        else if (ev.data instanceof ArrayBuffer) clientWs.sendBinary(new Uint8Array(ev.data))
+        else if (ArrayBuffer.isView(ev.data)) clientWs.sendBinary(new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength))
+      } catch {
+        this.closeWebSocket(bridge)
+      }
+    })
+
+    upstream.addEventListener('close', (ev) => {
+      if (!bridge.closed) {
+        this.closeWebSocket(bridge)
+        try {
+          clientWs.close(ev.code >= 1000 && ev.code < 5000 ? ev.code : 1000, ev.reason || '')
+        } catch {}
+      }
+    })
+
+    upstream.addEventListener('error', () => {
+      if (!bridge.closed) {
+        this.closeWebSocket(bridge)
+        try {
+          clientWs.close(1011, 'upstream error')
+        } catch {}
+      }
+    })
+
+    return bridge
   }
 
   async stats(rawMachine: string): Promise<Record<string, unknown>> {
