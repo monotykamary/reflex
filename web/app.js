@@ -1300,11 +1300,10 @@
           <div class="ds-adv-wrap">
             <button type="button" class="ds-adv-toggle" data-ds-adv-toggle aria-expanded="${desktopAdvOpen}">
               <span>Advanced Encoder &amp; Capture Settings</span>
-              <span>${desktopAdvOpen ? '▴' : '▾'}</span>
+              <svg class="ds-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
             </button>
-            ${
-              desktopAdvOpen
-                ? `<div class="ds-adv-grid">
+            <div data-ds-adv-body${desktopAdvOpen ? '' : ' hidden'}>
+              <div class="ds-adv-grid">
                     <label class="ds-field"><span>x264 Preset</span>
                       <select class="ds-select" data-ds-field="preset">${optList(
                         [
@@ -1431,9 +1430,8 @@
                   <div class="ds-adv-foot">
                     <div class="ds-flags">${esc(desktopSettingsArgs.join(' '))}</div>
                     <button type="button" class="btn sm" data-ds-profile="sharp">Reset to Sharp</button>
-                  </div>`
-                : ''
-            }
+                  </div>
+            </div>
           </div>
         </div>
       </div>`
@@ -2454,9 +2452,13 @@
       void saveDesktopSettings({[key]: !desktopSettings[key]})
       return
     }
-    if (target.closest('[data-ds-adv-toggle]')) {
+    const advBtn = target.closest('[data-ds-adv-toggle]')
+    if (advBtn) {
       desktopAdvOpen = !desktopAdvOpen
-      render(true)
+      advBtn.setAttribute('aria-expanded', String(desktopAdvOpen))
+      const advBody = advBtn.parentElement?.querySelector('[data-ds-adv-body]')
+      if (advBody) advBody.hidden = !desktopAdvOpen
+      else render(true)
       return
     }
 
