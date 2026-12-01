@@ -1441,6 +1441,15 @@ describe('web client runtime boot smoke tests', () => {
       nativeFocusCalls++
     }
     const surfaceEl = makeStubEl('surface', 'div')
+    let surfaceFocusCalls = 0
+    surfaceEl.focus = () => {
+      surfaceFocusCalls++
+    }
+    const surfaceDispatched: any[] = []
+    surfaceEl.dispatchEvent = (ev: any) => {
+      surfaceDispatched.push(ev)
+      return true
+    }
     const pointerEl = makeStubEl('pointer', 'div')
     const byId: Record<string, any> = {
       tools: toolsEl,
@@ -1450,6 +1459,8 @@ describe('web client runtime boot smoke tests', () => {
       surface: surfaceEl,
       pointer: pointerEl,
     }
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+    const createdById: Record<string, any> = {}
     const ctx: any = {
       console,
       Map,
@@ -1493,11 +1504,26 @@ describe('web client runtime boot smoke tests', () => {
         documentElement: makeStubEl('html', 'html'),
         activeElement: null,
         fullscreenElement: null,
-        createElement: (tag: string) => makeStubEl('', tag),
-        getElementById: (id: string) => byId[id] ?? null,
+        createElement: (tag: string) => {
+          const el = makeStubEl('', tag)
+          const origListeners: Record<string, Array<(e: any) => void>> = {}
+          el._listeners = origListeners
+          el.addEventListener = (type: string, fn: (e: any) => void) => {
+            ;(origListeners[type] ||= []).push(fn)
+          }
+          const origAppend = bodyEl.appendChild
+          bodyEl.appendChild = (child: any) => {
+            if (child?.id) createdById[child.id] = child
+            return origAppend(child)
+          }
+          return el
+        },
+        getElementById: (id: string) => byId[id] ?? createdById[id] ?? null,
         addEventListener() {},
       },
-      addEventListener() {},
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(winListeners[type] ||= []).push(fn)
+      },
       removeEventListener() {},
     }
     ctx.window = ctx
@@ -1515,5 +1541,146 @@ describe('web client runtime boot smoke tests', () => {
     expect(bodyEl.classList.contains('reflex-android')).toBe(true)
     kbdEl.focus({preventScroll: true})
     expect(nativeFocusCalls).toBe(0)
+
+    // Mouse pointerdown on #surface focuses #surface (not #kbd) so physical keyboards type immediately
+    for (const fn of winListeners.pointerdown ?? []) {
+      fn({pointerType: 'mouse', target: surfaceEl, clientX: 500, clientY: 500})
+    }
+    expect(surfaceFocusCalls).toBeGreaterThan(0)
+    expect(nativeFocusCalls).toBe(0)
+
+    // Physical key pressed while a <button> inside #rx-bar holds focus must NOT be dropped
+    const barBtn = makeStubEl('', 'button')
+    barBtn.closest = (sel: string) => (sel === '#rx-bar' ? createdById['rx-bar'] ?? {} : null)
+    for (const fn of winListeners.keydown ?? []) {
+      fn({
+        type: 'keydown',
+        target: barBtn,
+        key: 'a',
+        code: 'KeyA',
+        location: 0,
+        repeat: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    expect(surfaceDispatched.length).toBe(1)
+    expect(surfaceDispatched[0].key).toBe('a')
+    expect(surfaceDispatched[0].code).toBe('KeyA')
+
+    // Android IME physical keyboard emitting key='Unidentified' with code='KeyH' (shifted & unshifted)
+    // and code='Digit1' + Shift must resolve to real printable characters on #surface
+    for (const [code, shiftKey, expected] of [
+      ['KeyH', false, 'h'],
+      ['KeyH', true, 'H'],
+      ['Digit1', true, '!'],
+      ['Enter', false, 'Enter'],
+      ['Numpad5', false, '5'],
+      ['F5', false, 'F5'],
+    ] as const) {
+      for (const fn of winListeners.keydown ?? []) {
+        fn({
+          type: 'keydown',
+          target: surfaceEl,
+          key: 'Unidentified',
+          code,
+          location: 0,
+          repeat: false,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey,
+          isComposing: false,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        })
+      }
+      expect(surfaceDispatched[surfaceDispatched.length - 1].key).toBe(expected)
+      expect(surfaceDispatched[surfaceDispatched.length - 1].code).toBe(code)
+    }
+
+    // Enabling Mac keyboard mode (⌘↔⌃) swaps MetaLeft -> ControlLeft (cancelling voxl's Android Cmd/Ctrl swap)
+    // and swaps metaKey/ctrlKey on chorded keys like ⌘+V even when targeting #surface directly
+    const rxBar = createdById['rx-bar']
+    expect(rxBar).toBeDefined()
+    const fakeSwapToggle = {dataset: {rx: 'swap-mod'}, closest: () => ({dataset: {rx: 'swap-mod'}})}
+    for (const fn of rxBar._listeners.click ?? []) {
+      fn({target: fakeSwapToggle, stopPropagation() {}})
+    }
+    for (const fn of winListeners.keydown ?? []) {
+      fn({
+        type: 'keydown',
+        target: surfaceEl,
+        key: 'Meta',
+        code: 'MetaLeft',
+        location: 1,
+        repeat: false,
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+      fn({
+        type: 'keydown',
+        target: surfaceEl,
+        key: 'v',
+        code: 'KeyV',
+        location: 0,
+        repeat: false,
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    const metaEv = surfaceDispatched[surfaceDispatched.length - 2]
+    const pasteEv = surfaceDispatched[surfaceDispatched.length - 1]
+    expect(metaEv.code).toBe('ControlLeft')
+    expect(metaEv.key).toBe('Control')
+    expect(pasteEv.code).toBe('KeyV')
+    expect(pasteEv.ctrlKey).toBe(true)
+    expect(pasteEv.metaKey).toBe(false)
+
+    // Explicitly clicking Keyboard button in #rx-bar unlocks #kbd and calls native focus()
+    const fakeKbdToggle = {dataset: {rx: 'kbd'}, closest: () => ({dataset: {rx: 'kbd'}})}
+    for (const fn of rxBar._listeners.click ?? []) {
+      fn({target: fakeKbdToggle, stopPropagation() {}})
+    }
+    expect(kbdEl.disabled).toBe(false)
+    expect(kbdEl.readOnly).toBe(false)
+    expect(kbdEl.getAttribute('inputmode')).toBe('text')
+    expect(nativeFocusCalls).toBe(1)
+
+    // When #kbd is actively open (target === kbd), Unidentified soft-keyboard keydowns must NOT be rewritten
+    const beforeSoftCount = surfaceDispatched.length
+    for (const fn of winListeners.keydown ?? []) {
+      fn({
+        type: 'keydown',
+        target: kbdEl,
+        key: 'Unidentified',
+        code: 'KeyH',
+        location: 0,
+        repeat: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    expect(surfaceDispatched.length).toBe(beforeSoftCount)
   })
 })
