@@ -1594,6 +1594,20 @@ private struct PhonePane: View {
                         }
                     }
                 }
+                CheckRow(ok: Onboarding.shared.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
+                         detail: Onboarding.shared.cameraExtensionDetail,
+                         showAccessory: true) {
+                    if Onboarding.shared.cameraExtensionReady {
+                        Button("Extensions…") { Onboarding.shared.openCameraExtensionSettings() }
+                    } else if CameraExtensionManager.shared.pendingApproval {
+                        Button("Approve…") { Onboarding.shared.openCameraExtensionSettings() }
+                    } else {
+                        Button(CameraExtensionManager.shared.activating ? "Enabling…" : "Enable") {
+                            Onboarding.shared.enableCameraExtension()
+                        }
+                        .disabled(CameraExtensionManager.shared.activating)
+                    }
+                }
                 CheckRow(ok: Onboarding.shared.micAllowed, title: "Microphone",
                          detail: Onboarding.shared.micAllowed
                              ? "Allowed: native desktop viewer can send your mic to another Mac."
@@ -1755,6 +1769,20 @@ private struct SetupPane: View {
                                 .disabled(o.working != nil)
                                 .help("Downloads verified BlackHole 2ch pkg and reloads CoreAudio")
                         }
+                    }
+                }
+                CheckRow(ok: o.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
+                         detail: o.cameraExtensionDetail,
+                         showAccessory: true) {
+                    if o.cameraExtensionReady {
+                        Button("Extensions…") { o.openCameraExtensionSettings() }
+                    } else if CameraExtensionManager.shared.pendingApproval {
+                        Button("Approve…") { o.openCameraExtensionSettings() }
+                    } else {
+                        Button(CameraExtensionManager.shared.activating ? "Enabling…" : "Enable") {
+                            o.enableCameraExtension()
+                        }
+                        .disabled(CameraExtensionManager.shared.activating)
                     }
                 }
                 CheckRow(ok: o.micAllowed, title: "Microphone",

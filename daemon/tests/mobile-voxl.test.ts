@@ -1008,4 +1008,140 @@ describe('web client runtime boot smoke tests', () => {
       if (isTouch) expect(kbdEl.getAttribute('inputmode')).toBe('none')
     }
   })
+
+  test('web/styles.css hides both native and xterm 6.0 DOM scrollbars in terminal preview', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+    expect(css).toContain('.term-stage .xterm .xterm-viewport')
+    expect(css).toContain('scrollbar-width: none')
+    expect(css).toContain('.term-stage .xterm .xterm-scrollable-element > .scrollbar')
+  })
+
+  test('CameraRelay forwards frames from source to sink, drops deltas under backpressure, and sends stop on close', async () => {
+    const {CameraRelay, CAM_FRAME_H264_KEY, CAM_FRAME_H264_DELTA, CAM_FRAME_JPEG} = await import('../src/cam-relay.ts')
+    const relay = new CameraRelay()
+
+    const sinkTexts: string[] = []
+    const sinkBins: Uint8Array[] = []
+    let sinkBuffered = 0
+    const fakeSink: any = {
+      sendText: (t: string) => sinkTexts.push(t),
+      sendBinary: (b: Uint8Array) => sinkBins.push(new Uint8Array(b)),
+      getBufferedAmount: () => sinkBuffered,
+      close() {},
+    }
+
+    const srcTexts: string[] = []
+    let srcClosed = false
+    const fakeSource: any = {
+      sendText: (t: string) => srcTexts.push(t),
+      sendBinary() {},
+      getBufferedAmount: () => 0,
+      close: () => {
+        srcClosed = true
+      },
+    }
+
+    relay.attach(fakeSink, 'sink')
+    relay.onMessage(fakeSink, 'sink', JSON.stringify({type: 'status', ready: true}))
+    expect(relay.status()).toEqual({sinkConnected: true, ready: true, active: false})
+
+    relay.attach(fakeSource, 'source')
+    expect(relay.status()).toEqual({sinkConnected: true, ready: true, active: true})
+    expect(srcTexts.some((t) => t.includes('"ready":true'))).toBe(true)
+
+    relay.onMessage(fakeSource, 'source', JSON.stringify({type: 'start', codec: 'h264', width: 1280, height: 720, fps: 30}))
+    expect(sinkTexts[0]).toContain('"start"')
+
+    // Keyframe + delta pass normally
+    const keyPkt = new Uint8Array([CAM_FRAME_H264_KEY, 0, 0, 0, 1, 0, 0, 0, 1, 0x67])
+    const deltaPkt = new Uint8Array([CAM_FRAME_H264_DELTA, 0, 0, 0, 2, 0, 0, 0, 1, 0x41])
+    const jpegPkt = new Uint8Array([CAM_FRAME_JPEG, 0, 0, 0, 3, 0xff, 0xd8, 0xff])
+    relay.onMessage(fakeSource, 'source', keyPkt)
+    relay.onMessage(fakeSource, 'source', deltaPkt)
+    expect(sinkBins.length).toBe(2)
+
+    // Under backpressure (>512KB), delta is dropped while keyframe and JPEG still deliver
+    sinkBuffered = 1024 * 1024
+    relay.onMessage(fakeSource, 'source', deltaPkt)
+    expect(sinkBins.length).toBe(2)
+    relay.onMessage(fakeSource, 'source', jpegPkt)
+    expect(sinkBins.length).toBe(3)
+
+    // New source supersedes old source cleanly
+    const fakeSource2: any = {sendText() {}, sendBinary() {}, getBufferedAmount: () => 0, close() {}}
+    relay.attach(fakeSource2, 'source')
+    expect(srcClosed).toBe(true)
+    expect(sinkTexts[sinkTexts.length - 1]).toBe('{"type":"stop"}')
+
+    relay.detach(fakeSource2, 'source')
+    expect(relay.status().active).toBe(false)
+    relay.detach(fakeSink, 'sink')
+    expect(relay.status()).toEqual({sinkConnected: false, ready: false, active: false})
+  })
+
+  test('live /ws/cam sink and /desktop/this-mac/cam source relay with auth', async () => {
+    if (!(await canLoopback())) {
+      console.log('skipping loopback camera relay test inside restricted sandbox')
+      return
+    }
+    const dataDir = makeTempDir('reflex-cam-data-')
+    const webDir = makeTempDir('reflex-cam-web-')
+    const token = 'reflex-cam-token-123456'
+    const d = new Daemon(makeCfg(dataDir, webDir, token))
+    activeDaemons.push(d)
+    const server = d.startServer(0, '127.0.0.1')
+    activeServers.push(server)
+    const base = `http://127.0.0.1:${server.port}`
+
+    // Unauthenticated rejected
+    const unauth = await fetch(`${base}/ws/cam?role=source`)
+    expect(unauth.status).toBe(401)
+
+    // Connect sink (simulating Reflex.app)
+    const sinkReceived: Array<string | Uint8Array> = []
+    const sinkWs = new WebSocket(`ws://127.0.0.1:${server.port}/ws/cam?role=sink`, {
+      headers: {authorization: `Bearer ${token}`},
+    })
+    sinkWs.binaryType = 'arraybuffer'
+    await new Promise<void>((resolve, reject) => {
+      sinkWs.addEventListener('open', () => resolve(), {once: true})
+      sinkWs.addEventListener('error', (e) => reject(e), {once: true})
+    })
+    sinkWs.addEventListener('message', (ev) => {
+      if (typeof ev.data === 'string') sinkReceived.push(ev.data)
+      else sinkReceived.push(new Uint8Array(ev.data as ArrayBuffer))
+    })
+    sinkWs.send(JSON.stringify({type: 'status', ready: true}))
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Connect source via /desktop/this-mac/cam (simulating phone/browser overlay)
+    const srcStatus: string[] = []
+    const srcWs = new WebSocket(`ws://127.0.0.1:${server.port}/desktop/this-mac/cam`, {
+      headers: {authorization: `Bearer ${token}`},
+    })
+    await new Promise<void>((resolve, reject) => {
+      srcWs.addEventListener('open', () => resolve(), {once: true})
+      srcWs.addEventListener('error', (e) => reject(e), {once: true})
+    })
+    srcWs.addEventListener('message', (ev) => {
+      if (typeof ev.data === 'string') srcStatus.push(ev.data)
+    })
+
+    srcWs.send(JSON.stringify({type: 'start', codec: 'jpeg', width: 960, height: 540, fps: 20}))
+    const pkt = new Uint8Array([3, 0, 0, 0, 42, 0xff, 0xd8, 0xff, 0xd9])
+    srcWs.send(pkt)
+    await new Promise((r) => setTimeout(r, 60))
+
+    expect(srcStatus.some((s) => s.includes('"ready":true'))).toBe(true)
+    expect(sinkReceived.some((m) => typeof m === 'string' && m.includes('"start"'))).toBe(true)
+    const bin = sinkReceived.find((m) => m instanceof Uint8Array) as Uint8Array | undefined
+    expect(bin).toBeDefined()
+    expect(Array.from(bin!)).toEqual(Array.from(pkt))
+
+    srcWs.close()
+    await new Promise((r) => setTimeout(r, 60))
+    expect(sinkReceived.some((m) => m === '{"type":"stop"}')).toBe(true)
+    sinkWs.close()
+  })
 })

@@ -164,6 +164,35 @@
       background: rgba(242, 95, 102, 0.22);
       color: #ff8c91;
     }
+    .rx-btn.cam-on {
+      background: rgba(61, 214, 140, 0.2);
+      color: #5ee6a5;
+    }
+    #rx-cam-toast {
+      position: fixed;
+      top: 50px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 23;
+      padding: 6px 12px;
+      border-radius: 99px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(20, 20, 22, 0.94);
+      color: rgba(242, 242, 245, 0.94);
+      font-size: 12px;
+      font-weight: 500;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.16s ease;
+      white-space: nowrap;
+      max-width: calc(100vw - 24px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #rx-cam-toast.show { opacity: 1; }
     .rx-stat {
       flex: none;
       font: 500 11.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
@@ -633,7 +662,7 @@
     const micAvail = Boolean(tools && tools.classList.contains('mic'))
     const micLive = Boolean(micBtn && micBtn.classList.contains('on'))
     const tpOn = Boolean(tpBtn && tpBtn.classList.contains('on'))
-    if (pill) pill.classList.toggle('mic-live', micLive)
+    if (pill) pill.classList.toggle('mic-live', micLive || camState.active)
     if (!topBar) return
 
     const statEl = topBar.querySelector('[data-rx="stat"]')
@@ -653,6 +682,16 @@
       mBtn.hidden = !micAvail
       mBtn.classList.toggle('mic-on', micLive)
       mBtn.textContent = micLive ? '● Mic On' : 'Mic'
+    }
+    const cBtn = topBar.querySelector('[data-rx="cam"]')
+    if (cBtn) {
+      cBtn.hidden = !camAvailable
+      cBtn.classList.toggle('cam-on', camState.active)
+      cBtn.textContent = camState.starting ? 'Cam…' : camState.active ? '● Cam On' : 'Cam'
+    }
+    const cfBtn = topBar.querySelector('[data-rx="cam-flip"]')
+    if (cfBtn) {
+      cfBtn.hidden = !camState.active || !camState.canFlip
     }
     const tBtn = topBar.querySelector('[data-rx="tp"]')
     if (tBtn) {
@@ -705,6 +744,452 @@
     syncTopBarState()
   }
 
+  // ---------- Camera Passthrough Publisher (Phone / Mac -> Reflex Camera CMIOExtension) ----------
+  const camAvailable = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function')
+  const camState = {
+    active: false,
+    starting: false,
+    facingMode: 'user',
+    canFlip: false,
+    sinkReady: true,
+    ws: null,
+    stream: null,
+    video: null,
+    encoder: null,
+    encW: 0,
+    encH: 0,
+    frameIdx: 0,
+    reader: null,
+    pumpTimer: 0,
+    jpegBusy: false,
+    useJpeg: false,
+    canvas: null,
+    ctx: null,
+    startAt: 0,
+  }
+
+  let camToastEl = null
+  let camToastTimer = 0
+  function showCamToast(msg, ms = 3200) {
+    if (!camToastEl) {
+      camToastEl = document.createElement('div')
+      camToastEl.id = 'rx-cam-toast'
+      camToastEl.className = 'rx-ov'
+      document.body.appendChild(camToastEl)
+    }
+    camToastEl.textContent = msg
+    camToastEl.classList.add('show')
+    clearTimeout(camToastTimer)
+    camToastTimer = setTimeout(() => camToastEl?.classList.remove('show'), ms)
+  }
+
+  function camWsUrl() {
+    const u = new URL('cam', location.href)
+    u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
+    return u.toString()
+  }
+
+  function sendCamPacket(kind, payload) {
+    const ws = camState.ws
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    if (kind === 2 && ws.bufferedAmount > 512 * 1024) return
+    const ts = (Math.max(0, Math.round(performance.now() - camState.startAt)) >>> 0)
+    const out = new Uint8Array(5 + payload.byteLength)
+    out[0] = kind
+    out[1] = (ts >>> 24) & 0xff
+    out[2] = (ts >>> 16) & 0xff
+    out[3] = (ts >>> 8) & 0xff
+    out[4] = ts & 0xff
+    out.set(payload, 5)
+    try {
+      ws.send(out)
+    } catch {}
+  }
+
+  function closeCamEncoder() {
+    if (camState.reader) {
+      try {
+        camState.reader.cancel()
+      } catch {}
+      camState.reader = null
+    }
+    if (camState.pumpTimer) {
+      clearInterval(camState.pumpTimer)
+      camState.pumpTimer = 0
+    }
+    if (camState.encoder) {
+      try {
+        if (camState.encoder.state !== 'closed') camState.encoder.close()
+      } catch {}
+      camState.encoder = null
+    }
+    camState.encW = 0
+    camState.encH = 0
+    camState.frameIdx = 0
+    camState.jpegBusy = false
+  }
+
+  function stopCamera(silent) {
+    const wasActive = camState.active || camState.starting
+    camState.active = false
+    camState.starting = false
+    closeCamEncoder()
+    if (camState.stream) {
+      for (const t of camState.stream.getTracks()) {
+        try {
+          t.stop()
+        } catch {}
+      }
+      camState.stream = null
+    }
+    if (camState.video) {
+      try {
+        camState.video.pause()
+        camState.video.srcObject = null
+        camState.video.remove()
+      } catch {}
+      camState.video = null
+    }
+    if (camState.ws) {
+      const ws = camState.ws
+      camState.ws = null
+      try {
+        if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"stop"}')
+      } catch {}
+      try {
+        ws.close()
+      } catch {}
+    }
+    if (wasActive && !silent) {
+      syncTopBarState()
+      notifyCamCaps()
+    }
+  }
+
+  function notifyCamCaps() {
+    if (inIframe) {
+      const tools = document.getElementById('tools')
+      const micBtn = document.getElementById('mic-btn')
+      const tpBtn = document.getElementById('tp-btn')
+      window.parent.postMessage(
+        {
+          type: 'reflex:caps',
+          micAvailable: Boolean(tools?.classList.contains('mic')),
+          micOn: Boolean(micBtn?.classList.contains('on')),
+          camAvailable,
+          camOn: camState.active,
+          camStarting: camState.starting,
+          camCanFlip: camState.canFlip,
+          trackpadOn: Boolean(tpBtn?.classList.contains('on')),
+          holdBarOpen,
+        },
+        location.origin,
+      )
+    }
+  }
+
+  async function ensureVideoEncoder(rawW, rawH) {
+    let w = Math.max(160, rawW | 0)
+    let h = Math.max(120, rawH | 0)
+    const scale = Math.min(1, 1280 / Math.max(w, h))
+    w = Math.max(160, Math.round(w * scale) & ~1)
+    h = Math.max(120, Math.round(h * scale) & ~1)
+    if (camState.encoder && camState.encoder.state === 'configured' && camState.encW === w && camState.encH === h) {
+      return true
+    }
+    if (camState.encoder) {
+      try {
+        if (camState.encoder.state !== 'closed') camState.encoder.close()
+      } catch {}
+      camState.encoder = null
+    }
+    if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return false
+    const cfg = {
+      codec: 'avc1.42001f',
+      width: w,
+      height: h,
+      bitrate: 2_000_000,
+      framerate: 30,
+      latencyMode: 'realtime',
+      avc: {format: 'annexb'},
+    }
+    try {
+      const sup = await VideoEncoder.isConfigSupported(cfg)
+      if (!sup?.supported) return false
+    } catch {
+      return false
+    }
+    const enc = new VideoEncoder({
+      output: (chunk) => {
+        if (!camState.active) return
+        const buf = new Uint8Array(chunk.byteLength)
+        chunk.copyTo(buf)
+        sendCamPacket(chunk.type === 'key' ? 1 : 2, buf)
+      },
+      error: () => {
+        // Fall back to JPEG capture if hardware encoder errors mid-stream.
+        if (camState.active && !camState.useJpeg) {
+          camState.useJpeg = true
+          startJpegPump()
+        }
+      },
+    })
+    enc.configure(cfg)
+    camState.encoder = enc
+    camState.encW = w
+    camState.encH = h
+    camState.frameIdx = 0
+    if (camState.ws?.readyState === WebSocket.OPEN) {
+      camState.ws.send(JSON.stringify({type: 'start', codec: 'h264', width: w, height: h, fps: 30}))
+    }
+    return true
+  }
+
+  function startJpegPump() {
+    closeCamEncoder()
+    const video = camState.video
+    if (!video || !camState.active) return
+    if (!camState.canvas) {
+      camState.canvas = document.createElement('canvas')
+      camState.ctx = camState.canvas.getContext('2d')
+    }
+    if (camState.ws?.readyState === WebSocket.OPEN) {
+      camState.ws.send(JSON.stringify({type: 'start', codec: 'jpeg', width: 960, height: 540, fps: 20}))
+    }
+    camState.pumpTimer = setInterval(() => {
+      if (!camState.active || camState.jpegBusy || !camState.video || camState.video.readyState < 2) return
+      const vw = camState.video.videoWidth || 1280
+      const vh = camState.video.videoHeight || 720
+      const scale = Math.min(1, 960 / Math.max(vw, vh))
+      const cw = Math.max(160, Math.round(vw * scale) & ~1)
+      const ch = Math.max(120, Math.round(vh * scale) & ~1)
+      if (camState.canvas.width !== cw || camState.canvas.height !== ch) {
+        camState.canvas.width = cw
+        camState.canvas.height = ch
+      }
+      camState.ctx.drawImage(camState.video, 0, 0, cw, ch)
+      camState.jpegBusy = true
+      camState.canvas.toBlob(
+        (blob) => {
+          if (!blob || !camState.active) {
+            camState.jpegBusy = false
+            return
+          }
+          blob
+            .arrayBuffer()
+            .then((ab) => {
+              sendCamPacket(3, new Uint8Array(ab))
+            })
+            .catch(() => {})
+            .finally(() => {
+              camState.jpegBusy = false
+            })
+        },
+        'image/jpeg',
+        0.72,
+      )
+    }, 50)
+  }
+
+  async function startTrackCapture(track) {
+    closeCamEncoder()
+    const settings = track.getSettings ? track.getSettings() : {}
+    const initW = settings.width || 1280
+    const initH = settings.height || 720
+    const canH264 = !camState.useJpeg && (await ensureVideoEncoder(initW, initH))
+    if (!camState.active) return
+
+    if (canH264 && typeof MediaStreamTrackProcessor !== 'undefined') {
+      const proc = new MediaStreamTrackProcessor({track})
+      const reader = proc.readable.getReader()
+      camState.reader = reader
+      ;(async () => {
+        try {
+          while (camState.active && camState.reader === reader) {
+            const {value: frame, done} = await reader.read()
+            if (done || !frame) break
+            try {
+              if (camState.encoder && camState.encoder.encodeQueueSize <= 2) {
+                const fw = frame.displayWidth || frame.codedWidth || initW
+                const fh = frame.displayHeight || frame.codedHeight || initH
+                await ensureVideoEncoder(fw, fh)
+                if (camState.encoder && camState.encoder.state === 'configured') {
+                  const keyFrame = camState.frameIdx % 60 === 0
+                  camState.frameIdx++
+                  camState.encoder.encode(frame, {keyFrame})
+                }
+              }
+            } finally {
+              try {
+                frame.close()
+              } catch {}
+            }
+          }
+        } catch {}
+      })()
+      return
+    }
+
+    // Safari / WKWebView / Firefox path: drive via hidden muted <video>
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.autoplay = true
+    video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:0'
+    video.srcObject = camState.stream
+    document.body.appendChild(video)
+    camState.video = video
+    await video.play().catch(() => {})
+    if (!camState.active) return
+
+    if (!canH264) {
+      startJpegPump()
+      return
+    }
+
+    camState.pumpTimer = setInterval(() => {
+      if (!camState.active || !camState.video || camState.video.readyState < 2) return
+      if (!camState.encoder || camState.encoder.state !== 'configured' || camState.encoder.encodeQueueSize > 2) return
+      try {
+        const vf = new VideoFrame(camState.video, {timestamp: Math.round(performance.now() * 1000)})
+        const keyFrame = camState.frameIdx % 60 === 0
+        camState.frameIdx++
+        camState.encoder.encode(vf, {keyFrame})
+        vf.close()
+      } catch {}
+    }, 33)
+  }
+
+  async function detectMultipleCameras() {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return isTouchPosture()
+      const devs = await navigator.mediaDevices.enumerateDevices()
+      const vids = devs.filter((d) => d.kind === 'videoinput')
+      return vids.length > 1 || isTouchPosture()
+    } catch {
+      return isTouchPosture()
+    }
+  }
+
+  async function startCamera(facing) {
+    if (!camAvailable) {
+      showCamToast('Camera requires HTTPS (open via Tailscale HTTPS)')
+      return
+    }
+    if (camState.starting) return
+    camState.starting = true
+    if (facing) camState.facingMode = facing
+    syncTopBarState()
+    notifyCamCaps()
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: {ideal: 1280},
+          height: {ideal: 720},
+          frameRate: {ideal: 30},
+          facingMode: {ideal: camState.facingMode},
+        },
+        audio: false,
+      })
+      const track = stream.getVideoTracks()[0]
+      if (!track) throw new Error('No camera track available')
+
+      // Replace old tracks if switching camera without dropping WebSocket
+      const prevStream = camState.stream
+      camState.stream = stream
+      if (prevStream) {
+        for (const t of prevStream.getTracks()) {
+          try {
+            t.stop()
+          } catch {}
+        }
+      }
+      if (camState.video) {
+        try {
+          camState.video.pause()
+          camState.video.srcObject = null
+          camState.video.remove()
+        } catch {}
+        camState.video = null
+      }
+
+      camState.canFlip = await detectMultipleCameras()
+      camState.startAt = performance.now()
+
+      if (!camState.ws || camState.ws.readyState > WebSocket.OPEN) {
+        const ws = new WebSocket(camWsUrl())
+        ws.binaryType = 'arraybuffer'
+        camState.ws = ws
+        await new Promise((resolve, reject) => {
+          const to = setTimeout(() => reject(new Error('Camera relay timed out')), 6000)
+          ws.addEventListener(
+            'open',
+            () => {
+              clearTimeout(to)
+              resolve()
+            },
+            {once: true},
+          )
+          ws.addEventListener(
+            'error',
+            () => {
+              clearTimeout(to)
+              reject(new Error('Camera relay connection failed'))
+            },
+            {once: true},
+          )
+        })
+        ws.addEventListener('message', (ev) => {
+          if (typeof ev.data !== 'string') return
+          try {
+            const msg = JSON.parse(ev.data)
+            if (msg.type === 'status') {
+              const prevReady = camState.sinkReady
+              camState.sinkReady = Boolean(msg.ready)
+              if (camState.active && !msg.ready && prevReady) {
+                showCamToast('Enable Reflex Camera in Reflex Settings on this Mac', 4500)
+              } else if (camState.active && msg.ready && !prevReady) {
+                showCamToast('Reflex Camera live', 2200)
+              }
+            }
+          } catch {}
+        })
+        ws.addEventListener('close', () => {
+          if (camState.ws === ws) stopCamera(false)
+        })
+      }
+
+      camState.active = true
+      camState.starting = false
+      await startTrackCapture(track)
+      track.addEventListener('ended', () => {
+        if (camState.stream === stream) stopCamera(false)
+      })
+      syncTopBarState()
+      notifyCamCaps()
+    } catch (err) {
+      stopCamera(true)
+      syncTopBarState()
+      notifyCamCaps()
+      showCamToast(err?.message || 'Could not start camera')
+    }
+  }
+
+  function toggleCamera() {
+    if (camState.active || camState.starting) stopCamera(false)
+    else void startCamera(camState.facingMode)
+  }
+
+  function flipCamera() {
+    if (!camState.active) return
+    const next = camState.facingMode === 'user' ? 'environment' : 'user'
+    void startCamera(next)
+  }
+
+  window.addEventListener('pagehide', () => stopCamera(true))
+  window.addEventListener('beforeunload', () => stopCamera(true))
+
   if (!inIframe) {
     pill = document.createElement('button')
     pill.id = 'rx-pill'
@@ -734,6 +1219,8 @@
       <span class="rx-stat" data-rx="stat">Live</span>
       <span class="rx-stat lock" data-rx="lock" hidden>Keys Locked</span>
       <button type="button" class="rx-btn" data-rx="mic" hidden>Mic</button>
+      <button type="button" class="rx-btn" data-rx="cam" title="Stream your camera to Reflex Camera on this Mac">Cam</button>
+      <button type="button" class="rx-btn" data-rx="cam-flip" hidden title="Switch front/back camera">Flip</button>
       <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
       <button type="button" class="rx-btn" data-rx="kbd">Keyboard</button>
       <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
@@ -761,6 +1248,12 @@
         case 'mic':
           document.getElementById('mic-btn')?.click()
           setTimeout(syncTopBarState, 120)
+          break
+        case 'cam':
+          toggleCamera()
+          break
+        case 'cam-flip':
+          flipCamera()
           break
         case 'tp':
           document.getElementById('tp-btn')?.click()
@@ -837,6 +1330,10 @@
       else if (msg.type === 'reflex:click-mic') {
         document.getElementById('mic-btn')?.click()
         setTimeout(notifyParentCapabilities, 150)
+      } else if (msg.type === 'reflex:click-cam') {
+        toggleCamera()
+      } else if (msg.type === 'reflex:click-cam-flip') {
+        flipCamera()
       } else if (msg.type === 'reflex:click-tp') {
         document.getElementById('tp-btn')?.click()
         setTimeout(notifyParentCapabilities, 80)
@@ -844,19 +1341,7 @@
     })
 
     function notifyParentCapabilities() {
-      const tools = document.getElementById('tools')
-      const micBtn = document.getElementById('mic-btn')
-      const tpBtn = document.getElementById('tp-btn')
-      window.parent.postMessage(
-        {
-          type: 'reflex:caps',
-          micAvailable: Boolean(tools?.classList.contains('mic')),
-          micOn: Boolean(micBtn?.classList.contains('on')),
-          trackpadOn: Boolean(tpBtn?.classList.contains('on')),
-          holdBarOpen,
-        },
-        location.origin,
-      )
+      notifyCamCaps()
     }
     setInterval(notifyParentCapabilities, 1500)
   }

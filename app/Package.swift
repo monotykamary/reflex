@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "Reflex", targets: ["Reflex"]),
+        .executable(name: "ReflexCamera", targets: ["ReflexCamera"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.20.0"),
@@ -22,6 +23,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)],
             // Sparkle.framework is embedded in Contents/Frameworks.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        ),
+        .executableTarget(
+            name: "ReflexCamera",
+            path: "Sources/ReflexCamera",
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
             name: "TerminalLinkTests",

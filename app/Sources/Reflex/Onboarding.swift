@@ -63,6 +63,8 @@ final class Onboarding: ObservableObject {
     @Published var blackHoleDeviceName: String?
     @Published var blackHoleDriverOnDisk = false
     var blackHoleReady: Bool { blackHoleDeviceName != nil }
+    /// Native macOS CoreMediaIO virtual camera ("Reflex Camera") for phone/remote camera passthrough.
+    @Published var cameraExtensionReady = false
     /// Native macOS microphone & camera TCC authorization states.
     @Published var micStatus: AVAuthorizationStatus = .notDetermined
     @Published var cameraStatus: AVAuthorizationStatus = .notDetermined
@@ -420,6 +422,31 @@ final class Onboarding: ObservableObject {
         } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    var cameraExtensionDetail: String {
+        let mgr = CameraExtensionManager.shared
+        if cameraExtensionReady {
+            return "Ready: select \"Reflex Camera\" in Zoom, Meet, FaceTime, or Chrome."
+        }
+        if mgr.pendingApproval {
+            return "Waiting for approval in System Settings → Login Items & Extensions → Camera Extensions."
+        }
+        if mgr.activating {
+            return "Activating Reflex Camera system extension…"
+        }
+        if let err = mgr.lastError, !err.isEmpty {
+            return err
+        }
+        return "Native virtual webcam so your phone or remote Mac camera works in meetings."
+    }
+
+    func enableCameraExtension() {
+        CameraExtensionManager.shared.activate()
+    }
+
+    func openCameraExtensionSettings() {
+        CameraExtensionManager.shared.openCameraExtensionSettings()
     }
 
     // MARK: jev-fabric's version
@@ -795,6 +822,7 @@ final class Onboarding: ObservableObject {
         screenRecording = CGPreflightScreenCaptureAccess()
         blackHoleDeviceName = Onboarding.detectLoopbackAudioDevice()
         blackHoleDriverOnDisk = blackHoleDeviceName != nil || Onboarding.blackHoleDriverExists()
+        cameraExtensionReady = CMIOCameraDiscovery.isPresent()
         micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
         readJevVersion()
