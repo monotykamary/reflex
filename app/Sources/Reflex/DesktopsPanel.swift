@@ -354,7 +354,8 @@ private struct DesktopMachineRow: View {
     var onStop: () -> Void
 
     private var iconName: String {
-        let hay = "\(desktop.name) \(desktop.host ?? "") \(desktop.model ?? "")".lowercased()
+        let hay = "\(desktop.name) \(desktop.host ?? "") \(desktop.model ?? "") \(desktop.os ?? "")".lowercased()
+        if hay.contains("instabox") || desktop.os == "linux" { return "server.rack" }
         if hay.contains("mini") { return "macmini" }
         if hay.contains("studio") { return "macstudio" }
         return "laptopcomputer"
@@ -370,6 +371,8 @@ private struct DesktopMachineRow: View {
             bits.append(desktop.viewers > 0 ? "Live · \(desktop.viewers) viewing" : "Running")
         } else if desktop.directUrl?.isEmpty == false {
             bits.append("Direct HTTPS")
+        } else if let model = desktop.model, !model.isEmpty, !desktop.local {
+            bits.append(model)
         } else {
             bits.append(desktop.local ? "This Mac" : "Ready")
         }

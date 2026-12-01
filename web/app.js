@@ -975,7 +975,7 @@
       return h
     }
 
-    h += `<div class="section"><div class="label">Macs <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
+    h += `<div class="section"><div class="label">Desktops <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
     h += desktops
       .map((d) => {
         const starting = startingMachines.has(d.id) || d.phase === 'starting'
@@ -998,16 +998,22 @@
                 ? 'voxl not installed'
                 : d.voxlVersion
                   ? `Ready · voxl ${d.voxlVersion}`
-                  : 'Ready'
+                  : d.model && !d.local
+                    ? d.model
+                    : 'Ready'
 
         let errBlock = ''
         if (d.error && !live) {
           const showInstall = d.errorCode === 'not_installed'
           const showScreenPerm = d.errorCode === 'screen_recording_denied'
           const showAccPerm = d.errorCode === 'accessibility_denied' || d.accessibilityWarning
+          const installCmd =
+            d.os === 'linux'
+              ? 'sudo apt-get install -y libx264-dev libopus-dev libyuv-dev libx11-dev libxfixes-dev libxdamage-dev libxrandr-dev libxtst-dev libxi-dev libxext-dev libpulse-dev libclang-dev clang esbuild pkg-config && cargo install --locked voxl-server'
+              : 'brew install x264 opus pkgconf esbuild && cargo install voxl-server'
           errBlock = `<div class="dcard-err">
             ${esc(d.error)}
-            ${showInstall ? `<div class="dcard-cmd">brew install x264 opus pkgconf esbuild && cargo install voxl-server</div>` : ''}
+            ${showInstall ? `<div class="dcard-cmd">${esc(installCmd)}</div>` : ''}
             ${
               showScreenPerm
                 ? `<div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="screen">Open Screen Recording Settings</button></div>`

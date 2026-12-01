@@ -961,6 +961,7 @@ describe('web client runtime boot smoke tests', () => {
       const ctx: any = {
         console,
         Set,
+        WeakSet,
         Map,
         Array,
         Object,
@@ -969,6 +970,28 @@ describe('web client runtime boot smoke tests', () => {
         Number,
         Math,
         Uint16Array,
+        KeyboardEvent: class FakeKeyboardEvent {
+          type: string
+          key: string
+          code: string
+          location: number
+          repeat: boolean
+          metaKey: boolean
+          ctrlKey: boolean
+          altKey: boolean
+          shiftKey: boolean
+          constructor(type: string, init: any = {}) {
+            this.type = type
+            this.key = init.key ?? ''
+            this.code = init.code ?? ''
+            this.location = init.location ?? 0
+            this.repeat = Boolean(init.repeat)
+            this.metaKey = Boolean(init.metaKey)
+            this.ctrlKey = Boolean(init.ctrlKey)
+            this.altKey = Boolean(init.altKey)
+            this.shiftKey = Boolean(init.shiftKey)
+          }
+        },
         performance: {now: () => 0},
         setTimeout() {
           return 1
@@ -1015,6 +1038,193 @@ describe('web client runtime boot smoke tests', () => {
     expect(css).toContain('.term-stage .xterm .xterm-viewport')
     expect(css).toContain('scrollbar-width: none')
     expect(css).toContain('.term-stage .xterm .xterm-scrollable-element > .scrollbar')
+  })
+
+  test('parseInstaboxTarget and buildRemoteSshSpec handle Instabox and standard SSH hosts', async () => {
+    const {parseInstaboxTarget, buildRemoteSshSpec} = await import('../src/voxl.ts')
+    expect(parseInstaboxTarget('instabox ssh m_agrac2hkauycu4xtofe3mmcjqm --')).toBe('m_agrac2hkauycu4xtofe3mmcjqm')
+    expect(parseInstaboxTarget('instabox ssh workbench')).toBe('workbench')
+    expect(parseInstaboxTarget('mini')).toBeNull()
+    expect(parseInstaboxTarget('boat ssh m_abc --')).toBeNull()
+
+    const std = buildRemoteSshSpec('/tmp', 'mini', ['-o', 'BatchMode=yes'], 'echo hi')
+    expect(std).toEqual({bin: '/usr/bin/ssh', args: ['-o', 'BatchMode=yes', 'mini', '--', 'echo hi']})
+
+    const fakeBin = join(makeTempDir('instabox-bin-'), 'instabox')
+    writeFileSync(fakeBin, '#!/bin/sh\n')
+    const prev = process.env.REFLEX_INSTABOX
+    process.env.REFLEX_INSTABOX = fakeBin
+    try {
+      const ib = buildRemoteSshSpec('/tmp', 'instabox ssh m_abc123 --', ['-T', '-L', '127.0.0.1:1:127.0.0.1:2'], 'sh -c ok')
+      expect(ib).toEqual({
+        bin: fakeBin,
+        args: ['ssh', 'm_abc123', '--no-paste', '--', '-T', '-L', '127.0.0.1:1:127.0.0.1:2', 'sh -c ok'],
+      })
+    } finally {
+      if (prev === undefined) delete process.env.REFLEX_INSTABOX
+      else process.env.REFLEX_INSTABOX = prev
+    }
+  })
+
+  test('voxl-overlay.js forwards external Bluetooth keyboard events from document.body to #surface and suppresses modifier repeats', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+
+    const headEl = makeStubEl('head', 'head')
+    const bodyEl = makeStubEl('body', 'body')
+    const toolsEl = makeStubEl('tools', 'div')
+    const kbdEl = makeStubEl('kbd', 'textarea')
+    const surfaceEl = makeStubEl('surface', 'canvas')
+    const dispatched: any[] = []
+    surfaceEl.dispatchEvent = (ev: any) => {
+      dispatched.push(ev)
+      return true
+    }
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+    const byId: Record<string, any> = {
+      tools: toolsEl,
+      'tp-btn': makeStubEl('tp-btn', 'button'),
+      'mic-btn': makeStubEl('mic-btn', 'button'),
+      'kb-btn': makeStubEl('kb-btn', 'button'),
+      kbd: kbdEl,
+      cursor: makeStubEl('cursor', 'div'),
+      surface: surfaceEl,
+    }
+    const ctx: any = {
+      console,
+      Set,
+      WeakSet,
+      Map,
+      Array,
+      Object,
+      Boolean,
+      String,
+      Number,
+      Math,
+      Uint16Array,
+      KeyboardEvent: class FakeKeyboardEvent {
+        type: string
+        key: string
+        code: string
+        location: number
+        repeat: boolean
+        metaKey: boolean
+        ctrlKey: boolean
+        altKey: boolean
+        shiftKey: boolean
+        constructor(type: string, init: any = {}) {
+          this.type = type
+          this.key = init.key ?? ''
+          this.code = init.code ?? ''
+          this.location = init.location ?? 0
+          this.repeat = Boolean(init.repeat)
+          this.metaKey = Boolean(init.metaKey)
+          this.ctrlKey = Boolean(init.ctrlKey)
+          this.altKey = Boolean(init.altKey)
+          this.shiftKey = Boolean(init.shiftKey)
+        }
+      },
+      performance: {now: () => 100},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      location: {origin: 'https://toms-mac-mini.taild0936.ts.net', href: 'https://toms-mac-mini.taild0936.ts.net/desktop/this-mac/'},
+      navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Android)'},
+      localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
+      matchMedia: (q: string) => ({matches: q.includes('pointer: coarse'), addEventListener() {}}),
+      document: {
+        head: headEl,
+        body: bodyEl,
+        documentElement: makeStubEl('html', 'html'),
+        fullscreenElement: null,
+        activeElement: null,
+        getElementById: (id: string) => byId[id] ?? null,
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener() {},
+      },
+      innerWidth: 412,
+      innerHeight: 915,
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(winListeners[type] ||= []).push(fn)
+      },
+      parent: {postMessage() {}},
+    }
+    ctx.window = ctx
+    ctx.top = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+
+    // External Bluetooth MetaLeft keydown on document.body (kbd blurred) forwards to #surface
+    let prevented = false
+    let stopped = false
+    for (const fn of winListeners.keydown ?? []) {
+      fn({
+        type: 'keydown',
+        target: bodyEl,
+        key: 'Meta',
+        code: 'MetaLeft',
+        location: 1,
+        repeat: false,
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopImmediatePropagation: () => {
+          stopped = true
+        },
+      })
+    }
+    expect(prevented).toBe(true)
+    expect(stopped).toBe(true)
+    expect(dispatched.length).toBe(1)
+    expect(dispatched[0].code).toBe('MetaLeft')
+
+    // Held MetaLeft repeat is suppressed cleanly (no duplicate down burst for Homerow hold)
+    for (const fn of winListeners.keydown ?? []) {
+      fn({
+        type: 'keydown',
+        target: bodyEl,
+        key: 'Meta',
+        code: 'MetaLeft',
+        location: 1,
+        repeat: true,
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    expect(dispatched.length).toBe(1)
+
+    // Physical keyup forwards cleanly to #surface
+    for (const fn of winListeners.keyup ?? []) {
+      fn({
+        type: 'keyup',
+        target: bodyEl,
+        key: 'Meta',
+        code: 'MetaLeft',
+        location: 1,
+        repeat: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    expect(dispatched.length).toBe(2)
+    expect(dispatched[1].type).toBe('keyup')
+    expect(dispatched[1].code).toBe('MetaLeft')
   })
 
   test('CameraRelay forwards frames from source to sink, drops deltas under backpressure, and sends stop on close', async () => {

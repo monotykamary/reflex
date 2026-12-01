@@ -87,6 +87,7 @@ export type DesktopStatus = {
   local: boolean
   online: boolean
   host: string
+  os: 'macos' | 'linux' | 'unknown'
   model: string
   phase: VoxlLifecycleState['phase']
   viewers: number
@@ -217,6 +218,49 @@ export function findVoxlBinary(home: string): string | null {
   return null
 }
 
+export function findInstaboxBinary(home: string): string | null {
+  const override = process.env.REFLEX_INSTABOX?.trim()
+  if (override && existsSync(override)) return override
+  const pathDirs = (process.env.PATH ?? '').split(':').filter(Boolean)
+  const candidates = [
+    ...pathDirs,
+    join(home, '.local/bin'),
+    join(home, '.bun/bin'),
+    join(home, '.npm-global/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ]
+  for (const dir of candidates) {
+    const p = join(dir, 'instabox')
+    if (existsSync(p)) return p
+  }
+  return null
+}
+
+export function parseInstaboxTarget(target: string): string | null {
+  const m = /^instabox\s+ssh\s+([a-zA-Z0-9._-]+)(?:\s+--)?$/.exec(target.trim())
+  return m ? m[1]! : null
+}
+
+export function buildRemoteSshSpec(
+  home: string,
+  target: string,
+  sshFlags: string[],
+  remoteCmd?: string,
+): {bin: string; args: string[]} | null {
+  const boxId = parseInstaboxTarget(target)
+  if (boxId) {
+    const bin = findInstaboxBinary(home)
+    if (!bin) return null
+    const args = ['ssh', boxId, '--no-paste', '--', ...sshFlags]
+    if (remoteCmd) args.push(remoteCmd)
+    return {bin, args}
+  }
+  const args = [...sshFlags, target]
+  if (remoteCmd) args.push('--', remoteCmd)
+  return {bin: '/usr/bin/ssh', args}
+}
+
 function pickFreeLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = createNetServer()
@@ -287,9 +331,33 @@ export const REMOTE_VOXL_LAUNCHER = [
   'PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
   'bin=$(command -v voxl 2>/dev/null || true)',
   '[ -n "$bin" ] || { echo "VOXL_ERR:not_installed" >&2; exit 127; }',
+  'os=$(uname -s 2>/dev/null || echo "")',
+  'if [ "$os" = "Linux" ]; then',
+  '  if [ -z "${DISPLAY:-}" ]; then',
+  '    for xs in /tmp/.X11-unix/X*; do',
+  '      [ -S "$xs" ] || continue',
+  '      DISPLAY=":${xs##*/X}"',
+  '      export DISPLAY',
+  '      break',
+  '    done',
+  '  fi',
+  '  if command -v xrandr >/dev/null 2>&1; then',
+  '    cur=$(xrandr 2>/dev/null | sed -n "s/.*current \\([0-9]*\\) x \\([0-9]*\\).*/\\1 \\2/p" | head -n 1)',
+  '    cw=${cur%% *}; ch=${cur##* }',
+  '    if [ -n "$cw" ] && [ -n "$ch" ] && [ $(( (cw % 2) + (ch % 2) )) -ne 0 ]; then',
+  '      xrandr -s 1280x800 2>/dev/null || xrandr -s 1920x1080 2>/dev/null || true',
+  '    fi',
+  '  fi',
+  'fi',
   'port=$1; title=$2; ro=$3',
   'if [ "$ro" = "1" ]; then',
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only </dev/null 3<&- &',
+  'elif [ "$os" = "Linux" ]; then',
+  '  if pactl info >/dev/null 2>&1; then',
+  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize --microphone-enabled </dev/null 3<&- &',
+  '  else',
+  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize </dev/null 3<&- &',
+  '  fi',
   'else',
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled </dev/null 3<&- &',
   'fi',
@@ -329,6 +397,7 @@ export class VoxlManager {
   private localNameCache: string | null = null
   private localVersionCache: {checkedAt: number; installed: boolean; version: string} | null = null
   private localServeCache: {checkedAt: number; port: number; url: string | null} | null = null
+  private instaboxListCache: {checkedAt: number; boxes: Array<{id: string; name: string; template: string; online: boolean}>} | null = null
   private remoteProbeCache = new Map<string, {checkedAt: number; installed: boolean; version: string; os: 'macos' | 'linux' | 'unknown'; model: string}>()
   private remoteDirectCache = new Map<string, {checkedAt: number; baseUrl: string}>()
 
@@ -385,6 +454,49 @@ export class VoxlManager {
     return {installed: true, version: ver}
   }
 
+  private async discoverInstaboxDesktops(): Promise<Array<{id: string; name: string; template: string; online: boolean}>> {
+    if (process.env.REFLEX_NO_INSTABOX === '1') return []
+    const now = Date.now()
+    if (this.instaboxListCache && now - this.instaboxListCache.checkedAt < 20_000) {
+      return this.instaboxListCache.boxes
+    }
+    const bin = findInstaboxBinary(this.cfg.home)
+    if (!bin) {
+      this.instaboxListCache = {checkedAt: now, boxes: []}
+      return []
+    }
+    const r = await Host.run(bin, ['ls', '--json'], '', 512 * 1024, 3500)
+    if (!r.ok || r.v.status !== 0) {
+      return this.instaboxListCache?.boxes ?? []
+    }
+    const boxes: Array<{id: string; name: string; template: string; online: boolean}> = []
+    try {
+      const parsed = JSON.parse(r.v.out) as Array<{
+        id?: string
+        name?: string
+        state?: string
+        template?: {id?: string}
+        metadata?: Record<string, string>
+      }>
+      if (Array.isArray(parsed)) {
+        const DESKTOP_TEMPLATES = new Set(['agent-browser', 'omarchy', 'desktop'])
+        for (const b of parsed) {
+          const id = (b.id ?? '').trim()
+          const name = (b.name ?? '').trim()
+          const state = (b.state ?? '').trim().toLowerCase()
+          const tpl = (b.template?.id ?? '').trim()
+          if (!id || !name || !MACHINE_ID_RE.test(name)) continue
+          if (state !== 'running') continue
+          if (name.startsWith('sc-') || name.startsWith('lane-') || b.metadata?.sc === '1') continue
+          if (!DESKTOP_TEMPLATES.has(tpl) && b.metadata?.reflex !== '1') continue
+          boxes.push({id, name, template: tpl || 'linux', online: true})
+        }
+      }
+    } catch {}
+    this.instaboxListCache = {checkedAt: now, boxes}
+    return boxes
+  }
+
   async discoverMachines(): Promise<DesktopMachine[]> {
     const localName = await this.localMachineName()
     const out: DesktopMachine[] = [
@@ -400,8 +512,11 @@ export class VoxlManager {
       },
     ]
     const seen = new Set<string>([LOCAL_DESKTOP_ID])
+    const instaboxBoxes = this.cfg.coreSock ? await this.discoverInstaboxDesktops() : []
+    const instaboxByName = new Map(instaboxBoxes.map((b) => [b.name, b]))
+    const instaboxById = new Map(instaboxBoxes.map((b) => [b.id, b]))
 
-    // Discover saved non-sandbox machines from herdr-core (e.g. Mac Mini, MacBook Air).
+    // Discover saved Macs and connected Instabox sandboxes from herdr-core.
     if (this.cfg.coreSock) {
       const r = await Hc.call(this.cfg.coreSock, 'machine.list', '{}', 3000)
       if (r.ok) {
@@ -412,8 +527,25 @@ export class VoxlManager {
           const host = Js.textAt(m, 'host') || target
           const temp = Js.asBool(Js.get(m, 'temporary'))
           if (!name || seen.has(name) || !MACHINE_ID_RE.test(name)) continue
-          // Skip transient sandboxes (boat/instabox) which have no macOS desktop.
-          if (temp || target.includes('instabox ssh') || target.includes('boat ssh') || name.startsWith('lane-')) continue
+          const boxId = parseInstaboxTarget(target)
+          if (boxId) {
+            if (name.startsWith('sc-') || name.startsWith('lane-')) continue
+            const meta = instaboxById.get(boxId) ?? instaboxByName.get(name)
+            seen.add(name)
+            out.push({
+              id: name,
+              name,
+              local: false,
+              target,
+              host,
+              online: state === 'connected' || Boolean(meta?.online),
+              os: 'linux',
+              model: meta ? `Instabox · ${meta.template}` : 'Instabox',
+            })
+            continue
+          }
+          // Skip boat and transient non-instabox sandboxes for now.
+          if (temp || target.includes('boat ssh') || name.startsWith('lane-') || name.startsWith('sc-')) continue
           seen.add(name)
           const cached = this.remoteProbeCache.get(name)
           out.push({
@@ -428,6 +560,23 @@ export class VoxlManager {
           })
         }
       }
+    }
+
+    // Also surface running Instabox desktop sandboxes (e.g. agent-browser, omarchy)
+    // even if not yet attached in herdr-core.
+    for (const b of instaboxBoxes) {
+      if (seen.has(b.name)) continue
+      seen.add(b.name)
+      out.push({
+        id: b.name,
+        name: b.name,
+        local: false,
+        target: `instabox ssh ${b.id} --`,
+        host: `instabox-${b.name}`,
+        online: b.online,
+        os: 'linux',
+        model: `Instabox · ${b.template}`,
+      })
     }
 
     return out
@@ -477,7 +626,7 @@ export class VoxlManager {
       return {ok: true, mode: 'local', machine: LOCAL_DESKTOP_ID, baseUrl: localBase, cleanUrl, url: `${cleanUrl}?g=${grant}`}
     }
 
-    if (machine.online && machine.target) {
+    if (machine.online && machine.target && !parseInstaboxTarget(machine.target)) {
       const direct = await this.probeAndGrantRemote(machine.id, machine.target)
       if (direct) {
         const cleanUrl = `${direct.baseUrl}/desktop/${LOCAL_DESKTOP_ID}/`
@@ -530,6 +679,7 @@ export class VoxlManager {
         local: m.local,
         online: m.online,
         host: m.host,
+        os: m.os,
         model: m.model,
         phase: e?.state.phase ?? 'stopped',
         viewers: e?.state.viewers ?? 0,
@@ -680,10 +830,11 @@ export class VoxlManager {
       }
       entry.stdin = null
     } else {
+      const isInstabox = Boolean(parseInstaboxTarget(entry.target))
       // Prefer relaying over SSH to the remote Mac's own GUI reflexd so voxl
       // runs under Reflex.app's macOS Screen Recording & Accessibility TCC
-      // permissions (rather than sshd-keygen-wrapper).
-      const relay = await this.probeRemoteReflexd(entry.target)
+      // permissions (rather than sshd-keygen-wrapper). Instabox runs Linux X11 directly.
+      const relay = isInstabox ? null : await this.probeRemoteReflexd(entry.target)
       if (relay) {
         remoteRelay = true
         secret = relay.token
@@ -721,8 +872,8 @@ export class VoxlManager {
       } else {
         const remotePort = pickRemotePort()
         const remoteCmd = `sh -c ${shSingleQuote(REMOTE_VOXL_LAUNCHER)} reflex-voxl ${remotePort} ${shSingleQuote(entry.title)} ${entry.readOnly ? '1' : '0'}`
-        const args = [
-          '/usr/bin/ssh',
+        const sshFlags = [
+          ...(isInstabox ? ['-T'] : []),
           '-o',
           'BatchMode=yes',
           '-o',
@@ -739,12 +890,14 @@ export class VoxlManager {
           'ControlPath=none',
           '-L',
           `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-          entry.target,
-          '--',
-          remoteCmd,
         ]
+        const spec = buildRemoteSshSpec(this.cfg.home, entry.target, sshFlags, remoteCmd)
+        if (!spec) {
+          this.cleanupEntryProcess(entry, 'ssh_failed', 'instabox CLI was not found on PATH.')
+          return {ok: false, code: 'ssh_failed', error: entry.errorMessage}
+        }
         try {
-          proc = Bun.spawn(args, {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe'})
+          proc = Bun.spawn([spec.bin, ...spec.args], {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe'})
         } catch (err) {
           this.cleanupEntryProcess(entry, 'ssh_failed', `Failed to launch SSH tunnel: ${String((err as Error)?.message ?? err)}`)
           return {ok: false, code: 'ssh_failed', error: entry.errorMessage}

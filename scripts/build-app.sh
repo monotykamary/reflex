@@ -95,12 +95,18 @@ if [ -x "$cam_bin" ]; then
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleIdentifier</key><string>dev.reflex.app.camera</string>
-  <key>CFBundleName</key><string>Reflex Camera</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>dev.reflex.app.camera</string>
   <key>CFBundleDisplayName</key><string>Reflex Camera</string>
   <key>CFBundleExecutable</key><string>dev.reflex.app.camera</string>
   <key>CFBundlePackageType</key><string>SYSX</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>MacOSX</string>
+  </array>
   <key>CFBundleVersion</key><string>$build_number</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSSystemExtensionUsageDescription</key><string>Provides the Reflex Camera virtual webcam so your phone or remote Mac camera can be used in meetings.</string>
