@@ -16,7 +16,7 @@
 
 import type {ServerWebSocket} from 'bun'
 import {randomBytes} from 'node:crypto'
-import {existsSync} from 'node:fs'
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {createServer as createNetServer} from 'node:net'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
@@ -32,6 +32,268 @@ import {
 
 export const LOCAL_DESKTOP_ID = 'this-mac'
 const MACHINE_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/
+
+export type VoxlQualityProfile = 'sharp' | 'balanced' | 'low-bandwidth' | 'stock' | 'custom'
+export type VoxlX264Preset = 'ultrafast' | 'superfast' | 'veryfast' | 'faster' | 'fast'
+export type VoxlClipboardMode = 'true' | 'in' | 'out' | 'false'
+
+export type VoxlStreamSettings = {
+  profile: VoxlQualityProfile
+  preset: VoxlX264Preset
+  crf: number
+  minKbps: number
+  maxKbps: number
+  framerate: number
+  encoderThreads: number
+  adaptiveThreads: boolean
+  paintoverCrf: number
+  paintoverBurst: number
+  paintoverDelayMs: number
+  captureScale: number
+  maxCapturePixels: number
+  audioEnabled: boolean
+  audioBitrate: number
+  enableClipboard: VoxlClipboardMode
+  enableResize: boolean
+  resizeScale: number
+  showCursor: boolean
+  scrollPxPerNotch: number
+  stripes: number
+  convertThreads: number
+  coalesceUs: number
+  showStats: boolean
+}
+
+const VALID_X264_PRESETS = new Set<VoxlX264Preset>(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast'])
+const VALID_CLIPBOARD_MODES = new Set<VoxlClipboardMode>(['true', 'in', 'out', 'false'])
+const VALID_STRIPES = new Set([1, 2, 4])
+
+const BASE_DEFAULTS: Omit<VoxlStreamSettings, 'profile'> = {
+  // superfast unlocks H.264 High Profile (avc1.640033): in-loop deblocking + CABAC + 8x8 DCT,
+  // eliminating ultrafast's harsh 16x16 macroblock edges while staying fast on Apple Silicon.
+  preset: 'superfast',
+  crf: 18,
+  minKbps: 6000,
+  maxKbps: 45000,
+  framerate: 60,
+  encoderThreads: 4,
+  adaptiveThreads: false,
+  paintoverCrf: 12,
+  paintoverBurst: 3,
+  paintoverDelayMs: 120,
+  captureScale: 0,
+  maxCapturePixels: 4096000,
+  audioEnabled: true,
+  audioBitrate: 128000,
+  enableClipboard: 'true',
+  enableResize: false,
+  resizeScale: 0,
+  showCursor: false,
+  scrollPxPerNotch: 180,
+  stripes: 1,
+  convertThreads: 4,
+  coalesceUs: 0,
+  showStats: false,
+}
+
+export const VOXL_PRESETS: Record<Exclude<VoxlQualityProfile, 'custom'>, VoxlStreamSettings> = {
+  sharp: {profile: 'sharp', ...BASE_DEFAULTS},
+  balanced: {
+    profile: 'balanced',
+    ...BASE_DEFAULTS,
+    preset: 'superfast',
+    crf: 21,
+    minKbps: 4000,
+    maxKbps: 30000,
+    framerate: 60,
+    encoderThreads: 4,
+    paintoverCrf: 14,
+    paintoverBurst: 3,
+    paintoverDelayMs: 150,
+  },
+  'low-bandwidth': {
+    profile: 'low-bandwidth',
+    ...BASE_DEFAULTS,
+    preset: 'superfast',
+    crf: 26,
+    minKbps: 1500,
+    maxKbps: 12000,
+    framerate: 30,
+    encoderThreads: 2,
+    adaptiveThreads: true,
+    paintoverCrf: 18,
+    paintoverBurst: 2,
+    paintoverDelayMs: 200,
+    maxCapturePixels: 2073600,
+    audioBitrate: 96000,
+  },
+  stock: {
+    profile: 'stock',
+    ...BASE_DEFAULTS,
+    preset: 'ultrafast',
+    crf: 24,
+    minKbps: 2000,
+    maxKbps: 30000,
+    framerate: 60,
+    encoderThreads: 0,
+    adaptiveThreads: false,
+    paintoverCrf: 16,
+    paintoverBurst: 3,
+    paintoverDelayMs: 150,
+  },
+}
+
+export const DEFAULT_VOXL_SETTINGS: VoxlStreamSettings = {...VOXL_PRESETS.sharp}
+
+const clampInt = (v: unknown, min: number, max: number, dflt: number): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+  if (!Number.isFinite(n)) return dflt
+  return Math.max(min, Math.min(max, Math.round(n)))
+}
+
+const clampFloat = (v: unknown, min: number, max: number, dflt: number): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+  if (!Number.isFinite(n)) return dflt
+  if (n <= 0) return 0
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100))
+}
+
+const asBool = (v: unknown, dflt: boolean): boolean => {
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v !== 0
+  if (typeof v === 'string') {
+    const l = v.trim().toLowerCase()
+    if (l === 'true' || l === '1' || l === 'yes' || l === 'on') return true
+    if (l === 'false' || l === '0' || l === 'no' || l === 'off') return false
+  }
+  return dflt
+}
+
+const ENCODER_KEYS: ReadonlyArray<keyof VoxlStreamSettings> = [
+  'preset',
+  'crf',
+  'minKbps',
+  'maxKbps',
+  'framerate',
+  'encoderThreads',
+  'adaptiveThreads',
+  'paintoverCrf',
+  'paintoverBurst',
+  'paintoverDelayMs',
+  'captureScale',
+  'maxCapturePixels',
+  'audioEnabled',
+  'audioBitrate',
+  'enableClipboard',
+  'enableResize',
+  'resizeScale',
+  'showCursor',
+  'scrollPxPerNotch',
+  'stripes',
+  'convertThreads',
+  'coalesceUs',
+]
+
+export function normalizeVoxlSettings(raw: unknown, base: VoxlStreamSettings = DEFAULT_VOXL_SETTINGS): VoxlStreamSettings {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const rawProfile = typeof obj.profile === 'string' ? obj.profile.trim().toLowerCase() : ''
+  const isNamedPreset = rawProfile === 'sharp' || rawProfile === 'balanced' || rawProfile === 'low-bandwidth' || rawProfile === 'stock'
+  // If caller explicitly selected a named preset without also overriding encoder fields, apply that preset cleanly.
+  const hasExplicitEncoderOverrides = ENCODER_KEYS.some((k) => obj[k] !== undefined)
+  const seed: VoxlStreamSettings =
+    isNamedPreset && !hasExplicitEncoderOverrides
+      ? {...VOXL_PRESETS[rawProfile], showStats: obj.showStats !== undefined ? asBool(obj.showStats, base.showStats) : base.showStats}
+      : isNamedPreset
+        ? {...VOXL_PRESETS[rawProfile], showStats: base.showStats}
+        : {...base}
+
+  const presetRaw = typeof obj.preset === 'string' ? obj.preset.trim().toLowerCase() : ''
+  const preset: VoxlX264Preset = VALID_X264_PRESETS.has(presetRaw as VoxlX264Preset) ? (presetRaw as VoxlX264Preset) : seed.preset
+  const clipRaw = typeof obj.enableClipboard === 'string' ? obj.enableClipboard.trim().toLowerCase() : ''
+  const enableClipboard: VoxlClipboardMode = VALID_CLIPBOARD_MODES.has(clipRaw as VoxlClipboardMode)
+    ? (clipRaw as VoxlClipboardMode)
+    : seed.enableClipboard
+  const minKbps = clampInt(obj.minKbps, 500, 25000, seed.minKbps)
+  const maxKbps = Math.max(minKbps, clampInt(obj.maxKbps, 2000, 100000, seed.maxKbps))
+  const rawStripes = clampInt(obj.stripes, 1, 4, seed.stripes)
+  const stripes = VALID_STRIPES.has(rawStripes) ? rawStripes : 1
+
+  const out: VoxlStreamSettings = {
+    profile: isNamedPreset ? rawProfile : rawProfile === 'custom' ? 'custom' : seed.profile,
+    preset,
+    crf: clampInt(obj.crf, 10, 35, seed.crf),
+    minKbps,
+    maxKbps,
+    framerate: clampInt(obj.framerate, 15, 120, seed.framerate),
+    encoderThreads: clampInt(obj.encoderThreads, 0, 8, seed.encoderThreads),
+    adaptiveThreads: asBool(obj.adaptiveThreads, seed.adaptiveThreads),
+    paintoverCrf: clampInt(obj.paintoverCrf, 8, 30, seed.paintoverCrf),
+    paintoverBurst: clampInt(obj.paintoverBurst, 0, 8, seed.paintoverBurst),
+    paintoverDelayMs: clampInt(obj.paintoverDelayMs, 50, 1000, seed.paintoverDelayMs),
+    captureScale: clampFloat(obj.captureScale, 0.5, 2.0, seed.captureScale),
+    maxCapturePixels: clampInt(obj.maxCapturePixels, 921600, 8294400, seed.maxCapturePixels),
+    audioEnabled: asBool(obj.audioEnabled, seed.audioEnabled),
+    audioBitrate: clampInt(obj.audioBitrate, 32000, 320000, seed.audioBitrate),
+    enableClipboard,
+    enableResize: asBool(obj.enableResize, seed.enableResize),
+    resizeScale: clampFloat(obj.resizeScale, 0.5, 2.0, seed.resizeScale),
+    showCursor: asBool(obj.showCursor, seed.showCursor),
+    scrollPxPerNotch: clampInt(obj.scrollPxPerNotch, 40, 480, seed.scrollPxPerNotch),
+    stripes,
+    convertThreads: clampInt(obj.convertThreads, 1, 8, seed.convertThreads),
+    coalesceUs: clampInt(obj.coalesceUs, 0, 16000, seed.coalesceUs),
+    showStats: asBool(obj.showStats, seed.showStats),
+  }
+
+  // Auto-detect if current encoder values exactly match a built-in preset or are custom.
+  const matched = (Object.keys(VOXL_PRESETS) as Array<Exclude<VoxlQualityProfile, 'custom'>>).find((name) => {
+    const p = VOXL_PRESETS[name]
+    return ENCODER_KEYS.every((k) => out[k] === p[k])
+  })
+  out.profile = matched ?? 'custom'
+  return out
+}
+
+export function voxlSettingsChangedEncoder(a: VoxlStreamSettings, b: VoxlStreamSettings): boolean {
+  return ENCODER_KEYS.some((k) => a[k] !== b[k])
+}
+
+export function voxlSettingsToArgs(
+  s: VoxlStreamSettings,
+  opts: {platform: 'macos' | 'linux'; readOnly: boolean},
+): string[] {
+  const args: string[] = [
+    `--framerate=${s.framerate}`,
+    `--preset=${s.preset}`,
+    `--crf=${s.crf}`,
+    `--min-kbps=${s.minKbps}`,
+    `--max-kbps=${s.maxKbps}`,
+    `--adaptive-threads=${s.adaptiveThreads ? 'true' : 'false'}`,
+    `--paintover-crf=${s.paintoverCrf}`,
+    `--paintover-burst=${s.paintoverBurst}`,
+    `--paintover-delay-ms=${s.paintoverDelayMs}`,
+    `--audio-enabled=${s.audioEnabled ? 'true' : 'false'}`,
+    `--audio-bitrate=${s.audioBitrate}`,
+    `--enable-clipboard=${s.enableClipboard}`,
+    `--scroll-px-per-notch=${s.scrollPxPerNotch}`,
+    `--stripes=${s.stripes}`,
+    `--convert-threads=${s.convertThreads}`,
+    `--coalesce-us=${s.coalesceUs}`,
+  ]
+  if (s.encoderThreads > 0) args.push(`--encoder-threads=${s.encoderThreads}`)
+  if (opts.platform === 'macos') {
+    if (s.captureScale > 0) args.push(`--capture-scale=${s.captureScale}`)
+    args.push(`--max-capture-pixels=${s.maxCapturePixels}`)
+    if (s.showCursor) args.push('--show-cursor=true')
+    if (!opts.readOnly && s.enableResize) {
+      args.push('--enable-resize')
+      if (s.resizeScale > 0) args.push(`--resize-scale=${s.resizeScale}`)
+    }
+  } else if (!opts.readOnly && s.resizeScale > 0) {
+    args.push(`--resize-scale=${s.resizeScale}`)
+  }
+  return args
+}
 
 export type DesktopMachine = {
   id: string
@@ -389,17 +651,17 @@ export const REMOTE_VOXL_LAUNCHER = [
   '    fi',
   '  fi',
   'fi',
-  'port=$1; title=$2; ro=$3',
+  'port=$1; title=$2; ro=$3; shift 3',
   'if [ "$ro" = "1" ]; then',
-  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only </dev/null 3<&- &',
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only "$@" </dev/null 3<&- &',
   'elif [ "$os" = "Linux" ]; then',
   '  if pactl info >/dev/null 2>&1; then',
-  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize --microphone-enabled </dev/null 3<&- &',
+  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize --microphone-enabled "$@" </dev/null 3<&- &',
   '  else',
-  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize </dev/null 3<&- &',
+  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &',
   '  fi',
   'else',
-  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled </dev/null 3<&- &',
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled "$@" </dev/null 3<&- &',
   'fi',
   'vpid=$!',
   'trap \'kill "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null\' INT TERM HUP',
@@ -439,6 +701,7 @@ export class VoxlManager {
   private localServeCache: {checkedAt: number; port: number; url: string | null} | null = null
   private remoteProbeCache = new Map<string, {checkedAt: number; installed: boolean; version: string; os: 'macos' | 'linux' | 'unknown'; model: string}>()
   private remoteDirectCache = new Map<string, {checkedAt: number; baseUrl: string}>()
+  private settings: VoxlStreamSettings = {...DEFAULT_VOXL_SETTINGS}
 
   constructor(
     private readonly cfg: {
@@ -449,9 +712,57 @@ export class VoxlManager {
       idleTickMs?: number
     },
   ) {
+    this.settings = this.loadSettings()
     const tickMs = cfg.idleTickMs ?? 60_000
     this.idleTimer = setInterval(() => this.onIdleTick(), tickMs)
     this.idleTimer.unref?.()
+  }
+
+  private settingsPath(): string {
+    return join(this.cfg.data, 'voxl-settings.json')
+  }
+
+  private loadSettings(): VoxlStreamSettings {
+    try {
+      const p = this.settingsPath()
+      if (existsSync(p)) {
+        const raw = JSON.parse(readFileSync(p, 'utf8'))
+        return normalizeVoxlSettings(raw, DEFAULT_VOXL_SETTINGS)
+      }
+    } catch {}
+    return {...DEFAULT_VOXL_SETTINGS}
+  }
+
+  private saveSettings(s: VoxlStreamSettings) {
+    try {
+      mkdirSync(this.cfg.data, {recursive: true, mode: 0o700})
+      writeFileSync(this.settingsPath(), JSON.stringify(s, null, 2) + '\n', {mode: 0o600})
+    } catch {}
+  }
+
+  getSettings(): VoxlStreamSettings {
+    return {...this.settings}
+  }
+
+  getEffectiveArgs(platform: 'macos' | 'linux' = process.platform === 'darwin' ? 'macos' : 'linux', readOnly = false): string[] {
+    return voxlSettingsToArgs(this.settings, {platform, readOnly})
+  }
+
+  updateSettings(patch: unknown, opts: {restart?: boolean} = {}): {settings: VoxlStreamSettings; restarted: boolean; args: string[]} {
+    const prev = this.settings
+    const next = normalizeVoxlSettings(patch, prev)
+    this.settings = next
+    this.saveSettings(next)
+    const encoderChanged = voxlSettingsChangedEncoder(prev, next)
+    let restarted = false
+    if (opts.restart !== false && encoderChanged) {
+      const local = this.entries.get(LOCAL_DESKTOP_ID)
+      if (local && (local.state.phase === 'running' || local.state.phase === 'starting')) {
+        this.stop(LOCAL_DESKTOP_ID)
+        restarted = true
+      }
+    }
+    return {settings: {...next}, restarted, args: this.getEffectiveArgs()}
   }
 
   close() {
@@ -799,6 +1110,10 @@ export class VoxlManager {
       }
       wakeMacDisplay(15)
       const faviconPath = this.cfg.web ? join(this.cfg.web, 'favicon.png') : ''
+      const extraArgs = voxlSettingsToArgs(this.settings, {
+        platform: process.platform === 'darwin' ? 'macos' : 'linux',
+        readOnly: entry.readOnly,
+      })
       const args = [
         bin,
         '--addr=127.0.0.1',
@@ -807,6 +1122,7 @@ export class VoxlManager {
         `--title=${entry.title}`,
         ...(faviconPath && existsSync(faviconPath) ? [`--favicon=${faviconPath}`] : []),
         ...(entry.readOnly ? ['--read-only'] : ['--microphone-enabled']),
+        ...extraArgs,
       ]
       const env: Record<string, string> = {}
       for (const [k, v] of Object.entries(process.env)) {
@@ -862,7 +1178,13 @@ export class VoxlManager {
         entry.stdin = null
       } else {
         const remotePort = pickRemotePort()
-        const remoteCmd = `sh -c ${shSingleQuote(REMOTE_VOXL_LAUNCHER)} reflex-voxl ${remotePort} ${shSingleQuote(entry.title)} ${entry.readOnly ? '1' : '0'}`
+        const remoteExtra = voxlSettingsToArgs(this.settings, {
+          platform: isInstabox ? 'linux' : 'macos',
+          readOnly: entry.readOnly,
+        })
+          .map(shSingleQuote)
+          .join(' ')
+        const remoteCmd = `sh -c ${shSingleQuote(REMOTE_VOXL_LAUNCHER)} reflex-voxl ${remotePort} ${shSingleQuote(entry.title)} ${entry.readOnly ? '1' : '0'}${remoteExtra ? ' ' + remoteExtra : ''}`
         const sshFlags = [
           ...(isInstabox ? ['-T'] : []),
           '-o',
@@ -1201,7 +1523,8 @@ export class VoxlManager {
       if (upstream.status === 200 && (subpath === '/' || subpath === '/index.html') && ct.includes('text/html')) {
         let html = await upstream.text()
         if (!html.includes('/voxl-overlay.js')) {
-          const tag = '<script defer src="/voxl-overlay.js"></script>'
+          const statsTag = this.settings.showStats ? '<script>window.__reflexShowStats=true;</script>' : ''
+          const tag = `${statsTag}<script defer src="/voxl-overlay.js"></script>`
           html = html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag
         }
         respHeaders.delete('content-length')

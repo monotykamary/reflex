@@ -1351,6 +1351,101 @@ button:disabled {
   user-select: all;
 }
 
+.ds-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ds-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-sub {
+  font: 500 11.5px/1.35 var(--mono);
+  color: var(--ink2);
+}
+
+.ds-select,
+.ds-input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--raise);
+  color: var(--ink);
+  font: 500 13px/1 var(--sans);
+}
+
+.ds-input {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+.ds-adv-wrap {
+  border-top: 1px solid var(--hair);
+}
+
+.ds-adv-toggle {
+  width: 100%;
+  padding: 12px 14px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font: 600 13.5px/1.2 var(--sans);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.ds-adv-grid {
+  padding: 4px 14px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px 12px;
+}
+
+.ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ds-field > span {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+
+.ds-field-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 16px;
+}
+
+.ds-adv-foot {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ds-flags {
+  flex: 1;
+  min-width: 180px;
+  font: 11px/1.4 var(--mono);
+  color: var(--ink2);
+  word-break: break-word;
+}
+
 .dcard-actions {
   display: flex;
   flex-wrap: wrap;

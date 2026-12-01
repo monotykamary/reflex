@@ -19,7 +19,18 @@ import {
   VOXL_IDLE_LIMIT,
   VOXL_MAX_CRASHES,
 } from '../src/voxl-policy.ts'
-import {classifyStderr, normalizeMachineId, parseTailscaleServeUrl, REMOTE_VOXL_LAUNCHER, supportsDesktopGrant} from '../src/voxl.ts'
+import {
+  classifyStderr,
+  DEFAULT_VOXL_SETTINGS,
+  normalizeMachineId,
+  normalizeVoxlSettings,
+  parseTailscaleServeUrl,
+  REMOTE_VOXL_LAUNCHER,
+  supportsDesktopGrant,
+  VOXL_PRESETS,
+  VoxlManager,
+  voxlSettingsToArgs,
+} from '../src/voxl.ts'
 
 const tempDirs: string[] = []
 const activeDaemons: Daemon[] = []
@@ -1701,5 +1712,81 @@ describe('web client runtime boot smoke tests', () => {
       })
     }
     expect(surfaceDispatched.length).toBe(beforeSoftCount)
+    // Live Stats HUD toggle (#rx-stats-btn) is mounted in #tools
+    expect(createdById['rx-stats-btn']).toBeDefined()
+    expect(toolsChildren).toContain(createdById['rx-stats-btn'])
+  })
+
+  test('VoxlStreamSettings defaults to sharp High Profile, validates/clamps overrides, builds CLI flags, and persists to disk', () => {
+    // Sharp default upgrades x264 from ultrafast Baseline to superfast High Profile with crisp CRF and 6-45 Mbps floor/ceiling
+    expect(DEFAULT_VOXL_SETTINGS.profile).toBe('sharp')
+    expect(DEFAULT_VOXL_SETTINGS.preset).toBe('superfast')
+    expect(DEFAULT_VOXL_SETTINGS.crf).toBe(18)
+    expect(DEFAULT_VOXL_SETTINGS.paintoverCrf).toBe(12)
+    expect(DEFAULT_VOXL_SETTINGS.minKbps).toBe(6000)
+    expect(DEFAULT_VOXL_SETTINGS.maxKbps).toBe(45000)
+    expect(DEFAULT_VOXL_SETTINGS.encoderThreads).toBe(4)
+
+    // Preset switching applies full preset while preserving showStats unless overridden
+    const withStats = normalizeVoxlSettings({showStats: true}, DEFAULT_VOXL_SETTINGS)
+    expect(withStats.showStats).toBe(true)
+    expect(withStats.profile).toBe('sharp')
+    const lowBw = normalizeVoxlSettings({profile: 'low-bandwidth'}, withStats)
+    expect(lowBw.profile).toBe('low-bandwidth')
+    expect(lowBw.framerate).toBe(30)
+    expect(lowBw.maxKbps).toBe(12000)
+    expect(lowBw.adaptiveThreads).toBe(true)
+    expect(lowBw.showStats).toBe(true)
+
+    // Tweaking an individual knob flips profile to custom and clamps out-of-range inputs safely
+    const custom = normalizeVoxlSettings({crf: 3, minKbps: 20000, maxKbps: 1000, stripes: 3, preset: 'bogus'}, DEFAULT_VOXL_SETTINGS)
+    expect(custom.profile).toBe('custom')
+    expect(custom.crf).toBe(10)
+    expect(custom.minKbps).toBe(20000)
+    expect(custom.maxKbps).toBe(20000)
+    expect(custom.stripes).toBe(1)
+    expect(custom.preset).toBe('superfast')
+
+    // CLI args include macOS capture options on macOS and exclude macOS-only flags on Linux
+    const macArgs = voxlSettingsToArgs({...DEFAULT_VOXL_SETTINGS, enableResize: true, captureScale: 1.5, showCursor: true}, {platform: 'macos', readOnly: false})
+    expect(macArgs).toContain('--preset=superfast')
+    expect(macArgs).toContain('--crf=18')
+    expect(macArgs).toContain('--paintover-crf=12')
+    expect(macArgs).toContain('--min-kbps=6000')
+    expect(macArgs).toContain('--max-kbps=45000')
+    expect(macArgs).toContain('--encoder-threads=4')
+    expect(macArgs).toContain('--capture-scale=1.5')
+    expect(macArgs).toContain('--max-capture-pixels=4096000')
+    expect(macArgs).toContain('--enable-resize')
+    expect(macArgs).toContain('--show-cursor=true')
+
+    const linuxArgs = voxlSettingsToArgs({...VOXL_PRESETS.stock, captureScale: 2, showCursor: true}, {platform: 'linux', readOnly: false})
+    expect(linuxArgs).toContain('--preset=ultrafast')
+    expect(linuxArgs).not.toContain('--capture-scale=2')
+    expect(linuxArgs).not.toContain('--show-cursor=true')
+    expect(linuxArgs.some((a) => a.startsWith('--encoder-threads='))).toBe(false)
+
+    // Persistence across VoxlManager restarts
+    const dataDir = makeTempDir('reflex-voxl-settings-')
+    const m1 = new VoxlManager({home: dataDir, coreSock: join(dataDir, 'c.sock'), data: dataDir})
+    try {
+      expect(m1.getSettings().profile).toBe('sharp')
+      const updated = m1.updateSettings({preset: 'veryfast', crf: 16, minKbps: 8000, showStats: true})
+      expect(updated.settings.profile).toBe('custom')
+      expect(updated.settings.preset).toBe('veryfast')
+      expect(updated.args).toContain('--preset=veryfast')
+      expect(updated.args).toContain('--crf=16')
+    } finally {
+      m1.close()
+    }
+    const m2 = new VoxlManager({home: dataDir, coreSock: join(dataDir, 'c.sock'), data: dataDir})
+    try {
+      expect(m2.getSettings().preset).toBe('veryfast')
+      expect(m2.getSettings().crf).toBe(16)
+      expect(m2.getSettings().minKbps).toBe(8000)
+      expect(m2.getSettings().showStats).toBe(true)
+    } finally {
+      m2.close()
+    }
   })
 })
