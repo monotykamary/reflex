@@ -1401,7 +1401,7 @@ describe('web client runtime boot smoke tests', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const overlay = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
     expect(overlay).toContain('pickPreferredCamera')
-    expect(overlay).toContain('data-rx="cam-select"')
+    expect(overlay).toContain("camSelect.dataset.rx = 'cam-select'")
     expect(overlay).toContain('obs\\s*virtual')
     expect(overlay).toContain('facetime')
     // Execute the exact ranking helper in a sandboxed VM to verify FaceTime HD beats OBS & Reflex Camera
@@ -1420,21 +1420,37 @@ describe('web client runtime boot smoke tests', () => {
     expect(pick(macDevs, 'rx')?.deviceId).toBe('ft')
   })
 
-  test('web/voxl-overlay.js locks #kbd against IME popup in Android Desktop Mode and avoids top-bar collisions', () => {
+  test('web/voxl-overlay.js embeds controls in #tools with zero floating overlay and preserves Android typing + Mac keyboard mode', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
-    expect(code).toContain('body.reflex-android.reflex-fs-clean')
-    expect(code).toContain('body.reflex-bar-bottom')
-    expect(code).toContain('data-rx="dock-pos"')
-    expect(code).toContain('inRightEdge')
+    expect(code).not.toContain("id = 'rx-pill'")
+    expect(code).not.toContain("id = 'rx-bar'")
+    expect(code).toContain('body.reflex-fs-clean:not(.reflex-ui-open) #tools')
     expect(code).toContain("document.getElementById('pointer')")
 
     // Simulate Android Desktop Mode: Android UA + fine mouse pointer + wide external display (1920x1080)
     const headEl = makeStubEl('head', 'head')
     const bodyEl = makeStubEl('body', 'body')
     const toolsEl = makeStubEl('tools', 'div')
+    const toolsChildren: any[] = []
+    const createdById: Record<string, any> = {}
+    const trackAppend = (parent: any, list?: any[]) => {
+      const orig = parent.appendChild
+      parent.appendChild = (child: any) => {
+        if (child?.id) createdById[child.id] = child
+        if (list) list.push(child)
+        return orig(child)
+      }
+    }
+    trackAppend(bodyEl)
+    trackAppend(toolsEl, toolsChildren)
     const tpBtn = makeStubEl('tp-btn', 'button')
     const micBtn = makeStubEl('mic-btn', 'button')
+    const kbBtn = makeStubEl('kb-btn', 'button')
+    const kbListeners: Record<string, Array<(e: any) => void>> = {}
+    kbBtn.addEventListener = (type: string, fn: (e: any) => void) => {
+      ;(kbListeners[type] ||= []).push(fn)
+    }
     const kbdEl = makeStubEl('kbd', 'textarea')
     let nativeFocusCalls = 0
     kbdEl.focus = () => {
@@ -1455,12 +1471,12 @@ describe('web client runtime boot smoke tests', () => {
       tools: toolsEl,
       'tp-btn': tpBtn,
       'mic-btn': micBtn,
+      'kb-btn': kbBtn,
       kbd: kbdEl,
       surface: surfaceEl,
       pointer: pointerEl,
     }
     const winListeners: Record<string, Array<(e: any) => void>> = {}
-    const createdById: Record<string, any> = {}
     const ctx: any = {
       console,
       Map,
@@ -1511,11 +1527,6 @@ describe('web client runtime boot smoke tests', () => {
           el.addEventListener = (type: string, fn: (e: any) => void) => {
             ;(origListeners[type] ||= []).push(fn)
           }
-          const origAppend = bodyEl.appendChild
-          bodyEl.appendChild = (child: any) => {
-            if (child?.id) createdById[child.id] = child
-            return origAppend(child)
-          }
           return el
         },
         getElementById: (id: string) => byId[id] ?? createdById[id] ?? null,
@@ -1533,6 +1544,16 @@ describe('web client runtime boot smoke tests', () => {
     ctx.globalThis = ctx
 
     vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+    // No floating #rx-pill or #rx-bar overlay; Reflex buttons live natively inside voxl's #tools
+    expect(createdById['rx-pill']).toBeUndefined()
+    expect(createdById['rx-bar']).toBeUndefined()
+    expect(createdById['rx-cam-btn']).toBeDefined()
+    expect(createdById['rx-cam-select']).toBeDefined()
+    expect(createdById['rx-swap-btn']).toBeDefined()
+    expect(createdById['rx-hold-btn']).toBeDefined()
+    expect(toolsChildren).toContain(createdById['rx-cam-btn'])
+    expect(toolsChildren).toContain(createdById['rx-swap-btn'])
+
     // In Android Desktop Mode, #kbd must stay locked (disabled + readOnly + inputmode=none)
     // and calling kbd.focus() (as voxl's pointer.ts does on click) must NOT invoke native focus!
     expect(kbdEl.getAttribute('inputmode')).toBe('none')
@@ -1549,13 +1570,13 @@ describe('web client runtime boot smoke tests', () => {
     expect(surfaceFocusCalls).toBeGreaterThan(0)
     expect(nativeFocusCalls).toBe(0)
 
-    // Physical key pressed while a <button> inside #rx-bar holds focus must NOT be dropped
-    const barBtn = makeStubEl('', 'button')
-    barBtn.closest = (sel: string) => (sel === '#rx-bar' ? createdById['rx-bar'] ?? {} : null)
+    // Physical key pressed while a <button> inside #tools holds focus must NOT be dropped
+    const toolBtn = makeStubEl('', 'button')
+    toolBtn.closest = (sel: string) => (sel === '#tools' ? toolsEl : null)
     for (const fn of winListeners.keydown ?? []) {
       fn({
         type: 'keydown',
-        target: barBtn,
+        target: toolBtn,
         key: 'a',
         code: 'KeyA',
         location: 0,
@@ -1604,14 +1625,13 @@ describe('web client runtime boot smoke tests', () => {
       expect(surfaceDispatched[surfaceDispatched.length - 1].code).toBe(code)
     }
 
-    // Enabling Mac keyboard mode (⌘↔⌃) swaps MetaLeft -> ControlLeft (cancelling voxl's Android Cmd/Ctrl swap)
+    // Enabling Mac keyboard mode (⌘=⌘ inside #tools) swaps MetaLeft -> ControlLeft (cancelling voxl's Android Cmd/Ctrl swap)
     // and swaps metaKey/ctrlKey on chorded keys like ⌘+V even when targeting #surface directly
-    const rxBar = createdById['rx-bar']
-    expect(rxBar).toBeDefined()
-    const fakeSwapToggle = {dataset: {rx: 'swap-mod'}, closest: () => ({dataset: {rx: 'swap-mod'}})}
-    for (const fn of rxBar._listeners.click ?? []) {
-      fn({target: fakeSwapToggle, stopPropagation() {}})
+    const swapBtn = createdById['rx-swap-btn']
+    for (const fn of swapBtn._listeners.click ?? []) {
+      fn({stopPropagation() {}})
     }
+    expect(swapBtn.textContent).toBe('⌘=⌘')
     for (const fn of winListeners.keydown ?? []) {
       fn({
         type: 'keydown',
@@ -1652,10 +1672,9 @@ describe('web client runtime boot smoke tests', () => {
     expect(pasteEv.ctrlKey).toBe(true)
     expect(pasteEv.metaKey).toBe(false)
 
-    // Explicitly clicking Keyboard button in #rx-bar unlocks #kbd and calls native focus()
-    const fakeKbdToggle = {dataset: {rx: 'kbd'}, closest: () => ({dataset: {rx: 'kbd'}})}
-    for (const fn of rxBar._listeners.click ?? []) {
-      fn({target: fakeKbdToggle, stopPropagation() {}})
+    // Explicitly clicking voxl's #kb-btn unlocks #kbd and calls native focus()
+    for (const fn of kbListeners.click ?? []) {
+      fn({stopImmediatePropagation() {}})
     }
     expect(kbdEl.disabled).toBe(false)
     expect(kbdEl.readOnly).toBe(false)
