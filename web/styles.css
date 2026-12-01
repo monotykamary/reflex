@@ -897,6 +897,117 @@ button:disabled {
   margin: 0 auto;
 }
 
+.ask-live {
+  margin-bottom: 8px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.ask-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 6px 12px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.ask-live-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.ask-live-close:hover {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.ask-live-list {
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+.ask-cand {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--hair);
+  transition: background-color 0.1s ease;
+}
+
+.ask-cand:last-child {
+  border-bottom: 0;
+}
+
+.ask-cand[aria-selected="true"],
+.ask-cand:hover {
+  background: var(--raise);
+}
+
+.ask-cand-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ask-cand-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ask-cand-sub {
+  font-size: 11.5px;
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-cand-pct {
+  flex: none;
+  font: 600 11px/1 var(--mono);
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: var(--raise);
+  color: var(--ink2);
+}
+
+.ask-cand[aria-selected="true"] .ask-cand-pct {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.ask-live-empty {
+  padding: 12px;
+  font-size: 12.5px;
+  color: var(--ink2);
+  text-align: center;
+}
+
 .compose {
   display: flex;
   align-items: flex-end;

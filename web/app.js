@@ -783,6 +783,7 @@
             <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}${hLogo}
               <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
               ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
+              <button type="button" class="x" data-dismiss="${i.id}" aria-label="Dismiss">${xIcon}</button>
             </div>
             ${g ? `<div class="gist">${esc(g)}</div>` : ''}
             ${
@@ -1571,18 +1572,222 @@
       .join('')
   }
 
-  // ---------- Global Ask Composer ----------
+  // ---------- Global Ask Composer (with realtime Jev routing candidates) ----------
   const askText = $('askText')
   const askSend = $('askSend')
+  const askLive = $('askLive')
+  let askCandTimer = 0
+  let askCandSeq = 0
+  let askCandQuery = ''
+  let askCandData = null
+  let askCandLoading = false
+  let askCandIdx = 0
+  let askCandManualPick = false
+
   const autosizeAsk = () => {
     askText.style.height = 'auto'
     askText.style.height = Math.min(askText.scrollHeight, 132) + 'px'
   }
+
+  function clearAskCandidates() {
+    clearTimeout(askCandTimer)
+    askCandSeq++
+    askCandQuery = ''
+    askCandData = null
+    askCandLoading = false
+    askCandIdx = 0
+    askCandManualPick = false
+    askLive.hidden = true
+    askLive.innerHTML = ''
+  }
+
+  function candMeta(c) {
+    const a = c.action || {}
+    const liveAg = a.pane && state ? state.agents.find((x) => x.pane === a.pane) : null
+    const kind = a.kind || liveAg?.kind || ''
+    const machine = a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : ''
+    const verb =
+      a.type === 'prompt'
+        ? 'Send'
+        : a.type === 'btw' || a.type === 'fork'
+          ? 'Side question'
+          : a.type === 'spawn'
+            ? 'New session'
+            : a.type === 'resume'
+              ? 'Resume'
+              : 'Run'
+    const where = a.cwd ? leaf(a.cwd) : liveAg ? leaf(liveAg.cwd) : ''
+    const sub = [verb, kind || null, where || null].filter(Boolean).join(' · ')
+    return {kind, machine, sub}
+  }
+
+  function renderAskCandidates() {
+    const text = askText.value.trim()
+    if (!text || (!askCandLoading && !askCandData)) {
+      askLive.hidden = true
+      askLive.innerHTML = ''
+      return
+    }
+    const ranked = (askCandData?.ranked || []).slice(0, 5)
+    const dec = askCandData?.decision
+    let headText = 'Routing…'
+    if (!askCandLoading && askCandData) {
+      const ms = typeof askCandData.ms === 'number' ? ` · ${askCandData.ms}ms` : ''
+      if (askCandData.ok === false) headText = askCandData.error || 'Routing unavailable'
+      else if (dec?.decision === 'go') headText = `Jev recommends${ms}`
+      else if (ranked.length) headText = `Pick where to send${ms}`
+      else headText = 'No matching targets'
+    }
+
+    let body = ''
+    if (askCandLoading && !ranked.length) {
+      body = `<div class="ask-live-empty">Checking live agents, recent sessions, and folders…</div>`
+    } else if (ranked.length) {
+      if (askCandIdx >= ranked.length) askCandIdx = 0
+      body = `<div class="ask-live-list">${ranked
+        .map((c, idx) => {
+          const {kind, machine, sub} = candMeta(c)
+          const pct = Math.max(0, Math.min(100, Math.round((c.bp || 0) / 100)))
+          const cleanLabel = String(c.label || '').replace(/^→\s*/, '')
+          return `<button type="button" class="ask-cand" data-ask-cand="${idx}" aria-selected="${idx === askCandIdx}">
+            ${harnessLogoTile(kind, true)}
+            <span class="ask-cand-body">
+              <span class="ask-cand-title"><span>${esc(cleanLabel)}</span>${machine ? `<span class="mchip">${esc(machine)}</span>` : ''}</span>
+              <span class="ask-cand-sub">${esc(sub)}</span>
+            </span>
+            <span class="ask-cand-pct">${pct}%</span>
+          </button>`
+        })
+        .join('')}</div>`
+    } else {
+      body = `<div class="ask-live-empty">${esc(askCandData?.error || 'Keep typing or tap + New / Resume.')}</div>`
+    }
+
+    askLive.innerHTML = `<div class="ask-live-head"><span>${esc(headText)}</span><button type="button" class="ask-live-close" data-ask-close aria-label="Dismiss suggestions">×</button></div>${body}`
+    askLive.hidden = false
+  }
+
+  async function fetchAskCandidates(text, seq) {
+    try {
+      const res = await api('/api/candidates', {text})
+      if (seq !== askCandSeq) return null
+      askCandLoading = false
+      askCandData = res
+      askCandQuery = text
+      askCandIdx = 0
+      askCandManualPick = false
+      renderAskCandidates()
+      return res
+    } catch {
+      if (seq !== askCandSeq) return null
+      askCandLoading = false
+      askCandData = {ok: false, error: "Couldn't reach your Mac", ranked: []}
+      renderAskCandidates()
+      return null
+    }
+  }
+
+  function scheduleAskCandidates() {
+    clearTimeout(askCandTimer)
+    const text = askText.value.trim()
+    if (text.length < 3) {
+      clearAskCandidates()
+      return
+    }
+    const seq = ++askCandSeq
+    askCandLoading = true
+    renderAskCandidates()
+    askCandTimer = setTimeout(() => {
+      void fetchAskCandidates(text, seq)
+    }, 220)
+  }
+
+  async function executeCandidateAction(action, label) {
+    if (!action || !action.type) return false
+    const clean = String(label || '').replace(/^→\s*/, '')
+    askText.value = ''
+    autosizeAsk()
+    askSend.disabled = true
+    clearAskCandidates()
+    try {
+      if (action.type === 'prompt' && action.pane) {
+        await api('/api/send', {pane: action.pane, text: action.text || '', label: clean || action.pane})
+        toast(clean ? `Sent to ${clean}` : 'Sent', {pane: action.pane})
+      } else if ((action.type === 'btw' || action.type === 'fork') && action.pane) {
+        await api('/api/side', {pane: action.pane, text: action.text || ''})
+        toast(clean ? `Side question → ${clean}` : 'Side question sent', {pane: action.pane})
+      } else if (action.type === 'spawn' && action.cwd) {
+        await api('/api/spawn', {
+          cwd: action.cwd,
+          kind: action.kind || '',
+          profile: action.profile || '',
+          text: action.text || '',
+        })
+        toast(clean ? `Starting ${clean}` : `Starting in ${leaf(action.cwd)}`)
+      } else if (action.type === 'resume' && action.cwd) {
+        await api('/api/resume', {
+          cwd: action.cwd,
+          kind: action.kind || '',
+          profile: action.profile || '',
+          session: action.session || '',
+          mode: action.mode || 'attach',
+          text: action.text || '',
+          label: clean || leaf(action.cwd),
+        })
+        toast(clean ? `Resuming ${clean}` : `Resuming ${leaf(action.cwd)}`)
+      } else {
+        return false
+      }
+      void refreshState()
+      return true
+    } catch {
+      toast("Couldn't send to your Mac", {bad: true})
+      return false
+    }
+  }
+
+  askLive.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ask-close]')) {
+      clearAskCandidates()
+      return
+    }
+    const row = e.target.closest('[data-ask-cand]')
+    if (!row) return
+    const idx = Number(row.dataset.askCand)
+    const cand = (askCandData?.ranked || [])[idx]
+    if (cand?.action) {
+      void executeCandidateAction(cand.action, cand.label)
+    }
+  })
+
   askText.addEventListener('input', () => {
     autosizeAsk()
     askSend.disabled = !askText.value.trim()
+    scheduleAskCandidates()
   })
   askText.addEventListener('keydown', (e) => {
+    const ranked = (askCandData?.ranked || []).slice(0, 5)
+    if (!askLive.hidden && ranked.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        askCandIdx = (askCandIdx + 1) % ranked.length
+        askCandManualPick = true
+        renderAskCandidates()
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        askCandIdx = (askCandIdx - 1 + ranked.length) % ranked.length
+        askCandManualPick = true
+        renderAskCandidates()
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        clearAskCandidates()
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault()
       $('ask').requestSubmit()
@@ -1601,6 +1806,7 @@
         autosizeAsk()
         askSend.disabled = !askText.value.trim()
         askText.focus()
+        scheduleAskCandidates()
         toast('Attached ' + leaf(path))
       }
     } catch (err) {
@@ -1611,20 +1817,34 @@
     e.preventDefault()
     const text = askText.value.trim()
     if (!text) return
-    askText.value = ''
-    autosizeAsk()
-    askSend.disabled = true
-    toast('Jev is routing…', {sticky: true})
-    try {
-      const r = await api('/api/route', {text})
-      const d = r.route || {}
-      if (d.decision === 'go') toast(d.label ? d.label.replace(/^→ /, 'Sent to ') : 'Sent', {pane: d.action && d.action.pane})
-      else if (d.decision === 'choose') toast("Jev isn't sure — pick one under Needs you")
-      else toast("Couldn't route: " + (d.error || r.error || 'no answer'), {bad: true})
-    } catch {
-      toast("Couldn't reach your Mac", {bad: true})
+
+    if (askCandData && askCandQuery === text) {
+      const ranked = (askCandData.ranked || []).slice(0, 5)
+      if (askCandManualPick && ranked[askCandIdx]?.action) {
+        await executeCandidateAction(ranked[askCandIdx].action, ranked[askCandIdx].label)
+        return
+      }
+      if (askCandData.decision?.decision === 'go' && askCandData.decision.action) {
+        await executeCandidateAction(askCandData.decision.action, askCandData.decision.label)
+        return
+      }
+      if (ranked.length) {
+        renderAskCandidates()
+        return
+      }
     }
-    void refreshState()
+
+    clearTimeout(askCandTimer)
+    const seq = ++askCandSeq
+    askCandLoading = true
+    renderAskCandidates()
+    const res = await fetchAskCandidates(text, seq)
+    if (!res) return
+    if (res.decision?.decision === 'go' && res.decision.action) {
+      await executeCandidateAction(res.decision.action, res.decision.label)
+    } else if (!res.ranked || res.ranked.length === 0) {
+      toast(res.error || "Couldn't find a matching agent or folder", {bad: true})
+    }
   })
 
   // ---------- Event Delegation ----------

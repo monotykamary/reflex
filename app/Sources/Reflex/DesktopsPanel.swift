@@ -94,11 +94,14 @@ struct DesktopsCard: View {
 
                 Button(action: openQR) {
                     HStack(spacing: 5) {
-                        Image(systemName: "qrcode").font(.system(size: 11.5, weight: .medium))
-                        Text("Pair QR").font(.system(size: 11.5, weight: .semibold))
+                        Image(systemName: "qrcode").font(.system(size: 12, weight: .medium))
+                        Text("Pair QR")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(Ink.text)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
                     .rayPill(Capsule())
                 }
                 .buttonStyle(Pressable())
@@ -122,7 +125,7 @@ struct DesktopsCard: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
             } else {
-                VStack(spacing: 6) {
+                VStack(spacing: 7) {
                     ForEach(model.items) { d in
                         DesktopMachineRow(
                             desktop: d,
@@ -145,16 +148,19 @@ struct DesktopsCard: View {
             Divider().opacity(0.35)
 
             // Setup & Permissions
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
                     Text("This Mac · Setup & Permissions")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Spacer()
                     Button("All Settings…", action: openSetup)
                         .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Tone.working)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 if !missingAny {
@@ -241,20 +247,22 @@ struct DesktopsCard: View {
                     DesktopStream.openWebApp()
                 } label: {
                     Text("Open Web App")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(Ink.text)
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .rayPill(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .rayPill(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
 
                 Button(action: done) {
                     Text("Done")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(Ink.text)
-                        .frame(width: 72, height: 32)
-                        .rayPill(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .frame(width: 78, height: 34)
+                        .rayPill(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
@@ -263,7 +271,7 @@ struct DesktopsCard: View {
             .padding(.top, 2)
         }
         .padding(16)
-        .frame(width: 344)
+        .frame(width: 376)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
@@ -288,27 +296,31 @@ struct DesktopsCard: View {
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
                 .foregroundStyle(ok ? Tone.done : Tone.blocked)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Ink.text)
+                    .lineLimit(1)
                 Text(detail)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
             Button(action: action) {
                 Text(actionTitle)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(Ink.text)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
                     .rayPill(Capsule())
             }
             .buttonStyle(Pressable())
+            .layoutPriority(1)
             .disabled(disabled)
             .opacity(disabled ? 0.55 : 1)
         }
@@ -374,33 +386,36 @@ private struct DesktopMachineRow: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(desktop.online ? Ink.text : Ink.dim)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(desktop.error?.isEmpty == false ? Tone.blocked : Color.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-
-            Spacer(minLength: 4)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             if desktop.online {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if isLive {
                         Button(action: onStop) {
-                            Text(isStopping ? "…" : "Stop")
-                                .font(.system(size: 11, weight: .medium))
+                            Image(systemName: isStopping ? "ellipsis" : "stop.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8).padding(.vertical, 5)
-                                .rayPill(Capsule())
+                                .frame(width: 26, height: 26)
+                                .rayPill(Circle())
                         }
                         .buttonStyle(Pressable())
                         .disabled(isStopping)
+                        .help("Stop stream")
                     }
                     Button(action: onStream) {
                         Text(isLaunching ? "Opening…" : isLive ? "Connect" : "Stream")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(Ink.text)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .padding(.horizontal, 11).padding(.vertical, 5)
                             .rayPill(Capsule())
                     }
                     .buttonStyle(Pressable())
@@ -410,15 +425,16 @@ private struct DesktopMachineRow: View {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Ink.dim)
-                            .frame(width: 24, height: 24)
+                            .frame(width: 26, height: 26)
                             .rayPill(Circle())
                     }
                     .buttonStyle(Pressable())
                     .help("Open in Browser")
                 }
+                .layoutPriority(1)
             }
         }
-        .padding(.horizontal, 9).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
@@ -447,6 +463,21 @@ struct DesktopsHost: View {
 @MainActor
 final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private static var openWindows: [String: DesktopStreamWindowController] = [:]
+
+    /// Screen frames currently occupied by an active/visible fullscreen Reflex
+    /// desktop-stream window so `EdgeReveal` hides the rail on those screens.
+    static func fullScreenScreens() -> [CGRect] {
+        var out: [CGRect] = []
+        for ctrl in openWindows.values {
+            guard let win = ctrl.window,
+                  win.isVisible,
+                  win.isOnActiveSpace,
+                  ctrl.isFullScreen || win.styleMask.contains(.fullScreen),
+                  let frame = win.screen?.frame else { continue }
+            if !out.contains(frame) { out.append(frame) }
+        }
+        return out
+    }
 
     let machine: String
     let displayTitle: String
@@ -649,9 +680,15 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: NSWindowDelegate
 
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        isFullScreen = true
+        AppDelegate.current?.refreshFullScreenRail()
+    }
+
     func windowDidEnterFullScreen(_ notification: Notification) {
         isFullScreen = true
         syncKeyCapture()
+        AppDelegate.current?.refreshFullScreenRail()
     }
 
     func windowWillExitFullScreen(_ notification: Notification) {
@@ -662,6 +699,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
     func windowDidExitFullScreen(_ notification: Notification) {
         isFullScreen = false
         syncKeyCapture()
+        AppDelegate.current?.refreshFullScreenRail()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -673,6 +711,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
     }
 
     func windowWillClose(_ notification: Notification) {
+        isFullScreen = false
         keyCapture.stop()
         if let obs = appResignObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -681,6 +720,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "reflexNative")
         webView.loadHTMLString("", baseURL: nil)
         Self.openWindows.removeValue(forKey: machine)
+        AppDelegate.current?.refreshFullScreenRail()
     }
 }
 

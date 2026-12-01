@@ -670,7 +670,15 @@ sleep 30
     expect(exitedEarly).toBe(false)
     expect(race).toBeNull()
 
-    const seen = readFileSync(outPath, 'utf8').trim()
+    // Wait briefly for fake voxl to flush outPath under parallel test CPU load.
+    let seen = ''
+    for (let i = 0; i < 20; i++) {
+      try {
+        seen = readFileSync(outPath, 'utf8').trim()
+        if (seen) break
+      } catch {}
+      await new Promise((r) => setTimeout(r, 50))
+    }
     expect(seen.startsWith('pw-super-secret|')).toBe(true)
     expect(seen).toContain('--port=45123')
     expect(seen).toContain('--microphone-enabled')
