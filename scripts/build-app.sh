@@ -85,6 +85,13 @@ commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 version=$(cat "$root/VERSION")
 
 # CoreMediaIO Camera System Extension ("Reflex Camera")
+# Keep its own independent CFBundleVersion so routine Reflex app/web/daemon
+# updates do NOT kill & replace the running camera extension (which triggers
+# Apple's CoreMediaIO DAL teardown in already-open Chrome/Ardia/Meet/Zoom
+# VideoCaptureService processes). Bump cam_build_version ONLY when
+# app/Sources/ReflexCamera/ changes.
+cam_short_version="1.0.0"
+cam_build_version="559"
 cam_bin="$(dirname "$bin")/ReflexCamera"
 if [ -x "$cam_bin" ]; then
   cam_ext="$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
@@ -102,12 +109,12 @@ if [ -x "$cam_bin" ]; then
   <key>CFBundleDisplayName</key><string>Reflex Camera</string>
   <key>CFBundleExecutable</key><string>dev.reflex.app.camera</string>
   <key>CFBundlePackageType</key><string>SYSX</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>$cam_short_version</string>
   <key>CFBundleSupportedPlatforms</key>
   <array>
     <string>MacOSX</string>
   </array>
-  <key>CFBundleVersion</key><string>$build_number</string>
+  <key>CFBundleVersion</key><string>$cam_build_version</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSSystemExtensionUsageDescription</key><string>Provides the Reflex Camera virtual webcam so your phone or remote Mac camera can be used in meetings.</string>
   <key>CMIOExtension</key>

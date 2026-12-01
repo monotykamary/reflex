@@ -142,9 +142,24 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
     private var settleTask: Task<Void, Never>?
 
     var extensionBundled: Bool {
-        let extURL = Bundle.main.bundleURL
+        FileManager.default.fileExists(atPath: bundledExtensionURL.path)
+    }
+
+    private var bundledExtensionURL: URL {
+        Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/SystemExtensions/\(ReflexCameraConstants.extensionBundleID).systemextension")
-        return FileManager.default.fileExists(atPath: extURL.path)
+    }
+
+    /// Reads CFBundleVersion from the bundled ReflexCamera.systemextension itself
+    /// (independent of Reflex.app's build number so routine app updates do not
+    /// needlessly replace the camera extension and disrupt open browsers/Meet).
+    private var bundledExtensionVersion: String {
+        let plistURL = bundledExtensionURL.appendingPathComponent("Contents/Info.plist")
+        if let dict = NSDictionary(contentsOf: plistURL),
+           let ver = dict["CFBundleVersion"] as? String, !ver.isEmpty {
+            return ver
+        }
+        return Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
     }
 
     /// Returns true when Reflex Camera is live in CoreMediaIO.
@@ -299,7 +314,7 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
             }
             let allowUpgrade = self.allowUpgradeOnProbe
             self.allowUpgradeOnProbe = false
-            let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+            let curVer = self.bundledExtensionVersion
 
             if let activeVer {
                 self.sysextdEnabled = true
@@ -359,8 +374,9 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
             self.lastError = nil
             self.sysextdEnabled = true
             self.stopApprovalPoll()
-            if let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, !curVer.isEmpty {
-                UserDefaults.standard.set(curVer, forKey: "reflexCameraExtVersion")
+            let extVer = self.bundledExtensionVersion
+            if !extVer.isEmpty {
+                UserDefaults.standard.set(extVer, forKey: "reflexCameraExtVersion")
             }
             // Wait for sysextd to finish launching the new ReflexCamera XPC service
             // BEFORE this process initializes CoreMediaIO for the first time.
