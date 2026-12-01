@@ -129,7 +129,63 @@
   let activeTab = 'agents' // 'agents' | 'desktops' | 'settings'
   let filterMachine = 'all'
   let filterStatus = 'all'
+  let filterHarness = 'all'
   let searchQuery = ''
+
+  // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
+  const KNOWN_LOGOS = new Set(['claude', 'codex', 'agy', 'pi', 'amp', 'grok', 'opencode'])
+  const MONO_LOGOS = new Set(['grok', 'opencode'])
+  function baseHarness(kind) {
+    return String(kind || '')
+      .toLowerCase()
+      .split('[')[0]
+      .trim()
+  }
+  function harnessLogoTile(kind, small = false) {
+    const k = baseHarness(kind)
+    if (!KNOWN_LOGOS.has(k)) return ''
+    const mono = MONO_LOGOS.has(k) ? ' mono' : ''
+    return `<span class="hlogo${small ? ' sm' : ''}"><img class="${mono.trim()}" src="/logos/${k}.png" alt="${esc(k)}" loading="lazy"></span>`
+  }
+  function harnessPillImg(kind) {
+    const k = baseHarness(kind)
+    if (!KNOWN_LOGOS.has(k)) return ''
+    const mono = MONO_LOGOS.has(k) ? ' mono' : ''
+    return `<img class="plogo${mono}" src="/logos/${k}.png" alt="">`
+  }
+  function macHardwareSvg(d) {
+    const hay = `${d.name || ''} ${d.host || ''} ${d.model || ''}`.toLowerCase()
+    if (hay.includes('mini')) {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="2.5"/><circle cx="17.5" cy="12" r="0.8" fill="currentColor"/><path d="M6 12h4"/></svg>`
+    }
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg>`
+  }
+
+  // Dynamic device posture detection (seamless Honor Magic / Android Desktop Mode transfer)
+  const finePointerMq = matchMedia('(pointer: fine) and (hover: hover)')
+  const wideViewportMq = matchMedia('(min-width: 760px)')
+  let lastPosture = ''
+  function syncDevicePosture(hintPointer) {
+    const isDesktop = (finePointerMq.matches || hintPointer === 'mouse') && (wideViewportMq.matches || window.innerWidth >= 760)
+    const next = isDesktop ? 'desktop' : 'handheld'
+    if (next !== lastPosture) {
+      lastPosture = next
+      document.documentElement.dataset.posture = next
+      if (openPane) setTimeout(() => termCtrl?.refit(), 80)
+    }
+  }
+  syncDevicePosture()
+  finePointerMq.addEventListener?.('change', () => syncDevicePosture())
+  wideViewportMq.addEventListener?.('change', () => syncDevicePosture())
+  window.addEventListener('resize', () => syncDevicePosture())
+  window.addEventListener('orientationchange', () => setTimeout(() => syncDevicePosture(), 150))
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'touch') syncDevicePosture(e.pointerType)
+    },
+    {capture: true, passive: true},
+  )
   let openPane = ''
   let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
   let btwMode = false
@@ -434,21 +490,40 @@
   }
 
   // ---------- Live Desktop Viewer + Fullscreen Keyboard Lock ----------
-  const KEY_LOCK_CODES = [
-    'Escape',
-    'Tab',
-    'MetaLeft',
-    'MetaRight',
-    'AltLeft',
-    'AltRight',
-    'ControlLeft',
-    'ControlRight',
-    'KeyW',
-    'KeyT',
-    'KeyN',
-    'KeyR',
-    'KeyQ',
-  ]
+  let dvUiOpen = false
+  let dvRevealTimer = 0
+  let dvPillHover = false
+  let dvHoldOpen = false
+
+  function postToDesktopFrame(msg) {
+    try {
+      $('dvFrame').contentWindow?.postMessage(msg, location.origin)
+    } catch {}
+  }
+
+  function showDvPill(ms = 2200) {
+    if (dvUiOpen || !$('dviewBar').hidden) return
+    const pill = $('dvRevealBar')
+    pill.classList.add('show')
+    clearTimeout(dvRevealTimer)
+    if (ms > 0) {
+      dvRevealTimer = setTimeout(() => {
+        if (!dvPillHover && !dvUiOpen) pill.classList.remove('show')
+      }, ms)
+    }
+  }
+
+  function hideDvPill() {
+    clearTimeout(dvRevealTimer)
+    $('dvRevealBar').classList.remove('show')
+  }
+
+  function setDvUiOpen(open) {
+    dvUiOpen = Boolean(open)
+    $('dviewBar').hidden = !dvUiOpen
+    if (dvUiOpen) hideDvPill()
+    postToDesktopFrame({type: 'reflex:ui', open: dvUiOpen})
+  }
 
   function syncDesktopSwitcher() {
     const sel = $('dvMachine')
@@ -467,15 +542,23 @@
     }
     const fps = typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null
     const mbps = typeof st.bitrate_kbps === 'number' ? `${(st.bitrate_kbps / 1000).toFixed(1)} Mbps` : typeof st.bitrate === 'number' ? `${(st.bitrate / 1e6).toFixed(1)} Mbps` : null
-    const viewers = typeof st.clients === 'number' ? `${st.clients} viewer${st.clients === 1 ? '' : 's'}` : null
+    const viewers = Array.isArray(st.clients)
+      ? `${st.clients.length} viewer${st.clients.length === 1 ? '' : 's'}`
+      : typeof st.clients === 'number'
+        ? `${st.clients} viewer${st.clients === 1 ? '' : 's'}`
+        : null
     el.textContent = [fps, mbps, viewers].filter(Boolean).join(' · ') || 'Live · voxl'
   }
 
   function openDesktopViewer(machine) {
     activeDesktop = machine
+    dvUiOpen = true
+    dvHoldOpen = false
     $('desktopViewer').hidden = false
     $('dviewBar').hidden = false
-    $('dvRevealBar').hidden = true
+    hideDvPill()
+    $('dvMic').hidden = true
+    $('dvHoldKeys').classList.remove('on')
     syncDesktopSwitcher()
     updateDesktopViewerStats()
     setThemeColor()
@@ -498,7 +581,10 @@
 
   function closeDesktopViewer() {
     activeDesktop = ''
+    dvUiOpen = false
+    dvHoldOpen = false
     clearInterval(desktopStatsTimer)
+    hideDvPill()
     if (document.fullscreenElement === $('desktopViewer')) {
       document.exitFullscreen?.().catch(() => {})
     }
@@ -518,20 +604,69 @@
   document.addEventListener('fullscreenchange', async () => {
     const isFs = document.fullscreenElement === $('desktopViewer')
     $('dvFullscreen').textContent = isFs ? 'Exit Fullscreen' : 'Fullscreen'
-    if (isFs && navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
-      try {
-        await navigator.keyboard.lock(KEY_LOCK_CODES)
-        keyboardLocked = true
-      } catch {
-        keyboardLocked = false
+    if (isFs) {
+      // Hide EVERYTHING when entering fullscreen (and enable trackpad mode inside voxl).
+      setDvUiOpen(false)
+      postToDesktopFrame({type: 'reflex:fs', fs: true})
+      // Lock ALL keys (no subset filter) so Cmd+Shift+Space (Homerow), Cmd+Tab, Esc, etc. pass through.
+      if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+        try {
+          await navigator.keyboard.lock()
+          keyboardLocked = true
+        } catch {
+          keyboardLocked = false
+        }
       }
     } else {
+      postToDesktopFrame({type: 'reflex:fs', fs: false})
+      setDvUiOpen(true)
       try {
         navigator.keyboard?.unlock?.()
       } catch {}
       keyboardLocked = false
     }
     $('dvKeyLockBadge').hidden = !keyboardLocked
+  })
+
+  // Relay messages from web/voxl-overlay.js inside #dvFrame.
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== location.origin || !activeDesktop) return
+    const msg = ev.data
+    if (!msg || typeof msg !== 'object') return
+    if (msg.type === 'reflex:top-hover') {
+      if (msg.active && !dvUiOpen) showDvPill(2400)
+    } else if (msg.type === 'reflex:caps') {
+      $('dvMic').hidden = !msg.micAvailable
+      $('dvMic').classList.toggle('mic-on', Boolean(msg.micOn))
+      $('dvMic').textContent = msg.micOn ? '● Mic On' : 'Mic'
+      $('dvPillMicDot').hidden = !msg.micOn
+      $('dvTrackpad').classList.toggle('on', Boolean(msg.trackpadOn))
+      $('dvTrackpad').textContent = msg.trackpadOn ? 'Trackpad On' : 'Trackpad'
+      dvHoldOpen = Boolean(msg.holdBarOpen)
+      $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
+    } else if (msg.type === 'reflex:holdbar') {
+      dvHoldOpen = Boolean(msg.open)
+      $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
+    }
+  })
+
+  // Also detect top-center hover directly on the host viewer wrapper.
+  $('desktopViewer').addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType === 'touch' || dvUiOpen) return
+      const cx = window.innerWidth / 2
+      if (e.clientY <= 18 && Math.abs(e.clientX - cx) <= 160) showDvPill(2400)
+    },
+    {passive: true},
+  )
+  $('dvRevealBar').addEventListener('pointerenter', () => {
+    dvPillHover = true
+    clearTimeout(dvRevealTimer)
+  })
+  $('dvRevealBar').addEventListener('pointerleave', () => {
+    dvPillHover = false
+    if (!dvUiOpen) showDvPill(1400)
   })
 
   $('dvBack').onclick = () => closeDesktopViewer()
@@ -543,26 +678,38 @@
     if (res.ok) openDesktopViewer(res.machine || next)
     else toast(res.error || 'Failed to switch Mac', {bad: true})
   }
+  $('dvMic').onclick = () => postToDesktopFrame({type: 'reflex:click-mic'})
+  $('dvTrackpad').onclick = () => postToDesktopFrame({type: 'reflex:click-tp'})
+  $('dvHoldKeys').onclick = () => {
+    dvHoldOpen = !dvHoldOpen
+    $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
+    postToDesktopFrame({type: 'reflex:holdbar', open: dvHoldOpen})
+  }
   $('dvFullscreen').onclick = async () => {
     if (document.fullscreenElement) {
       await document.exitFullscreen?.().catch(() => {})
     } else {
-      await $('desktopViewer').requestFullscreen?.().catch(() => {
-        toast('Fullscreen unavailable — try Full Tab ↗')
+      await $('desktopViewer').requestFullscreen?.({navigationUI: 'hide'}).catch(() => {
+        toast('Fullscreen unavailable — try Direct Tab ↗')
       })
     }
   }
-  $('dvFullTab').onclick = () => {
-    if (activeDesktop) window.open(`/desktop/${encodeURIComponent(activeDesktop)}/`, '_blank')
+  $('dvFullTab').onclick = async () => {
+    if (!activeDesktop) return
+    const w = window.open('about:blank', '_blank')
+    try {
+      const launch = await api('/api/desktops/launch', {machine: activeDesktop})
+      const target = launch.ok && launch.url ? launch.url : `/desktop/${encodeURIComponent(activeDesktop)}/`
+      if (w && !w.closed) w.location.href = target
+      else window.open(target, '_blank')
+    } catch {
+      const fallback = `/desktop/${encodeURIComponent(activeDesktop)}/`
+      if (w && !w.closed) w.location.href = fallback
+      else window.open(fallback, '_blank')
+    }
   }
-  $('dvHideBar').onclick = () => {
-    $('dviewBar').hidden = true
-    $('dvRevealBar').hidden = false
-  }
-  $('dvRevealBar').onclick = () => {
-    $('dviewBar').hidden = false
-    $('dvRevealBar').hidden = true
-  }
+  $('dvHideBar').onclick = () => setDvUiOpen(false)
+  $('dvRevealBar').onclick = () => setDvUiOpen(true)
   $('dvStop').onclick = () => {
     if (activeDesktop) void stopDesktop(activeDesktop)
   }
@@ -594,7 +741,7 @@
           : `<span class="chip">${glyph(working ? 'working' : state.agents.length ? 'done' : 'idle')}${working ? `${working} working` : `${state.agents.length} agent${state.agents.length === 1 ? '' : 's'}`}</span>`
 
     return `<header class="top">
-      <h1>Reflex</h1>
+      <span class="brand"><img src="/favicon.png" alt=""><h1>Reflex</h1></span>
       <div class="desktop-tabs" role="tablist">
         <button type="button" data-tab="agents" aria-selected="${activeTab === 'agents'}">Agents${qsCount ? `<span class="badge-dot">${qsCount}</span>` : ''}</button>
         <button type="button" data-tab="desktops" aria-selected="${activeTab === 'desktops'}">Desktops${liveDesktops ? `<span class="conn-dot live"></span>` : ''}</button>
@@ -629,8 +776,10 @@
         .map((i) => {
           const pend = s.pending.find((p) => p.item === i.id)
           const g = gist(i.body)
+          const ag = s.agents.find((a) => a.pane === i.pane)
+          const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((i.agent || '').split(' · ')[0], true)
           return `<div class="q${i.kind === 'route' ? ' route' : ''}${fresh('q' + i.id)}">
-            <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}
+            <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}${hLogo}
               <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
               ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
             </div>
@@ -651,33 +800,16 @@
       h += `</div>`
     }
 
-    // Machine & status filters
+    // Search & harness / machine / status filters
     const machines = [...new Set(s.agents.map((a) => machineOf(a)).filter(Boolean))].sort()
-    if (machines.length > 0 || s.agents.length > 3) {
-      h += `<div class="filters">`
-      if (machines.length > 0) {
-        h += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
-        h += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
-        for (const m of machines) {
-          h += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
-        }
-      }
-      if (s.agents.length > 3) {
-        for (const [k, lbl] of [
-          ['all', 'All'],
-          ['working', 'Working'],
-          ['blocked', 'Needs you'],
-          ['done', 'Done'],
-        ]) {
-          if (k === 'all' && machines.length > 0) continue
-          h += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
-        }
-      }
-      h += `</div>`
-    }
+    const harnesses = [...new Set(s.agents.map((a) => baseHarness(a.kind)).filter(Boolean))].sort()
+    if (filterHarness !== 'all' && !harnesses.includes(filterHarness)) filterHarness = 'all'
+    if (filterMachine !== 'all' && filterMachine !== 'local' && !machines.includes(filterMachine)) filterMachine = 'all'
 
-    if (s.agents.length > 5) {
-      h += `<div class="search-row"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.45"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="agentSearch" placeholder="Filter agents, folders, or machines…" value="${esc(searchQuery)}"></div>`
+    const profileOf = (a) => {
+      if (a.profile) return a.profile
+      const m = String(a.kind || '').match(/\[([^\]]+)\]/)
+      return m ? m[1] : ''
     }
 
     // Agents list (hierarchical)
@@ -685,15 +817,56 @@
     const qLower = searchQuery.trim().toLowerCase()
     const filtered = s.agents.filter((a) => {
       const m = machineOf(a)
+      const hk = baseHarness(a.kind)
+      if (filterHarness !== 'all' && hk !== filterHarness) return false
       if (filterMachine === 'local' && m) return false
       if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
       if (filterStatus !== 'all' && norm(a.status) !== filterStatus) return false
       if (qLower) {
-        const hay = `${a.title || ''} ${a.kind || ''} ${a.cwd || ''} ${m}`.toLowerCase()
+        const hay = `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m}`.toLowerCase()
         if (!hay.includes(qLower)) return false
       }
       return true
     })
+
+    const hasActiveFilter = !!qLower || filterHarness !== 'all' || filterMachine !== 'all' || filterStatus !== 'all'
+    if (s.agents.length > 0) {
+      h += `<div class="search-panel">`
+      h += `<div class="search-row">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="agentSearch" placeholder="Search agents, harnesses, folders, or Macs…" value="${esc(searchQuery)}" autocomplete="off" spellcheck="false">
+        ${hasActiveFilter ? `<span class="search-count">${filtered.length}/${s.agents.length}</span>` : ''}
+        ${searchQuery ? `<button type="button" class="search-clear" data-clear-search aria-label="Clear search">×</button>` : ''}
+      </div>`
+
+      if (harnesses.length > 1 || machines.length > 0 || s.agents.length > 2) {
+        h += `<div class="filters">`
+        if (harnesses.length > 1) {
+          h += `<button type="button" class="pill" data-fharness="all" aria-pressed="${filterHarness === 'all'}">All</button>`
+          for (const hk of harnesses) {
+            h += `<button type="button" class="pill" data-fharness="${esc(hk)}" aria-pressed="${filterHarness === hk}">${harnessPillImg(hk)}${esc(hk)}</button>`
+          }
+        }
+        if (machines.length > 0) {
+          h += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
+          h += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
+          for (const m of machines) {
+            h += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
+          }
+        }
+        if (s.agents.length > 2) {
+          for (const [k, lbl] of [
+            ['working', 'Working'],
+            ['blocked', 'Needs you'],
+            ['done', 'Done'],
+          ]) {
+            h += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
+          }
+        }
+        h += `</div>`
+      }
+      h += `</div>`
+    }
 
     const sorted = [...filtered].sort((a, b) => order[norm(a.status)] - order[norm(b.status)])
     const listed = new Set(sorted.map((a) => a.pane))
@@ -717,18 +890,21 @@
         agents
           .map((a) => {
             const m = machineOf(a)
+            const prof = profileOf(a)
+            const hk = baseHarness(a.kind) || a.kind
             return `<button type="button" class="row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
               ${glyph(norm(a.status))}
+              ${harnessLogoTile(a.kind)}
               <div class="text">
-                <div class="t1"><span>${esc(a.title || `${a.kind} · ${leaf(a.cwd)}`)}</span>${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
-                <div class="t2">${esc(a.kind)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
+                <div class="t1"><span>${esc(a.title || `${hk} · ${leaf(a.cwd)}`)}</span>${prof ? `<span class="pchip">${esc(prof)}</span>` : ''}${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
+                <div class="t2">${esc(hk)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
               </div>
               ${chev}
             </button>`
           })
           .join('') +
         `</div>`
-      : `<div class="group"><div class="empty"><b>${s.agents.length ? 'No matching agents' : 'No agents running'}</b>${s.agents.length ? 'Try clearing your filter above.' : 'Ask below or tap + New / Resume to launch one.'}</div></div>`
+      : `<div class="group"><div class="empty"><b>${s.agents.length ? 'No matching agents' : 'No agents running'}</b>${s.agents.length ? 'Try clearing your search or filter above.' : 'Ask below or tap + New / Resume to launch one.'}</div></div>`
     h += `</div>`
 
     // Updates
@@ -738,8 +914,11 @@
         .map((i) => {
           const g = gist(i.body)
           const bg = i.pane.startsWith('bg:')
+          const ag = s.agents.find((a) => a.pane === i.pane)
+          const uLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((i.agent || '').split(' · ')[0], true)
           return `<div class="row${fresh('u' + i.id)}"${bg ? '' : ` data-open="${esc(i.pane)}" role="button"`}>
             ${glyph(bg ? (i.title.startsWith('needs') ? 'blocked' : 'done') : i.kind === 'ready' || i.kind === 'reply' ? 'done' : 'idle')}
+            ${uLogo}
             <div class="text"><div class="t1">${esc(i.agent)}</div><div class="t2">${esc(i.title)}</div>${g ? `<div class="gist">${esc(g)}</div>` : ''}</div>
             <span class="side">${ago(i.at)}</span>
             <button type="button" class="x" data-dismiss="${i.id}" aria-label="Clear">${xIcon}</button>
@@ -782,11 +961,11 @@
     }
 
     if (desktops.length === 0) {
-      h += `<div class="section"><div class="group"><div class="empty"><b>No Macs found yet</b>This Mac and any Macs added in Reflex → Settings → Machines show up here for Parsec-grade streaming via voxl.</div></div></div>`
+      h += `<div class="section"><div class="group"><div class="empty"><b>No Macs found</b>Add Macs in Reflex → Settings → Machines to stream their screens here.</div></div></div>`
       return h
     }
 
-    h += `<div class="section"><div class="label">Your Macs <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
+    h += `<div class="section"><div class="label">Macs <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
     h += desktops
       .map((d) => {
         const starting = startingMachines.has(d.id) || d.phase === 'starting'
@@ -794,7 +973,7 @@
         const st = desktopStats[d.id]
         const dotClass = live ? 'live' : starting ? 'starting' : d.error || !d.online ? 'err' : ''
         const statusLine = starting
-          ? 'Waking display & starting voxl…'
+          ? 'Starting voxl…'
           : live
             ? [
                 'Streaming',
@@ -806,10 +985,10 @@
             : !d.online
               ? 'Offline'
               : d.voxlInstalled === false
-                ? 'voxl-server not installed'
+                ? 'voxl not installed'
                 : d.voxlVersion
                   ? `Ready · voxl ${d.voxlVersion}`
-                  : 'Ready · starts on demand'
+                  : 'Ready'
 
         let errBlock = ''
         if (d.error && !live) {
@@ -832,32 +1011,38 @@
           </div>`
         } else if (d.accessibilityWarning && live) {
           errBlock = `<div class="dcard-err">
-            Accessibility permission is missing on ${esc(d.name || d.id)} — video works, but remote mouse/keyboard input is blocked.
+            Accessibility permission is missing on ${esc(d.name || d.id)} — video works, input is blocked.
             <div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="accessibility">Open Accessibility Settings</button></div>
           </div>`
         } else if (d.voxlInstalled === false && !live) {
           errBlock = `<div class="dcard-err">
-            Install <b>voxl-server</b> on ${d.local ? 'this Mac' : esc(d.name || d.id)} (or click Install in Reflex → Settings → Setup):
+            Install <b>voxl</b> on ${d.local ? 'this Mac' : esc(d.name || d.id)}:
             <div class="dcard-cmd">brew install x264 opus pkgconf esbuild && cargo install voxl-server</div>
           </div>`
         }
 
+        const micTag = d.micDevice
+          ? `<span class="dcard-tag ok">Mic · ${esc(d.micDevice)}</span>`
+          : d.micMissingLoopback
+            ? `<span class="dcard-tag" title="Install BlackHole 2ch on this Mac for phone microphone passthrough">No mic loopback (brew install blackhole-2ch)</span>`
+            : ''
+
         return `<div class="dcard${live ? ' live' : ''}">
           <div class="dcard-head">
             <div class="dcard-icon${d.local ? ' local' : ''}">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+              ${macHardwareSvg(d)}
               <span class="dot ${dotClass}"></span>
             </div>
             <div class="dcard-meta">
               <b>${esc(d.name || d.id)}</b>
-              <span>${d.local ? 'This Mac · local sidecar' : d.directUrl ? `Direct · ${esc(new URL(d.directUrl).host)}` : `Remote Mac · ${esc(d.host || d.id)}`}${d.model ? ` · ${esc(d.model)}` : ''}</span>
+              <span>${d.local ? 'This Mac' : d.directUrl ? esc(new URL(d.directUrl).host) : esc(d.host || d.id)}${d.model && d.model !== 'This Mac' ? ` · ${esc(d.model)}` : ''}</span>
             </div>
           </div>
-          <div class="dcard-status">${esc(statusLine)}${d.readOnly ? ' · Watch only' : ''}</div>
+          <div class="dcard-status"><span>${esc(statusLine)}${d.readOnly ? ' · Watch only' : ''}</span>${micTag}</div>
           ${errBlock}
           <div class="dcard-actions">
             <button type="button" class="btn primary" data-stream="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>${starting ? 'Starting…' : live ? 'Connect' : 'Stream'}</button>
-            <button type="button" class="btn" data-stream-tab="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''} title="Open top-level tab for native Chromium Fullscreen Keyboard Lock">Full Tab ↗</button>
+            <button type="button" class="btn" data-stream-tab="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''} title="Open directly in a top-level tab">Direct Tab ↗</button>
             ${!live ? `<button type="button" class="btn" data-stream-ro="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>Watch Only</button>` : ''}
             ${live ? `<button type="button" class="btn danger" data-stream-stop="${esc(d.id)}">Stop</button>` : ''}
           </div>
@@ -866,7 +1051,7 @@
       .join('')
     h += `</div></div>`
 
-    h += `<div class="section"><div class="group"><div class="pref-row"><div><b>Zero-password proxy</b><span>Reflex injects a per-launch 128-bit VOXL_PASSWORD on loopback and stops idle sidecars automatically. Open <b>Full Tab ↗</b> (or click Fullscreen) in Chromium to capture ⌘Tab, ⌘W, and Esc.</span></div></div></div></div>`
+    h += `<div class="section"><div class="group"><div class="pref-row"><div><b>Fullscreen &amp; Audio</b><span>Fullscreen hides all controls and enables trackpad mode — hover top-center (or swipe down) for Reflex Controls, Hold Keys (Homerow), and phone microphone passthrough via BlackHole 2ch.</span></div></div></div></div>`
     return h
   }
 
@@ -1083,6 +1268,7 @@
         const m = machineOf(a)
         return `<button type="button" class="${a.pane === openPane ? 'active' : ''}" data-switch-pane="${esc(a.pane)}">
           ${glyph(norm(a.status))}
+          ${harnessLogoTile(a.kind, true)}
           <div class="stext"><b>${esc(a.title || `${a.kind} · ${leaf(a.cwd)}`)}</b><span>${esc(a.kind)} · ${esc(leaf(a.cwd))}${m ? ` · ${esc(m)}` : ''}</span></div>
         </button>`
       })
@@ -1305,8 +1491,8 @@
         <input class="field" id="nsFolderQuery" placeholder="Search folders…" autocomplete="off">
         <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache)}</div>
         <h3>Agent</h3>
-        <div class="filters" id="nsHarnesses">${['claude', 'pi', 'codex', 'agy', 'opencode']
-          .map((k) => `<button type="button" class="pill" data-pick-harness="${k}" aria-pressed="${selectedHarness === k}">${k}</button>`)
+        <div class="filters" id="nsHarnesses">${['claude', 'agy', 'pi', 'codex', 'opencode', 'amp']
+          .map((k) => `<button type="button" class="pill" data-pick-harness="${k}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${k}</button>`)
           .join('')}</div>
         <h3>Initial prompt (optional)</h3>
         <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?"></textarea>
@@ -1335,19 +1521,40 @@
     }
 
     // Resume Recent tab
-    const items = recentSessions.slice(0, 20)
+    const renderResumeItems = (q) => {
+      const needle = (q || '').trim().toLowerCase()
+      const filtered = recentSessions
+        .map((s, idx) => ({s, idx}))
+        .filter(({s}) => {
+          if (!needle) return true
+          return `${s.title || ''} ${s.kind || ''} ${s.profile || ''} ${s.cwd || ''} ${s.short || ''}`.toLowerCase().includes(needle)
+        })
+        .slice(0, 30)
+      if (!filtered.length) {
+        return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">${recentSessions.length ? 'No matching sessions' : 'No recent sessions'}</div>`
+      }
+      return filtered
+        .map(
+          ({s, idx}) => `<button type="button" class="folder-item" data-resume-idx="${idx}" style="flex-direction:row;align-items:center;gap:10px">
+            ${harnessLogoTile(s.kind, true)}
+            <span style="min-width:0;flex:1;display:flex;flex-direction:column;gap:1px">
+              <b style="color:var(--ink)">${esc(s.title || leaf(s.cwd) || s.kind)}</b>
+              <span>${esc(s.kind)}${s.profile ? ` · ${esc(s.profile)}` : ''} · ${esc(s.short || leaf(s.cwd))}${s.age ? ` · ${esc(s.age)}` : ''}</span>
+            </span>
+          </button>`,
+        )
+        .join('')
+    }
     body.innerHTML = `<h3>Recent sessions</h3>${
-      items.length
-        ? `<div class="folder-list" style="max-height:360px">${items
-            .map(
-              (s) => `<button type="button" class="folder-item" data-resume-idx="${items.indexOf(s)}">
-                <b>${esc(s.title || leaf(s.cwd) || s.kind)}</b>
-                <span>${esc(s.kind)} · ${esc(s.short || leaf(s.cwd))}${s.age ? ` · ${esc(s.age)}` : ''}</span>
-              </button>`,
-            )
-            .join('')}</div>`
-        : `<div class="empty"><b>No recent sessions</b>Finished Claude, pi, and Codex sessions appear here to resume in one tap.</div>`
+      recentSessions.length
+        ? `<input class="field" id="nsResumeQuery" placeholder="Search recent sessions, harnesses, or folders…" autocomplete="off" style="margin-bottom:8px">
+           <div class="folder-list" id="nsResumeList" style="max-height:340px">${renderResumeItems('')}</div>`
+        : `<div class="empty"><b>No recent sessions</b>Finished Claude, Agy, Pi, and Codex sessions appear here to resume in one tap.</div>`
     }`
+    $('nsResumeQuery')?.addEventListener('input', (e) => {
+      const listEl = $('nsResumeList')
+      if (listEl) listEl.innerHTML = renderResumeItems(e.target.value)
+    })
   }
 
   function renderFolderItems(list) {
@@ -1538,7 +1745,19 @@
       return
     }
 
-    // Filters
+    // Filters & search clear
+    if (target.closest('[data-clear-search]')) {
+      searchQuery = ''
+      render()
+      $('agentSearch')?.focus()
+      return
+    }
+    const fh = target.closest('[data-fharness]')
+    if (fh) {
+      filterHarness = filterHarness === fh.dataset.fharness && fh.dataset.fharness !== 'all' ? 'all' : fh.dataset.fharness
+      render()
+      return
+    }
     const fm = target.closest('[data-fmachine]')
     if (fm) {
       filterMachine = fm.dataset.fmachine
@@ -1547,7 +1766,7 @@
     }
     const fs = target.closest('[data-fstatus]')
     if (fs) {
-      filterStatus = fs.dataset.fstatus
+      filterStatus = filterStatus === fs.dataset.fstatus ? 'all' : fs.dataset.fstatus
       render()
       return
     }

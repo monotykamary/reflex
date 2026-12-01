@@ -71,6 +71,8 @@ type SidecarEntry = {
   errorCode: DesktopErrorCode
   errorMessage: string
   accessibilityWarning: boolean
+  micDevice: string
+  micMissingLoopback: boolean
   startedAt: number
   lastActivityAt: number
 }
@@ -94,6 +96,8 @@ export type DesktopStatus = {
   errorCode: DesktopErrorCode
   error: string
   accessibilityWarning: boolean
+  micDevice: string
+  micMissingLoopback: boolean
   url: string
   directUrl: string
 }
@@ -285,7 +289,7 @@ export const REMOTE_VOXL_LAUNCHER = [
   'if [ "$ro" = "1" ]; then',
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only </dev/null 3<&- &',
   'else',
-  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" </dev/null 3<&- &',
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled </dev/null 3<&- &',
   'fi',
   'vpid=$!',
   'trap \'kill "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null\' INT TERM HUP',
@@ -331,6 +335,7 @@ export class VoxlManager {
       home: string
       coreSock: string
       data: string
+      web?: string
       idleTickMs?: number
     },
   ) {
@@ -532,6 +537,8 @@ export class VoxlManager {
         errorCode: e?.errorCode ?? '',
         error: e?.errorMessage ?? '',
         accessibilityWarning: e?.accessibilityWarning ?? false,
+        micDevice: e?.micDevice ?? '',
+        micMissingLoopback: e?.micMissingLoopback ?? false,
         url: `/desktop/${encodeURIComponent(m.id)}/`,
         directUrl: directBase ? `${directBase}/desktop/${LOCAL_DESKTOP_ID}/` : '',
       }
@@ -562,6 +569,8 @@ export class VoxlManager {
       errorCode: '',
       errorMessage: '',
       accessibilityWarning: false,
+      micDevice: '',
+      micMissingLoopback: false,
       startedAt: 0,
       lastActivityAt: Date.now(),
     }
@@ -619,6 +628,8 @@ export class VoxlManager {
     entry.errorCode = ''
     entry.errorMessage = ''
     entry.accessibilityWarning = false
+    entry.micDevice = ''
+    entry.micMissingLoopback = false
 
     let localPort: number
     try {
@@ -644,13 +655,15 @@ export class VoxlManager {
         this.cleanupEntryProcess(entry, 'not_installed', 'voxl is not installed on this Mac (brew install x264 opus pkgconf esbuild && cargo install voxl-server).')
         return {ok: false, code: 'not_installed', error: entry.errorMessage}
       }
+      const faviconPath = this.cfg.web ? join(this.cfg.web, 'favicon.png') : ''
       const args = [
         bin,
         '--addr=127.0.0.1',
         `--port=${localPort}`,
         '--allowed-hosts=127.0.0.1,localhost',
         `--title=${entry.title}`,
-        ...(entry.readOnly ? ['--read-only'] : []),
+        ...(faviconPath && existsSync(faviconPath) ? [`--favicon=${faviconPath}`] : []),
+        ...(entry.readOnly ? ['--read-only'] : ['--microphone-enabled']),
       ]
       const env: Record<string, string> = {}
       for (const [k, v] of Object.entries(process.env)) {
@@ -874,6 +887,13 @@ export class VoxlManager {
           if (/Accessibility permission is missing/i.test(text)) {
             entry.accessibilityWarning = true
           }
+          const micMatch = /microphone:\s+playing into "([^"]+)"/i.exec(text)
+          if (micMatch && micMatch[1]) {
+            entry.micDevice = micMatch[1]
+            entry.micMissingLoopback = false
+          } else if (/microphone off:\s+no loopback output device/i.test(text)) {
+            entry.micMissingLoopback = true
+          }
         }
       } catch {
         // stream closed
@@ -1027,6 +1047,22 @@ export class VoxlManager {
         respHeaders.set(k, v)
       }
       if (!respHeaders.has('cache-control')) respHeaders.set('cache-control', 'no-store')
+      // Inject Reflex's fullscreen/hover-pill/hold-keys overlay into voxl's HTML
+      // (guarded against double-injection when relaying through a remote reflexd).
+      const ct = (respHeaders.get('content-type') || '').toLowerCase()
+      if (upstream.status === 200 && (subpath === '/' || subpath === '/index.html') && ct.includes('text/html')) {
+        let html = await upstream.text()
+        if (!html.includes('/voxl-overlay.js')) {
+          const tag = '<script defer src="/voxl-overlay.js"></script>'
+          html = html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag
+        }
+        respHeaders.delete('content-length')
+        return new Response(html, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: respHeaders,
+        })
+      }
       return new Response(upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,

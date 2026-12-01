@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test} from 'bun:test'
-import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import * as Http from '../src/http.ts'
@@ -288,6 +288,10 @@ describe('live HTTP + WebSocket + mock voxl sidecar integration', () => {
     const dataDir = makeTempDir('reflex-data-')
     const webDir = makeTempDir('reflex-web-')
     writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Reflex</title>')
+    writeFileSync(join(webDir, 'voxl-overlay.js'), '// overlay')
+    writeFileSync(join(webDir, 'icon-192.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    mkdirSync(join(webDir, 'logos'), {recursive: true})
+    writeFileSync(join(webDir, 'logos', 'claude.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 
     // Create a mock `voxl` executable powered by Bun that mirrors tembo/voxl's
     // exact CLI flags, VOXL_PASSWORD env auth, /healthz, /stats, static assets, and /ws!
@@ -454,11 +458,25 @@ process.on('SIGTERM', () => {
       expect(slashRes.headers.get('location')).toBe('/desktop/this-mac/')
 
       // 7. /desktop/this-mac/ launches mock voxl on demand, injects VOXL_PASSWORD in env (not args),
-      //    strips www-authenticate, and proxies HTML + relative assets cleanly!
+      //    enables microphone passthrough, strips www-authenticate, injects /voxl-overlay.js once,
+      //    and serves harness logos + PWA PNG icons cleanly!
       const deskHtmlRes = await fetch(`${base}/desktop/this-mac/`, {headers: {cookie: cookieHeader}})
       expect(deskHtmlRes.status).toBe(200)
       expect(deskHtmlRes.headers.get('www-authenticate')).toBeNull()
-      expect(await deskHtmlRes.text()).toContain('Mock Voxl')
+      const deskHtml = await deskHtmlRes.text()
+      expect(deskHtml).toContain('Mock Voxl')
+      expect(deskHtml).toContain('<script defer src="/voxl-overlay.js"></script>')
+      expect(deskHtml.split('/voxl-overlay.js').length - 1).toBe(1)
+
+      const overlayRes = await fetch(`${base}/voxl-overlay.js`)
+      expect(overlayRes.status).toBe(200)
+      expect(overlayRes.headers.get('content-type') || '').toContain('javascript')
+      const logoRes = await fetch(`${base}/logos/claude.png`)
+      expect(logoRes.status).toBe(200)
+      expect(logoRes.headers.get('content-type')).toBe('image/png')
+      const iconRes = await fetch(`${base}/icon-192.png`)
+      expect(iconRes.status).toBe(200)
+      expect(iconRes.headers.get('content-type')).toBe('image/png')
 
       const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as {
         args: string[]
@@ -468,6 +486,7 @@ process.on('SIGTERM', () => {
       expect(meta.hasPasswordEnv).toBe(true)
       expect(meta.passwordInArgs).toBe(false)
       expect(meta.args.some((a) => a.startsWith('--allowed-hosts=127.0.0.1,localhost'))).toBe(true)
+      expect(meta.args).toContain('--microphone-enabled')
 
       const jsRes = await fetch(`${base}/desktop/this-mac/client.js`, {headers: {cookie: cookieHeader}})
       expect(jsRes.status).toBe(200)
@@ -653,6 +672,7 @@ sleep 30
     const seen = readFileSync(outPath, 'utf8').trim()
     expect(seen.startsWith('pw-super-secret|')).toBe(true)
     expect(seen).toContain('--port=45123')
+    expect(seen).toContain('--microphone-enabled')
     expect(seen).not.toContain('--password')
 
     // Closing stdin (simulating SSH disconnect/stop) must terminate remote voxl promptly.
