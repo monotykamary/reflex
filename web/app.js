@@ -203,6 +203,9 @@
   let desktops = []
   let desktopsLoading = false
   let desktopStats = {}
+  let desktopSettings = null
+  let desktopSettingsArgs = []
+  let desktopAdvOpen = false
   let startingMachines = new Set()
   let activeDesktop = ''
   let desktopStatsTimer = null
@@ -404,7 +407,14 @@
       if (activeTab === 'desktops') render()
     }
     try {
-      const res = await api('/api/desktops')
+      const [res, sRes] = await Promise.all([
+        api('/api/desktops'),
+        api('/api/desktops/settings').catch(() => null),
+      ])
+      if (sRes && sRes.ok && sRes.settings) {
+        desktopSettings = sRes.settings
+        desktopSettingsArgs = Array.isArray(sRes.args) ? sRes.args : []
+      }
       if (res.ok && Array.isArray(res.desktops)) {
         desktops = res.desktops
         for (const d of desktops) {
@@ -482,6 +492,22 @@
       toast('Desktop stream stopped')
     } catch (err) {
       toast('Failed to stop stream', {bad: true})
+    }
+  }
+
+  async function saveDesktopSettings(patch, quiet = false) {
+    try {
+      const res = await api('/api/desktops/settings', patch)
+      if (res.ok && res.settings) {
+        desktopSettings = res.settings
+        desktopSettingsArgs = Array.isArray(res.args) ? res.args : []
+        if (activeTab === 'desktops') render(true)
+        if (!quiet) {
+          toast(res.restarted ? 'Stream quality updated (restarting stream…)' : 'Stream settings saved')
+        }
+      }
+    } catch {
+      toast('Could not save stream settings', {bad: true})
     }
   }
 
@@ -1221,7 +1247,197 @@
       .join('')
     h += `</div></div>`
 
-    h += `<div class="section"><div class="group"><div class="pref-row"><div><b>Fullscreen &amp; Audio</b><span>Fullscreen hides all controls and enables trackpad mode — hover top-center (or swipe down) for Reflex Controls, Hold Keys (Homerow), and phone microphone passthrough via BlackHole 2ch.</span></div></div></div></div>`
+    if (desktopSettings) {
+      const s = desktopSettings
+      const prof = s.profile || 'sharp'
+      const profiles = [
+        ['sharp', 'Sharp'],
+        ['balanced', 'Balanced'],
+        ['low-bandwidth', 'Low BW'],
+        ['stock', 'Stock'],
+      ]
+      const optList = (items, cur) =>
+        items
+          .map(([val, label]) => `<option value="${esc(String(val))}"${String(cur) === String(val) ? ' selected' : ''}>${esc(label)}</option>`)
+          .join('')
+      const summaryLine = `${s.preset} · CRF ${s.crf} (still ${s.paintoverCrf}) · ${Math.round(s.minKbps / 1000)}–${Math.round(s.maxKbps / 1000)} Mbps · ${s.framerate} fps`
+      h += `<div class="section" data-desk-settings>
+        <div class="label">Stream Quality <span class="n">${esc(prof === 'custom' ? 'Custom' : prof)}</span></div>
+        <div class="group ds-card">
+          <div class="ds-head">
+            <div class="seg ds-seg">${profiles
+              .map(
+                ([id, label]) =>
+                  `<button type="button" data-ds-profile="${id}" aria-pressed="${prof === id}">${label}</button>`,
+              )
+              .join('')}</div>
+            <div class="ds-sub">${esc(summaryLine)}</div>
+          </div>
+          <div class="pref-row">
+            <div><b>Live Stats HUD</b><span>Show fps, Mbps, decode/server ms, codec &amp; queue on streams.</span></div>
+            <button type="button" class="btn sm${s.showStats ? ' primary' : ''}" data-ds-toggle="showStats">${s.showStats ? 'On' : 'Off'}</button>
+          </div>
+          <div class="pref-row">
+            <div><b>System Audio</b><span>Stream desktop audio (Opus ${Math.round((s.audioBitrate || 128000) / 1000)} kbps).</span></div>
+            <button type="button" class="btn sm${s.audioEnabled ? ' primary' : ''}" data-ds-toggle="audioEnabled">${s.audioEnabled ? 'On' : 'Off'}</button>
+          </div>
+          <div class="pref-row">
+            <div><b>Match Viewer Resolution</b><span>Dynamically resize this Mac's display to match the viewer window.</span></div>
+            <button type="button" class="btn sm${s.enableResize ? ' primary' : ''}" data-ds-toggle="enableResize">${s.enableResize ? 'On' : 'Off'}</button>
+          </div>
+          <div class="pref-row">
+            <div><b>Clipboard Sync</b><span>Direction for copy/paste sync between viewer and Mac.</span></div>
+            <select class="ds-select" data-ds-field="enableClipboard">${optList(
+              [
+                ['true', 'Two-way'],
+                ['in', 'To Mac only'],
+                ['out', 'From Mac only'],
+                ['false', 'Off'],
+              ],
+              s.enableClipboard,
+            )}</select>
+          </div>
+          <div class="ds-adv-wrap">
+            <button type="button" class="ds-adv-toggle" data-ds-adv-toggle aria-expanded="${desktopAdvOpen}">
+              <span>Advanced Encoder &amp; Capture Settings</span>
+              <span>${desktopAdvOpen ? '▴' : '▾'}</span>
+            </button>
+            ${
+              desktopAdvOpen
+                ? `<div class="ds-adv-grid">
+                    <label class="ds-field"><span>x264 Preset</span>
+                      <select class="ds-select" data-ds-field="preset">${optList(
+                        [
+                          ['ultrafast', 'ultrafast (Baseline)'],
+                          ['superfast', 'superfast (High · Recommended)'],
+                          ['veryfast', 'veryfast (High)'],
+                          ['faster', 'faster (High)'],
+                          ['fast', 'fast (High · Heavy CPU)'],
+                        ],
+                        s.preset,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Base CRF (10–35, lower = sharper)</span>
+                      <input type="number" class="ds-input" min="10" max="35" step="1" data-ds-num="crf" value="${s.crf}" />
+                    </label>
+                    <label class="ds-field"><span>Still Paint-Over CRF (8–30)</span>
+                      <input type="number" class="ds-input" min="8" max="30" step="1" data-ds-num="paintoverCrf" value="${s.paintoverCrf}" />
+                    </label>
+                    <label class="ds-field"><span>Paint-Over Burst (0–8 frames)</span>
+                      <input type="number" class="ds-input" min="0" max="8" step="1" data-ds-num="paintoverBurst" value="${s.paintoverBurst}" />
+                    </label>
+                    <label class="ds-field"><span>Paint-Over Delay (50–1000 ms)</span>
+                      <input type="number" class="ds-input" min="50" max="1000" step="10" data-ds-num="paintoverDelayMs" value="${s.paintoverDelayMs}" />
+                    </label>
+                    <label class="ds-field"><span>Framerate Cap</span>
+                      <select class="ds-select" data-ds-num="framerate">${optList(
+                        [
+                          [15, '15 fps'],
+                          [24, '24 fps'],
+                          [30, '30 fps'],
+                          [45, '45 fps'],
+                          [60, '60 fps'],
+                          [90, '90 fps'],
+                          [120, '120 fps'],
+                        ],
+                        s.framerate,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Min Bitrate Floor (kbps)</span>
+                      <input type="number" class="ds-input" min="500" max="25000" step="500" data-ds-num="minKbps" value="${s.minKbps}" />
+                    </label>
+                    <label class="ds-field"><span>Max Bitrate Ceiling (kbps)</span>
+                      <input type="number" class="ds-input" min="2000" max="100000" step="1000" data-ds-num="maxKbps" value="${s.maxKbps}" />
+                    </label>
+                    <label class="ds-field"><span>Encoder Threads</span>
+                      <select class="ds-select" data-ds-num="encoderThreads">${optList(
+                        [
+                          [0, 'Auto (cores/4)'],
+                          [1, '1 thread'],
+                          [2, '2 threads'],
+                          [3, '3 threads'],
+                          [4, '4 threads'],
+                          [6, '6 threads'],
+                          [8, '8 threads'],
+                        ],
+                        s.encoderThreads,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Convert Threads (1–8)</span>
+                      <input type="number" class="ds-input" min="1" max="8" step="1" data-ds-num="convertThreads" value="${s.convertThreads}" />
+                    </label>
+                    <label class="ds-field"><span>Max Capture Pixels</span>
+                      <select class="ds-select" data-ds-num="maxCapturePixels">${optList(
+                        [
+                          [921600, '720p (0.9M px)'],
+                          [2073600, '1080p (2.1M px)'],
+                          [3686400, '1440p (3.7M px)'],
+                          [4096000, '2560×1600 (4.1M px)'],
+                          [8294400, '4K (8.3M px)'],
+                        ],
+                        s.maxCapturePixels,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Capture Scale (0 = Auto)</span>
+                      <select class="ds-select" data-ds-float="captureScale">${optList(
+                        [
+                          [0, 'Auto (native within budget)'],
+                          [1, '1.0×'],
+                          [1.25, '1.25×'],
+                          [1.5, '1.5×'],
+                          [1.75, '1.75×'],
+                          [2, '2.0× (Full Retina)'],
+                        ],
+                        s.captureScale,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Audio Bitrate</span>
+                      <select class="ds-select" data-ds-num="audioBitrate">${optList(
+                        [
+                          [64000, '64 kbps'],
+                          [96000, '96 kbps'],
+                          [128000, '128 kbps'],
+                          [192000, '192 kbps'],
+                          [256000, '256 kbps'],
+                        ],
+                        s.audioBitrate,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Scroll Speed (px/notch)</span>
+                      <input type="number" class="ds-input" min="40" max="480" step="10" data-ds-num="scrollPxPerNotch" value="${s.scrollPxPerNotch}" />
+                    </label>
+                    <label class="ds-field"><span>Stripes (Experimental)</span>
+                      <select class="ds-select" data-ds-num="stripes">${optList(
+                        [
+                          [1, '1 (Standard)'],
+                          [2, '2 stripes'],
+                          [4, '4 stripes'],
+                        ],
+                        s.stripes,
+                      )}</select>
+                    </label>
+                    <label class="ds-field"><span>Frame Coalesce (µs)</span>
+                      <input type="number" class="ds-input" min="0" max="16000" step="500" data-ds-num="coalesceUs" value="${s.coalesceUs}" />
+                    </label>
+                    <div class="ds-field ds-field-row">
+                      <span>Adaptive Threads</span>
+                      <button type="button" class="btn sm${s.adaptiveThreads ? ' primary' : ''}" data-ds-toggle="adaptiveThreads">${s.adaptiveThreads ? 'On' : 'Off'}</button>
+                    </div>
+                    <div class="ds-field ds-field-row">
+                      <span>Host Cursor in Video</span>
+                      <button type="button" class="btn sm${s.showCursor ? ' primary' : ''}" data-ds-toggle="showCursor">${s.showCursor ? 'On' : 'Off'}</button>
+                    </div>
+                  </div>
+                  <div class="ds-adv-foot">
+                    <div class="ds-flags">${esc(desktopSettingsArgs.join(' '))}</div>
+                    <button type="button" class="btn sm" data-ds-profile="sharp">Reset to Sharp</button>
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>`
+    }
     return h
   }
 
@@ -1291,7 +1507,7 @@
     return h
   }
 
-  function render() {
+  function render(forceDesktops = false) {
     syncNavChrome()
     const shell = $('shell')
     if (!authed) {
@@ -1308,8 +1524,11 @@
       return
     }
     agentsMounted = false
-    if (activeTab === 'desktops') shell.innerHTML = renderDesktopsTab()
-    else shell.innerHTML = renderSettingsTab()
+    if (activeTab === 'desktops') {
+      // Never blow away focused stream-settings inputs/selects during background polls
+      if (!forceDesktops && document.activeElement?.closest?.('[data-desk-settings]')) return
+      shell.innerHTML = renderDesktopsTab()
+    } else shell.innerHTML = renderSettingsTab()
   }
 
   window.addEventListener('resize', () => {
@@ -2223,6 +2442,24 @@
       return
     }
 
+    // Stream Quality & Encoder controls
+    const dsProf = target.closest('[data-ds-profile]')
+    if (dsProf) {
+      void saveDesktopSettings({profile: dsProf.dataset.dsProfile})
+      return
+    }
+    const dsTog = target.closest('[data-ds-toggle]')
+    if (dsTog && desktopSettings) {
+      const key = dsTog.dataset.dsToggle
+      void saveDesktopSettings({[key]: !desktopSettings[key]})
+      return
+    }
+    if (target.closest('[data-ds-adv-toggle]')) {
+      desktopAdvOpen = !desktopAdvOpen
+      render(true)
+      return
+    }
+
     // Settings controls
     const setApp = target.closest('[data-set-appearance]')
     if (setApp) {
@@ -2304,6 +2541,20 @@
       void refreshState()
     } else if (act.dataset.open) {
       openSession(act.dataset.open)
+    }
+  })
+
+  $('shell').addEventListener('change', (e) => {
+    const el = e.target
+    if (!el || !el.closest?.('[data-desk-settings]')) return
+    if (el.dataset.dsField) {
+      void saveDesktopSettings({[el.dataset.dsField]: el.value})
+    } else if (el.dataset.dsNum) {
+      const n = Number(el.value)
+      if (Number.isFinite(n)) void saveDesktopSettings({[el.dataset.dsNum]: n})
+    } else if (el.dataset.dsFloat) {
+      const n = Number(el.value)
+      if (Number.isFinite(n)) void saveDesktopSettings({[el.dataset.dsFloat]: n})
     }
   })
 

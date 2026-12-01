@@ -118,6 +118,8 @@
     }
     #tools .rx-ib-hold.on,
     #tools .rx-ib-hold.on:hover,
+    #tools .rx-ib-stats.on,
+    #tools .rx-ib-stats.on:hover,
     #tools #kb-btn.on,
     #tools #kb-btn.on:hover {
       background: rgba(255, 255, 255, 0.18);
@@ -831,7 +833,54 @@
     camFlipBtn: null,
     swapBtn: null,
     holdBtn: null,
+    statsBtn: null,
   }
+
+  const STATS_STORE_KEY = 'reflex-show-stats'
+  let savedShowStats = ''
+  try {
+    savedShowStats = localStorage.getItem(STATS_STORE_KEY) || ''
+  } catch {}
+  const urlHasStats = (() => {
+    try {
+      return new URLSearchParams(location.search || '').has('stats')
+    } catch {
+      return false
+    }
+  })()
+  let showStatsHud = Boolean(window.__reflexShowStats) || urlHasStats || savedShowStats === '1'
+
+  function renderStatsHud() {
+    const statsEl = document.getElementById('stats')
+    if (!statsEl) return
+    if (!showStatsHud) {
+      if (!urlHasStats) statsEl.style.display = 'none'
+      return
+    }
+    statsEl.style.display = 'block'
+    const m = window.voxlStats
+    if (m && typeof m.fps === 'number') {
+      const fps = m.fps.toFixed(1)
+      const mbps = typeof m.kbps === 'number' ? (m.kbps / 1000).toFixed(2) : '0.00'
+      const dec = typeof m.decodeMs === 'number' ? m.decodeMs.toFixed(1) : '0.0'
+      const pipe = typeof m.pipeMs === 'number' ? m.pipeMs.toFixed(1) : '0.0'
+      const codec = m.codec || ''
+      const q = m.queue ?? 0
+      statsEl.textContent = `${fps} fps  ${mbps} Mbps\ndecode ${dec} ms  server ${pipe} ms\n${codec} q=${q}`
+    }
+  }
+
+  function toggleStatsHud() {
+    showStatsHud = !showStatsHud
+    try {
+      localStorage.setItem(STATS_STORE_KEY, showStatsHud ? '1' : '0')
+    } catch {}
+    renderStatsHud()
+    syncTopBarState()
+    showCamToast(showStatsHud ? 'Live stats HUD on' : 'Live stats HUD off', 1600)
+  }
+
+  setInterval(renderStatsHud, 500)
 
   function syncTopBarState() {
     if (toolEls.camBtn) {
@@ -880,6 +929,10 @@
     if (toolEls.holdBtn) {
       toolEls.holdBtn.classList.toggle('on', holdBarOpen)
       toolEls.holdBtn.setAttribute('aria-pressed', String(holdBarOpen))
+    }
+    if (toolEls.statsBtn) {
+      toolEls.statsBtn.classList.toggle('on', showStatsHud)
+      toolEls.statsBtn.setAttribute('aria-pressed', String(showStatsHud))
     }
   }
 
@@ -1561,6 +1614,22 @@
     })
     insertTool(holdBtn)
     toolEls.holdBtn = holdBtn
+
+    const statsBtn = document.createElement('button')
+    statsBtn.id = 'rx-stats-btn'
+    statsBtn.type = 'button'
+    statsBtn.className = 'ib rx-ib-stats'
+    statsBtn.dataset.rx = 'stats'
+    statsBtn.setAttribute('aria-label', 'Live stats overlay')
+    statsBtn.title = 'Toggle live stream stats HUD (fps, Mbps, codec, latency)'
+    statsBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M3 12H7L10 5L14 19L17 12H21" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    statsBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      toggleStatsHud()
+    })
+    insertTool(statsBtn)
+    toolEls.statsBtn = statsBtn
+    renderStatsHud()
 
     if (nativeHost) {
       const browserBtn = document.createElement('button')

@@ -81,7 +81,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
-        case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen"
+        case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
         case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream"
         case .about: return "version"
         }
@@ -1619,6 +1619,7 @@ private struct PhonePane: View {
                 }
             }
             .onAppear { Onboarding.shared.refresh() }
+            StreamQualitySection()
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -1637,6 +1638,310 @@ private struct PhonePane: View {
                 }
             }
         }
+    }
+}
+
+@MainActor
+final class VoxlSettingsModel: ObservableObject {
+    static let shared = VoxlSettingsModel()
+    @Published var settings = Client.VoxlStreamSettings()
+    @Published var effectiveArgs: [String] = []
+    @Published var loaded = false
+    @Published var statusNote: String?
+    private var saveTask: Task<Void, Never>?
+
+    func refresh() {
+        Task {
+            if let res = await Client.local.desktopSettings(), res.ok, let s = res.settings {
+                self.settings = s
+                self.effectiveArgs = res.args ?? []
+                self.loaded = true
+            }
+        }
+    }
+
+    func applyPatch(_ patch: [String: Any], immediate: Bool = true) {
+        saveTask?.cancel()
+        saveTask = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if Task.isCancelled { return }
+            }
+            if let res = await Client.local.updateDesktopSettings(patch), res.ok, let s = res.settings {
+                self.settings = s
+                self.effectiveArgs = res.args ?? []
+                self.loaded = true
+                self.statusNote = res.restarted == true ? "Saved · active stream restarting with new encoder settings" : "Saved"
+                let note = self.statusNote
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if !Task.isCancelled && self.statusNote == note {
+                    self.statusNote = nil
+                }
+            }
+        }
+    }
+}
+
+private struct StreamQualitySection: View {
+    @ObservedObject private var m = VoxlSettingsModel.shared
+    @State private var showAdvanced = false
+
+    private var profileBadge: String {
+        let h264 = m.settings.preset == "ultrafast" ? "Baseline" : "High Profile"
+        let minM = String(format: m.settings.minKbps % 1000 == 0 ? "%.0f" : "%.1f", Double(m.settings.minKbps) / 1000.0)
+        let maxM = String(format: "%.0f", Double(m.settings.maxKbps) / 1000.0)
+        let th = m.settings.encoderThreads == 0 ? "auto threads" : "\(m.settings.encoderThreads) threads"
+        return "\(h264) (\(m.settings.preset)) · CRF \(m.settings.crf) (still \(m.settings.paintoverCrf)) · \(minM)–\(maxM) Mbps · \(m.settings.framerate) fps · \(th)"
+    }
+
+    var body: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { m.settings.profile },
+                set: { newVal in
+                    guard newVal != "custom" else { return }
+                    m.settings.profile = newVal
+                    m.applyPatch(["profile": newVal])
+                }
+            )) {
+                Text("Sharp (Recommended)").tag("sharp")
+                Text("Balanced").tag("balanced")
+                Text("Low Bandwidth").tag("low-bandwidth")
+                Text("Stock voxl").tag("stock")
+                if m.settings.profile == "custom" {
+                    Text("Custom").tag("custom")
+                }
+            } label: {
+                RowLabel("Quality Preset", profileBadge)
+            }
+
+            Toggle(isOn: Binding(
+                get: { m.settings.showStats },
+                set: { v in m.settings.showStats = v; m.applyPatch(["showStats": v, "restart": false]) }
+            )) {
+                RowLabel("Show Live Stats HUD", "Displays live fps, Mbps, decode/server latency, codec profile, and queue on streams.")
+            }
+
+            Toggle(isOn: Binding(
+                get: { m.settings.audioEnabled },
+                set: { v in m.settings.audioEnabled = v; m.applyPatch(["audioEnabled": v]) }
+            )) {
+                RowLabel("System Audio", "Stream this Mac's audio to viewers (Opus \(m.settings.audioBitrate / 1000) kbps).")
+            }
+
+            Toggle(isOn: Binding(
+                get: { m.settings.enableResize },
+                set: { v in m.settings.enableResize = v; m.applyPatch(["enableResize": v]) }
+            )) {
+                RowLabel("Match Viewer Resolution", "Dynamically adjust this Mac's display resolution to match the viewer's window.")
+            }
+
+            Picker(selection: Binding(
+                get: { m.settings.enableClipboard },
+                set: { v in m.settings.enableClipboard = v; m.applyPatch(["enableClipboard": v]) }
+            )) {
+                Text("Two-way").tag("true")
+                Text("To Mac only").tag("in")
+                Text("From Mac only").tag("out")
+                Text("Off").tag("false")
+            } label: {
+                RowLabel("Clipboard Sync", "Direction for copy/paste sync between the remote viewer and this Mac.")
+            }
+
+            DisclosureGroup("Advanced Encoder & Capture Settings", isExpanded: $showAdvanced) {
+                Picker("x264 Preset", selection: Binding(
+                    get: { m.settings.preset },
+                    set: { v in m.settings.preset = v; m.applyPatch(["preset": v]) }
+                )) {
+                    Text("ultrafast (Baseline · no deblock)").tag("ultrafast")
+                    Text("superfast (High Profile · Recommended)").tag("superfast")
+                    Text("veryfast (High Profile · sharper)").tag("veryfast")
+                    Text("faster (High Profile)").tag("faster")
+                    Text("fast (High Profile · heavy CPU)").tag("fast")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.crf },
+                    set: { v in m.settings.crf = v; m.applyPatch(["crf": v], immediate: false) }
+                ), in: 10...35) {
+                    RowLabel("Base Quality (CRF \(m.settings.crf))", "Lower = sharper during motion/video (18 recommended; stock 24).")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.paintoverCrf },
+                    set: { v in m.settings.paintoverCrf = v; m.applyPatch(["paintoverCrf": v], immediate: false) }
+                ), in: 8...30) {
+                    RowLabel("Still Paint-Over CRF (\(m.settings.paintoverCrf))", "Crisp refinement pass after screen stops moving (12 recommended; stock 16).")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.paintoverBurst },
+                    set: { v in m.settings.paintoverBurst = v; m.applyPatch(["paintoverBurst": v], immediate: false) }
+                ), in: 0...8) {
+                    RowLabel("Paint-Over Burst (\(m.settings.paintoverBurst) frames)", "Number of sharpening passes when still (0 disables).")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.paintoverDelayMs },
+                    set: { v in m.settings.paintoverDelayMs = v; m.applyPatch(["paintoverDelayMs": v], immediate: false) }
+                ), in: 50...1000, step: 25) {
+                    RowLabel("Paint-Over Delay (\(m.settings.paintoverDelayMs) ms)", "How long after motion stops before sharpening triggers.")
+                }
+
+                Picker("Framerate Cap", selection: Binding(
+                    get: { m.settings.framerate },
+                    set: { v in m.settings.framerate = v; m.applyPatch(["framerate": v]) }
+                )) {
+                    ForEach([15, 24, 30, 45, 60, 90, 120], id: \.self) { f in
+                        Text("\(f) fps").tag(f)
+                    }
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.minKbps },
+                    set: { v in
+                        m.settings.minKbps = v
+                        if m.settings.maxKbps < v { m.settings.maxKbps = v }
+                        m.applyPatch(["minKbps": v, "maxKbps": m.settings.maxKbps], immediate: false)
+                    }
+                ), in: 500...25000, step: 500) {
+                    RowLabel("Min Bitrate Floor (\(String(format: "%.1f", Double(m.settings.minKbps) / 1000.0)) Mbps)", "Prevents jitter from collapsing Retina streams down to blurry low bitrates.")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.maxKbps },
+                    set: { v in
+                        m.settings.maxKbps = max(v, m.settings.minKbps)
+                        m.applyPatch(["maxKbps": m.settings.maxKbps], immediate: false)
+                    }
+                ), in: 2000...100000, step: 2500) {
+                    RowLabel("Max Bitrate Ceiling (\(String(format: "%.1f", Double(m.settings.maxKbps) / 1000.0)) Mbps)", "Upper VBV cap for fast scrolls and fullscreen video.")
+                }
+
+                Picker("Encoder Threads", selection: Binding(
+                    get: { m.settings.encoderThreads },
+                    set: { v in m.settings.encoderThreads = v; m.applyPatch(["encoderThreads": v]) }
+                )) {
+                    Text("Auto (cores / 4)").tag(0)
+                    ForEach([1, 2, 3, 4, 6, 8], id: \.self) { t in
+                        Text("\(t) thread\(t == 1 ? "" : "s")").tag(t)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { m.settings.adaptiveThreads },
+                    set: { v in m.settings.adaptiveThreads = v; m.applyPatch(["adaptiveThreads": v]) }
+                )) {
+                    RowLabel("Adaptive Threads", "Encode on 1 thread while idle and fan out under heavy motion to save CPU.")
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.convertThreads },
+                    set: { v in m.settings.convertThreads = v; m.applyPatch(["convertThreads": v], immediate: false) }
+                ), in: 1...8) {
+                    RowLabel("Convert Threads (\(m.settings.convertThreads))", "Worker threads for pixel format conversion.")
+                }
+
+                Picker("Max Capture Pixels", selection: Binding(
+                    get: { m.settings.maxCapturePixels },
+                    set: { v in m.settings.maxCapturePixels = v; m.applyPatch(["maxCapturePixels": v]) }
+                )) {
+                    Text("720p (0.9M px)").tag(921600)
+                    Text("1080p (2.1M px)").tag(2073600)
+                    Text("1440p (3.7M px)").tag(3686400)
+                    Text("2560×1600 (4.1M px)").tag(4096000)
+                    Text("4K (8.3M px)").tag(8294400)
+                }
+
+                Picker("Capture Scale", selection: Binding(
+                    get: { m.settings.captureScale },
+                    set: { v in m.settings.captureScale = v; m.applyPatch(["captureScale": v]) }
+                )) {
+                    Text("Auto (native within budget)").tag(0.0)
+                    Text("1.0×").tag(1.0)
+                    Text("1.25×").tag(1.25)
+                    Text("1.5×").tag(1.5)
+                    Text("1.75×").tag(1.75)
+                    Text("2.0× (Full Retina)").tag(2.0)
+                }
+
+                if m.settings.enableResize {
+                    Picker("Resize Scale", selection: Binding(
+                        get: { m.settings.resizeScale },
+                        set: { v in m.settings.resizeScale = v; m.applyPatch(["resizeScale": v]) }
+                    )) {
+                        Text("Auto (match capture scale)").tag(0.0)
+                        Text("1.0×").tag(1.0)
+                        Text("1.25×").tag(1.25)
+                        Text("1.5×").tag(1.5)
+                        Text("1.75×").tag(1.75)
+                        Text("2.0×").tag(2.0)
+                    }
+                }
+
+                Picker("Audio Bitrate", selection: Binding(
+                    get: { m.settings.audioBitrate },
+                    set: { v in m.settings.audioBitrate = v; m.applyPatch(["audioBitrate": v]) }
+                )) {
+                    ForEach([64000, 96000, 128000, 192000, 256000], id: \.self) { b in
+                        Text("\(b / 1000) kbps").tag(b)
+                    }
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.scrollPxPerNotch },
+                    set: { v in m.settings.scrollPxPerNotch = v; m.applyPatch(["scrollPxPerNotch": v], immediate: false) }
+                ), in: 40...480, step: 20) {
+                    RowLabel("Scroll Speed (\(m.settings.scrollPxPerNotch) px/notch)", "Calibrates remote mouse wheel and trackpad scroll distance.")
+                }
+
+                Toggle(isOn: Binding(
+                    get: { m.settings.showCursor },
+                    set: { v in m.settings.showCursor = v; m.applyPatch(["showCursor": v]) }
+                )) {
+                    RowLabel("Host Cursor in Video", "Draw the Mac cursor inside the H.264 stream instead of locally on the client.")
+                }
+
+                Picker("Horizontal Stripes (Experimental)", selection: Binding(
+                    get: { m.settings.stripes },
+                    set: { v in m.settings.stripes = v; m.applyPatch(["stripes": v]) }
+                )) {
+                    Text("1 (Standard)").tag(1)
+                    Text("2 stripes").tag(2)
+                    Text("4 stripes").tag(4)
+                }
+
+                Stepper(value: Binding(
+                    get: { m.settings.coalesceUs },
+                    set: { v in m.settings.coalesceUs = v; m.applyPatch(["coalesceUs": v], immediate: false) }
+                ), in: 0...16000, step: 500) {
+                    RowLabel("Frame Coalesce (\(m.settings.coalesceUs) µs)", "Wait before encoding rapid dirty updates (0 = immediate).")
+                }
+
+                if !m.effectiveArgs.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(m.effectiveArgs.joined(separator: " "))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        HStack {
+                            Button("Reset to Sharp") { m.applyPatch(["profile": "sharp"]) }
+                            Button("Reset to Stock voxl") { m.applyPatch(["profile": "stock"]) }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+
+            if let note = m.statusNote {
+                Text(note)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Stream Quality & Encoding")
+        }
+        .onAppear { m.refresh() }
     }
 }
 

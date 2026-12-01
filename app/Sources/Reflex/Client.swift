@@ -200,6 +200,54 @@ struct Client {
         var url: String?
     }
 
+    struct VoxlStreamSettings: Codable, Equatable {
+        var profile: String = "sharp"
+        var preset: String = "superfast"
+        var crf: Int = 18
+        var minKbps: Int = 6000
+        var maxKbps: Int = 45000
+        var framerate: Int = 60
+        var encoderThreads: Int = 4
+        var adaptiveThreads: Bool = false
+        var paintoverCrf: Int = 12
+        var paintoverBurst: Int = 3
+        var paintoverDelayMs: Int = 120
+        var captureScale: Double = 0
+        var maxCapturePixels: Int = 4096000
+        var audioEnabled: Bool = true
+        var audioBitrate: Int = 128000
+        var enableClipboard: String = "true"
+        var enableResize: Bool = false
+        var resizeScale: Double = 0
+        var showCursor: Bool = false
+        var scrollPxPerNotch: Int = 180
+        var stripes: Int = 1
+        var convertThreads: Int = 4
+        var coalesceUs: Int = 0
+        var showStats: Bool = false
+    }
+
+    struct VoxlSettingsResponse: Decodable {
+        var ok: Bool
+        var settings: VoxlStreamSettings?
+        var restarted: Bool?
+        var args: [String]?
+    }
+
+    func desktopSettings() async -> VoxlSettingsResponse? {
+        var r = request("/api/desktops/settings")
+        r.timeoutInterval = 5
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return try? JSONDecoder().decode(VoxlSettingsResponse.self, from: data)
+    }
+
+    func updateDesktopSettings(_ patch: [String: Any]) async -> VoxlSettingsResponse? {
+        var r = request("/api/desktops/settings", body: patch)
+        r.timeoutInterval = 8
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return try? JSONDecoder().decode(VoxlSettingsResponse.self, from: data)
+    }
+
     func desktops() async -> [DesktopInfo]? {
         var r = request("/api/desktops")
         r.timeoutInterval = 8

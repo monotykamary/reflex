@@ -35,7 +35,7 @@ import * as R from './route.ts'
 import {isEmpty, lines, orElse, readU32, showU32, trim} from './str.ts'
 import * as Term from './term.ts'
 import {TermWsSession} from './term-ws.ts'
-import {LOCAL_DESKTOP_ID, normalizeMachineId, VoxlManager, type VoxlWsBridge} from './voxl.ts'
+import {LOCAL_DESKTOP_ID, normalizeMachineId, VOXL_PRESETS, VoxlManager, type VoxlWsBridge} from './voxl.ts'
 
 // Config
 // ------
@@ -1105,6 +1105,26 @@ export class Daemon {
         const machine = Http.query(req, 'machine') || 'this-mac'
         return ok(JSON.stringify(await this.voxl.stats(machine)))
       }
+      case '/api/desktops/settings': {
+        if (req.method === 'POST') {
+          let parsed: Record<string, unknown> = {}
+          try {
+            const raw = JSON.parse(req.body || '{}')
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>
+          } catch {}
+          const restart = parsed.restart === false ? false : true
+          const res = this.voxl.updateSettings(parsed, {restart})
+          return ok(JSON.stringify({ok: true, settings: res.settings, restarted: res.restarted, args: res.args, presets: VOXL_PRESETS}))
+        }
+        return ok(
+          JSON.stringify({
+            ok: true,
+            settings: this.voxl.getSettings(),
+            args: this.voxl.getEffectiveArgs(),
+            presets: VOXL_PRESETS,
+          }),
+        )
+      }
       case '/api/desktops/permissions': {
         const machine = t('machine') || 'this-mac'
         const pane = t('pane') === 'accessibility' ? 'accessibility' : 'screen'
@@ -1544,6 +1564,7 @@ const ENDPOINTS = new Set([
   '/api/desktops/start',
   '/api/desktops/stop',
   '/api/desktops/stats',
+  '/api/desktops/settings',
   '/api/desktops/permissions',
   '/api/auth/cookie',
   '/api/auth/grant',
