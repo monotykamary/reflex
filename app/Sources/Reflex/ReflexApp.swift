@@ -618,6 +618,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.onReveal = { Onboarding.shared.noteEdgeReveal() }
         edge.enabled = { !Settings.shared.menuBar }
         edge.windows = { [weak self] in [self?.tabWindow, self?.sliver, self?.strip, self?.side].compactMap { $0 } }
+        edge.ownFullScreen = { DesktopStreamWindowController.fullScreenScreens() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshFullScreenRail() }
+        }
         edge.start()
         // A pairing code never outlives the app that made it.
         Pairing.shared.stop()
@@ -865,6 +873,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.noteActivity()
     }
 
+    func refreshFullScreenRail() {
+        edge.refreshCoveredNow()
+    }
+
     private func updateMouse() {
         if hasOpenPopupMenu { return }
         let m = NSEvent.mouseLocation
@@ -990,6 +1002,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let y = min(max((railY ?? s.midY) - 280, s.minY), s.maxY - 560)
         w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 340, y: y, width: 340, height: 560), display: true)
         Pairing.shared.start()
+        w.contentView?.layoutSubtreeIfNeeded()
+        w.displayIfNeeded()
         AppDelegate.activateSelf()
         w.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { Pairing.shared.shown = true }
@@ -999,7 +1013,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Pairing.shared.shown = false
         Pairing.shared.stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
-            if !Pairing.shared.shown { self?.pairing?.orderOut(nil) }
+            if !Pairing.shared.shown {
+                self?.pairing?.orderOut(nil)
+                Pairing.shared.reset()
+            }
         }
     }
 
@@ -1018,14 +1035,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 done: { [weak self] in self?.hideDesktops() }
             )
-            let p = Panels.floating(view, size: NSSize(width: 380, height: 580), key: true)
+            let p = Panels.floating(view, size: NSSize(width: 412, height: 580), key: true)
             p.onEscape = { [weak self] in self?.hideDesktops() }
             desktops = p
         }
         guard let w = desktops else { return }
         let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
         let y = min(max((railY ?? s.midY) - 290, s.minY), s.maxY - 580)
-        w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 380, y: y, width: 380, height: 580), display: true)
+        w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 412, y: y, width: 412, height: 580), display: true)
         DesktopsModel.shared.refresh()
         AppDelegate.activateSelf()
         w.makeKeyAndOrderFront(nil)

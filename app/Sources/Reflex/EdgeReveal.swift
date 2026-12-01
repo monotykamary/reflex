@@ -95,6 +95,9 @@ final class EdgeReveal {
     /// The edge's windows (tab, sliver, column, side): hidden on a screen a
     /// full-screen app has.
     var windows: () -> [NSWindow] = { [] }
+    /// Screens currently covered by Reflex's own fullscreen windows (e.g. a
+    /// streamed Mac desktop window), which `FullScreen.covered(_, me:)` skips.
+    var ownFullScreen: () -> [CGRect] = { [] }
 
     /// Pure focus action for one rail tick: acquire keys on entering visible
     /// content, hold keys across gaps/deadzone/search shrink, and never fight
@@ -176,7 +179,7 @@ final class EdgeReveal {
             return
         }
         if Settings.shared.railAlways {
-            if !rail.visible, let (s, y) = fallbackAnchor() { show(on: s, y: y) }
+            if !rail.visible, let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) { show(on: s, y: y) }
             return
         }
         if rail.visible {
@@ -266,10 +269,29 @@ final class EdgeReveal {
 
     private var ours: [NSWindow] { [panel(), side(), keys()].compactMap { $0 } }
 
+    /// Immediately re-evaluate fullscreen coverage (e.g. when a streamed Mac
+    /// desktop window enters/exits fullscreen or switches Spaces).
+    func refreshCoveredNow() {
+        let own = ownFullScreen()
+        if !own.isEmpty {
+            cover(own)
+            if RailModel.shared.visible, !keepOpen() { hide(returnFocus: false) }
+        }
+        coveredAt = 0
+        let frames = NSScreen.screens.map(\.frame), me = ProcessInfo.processInfo.processIdentifier
+        coveredAsking = true
+        Task { [weak self] in
+            let full = await Blocking.run { FullScreen.covered(frames, me: me) }
+            self?.cover(full)
+        }
+    }
+
     /// What the full-screen check found (screen frames): their edge windows hidden.
     private func cover(_ full: [CGRect]) {
         coveredAsking = false
-        covered = NSScreen.screens.filter { full.contains($0.frame) }
+        var merged = full
+        for f in ownFullScreen() where !merged.contains(f) { merged.append(f) }
+        covered = NSScreen.screens.filter { merged.contains($0.frame) }
         for w in windows() {
             let hidden = covered.contains { $0.frame.intersects(w.frame) }
             if (w.alphaValue == 0) != hidden { w.alphaValue = hidden ? 0 : 1 }

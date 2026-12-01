@@ -81,6 +81,15 @@ final class Pairing: ObservableObject {
         try? FileManager.default.removeItem(at: file)
     }
 
+    /// Clear any previously displayed QR so reopening the card never flashes
+    /// an expired code from the previous session.
+    func reset() {
+        stop()
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { phase = .preparing }
+    }
+
     var remaining: Int { max(0, Int(expires.timeIntervalSinceNow / 60.0.rounded(.up))) }
 }
 
@@ -117,6 +126,7 @@ struct PairingCard: View {
                             .frame(width: 196, height: 196)
                             .padding(12)
                             .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .id(url)
                             .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.97)))
                     }
                 case .paired:
@@ -140,7 +150,7 @@ struct PairingCard: View {
                 }
             }
             .frame(width: 252, height: 252)
-            .animation(Motion.enter, value: pairing.phase)
+            .animation(pairing.phase == .preparing ? nil : Motion.enter, value: pairing.phase)
 
             Text(footnote)
                 .font(.system(size: 11.5))
