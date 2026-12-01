@@ -1,16 +1,19 @@
 // Reflex overlay injected into /desktop/<machine>/ (voxl).
 //
 // Responsibilities:
-// 1. Clean fullscreen mode: hides all Reflex chrome and voxl's floating/bottom-right
-//    buttons (#tools), automatically enables trackpad mode on touch, and locks
-//    all keyboard shortcuts (including Cmd+Shift+Space for Homerow) via Keyboard Lock.
-// 2. Top-center hover reveal (and top-center swipe-down / 3-finger tap on touch):
-//    reveals a compact "Reflex Controls ▾" pill; clicking it expands the full
-//    controls bar and unhides voxl's tools (displays, files, mic, trackpad, etc.).
-// 3. Hold-and-release key bar: dispatches real discrete keydown on pointerdown
-//    and keyup on pointerup into voxl for Homerow (⌘⇧Space), modifiers, and arrows.
-// 4. Honor Magic / Android Desktop Mode adaptation: dynamically switches between
-//    handheld touch and fine-pointer desktop chrome without reloading.
+// 1. Clean fullscreen mode: hides voxl's corner #tools bar completely so the phone's
+//    natural Back gesture (or Esc on desktop) exits fullscreen cleanly with zero
+//    floating chrome or OS gesture/titlebar collisions, enables trackpad mode on
+//    touch, and locks shortcuts (Cmd+Shift+Space, Cmd+Tab, etc.) via Keyboard Lock.
+// 2. Native #tools integration: embeds Reflex's Camera stream (+ camera picker / flip),
+//    Mac keyboard mode (⌘=⌘), and Hold Keys buttons directly inside voxl's compact
+//    corner toolbar (#tools) instead of rendering a separate floating overlay bar.
+// 3. Mobile & Android Desktop Mode input bridge: keeps #kbd locked against unwanted
+//    IME popups and text-selector cursors while routing physical Bluetooth/USB
+//    keyboards directly to #surface (with Unidentified-key fallback and optional
+//    ⌘↔⌃ Mac keyboard mode).
+// 4. Hold-and-release key bar: dispatches real discrete keydown/keyup into voxl
+//    for Homerow (⌘⇧Space), modifiers, and arrows when toggled from #tools.
 
 (() => {
   if (window.__reflexVoxlOverlay) return
@@ -52,25 +55,9 @@
     }
   }
 
-  // Inject crisp, gradient-free macOS matte styles.
+  // Inject clean fullscreen & embedded #tools styles.
   const style = document.createElement('style')
   style.textContent = `
-    :root {
-      --rx-top: max(10px, env(safe-area-inset-top, 0px));
-      --rx-bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 10px));
-    }
-    /* Clear macOS fullscreen menu bar / Chrome exit toast */
-    body.reflex-fs-clean {
-      --rx-top: max(46px, calc(env(safe-area-inset-top, 0px) + 36px));
-    }
-    /* Clear Android Desktop Mode window titlebar & fullscreen-exit overlay (44-52px) */
-    body.reflex-android.reflex-fs-clean {
-      --rx-top: max(62px, calc(env(safe-area-inset-top, 0px) + 56px));
-    }
-    /* Clear mobile phone status bar & punch-hole camera cutout even when safe-area reports 0px */
-    body.reflex-touch {
-      --rx-top: max(54px, calc(env(safe-area-inset-top, 0px) + 16px));
-    }
     /* Never leak browser text-selection cursor or text highlight on the remote desktop canvas */
     html, body, #surface, #pad, #screen {
       user-select: none !important;
@@ -80,6 +67,7 @@
       cursor: default !important;
       caret-color: transparent !important;
     }
+    /* Clean fullscreen: hide voxl #tools completely so natural Back / Esc exits without obstruction */
     body.reflex-fs-clean:not(.reflex-ui-open) #tools {
       opacity: 0 !important;
       pointer-events: none !important;
@@ -88,150 +76,78 @@
       opacity: 1 !important;
       pointer-events: auto !important;
     }
-    /* Keep voxl #tools cleanly below Reflex bar (or safe top when bar is bottom-docked) */
-    body.reflex-ui-open:not(.reflex-in-iframe) #tools:not(.touch) {
-      top: calc(var(--rx-top) + 46px);
+    /* Keep #tools above safe-area insets on mobile touch */
+    #tools.touch {
+      bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      right: max(8px, env(safe-area-inset-right, 0px));
     }
-    body.reflex-ui-open.reflex-bar-bottom:not(.reflex-in-iframe) #tools:not(.touch) {
-      top: var(--rx-top);
+    /* Expose voxl's native Keyboard icon in Android Desktop Mode too (in case soft kbd is wanted) */
+    body.reflex-android #tools:not(.read-only) #kb-btn {
+      display: inline-grid !important;
+    }
+    #tools [hidden] {
+      display: none !important;
+    }
+    #tools .rx-ib-cam.cam-on,
+    #tools .rx-ib-cam.cam-on:hover {
+      background: rgba(61, 214, 140, 0.2);
+    }
+    #tools .rx-ib-cam.cam-on svg.i {
+      color: #5ee6a5;
+    }
+    #tools .rx-ib-cam.starting svg.i {
+      color: #f2c94c;
+    }
+    #tools .rx-ib-swap {
+      width: auto;
+      min-width: 28px;
+      padding: 0 7px;
+      font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      color: var(--text-default, rgba(242, 242, 245, 0.8));
+      white-space: nowrap;
+    }
+    #tools.touch .rx-ib-swap {
+      min-width: 40px;
+      padding: 0 10px;
+      font-size: 12.5px;
+    }
+    #tools .rx-ib-swap.on,
+    #tools .rx-ib-swap.on:hover {
+      background: rgba(255, 255, 255, 0.92);
+      color: #0e0e10;
+    }
+    #tools .rx-ib-hold.on,
+    #tools .rx-ib-hold.on:hover,
+    #tools #kb-btn.on,
+    #tools #kb-btn.on:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+    #tools .rx-tool-select {
+      height: 28px;
+      max-width: 155px;
+      padding: 0 7px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(242, 242, 245, 0.92);
+      font: 500 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      cursor: pointer;
+      outline: none;
+    }
+    #tools .rx-tool-select:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+    #tools .rx-tool-select option {
+      background: #161618;
+      color: #f2f2f5;
     }
     .rx-ov, .rx-ov * {
       box-sizing: border-box;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
     }
-    #rx-pill {
-      position: fixed;
-      top: var(--rx-top);
-      left: 50%;
-      transform: translate(-50%, -84px);
-      z-index: 20;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 30px;
-      padding: 0 12px 0 8px;
-      border-radius: 99px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(22, 22, 24, 0.9);
-      color: rgba(242, 242, 245, 0.94);
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-      cursor: pointer;
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
-      opacity: 0;
-      pointer-events: none;
-      transition: transform 0.18s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.16s ease;
-    }
-    body.reflex-bar-bottom #rx-pill {
-      top: auto;
-      bottom: var(--rx-bottom);
-      transform: translate(-50%, 84px);
-    }
-    #rx-pill.show,
-    body.reflex-bar-bottom #rx-pill.show {
-      transform: translate(-50%, 0);
-      opacity: 1;
-      pointer-events: auto;
-    }
-    #rx-pill img {
-      width: 16px;
-      height: 16px;
-      border-radius: 4px;
-      display: block;
-    }
-    #rx-pill .rx-mic-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #f25f66;
-      display: none;
-    }
-    #rx-pill.mic-live .rx-mic-dot {
-      display: inline-block;
-    }
-    #rx-bar {
-      position: fixed;
-      top: var(--rx-top);
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 21;
-      max-width: calc(100vw - 16px);
-      display: none;
-      align-items: center;
-      gap: 5px;
-      padding: 4px 6px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(20, 20, 22, 0.92);
-      color: rgba(242, 242, 245, 0.94);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    body.reflex-bar-bottom #rx-bar {
-      top: auto;
-      bottom: var(--rx-bottom);
-    }
-    #rx-bar::-webkit-scrollbar { display: none; }
-    #rx-bar.open { display: flex; }
-    .rx-btn {
-      flex: none;
-      height: 28px;
-      padding: 0 9px;
-      border: 0;
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.08);
-      color: rgba(242, 242, 245, 0.92);
-      font-size: 12px;
-      font-weight: 600;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background-color 0.12s ease;
-    }
-    .rx-btn:hover { background: rgba(255, 255, 255, 0.14); }
-    .rx-btn:active { background: rgba(255, 255, 255, 0.2); }
-    .rx-btn.on {
-      background: rgba(255, 255, 255, 0.92);
-      color: #0e0e10;
-    }
-    .rx-btn.mic-on {
-      background: rgba(242, 95, 102, 0.22);
-      color: #ff8c91;
-    }
-    .rx-btn.cam-on {
-      background: rgba(61, 214, 140, 0.2);
-      color: #5ee6a5;
-    }
-    .rx-select {
-      flex: none;
-      height: 28px;
-      max-width: 170px;
-      padding: 0 8px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 8px;
-      background: rgba(255, 255, 255, 0.08);
-      color: rgba(242, 242, 245, 0.92);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      outline: none;
-    }
-    .rx-select:hover { background: rgba(255, 255, 255, 0.14); }
-    .rx-select option {
-      background: #161618;
-      color: #f2f2f5;
-    }
     #rx-cam-toast {
       position: fixed;
-      top: calc(var(--rx-top) + 46px);
+      top: max(52px, calc(env(safe-area-inset-top, 0px) + 12px));
       left: 50%;
       transform: translateX(-50%);
       z-index: 23;
@@ -253,26 +169,16 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    body.reflex-bar-bottom #rx-cam-toast {
+    body.reflex-touch #rx-cam-toast {
       top: auto;
-      bottom: calc(var(--rx-bottom) + 48px);
+      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 56px));
     }
     #rx-cam-toast.show { opacity: 1; }
-    .rx-stat {
-      flex: none;
-      font: 500 11.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
-      color: rgba(242, 242, 245, 0.62);
-      padding: 0 6px;
-      white-space: nowrap;
-    }
-    .rx-stat.lock {
-      color: #3dd68c;
-    }
     /* Hold-and-release keyboard bar (for Homerow, modifiers, arrows) */
     #rx-holdbar {
       position: fixed;
       left: 50%;
-      bottom: max(12px, env(safe-area-inset-bottom));
+      bottom: max(12px, env(safe-area-inset-bottom, 0px));
       transform: translateX(-50%);
       z-index: 22;
       max-width: calc(100vw - 16px);
@@ -292,8 +198,8 @@
       user-select: none;
       -webkit-user-select: none;
     }
-    body.reflex-bar-bottom.reflex-ui-open #rx-holdbar {
-      bottom: calc(var(--rx-bottom) + 48px);
+    body.reflex-touch:not(.reflex-fs-clean) #rx-holdbar {
+      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 56px));
     }
     #rx-holdbar::-webkit-scrollbar { display: none; }
     #rx-holdbar.open { display: flex; }
@@ -336,50 +242,13 @@
   if (inIframe) document.body.classList.add('reflex-in-iframe')
   if (isAndroid) document.body.classList.add('reflex-android')
 
-  const BAR_POS_KEY = 'reflex-bar-pos'
-  let savedBarPos = ''
-  try {
-    savedBarPos = localStorage.getItem(BAR_POS_KEY) || ''
-  } catch {}
-
-  function effectiveBarPos() {
-    if (savedBarPos === 'top' || savedBarPos === 'bottom') return savedBarPos
-    // Default mobile handheld to bottom (zero status-bar / camera-cutout / notification-shade
-    // collision, easy thumb reach). Desktop & Android Desktop Mode use safe-offset top
-    // (62px below Android's fullscreen-exit titlebar) unless flipped by the user.
-    return isTouchPosture() ? 'bottom' : 'top'
-  }
-
   function syncPostureClasses() {
-    const touch = isTouchPosture()
-    document.body.classList.toggle('reflex-touch', touch)
-    document.body.classList.toggle('reflex-bar-bottom', effectiveBarPos() === 'bottom')
-    if (pill) {
-      const lbl = pill.querySelector('.rx-pill-lbl')
-      if (lbl) lbl.textContent = effectiveBarPos() === 'bottom' ? 'Reflex Controls ▴' : 'Reflex Controls ▾'
-    }
-    if (topBar) {
-      const dp = topBar.querySelector('[data-rx="dock-pos"]')
-      if (dp) {
-        dp.title = effectiveBarPos() === 'bottom' ? 'Move Reflex Controls to top' : 'Move Reflex Controls to bottom'
-      }
-    }
-  }
-
-  function toggleBarPosition() {
-    savedBarPos = effectiveBarPos() === 'bottom' ? 'top' : 'bottom'
-    try {
-      localStorage.setItem(BAR_POS_KEY, savedBarPos)
-    } catch {}
-    syncPostureClasses()
-    showCamToast(savedBarPos === 'bottom' ? 'Controls docked at bottom' : 'Controls docked at top', 1800)
+    document.body.classList.toggle('reflex-touch', isTouchPosture())
   }
 
   let isFullscreen = false
   let uiOpen = false
   let holdBarOpen = false
-  let pillHideTimer = 0
-  let pillHovered = false
   let keysLocked = false
   let softKbdWanted = false
   let manualSoftKbd = false
@@ -528,10 +397,8 @@
         }
       }
     }
-    if (topBar) {
-      const kb = topBar.querySelector('[data-rx="kbd"]')
-      if (kb) kb.classList.toggle('on', softKbdWanted)
-    }
+    const kbBtn = document.getElementById('kb-btn')
+    if (kbBtn) kbBtn.classList.toggle('on', softKbdWanted)
   }
 
   // Guard voxl's automatic kbd.focus() on mobile OSes — INCLUDING Android Desktop Mode
@@ -567,7 +434,7 @@
         manualSoftKbd = false
         delete kbd.dataset.soft
         lockMobileKbd(kbd)
-        if (topBar) topBar.querySelector('[data-rx="kbd"]')?.classList.remove('on')
+        document.getElementById('kb-btn')?.classList.remove('on')
       }
     })
     const kbBtn = document.getElementById('kb-btn')
@@ -680,8 +547,8 @@
       const surface = document.getElementById('surface')
       if (!surface) return
 
-      // Don't hijack typing inside actual text/select form controls or file dialogs,
-      // but NEVER drop typing just because a toolbar <button> inside #rx-bar kept focus!
+      // Don't hijack typing inside actual text/select form controls, file dialogs, or open display menu,
+      // but NEVER drop typing just because a toolbar <button> inside #tools kept focus!
       if (
         target &&
         target !== kbd &&
@@ -691,16 +558,7 @@
       ) {
         const tag = (target.tagName || '').toUpperCase()
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return
-        if (target.closest && target.closest('#files')) return
-      }
-
-      // Shortcut: Ctrl+Alt+Shift+R (or Cmd+Opt+Shift+R) toggles Reflex Controls
-      // cleanly without touching any OS fullscreen-exit or status bar edge.
-      if (e.type === 'keydown' && !e.repeat && e.code === 'KeyR' && e.altKey && e.shiftKey && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        if (!inIframe) setUiOpen(!uiOpen)
-        return
+        if (target.closest && (target.closest('#files') || target.closest('#display-menu'))) return
       }
 
       // Track recent physical keyboard usage (Android/iOS soft keyboards emit empty code)
@@ -765,7 +623,7 @@
     if (filesOpen) return
     // On mobile OSes (including Android Desktop Mode), focus #surface (plain div,
     // tabindex=0) instead of #kbd so physical keyboards work immediately without
-    // opening the Android virtual keyboard or leaving focus stuck on #rx-bar buttons.
+    // opening the Android virtual keyboard or leaving focus stuck on #tools buttons.
     if (isMobileOS || isTouchPosture()) {
       if (softKbdWanted) return
       if (surface) {
@@ -957,120 +815,79 @@
     holdBarOpen = Boolean(open)
     holdBar.classList.toggle('open', holdBarOpen)
     if (!holdBarOpen) releaseAllHeld()
-    if (topBar) {
-      const hb = topBar.querySelector('[data-rx="hold"]')
-      if (hb) hb.classList.toggle('on', holdBarOpen)
-    }
+    if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', holdBarOpen)
     if (inIframe) {
       window.parent.postMessage({type: 'reflex:holdbar', open: holdBarOpen}, location.origin)
     }
   }
 
-  // ---------- Top-level Reflex Controls Pill & Expandable Bar ----------
-  let pill = null
-  let topBar = null
-
-  function showPillTemporarily(ms = 2200) {
-    if (!pill || uiOpen) return
-    pill.classList.add('show')
-    clearTimeout(pillHideTimer)
-    if (ms > 0) {
-      pillHideTimer = setTimeout(() => {
-        if (!pillHovered && !uiOpen) pill.classList.remove('show')
-      }, ms)
-    }
-  }
-
-  function hidePill() {
-    clearTimeout(pillHideTimer)
-    if (pill) pill.classList.remove('show')
+  // ---------- Embedded Reflex Controls inside voxl's #tools pill ----------
+  // No separate floating Reflex pill/bar overlay: all Reflex extras (Camera, Camera picker/flip,
+  // Mac keyboard mode ⌘=⌘, Hold Keys) sit directly inside voxl's native corner #tools pill,
+  // and hide cleanly in fullscreen so the phone's natural Back gesture exits without friction.
+  const toolEls = {
+    camBtn: null,
+    camSelect: null,
+    camFlipBtn: null,
+    swapBtn: null,
+    holdBtn: null,
   }
 
   function syncTopBarState() {
-    if (!topBar && !pill) return
-    const micBtn = document.getElementById('mic-btn')
-    const tpBtn = document.getElementById('tp-btn')
-    const tools = document.getElementById('tools')
-    const micAvail = Boolean(tools && tools.classList.contains('mic'))
-    const micLive = Boolean(micBtn && micBtn.classList.contains('on'))
-    const tpOn = Boolean(tpBtn && tpBtn.classList.contains('on'))
-    if (pill) pill.classList.toggle('mic-live', micLive || camState.active)
-    if (!topBar) return
-
-    const statEl = topBar.querySelector('[data-rx="stat"]')
-    const st = window.voxlStats
-    if (statEl) {
-      if (st && typeof st.fps === 'number' && st.fps > 0) {
-        const mbps = typeof st.kbps === 'number' ? ` · ${(st.kbps / 1000).toFixed(1)} Mbps` : ''
-        statEl.textContent = `${Math.round(st.fps)} fps${mbps}`
-      } else {
-        statEl.textContent = 'Live'
-      }
+    if (toolEls.camBtn) {
+      toolEls.camBtn.hidden = !camAvailable
+      toolEls.camBtn.classList.toggle('cam-on', camState.active)
+      toolEls.camBtn.classList.toggle('starting', camState.starting)
+      toolEls.camBtn.setAttribute('aria-pressed', String(camState.active))
+      toolEls.camBtn.title = camState.starting
+        ? 'Starting camera…'
+        : camState.active
+          ? `Camera live${camState.label ? ` (${camState.label})` : ''} — click to stop`
+          : 'Stream your camera to Reflex Camera on this Mac'
     }
-    const lockEl = topBar.querySelector('[data-rx="lock"]')
-    if (lockEl) lockEl.hidden = !keysLocked
-    const mBtn = topBar.querySelector('[data-rx="mic"]')
-    if (mBtn) {
-      mBtn.hidden = !micAvail
-      mBtn.classList.toggle('mic-on', micLive)
-      mBtn.textContent = micLive ? '● Mic On' : 'Mic'
+    const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
+    if (toolEls.camFlipBtn) {
+      toolEls.camFlipBtn.hidden = !camState.active || !camState.canFlip || showSelect
     }
-    const cBtn = topBar.querySelector('[data-rx="cam"]')
-    if (cBtn) {
-      cBtn.hidden = !camAvailable
-      cBtn.classList.toggle('cam-on', camState.active)
-      cBtn.textContent = camState.starting ? 'Cam…' : camState.active ? '● Cam On' : 'Cam'
-    }
-    const cfBtn = topBar.querySelector('[data-rx="cam-flip"]')
-    if (cfBtn) {
-      const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
-      cfBtn.hidden = !camState.active || !camState.canFlip || showSelect
-    }
-    const cSel = topBar.querySelector('[data-rx="cam-select"]')
-    if (cSel) {
-      const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
-      cSel.hidden = !showSelect
+    if (toolEls.camSelect) {
+      toolEls.camSelect.hidden = !showSelect
       if (showSelect) {
         const sig = camState.devices.map((d) => `${d.deviceId}:${d.label}`).join('|')
-        if (cSel.dataset.sig !== sig) {
-          cSel.innerHTML = ''
+        if (toolEls.camSelect.dataset.sig !== sig) {
+          toolEls.camSelect.innerHTML = ''
           for (const d of camState.devices) {
             const opt = document.createElement('option')
             opt.value = d.deviceId
             opt.textContent = d.label || 'Camera'
-            cSel.appendChild(opt)
+            toolEls.camSelect.appendChild(opt)
           }
-          cSel.dataset.sig = sig
+          toolEls.camSelect.dataset.sig = sig
         }
-        if (camState.deviceId && cSel.value !== camState.deviceId) {
-          cSel.value = camState.deviceId
+        if (camState.deviceId && toolEls.camSelect.value !== camState.deviceId) {
+          toolEls.camSelect.value = camState.deviceId
         }
       }
     }
-    const tBtn = topBar.querySelector('[data-rx="tp"]')
-    if (tBtn) {
-      tBtn.classList.toggle('on', tpOn)
-      tBtn.textContent = tpOn ? 'Trackpad On' : 'Trackpad'
+    if (toolEls.swapBtn) {
+      toolEls.swapBtn.hidden = clientIsMac
+      toolEls.swapBtn.classList.toggle('on', swapCmdCtrl)
+      toolEls.swapBtn.setAttribute('aria-pressed', String(swapCmdCtrl))
+      toolEls.swapBtn.textContent = swapCmdCtrl ? '⌘=⌘' : '⌘↔⌃'
+      toolEls.swapBtn.title = swapCmdCtrl
+        ? 'Mac keyboard mode ON (⌘ stays ⌘, ⌃ stays ⌃) — click for PC mode'
+        : 'Swap ⌘/⌃ for Mac-mode Bluetooth keyboard (click to keep ⌘ as ⌘)'
     }
-    const fBtn = topBar.querySelector('[data-rx="fs"]')
-    if (fBtn) fBtn.textContent = isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'
-    const swBtn = topBar.querySelector('[data-rx="swap-mod"]')
-    if (swBtn) {
-      swBtn.classList.toggle('on', swapCmdCtrl)
-      swBtn.textContent = swapCmdCtrl ? '⌘=⌘ Mac Kbd' : '⌘↔⌃'
+    if (toolEls.holdBtn) {
+      toolEls.holdBtn.classList.toggle('on', holdBarOpen)
+      toolEls.holdBtn.setAttribute('aria-pressed', String(holdBarOpen))
     }
   }
 
   function setUiOpen(open) {
     uiOpen = Boolean(open)
     document.body.classList.toggle('reflex-ui-open', uiOpen)
-    if (topBar) topBar.classList.toggle('open', uiOpen)
-    if (uiOpen) {
-      hidePill()
-      syncTopBarState()
-    } else {
-      focusVoxlInput()
-    }
+    if (uiOpen) syncTopBarState()
+    else focusVoxlInput()
   }
 
   function applyFullscreenState(fs) {
@@ -1094,7 +911,6 @@
       }
     } else if (!isFullscreen) {
       setUiOpen(false)
-      hidePill()
       try {
         navigator.keyboard?.unlock?.()
       } catch {}
@@ -1657,123 +1473,167 @@
   window.addEventListener('pagehide', () => stopCamera(true))
   window.addEventListener('beforeunload', () => stopCamera(true))
 
-  if (!inIframe) {
-    pill = document.createElement('button')
-    pill.id = 'rx-pill'
-    pill.type = 'button'
-    pill.className = 'rx-ov'
-    pill.innerHTML = `<img src="/favicon.png" alt=""><span class="rx-mic-dot"></span><span class="rx-pill-lbl">Reflex Controls ▾</span>`
-    pill.addEventListener('pointerenter', () => {
-      pillHovered = true
-      clearTimeout(pillHideTimer)
-    })
-    pill.addEventListener('pointerleave', () => {
-      pillHovered = false
-      if (!uiOpen) showPillTemporarily(1400)
-    })
-    pill.addEventListener('pointerdown', (e) => {
-      e.stopPropagation()
-      if (e.pointerType !== 'touch') e.preventDefault()
-    })
-    pill.addEventListener('click', (e) => {
-      e.stopPropagation()
-      setUiOpen(true)
-    })
-    document.body.appendChild(pill)
+  function mountToolsExtras() {
+    const tools = document.getElementById('tools')
+    if (!tools) return
+    const fsBtn = document.getElementById('fs-btn')
+    const insertTool = (el) => {
+      if (fsBtn && typeof tools.insertBefore === 'function' && fsBtn.parentNode === tools) {
+        tools.insertBefore(el, fsBtn)
+      } else {
+        tools.appendChild(el)
+      }
+    }
 
-    topBar = document.createElement('div')
-    topBar.id = 'rx-bar'
-    topBar.className = 'rx-ov'
-    topBar.innerHTML = `
-      <button type="button" class="rx-btn" data-rx="back">${nativeHost ? 'Close' : '‹ Reflex'}</button>
-      <span class="rx-stat" data-rx="stat">Live</span>
-      <span class="rx-stat lock" data-rx="lock" hidden>Keys Locked</span>
-      <button type="button" class="rx-btn" data-rx="mic" hidden>Mic</button>
-      <button type="button" class="rx-btn" data-rx="cam" title="Stream your camera to Reflex Camera on this Mac">Cam</button>
-      <select class="rx-select" data-rx="cam-select" hidden aria-label="Select camera" title="Choose which camera to stream"></select>
-      <button type="button" class="rx-btn" data-rx="cam-flip" hidden title="Switch camera">Flip</button>
-      <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
-      <button type="button" class="rx-btn" data-rx="kbd">Keyboard</button>
-      <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
-      <button type="button" class="rx-btn" data-rx="swap-mod" title="Swap Command and Control for an external Mac/Windows Bluetooth keyboard">⌘↔⌃</button>
-      ${nativeHost ? '<button type="button" class="rx-btn" data-rx="browser">Browser ↗</button>' : ''}
-      <button type="button" class="rx-btn" data-rx="fs">Fullscreen</button>
-      <button type="button" class="rx-btn" data-rx="dock-pos" title="Move Reflex Controls between top and bottom">⇅</button>
-      <button type="button" class="rx-btn" data-rx="hide">Hide</button>
-    `
-    topBar.addEventListener('pointerdown', (e) => {
+    const camBtn = document.createElement('button')
+    camBtn.id = 'rx-cam-btn'
+    camBtn.type = 'button'
+    camBtn.className = 'ib rx-ib-cam'
+    camBtn.dataset.rx = 'cam'
+    camBtn.setAttribute('aria-label', 'Camera')
+    camBtn.title = 'Stream your camera to Reflex Camera on this Mac'
+    camBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M15 8.5V7C15 5.89543 14.1046 5 13 5H5C3.89543 5 3 5.89543 3 7V17C3 18.1046 3.89543 19 5 19H13C14.1046 19 15 18.1046 15 17V15.5L21 18.5V5.5L15 8.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    camBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      // Keep focus on #surface (or #kbd when virtual keyboard is open) instead of
-      // letting toolbar <button> elements steal focus on mouse click. Allow <select>
-      // to open normally and avoid preventing default on touch so mobile clicks always fire.
+      toggleCamera()
+    })
+    insertTool(camBtn)
+    toolEls.camBtn = camBtn
+
+    const camSelect = document.createElement('select')
+    camSelect.id = 'rx-cam-select'
+    camSelect.className = 'rx-tool-select'
+    camSelect.dataset.rx = 'cam-select'
+    camSelect.hidden = true
+    camSelect.setAttribute('aria-label', 'Select camera')
+    camSelect.title = 'Choose which camera to stream'
+    camSelect.addEventListener('focus', () => tools.classList.add('menu-open'))
+    camSelect.addEventListener('blur', () => tools.classList.remove('menu-open'))
+    camSelect.addEventListener('change', (e) => {
+      e.stopPropagation()
+      tools.classList.remove('menu-open')
+      if (camSelect.value) selectCamera(camSelect.value)
+    })
+    insertTool(camSelect)
+    toolEls.camSelect = camSelect
+
+    const camFlipBtn = document.createElement('button')
+    camFlipBtn.id = 'rx-cam-flip'
+    camFlipBtn.type = 'button'
+    camFlipBtn.className = 'ib'
+    camFlipBtn.dataset.rx = 'cam-flip'
+    camFlipBtn.hidden = true
+    camFlipBtn.setAttribute('aria-label', 'Switch camera')
+    camFlipBtn.title = 'Switch camera'
+    camFlipBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5V9H8M4 13A8.1 8.1 0 0 0 19.5 15M20 19V15H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    camFlipBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      flipCamera()
+    })
+    insertTool(camFlipBtn)
+    toolEls.camFlipBtn = camFlipBtn
+
+    const swapBtn = document.createElement('button')
+    swapBtn.id = 'rx-swap-btn'
+    swapBtn.type = 'button'
+    swapBtn.className = 'ib rx-ib-swap'
+    swapBtn.dataset.rx = 'swap-mod'
+    swapBtn.setAttribute('aria-label', 'Mac keyboard mode')
+    swapBtn.textContent = swapCmdCtrl ? '⌘=⌘' : '⌘↔⌃'
+    swapBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      toggleSwapCmdCtrl()
+    })
+    insertTool(swapBtn)
+    toolEls.swapBtn = swapBtn
+
+    const holdBtn = document.createElement('button')
+    holdBtn.id = 'rx-hold-btn'
+    holdBtn.type = 'button'
+    holdBtn.className = 'ib rx-ib-hold'
+    holdBtn.dataset.rx = 'hold'
+    holdBtn.setAttribute('aria-label', 'Hold keys bar')
+    holdBtn.title = 'Hold Keys bar (Homerow, modifiers, arrows)'
+    holdBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M18 3A3 3 0 0 0 15 6V18A3 3 0 0 0 18 21A3 3 0 0 0 21 18A3 3 0 0 0 18 15H6A3 3 0 0 0 3 18A3 3 0 0 0 6 21A3 3 0 0 0 9 18V6A3 3 0 0 0 6 3A3 3 0 0 0 3 6A3 3 0 0 0 6 9H18A3 3 0 0 0 21 6A3 3 0 0 0 18 3Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    holdBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      setHoldBar(!holdBarOpen)
+    })
+    insertTool(holdBtn)
+    toolEls.holdBtn = holdBtn
+
+    if (nativeHost) {
+      const browserBtn = document.createElement('button')
+      browserBtn.type = 'button'
+      browserBtn.className = 'ib'
+      browserBtn.dataset.rx = 'browser'
+      browserBtn.title = 'Open in browser'
+      browserBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M14 5H19V10M19 5L10 14M17 14V18C17 18.5523 16.5523 19 16 19H6C5.44772 19 5 18.5523 5 18V8C5 7.44772 5.44772 7 6 7H10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+      browserBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        window.webkit.messageHandlers.reflexNative.postMessage({action: 'openBrowser'})
+      })
+      insertTool(browserBtn)
+
+      const closeBtn = document.createElement('button')
+      closeBtn.type = 'button'
+      closeBtn.className = 'ib'
+      closeBtn.dataset.rx = 'back'
+      closeBtn.title = 'Close'
+      closeBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        window.webkit.messageHandlers.reflexNative.postMessage({action: 'close'})
+      })
+      insertTool(closeBtn)
+    }
+
+    // Keep focus on #surface (or #kbd) when clicking toolbar buttons with a mouse;
+    // allow <select> to open normally and never block touch clicks.
+    tools.addEventListener('pointerdown', (e) => {
+      e.stopPropagation()
       const tag = (e.target?.tagName || '').toUpperCase()
       if (e.pointerType !== 'touch' && tag !== 'SELECT' && tag !== 'OPTION') e.preventDefault()
     })
-    topBar.addEventListener('change', (e) => {
-      e.stopPropagation()
-      const sel = e.target.closest?.('[data-rx="cam-select"]')
-      if (sel && sel.value) selectCamera(sel.value)
-    })
-    topBar.addEventListener('click', (e) => {
-      e.stopPropagation()
-      const btn = e.target.closest('[data-rx]')
-      if (!btn) return
-      switch (btn.dataset.rx) {
-        case 'back':
-          if (nativeHost) {
-            window.webkit.messageHandlers.reflexNative.postMessage({action: 'close'})
-            break
+
+    // On non-fullscreen desktop, keep #tools visible while hovered so wider controls don't auto-fade mid-click.
+    let toolsHoverTimer = 0
+    let toolsHovered = false
+    const showCornerTools = (ms = 2200) => {
+      if (isFullscreen || tools.classList.contains('touch')) return
+      tools.classList.add('show')
+      clearTimeout(toolsHoverTimer)
+      if (ms > 0) {
+        toolsHoverTimer = setTimeout(() => {
+          if (!toolsHovered && !tools.classList.contains('menu-open') && !tools.classList.contains('touch')) {
+            tools.classList.remove('show')
           }
-          if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
-          location.href = '/#desktops'
-          break
-        case 'browser':
-          if (nativeHost) window.webkit.messageHandlers.reflexNative.postMessage({action: 'openBrowser'})
-          break
-        case 'mic':
-          document.getElementById('mic-btn')?.click()
-          setTimeout(syncTopBarState, 120)
-          break
-        case 'cam':
-          toggleCamera()
-          break
-        case 'cam-flip':
-          flipCamera()
-          break
-        case 'tp':
-          document.getElementById('tp-btn')?.click()
-          setTimeout(syncTopBarState, 80)
-          break
-        case 'kbd':
-          setTouchSoftKeyboard(!softKbdWanted, true)
-          if (softKbdWanted) setUiOpen(false)
-          break
-        case 'hold':
-          setHoldBar(!holdBarOpen)
-          break
-        case 'swap-mod':
-          toggleSwapCmdCtrl()
-          break
-        case 'dock-pos':
-          toggleBarPosition()
-          break
-        case 'fs':
-          if (nativeHost) {
-            window.webkit.messageHandlers.reflexNative.postMessage({action: 'toggleFullscreen'})
-            break
-          }
-          if (document.fullscreenElement) {
-            document.exitFullscreen?.().catch(() => {})
-          } else {
-            document.documentElement.requestFullscreen?.({navigationUI: 'hide'}).catch(() => {})
-          }
-          break
-        case 'hide':
-          setUiOpen(false)
-          break
+        }, ms)
       }
+    }
+    tools.addEventListener('pointerenter', () => {
+      toolsHovered = true
+      clearTimeout(toolsHoverTimer)
+      if (!isFullscreen) tools.classList.add('show')
     })
-    document.body.appendChild(topBar)
+    tools.addEventListener('pointerleave', () => {
+      toolsHovered = false
+      showCornerTools(1200)
+    })
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerType === 'touch' || isFullscreen || tools.classList.contains('touch')) return
+        if (e.clientY < 56 && e.clientX > window.innerWidth - 360) showCornerTools(2400)
+      },
+      {capture: true, passive: true},
+    )
+
+    syncTopBarState()
+  }
+
+  if (!inIframe) {
+    mountToolsExtras()
     syncPostureClasses()
 
     window.__reflexNativeFullscreen = (fs, captured) => {
@@ -1805,14 +1665,8 @@
       applyFullscreenState(Boolean(document.fullscreenElement))
       syncPostureClasses()
     })
-
-    // Show pill when hovering trigger zones and auto-sync stats/mic state while visible.
-    setInterval(() => {
-      if (uiOpen || pill?.classList.contains('show')) syncTopBarState()
-    }, 1500)
   } else {
-    // Embedded inside Reflex's #desktopViewer iframe: parent owns the top bar
-    // and pill; we relay reveal hover/swipe events and apply hide/show state.
+    // Embedded inside Reflex's #desktopViewer iframe: parent owns chrome; relay hover/actions.
     window.addEventListener('message', (ev) => {
       if (ev.origin !== location.origin) return
       const msg = ev.data
@@ -1833,73 +1687,35 @@
       }
     })
 
+    let lastHot = false
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerType === 'touch') return
+        const hot = e.clientY <= 18 && Math.abs(e.clientX - window.innerWidth / 2) <= 170
+        if (hot !== lastHot) {
+          lastHot = hot
+          window.parent.postMessage({type: 'reflex:top-hover', active: hot}, location.origin)
+        }
+      },
+      {capture: true, passive: true},
+    )
+
     function notifyParentCapabilities() {
       notifyCamCaps()
     }
     setInterval(notifyParentCapabilities, 1500)
   }
 
-  // ---------- Zero-Collision Hover & Touch Reveal Detection ----------
-  // Desktop / Android Desktop Mode:
-  //   - Top-center hover (extended to y<=72 on Android fullscreen so hovering just below
-  //     y=0 reveals Reflex Controls without triggering Android's fullscreen-exit titlebar)
-  //   - Right-edge middle hover (matches Reflex's native macOS edge rail; zero OS chrome)
-  //   - Bottom-center hover when controls are bottom-docked
-  //   - Keyboard shortcut: Ctrl+Alt+Shift+R / Cmd+Opt+Shift+R
-  let lastHot = false
-  window.addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType === 'touch') return
-      const w = window.innerWidth
-      const h = window.innerHeight
-      const cx = w / 2
-      const barPos = effectiveBarPos()
-      const topLimit = isAndroid && isFullscreen ? 72 : 18
-      const inTopCenter = e.clientY <= topLimit && Math.abs(e.clientX - cx) <= 170
-      const inRightEdge = e.clientX >= w - 8 && Math.abs(e.clientY - h / 2) <= Math.max(90, h * 0.22)
-      const inBottomCenter = barPos === 'bottom' && e.clientY >= h - 22 && Math.abs(e.clientX - cx) <= 170
-      const hot = inTopCenter || inRightEdge || inBottomCenter
-      if (hot !== lastHot) {
-        lastHot = hot
-        if (inIframe) {
-          window.parent.postMessage({type: 'reflex:top-hover', active: hot}, location.origin)
-        } else if (hot && !uiOpen) {
-          showPillTemporarily(2600)
-        }
-      } else if (hot && !inIframe && !uiOpen) {
-        showPillTemporarily(2600)
-      }
-    },
-    {capture: true, passive: true},
-  )
-
-  // Mobile Touch gestures (all avoid Android/iOS top status bar & notification shade):
-  // - 3-finger tap anywhere -> directly opens/toggles Reflex Controls
-  // - 1-finger swipe up from bottom-center (or swipe down starting below status bar) -> shows pill
-  // - Single-finger tap on #surface opens soft keyboard ONLY when tapping an I-beam cursor
-  //   in handheld mode with no recent physical keyboard.
-  let edgeSwipe = null // {id, dir: 'up' | 'down', y}
+  // Mobile touch tap helper: open soft keyboard ONLY when tapping an I-beam cursor
+  // in handheld mode with no recent physical keyboard (and never interfere with Back/edge gestures).
   let tapStart = null
   const activeTouches = new Set()
-  let threeFingerTapAt = 0
   window.addEventListener(
     'pointerdown',
     (e) => {
       if (e.pointerType !== 'touch') return
       activeTouches.add(e.pointerId)
-      if (activeTouches.size === 3) threeFingerTapAt = performance.now()
-      const cx = window.innerWidth / 2
-      const h = window.innerHeight
-      if (activeTouches.size === 1 && Math.abs(e.clientX - cx) <= 145) {
-        // Bottom-center pull-up (cleanly avoids status bar & notification shade!)
-        if (e.clientY >= h - 72) {
-          edgeSwipe = {id: e.pointerId, dir: 'up', y: e.clientY}
-        } else if (e.clientY >= 20 && e.clientY <= 112) {
-          // Upper-center swipe-down starting below Android's status-bar grab zone
-          edgeSwipe = {id: e.pointerId, dir: 'down', y: e.clientY}
-        }
-      }
       const onSurface = e.target?.id === 'surface' || Boolean(e.target?.closest?.('#surface'))
       if (activeTouches.size === 1 && onSurface) {
         tapStart = {id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now()}
@@ -1915,15 +1731,6 @@
       if (tapStart && e.pointerId === tapStart.id) {
         if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 12) tapStart = null
       }
-      if (edgeSwipe && e.pointerId === edgeSwipe.id) {
-        const dy = e.clientY - edgeSwipe.y
-        const triggered = (edgeSwipe.dir === 'up' && dy <= -28) || (edgeSwipe.dir === 'down' && dy >= 28)
-        if (triggered) {
-          edgeSwipe = null
-          if (inIframe) window.parent.postMessage({type: 'reflex:top-hover', active: true}, location.origin)
-          else showPillTemporarily(3800)
-        }
-      }
     },
     {capture: true, passive: true},
   )
@@ -1931,27 +1738,18 @@
     'pointerup',
     (e) => {
       if (e.pointerType !== 'touch') return
-      if (threeFingerTapAt && performance.now() - threeFingerTapAt < 350 && activeTouches.size === 3) {
-        threeFingerTapAt = 0
-        if (inIframe) window.parent.postMessage({type: 'reflex:top-hover', active: true}, location.origin)
-        else setUiOpen(!uiOpen)
-      }
       if (tapStart && e.pointerId === tapStart.id && activeTouches.size === 1 && isTouchPosture()) {
         const dt = performance.now() - tapStart.at
         const dist = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y)
         tapStart = null
-        if (dt < 300 && dist <= 12) {
-          // Only auto-toggle soft keyboard if the user didn't explicitly open it via Keyboard button.
-          if (!manualSoftKbd) {
-            const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
-            setTouchSoftKeyboard(cursorIsText && !recentPhysical, false)
-          }
+        if (dt < 300 && dist <= 12 && !manualSoftKbd) {
+          const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
+          setTouchSoftKeyboard(cursorIsText && !recentPhysical, false)
         }
       } else if (tapStart && e.pointerId === tapStart.id) {
         tapStart = null
       }
       activeTouches.delete(e.pointerId)
-      if (edgeSwipe && edgeSwipe.id === e.pointerId) edgeSwipe = null
     },
     {capture: true, passive: true},
   )
@@ -1959,7 +1757,6 @@
     'pointercancel',
     (e) => {
       activeTouches.delete(e.pointerId)
-      if (edgeSwipe && edgeSwipe.id === e.pointerId) edgeSwipe = null
       if (tapStart && tapStart.id === e.pointerId) tapStart = null
     },
     {capture: true, passive: true},
