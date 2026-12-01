@@ -465,7 +465,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     reveal: { [weak self] a in self?.closeMenuPanel(); HerdrWindow.reveal(pane: a.pane) },
                                     openInbox: { [weak self] in self?.showInbox() },
                                     openSettings: { [weak self] in self?.showSettings() },
-                                    openPhone: { [weak self] in self?.showPairing() },
                                     openDesktops: { [weak self] in self?.showDesktops() },
                                     restart: { Daemon.shared.restart() },
                                     openLog: { NSWorkspace.shared.open(Daemon.logURL) },
@@ -545,7 +544,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         openSettings: { [weak self] in self?.showSettings() },
                         restart: { Daemon.shared.restart() },
                         openLog: { NSWorkspace.shared.open(Daemon.logURL) },
-                        openPhone: { [weak self] in self?.showPairing() },
                         openDesktops: { [weak self] in self?.showDesktops() },
                         quit: { NSApp.terminate(nil) })
         // Neither rail window ever becomes key (see RailKeys); clicks still land.
