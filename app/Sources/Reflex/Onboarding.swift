@@ -359,8 +359,17 @@ final class Onboarding: ObservableObject {
           echo "Checksum mismatch for BlackHole 2ch package" >&2
           exit 1
         fi
-        /usr/bin/osascript -e "do shell script \\"installer -pkg '$PKG' -target / && launchctl kickstart -kp system/com.apple.audio.coreaudiod\\" with administrator privileges"
-        sleep 1
+        cat > "$TMP/run.sh" <<'EOS'
+        #!/bin/sh
+        set -eu
+        /usr/sbin/installer -pkg "$1" -target /
+        for p in $(/usr/bin/pgrep -x coreaudiod || true); do
+          kill -9 "$p" || true
+        done
+        EOS
+        chmod 700 "$TMP/run.sh"
+        /usr/bin/osascript -e "do shell script \"'$TMP/run.sh' '$PKG'\" with administrator privileges"
+        sleep 2
         """
         run("blackhole-2ch", cmd, timeout: 180) { [weak self] in
             self?.refresh()
@@ -373,7 +382,7 @@ final class Onboarding: ObservableObject {
 
     func reloadCoreAudio() {
         guard working == nil else { return }
-        let cmd = #"/usr/bin/osascript -e 'do shell script "launchctl kickstart -kp system/com.apple.audio.coreaudiod" with administrator privileges' && sleep 1"#
+        let cmd = #"/usr/bin/osascript -e 'do shell script "for p in $(/usr/bin/pgrep -x coreaudiod || true); do kill -9 $p || true; done" with administrator privileges' && sleep 2"#
         run("blackhole-2ch", cmd, timeout: 60) { [weak self] in
             self?.refresh()
             return Onboarding.detectLoopbackAudioDevice() != nil ? nil : "CoreAudio reloaded, but BlackHole 2ch wasn't listed yet."
