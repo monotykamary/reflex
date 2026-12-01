@@ -20,8 +20,9 @@
   const nativeHost = Boolean(window.webkit?.messageHandlers?.reflexNative)
   const ua = navigator.userAgent || ''
   const clientIsMac = /Mac|iPhone|iPad/.test(navigator.platform || ua)
-  const isAndroid = /Android|HarmonyOS/i.test(ua)
-  const isMobileOS = isAndroid || /iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 0 && !clientIsMac)
+  const isLinuxTouch = /Linux/i.test(navigator.platform || ua) && navigator.maxTouchPoints > 0 && !/CrOS/i.test(ua)
+  const isAndroid = /Android|HarmonyOS/i.test(ua) || isLinuxTouch
+  const isMobileOS = isAndroid || /iPhone|iPad|iPod/i.test(ua)
   const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
   const coarseMq = window.matchMedia('(pointer: coarse)')
   let lastPointerType = ''
@@ -381,6 +382,7 @@
   let pillHovered = false
   let keysLocked = false
   let softKbdWanted = false
+  let manualSoftKbd = false
   let cursorIsText = false
   let lastPhysicalKeyAt = 0
   let swapCmdCtrl = false
@@ -407,7 +409,7 @@
       try {
         const w = img.naturalWidth || img.width
         const h = img.naturalHeight || img.height
-        if (!w || !h || w > 128 || h > 128) {
+        if (!w || !h || w > 256 || h > 256) {
           cursorTextCache.set(dataUrl, false)
           cursorIsText = false
           return
@@ -495,10 +497,11 @@
     }
   }
 
-  function setTouchSoftKeyboard(open) {
+  function setTouchSoftKeyboard(open, manual = false) {
     const kbd = document.getElementById('kbd')
     if (!kbd) return
     softKbdWanted = Boolean(open)
+    manualSoftKbd = softKbdWanted ? Boolean(manual || manualSoftKbd) : false
     if (softKbdWanted) {
       kbd.disabled = false
       kbd.readOnly = false
@@ -513,6 +516,7 @@
       delete kbd.dataset.soft
       if (isMobileOS || isTouchPosture()) {
         lockMobileKbd(kbd)
+        focusVoxlInput()
       } else {
         kbd.disabled = false
         kbd.readOnly = false
@@ -560,6 +564,7 @@
     kbd.addEventListener('blur', () => {
       if (isMobileOS || isTouchPosture()) {
         softKbdWanted = false
+        manualSoftKbd = false
         delete kbd.dataset.soft
         lockMobileKbd(kbd)
         if (topBar) topBar.querySelector('[data-rx="kbd"]')?.classList.remove('on')
@@ -572,7 +577,7 @@
         (e) => {
           if (!isMobileOS && !isTouchPosture()) return
           e.stopImmediatePropagation()
-          setTouchSoftKeyboard(!softKbdWanted)
+          setTouchSoftKeyboard(!softKbdWanted, true)
         },
         true,
       )
@@ -611,6 +616,62 @@
     return {code, key}
   }
 
+  const CODE_TO_KEY = {
+    Space: ' ',
+    Enter: 'Enter',
+    NumpadEnter: 'Enter',
+    Backspace: 'Backspace',
+    Tab: 'Tab',
+    Escape: 'Escape',
+    Delete: 'Delete',
+    Insert: 'Insert',
+    CapsLock: 'CapsLock',
+    ArrowLeft: 'ArrowLeft',
+    ArrowRight: 'ArrowRight',
+    ArrowUp: 'ArrowUp',
+    ArrowDown: 'ArrowDown',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    Minus: ['-', '_'],
+    Equal: ['=', '+'],
+    BracketLeft: ['[', '{'],
+    BracketRight: [']', '}'],
+    Backslash: ['\\', '|'],
+    Semicolon: [';', ':'],
+    Quote: ["'", '"'],
+    Backquote: ['`', '~'],
+    Comma: [',', '<'],
+    Period: ['.', '>'],
+    Slash: ['/', '?'],
+    NumpadAdd: '+',
+    NumpadSubtract: '-',
+    NumpadMultiply: '*',
+    NumpadDivide: '/',
+    NumpadDecimal: '.',
+  }
+  const SHIFT_DIGITS = ')!@#$%^&*('
+
+  function resolveFallbackKey(code, key, shiftKey) {
+    if (key && key !== 'Unidentified' && key !== 'Process' && key !== 'Dead') return key
+    if (!code) return key
+    if (/^Key[A-Z]$/.test(code)) {
+      const ch = code.slice(3)
+      return shiftKey ? ch : ch.toLowerCase()
+    }
+    if (/^Digit[0-9]$/.test(code)) {
+      const d = Number(code.slice(5))
+      return shiftKey ? SHIFT_DIGITS[d] : String(d)
+    }
+    if (/^Numpad[0-9]$/.test(code)) return code.slice(6)
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code
+    const m = CODE_TO_KEY[code]
+    if (Array.isArray(m)) return shiftKey ? m[1] : m[0]
+    if (typeof m === 'string') return m
+    return key
+  }
+
   function installExternalKeyboardBridge() {
     const onPhysicalKey = (e) => {
       if (forwardedKeyEvents.has(e) || e.isComposing) return
@@ -619,7 +680,8 @@
       const surface = document.getElementById('surface')
       if (!surface) return
 
-      // Don't hijack typing inside Reflex/voxl form controls (file dialogs, selects, etc.)
+      // Don't hijack typing inside actual text/select form controls or file dialogs,
+      // but NEVER drop typing just because a toolbar <button> inside #rx-bar kept focus!
       if (
         target &&
         target !== kbd &&
@@ -629,7 +691,7 @@
       ) {
         const tag = (target.tagName || '').toUpperCase()
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return
-        if (target.closest && (target.closest('#rx-bar') || target.closest('#files'))) return
+        if (target.closest && target.closest('#files')) return
       }
 
       // Shortcut: Ctrl+Alt+Shift+R (or Cmd+Opt+Shift+R) toggles Reflex Controls
@@ -641,8 +703,8 @@
         return
       }
 
-      // Track recent physical keyboard usage (Android/iOS soft keyboards emit key='Unidentified' / empty code)
-      if (e.code && e.key !== 'Unidentified' && e.key !== 'Process') {
+      // Track recent physical keyboard usage (Android/iOS soft keyboards emit empty code)
+      if (e.code && e.key !== 'Process') {
         lastPhysicalKeyAt = performance.now()
       }
 
@@ -653,11 +715,15 @@
         return
       }
 
-      const mapped = maybeSwapCodeAndKey(e.code, e.key)
-      const needsSwap = mapped.code !== e.code
+      // Only synthesize missing key values from e.code when #kbd isn't actively receiving
+      // IME/soft-keyboard input events, so mobile virtual keyboards never double-type.
+      const resolvedKey = target === kbd ? e.key : resolveFallbackKey(e.code, e.key, e.shiftKey)
+      const mapped = maybeSwapCodeAndKey(e.code, resolvedKey)
+      const needsModFlagSwap = swapCmdCtrl && Boolean(e.metaKey) !== Boolean(e.ctrlKey)
+      const needsRewrite = mapped.code !== e.code || mapped.key !== e.key || needsModFlagSwap
       const missedVoxl = target !== kbd && target !== surface
 
-      if (!needsSwap && !missedVoxl) return
+      if (!needsRewrite && !missedVoxl) return
 
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -687,15 +753,30 @@
       localStorage.setItem('reflex-swap-cmd-ctrl', swapCmdCtrl ? '1' : '0')
     } catch {}
     syncTopBarState()
-    showCamToast(swapCmdCtrl ? 'Swapped ⌘ / ⌃ for external keyboard' : 'Default ⌘ / ⌃ mapping', 2000)
+    showCamToast(
+      swapCmdCtrl ? 'Mac keyboard mode: ⌘ stays ⌘, ⌃ stays ⌃' : 'PC keyboard mode: ⌃→⌘, ⌘→⌃ (voxl default)',
+      2400,
+    )
   }
 
   function focusVoxlInput() {
-    // On mobile OSes (including Android Desktop Mode), never auto-focus #kbd when
-    // closing UI chrome — physical keyboards route through installExternalKeyboardBridge().
-    if (isMobileOS || isTouchPosture()) return
+    const surface = document.getElementById('surface')
+    const filesOpen = Boolean(document.getElementById('files')?.classList.contains('open'))
+    if (filesOpen) return
+    // On mobile OSes (including Android Desktop Mode), focus #surface (plain div,
+    // tabindex=0) instead of #kbd so physical keyboards work immediately without
+    // opening the Android virtual keyboard or leaving focus stuck on #rx-bar buttons.
+    if (isMobileOS || isTouchPosture()) {
+      if (softKbdWanted) return
+      if (surface) {
+        try {
+          surface.focus({preventScroll: true})
+        } catch {}
+      }
+      return
+    }
     const kbd = document.getElementById('kbd')
-    if (kbd && !document.getElementById('files')?.classList.contains('open')) {
+    if (kbd) {
       try {
         kbd.focus({preventScroll: true})
       } catch {}
@@ -974,7 +1055,10 @@
     const fBtn = topBar.querySelector('[data-rx="fs"]')
     if (fBtn) fBtn.textContent = isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'
     const swBtn = topBar.querySelector('[data-rx="swap-mod"]')
-    if (swBtn) swBtn.classList.toggle('on', swapCmdCtrl)
+    if (swBtn) {
+      swBtn.classList.toggle('on', swapCmdCtrl)
+      swBtn.textContent = swapCmdCtrl ? '⌘=⌘ Mac Kbd' : '⌘↔⌃'
+    }
   }
 
   function setUiOpen(open) {
@@ -1587,7 +1671,10 @@
       pillHovered = false
       if (!uiOpen) showPillTemporarily(1400)
     })
-    pill.addEventListener('pointerdown', (e) => e.stopPropagation())
+    pill.addEventListener('pointerdown', (e) => {
+      e.stopPropagation()
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
     pill.addEventListener('click', (e) => {
       e.stopPropagation()
       setUiOpen(true)
@@ -1614,7 +1701,14 @@
       <button type="button" class="rx-btn" data-rx="dock-pos" title="Move Reflex Controls between top and bottom">⇅</button>
       <button type="button" class="rx-btn" data-rx="hide">Hide</button>
     `
-    topBar.addEventListener('pointerdown', (e) => e.stopPropagation())
+    topBar.addEventListener('pointerdown', (e) => {
+      e.stopPropagation()
+      // Keep focus on #surface (or #kbd when virtual keyboard is open) instead of
+      // letting toolbar <button> elements steal focus on mouse click. Allow <select>
+      // to open normally and avoid preventing default on touch so mobile clicks always fire.
+      const tag = (e.target?.tagName || '').toUpperCase()
+      if (e.pointerType !== 'touch' && tag !== 'SELECT' && tag !== 'OPTION') e.preventDefault()
+    })
     topBar.addEventListener('change', (e) => {
       e.stopPropagation()
       const sel = e.target.closest?.('[data-rx="cam-select"]')
@@ -1651,7 +1745,8 @@
           setTimeout(syncTopBarState, 80)
           break
         case 'kbd':
-          setTouchSoftKeyboard(!softKbdWanted)
+          setTouchSoftKeyboard(!softKbdWanted, true)
+          if (softKbdWanted) setUiOpen(false)
           break
         case 'hold':
           setHoldBar(!holdBarOpen)
@@ -1846,10 +1941,11 @@
         const dist = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y)
         tapStart = null
         if (dt < 300 && dist <= 12) {
-          // Only open soft keyboard when tapping a text area (I-beam cursor) and no
-          // physical Bluetooth keyboard was just used; dismiss otherwise.
-          const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
-          setTouchSoftKeyboard(cursorIsText && !recentPhysical)
+          // Only auto-toggle soft keyboard if the user didn't explicitly open it via Keyboard button.
+          if (!manualSoftKbd) {
+            const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
+            setTouchSoftKeyboard(cursorIsText && !recentPhysical, false)
+          }
         }
       } else if (tapStart && e.pointerId === tapStart.id) {
         tapStart = null
@@ -1903,6 +1999,23 @@
     'pointerdown',
     (e) => {
       if (e.pointerType === 'mouse' || e.pointerType === 'touch') syncPostureTools(e.pointerType)
+      // On mobile OSes (including Android Desktop Mode), voxl's pointerdown calls
+      // e.preventDefault() + app.kbd.focus() (which we suppress to stop virtual keyboard popups).
+      // Explicitly focus #surface (a plain div with tabindex=0) on mouse clicks so
+      // document.activeElement never stays stuck elsewhere and physical keyboards type reliably.
+      if ((isMobileOS || isTouchPosture()) && e.pointerType !== 'touch' && !softKbdWanted) {
+        const surface = document.getElementById('surface')
+        const onDesk =
+          e.target === surface ||
+          e.target?.closest?.('#surface') ||
+          e.target === document.body ||
+          e.target?.id === 'pad'
+        if (surface && onDesk) {
+          try {
+            surface.focus({preventScroll: true})
+          } catch {}
+        }
+      }
     },
     {capture: true, passive: true},
   )
@@ -1914,6 +2027,7 @@
   syncPostureClasses()
   setTimeout(() => {
     syncPostureTools()
+    focusVoxlInput()
     if (document.fullscreenElement) applyFullscreenState(true)
     else if (coarseMq.matches) ensureTrackpadOn()
   }, 200)
