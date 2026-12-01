@@ -397,7 +397,6 @@ export class VoxlManager {
   private localNameCache: string | null = null
   private localVersionCache: {checkedAt: number; installed: boolean; version: string} | null = null
   private localServeCache: {checkedAt: number; port: number; url: string | null} | null = null
-  private instaboxListCache: {checkedAt: number; boxes: Array<{id: string; name: string; template: string; online: boolean}>} | null = null
   private remoteProbeCache = new Map<string, {checkedAt: number; installed: boolean; version: string; os: 'macos' | 'linux' | 'unknown'; model: string}>()
   private remoteDirectCache = new Map<string, {checkedAt: number; baseUrl: string}>()
 
@@ -454,49 +453,6 @@ export class VoxlManager {
     return {installed: true, version: ver}
   }
 
-  private async discoverInstaboxDesktops(): Promise<Array<{id: string; name: string; template: string; online: boolean}>> {
-    if (process.env.REFLEX_NO_INSTABOX === '1') return []
-    const now = Date.now()
-    if (this.instaboxListCache && now - this.instaboxListCache.checkedAt < 20_000) {
-      return this.instaboxListCache.boxes
-    }
-    const bin = findInstaboxBinary(this.cfg.home)
-    if (!bin) {
-      this.instaboxListCache = {checkedAt: now, boxes: []}
-      return []
-    }
-    const r = await Host.run(bin, ['ls', '--json'], '', 512 * 1024, 3500)
-    if (!r.ok || r.v.status !== 0) {
-      return this.instaboxListCache?.boxes ?? []
-    }
-    const boxes: Array<{id: string; name: string; template: string; online: boolean}> = []
-    try {
-      const parsed = JSON.parse(r.v.out) as Array<{
-        id?: string
-        name?: string
-        state?: string
-        template?: {id?: string}
-        metadata?: Record<string, string>
-      }>
-      if (Array.isArray(parsed)) {
-        const DESKTOP_TEMPLATES = new Set(['agent-browser', 'omarchy', 'desktop'])
-        for (const b of parsed) {
-          const id = (b.id ?? '').trim()
-          const name = (b.name ?? '').trim()
-          const state = (b.state ?? '').trim().toLowerCase()
-          const tpl = (b.template?.id ?? '').trim()
-          if (!id || !name || !MACHINE_ID_RE.test(name)) continue
-          if (state !== 'running') continue
-          if (name.startsWith('sc-') || name.startsWith('lane-') || b.metadata?.sc === '1') continue
-          if (!DESKTOP_TEMPLATES.has(tpl) && b.metadata?.reflex !== '1') continue
-          boxes.push({id, name, template: tpl || 'linux', online: true})
-        }
-      }
-    } catch {}
-    this.instaboxListCache = {checkedAt: now, boxes}
-    return boxes
-  }
-
   async discoverMachines(): Promise<DesktopMachine[]> {
     const localName = await this.localMachineName()
     const out: DesktopMachine[] = [
@@ -512,11 +468,8 @@ export class VoxlManager {
       },
     ]
     const seen = new Set<string>([LOCAL_DESKTOP_ID])
-    const instaboxBoxes = this.cfg.coreSock ? await this.discoverInstaboxDesktops() : []
-    const instaboxByName = new Map(instaboxBoxes.map((b) => [b.name, b]))
-    const instaboxById = new Map(instaboxBoxes.map((b) => [b.id, b]))
 
-    // Discover saved Macs and connected Instabox sandboxes from herdr-core.
+    // Discover ONLY your configured Reflex / herdr-core machines (Macs + added Instabox machines like workbench).
     if (this.cfg.coreSock) {
       const r = await Hc.call(this.cfg.coreSock, 'machine.list', '{}', 3000)
       if (r.ok) {
@@ -530,7 +483,6 @@ export class VoxlManager {
           const boxId = parseInstaboxTarget(target)
           if (boxId) {
             if (name.startsWith('sc-') || name.startsWith('lane-')) continue
-            const meta = instaboxById.get(boxId) ?? instaboxByName.get(name)
             seen.add(name)
             out.push({
               id: name,
@@ -538,9 +490,9 @@ export class VoxlManager {
               local: false,
               target,
               host,
-              online: state === 'connected' || Boolean(meta?.online),
+              online: state === 'connected',
               os: 'linux',
-              model: meta ? `Instabox · ${meta.template}` : 'Instabox',
+              model: 'Instabox',
             })
             continue
           }
@@ -560,23 +512,6 @@ export class VoxlManager {
           })
         }
       }
-    }
-
-    // Also surface running Instabox desktop sandboxes (e.g. agent-browser, omarchy)
-    // even if not yet attached in herdr-core.
-    for (const b of instaboxBoxes) {
-      if (seen.has(b.name)) continue
-      seen.add(b.name)
-      out.push({
-        id: b.name,
-        name: b.name,
-        local: false,
-        target: `instabox ssh ${b.id} --`,
-        host: `instabox-${b.name}`,
-        online: b.online,
-        os: 'linux',
-        model: `Instabox · ${b.template}`,
-      })
     }
 
     return out

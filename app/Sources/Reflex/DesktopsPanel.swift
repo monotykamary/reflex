@@ -68,6 +68,7 @@ struct DesktopsCard: View {
     @ObservedObject var o = Onboarding.shared
     @ObservedObject var camExt = CameraExtensionManager.shared
     @ObservedObject var tailnet = TailnetState.shared
+    @State private var listContentHeight: CGFloat = 0
     var openQR: () -> Void
     var openSetup: () -> Void
     var done: () -> Void
@@ -127,20 +128,26 @@ struct DesktopsCard: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
             } else {
-                VStack(spacing: 7) {
-                    ForEach(model.items) { d in
-                        DesktopMachineRow(
-                            desktop: d,
-                            isLaunching: model.launching.contains(d.id),
-                            isStopping: model.stopping.contains(d.id),
-                            onStream: {
-                                done()
-                                DesktopStream.open(d.id, title: d.name)
-                            },
-                            onStop: { model.stop(d.id) }
-                        )
+                let maxListHeight: CGFloat = missingAny ? 220 : 300
+                let estHeight = CGFloat(model.items.count) * 56 + CGFloat(max(0, model.items.count - 1)) * 7
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 7) {
+                        ForEach(model.items) { d in
+                            DesktopMachineRow(
+                                desktop: d,
+                                isLaunching: model.launching.contains(d.id),
+                                isStopping: model.stopping.contains(d.id),
+                                onStream: {
+                                    done()
+                                    DesktopStream.open(d.id, title: d.name)
+                                },
+                                onStop: { model.stop(d.id) }
+                            )
+                        }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
                 }
+                .frame(height: min(listContentHeight > 0 ? listContentHeight : estHeight, maxListHeight))
             }
 
             Divider().opacity(0.35)
