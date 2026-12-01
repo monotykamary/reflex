@@ -741,6 +741,9 @@ describe('web client runtime boot smoke tests', () => {
       hasAttribute(k: string) {
         return attrs.has(k)
       },
+      removeAttribute(k: string) {
+        attrs.delete(k)
+      },
       appendChild(child: any) {
         children.push(child)
         return child
@@ -931,17 +934,28 @@ describe('web client runtime boot smoke tests', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
 
-    for (const inIframe of [false, true]) {
+    for (const [inIframe, isTouch] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
       const headEl = makeStubEl('head', 'head')
       const bodyEl = makeStubEl('body', 'body')
       const toolsEl = makeStubEl('tools', 'div')
       const tpBtn = makeStubEl('tp-btn', 'button')
       const micBtn = makeStubEl('mic-btn', 'button')
+      const kbBtn = makeStubEl('kb-btn', 'button')
+      const kbdEl = makeStubEl('kbd', 'textarea')
+      const curEl = makeStubEl('cursor', 'div')
       const surfaceEl = makeStubEl('surface', 'canvas')
       const byId: Record<string, any> = {
         tools: toolsEl,
         'tp-btn': tpBtn,
         'mic-btn': micBtn,
+        'kb-btn': kbBtn,
+        kbd: kbdEl,
+        cursor: curEl,
         surface: surfaceEl,
       }
       const ctx: any = {
@@ -954,6 +968,7 @@ describe('web client runtime boot smoke tests', () => {
         String,
         Number,
         Math,
+        Uint16Array,
         performance: {now: () => 0},
         setTimeout() {
           return 1
@@ -964,20 +979,24 @@ describe('web client runtime boot smoke tests', () => {
         },
         clearInterval() {},
         location: {origin: 'https://toms-mac-mini.taild0936.ts.net', href: 'https://toms-mac-mini.taild0936.ts.net/desktop/this-mac/'},
-        navigator: {platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh)'},
+        navigator: {platform: isTouch ? 'Linux armv8l' : 'MacIntel', userAgent: isTouch ? 'Mozilla/5.0 (Android)' : 'Mozilla/5.0 (Macintosh)'},
         localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-        matchMedia: () => ({matches: false, addEventListener() {}}),
+        matchMedia: (q: string) => ({
+          matches: isTouch ? q.includes('pointer: coarse') : q.includes('pointer: fine'),
+          addEventListener() {},
+        }),
         document: {
           head: headEl,
           body: bodyEl,
           documentElement: makeStubEl('html', 'html'),
           fullscreenElement: null,
+          activeElement: null,
           getElementById: (id: string) => byId[id] ?? null,
           createElement: (tag: string) => makeStubEl('', tag),
           addEventListener() {},
         },
-        innerWidth: 1280,
-        innerHeight: 800,
+        innerWidth: isTouch ? 412 : 1280,
+        innerHeight: isTouch ? 915 : 800,
         addEventListener() {},
         parent: {postMessage() {}},
       }
@@ -986,6 +1005,7 @@ describe('web client runtime boot smoke tests', () => {
 
       vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
       expect(ctx.__reflexVoxlOverlay).toBe(true)
+      if (isTouch) expect(kbdEl.getAttribute('inputmode')).toBe('none')
     }
   })
 })
