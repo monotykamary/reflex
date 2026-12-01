@@ -125,19 +125,26 @@
       background: rgba(255, 255, 255, 0.18);
     }
     #tools .rx-tool-select {
+      appearance: none;
+      -webkit-appearance: none;
       height: 28px;
-      max-width: 155px;
-      padding: 0 7px;
+      max-width: 165px;
+      padding: 0 26px 0 9px;
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.08);
+      background-color: rgba(255, 255, 255, 0.08);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23b8b8c0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 8px center;
+      background-size: 13px 13px;
       color: rgba(242, 242, 245, 0.92);
       font: 500 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
       cursor: pointer;
       outline: none;
+      text-overflow: ellipsis;
     }
     #tools .rx-tool-select:hover {
-      background: rgba(255, 255, 255, 0.14);
+      background-color: rgba(255, 255, 255, 0.14);
     }
     #tools .rx-tool-select option {
       background: #161618;

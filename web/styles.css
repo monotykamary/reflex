@@ -83,6 +83,7 @@
 
 html {
   background: var(--bg);
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -1371,13 +1372,47 @@ button:disabled {
 
 .ds-select,
 .ds-input {
-  height: 32px;
-  padding: 0 9px;
-  border-radius: 8px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
   border: 1px solid var(--hair);
-  background: var(--raise);
+  background-color: var(--raise);
   color: var(--ink);
-  font: 500 13px/1 var(--sans);
+  font: 500 13px/1.2 var(--sans);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ds-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 34px 0 12px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238c8c96' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  text-overflow: ellipsis;
+}
+
+.ds-select:hover,
+.ds-input:hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.ds-select:focus-visible,
+.ds-input:focus-visible {
+  outline: none;
+  border-color: var(--blue);
+}
+
+.pref-row .ds-select {
+  flex: none;
+  min-width: 132px;
+}
+
+.ds-adv-grid .ds-select {
+  width: 100%;
+  min-width: 0;
 }
 
 .ds-input {
@@ -1391,7 +1426,7 @@ button:disabled {
 
 .ds-adv-toggle {
   width: 100%;
-  padding: 12px 14px;
+  padding: 13px 14px;
   background: transparent;
   border: 0;
   color: var(--ink);
@@ -1399,7 +1434,30 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.ds-adv-toggle:hover {
+  background: color-mix(in srgb, var(--raise) 65%, transparent);
+}
+
+.ds-adv-toggle:active {
+  transform: none;
+  background: var(--raise);
+}
+
+.ds-chev {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink2);
+  transition: transform 0.16s var(--out);
+}
+
+.ds-adv-toggle[aria-expanded="true"] .ds-chev {
+  transform: rotate(180deg);
 }
 
 .ds-adv-grid {
