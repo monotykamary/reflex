@@ -130,6 +130,10 @@
   let filterMachine = 'all'
   let filterStatus = 'all'
   let filterHarness = 'all'
+  let filtersScrollLeft = 0
+  let filtersTouching = false
+  let filtersPendingHtml = null
+  let agentsMounted = false
   let searchQuery = ''
 
   // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
@@ -769,19 +773,74 @@
     </header>`
   }
 
-  function renderAgentsTab() {
-    if (!state) {
-      return `${renderTopBar()}<div class="section"><div class="group"><div class="empty"><b>${offline ? 'Cannot reach your Mac' : 'Connecting to reflexd…'}</b>${offline ? 'Check Tailscale or Wi-Fi and pull to refresh.' : 'Loading live agents and inbox.'}</div></div></div>`
+  function syncFilterFades(el) {
+    if (!el) return
+    const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0))
+    const left = el.scrollLeft || 0
+    const showLeft = max > 2 && left > 2
+    const showRight = max > 2 && left < max - 2
+    el.classList.toggle('fade-left', showLeft)
+    el.classList.toggle('fade-right', showRight)
+    const wrap = el.parentElement
+    if (wrap && wrap.classList?.contains('filters-wrap')) {
+      wrap.classList.toggle('fade-left', showLeft)
+      wrap.classList.toggle('fade-right', showRight)
     }
+  }
+
+  function bindFilterStrip(el) {
+    if (!el || el._boundFilters) return
+    el._boundFilters = true
+    el.addEventListener(
+      'scroll',
+      () => {
+        filtersScrollLeft = el.scrollLeft || 0
+        syncFilterFades(el)
+      },
+      {passive: true},
+    )
+    el.addEventListener(
+      'touchstart',
+      () => {
+        filtersTouching = true
+      },
+      {passive: true},
+    )
+    const finishTouch = () => {
+      filtersTouching = false
+      if (filtersPendingHtml !== null) {
+        const next = filtersPendingHtml
+        filtersPendingHtml = null
+        if (el.dataset.sig !== next) {
+          el.innerHTML = next
+          el.dataset.sig = next
+          el.scrollLeft = filtersScrollLeft
+          syncFilterFades(el)
+        }
+      }
+    }
+    el.addEventListener('touchend', finishTouch, {passive: true})
+    el.addEventListener('touchcancel', finishTouch, {passive: true})
+  }
+
+  function setHtmlIfChanged(el, html) {
+    if (!el) return
+    if (el.dataset.sig === html) return
+    el.innerHTML = html
+    el.dataset.sig = html
+  }
+
+  function renderAgentsParts() {
     const s = state
     const qs = s.inbox.filter(asks)
     const ups = s.inbox.filter((i) => !asks(i))
-    let h = renderTopBar()
+    const topHtml = renderTopBar()
 
     // Needs You cards
+    let needsHtml = ''
     if (qs.length) {
-      h += `<div class="section"><div class="label">Needs you <span class="n">${qs.length}</span></div>`
-      h += qs
+      needsHtml += `<div class="section"><div class="label">Needs you <span class="n">${qs.length}</span></div>`
+      needsHtml += qs
         .map((i) => {
           const pend = s.pending.find((p) => p.item === i.id)
           const g = gist(i.body)
@@ -807,7 +866,7 @@
           </div>`
         })
         .join('')
-      h += `</div>`
+      needsHtml += `</div>`
     }
 
     // Search & harness / machine / status filters
@@ -840,42 +899,32 @@
     })
 
     const hasActiveFilter = !!qLower || filterHarness !== 'all' || filterMachine !== 'all' || filterStatus !== 'all'
-    if (s.agents.length > 0) {
-      h += `<div class="search-panel">`
-      h += `<div class="search-row">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input type="search" id="agentSearch" placeholder="Search agents, harnesses, folders, or Macs…" value="${esc(searchQuery)}" autocomplete="off" spellcheck="false">
-        ${hasActiveFilter ? `<span class="search-count">${filtered.length}/${s.agents.length}</span>` : ''}
-        ${searchQuery ? `<button type="button" class="search-clear" data-clear-search aria-label="Clear search">×</button>` : ''}
-      </div>`
-
-      if (harnesses.length > 1 || machines.length > 0 || s.agents.length > 2) {
-        h += `<div class="filters">`
-        if (harnesses.length > 1) {
-          h += `<button type="button" class="pill" data-fharness="all" aria-pressed="${filterHarness === 'all'}">All</button>`
-          for (const hk of harnesses) {
-            h += `<button type="button" class="pill" data-fharness="${esc(hk)}" aria-pressed="${filterHarness === hk}">${harnessPillImg(hk)}${esc(hk)}</button>`
-          }
+    const showSearch = s.agents.length > 0
+    const showFilters = showSearch && (harnesses.length > 1 || machines.length > 0 || s.agents.length > 2)
+    let filtersHtml = ''
+    if (showFilters) {
+      if (harnesses.length > 1) {
+        filtersHtml += `<button type="button" class="pill" data-fharness="all" aria-pressed="${filterHarness === 'all'}">All</button>`
+        for (const hk of harnesses) {
+          filtersHtml += `<button type="button" class="pill" data-fharness="${esc(hk)}" aria-pressed="${filterHarness === hk}">${harnessPillImg(hk)}${esc(hk)}</button>`
         }
-        if (machines.length > 0) {
-          h += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
-          h += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
-          for (const m of machines) {
-            h += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
-          }
-        }
-        if (s.agents.length > 2) {
-          for (const [k, lbl] of [
-            ['working', 'Working'],
-            ['blocked', 'Needs you'],
-            ['done', 'Done'],
-          ]) {
-            h += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
-          }
-        }
-        h += `</div>`
       }
-      h += `</div>`
+      if (machines.length > 0) {
+        filtersHtml += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
+        filtersHtml += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
+        for (const m of machines) {
+          filtersHtml += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
+        }
+      }
+      if (s.agents.length > 2) {
+        for (const [k, lbl] of [
+          ['working', 'Working'],
+          ['blocked', 'Needs you'],
+          ['done', 'Done'],
+        ]) {
+          filtersHtml += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
+        }
+      }
     }
 
     const sorted = [...filtered].sort((a, b) => order[norm(a.status)] - order[norm(b.status)])
@@ -894,8 +943,8 @@
     sorted.filter((a) => !up(a)).forEach((a) => put(a, 0))
     sorted.forEach((a) => put(a, 0))
 
-    h += `<div class="section"><div class="label">Agents ${agents.length ? `<span class="n">${agents.length}</span>` : ''}<button type="button" class="act" data-new-session>+ New / Resume</button></div>`
-    h += agents.length
+    let bodyHtml = `<div class="section"><div class="label">Agents ${agents.length ? `<span class="n">${agents.length}</span>` : ''}<button type="button" class="act" data-new-session>+ New / Resume</button></div>`
+    bodyHtml += agents.length
       ? `<div class="group">` +
         agents
           .map((a) => {
@@ -915,12 +964,12 @@
           .join('') +
         `</div>`
       : `<div class="group"><div class="empty"><b>${s.agents.length ? 'No matching agents' : 'No agents running'}</b>${s.agents.length ? 'Try clearing your search or filter above.' : 'Ask below or tap + New / Resume to launch one.'}</div></div>`
-    h += `</div>`
+    bodyHtml += `</div>`
 
     // Updates
     if (ups.length) {
-      h += `<div class="section"><div class="label">Updates <span class="n">${ups.length}</span><button type="button" class="act" data-clearall>Clear</button></div><div class="group">`
-      h += ups
+      bodyHtml += `<div class="section"><div class="label">Updates <span class="n">${ups.length}</span><button type="button" class="act" data-clearall>Clear</button></div><div class="group">`
+      bodyHtml += ups
         .map((i) => {
           const g = gist(i.body)
           const bg = i.pane.startsWith('bg:')
@@ -935,9 +984,9 @@
           </div>`
         })
         .join('')
-      h += `</div></div>`
+      bodyHtml += `</div></div>`
     } else if (!qs.length && s.agents.length) {
-      h += `<div class="section"><div class="group allclear">
+      bodyHtml += `<div class="section"><div class="group allclear">
         <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><circle cx="11" cy="11" r="10" stroke="currentColor" stroke-width="1.6"/><path d="m6.5 11.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <div><b>All clear</b><span>Nothing needs you right now.</span></div>
       </div></div>`
@@ -945,11 +994,116 @@
 
     const recent = (s.receipts || []).slice(0, 4)
     if (recent.length) {
-      h += `<div class="section"><div class="label">Recently</div><div class="activity">${recent
+      bodyHtml += `<div class="section"><div class="label">Recently</div><div class="activity">${recent
         .map((r) => `<div class="${r.ok ? '' : 'bad'}">${esc(r.label.replace(/^→ /, ''))} · ${esc(r.detail)}</div>`)
         .join('')}</div></div>`
     }
-    return h
+
+    return {
+      topHtml,
+      needsHtml,
+      showSearch,
+      showFilters,
+      filtersHtml,
+      countText: hasActiveFilter ? `${filtered.length}/${s.agents.length}` : '',
+      bodyHtml,
+    }
+  }
+
+  function renderAgentsInto(shell) {
+    if (!state) {
+      agentsMounted = false
+      shell.innerHTML = `${renderTopBar()}<div class="section"><div class="group"><div class="empty"><b>${offline ? 'Cannot reach your Mac' : 'Connecting to reflexd…'}</b>${offline ? 'Check Tailscale or Wi-Fi and pull to refresh.' : 'Loading live agents and inbox.'}</div></div></div>`
+      return
+    }
+    const q = (sel) => shell.querySelector(sel)
+    const parts = renderAgentsParts()
+    // Mount stable regions once so live /ws/state ticks never destroy #agentSearch
+    // or #agentFilters (which would cancel mobile touch-scrolling and snap scrollLeft to 0).
+    if (!agentsMounted || !q('#agentFilters')) {
+      shell.innerHTML = `<div id="agentsTop">${parts.topHtml}</div>
+        <div id="agentsNeeds">${parts.needsHtml}</div>
+        <div class="search-panel" id="agentsSearchPanel"${parts.showSearch ? '' : ' hidden'}>
+          <div class="search-row">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="search" id="agentSearch" placeholder="Search agents, harnesses, folders, or Macs…" value="${esc(searchQuery)}" autocomplete="off" spellcheck="false">
+            <span class="search-count" id="agentSearchCount"${parts.countText ? '' : ' hidden'}>${esc(parts.countText)}</span>
+            <button type="button" class="search-clear" id="agentSearchClear" data-clear-search aria-label="Clear search"${searchQuery ? '' : ' hidden'}>×</button>
+          </div>
+          <div class="filters-wrap" id="agentFiltersWrap"${parts.showFilters ? '' : ' hidden'}>
+            <div class="filters" id="agentFilters">${parts.filtersHtml}</div>
+          </div>
+        </div>
+        <div id="agentsBody">${parts.bodyHtml}</div>`
+      agentsMounted = true
+      const topEl = q('#agentsTop')
+      if (topEl) topEl.dataset.sig = parts.topHtml
+      const needsEl = q('#agentsNeeds')
+      if (needsEl) needsEl.dataset.sig = parts.needsHtml
+      const bodyEl = q('#agentsBody')
+      if (bodyEl) bodyEl.dataset.sig = parts.bodyHtml
+      const fEl = q('#agentFilters')
+      if (fEl) {
+        fEl.dataset.sig = parts.filtersHtml
+        bindFilterStrip(fEl)
+        fEl.scrollLeft = filtersScrollLeft
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            fEl.scrollLeft = filtersScrollLeft
+            syncFilterFades(fEl)
+          })
+        } else {
+          syncFilterFades(fEl)
+        }
+      }
+      return
+    }
+
+    setHtmlIfChanged(q('#agentsTop'), parts.topHtml)
+    setHtmlIfChanged(q('#agentsNeeds'), parts.needsHtml)
+
+    const panel = q('#agentsSearchPanel')
+    if (panel) panel.hidden = !parts.showSearch
+    const inp = q('#agentSearch')
+    if (inp && document.activeElement !== inp && inp.value !== searchQuery) {
+      inp.value = searchQuery
+    }
+    const cnt = q('#agentSearchCount')
+    if (cnt) {
+      cnt.hidden = !parts.countText
+      if (cnt.textContent !== parts.countText) cnt.textContent = parts.countText
+    }
+    const clr = q('#agentSearchClear')
+    if (clr) clr.hidden = !searchQuery
+
+    const fWrap = q('#agentFiltersWrap')
+    const fEl = q('#agentFilters')
+    if (fWrap) fWrap.hidden = !parts.showFilters
+    if (fEl && parts.showFilters) {
+      bindFilterStrip(fEl)
+      if (fEl.dataset.sig !== parts.filtersHtml) {
+        if (filtersTouching) {
+          filtersPendingHtml = parts.filtersHtml
+        } else {
+          filtersPendingHtml = null
+          fEl.innerHTML = parts.filtersHtml
+          fEl.dataset.sig = parts.filtersHtml
+          fEl.scrollLeft = filtersScrollLeft
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              fEl.scrollLeft = filtersScrollLeft
+              syncFilterFades(fEl)
+            })
+          } else {
+            syncFilterFades(fEl)
+          }
+        }
+      } else {
+        syncFilterFades(fEl)
+      }
+    }
+
+    setHtmlIfChanged(q('#agentsBody'), parts.bodyHtml)
   }
 
   function renderDesktopsTab() {
@@ -1141,6 +1295,7 @@
     syncNavChrome()
     const shell = $('shell')
     if (!authed) {
+      agentsMounted = false
       shell.innerHTML = `<div class="lock"><div><b>${pairError ? 'This code has been used' : 'Pair with your Mac'}</b>${
         pairError
           ? 'Each code works once, for ten minutes. Make a new one on your Mac: ⋯ on the rail → Take Reflex with You.'
@@ -1148,21 +1303,18 @@
       }</div></div>`
       return
     }
-    const prevSearchFocus = document.activeElement?.id === 'agentSearch'
-    const selPos = prevSearchFocus ? document.activeElement.selectionStart : null
-
-    if (activeTab === 'agents') shell.innerHTML = renderAgentsTab()
-    else if (activeTab === 'desktops') shell.innerHTML = renderDesktopsTab()
-    else shell.innerHTML = renderSettingsTab()
-
-    if (prevSearchFocus) {
-      const inp = $('agentSearch')
-      if (inp) {
-        inp.focus()
-        if (selPos !== null) inp.setSelectionRange(selPos, selPos)
-      }
+    if (activeTab === 'agents') {
+      renderAgentsInto(shell)
+      return
     }
+    agentsMounted = false
+    if (activeTab === 'desktops') shell.innerHTML = renderDesktopsTab()
+    else shell.innerHTML = renderSettingsTab()
   }
+
+  window.addEventListener('resize', () => {
+    syncFilterFades($('shell')?.querySelector('#agentFilters'))
+  })
 
   function switchTab(next) {
     activeTab = next

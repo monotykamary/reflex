@@ -342,12 +342,78 @@ button:disabled {
 
 /* ---------- Filters, Search & Harness Logos ---------- */
 
+.filters-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.filters-wrap::before,
+.filters-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  backdrop-filter: blur(2.5px);
+  -webkit-backdrop-filter: blur(2.5px);
+}
+
+.filters-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--bg) 12%, color-mix(in srgb, var(--bg) 62%, transparent) 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 35%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 35%, transparent 100%);
+}
+
+.filters-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--bg) 12%, color-mix(in srgb, var(--bg) 62%, transparent) 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, #000 35%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 35%, transparent 100%);
+}
+
+.filters-wrap.fade-left::before {
+  opacity: 1;
+}
+
+.filters-wrap.fade-right::after {
+  opacity: 1;
+}
+
 .filters {
   display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
   overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
-  padding: 6px 0 4px;
+  padding: 6px 2px 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.filters.fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+}
+
+.filters.fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+
+.filters.fade-left.fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
 }
 
 .filters::-webkit-scrollbar {
@@ -364,6 +430,8 @@ button:disabled {
   color: var(--ink2);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+  touch-action: pan-x pan-y;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -392,6 +460,8 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .search-row {
