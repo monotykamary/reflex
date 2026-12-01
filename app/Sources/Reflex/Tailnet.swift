@@ -292,29 +292,16 @@ final class TailnetState: ObservableObject {
 @MainActor
 enum DesktopStream {
     static func open(_ machine: String = "this-mac", title: String? = nil) {
-        AppDelegate.current?.dismissOverlays()
-        let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
-        let port = Settings.shared.port
-        let label = title ?? (machine == "this-mac" ? "This Mac" : machine)
-        DesktopsModel.shared.launching.insert(machine)
-        Task {
-            defer { DesktopsModel.shared.launching.remove(machine) }
-            if let res = await Client.local.desktopLaunch(machine),
-               res.ok, let raw = res.url, let url = URL(string: raw) {
-                DesktopStreamWindowController.open(machine: machine, title: label, url: url)
-                return
-            }
-            if let fallback = await resolveLocalFallbackURL(path: "/desktop/\(encoded)/", port: port) {
-                DesktopStreamWindowController.open(machine: machine, title: label, url: fallback)
-            }
-        }
+        openInBrowser(machine)
     }
 
     static func openInBrowser(_ machine: String = "this-mac") {
         AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
         let port = Settings.shared.port
+        DesktopsModel.shared.launching.insert(machine)
         Task {
+            defer { DesktopsModel.shared.launching.remove(machine) }
             if let res = await Client.local.desktopLaunch(machine),
                res.ok, let raw = res.url, let url = URL(string: raw) {
                 NSWorkspace.shared.open(url)
