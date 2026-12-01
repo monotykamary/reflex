@@ -3,6 +3,26 @@
     <channel>
         <title>Reflex</title>
         <item>
+            <title>0.1.157</title>
+            <pubDate>Tue, 01 Dec 2026 14:53:55 +0700</pubDate>
+            <link>https://reflex.farm/</link>
+            <sparkle:version>568</sparkle:version>
+            <sparkle:shortVersionString>0.1.157</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.157/Reflex-0.1.157.dmg" length="95048990" type="application/octet-stream" sparkle:edSignature="E5A3f18E2z837axA+eMaxbYkFROZQ51/ViJ3c6MZ0COTITkz3+zcUtRl1Oi0fdxsx40zbg5Rady3Jb61dUzNCg=="/>
+        </item>
+        <item>
+            <title>0.1.156</title>
+            <pubDate>Tue, 01 Dec 2026 14:41:26 +0700</pubDate>
+            <link>https://reflex.farm/</link>
+            <sparkle:version>567</sparkle:version>
+            <sparkle:shortVersionString>0.1.156</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.156/Reflex-0.1.156.dmg" length="95092263" type="application/octet-stream" sparkle:edSignature="Q3LjpFqh08G22Vt14S0ebzcShq2M2xyC+hkCmdrc3czEhz0lYbromuyvde9AAVjI3Pxh2y5gKWXJ3Xs6nCCoAA=="/>
+        </item>
+        <item>
             <title>0.1.155</title>
             <pubDate>Tue, 01 Dec 2026 14:06:47 +0700</pubDate>
             <link>https://reflex.farm/</link>
@@ -11,26 +31,6 @@
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.155/Reflex-0.1.155.dmg" length="95042180" type="application/octet-stream" sparkle:edSignature="An/ek59eZ7B6wj4HOMZxET9CnFyQtW0o+pSTS3MT6QX7D6cNTkqCQl+Vqiubg+69uVc94fw3s72wBYkl3mS6Bw=="/>
-        </item>
-        <item>
-            <title>0.1.154</title>
-            <pubDate>Tue, 01 Dec 2026 13:08:18 +0700</pubDate>
-            <link>https://reflex.farm/</link>
-            <sparkle:version>563</sparkle:version>
-            <sparkle:shortVersionString>0.1.154</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.154/Reflex-0.1.154.dmg" length="95044134" type="application/octet-stream" sparkle:edSignature="3rIV0YWKUrqcLcTe1+6TngeJINnoyKizCO+cUM/pFR73h4naCzSExxbK+ja+P3aBu06Ut9x1rgiuK7gYqvv8Dw=="/>
-        </item>
-        <item>
-            <title>0.1.153</title>
-            <pubDate>Tue, 01 Dec 2026 12:39:35 +0700</pubDate>
-            <link>https://reflex.farm/</link>
-            <sparkle:version>561</sparkle:version>
-            <sparkle:shortVersionString>0.1.153</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.153/Reflex-0.1.153.dmg" length="95096482" type="application/octet-stream" sparkle:edSignature="z+l4LdgwrMovfVCGof4pyfAEHlwuQzdgAUMDMHwHXlXT/+ai5swquuBZ1fcvEzmrXCPsiIgAdY+LWNvHkUjKAA=="/>
         </item>
     </channel>
 </rss>
