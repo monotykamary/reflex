@@ -124,8 +124,22 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
 
     @Published private(set) var activating = false
     @Published private(set) var pendingApproval = false
+    @Published private(set) var needsRelaunch = false
     @Published private(set) var lastError: String?
+
+    /// True once sysextd confirms dev.reflex.app.camera is active & enabled.
+    private var sysextdEnabled = false
+    /// Gates all in-process CoreMediaIO queries. macOS CoreMediaIO caches DAL
+    /// plugins per-process and tears them down permanently when an extension is
+    /// replaced in-flight (`no plugin for:`), so we MUST NOT touch CoreMediaIO
+    /// until sysextd finishes probing and any pending silent upgrade.
+    private var canQueryCMIO = false
+    private var activePropertiesReq: OSSystemExtensionRequest?
+    private var activeActivationReq: OSSystemExtensionRequest?
+    private var allowUpgradeOnProbe = false
+    private var lastProbeAt: Date = .distantPast
     private var approvalPoll: Timer?
+    private var settleTask: Task<Void, Never>?
 
     var extensionBundled: Bool {
         let extURL = Bundle.main.bundleURL
@@ -133,18 +147,54 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
         return FileManager.default.fileExists(atPath: extURL.path)
     }
 
-    /// Silently upgrades an already-approved Reflex Camera extension whenever Reflex.app
-    /// updates to a newer bundle version (sysextd calls actionForReplacingExtension -> .replace).
-    func upgradeIfInstalled() {
-        guard extensionBundled, CMIOCameraDiscovery.isPresent() else { return }
-        let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-        let key = "reflexCameraExtVersion"
-        guard !curVer.isEmpty, UserDefaults.standard.string(forKey: key) != curVer else { return }
-        activate()
+    /// Returns true when Reflex Camera is live in CoreMediaIO.
+    /// Deliberately avoids initializing CoreMediaIO until sysextd confirms the
+    /// extension is enabled and up to date (prevents macOS CMIO DAL stale teardown).
+    func isDeviceReady() -> Bool {
+        guard canQueryCMIO else {
+            // If the user toggled Reflex Camera on directly in System Settings,
+            // discover it via sysextd without initializing CoreMediaIO prematurely.
+            if extensionBundled && !activating && activePropertiesReq == nil && Date().timeIntervalSince(lastProbeAt) >= 4.0 {
+                probeProperties(allowUpgrade: false)
+            }
+            return false
+        }
+        let present = CMIOCameraDiscovery.isPresent()
+        if present && needsRelaunch {
+            needsRelaunch = false
+        }
+        return present
+    }
+
+    /// Probes sysextd without initializing CoreMediaIO and silently upgrades an
+    /// already-approved Reflex Camera extension whenever Reflex.app updates.
+    func start() {
+        guard extensionBundled else {
+            canQueryCMIO = true
+            return
+        }
+        probeProperties(allowUpgrade: true)
+    }
+
+    private func probeProperties(allowUpgrade: Bool) {
+        guard activePropertiesReq == nil else { return }
+        lastProbeAt = Date()
+        allowUpgradeOnProbe = allowUpgrade
+        let req = OSSystemExtensionRequest.propertiesRequest(
+            forExtensionWithIdentifier: ReflexCameraConstants.extensionBundleID,
+            queue: .main
+        )
+        req.delegate = self
+        activePropertiesReq = req
+        OSSystemExtensionManager.shared.submitRequest(req)
     }
 
     func activate() {
         guard !activating else { return }
+        if needsRelaunch {
+            relaunchApp()
+            return
+        }
         if !extensionBundled {
             lastError = "Camera extension isn't bundled in this build."
             Onboarding.shared.refresh()
@@ -153,13 +203,29 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
         lastError = nil
         activating = true
         pendingApproval = false
+        needsRelaunch = false
         let req = OSSystemExtensionRequest.activationRequest(
             forExtensionWithIdentifier: ReflexCameraConstants.extensionBundleID,
             queue: .main
         )
         req.delegate = self
+        activeActivationReq = req
         OSSystemExtensionManager.shared.submitRequest(req)
         Onboarding.shared.refresh()
+    }
+
+    /// Relaunches Reflex.app cleanly (herdr-core agents stay untouched) if macOS's
+    /// in-process CoreMediaIO DAL tore down the plugin after an extension swap.
+    func relaunchApp() {
+        let bundlePath = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", #"sleep 0.5; /usr/bin/open -n "$1""#, "_", bundlePath]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        NSApp.terminate(nil)
     }
 
     func openCameraExtensionSettings() {
@@ -173,19 +239,93 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
     }
 
     private func startApprovalPoll() {
-        approvalPoll?.invalidate()
+        guard approvalPoll == nil else { return }
         approvalPoll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.pendingApproval else { return }
+                self.probeProperties(allowUpgrade: false)
+            }
+        }
+    }
+
+    private func stopApprovalPoll() {
+        approvalPoll?.invalidate()
+        approvalPoll = nil
+    }
+
+    private func unlockCMIOAndVerify(initialDelayMs: Int) {
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            if initialDelayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(initialDelayMs))
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.canQueryCMIO = true
+            // Poll briefly while CoreMediaIO connects to the newly launched extension.
+            for attempt in 0..<8 {
                 if CMIOCameraDiscovery.isPresent() {
-                    self.pendingApproval = false
-                    self.activating = false
+                    self.needsRelaunch = false
                     self.lastError = nil
-                    self.approvalPoll?.invalidate()
-                    self.approvalPoll = nil
                     Onboarding.shared.refresh()
                     CameraSinkBridge.shared.reportStatus()
+                    return
                 }
+                if attempt < 7 {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                }
+            }
+            // sysextd reports the extension active & enabled, but this process's
+            // CoreMediaIO DAL is stale and couldn't bind to it — offer one-click Relaunch.
+            if self.sysextdEnabled && !CMIOCameraDiscovery.isPresent() {
+                self.needsRelaunch = true
+                camLog.warning("Reflex Camera is enabled in sysextd but missing from in-process CoreMediaIO DAL; relaunch needed")
+            }
+            Onboarding.shared.refresh()
+            CameraSinkBridge.shared.reportStatus()
+        }
+    }
+
+    nonisolated func request(
+        _ request: OSSystemExtensionRequest,
+        foundProperties properties: [OSSystemExtensionProperties]
+    ) {
+        let active = properties.first(where: { $0.isEnabled && !$0.isUninstalling })
+        let activeVer = active?.bundleVersion
+        let awaiting = properties.contains(where: { $0.isAwaitingUserApproval && !$0.isUninstalling })
+        Task { @MainActor in
+            if self.activePropertiesReq === request {
+                self.activePropertiesReq = nil
+            }
+            let allowUpgrade = self.allowUpgradeOnProbe
+            self.allowUpgradeOnProbe = false
+            let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+
+            if let activeVer {
+                self.sysextdEnabled = true
+                self.pendingApproval = false
+                self.stopApprovalPoll()
+                if allowUpgrade && !curVer.isEmpty && activeVer != curVer {
+                    // Upgrade BEFORE ever touching CoreMediaIO in this process!
+                    camLog.info("Upgrading Reflex Camera extension from build \(activeVer) to \(curVer) prior to CMIO init")
+                    self.activate()
+                    return
+                }
+                if !curVer.isEmpty {
+                    UserDefaults.standard.set(curVer, forKey: "reflexCameraExtVersion")
+                }
+                self.unlockCMIOAndVerify(initialDelayMs: self.canQueryCMIO ? 0 : 150)
+            } else {
+                self.sysextdEnabled = false
+                self.needsRelaunch = false
+                self.pendingApproval = awaiting
+                if awaiting {
+                    self.startApprovalPoll()
+                } else {
+                    self.stopApprovalPoll()
+                }
+                Onboarding.shared.refresh()
+                CameraSinkBridge.shared.reportStatus()
             }
         }
     }
@@ -211,18 +351,20 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
 
     nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
         Task { @MainActor in
+            if self.activeActivationReq === request {
+                self.activeActivationReq = nil
+            }
             self.activating = false
             self.pendingApproval = false
             self.lastError = nil
-            self.approvalPoll?.invalidate()
-            self.approvalPoll = nil
+            self.sysextdEnabled = true
+            self.stopApprovalPoll()
             if let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, !curVer.isEmpty {
                 UserDefaults.standard.set(curVer, forKey: "reflexCameraExtVersion")
             }
-            // Give CoreMediaIO a beat to register the newly activated virtual camera device.
-            try? await Task.sleep(for: .milliseconds(400))
-            Onboarding.shared.refresh()
-            CameraSinkBridge.shared.reportStatus()
+            // Wait for sysextd to finish launching the new ReflexCamera XPC service
+            // BEFORE this process initializes CoreMediaIO for the first time.
+            self.unlockCMIOAndVerify(initialDelayMs: 900)
         }
     }
 
@@ -241,8 +383,20 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
         default:
             msg = error.localizedDescription
         }
-        camLog.error("System extension activation failed (\(nsErr.code)): \(msg)")
         Task { @MainActor in
+            if self.activePropertiesReq === request {
+                self.activePropertiesReq = nil
+                self.allowUpgradeOnProbe = false
+                // Graceful fallback for dev/unentitled builds: allow CMIO discovery directly.
+                self.canQueryCMIO = true
+                Onboarding.shared.refresh()
+                CameraSinkBridge.shared.reportStatus()
+                return
+            }
+            if self.activeActivationReq === request {
+                self.activeActivationReq = nil
+            }
+            camLog.error("System extension activation failed (\(nsErr.code)): \(msg)")
             self.activating = false
             self.pendingApproval = false
             self.lastError = msg
@@ -691,7 +845,7 @@ final class CameraSinkBridge {
 
     func reportStatus() {
         guard let ws = wsTask else { return }
-        let ready = CMIOCameraDiscovery.isPresent()
+        let ready = CameraExtensionManager.shared.isDeviceReady()
         let json = #"{"type":"status","ready":\#(ready ? "true" : "false")}"#
         ws.send(.string(json)) { _ in }
     }

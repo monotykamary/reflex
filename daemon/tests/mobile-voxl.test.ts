@@ -19,7 +19,7 @@ import {
   VOXL_IDLE_LIMIT,
   VOXL_MAX_CRASHES,
 } from '../src/voxl-policy.ts'
-import {normalizeMachineId, parseTailscaleServeUrl, REMOTE_VOXL_LAUNCHER, supportsDesktopGrant} from '../src/voxl.ts'
+import {classifyStderr, normalizeMachineId, parseTailscaleServeUrl, REMOTE_VOXL_LAUNCHER, supportsDesktopGrant} from '../src/voxl.ts'
 
 const tempDirs: string[] = []
 const activeDaemons: Daemon[] = []
@@ -258,6 +258,33 @@ describe('voxl lifecycle & reverse-proxy policy', () => {
     expect(normalizeMachineId('.')).toBe('this-mac')
     expect(normalizeMachineId('mac-mini.local')).toBe('mac-mini.local')
     expect(normalizeMachineId('../evil')).toBe('')
+  })
+
+  test('classifyStderr distinguishes sleeping/unavailable headless displays from real Screen Recording TCC denial', () => {
+    // Regression: voxl appends "(is Screen Recording allowed...?)" to every shareable_display() error,
+    // including when a headless Mac mini's display is simply asleep/offline.
+    const headlessAsleep = classifyStderr(
+      'ERROR voxl: display 7 is not available for capture (is Screen Recording allowed in System Settings > Privacy & Security?)',
+    )
+    expect(headlessAsleep.code).toBe('display_asleep')
+
+    const noContent = classifyStderr(
+      'ERROR voxl: no shareable content (is Screen Recording allowed in System Settings > Privacy & Security?)',
+    )
+    expect(noContent.code).toBe('display_asleep')
+
+    const realMissing = classifyStderr(
+      'ERROR voxl: Screen Recording permission is missing: allow voxl (or the terminal running it) in System Settings > Privacy & Security > Screen Recording, then restart it',
+    )
+    expect(realMissing.code).toBe('screen_recording_denied')
+
+    const tccDeclined = classifyStderr(
+      'ERROR voxl: The user declined TCCs for application, window, display capture (is Screen Recording allowed in System Settings > Privacy & Security?)',
+    )
+    expect(tccDeclined.code).toBe('screen_recording_denied')
+
+    const missingBin = classifyStderr('VOXL_ERR:not_installed')
+    expect(missingBin.code).toBe('not_installed')
   })
 })
 

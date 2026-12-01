@@ -226,7 +226,14 @@ struct DesktopsCard: View {
                         }
                     }
                     if !o.cameraExtensionReady {
-                        if camExt.pendingApproval {
+                        if camExt.needsRelaunch {
+                            setupRow(
+                                ok: false,
+                                title: "Reflex Camera",
+                                detail: "Enabled — relaunch Reflex to connect",
+                                actionTitle: "Relaunch"
+                            ) { camExt.relaunchApp() }
+                        } else if camExt.pendingApproval {
                             setupRow(
                                 ok: false,
                                 title: "Reflex Camera",
