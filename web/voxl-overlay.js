@@ -19,6 +19,16 @@
   const inIframe = window !== window.top
   const nativeHost = Boolean(window.webkit?.messageHandlers?.reflexNative)
   const clientIsMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+  const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
+  const coarseMq = window.matchMedia('(pointer: coarse)')
+  let lastPointerType = ''
+  function isDesktopPosture(pointerType) {
+    const pt = pointerType || lastPointerType
+    return (fineMq.matches || pt === 'mouse') && window.innerWidth >= 760
+  }
+  function isTouchPosture() {
+    return coarseMq.matches && !isDesktopPosture()
+  }
 
   // Always prefer trackpad mode when entering fullscreen on touch screens.
   function ensureTrackpadOn() {
@@ -234,8 +244,176 @@
   let pillHideTimer = 0
   let pillHovered = false
   let keysLocked = false
+  let softKbdWanted = false
+  let cursorIsText = false
+  const cursorTextCache = new Map() // dataUrl -> boolean
+
+  // Detect macOS I-beam text cursor from voxl's live cursor bitmap.
+  // Only I-beam has a tall narrow bbox (aspect <= 0.62), thin center stem
+  // (midW <= 0.55 * bw), and wider top & bottom serifs (>= 1.4 * midW).
+  function analyzeCursorUrl(dataUrl) {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      cursorIsText = false
+      return
+    }
+    if (cursorTextCache.has(dataUrl)) {
+      cursorIsText = cursorTextCache.get(dataUrl)
+      return
+    }
+    if (typeof Image === 'undefined') return
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (!w || !h || w > 128 || h > 128) {
+          cursorTextCache.set(dataUrl, false)
+          cursorIsText = false
+          return
+        }
+        const cv = document.createElement('canvas')
+        cv.width = w
+        cv.height = h
+        const ctx = cv.getContext('2d', {willReadFrequently: true})
+        if (!ctx) return
+        ctx.drawImage(img, 0, 0)
+        const d = ctx.getImageData(0, 0, w, h).data
+        let minX = w, maxX = -1, minY = h, maxY = -1
+        const rowW = new Uint16Array(h)
+        for (let y = 0; y < h; y++) {
+          let cnt = 0
+          for (let x = 0; x < w; x++) {
+            if (d[(y * w + x) * 4 + 3] > 64) {
+              cnt++
+              if (x < minX) minX = x
+              if (x > maxX) maxX = x
+              if (y < minY) minY = y
+              if (y > maxY) maxY = y
+            }
+          }
+          rowW[y] = cnt
+        }
+        const bw = maxX >= minX ? maxX - minX + 1 : 0
+        const bh = maxY >= minY ? maxY - minY + 1 : 0
+        if (bw === 0 || bh < 10) {
+          cursorTextCache.set(dataUrl, false)
+          cursorIsText = false
+          return
+        }
+        const midStart = minY + Math.floor(bh * 0.35)
+        const midEnd = minY + Math.ceil(bh * 0.65)
+        let midSum = 0, midN = 0
+        for (let y = midStart; y <= Math.min(maxY, midEnd); y++) {
+          midSum += rowW[y]
+          midN++
+        }
+        const midW = midN ? midSum / midN : bw
+        const capSpan = Math.max(2, Math.floor(bh * 0.22))
+        let topW = 0, botW = 0
+        for (let y = minY; y < Math.min(h, minY + capSpan); y++) topW = Math.max(topW, rowW[y])
+        for (let y = Math.max(0, maxY - capSpan + 1); y <= maxY; y++) botW = Math.max(botW, rowW[y])
+        const isIBeam = bw / bh <= 0.62 && midW > 0 && midW <= bw * 0.55 && topW >= midW * 1.4 && botW >= midW * 1.4
+        if (cursorTextCache.size > 64) cursorTextCache.clear()
+        cursorTextCache.set(dataUrl, isIBeam)
+        cursorIsText = isIBeam
+      } catch {
+        cursorIsText = false
+      }
+    }
+    img.src = dataUrl
+  }
+
+  function syncCursorWatcher() {
+    const cur = document.getElementById('cursor')
+    if (!cur || typeof MutationObserver === 'undefined') return
+    let lastBg = ''
+    const check = () => {
+      const bg = cur.style.backgroundImage || ''
+      if (bg === lastBg) return
+      lastBg = bg
+      const m = bg.match(/url\(["']?(data:image\/[^"')]+)["']?\)/)
+      analyzeCursorUrl(m ? m[1] : '')
+    }
+    check()
+    new MutationObserver(check).observe(cur, {attributes: true, attributeFilter: ['style']})
+  }
+
+  function setTouchSoftKeyboard(open) {
+    const kbd = document.getElementById('kbd')
+    if (!kbd) return
+    softKbdWanted = Boolean(open)
+    if (softKbdWanted) {
+      kbd.setAttribute('inputmode', 'text')
+      kbd.dataset.soft = '1'
+      try {
+        kbd.focus({preventScroll: true})
+      } catch {}
+    } else {
+      delete kbd.dataset.soft
+      if (isTouchPosture()) kbd.setAttribute('inputmode', 'none')
+      else kbd.removeAttribute('inputmode')
+      if (document.activeElement === kbd) {
+        try {
+          kbd.blur()
+        } catch {}
+      }
+    }
+    if (topBar) {
+      const kb = topBar.querySelector('[data-rx="kbd"]')
+      if (kb) kb.classList.toggle('on', softKbdWanted)
+    }
+  }
+
+  // Guard voxl's automatic kbd.focus() on touchscreens so tapping non-text areas
+  // never pops up the mobile soft keyboard.
+  function installMobileKeyboardGuard() {
+    const kbd = document.getElementById('kbd')
+    if (!kbd) return
+    if (isTouchPosture() && !softKbdWanted) {
+      kbd.setAttribute('inputmode', 'none')
+      if (document.activeElement === kbd) {
+        try {
+          kbd.blur()
+        } catch {}
+      }
+    }
+    kbd.addEventListener('focus', () => {
+      if (isTouchPosture() && !softKbdWanted) {
+        kbd.setAttribute('inputmode', 'none')
+        setTimeout(() => {
+          if (isTouchPosture() && !softKbdWanted && document.activeElement === kbd) {
+            try {
+              kbd.blur()
+            } catch {}
+          }
+        }, 0)
+      }
+    })
+    kbd.addEventListener('blur', () => {
+      if (isTouchPosture()) {
+        softKbdWanted = false
+        delete kbd.dataset.soft
+        kbd.setAttribute('inputmode', 'none')
+        if (topBar) topBar.querySelector('[data-rx="kbd"]')?.classList.remove('on')
+      }
+    })
+    const kbBtn = document.getElementById('kb-btn')
+    if (kbBtn) {
+      kbBtn.addEventListener(
+        'click',
+        (e) => {
+          if (!isTouchPosture()) return
+          e.stopImmediatePropagation()
+          setTouchSoftKeyboard(!softKbdWanted)
+        },
+        true,
+      )
+    }
+  }
 
   function focusVoxlInput() {
+    // On touch devices, never auto-open the soft keyboard when closing UI chrome.
+    if (isTouchPosture()) return
     const kbd = document.getElementById('kbd')
     if (kbd && !document.getElementById('files')?.classList.contains('open')) {
       try {
@@ -557,6 +735,7 @@
       <span class="rx-stat lock" data-rx="lock" hidden>Keys Locked</span>
       <button type="button" class="rx-btn" data-rx="mic" hidden>Mic</button>
       <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
+      <button type="button" class="rx-btn" data-rx="kbd">Keyboard</button>
       <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
       ${nativeHost ? '<button type="button" class="rx-btn" data-rx="browser">Browser ↗</button>' : ''}
       <button type="button" class="rx-btn" data-rx="fs">Fullscreen</button>
@@ -586,6 +765,9 @@
         case 'tp':
           document.getElementById('tp-btn')?.click()
           setTimeout(syncTopBarState, 80)
+          break
+        case 'kbd':
+          setTouchSoftKeyboard(!softKbdWanted)
           break
         case 'hold':
           setHoldBar(!holdBarOpen)
@@ -701,8 +883,12 @@
     {capture: true, passive: true},
   )
 
-  // Touch gesture in fullscreen: swipe down from top-center OR 3-finger tap reveals Reflex Controls.
+  // Touch gesture in fullscreen:
+  // - Swipe down from top-center OR 3-finger tap reveals Reflex Controls.
+  // - Single-finger tap on #surface opens the soft keyboard ONLY when the Mac
+  //   cursor is an I-beam (editable text area), and closes it otherwise.
   let topSwipe = null
+  let tapStart = null
   const activeTouches = new Set()
   let threeFingerTapAt = 0
   window.addEventListener(
@@ -715,12 +901,21 @@
       if (activeTouches.size === 1 && e.clientY <= 30 && Math.abs(e.clientX - cx) <= 130) {
         topSwipe = {id: e.pointerId, y: e.clientY}
       }
+      const onSurface = e.target?.id === 'surface' || Boolean(e.target?.closest?.('#surface'))
+      if (activeTouches.size === 1 && onSurface) {
+        tapStart = {id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now()}
+      } else {
+        tapStart = null
+      }
     },
     {capture: true, passive: true},
   )
   window.addEventListener(
     'pointermove',
     (e) => {
+      if (tapStart && e.pointerId === tapStart.id) {
+        if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 12) tapStart = null
+      }
       if (topSwipe && e.pointerId === topSwipe.id && e.clientY - topSwipe.y >= 24) {
         topSwipe = null
         if (inIframe) window.parent.postMessage({type: 'reflex:top-hover', active: true}, location.origin)
@@ -738,6 +933,17 @@
         if (inIframe) window.parent.postMessage({type: 'reflex:top-hover', active: true}, location.origin)
         else showPillTemporarily(3500)
       }
+      if (tapStart && e.pointerId === tapStart.id && activeTouches.size === 1 && isTouchPosture()) {
+        const dt = performance.now() - tapStart.at
+        const dist = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y)
+        tapStart = null
+        if (dt < 300 && dist <= 12) {
+          // Only open soft keyboard when tapping a text area (I-beam cursor); dismiss otherwise.
+          setTouchSoftKeyboard(cursorIsText)
+        }
+      } else if (tapStart && e.pointerId === tapStart.id) {
+        tapStart = null
+      }
       activeTouches.delete(e.pointerId)
       if (topSwipe && topSwipe.id === e.pointerId) topSwipe = null
     },
@@ -748,21 +954,31 @@
     (e) => {
       activeTouches.delete(e.pointerId)
       if (topSwipe && topSwipe.id === e.pointerId) topSwipe = null
+      if (tapStart && tapStart.id === e.pointerId) tapStart = null
     },
     {capture: true, passive: true},
   )
 
   // ---------- Dynamic Honor Magic / Android Desktop Mode Adaptation ----------
-  const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
   function syncPostureTools(pointerType) {
+    if (pointerType === 'mouse' || pointerType === 'touch') lastPointerType = pointerType
     const tools = document.getElementById('tools')
-    if (!tools) return
-    const desktopLike = (fineMq.matches || pointerType === 'mouse') && window.innerWidth >= 760
-    if (desktopLike) {
-      tools.classList.remove('touch')
-    } else if (window.matchMedia('(pointer: coarse)').matches) {
-      tools.classList.add('touch')
-      if (isFullscreen) ensureTrackpadOn()
+    const kbd = document.getElementById('kbd')
+    const desktopLike = isDesktopPosture(pointerType)
+    if (tools) {
+      if (desktopLike) {
+        tools.classList.remove('touch')
+      } else if (coarseMq.matches) {
+        tools.classList.add('touch')
+        if (isFullscreen) ensureTrackpadOn()
+      }
+    }
+    if (kbd) {
+      if (desktopLike) {
+        kbd.removeAttribute('inputmode')
+      } else if (coarseMq.matches && !softKbdWanted) {
+        kbd.setAttribute('inputmode', 'none')
+      }
     }
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
@@ -775,10 +991,12 @@
     {capture: true, passive: true},
   )
 
-  // Initial sync once voxl finishes setting up #tools
+  // Initial sync once voxl finishes setting up #tools, #cursor, and #kbd
+  installMobileKeyboardGuard()
+  syncCursorWatcher()
   setTimeout(() => {
     syncPostureTools()
     if (document.fullscreenElement) applyFullscreenState(true)
-    else if (window.matchMedia('(pointer: coarse)').matches) ensureTrackpadOn()
+    else if (coarseMq.matches) ensureTrackpadOn()
   }, 200)
 })()
