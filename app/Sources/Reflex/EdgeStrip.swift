@@ -536,7 +536,6 @@ struct Rail: View {
     var openSettings: () -> Void
     var restart: () -> Void
     var openLog: () -> Void
-    var openPhone: () -> Void
     var openDesktops: () -> Void
     var quit: () -> Void
 
@@ -671,7 +670,6 @@ struct Rail: View {
 
             VStack(spacing: 0) {
                 PillButton(symbol: "sparkle", help: "Ask (⌥⌥)") { openBar(nil) }
-                PillButton(symbol: "qrcode", help: "Pair Phone (QR)", action: openPhone)
                 PillButton(symbol: "display", help: "Desktops & Stream a Mac", action: openDesktops)
                 PillButton(symbol: "gearshape", help: "Settings", action: openSettings)
             }

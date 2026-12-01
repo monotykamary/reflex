@@ -1298,8 +1298,8 @@
       agentsMounted = false
       shell.innerHTML = `<div class="lock"><div><b>${pairError ? 'This code has been used' : 'Pair with your Mac'}</b>${
         pairError
-          ? 'Each code works once, for ten minutes. Make a new one on your Mac: ⋯ on the rail → Take Reflex with You.'
-          : 'On your Mac, click ⋯ on the rail → Take Reflex with You, and scan the QR code.'
+          ? 'Each code works once, for ten minutes. Make a new one on your Mac: open Desktops on the rail → Pair QR.'
+          : 'On your Mac, open Desktops on the rail → Pair QR, and scan the QR code.'
       }</div></div>`
       return
     }
