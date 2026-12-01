@@ -10,8 +10,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Reflex">
 <link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/xterm-6.0.0.css">
 <link rel="stylesheet" href="/styles.css">
 <title>Reflex</title>
@@ -132,14 +133,21 @@
     <span class="dview-stat" id="dvStats">Connecting…</span>
     <span class="dview-stat locked" id="dvKeyLockBadge" hidden>Keys Locked</span>
     <span style="flex:1"></span>
+    <button type="button" class="dview-btn" id="dvMic" hidden title="Stream your phone or browser microphone to this Mac">Mic</button>
+    <button type="button" class="dview-btn" id="dvTrackpad" title="Toggle trackpad mode">Trackpad</button>
+    <button type="button" class="dview-btn" id="dvHoldKeys" title="Hold-and-release keyboard bar (Homerow, modifiers, arrows)">Hold Keys</button>
     <button type="button" class="dview-btn primary" id="dvFullscreen">Fullscreen</button>
-    <button type="button" class="dview-btn" id="dvFullTab" title="Open at top level for native Chromium Keyboard Lock">Full Tab ↗</button>
-    <button type="button" class="dview-btn" id="dvHideBar" title="Hide top bar">Hide</button>
+    <button type="button" class="dview-btn" id="dvFullTab" title="Open directly on this Mac's Tailscale HTTPS origin">Direct Tab ↗</button>
+    <button type="button" class="dview-btn" id="dvHideBar" title="Hide controls">Hide</button>
     <button type="button" class="dview-btn danger" id="dvStop">Stop</button>
   </div>
-  <div class="dview-frame-wrap">
-    <button type="button" class="dview-reveal" id="dvRevealBar" hidden>Reflex Controls ▾</button>
-    <iframe class="dview-frame" id="dvFrame" allow="fullscreen; clipboard-read; clipboard-write; microphone; autoplay; display-capture"></iframe>
+  <div class="dview-frame-wrap" id="dvFrameWrap">
+    <button type="button" class="dview-reveal" id="dvRevealBar" aria-label="Show Reflex Controls">
+      <img src="/favicon.png" alt="">
+      <span class="dv-mic-dot" id="dvPillMicDot" hidden></span>
+      <span>Reflex Controls ▾</span>
+    </button>
+    <iframe class="dview-frame" id="dvFrame" allow="fullscreen; clipboard-read; clipboard-write; microphone; camera; autoplay; display-capture"></iframe>
   </div>
 </section>
 

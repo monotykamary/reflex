@@ -13,7 +13,7 @@ import {mkdirSync, writeFileSync} from 'node:fs'
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 import * as Core from './core.ts'
 import {CoreStreamClient} from './core-stream.ts'
 import * as Ix from './folders.ts'
@@ -228,7 +228,7 @@ export class Daemon {
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
     this.jevSession = new JevSession(cfg.jev)
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
-    this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data})
+    this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data, web: cfg.web})
     this.gate = new GateRuntime({
       home: cfg.home,
       data: cfg.data,
@@ -1245,12 +1245,35 @@ export class Daemon {
     }
 
     // Static assets under web/ (supports binary files: PNG, ICO, SVG, WOFF2, JSON)
+    // plus harness logos at /logos/<name>.png.
     if (!pathname.startsWith('/api/')) {
+      const logoMatch = /^\/logos\/([a-z0-9_-]+\.png)$/.exec(pathname)
+      if (logoMatch) {
+        const logoName = logoMatch[1]!
+        const candidates = [
+          join(this.cfg.web, 'logos', logoName),
+          join(dirname(this.cfg.web), 'logos', logoName),
+          join(dirname(this.cfg.web), 'app', 'Resources', 'logos', logoName),
+        ]
+        for (const p of candidates) {
+          const f = Bun.file(p)
+          if (await f.exists()) {
+            return new Response(f, {
+              status: 200,
+              headers: {'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable'},
+            })
+          }
+        }
+        return new Response('not found', {status: 404})
+      }
       const name = pathname === '/' || pathname === '' ? 'index.html' : pathname.slice(1)
       if (!safeName(name) || name.startsWith('.')) return new Response('not found', {status: 404})
       const file = Bun.file(join(this.cfg.web, name))
       if (!(await file.exists())) return new Response('not found', {status: 404})
-      const cache = name.startsWith('xterm-') ? 'public, max-age=31536000, immutable' : 'no-store'
+      const cache =
+        name.startsWith('xterm-') || name.startsWith('icon-') || name === 'apple-touch-icon.png' || name === 'favicon.png'
+          ? 'public, max-age=86400'
+          : 'no-store'
       return new Response(file, {
         status: 200,
         headers: {'content-type': Http.contentType(name), 'cache-control': cache},

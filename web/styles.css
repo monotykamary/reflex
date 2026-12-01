@@ -148,9 +148,22 @@ button:disabled {
 
 .top h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.025em;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand img {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: block;
 }
 
 .desktop-tabs {
@@ -305,7 +318,29 @@ button:disabled {
   }
 }
 
-/* ---------- Filters & Pills ---------- */
+/* Honor Magic / Android Desktop Mode & fine-pointer external displays */
+:root[data-posture="desktop"] .shell {
+  max-width: 920px;
+  padding-bottom: 112px;
+}
+
+:root[data-posture="desktop"] .desktop-tabs {
+  display: inline-flex;
+}
+
+:root[data-posture="desktop"] .tabbar {
+  display: none !important;
+}
+
+:root[data-posture="desktop"] .dock {
+  bottom: 0 !important;
+}
+
+:root[data-posture="desktop"] .term-touch {
+  pointer-events: none;
+}
+
+/* ---------- Filters, Search & Harness Logos ---------- */
 
 .filters {
   display: flex;
@@ -322,9 +357,10 @@ button:disabled {
 .pill {
   flex: none;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 99px;
   background: var(--raise);
+  border: 1px solid var(--hair);
   color: var(--ink2);
   font-size: 12.5px;
   font-weight: 600;
@@ -335,19 +371,43 @@ button:disabled {
 
 .pill[aria-pressed="true"] {
   background: var(--ink);
+  border-color: transparent;
   color: var(--bg);
 }
 
-.search-row {
+.pill .plogo {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  display: block;
+  flex: none;
+}
+
+.pill[aria-pressed="true"] .plogo.mono {
+  filter: invert(1);
+}
+
+.search-panel {
   margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
-  height: 38px;
+  padding: 0 10px 0 12px;
+  height: 40px;
   border-radius: 12px;
   background: var(--surface);
-  border: 1px solid var(--hair);
+  border: 1px solid var(--line);
+  transition: border-color 0.14s ease;
+}
+
+.search-row:focus-within {
+  border-color: var(--ink2);
 }
 
 .search-row input {
@@ -362,6 +422,82 @@ button:disabled {
 
 .search-row input::placeholder {
   color: var(--ink3);
+}
+
+.search-clear {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 99px;
+  background: var(--raise);
+  color: var(--ink2);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+
+.search-count {
+  flex: none;
+  font: 600 11.5px/1 var(--mono);
+  color: var(--ink3);
+  padding: 0 4px;
+}
+
+/* Real harness logo tile matching macOS ProfilesPane.HarnessLogo */
+.hlogo {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--raise);
+  border: 1px solid var(--hair);
+  display: grid;
+  place-items: center;
+}
+
+.hlogo.sm {
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 5px;
+}
+
+.hlogo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .hlogo img.mono,
+  :root:not([data-theme="light"]) .plogo.mono {
+    filter: invert(1);
+  }
+  :root:not([data-theme="light"]) .pill[aria-pressed="true"] .plogo.mono {
+    filter: none;
+  }
+}
+
+:root[data-theme="dark"] .hlogo img.mono,
+:root[data-theme="dark"] .plogo.mono {
+  filter: invert(1);
+}
+
+:root[data-theme="dark"] .pill[aria-pressed="true"] .plogo.mono {
+  filter: none;
+}
+
+.pchip {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--ink2);
+  background: var(--raise);
+  border: 1px solid var(--hair);
 }
 
 /* ---------- Sections, Rows, Cards ---------- */
@@ -493,8 +629,8 @@ button:disabled {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 99px;
-  color: var(--violet);
-  background: color-mix(in srgb, var(--violet) 14%, transparent);
+  color: #46b6b0;
+  background: color-mix(in srgb, #46b6b0 13%, transparent);
 }
 
 .chev {
@@ -745,7 +881,10 @@ button:disabled {
   right: 0;
   bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding: 8px 12px 10px;
-  background: linear-gradient(to top, var(--bg) 72%, transparent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--hair);
   pointer-events: none;
 }
 
@@ -891,11 +1030,11 @@ button:disabled {
 .desktop-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
-  margin-top: 14px;
+  gap: 10px;
+  margin-top: 6px;
 }
 
-@media (min-width: 620px) {
+@media (min-width: 640px) {
   .desktop-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -904,49 +1043,51 @@ button:disabled {
 .dcard {
   background: var(--surface);
   border: 1px solid var(--hair);
-  border-radius: 18px;
-  padding: 16px;
+  border-radius: 14px;
+  padding: 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .dcard.live {
-  border-color: color-mix(in srgb, var(--green) 42%, var(--hair));
+  border-color: color-mix(in srgb, var(--green) 36%, var(--hair));
 }
 
 .dcard-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
 }
 
 .dcard-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
-  color: #fff;
-  background: linear-gradient(135deg, #5468ff, #7c5cf0);
+  color: var(--ink2);
+  background: var(--raise);
+  border: 1px solid var(--hair);
   flex: none;
   position: relative;
 }
 
 .dcard-icon.local {
-  background: linear-gradient(135deg, #474d5e, #2d3240);
+  color: var(--ink);
+  background: var(--raise2);
 }
 
 .dcard-icon .dot {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--grey);
-  border: 2.5px solid var(--surface);
+  border: 2px solid var(--surface);
 }
 
 .dcard-icon .dot.live {
@@ -968,8 +1109,9 @@ button:disabled {
 
 .dcard-meta b {
   display: block;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 650;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -977,24 +1119,41 @@ button:disabled {
 
 .dcard-meta span {
   display: block;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink2);
   margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dcard-status {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink2);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+}
+
+.dcard-tag {
+  font: 500 11px/1 var(--mono);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--raise);
+  color: var(--ink2);
+}
+
+.dcard-tag.ok {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 11%, transparent);
 }
 
 .dcard-err {
   font-size: 12.5px;
   color: var(--amber);
-  background: color-mix(in srgb, var(--amber) 10%, transparent);
+  background: color-mix(in srgb, var(--amber) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber) 22%, transparent);
   padding: 9px 11px;
   border-radius: 10px;
   line-height: 1.4;
@@ -1014,21 +1173,23 @@ button:disabled {
 .dcard-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
   margin-top: auto;
+  padding-top: 2px;
 }
 
 .btn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 11px;
-  font-size: 13.5px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-size: 13px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   background: var(--raise);
+  border: 1px solid var(--hair);
   color: var(--ink);
 }
 
@@ -1037,20 +1198,22 @@ button:disabled {
 }
 
 .btn.primary {
-  background: var(--blue);
-  color: #fff;
+  background: var(--ink);
+  border-color: transparent;
+  color: var(--bg);
 }
 
 .btn.danger {
-  background: color-mix(in srgb, var(--red) 15%, transparent);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  border-color: transparent;
   color: var(--red);
 }
 
 .btn.sm {
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
-  border-radius: 9px;
+  font-size: 12px;
+  border-radius: 8px;
 }
 
 /* ---------- Live Voxl Desktop Viewer Overlay ---------- */
@@ -1126,11 +1289,22 @@ button:disabled {
 }
 
 .dview-btn.primary {
-  background: var(--blue);
+  background: rgba(255, 255, 255, 0.92);
+  color: #0e0e10;
+}
+
+.dview-btn.on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0e0e10;
+}
+
+.dview-btn.mic-on {
+  background: rgba(242, 95, 102, 0.22);
+  color: #ff8c91;
 }
 
 .dview-btn.danger {
-  background: rgba(242, 95, 102, 0.22);
+  background: rgba(242, 95, 102, 0.2);
   color: #ff8c91;
 }
 
@@ -1151,19 +1325,48 @@ button:disabled {
 
 .dview-reveal {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 4px);
+  top: calc(env(safe-area-inset-top) + 8px);
   left: 50%;
-  transform: translateX(-50%);
-  z-index: 4;
-  height: 24px;
-  padding: 0 12px;
+  transform: translate(-50%, -56px);
+  z-index: 6;
+  height: 30px;
+  padding: 0 12px 0 8px;
   border-radius: 99px;
-  background: rgba(20, 20, 26, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.85);
-  font-size: 11.5px;
+  background: rgba(22, 22, 24, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(242, 242, 245, 0.94);
+  font-size: 12px;
   font-weight: 600;
-  backdrop-filter: blur(12px);
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.18s var(--out), opacity 0.16s ease;
+}
+
+.dview-reveal.show {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dview-reveal img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: block;
+}
+
+.dv-mic-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f25f66;
 }
 
 /* ---------- Full-screen Terminal Session ---------- */
