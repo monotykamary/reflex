@@ -27,6 +27,7 @@ enum ReflexCameraConstants {
     static let width = 1280
     static let height = 720
     static let fps: Int32 = 30
+    static let pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 }
 
 // MARK: - CoreMediaIO Discovery Helpers
@@ -132,6 +133,16 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
         return FileManager.default.fileExists(atPath: extURL.path)
     }
 
+    /// Silently upgrades an already-approved Reflex Camera extension whenever Reflex.app
+    /// updates to a newer bundle version (sysextd calls actionForReplacingExtension -> .replace).
+    func upgradeIfInstalled() {
+        guard extensionBundled, CMIOCameraDiscovery.isPresent() else { return }
+        let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        let key = "reflexCameraExtVersion"
+        guard !curVer.isEmpty, UserDefaults.standard.string(forKey: key) != curVer else { return }
+        activate()
+    }
+
     func activate() {
         guard !activating else { return }
         if !extensionBundled {
@@ -205,6 +216,9 @@ final class CameraExtensionManager: NSObject, ObservableObject, OSSystemExtensio
             self.lastError = nil
             self.approvalPoll?.invalidate()
             self.approvalPoll = nil
+            if let curVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, !curVer.isEmpty {
+                UserDefaults.standard.set(curVer, forKey: "reflexCameraExtVersion")
+            }
             // Give CoreMediaIO a beat to register the newly activated virtual camera device.
             try? await Task.sleep(for: .milliseconds(400))
             Onboarding.shared.refresh()
@@ -277,12 +291,10 @@ private final class CMIOSinkFeeder: @unchecked Sendable {
 
         if pixelBufferPool == nil {
             let pbAttrs: [CFString: Any] = [
-                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey: ReflexCameraConstants.pixelFormat,
                 kCVPixelBufferWidthKey: ReflexCameraConstants.width,
                 kCVPixelBufferHeightKey: ReflexCameraConstants.height,
                 kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-                kCVPixelBufferCGImageCompatibilityKey: true,
-                kCVPixelBufferCGBitmapContextCompatibilityKey: true,
             ]
             var pool: CVPixelBufferPool?
             CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, pbAttrs as CFDictionary, &pool)
@@ -292,7 +304,7 @@ private final class CMIOSinkFeeder: @unchecked Sendable {
             var desc: CMVideoFormatDescription?
             CMVideoFormatDescriptionCreate(
                 allocator: kCFAllocatorDefault,
-                codecType: kCVPixelFormatType_32BGRA,
+                codecType: ReflexCameraConstants.pixelFormat,
                 width: Int32(ReflexCameraConstants.width),
                 height: Int32(ReflexCameraConstants.height),
                 extensions: nil,
@@ -329,7 +341,7 @@ private final class CMIOSinkFeeder: @unchecked Sendable {
         let srcFmt = CVPixelBufferGetPixelFormatType(sourcePB)
 
         let outPB: CVPixelBuffer
-        if srcW == ReflexCameraConstants.width && srcH == ReflexCameraConstants.height && srcFmt == kCVPixelFormatType_32BGRA {
+        if srcW == ReflexCameraConstants.width && srcH == ReflexCameraConstants.height && srcFmt == ReflexCameraConstants.pixelFormat {
             outPB = sourcePB
         } else {
             guard let composed = composeAspectFit(CIImage(cvPixelBuffer: sourcePB)) else { return }
@@ -366,12 +378,21 @@ private final class CMIOSinkFeeder: @unchecked Sendable {
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: tx, y: ty)))
         let canvas = CIImage(color: bgColor).cropped(to: CGRect(x: 0, y: 0, width: targetW, height: targetH))
         let finalImg = transformed.composited(over: canvas)
+        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
         ciContext.render(finalImg, to: pb, bounds: CGRect(x: 0, y: 0, width: targetW, height: targetH), colorSpace: CGColorSpaceCreateDeviceRGB())
         return pb
     }
 
     private func enqueueReadyBuffer(_ pb: CVPixelBuffer, into queue: CMSimpleQueue) {
-        guard let desc = formatDesc else { return }
+        var dynDesc: CMVideoFormatDescription?
+        let descStatus = CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pb,
+            formatDescriptionOut: &dynDesc
+        )
+        guard let desc = (descStatus == noErr ? dynDesc : formatDesc) else { return }
         var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: ReflexCameraConstants.fps),
             presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
@@ -566,7 +587,7 @@ private final class CameraFrameDecoder: @unchecked Sendable {
         }
 
         let dstAttrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey: ReflexCameraConstants.pixelFormat,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ]
         var decSession: VTDecompressionSession?

@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RemoteIndex.shared.start()
         Store.shared.start()
         CameraSinkBridge.shared.start()
+        CameraExtensionManager.shared.upgradeIfInstalled()
         TailnetState.shared.refresh(autoEnsureHTTPS: Settings.shared.remote)
         setupMainMenu()
         setupStatusItem()

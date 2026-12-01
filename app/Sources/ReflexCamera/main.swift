@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import CoreMedia
 import CoreMediaIO
 import CoreText
@@ -9,12 +10,13 @@ import os.log
 
 // Reflex Camera — macOS CoreMediaIO Camera System Extension (CMIOExtension).
 //
-// Exposes a virtual webcam named "Reflex Camera" (1280x720 @ 30fps BGRA) with:
-//   - Source stream (read by Zoom, Meet, Chrome, FaceTime, Photo Booth, etc.)
+// Exposes a virtual webcam named "Reflex Camera" (1280x720 @ 30fps NV12 / 420v) with:
+//   - Source stream (read by Zoom, Meet, Chrome, Ardia, FaceTime, Photo Booth, etc.)
 //   - Sink stream (fed live decoded phone / remote Mac frames by Reflex.app)
 //
-// When no remote camera is streaming, the source stream emits a clean dark matte
-// standby frame so video apps immediately lock onto a valid 720p30 signal.
+// Uses kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ("420v" / NV12), which is
+// accepted natively by Chromium's FourCCToChromiumPixelFormat (zero-copy GPU fast path)
+// as well as Zoom, FaceTime, Safari, and all AVFoundation capture clients.
 
 private let log = Logger(subsystem: "dev.reflex.app.camera", category: "extension")
 
@@ -94,20 +96,29 @@ final class ReflexCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     init(localizedName: String) {
         super.init()
 
+        self.standbyBuffer = Self.makeStandbyPixelBuffer(width: kFrameWidth, height: kFrameHeight)
         var desc: CMFormatDescription?
-        let status = CMVideoFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault,
-            codecType: kCVPixelFormatType_32BGRA,
-            width: Int32(kFrameWidth),
-            height: Int32(kFrameHeight),
-            extensions: nil,
-            formatDescriptionOut: &desc
-        )
+        let status: OSStatus
+        if let pb = self.standbyBuffer {
+            status = CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: pb,
+                formatDescriptionOut: &desc
+            )
+        } else {
+            status = CMVideoFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault,
+                codecType: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                width: Int32(kFrameWidth),
+                height: Int32(kFrameHeight),
+                extensions: nil,
+                formatDescriptionOut: &desc
+            )
+        }
         guard status == noErr, let validDesc = desc else {
             fatalError("Failed to create CMVideoFormatDescription: \(status)")
         }
         self.formatDescription = validDesc
-        self.standbyBuffer = Self.makeStandbyPixelBuffer(width: kFrameWidth, height: kFrameHeight)
 
         device = CMIOExtensionDevice(
             localizedName: localizedName,
@@ -284,39 +295,18 @@ final class ReflexCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     }
 
     private static func makeStandbyPixelBuffer(width: Int, height: Int) -> CVPixelBuffer? {
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-        ]
-        var pixelBuffer: CVPixelBuffer?
-        let status = CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            width,
-            height,
-            kCVPixelFormatType_32BGRA,
-            attrs as CFDictionary,
-            &pixelBuffer
-        )
-        guard status == kCVReturnSuccess, let pb = pixelBuffer else { return nil }
-
-        CVPixelBufferLockBaseAddress(pb, [])
-        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
-
-        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         guard let ctx = CGContext(
-            data: base,
+            data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
+            bytesPerRow: width * 4,
             space: colorSpace,
             bitmapInfo: bitmapInfo
         ) else {
-            return pb
+            return nil
         }
 
         // Matte Reflex surface (#141418)
@@ -360,6 +350,35 @@ final class ReflexCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
             baselineY: CGFloat(height) / 2 - 28
         )
 
+        guard let cgImage = ctx.makeImage() else { return nil }
+
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            attrs as CFDictionary,
+            &pixelBuffer
+        )
+        guard status == kCVReturnSuccess, let pb = pixelBuffer else { return nil }
+        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+
+        let ciContext = CIContext(options: nil)
+        ciContext.render(
+            CIImage(cgImage: cgImage),
+            to: pb,
+            bounds: CGRect(x: 0, y: 0, width: width, height: height),
+            colorSpace: colorSpace
+        )
         return pb
     }
 
