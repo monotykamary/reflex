@@ -168,6 +168,25 @@
       background: rgba(61, 214, 140, 0.2);
       color: #5ee6a5;
     }
+    .rx-select {
+      flex: none;
+      height: 28px;
+      max-width: 170px;
+      padding: 0 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(242, 242, 245, 0.92);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      outline: none;
+    }
+    .rx-select:hover { background: rgba(255, 255, 255, 0.14); }
+    .rx-select option {
+      background: #161618;
+      color: #f2f2f5;
+    }
     #rx-cam-toast {
       position: fixed;
       top: 50px;
@@ -798,7 +817,29 @@
     }
     const cfBtn = topBar.querySelector('[data-rx="cam-flip"]')
     if (cfBtn) {
-      cfBtn.hidden = !camState.active || !camState.canFlip
+      const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
+      cfBtn.hidden = !camState.active || !camState.canFlip || showSelect
+    }
+    const cSel = topBar.querySelector('[data-rx="cam-select"]')
+    if (cSel) {
+      const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
+      cSel.hidden = !showSelect
+      if (showSelect) {
+        const sig = camState.devices.map((d) => `${d.deviceId}:${d.label}`).join('|')
+        if (cSel.dataset.sig !== sig) {
+          cSel.innerHTML = ''
+          for (const d of camState.devices) {
+            const opt = document.createElement('option')
+            opt.value = d.deviceId
+            opt.textContent = d.label || 'Camera'
+            cSel.appendChild(opt)
+          }
+          cSel.dataset.sig = sig
+        }
+        if (camState.deviceId && cSel.value !== camState.deviceId) {
+          cSel.value = camState.deviceId
+        }
+      }
     }
     const tBtn = topBar.querySelector('[data-rx="tp"]')
     if (tBtn) {
@@ -855,10 +896,41 @@
 
   // ---------- Camera Passthrough Publisher (Phone / Mac -> Reflex Camera CMIOExtension) ----------
   const camAvailable = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function')
+  const CAM_STORE_KEY = 'reflex.camDeviceId'
+  const VIRTUAL_CAM_RE = /\b(obs\s*virtual|virtual\s*cam|reflex\s*camera|camo\b|snap\s*camera|mmhmm|ndi|desk\s*view|epoccam|iriun|manycam|ecamm|loom)\b/i
+  const REAL_CAM_RE = /\b(facetime|built-?in|integrated|isight|macbook|studio\s*display|pro\s*display|continuity|iphone|ipad|logitech|brio|c920|c922|elgato|sony|canon|insta360|razer|webcam|hd\s*camera|usb)\b/i
+  const REFLEX_CAM_RE = /\breflex\s*camera\b/i
+
+  function rankCameraDevice(dev) {
+    const label = String(dev?.label || '')
+    if (REFLEX_CAM_RE.test(label)) return -100
+    if (VIRTUAL_CAM_RE.test(label)) return -10
+    if (REAL_CAM_RE.test(label)) return 100
+    return label ? 50 : 0
+  }
+
+  function pickPreferredCamera(devs, savedId) {
+    if (!Array.isArray(devs) || !devs.length) return null
+    if (savedId) {
+      const saved = devs.find((d) => d.deviceId === savedId)
+      if (saved && !REFLEX_CAM_RE.test(saved.label || '')) return saved
+    }
+    const sorted = [...devs].sort((a, b) => rankCameraDevice(b) - rankCameraDevice(a))
+    return sorted[0] || null
+  }
+
+  let savedCamDeviceId = ''
+  try {
+    savedCamDeviceId = localStorage.getItem(CAM_STORE_KEY) || ''
+  } catch {}
+
   const camState = {
     active: false,
     starting: false,
     facingMode: 'user',
+    deviceId: savedCamDeviceId,
+    label: '',
+    devices: [],
     canFlip: false,
     sinkReady: true,
     ws: null,
@@ -1169,40 +1241,102 @@
     }, 33)
   }
 
-  async function detectMultipleCameras() {
+  async function listVideoInputs() {
     try {
-      if (!navigator.mediaDevices?.enumerateDevices) return isTouchPosture()
+      if (!navigator.mediaDevices?.enumerateDevices) return []
       const devs = await navigator.mediaDevices.enumerateDevices()
       const vids = devs.filter((d) => d.kind === 'videoinput')
-      return vids.length > 1 || isTouchPosture()
+      const nonReflex = vids.filter((d) => !REFLEX_CAM_RE.test(d.label || ''))
+      return nonReflex.length ? nonReflex : vids
     } catch {
-      return isTouchPosture()
+      return []
     }
   }
 
-  async function startCamera(facing) {
+  async function openCameraStream(opts = {}) {
+    const base = {
+      width: {ideal: 1280},
+      height: {ideal: 720},
+      frameRate: {ideal: 30},
+    }
+    if (opts.deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: {...base, deviceId: {exact: opts.deviceId}},
+          audio: false,
+        })
+      } catch {
+        // Selected device disappeared or is busy; fall back cleanly below.
+      }
+    }
+    return navigator.mediaDevices.getUserMedia({
+      video: {...base, facingMode: {ideal: opts.facingMode || camState.facingMode}},
+      audio: false,
+    })
+  }
+
+  async function startCamera(opts) {
     if (!camAvailable) {
       showCamToast('Camera requires HTTPS (open via Tailscale HTTPS)')
       return
     }
     if (camState.starting) return
     camState.starting = true
-    if (facing) camState.facingMode = facing
+    const req = typeof opts === 'string' ? {facingMode: opts} : opts || {}
+    if (req.facingMode) camState.facingMode = req.facingMode
     syncTopBarState()
     notifyCamCaps()
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: {ideal: 1280},
-          height: {ideal: 720},
-          frameRate: {ideal: 30},
-          facingMode: {ideal: camState.facingMode},
-        },
-        audio: false,
-      })
-      const track = stream.getVideoTracks()[0]
+      // On desktop (macOS/Windows/Linux), Chromium ignores facingMode and defaults to
+      // device index 0 (often OBS Virtual Camera!). Prefer a real hardware webcam
+      // (FaceTime HD Camera, USB webcam, etc.) unless the user explicitly picked another.
+      let targetDeviceId = req.deviceId || ''
+      const explicitChoice = Boolean(req.explicit && req.deviceId)
+      if (!targetDeviceId && !isTouchPosture()) {
+        const preDevs = await listVideoInputs()
+        const hasLabels = preDevs.some((d) => Boolean(d.label))
+        if (hasLabels) {
+          const best = pickPreferredCamera(preDevs, savedCamDeviceId)
+          if (best?.deviceId) targetDeviceId = best.deviceId
+        }
+      }
+
+      let stream = await openCameraStream({deviceId: targetDeviceId, facingMode: camState.facingMode})
+      let track = stream.getVideoTracks()[0]
       if (!track) throw new Error('No camera track available')
+
+      // Refresh full labeled device list now that camera permission is granted.
+      const devs = await listVideoInputs()
+      camState.devices = devs
+      camState.canFlip = devs.length > 1 || isTouchPosture()
+
+      // If labels weren't visible pre-permission and Chromium picked a virtual camera
+      // (e.g. OBS Virtual Camera) while a real hardware camera exists, swap immediately!
+      if (!explicitChoice && !isTouchPosture() && devs.length > 1) {
+        const curId = track.getSettings?.().deviceId || ''
+        const curDev = devs.find((d) => d.deviceId === curId) || {deviceId: curId, label: track.label || ''}
+        const best = pickPreferredCamera(devs, savedCamDeviceId)
+        if (best && best.deviceId && best.deviceId !== curId && rankCameraDevice(best) > rankCameraDevice(curDev)) {
+          for (const t of stream.getTracks()) {
+            try {
+              t.stop()
+            } catch {}
+          }
+          stream = await openCameraStream({deviceId: best.deviceId, facingMode: camState.facingMode})
+          track = stream.getVideoTracks()[0] || track
+        }
+      }
+
+      const activeId = track.getSettings?.().deviceId || targetDeviceId || ''
+      camState.deviceId = activeId
+      camState.label = track.label || devs.find((d) => d.deviceId === activeId)?.label || ''
+      if (explicitChoice && activeId) {
+        savedCamDeviceId = activeId
+        try {
+          localStorage.setItem(CAM_STORE_KEY, activeId)
+        } catch {}
+      }
 
       // Replace old tracks if switching camera without dropping WebSocket
       const prevStream = camState.stream
@@ -1223,7 +1357,6 @@
         camState.video = null
       }
 
-      camState.canFlip = await detectMultipleCameras()
       camState.startAt = performance.now()
 
       if (!camState.ws || camState.ws.readyState > WebSocket.OPEN) {
@@ -1275,6 +1408,9 @@
       track.addEventListener('ended', () => {
         if (camState.stream === stream) stopCamera(false)
       })
+      if (camState.label) {
+        showCamToast(`Camera: ${camState.label}`, 2200)
+      }
       syncTopBarState()
       notifyCamCaps()
     } catch (err) {
@@ -1287,13 +1423,26 @@
 
   function toggleCamera() {
     if (camState.active || camState.starting) stopCamera(false)
-    else void startCamera(camState.facingMode)
+    else void startCamera({facingMode: camState.facingMode})
   }
 
   function flipCamera() {
     if (!camState.active) return
+    if (!isTouchPosture() && camState.devices.length > 1) {
+      const idx = camState.devices.findIndex((d) => d.deviceId === camState.deviceId)
+      const nextDev = camState.devices[(idx + 1) % camState.devices.length]
+      if (nextDev?.deviceId) {
+        void startCamera({deviceId: nextDev.deviceId, explicit: true})
+        return
+      }
+    }
     const next = camState.facingMode === 'user' ? 'environment' : 'user'
-    void startCamera(next)
+    void startCamera({facingMode: next})
+  }
+
+  function selectCamera(deviceId) {
+    if (!deviceId || deviceId === camState.deviceId) return
+    void startCamera({deviceId, explicit: true})
   }
 
   window.addEventListener('pagehide', () => stopCamera(true))
@@ -1329,7 +1478,8 @@
       <span class="rx-stat lock" data-rx="lock" hidden>Keys Locked</span>
       <button type="button" class="rx-btn" data-rx="mic" hidden>Mic</button>
       <button type="button" class="rx-btn" data-rx="cam" title="Stream your camera to Reflex Camera on this Mac">Cam</button>
-      <button type="button" class="rx-btn" data-rx="cam-flip" hidden title="Switch front/back camera">Flip</button>
+      <select class="rx-select" data-rx="cam-select" hidden aria-label="Select camera" title="Choose which camera to stream"></select>
+      <button type="button" class="rx-btn" data-rx="cam-flip" hidden title="Switch camera">Flip</button>
       <button type="button" class="rx-btn" data-rx="tp">Trackpad</button>
       <button type="button" class="rx-btn" data-rx="kbd">Keyboard</button>
       <button type="button" class="rx-btn" data-rx="hold">Hold Keys</button>
@@ -1339,6 +1489,11 @@
       <button type="button" class="rx-btn" data-rx="hide">Hide</button>
     `
     topBar.addEventListener('pointerdown', (e) => e.stopPropagation())
+    topBar.addEventListener('change', (e) => {
+      e.stopPropagation()
+      const sel = e.target.closest?.('[data-rx="cam-select"]')
+      if (sel && sel.value) selectCamera(sel.value)
+    })
     topBar.addEventListener('click', (e) => {
       e.stopPropagation()
       const btn = e.target.closest('[data-rx]')

@@ -1396,4 +1396,27 @@ describe('web client runtime boot smoke tests', () => {
     expect(js).toContain('filtersScrollLeft')
     expect(js).toContain('filtersTouching')
   })
+
+  test('web/voxl-overlay.js prefers hardware webcams over OBS Virtual Camera and Reflex Camera and exposes a camera selector', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const overlay = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+    expect(overlay).toContain('pickPreferredCamera')
+    expect(overlay).toContain('data-rx="cam-select"')
+    expect(overlay).toContain('obs\\s*virtual')
+    expect(overlay).toContain('facetime')
+    // Execute the exact ranking helper in a sandboxed VM to verify FaceTime HD beats OBS & Reflex Camera
+    const match = overlay.match(/const VIRTUAL_CAM_RE =[\s\S]*?function pickPreferredCamera[\s\S]*?\n  \}/)
+    expect(match).not.toBeNull()
+    const pick = vm.runInNewContext(`(() => { ${match![0]}; return pickPreferredCamera })()`)
+    const macDevs = [
+      {deviceId: 'obs', label: 'OBS Virtual Camera', kind: 'videoinput'},
+      {deviceId: 'rx', label: 'Reflex Camera', kind: 'videoinput'},
+      {deviceId: 'ft', label: 'FaceTime HD Camera', kind: 'videoinput'},
+      {deviceId: 'camo', label: 'Camo Camera', kind: 'videoinput'},
+    ]
+    expect(pick(macDevs, '')?.deviceId).toBe('ft')
+    // Explicit user preference is honored unless it is Reflex Camera itself
+    expect(pick(macDevs, 'camo')?.deviceId).toBe('camo')
+    expect(pick(macDevs, 'rx')?.deviceId).toBe('ft')
+  })
 })
