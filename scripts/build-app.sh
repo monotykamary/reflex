@@ -36,8 +36,12 @@ echo "reflex-keys: building"
 
 echo "Reflex.app: building"
 scripts/prepare-swiftterm.sh
-swift build -c release --package-path app
-bin=$(swift build -c release --package-path app --show-bin-path)/Reflex
+if swift build --build-system native -c release --package-path app; then
+  bin=$(swift build --build-system native -c release --package-path app --show-bin-path 2>/dev/null)/Reflex
+else
+  swift build -c release --package-path app
+  bin=$(swift build -c release --package-path app --show-bin-path 2>/dev/null)/Reflex
+fi
 
 # App icon, drawn by code (scripts/make-icon.swift) into an .icns.
 icon=build/AppIcon.icns
@@ -94,6 +98,8 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Reflex uses your microphone to stream audio into a remote Mac during desktop sessions.</string>
+  <key>NSCameraUsageDescription</key><string>Reflex uses your camera when sharing video during remote Mac desktop sessions.</string>
   <key>SUFeedURL</key><string>https://reflex.farm/appcast.xml</string>
   <key>SUPublicEDKey</key><string>nZ4HvEpyNprzUA/CbKoJfrxbQYhE35SU3UGC0YPDD3Y=</string>
   <key>SUEnableAutomaticChecks</key><true/>

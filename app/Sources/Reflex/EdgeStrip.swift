@@ -537,6 +537,7 @@ struct Rail: View {
     var restart: () -> Void
     var openLog: () -> Void
     var openPhone: () -> Void
+    var openDesktops: () -> Void
     var quit: () -> Void
 
     private var side: RailSideMode { Rail.side(rail, store, inboxShown: inbox.shown) }
@@ -670,6 +671,8 @@ struct Rail: View {
 
             VStack(spacing: 0) {
                 PillButton(symbol: "sparkle", help: "Ask (⌥⌥)") { openBar(nil) }
+                PillButton(symbol: "qrcode", help: "Pair Phone (QR)", action: openPhone)
+                PillButton(symbol: "display", help: "Desktops & Stream a Mac", action: openDesktops)
                 PillButton(symbol: "gearshape", help: "Settings", action: openSettings)
             }
             .padding(.vertical, 4)
@@ -685,7 +688,6 @@ struct Rail: View {
             }
 
             MoreMenuButton(circle: true, actions: MoreMenuActions(
-                openPhone: openPhone,
                 restart: restart,
                 openLog: openLog,
                 quit: quit
@@ -702,7 +704,6 @@ enum MoreMenuState {
 }
 
 struct MoreMenuActions {
-    var openPhone: () -> Void
     var restart: () -> Void
     var openLog: () -> Void
     var quit: () -> Void
@@ -799,28 +800,6 @@ struct MoreMenuButton: View {
             })
             menu.addItem(.separator())
         }
-
-        menu.addItem(makeItem("Take Reflex with You…", symbol: "iphone") { actions.openPhone() })
-
-        let streamItem = NSMenuItem(title: "Stream a Mac", action: nil, keyEquivalent: "")
-        if let img = NSImage(systemSymbolName: "display", accessibilityDescription: "Stream a Mac") {
-            img.isTemplate = true
-            streamItem.image = img
-        }
-        let streamMenu = NSMenu(title: "Stream a Mac")
-        streamMenu.autoenablesItems = false
-        streamMenu.addItem(makeItem("This Mac") { DesktopStream.open("this-mac") })
-        let macs = DesktopStream.streamableMacs()
-        if !macs.isEmpty {
-            streamMenu.addItem(.separator())
-            for m in macs {
-                streamMenu.addItem(makeItem(m) { DesktopStream.open(m) })
-            }
-        }
-        streamMenu.addItem(.separator())
-        streamMenu.addItem(makeItem("Open Reflex Web…") { DesktopStream.openWebApp() })
-        streamItem.submenu = streamMenu
-        menu.addItem(streamItem)
 
         if Updater.available {
             menu.addItem(makeItem(Updater.shared.menuTitle) { Updater.check() })

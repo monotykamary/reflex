@@ -278,19 +278,39 @@ final class TailnetState: ObservableObject {
     }
 }
 
-/// Opens Reflex's web app or a Mac's desktop stream (voxl) in the browser at
-/// top level so Chromium Fullscreen Keyboard Lock and WebCodecs work natively.
+/// Opens Reflex's web app or a Mac's desktop stream (voxl).
 ///
-/// Direct-First:
-/// - For remote Macs running Reflex + Tailscale Serve HTTPS, opens that Mac's
-///   own `https://<remote>.ts.net/desktop/this-mac/?g=<one-time>` URL directly
-///   (zero SSH tunnel, zero hairpinning through this Mac, survives this Mac
-///   sleeping).
-/// - Falls back to this Mac's `/desktop/<machine>/?g=<one-time>` SSH-tunneled
-///   proxy when the remote Mac isn't serving Reflex directly.
+/// Native-First & Direct-First:
+/// - `open(_:title:)` opens a native macOS `DesktopStreamWindowController`
+///   (`NSWindow` + `WKWebView` with WebCodecs H.264, Opus mic passthrough,
+///   clean fullscreen HUD, and fullscreen `CGEventTap` shortcut capture),
+///   bypassing browser extensions completely.
+/// - `openInBrowser(_:)` opens the same Direct-First URL in the user's browser.
+/// - For remote Macs running Reflex + Tailscale Serve HTTPS, connects directly
+///   to that Mac's own `https://<remote>.ts.net/desktop/this-mac/?g=<one-time>`
+///   URL (zero SSH tunnel, zero hairpinning through this Mac).
 @MainActor
 enum DesktopStream {
-    static func open(_ machine: String = "this-mac") {
+    static func open(_ machine: String = "this-mac", title: String? = nil) {
+        AppDelegate.current?.dismissOverlays()
+        let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
+        let port = Settings.shared.port
+        let label = title ?? (machine == "this-mac" ? "This Mac" : machine)
+        DesktopsModel.shared.launching.insert(machine)
+        Task {
+            defer { DesktopsModel.shared.launching.remove(machine) }
+            if let res = await Client.local.desktopLaunch(machine),
+               res.ok, let raw = res.url, let url = URL(string: raw) {
+                DesktopStreamWindowController.open(machine: machine, title: label, url: url)
+                return
+            }
+            if let fallback = await resolveLocalFallbackURL(path: "/desktop/\(encoded)/", port: port) {
+                DesktopStreamWindowController.open(machine: machine, title: label, url: fallback)
+            }
+        }
+    }
+
+    static func openInBrowser(_ machine: String = "this-mac") {
         AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
         let port = Settings.shared.port
@@ -300,7 +320,9 @@ enum DesktopStream {
                 NSWorkspace.shared.open(url)
                 return
             }
-            await openLocalFallback(path: "/desktop/\(encoded)/", port: port)
+            if let fallback = await resolveLocalFallbackURL(path: "/desktop/\(encoded)/", port: port) {
+                NSWorkspace.shared.open(fallback)
+            }
         }
     }
 
@@ -313,25 +335,24 @@ enum DesktopStream {
                 NSWorkspace.shared.open(url)
                 return
             }
-            await openLocalFallback(path: "/", port: port)
+            if let fallback = await resolveLocalFallbackURL(path: "/", port: port) {
+                NSWorkspace.shared.open(fallback)
+            }
         }
     }
 
-    private static func openLocalFallback(path: String, port: Int) async {
+    private static func resolveLocalFallbackURL(path: String, port: Int) async -> URL? {
         let token = Settings.daemonToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Settings.daemonToken
         let suffix = "\(path)?t=\(token)"
         if let base = TailnetState.shared.httpsURL, let url = URL(string: base + suffix) {
-            NSWorkspace.shared.open(url)
-            return
+            return url
         }
         let res = await Blocking.run { Tailnet.ensureHTTPS(localPort: port) }
         if res.url != nil || res.error != nil {
             TailnetState.shared.recordHTTPS(url: res.url, port: res.port, error: res.error)
         }
         let resolved = res.url ?? "http://127.0.0.1:\(port)"
-        if let url = URL(string: resolved + suffix) {
-            NSWorkspace.shared.open(url)
-        }
+        return URL(string: resolved + suffix)
     }
 
     /// Connected remote Macs (excludes sandboxes and Linux machines).

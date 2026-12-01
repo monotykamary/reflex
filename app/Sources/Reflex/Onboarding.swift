@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import CoreAudio
 import CoreGraphics
 import SwiftUI
 
@@ -56,6 +58,16 @@ final class Onboarding: ObservableObject {
     @Published var voxlInstalled = false
     @Published var voxlVersion: String?
     @Published var screenRecording = false
+    /// Virtual audio loopback device (e.g. BlackHole 2ch) used by voxl for
+    /// phone/remote microphone passthrough into Zoom/Meet/Slack.
+    @Published var blackHoleDeviceName: String?
+    @Published var blackHoleDriverOnDisk = false
+    var blackHoleReady: Bool { blackHoleDeviceName != nil }
+    /// Native macOS microphone & camera TCC authorization states.
+    @Published var micStatus: AVAuthorizationStatus = .notDetermined
+    @Published var cameraStatus: AVAuthorizationStatus = .notDetermined
+    var micAllowed: Bool { micStatus == .authorized }
+    var cameraAllowed: Bool { cameraStatus == .authorized }
     private var voxlSeen = ""
     /// What's out for herdr, jev-fabric, and instabox, for the reminders beside Reflex's own.
     @Published private(set) var updates: [ToolUpdate] = []
@@ -264,7 +276,139 @@ final class Onboarding: ObservableObject {
     }
 
     func openScreenRecordingSettings() {
+        _ = CGRequestScreenCaptureAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Native CoreAudio query for a virtual loopback audio device (BlackHole 2ch, etc.).
+    nonisolated static func detectLoopbackAudioDevice() -> String? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
+              size > 0 else { return nil }
+        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
+        var devices = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &devices) == noErr else {
+            return nil
+        }
+        var names: [String] = []
+        for dev in devices {
+            var nameAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioObjectPropertyName,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var cfName: Unmanaged<CFString>?
+            var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            if AudioObjectGetPropertyData(dev, &nameAddr, 0, nil, &nameSize, &cfName) == noErr,
+               let name = cfName?.takeRetainedValue() as String? {
+                names.append(name)
+            }
+        }
+        // Prefer BlackHole 2ch (matches voxl's default loopback preference).
+        if let exact = names.first(where: { $0.localizedCaseInsensitiveContains("BlackHole 2ch") }) { return exact }
+        if let bh = names.first(where: { $0.localizedCaseInsensitiveContains("BlackHole") }) { return bh }
+        if let lb = names.first(where: { $0.localizedCaseInsensitiveContains("Loopback") }) { return lb }
+        return nil
+    }
+
+    nonisolated static func blackHoleDriverExists() -> Bool {
+        let fm = FileManager.default
+        let hal = "/Library/Audio/Plug-Ins/HAL"
+        guard let entries = try? fm.contentsOfDirectory(atPath: hal) else { return false }
+        return entries.contains { $0.localizedCaseInsensitiveContains("BlackHole") || $0.localizedCaseInsensitiveContains("Loopback") }
+    }
+
+    var blackHoleDetail: String {
+        if working == "blackhole-2ch" {
+            return "Downloading verified BlackHole 2ch installer & reloading CoreAudio…"
+        }
+        if let why = failures["blackhole-2ch"] {
+            return "Didn't install: \(why)"
+        }
+        if let dev = blackHoleDeviceName {
+            return "\(dev) is active. Select it as your Microphone in Meet, Zoom, or Slack to speak from your phone."
+        }
+        if blackHoleDriverOnDisk {
+            return "Driver is installed on disk, waiting for CoreAudio reload (no reboot needed)."
+        }
+        return "Virtual audio loopback so your phone's microphone shows up as a Mac microphone during meetings."
+    }
+
+    /// Downloads the official SHA-256-verified BlackHole 2ch installer pkg,
+    /// prompts once with macOS's native admin authorization dialog, installs it,
+    /// and kickstarts `coreaudiod` so no reboot is required.
+    func installBlackHole() {
+        guard working == nil else { return }
+        let pkgURL = "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg"
+        let expectedSHA = "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf"
+        let cmd = """
+        set -euo pipefail
+        TMP="$(mktemp -d)"
+        trap 'rm -rf "$TMP"' EXIT
+        PKG="$TMP/BlackHole2ch-0.7.1.pkg"
+        curl -fsSL "\(pkgURL)" -o "$PKG"
+        GOT="$(shasum -a 256 "$PKG" | awk '{print $1}')"
+        if [ "$GOT" != "\(expectedSHA)" ]; then
+          echo "Checksum mismatch for BlackHole 2ch package" >&2
+          exit 1
+        fi
+        /usr/bin/osascript -e "do shell script \\"installer -pkg '$PKG' -target / && launchctl kickstart -kp system/com.apple.audio.coreaudiod\\" with administrator privileges"
+        sleep 1
+        """
+        run("blackhole-2ch", cmd, timeout: 180) { [weak self] in
+            self?.refresh()
+            if Onboarding.detectLoopbackAudioDevice() != nil || Onboarding.blackHoleDriverExists() {
+                return nil
+            }
+            return "BlackHole 2ch was not detected after installation."
+        }
+    }
+
+    func reloadCoreAudio() {
+        guard working == nil else { return }
+        let cmd = #"/usr/bin/osascript -e 'do shell script "launchctl kickstart -kp system/com.apple.audio.coreaudiod" with administrator privileges' && sleep 1"#
+        run("blackhole-2ch", cmd, timeout: 60) { [weak self] in
+            self?.refresh()
+            return Onboarding.detectLoopbackAudioDevice() != nil ? nil : "CoreAudio reloaded, but BlackHole 2ch wasn't listed yet."
+        }
+    }
+
+    func openSoundSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openAudioMIDISetup() {
+        let appURL = URL(fileURLWithPath: "/System/Applications/Utilities/Audio MIDI Setup.app")
+        NSWorkspace.shared.open(appURL)
+    }
+
+    func requestMicrophone() {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        if status == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func requestCamera() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        if status == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -640,6 +784,10 @@ final class Onboarding: ObservableObject {
         instaboxInstalled = Onboarding.which("instabox")
         voxlInstalled = Onboarding.voxlPath() != nil
         screenRecording = CGPreflightScreenCaptureAccess()
+        blackHoleDeviceName = Onboarding.detectLoopbackAudioDevice()
+        blackHoleDriverOnDisk = blackHoleDeviceName != nil || Onboarding.blackHoleDriverExists()
+        micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
         readJevVersion()
         readHerdrVersion()
         readCoreVersion()

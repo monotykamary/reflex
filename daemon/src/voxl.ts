@@ -249,7 +249,8 @@ function classifyStderr(text: string): {code: DesktopErrorCode; message: string;
   if (/Screen Recording permission is missing|is Screen Recording allowed/i.test(text)) {
     return {
       code: 'screen_recording_denied',
-      message: 'Screen Recording permission is missing. Allow voxl in System Settings → Privacy & Security → Screen Recording, then retry.',
+      message:
+        'Screen Recording permission is missing. Allow Reflex (and voxl if listed) in System Settings → Privacy & Security → Screen & System Audio Recording, then retry.',
       accessibilityWarning,
     }
   }
@@ -1270,6 +1271,34 @@ function errorHtml(machineId: string, code: DesktopErrorCode, message: string): 
           ? 'Display Asleep'
           : 'Desktop Stream Unavailable'
   const cmd = code === 'not_installed' ? '<pre>brew install x264 opus pkgconf esbuild\ncargo install voxl-server</pre>' : ''
+  const openSettingsBtn =
+    code === 'screen_recording_denied'
+      ? `<button class="ghost" id="openPermBtn">Open Screen Recording Settings</button>`
+      : ''
+  const openSettingsScript =
+    code === 'screen_recording_denied'
+      ? `<script>
+  document.getElementById('openPermBtn')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = 'Opening…';
+    try {
+      const r = await fetch('/api/desktops/permissions', {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        credentials: 'same-origin',
+        body: JSON.stringify({machine: ${JSON.stringify(machineId)}, pane: 'screen'}),
+      });
+      const j = await r.json();
+      b.textContent = j.ok ? 'Opened on Mac' : (j.message || 'Could not open');
+    } catch {
+      b.textContent = 'Could not open';
+    } finally {
+      setTimeout(() => { b.disabled = false; b.textContent = 'Open Screen Recording Settings'; }, 2500);
+    }
+  });
+</script>`
+      : ''
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escHtml(title)} — Reflex</title>
@@ -1280,8 +1309,8 @@ function errorHtml(machineId: string, code: DesktopErrorCode, message: string): 
   h1 { margin: 0 0 8px; font-size: 19px; letter-spacing: -.015em; }
   p { margin: 0 0 16px; color: rgba(237,237,239,.68); font-size: 14px; }
   pre { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: #0c0c0d; border: 1px solid rgba(255,255,255,.08); font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; color: #c0caf5; }
-  .row { display: flex; gap: 10px; }
-  a, button { flex: 1; height: 42px; border-radius: 12px; border: 0; font: 600 14px/1 inherit; cursor: pointer; display: grid; place-items: center; text-decoration: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  a, button { flex: 1 1 140px; height: 42px; padding: 0 12px; border-radius: 12px; border: 0; font: 600 13.5px/1 inherit; cursor: pointer; display: grid; place-items: center; text-decoration: none; }
   .primary { background: #ededef; color: #0c0c0d; }
   .ghost { background: rgba(255,255,255,.08); color: #ededef; }
 </style></head><body>
@@ -1291,8 +1320,10 @@ function errorHtml(machineId: string, code: DesktopErrorCode, message: string): 
     ${cmd}
     <div class="row">
       <button class="primary" onclick="location.reload()">Retry</button>
+      ${openSettingsBtn}
       <a class="ghost" href="/">Back to Reflex</a>
     </div>
   </div>
+  ${openSettingsScript}
 </body></html>`
 }
