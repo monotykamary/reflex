@@ -1,19 +1,25 @@
 #!/bin/sh
 # instabox boxes as Reflex machines: the real script against stand-ins for
 # instabox, hc and sleep; no box, herdr-core or profile is touched.
-#   1. machine new --provider instabox: the size asked for, its own idle
-#      pause on, reached over `instabox ssh ID --`, an hour's time on it.
-#   2. machine lapse: kept while its time runs or a window holds it, paused
-#      after; boat sandboxes are never touched by it.
+#   1. machine new --provider instabox: the size asked for, 15m idle pause
+#      (with free-plan spec_not_allowed fallback), reached over `instabox ssh ID --`.
+#   2. machine lapse: kept while its time runs, pauses after (even if legacy
+#      ~/.reflex/held files exist); lanes default to 10m; boat sandboxes untouched.
 #   3. machine state: instabox's words as boat's (paused, a lost host).
-#   4. machine resume: paused resumed, stopped started, lost restarted.
-#   5. machine pause and off: suspended or stopped now, every Mac's hold let go.
+#   4. machine resume: paused resumed, stopped started, lost restarted (fresh 15m/10m ttl).
+#   5. machine pause and off: suspended or stopped now.
+#   6. manually added instabox boxes (`instabox ssh workbench`): managed for
+#      extend, lapse, state, pause, resume, busy; refused by `machine rm`.
+#   7. BUSY_PROBE: idle agy/opencode/amp/grok in herdr-core terminals do not
+#      count as background work; genuine background commands still do.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 W=$(mktemp -d "${TMPDIR:-/tmp}/reflex-ib.XXXXXX")
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/bin" "$W/data/boat/machines" "$W/box"
+mkdir -p "$W/bin" "$W/data/boat/machines" "$W/box" "$W/wb" "$W/lane"
 echo running > "$W/state"
+echo running > "$W/wb_state"
+echo running > "$W/lane_state"
 
 cat > "$W/bin/sleep" <<'EOF'
 #!/bin/sh
@@ -23,29 +29,58 @@ cat > "$W/bin/instabox" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$W/calls"
 case $1 in
-  create) echo '{"id":"m_abcdefghijklmnop","name":"box-1234","state":"running"}' ;;
+  create)
+    if [ "${FREE_PLAN:-0}" = 1 ] && printf '%s\n' "$*" | grep -q -- '--auto-suspend'; then
+      echo '{"error":{"code":"spec_not_allowed","message":"free boxes keep 30m"}}'
+      exit 5
+    fi
+    echo '{"id":"m_abcdefghijklmnop","name":"box-1234","state":"running"}' ;;
   get)
-    st=$(cat "$W/state"); un=false
+    f="$W/state"
+    [ "$2" = workbench ] && f="$W/wb_state"
+    [ "$2" = m_lane1234567890 ] && f="$W/lane_state"
+    st=$(cat "$f"); un=false
     [ "$st" = lost ] && { st=running; un=true; }
     printf '{"id":"%s","state":"%s","runtime":{"hostUnreachable":%s}}\n' "$2" "$st" "$un" ;;
-  suspend) echo suspended > "$W/state" ;;
-  stop) echo stopped > "$W/state" ;;
-  resume|start|restart) echo running > "$W/state" ;;
+  suspend)
+    f="$W/state"
+    [ "$2" = workbench ] && f="$W/wb_state"
+    [ "$2" = m_lane1234567890 ] && f="$W/lane_state"
+    echo suspended > "$f" ;;
+  stop)
+    f="$W/state"
+    [ "$2" = workbench ] && f="$W/wb_state"
+    echo stopped > "$f" ;;
+  resume|start|restart)
+    f="$W/state"
+    [ "$2" = workbench ] && f="$W/wb_state"
+    [ "$2" = m_lane1234567890 ] && f="$W/lane_state"
+    echo running > "$f" ;;
   rm) : ;;
 esac
 EOF
 cat > "$W/bin/hc" <<'EOF'
 #!/bin/sh
-# One machine, connected while its box runs; exec runs the line in a home here.
+# Three machines: Reflex-made box, manually added workbench (by name), and a lane.
 case "$1 $2" in
   "machine add") echo "machine add $*" >> "$W/calls"; echo '{}' ;;
   "machine ls")
     st=$(cat "$W/state"); case $st in running) s=connected ;; *) s=unreachable ;; esac
-    printf '{"machines":[{"name":"instabox-abcdefgh","state":"%s","target":"instabox ssh m_abcdefghijklmnop --","temporary":true}]}\n' "$s" ;;
+    wb=$(cat "$W/wb_state"); case $wb in running) ws=connected ;; *) ws=unreachable ;; esac
+    ln=$(cat "$W/lane_state"); case $ln in running) ls_=connected ;; *) ls_=unreachable ;; esac
+    printf '{"machines":[{"name":"instabox-abcdefgh","state":"%s","target":"instabox ssh m_abcdefghijklmnop --","temporary":true},{"name":"workbench","state":"%s","target":"instabox ssh workbench","temporary":false},{"name":"lane-demo","state":"%s","target":"instabox ssh m_lane1234567890 --","temporary":true}]}\n' "$s" "$ws" "$ls_" ;;
   "machine rm") : ;;
   exec*)
-    while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
-    HOME="$W/box" "$@" ;;
+    target=""
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      [ "$1" = --on ] && target=$2
+      shift
+    done
+    shift
+    h="$W/box"
+    [ "$target" = workbench ] && h="$W/wb"
+    [ "$target" = lane-demo ] && h="$W/lane"
+    HOME="$h" "$@" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -56,42 +91,59 @@ fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; printf '  want: %s\n  got:  %s\n' "$2" "$3"; fail=1; fi; }
 now=$(date +%s)
 
-# 1. A new box.
+# 1. A new box (15m default idle window).
 name=$(rx machine new --provider instabox --type 8x16) || { cat "$W/err"; exit 1; }
 check "named after its id" instabox-abcdefgh "$name"
-check "the size asked for, its own idle pause on" \
-  "create --json --auto-suspend 30m --meta reflex=1 --vcpus 8 --mem-mib 16384 --name reflex-" "$(grep '^create' "$W/calls" | sed 's/reflex-[0-9a-f]*$/reflex-/')"
+check "the size asked for, 15m idle pause on" \
+  "create --json --auto-suspend 15m --meta reflex=1 --vcpus 8 --mem-mib 16384 --name reflex-" "$(grep '^create' "$W/calls" | sed 's/reflex-[0-9a-f]*$/reflex-/')"
 check "reached over instabox ssh" 1 "$(grep -c 'machine add --via instabox ssh m_abcdefghijklmnop -- --name instabox-abcdefgh --temp' "$W/calls")"
 check "its record" m_abcdefghijklmnop "$(sed -n 1p "$W/data/boat/machines/instabox-abcdefgh")"
 u=$(cat "$W/box/.reflex/until"); left=$((u - now))
-check "an hour's time on it" yes "$([ $left -ge 3590 ] && [ $left -le 3610 ] && echo yes || echo "no ($left)")"
+check "15m time on a regular box" yes "$([ $left -ge 890 ] && [ $left -le 910 ] && echo yes || echo "no ($left)")"
 
-# 2. Its time.
+# 1b. Free-plan spec_not_allowed fallback omits --auto-suspend and still succeeds.
+: > "$W/calls"
+name_free=$(FREE_PLAN=1 rx machine new --provider instabox) || { cat "$W/err"; exit 1; }
+check "free plan fallback creates box" instabox-abcdefgh "$name_free"
+check "free plan fallback retried without --auto-suspend" 1 "$(grep -c '^create --json --meta reflex=1 --name reflex-' "$W/calls")"
+
+# 2. Its time (no open-window hold pinning instabox; lanes default to 10m).
 check "kept while its time runs" kept "$(rx machine lapse instabox-abcdefgh | cut -d' ' -f1)"
 echo $((now - 10)) > "$W/box/.reflex/until"
 mkdir -p "$W/box/.reflex/held"; echo t3 > "$W/box/.reflex/held/air"
-check "a window open on it holds it" held "$(rx machine lapse instabox-abcdefgh)"
-rm -rf "$W/box/.reflex/held"
 : > "$W/calls"
-check "past its time, nothing open: paused" paused "$(rx machine lapse instabox-abcdefgh)"
+check "past its time, even with legacy held file: paused" paused "$(rx machine lapse instabox-abcdefgh)"
 check "paused by instabox" "suspend m_abcdefghijklmnop" "$(cat "$W/calls")"
+check "legacy held dir cleared" no "$([ -d "$W/box/.reflex/held" ] && echo yes || echo no)"
 echo bx_test > "$W/data/boat/machines/boat-test"
 check "a boat sandbox: never" kept "$(rx machine lapse boat-test)"
+
+# 2b. Lanes get 10m default fallback when until is missing.
+echo m_lane1234567890 > "$W/data/boat/machines/lane-demo"
+rm -f "$W/lane/.reflex/until"
+check "lane lapse initializes until" kept "$(rx machine lapse lane-demo)"
+lu=$(cat "$W/lane/.reflex/until"); lleft=$((lu - now))
+check "lane gets 10m ttl" yes "$([ $lleft -ge 590 ] && [ $lleft -le 610 ] && echo yes || echo "no ($lleft)")"
 
 # 3. Its state, in boat's words.
 check "paused is suspended" suspended "$(rx machine state instabox-abcdefgh)"
 echo lost > "$W/state"
 check "a host that stopped answering is error" error "$(rx machine state instabox-abcdefgh)"
 
-# 4. Back up.
+# 4. Back up (fresh 15m ttl on regular box, 10m on lane).
 for st in suspended:resume stopped:start lost:restart; do
   echo "${st%%:*}" > "$W/state"; : > "$W/calls"; rm -f "$W/box/.reflex/until"
   rx machine resume instabox-abcdefgh >/dev/null || { cat "$W/err"; fail=1; }
   check "${st%%:*}: instabox ${st#*:}" "${st#*:} m_abcdefghijklmnop" "$(grep -v '^get' "$W/calls")"
-  check "${st%%:*}: an hour's time again" yes "$([ -s "$W/box/.reflex/until" ] && echo yes || echo no)"
+  ru=$(cat "$W/box/.reflex/until"); rleft=$((ru - now))
+  check "${st%%:*}: 15m time again" yes "$([ $rleft -ge 890 ] && [ $rleft -le 910 ] && echo yes || echo "no ($rleft)")"
 done
+echo suspended > "$W/lane_state"; rm -f "$W/lane/.reflex/until"
+rx machine resume lane-demo >/dev/null || { cat "$W/err"; fail=1; }
+lru=$(cat "$W/lane/.reflex/until"); lrleft=$((lru - now))
+check "lane resume gets 10m ttl" yes "$([ $lrleft -ge 590 ] && [ $lrleft -le 610 ] && echo yes || echo "no ($lrleft)")"
 
-# 5. Paused or turned off now, whatever holds it.
+# 5. Paused or turned off now.
 mkdir -p "$W/box/.reflex/held"; echo t1 > "$W/box/.reflex/held/other-mac"
 echo running > "$W/state"; : > "$W/calls"
 check "pause: paused" paused "$(rx machine pause instabox-abcdefgh)"
@@ -101,4 +153,34 @@ echo running > "$W/state"; : > "$W/calls"
 check "off: stopped" stopped "$(rx machine off instabox-abcdefgh)"
 check "off: instabox stop" "stop m_abcdefghijklmnop" "$(cat "$W/calls")"
 check "off, then its state" stopped "$(rx machine state instabox-abcdefgh)"
+
+# 6. Manually added instabox box (not in boat/machines, named target `workbench`).
+check "manual box: not ours (rm refused)" refused "$(rx machine rm workbench >/dev/null 2>&1 && echo ok || echo refused)"
+rx machine extend workbench 900 >/dev/null
+wbu=$(cat "$W/wb/.reflex/until"); wbleft=$((wbu - now))
+check "manual box: extend sets until" yes "$([ $wbleft -ge 890 ] && [ $wbleft -le 910 ] && echo yes || echo "no ($wbleft)")"
+echo $((now - 10)) > "$W/wb/.reflex/until"
+: > "$W/calls"
+check "manual box: lapse suspends by box name" paused "$(rx machine lapse workbench)"
+check "manual box: suspend workbench" "suspend workbench" "$(cat "$W/calls")"
+check "manual box: state is suspended" suspended "$(rx machine state workbench)"
+: > "$W/calls"
+rx machine resume workbench >/dev/null || { cat "$W/err"; fail=1; }
+check "manual box: resume workbench" "resume workbench" "$(grep -v '^get' "$W/calls")"
+
+# 7. BUSY_PROBE recognizes agy/opencode/amp/grok as idle agents (not background work).
+BUSY_AWK=$(sed -n "/^function walk/,/^}'\"'\"/p" "$HERE/reflex.sh" | sed "\$s/}'\"'\"/}/")
+busy_eval() {
+  printf '%s\n' "$1" | awk -v me="alice" -v up="3600" "$BUSY_AWK"
+}
+check "BUSY_PROBE: idle agy/opencode/amp/grok under herdr-core are idle" none "$(busy_eval '10 1 3500 alice ? herdr-core serve
+20 10 3000 alice pts/0 -zsh
+21 20 2999 alice pts/0 /usr/local/bin/agy
+22 10 3000 alice pts/1 bash --login
+23 22 2999 alice pts/1 node /usr/lib/opencode
+24 10 3000 alice pts/2 /opt/bin/amp
+25 10 3000 alice pts/3 bun /opt/grok/grok')"
+check "BUSY_PROBE: genuine build under herdr-core terminal is busy" 1 "$(busy_eval '10 1 3500 alice ? herdr-core serve
+20 10 3000 alice pts/0 -zsh
+21 20 50 alice pts/0 cargo test' | head -n 1)"
 exit $fail

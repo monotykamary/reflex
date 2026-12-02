@@ -1783,6 +1783,7 @@ struct QuestionCard: View {
     var showAgents: (() -> Void)?
     @State private var hoverKey: String?
     @ObservedObject private var asks = Asks.shared
+    @ObservedObject private var lifetime = BoatLifetime.shared
     /// The command or plan, all of it.
     @State private var expanded = false
     @State private var codeHeight: CGFloat = 0
@@ -1858,7 +1859,14 @@ struct QuestionCard: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.agent).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
-                    Text(item.kind == "route" ? "Pick where your request goes" : "Waiting for your answer · \(agent.map { $0.remote ? "\($0.folder) on \($0.machine)" : $0.folder } ?? "")")
+                    let m = Machines.machine(of: item.pane)
+                    let sub: String = {
+                        if item.kind == "route" { return "Pick where your request goes" }
+                        if !m.isEmpty, lifetime.resuming.contains(m) { return "Resuming \(m)…" }
+                        if !m.isEmpty, lifetime.isDown(m) { return "\(m) paused · answering or opening resumes it" }
+                        return "Waiting for your answer · \(agent.map { $0.remote ? "\($0.folder) on \($0.machine)" : $0.folder } ?? "")"
+                    }()
+                    Text(sub)
                         .font(.system(size: 11.5)).foregroundStyle(Ink.dim)
                 }
             }

@@ -128,6 +128,10 @@ struct Client {
     func reindex() async { await post("/api/reindex", [:]) }
     /// Another Mac's folders changed (RemoteIndex): merged in, this Mac not scanned again.
     func reindexMachines() async { await post("/api/reindex", ["machines": true]) }
+    /// Tell reflexd a sandbox is pausing/resumed so blocked agents and ask cards survive the SSH drop.
+    func setMachinePausing(_ machine: String, paused: Bool) async {
+        await post("/api/machine/pausing", ["machine": machine, "paused": paused])
+    }
 
     func pane(_ id: String, lines: Int = 160) async -> String {
         let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
@@ -315,7 +319,7 @@ final class Store: ObservableObject {
     /// instead of sitting dimmed for the unexpected-blip grace period.
     @Published private(set) var closingPanes: Set<String> = []
     /// Optimistic pending answers until reflexd reports the real pending/clear.
-    private var answering: [Int: (pending: PendingInfo, at: Date)] = [:]
+    private var answering: [Int: (pending: PendingInfo, at: Date, waking: Bool)] = [:]
     /// Bumped per pane when a dispatch to it ran — the receiving bead pulses.
     @Published private(set) var pulses: [String: Int] = [:]
     /// A question that just arrived, surfaced at the edge for a few seconds.
@@ -377,7 +381,8 @@ final class Store: ObservableObject {
             let inboxIDs = Set(next.inbox.map(\.id))
             let pendingItems = Set(next.pending.map(\.item))
             for (id, entry) in answering {
-                if !inboxIDs.contains(id) || pendingItems.contains(id) || now.timeIntervalSince(entry.at) > 10 {
+                let limit: TimeInterval = entry.waking ? 240 : 10
+                if !inboxIDs.contains(id) || pendingItems.contains(id) || now.timeIntervalSince(entry.at) > limit {
                     answering[id] = nil
                 } else {
                     next.pending.append(entry.pending)
@@ -626,20 +631,43 @@ final class Store: ObservableObject {
     }
 
     /// Answer a question optimistically: disable its buttons and show the
-    /// chosen option immediately while the answer goes to reflexd.
+    /// chosen option immediately while the answer goes to reflexd. If the
+    /// agent lives on a paused sandbox, resume the sandbox first and wait for
+    /// its terminal to respond before pressing the answer key.
     func answer(item: ItemInfo, key: String) {
         guard answering[item.id] == nil, !state.pending.contains(where: { $0.item == item.id }) else { return }
         let opt = item.options.first { $0.key == key }
-        let label = "→ " + (opt?.label ?? key)
+        let sendLabel = "→ " + (opt?.label ?? key)
         let action = opt?.action ?? ActionInfo(type: "press", pane: item.pane, key: key)
+        let machine = Machines.machine(of: item.pane)
+        let waking = !machine.isEmpty && Sandbox.of(machine) != nil && BoatLifetime.shared.needsWake(machine)
         let baseNow = serverNow > 0 ? serverNow : Int(Date().timeIntervalSince1970 * 1000)
-        let optimistic = PendingInfo(id: -item.id, label: label, action: action,
+        let optimistic = PendingInfo(id: -item.id, label: waking ? "resuming \(machine)…" : sendLabel, action: action,
                                      due: baseNow + state.undo, left: state.undo, item: item.id)
-        answering[item.id] = (optimistic, Date())
+        answering[item.id] = (optimistic, Date(), waking)
         var s = state
         s.pending.append(optimistic)
         state = s
         Task {
+            if waking {
+                do {
+                    try await BoatLifetime.shared.wake(machine)
+                    // Wait briefly for the resumed terminal to answer herdr-core before pressing.
+                    if HerdrCore.isCore(item.pane) {
+                        for _ in 0..<40 {
+                            if (try? await HerdrCore.call("terminal.get", ["terminal": item.pane], timeout: 3)) != nil { break }
+                            try? await Task.sleep(for: .milliseconds(250))
+                        }
+                    }
+                    let updated = PendingInfo(id: -item.id, label: sendLabel, action: action,
+                                              due: baseNow + state.undo, left: state.undo, item: item.id)
+                    answering[item.id] = (updated, Date(), false)
+                } catch {
+                    answering[item.id] = nil
+                    await refresh()
+                    return
+                }
+            }
             let ok = await Client.local.answer(item: item.id, pane: item.pane, key: key)
             if !ok { answering[item.id] = nil }
             await refresh()
@@ -690,8 +718,11 @@ final class Store: ObservableObject {
     }
 
     /// You opened this session: its notifications are read. (Jev's routing
-    /// questions are not the session's, and stay.)
+    /// questions are not the session's, and stay. While a paused sandbox is
+    /// still down or resuming, keep its inbox items until it is actually back.)
     func seen(_ pane: String) {
+        let m = Machines.machine(of: pane)
+        if !m.isEmpty, BoatLifetime.shared.isDown(m) || BoatLifetime.shared.resuming.contains(m) { return }
         let ids = state.inbox.filter { clears($0, pane) }.map(\.id)
         dismiss(ids)
     }
