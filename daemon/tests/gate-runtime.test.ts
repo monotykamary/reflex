@@ -118,8 +118,8 @@ test('GateRuntime TUI watcher handles Codex abort-to-idle single-flight steer an
       callJev: okJev({
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.1,
-        explicitly_requested_by_user: 0.05,
-        catastrophic_or_unexpected: 0.2,
+        advances_user_work: 0.05,
+        destructive_or_unsafe: 0.92,
         needs_human_judgment: 0.1,
       }),
       press: async (p, k) => {
@@ -148,7 +148,7 @@ test('GateRuntime TUI watcher handles Codex abort-to-idle single-flight steer an
       '  3. No, and tell Codex what to do differently (esc)',
     ].join('\n')
 
-    // Remote Mac pane (not owned locally) must be ignored; local Codex pane gets deferred.
+    // Remote Mac pane (not owned locally) must be ignored; local Codex pane with catastrophic risk gets blocked while away.
     liveAgents = [
       {pane: 'work/t9', name: 'r', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: codexScreen, parent: '', profile: ''},
       {pane: 't2', name: 'l', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 5, session: '', screen: codexScreen, parent: '', profile: ''},
@@ -157,7 +157,7 @@ test('GateRuntime TUI watcher handles Codex abort-to-idle single-flight steer an
     rt.onPolled(liveAgents)
     await Host.sleep(40)
     expect(pressed).toEqual([['t2', '3']])
-    expect(notes).toContain('deferred while away')
+    expect(notes).toContain('blocked while away')
     expect(prompted.length).toBe(0)
 
     // Once Codex aborts back to idle, the single-flight steering message is delivered once.
@@ -167,7 +167,7 @@ test('GateRuntime TUI watcher handles Codex abort-to-idle single-flight steer an
     await Host.sleep(20)
     expect(prompted.length).toBe(1)
     expect(prompted[0]![0]).toBe('t2')
-    expect(prompted[0]![1]).toContain('User is away')
+    expect(prompted[0]![1]).toContain('Blocked by Reflex safety policy')
   } finally {
     rt.close()
     rmSync(dir, {recursive: true, force: true})
@@ -619,8 +619,8 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     expect(rClPerm.decision).toBe('allow')
     expect(jevCalls).toBe(1)
 
-    // 3. While Away: pi/opencode/Claude PreToolUse DO enforce safety; Claude PermissionRequest
-    //    right after PreToolUse reuses the cached decision with ZERO duplicate Jev calls!
+    // 3. While Away: pi/opencode/Claude PreToolUse (--pre) enforce deterministic hard-never
+    //    with ZERO Jev calls and NEVER defer routine commands!
     const awayUpd = Js.read('{"away":"on"}')
     if (awayUpd.ok) rt.updateConfig(awayUpd.v)
 
@@ -628,28 +628,75 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     expect(rPiHard.decision).toBe('deny')
     expect(jevCalls).toBe(1) // hard-never is 0ms, 0 Jev calls
 
+    const rPiRoutine = await hook({harness: 'pi', pane: 't1', command: 'git push origin main', cwd: dir})
+    expect(rPiRoutine.decision).toBe('ask')
+    expect(jevCalls).toBe(1) // 0 Jev calls, never defers!
+
     const rClAwayPre = await hook({
       harness: 'claude',
       hookEvent: 'PreToolUse',
-      awayOnly: true,
+      preOnly: true,
       pane: 't4',
       command: 'git push origin main',
       cwd: dir,
       lastUserInput: 'Release it',
     })
-    expect(rClAwayPre.decision).toBe('allow')
-    expect(jevCalls).toBe(2)
+    expect(rClAwayPre.decision).toBe('ask')
+    expect(jevCalls).toBe(1) // preOnly fast pass-through: 0 Jev calls, never defers!
 
+    // Claude PermissionRequest while Away calls Jev and approves safe progress.
     const rClAwayPerm = await hook({
       harness: 'claude',
       hookEvent: 'PermissionRequest',
-      awayOnly: false,
+      preOnly: false,
       pane: 't4',
       command: 'git push origin main',
       cwd: dir,
     })
     expect(rClAwayPerm.decision).toBe('allow')
-    expect(jevCalls).toBe(2) // reused PreToolUse decision — NO second Jev call!
+    expect(jevCalls).toBe(2)
+
+    // 3b. Claude PermissionDenied (auto-mode silent block): Reflex evaluates via Jev, returns
+    //     decision="retry", grants a 1-shot PreToolUse override -> PreToolUse returns "allow"
+    //     in 0 extra Jev calls, and a second PermissionDenied for the same command does NOT loop!
+    const rDenied = await hook({
+      harness: 'claude',
+      hookEvent: 'PermissionDenied',
+      pane: 't7',
+      tool: 'Bash',
+      command: 'hc send ads-numbers "Tom says go"',
+      denialReason: '[Undermining Oversight]',
+      cwd: dir,
+      lastUserInput: 'Tell ads-numbers to go ahead',
+    })
+    expect(rDenied.decision).toBe('retry')
+    expect(rDenied.verdict).toBe('approve')
+    expect(jevCalls).toBe(3)
+
+    const rRetryPre = await hook({
+      harness: 'claude',
+      hookEvent: 'PreToolUse',
+      preOnly: true,
+      pane: 't7',
+      tool: 'Bash',
+      command: 'hc send ads-numbers "Tom says go"',
+      cwd: dir,
+    })
+    expect(rRetryPre.decision).toBe('allow')
+    expect(jevCalls).toBe(3) // 1ms 0-Jev override grant consumed!
+
+    // Loop guard: if Claude's built-in check STILL denies the exact same command, do NOT retry again.
+    const rDeniedAgain = await hook({
+      harness: 'claude',
+      hookEvent: 'PermissionDenied',
+      pane: 't7',
+      tool: 'Bash',
+      command: 'hc send ads-numbers "Tom says go"',
+      denialReason: '[Undermining Oversight]',
+      cwd: dir,
+    })
+    expect(rDeniedAgain.decision).toBe('ask')
+    expect(jevCalls).toBe(3)
 
     // 4. agy hook->TUI bridge matches truncated/ellipsized long command unambiguously (0 extra Jev calls).
     const presentUpd = Js.read('{"away":"off"}')
@@ -665,7 +712,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       lastUserInput: 'Roll out 0.1.131',
     })
     expect(rAgy.decision).toBe('allow')
-    expect(jevCalls).toBe(3)
+    expect(jevCalls).toBe(4)
     const beforeRecent = JSON.parse(rt.statusJson()).recent.length
 
     const ellipsizedScreen = [
@@ -685,13 +732,13 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     rt.onPolled(liveAgents)
     await Host.sleep(25)
     expect(pressed).toEqual([['t5', '1']])
-    expect(jevCalls).toBe(3) // ZERO extra Jev call!
+    expect(jevCalls).toBe(4) // ZERO extra Jev call!
     expect(JSON.parse(rt.statusJson()).recent.length).toBe(beforeRecent) // ZERO duplicate tui row!
 
     // 5. Ambiguous truncated prefix shared by two different hook commands must NOT blind-bridge.
     await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-1 echo one', cwd: dir, lastUserInput: 'Roll out'})
     await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-2 echo two', cwd: dir, lastUserInput: 'Roll out'})
-    expect(jevCalls).toBe(5)
+    expect(jevCalls).toBe(6)
     const ambigScreen = [
       'Command',
       '──────────────────────────────────────────',
@@ -947,8 +994,8 @@ test('GateRuntime persists gate-log.jsonl across restarts, preserves running ses
     expect(ids).not.toContain('end-ask-60h')
     expect(ids).not.toContain('end-ok-30h')
 
-    // New away defer decision persists immediately and includes session/cwd/steer metadata.
-    const hookBody = Js.read(JSON.stringify({harness: 'claude', pane: 't14m', session: 'sess-live', cwd: '/w/linkme', command: 'instabox rm biz-waves-lane'}))
+    // New away hard-block decision persists immediately and includes session/cwd/steer metadata.
+    const hookBody = Js.read(JSON.stringify({harness: 'claude', pane: 't14m', session: 'sess-live', cwd: '/w/linkme', command: 'rm -rf /'}))
     expect(hookBody.ok).toBe(true)
     if (hookBody.ok) await rt1.handleHook(hookBody.v)
 
@@ -981,6 +1028,82 @@ test('GateRuntime persists gate-log.jsonl across restarts, preserves running ses
     }
   } finally {
     rt1.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-eval-'))
+  let notes = 0
+  let receipts = 0
+  let jevCalls = 0
+
+  const rt = new GateRuntime(
+    {
+      home: dir,
+      data: dir,
+      agents: () => [],
+      machines: () => ['anh-1', 'mini'],
+      callJev: async (line) => {
+        jevCalls++
+        const parsed = JSON.parse(line)
+        expect(parsed.request.state.user_machines).toEqual(['anh-1', 'mini'])
+        return (
+          '{"ready":{}}\n' +
+          JSON.stringify({
+            id: 1,
+            ok: true,
+            result: {
+              answers: {
+                harmless_dev_command: {noul: 0.2},
+                unprompted_high_stakes: {noul: 0.08},
+                destructive_or_unsafe: {noul: 0.05},
+              },
+            },
+          })
+        )
+      },
+      press: async () => true,
+      type: async () => true,
+      prompt: async () => true,
+      postNote: () => {
+        notes++
+      },
+      postReceipt: () => {
+        receipts++
+      },
+    },
+    {mode: 'intent', away: 'on', awayIdleSec: 600, undoMs: 0, shadow: false, overnightDesign: false},
+  )
+
+  try {
+    const evalBody = Js.read(
+      JSON.stringify({
+        op: 'eval',
+        harness: 'agy',
+        tool: 'run_command',
+        command: "ssh mini 'kill 1234 || true; rm -rf /Applications/Reflex.app && ditto /tmp/r/Reflex.app /Applications/Reflex.app && open -a /Applications/Reflex.app'",
+        userMessages: ['Push the new Reflex build to all my computers.'],
+        away: true,
+      }),
+    )
+    expect(evalBody.ok).toBe(true)
+    const evalResp = JSON.parse(evalBody.ok ? await rt.handleEval(evalBody.v) : '{}')
+    expect(evalResp.ok).toBe(true)
+    expect(evalResp.verdict).toBe('approve')
+    expect(evalResp.decision).toBe('allow')
+    expect(evalResp.hasVerifiedIntent).toBe(true)
+    expect(evalResp.scores.pHighStakes).toBe(800)
+    expect(evalResp.scores.pCatastrophic).toBe(500)
+    expect(jevCalls).toBe(1)
+
+    // Zero side effects: no logs, no recent entries, no receipts, no notes.
+    expect(rt.queryLog({limit: 0}).events.length).toBe(0)
+    expect(JSON.parse(rt.statusJson()).recent.length).toBe(0)
+    expect(notes).toBe(0)
+    expect(receipts).toBe(0)
+  } finally {
+    rt.close()
     rmSync(dir, {recursive: true, force: true})
   }
 })

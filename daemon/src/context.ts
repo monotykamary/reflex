@@ -36,9 +36,11 @@ export type ContextQuery = {
 }
 
 const TAIL_BYTES = 512 * 1024
-const MAX_INTENT_SCAN_BYTES = 8 * 1024 * 1024
-const MAX_USER_MESSAGES = 8
-const MAX_MSG_CHARS = 800
+const OPENING_HEAD_BYTES = 256 * 1024
+const MAX_INTENT_SCAN_BYTES = 16 * 1024 * 1024
+const MAX_USER_MESSAGES = 10
+const MAX_MSG_CHARS = 1200
+const MAX_OPENING_MSG_CHARS = 2400
 const MAX_PROPOSAL_CHARS = 800
 export const MAX_GLOBAL_RULES_CHARS = 4000
 const MAX_GLOBAL_RULE_FILE_BYTES = 256 * 1024
@@ -119,10 +121,14 @@ function clipTail(s: string, n: number): string {
   return '…' + slice.trimStart()
 }
 
+const CLAUDE_COMPACTION_RE = /This session is being continued from a previous conversation/i
+
 function dedupeRecent(xs: string[]): string[] {
   const out: string[] = []
-  for (const x of xs) {
-    const t = clip(x, MAX_MSG_CHARS)
+  for (let i = 0; i < xs.length; i++) {
+    const raw = xs[i]!
+    const budget = out.length === 0 || CLAUDE_COMPACTION_RE.test(raw) ? MAX_OPENING_MSG_CHARS : MAX_MSG_CHARS
+    const t = clip(raw, budget)
     if (!t || REFLEX_STEER_RE.test(t)) continue
     if (out.length > 0 && out[out.length - 1] === t) continue
     out.push(t)
@@ -434,7 +440,7 @@ async function readOpeningUserMessage(
   path: string,
   extract: (row: Record<string, unknown>) => string | null,
 ): Promise<string | null> {
-  const head = await readHead(path, 32768)
+  const head = await readHead(path, OPENING_HEAD_BYTES)
   if (!head) return null
   for (const row of parseJsonLines(head)) {
     const u = extract(row)
@@ -584,7 +590,7 @@ async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
           },
         )
       : []
-  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, agyUserText) : null
+  const opening = tailRead.startOffset > 0 ? await readOpeningUserMessage(path, agyUserText) : null
   const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)
@@ -691,6 +697,27 @@ function parseClaudeQuestionResult(
   return stripped ? packQuestionAnswers([{answer: stripped}]) : []
 }
 
+// Filter synthetic Claude Code `type: "user"` entries (background task completion
+// notifications, user-interrupt markers, local slash-command wrappers) that would
+// otherwise flood `user_messages` and evict real user intent in long sessions.
+const CLAUDE_SYNTHETIC_USER_RE =
+  /^(?:<task-notification>[\s\S]*<\/task-notification>|\[Request interrupted by user[^\]]*\]|<local-command-caveat>[\s\S]*<\/local-command-caveat>|<local-command-stdout>[\s\S]*<\/local-command-stdout>|<command-name>[\s\S]*<\/command-name>(?:\s*<command-message>[\s\S]*?<\/command-message>)?(?:\s*<command-args>[\s\S]*?<\/command-args>)?)$/i
+
+function normalizeClaudeUserText(raw: string): string | null {
+  let t = raw.trim()
+  if (!t || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t)) return null
+  if (CLAUDE_COMPACTION_RE.test(t)) {
+    // Strip boilerplate compaction preamble & system-reminder tags so the actual
+    // Primary Request / User Intent summary sits right at the start of the budget.
+    t = t
+      .replace(/^<artifact-content-authored-by-others\s*\/>\s*/i, '')
+      .replace(/^The summarized conversation included Artifact content[^\n]*\n?/i, '')
+      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/gi, '')
+      .trim()
+  }
+  return t || null
+}
+
 function claudeUserText(row: Record<string, unknown>): string | string[] | null {
   if (row.isSidechain === true || row.isMeta === true || row.type !== 'user') return null
   const msg = row.message as Record<string, unknown> | undefined
@@ -704,8 +731,7 @@ function claudeUserText(row: Record<string, unknown>): string | string[] | null 
     }
     return answers.length > 0 ? answers : null
   }
-  const txt = claudeMessageText(content)
-  return txt || null
+  return normalizeClaudeUserText(claudeMessageText(content))
 }
 
 async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
@@ -745,9 +771,9 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
           }
         }
       } else if (row.isMeta !== true) {
-        const txt = claudeMessageText(content)
+        const txt = normalizeClaudeUserText(claudeMessageText(content))
         if (txt) {
-          if (!REFLEX_STEER_RE.test(txt)) {
+          if (!CLAUDE_COMPACTION_RE.test(txt)) {
             proposalBeforeLastUser = lastAssistantText
             lastExplicitUserMessage = txt
           }
@@ -773,7 +799,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], claudeUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
   const opening =
-    tailRead.startOffset > 0 && earlier.length === 0
+    tailRead.startOffset > 0
       ? await readOpeningUserMessage(path, (r) => {
           const u = claudeUserText(r)
           return typeof u === 'string' ? u : u?.[0] ?? null
@@ -1023,7 +1049,7 @@ async function readCodexContext(q: ContextQuery): Promise<RawSessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user_message"', '"user"'], codexUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, codexUserText) : null
+  const opening = tailRead.startOffset > 0 ? await readOpeningUserMessage(path, codexUserText) : null
   const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const openCalls = calls.filter((c) => !c.id || !answered.has(c.id))
   const chosen = (openCalls.length > 0 ? openCalls : calls).slice(-MAX_PENDING_COMMANDS)
@@ -1154,7 +1180,7 @@ async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
       ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], piUserText, MAX_USER_MESSAGES - tailDeduped.length)
       : []
-  const opening = tailRead.startOffset > 0 && earlier.length === 0 ? await readOpeningUserMessage(path, piUserText) : null
+  const opening = tailRead.startOffset > 0 ? await readOpeningUserMessage(path, piUserText) : null
   const allUsers = dedupeRecent([...(opening ? [opening] : []), ...earlier, ...users])
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)

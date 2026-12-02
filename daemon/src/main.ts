@@ -222,6 +222,7 @@ export class Daemon {
   readonly voxl: VoxlManager
   readonly cam = new CameraRelay()
   private rawAgents: Agent[] = []
+  private knownMachineNames: string[] = []
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
   private blipHoldSince = new Map<string, number>()
@@ -237,6 +238,7 @@ export class Daemon {
       home: cfg.home,
       data: cfg.data,
       agents: () => this.rawAgents,
+      machines: () => this.knownMachineNames,
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       press: async (pane, key) => {
         this.noteAction(pane)
@@ -636,6 +638,12 @@ export class Daemon {
         const c = await Hc.listAgents(this.cfg.core, this.cfg.home)
         const h = await Herdr.listAgents(this.cfg.sock)
         const ms = await this.readMachines()
+        if (ms.length > 0 || (c.ok && c.v.down.length > 0)) {
+          const seen = new Set(this.knownMachineNames)
+          for (const m of ms) seen.add(m)
+          if (c.ok) for (const m of c.v.down) seen.add(m)
+          this.knownMachineNames = [...seen]
+        }
         const remote: Agent[] = []
         for (const m of ms) {
           const r = await Herdr.listAgents(Herdr.machineSock(machinesDir(this.cfg), m))
@@ -676,7 +684,8 @@ export class Daemon {
     const hs = await this.readMachines()
     const cs = await Hc.machines(this.cfg.core, false)
     let there = ''
-    const ms = [...hs, ...cs]
+    const ms = [...new Set([...hs, ...cs])]
+    this.knownMachineNames = ms
     const parts: string[] = []
     for (const m of ms) parts.push(textOr(await Host.readText(machinesDir(this.cfg) + '/' + m + '.folders', 8388608), ''))
     there = parts.map((p) => p + '\n').join('')
@@ -1030,6 +1039,8 @@ export class Daemon {
         return ok(await this.jevPing())
       case '/api/gate':
         return ok(await this.gate.handleHook(body))
+      case '/api/gate/eval':
+        return ok(await this.gate.handleEval(body))
       case '/api/gate/status':
         return ok(this.gate.statusJson())
       case '/api/gate/log': {
@@ -1555,6 +1566,7 @@ const ENDPOINTS = new Set([
   '/api/stopped',
   '/api/jev/ping',
   '/api/gate',
+  '/api/gate/eval',
   '/api/gate/status',
   '/api/gate/log',
   '/api/gate/config',

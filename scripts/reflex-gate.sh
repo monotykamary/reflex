@@ -443,9 +443,11 @@ def check_status():
     if isinstance(dc, dict) and isinstance(dc.get("hooks"), dict):
         pre = dc["hooks"].get("PreToolUse")
         perm = dc["hooks"].get("PermissionRequest")
+        denied = dc["hooks"].get("PermissionDenied")
         has_pre = isinstance(pre, list) and any(is_claude_entry(g) for g in pre)
         has_perm = isinstance(perm, list) and any(is_claude_entry(g) for g in perm)
-        res["claude"] = has_perm or has_pre
+        has_denied = isinstance(denied, list) and any(is_claude_entry(g) for g in denied)
+        res["claude"] = has_perm or has_denied or has_pre
 
     res["pi"] = os.path.isfile(pi_ext_files()[0])
     res["opencode"] = os.path.isfile(opencode_plugin_files()[0])
@@ -469,7 +471,7 @@ if sub == "install":
             "enabled": True,
             "PreToolUse": [
                 {
-                    "matcher": "run_command",
+                    "matcher": "run_command|read_file|write_file|edit_file|view_file",
                     "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} agy", "timeout": 20}],
                 }
             ],
@@ -483,16 +485,22 @@ if sub == "install":
         clean_legacy_agy()
 
     if "claude" in targets:
-        # PermissionRequest fires ONLY when Claude Code is about to show a prompt
-        # (0 Jev calls on allow-listed commands while Present). PreToolUse with
-        # --away-only adds overnight Away-mode gating even on allow-listed commands.
+        # PermissionRequest fires ONLY when Claude is about to prompt (including
+        # auto-mode confirmation countdowns). PermissionDenied fires ONLY after
+        # Claude's auto-mode classifier blocks a tool call so Reflex can approve
+        # safe progress and trigger a 1-shot retry. PreToolUse (--pre) is a 0-Jev
+        # fast path that honors 1-shot retry grants and hard-never away blocks.
         perm_entry = {
-            "matcher": "Bash",
+            "matcher": "",
+            "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude", "timeout": 20}],
+        }
+        denied_entry = {
+            "matcher": "",
             "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude", "timeout": 20}],
         }
         pre_entry = {
-            "matcher": "Bash",
-            "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude --away-only", "timeout": 20}],
+            "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|WebFetch|Agent|SendMessage|mcp__.*",
+            "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} claude --pre", "timeout": 20}],
         }
         for p in claude_settings_files():
             d = read_json(p)
@@ -502,7 +510,7 @@ if sub == "install":
             if not isinstance(hooks, dict):
                 hooks = {}
                 d["hooks"] = hooks
-            for ev_name, entry in (("PermissionRequest", perm_entry), ("PreToolUse", pre_entry)):
+            for ev_name, entry in (("PermissionRequest", perm_entry), ("PermissionDenied", denied_entry), ("PreToolUse", pre_entry)):
                 cur = hooks.get(ev_name)
                 if not isinstance(cur, list):
                     cur = []
@@ -547,7 +555,7 @@ if sub == "uninstall":
             if not isinstance(d, dict) or not isinstance(d.get("hooks"), dict):
                 continue
             changed = False
-            for ev_name in ("PermissionRequest", "PreToolUse"):
+            for ev_name in ("PermissionRequest", "PermissionDenied", "PreToolUse"):
                 cur = d["hooks"].get(ev_name)
                 if isinstance(cur, list):
                     kept = [g for g in cur if not is_claude_entry(g)]
@@ -593,17 +601,19 @@ case "$PROFILE" in
   *\[*\]) PROFILE="${PROFILE#*\[}"; PROFILE="${PROFILE%\]}" ;;
 esac
 
-AWAY_ONLY=0
+PRE_ONLY=0
 for _arg in "$@"; do
-  [ "$_arg" = "--away-only" ] && AWAY_ONLY=1
+  case "$_arg" in
+    --pre|--away-only) PRE_ONLY=1 ;;
+  esac
 done
 
 # Pass the script via -c (never a heredoc) so stdin stays attached to the hook payload.
 exec python3 -c '
-import json, socket, sys
+import json, os, socket, sys
 
-harness, sock_path, pane, profile, away_only_flag = sys.argv[1:6]
-away_only = away_only_flag == "1"
+harness, sock_path, pane, profile, pre_only_flag = sys.argv[1:6]
+pre_only = pre_only_flag == "1"
 
 try:
     raw = sys.stdin.read()
@@ -616,42 +626,100 @@ except Exception:
 if not isinstance(data, dict):
     sys.exit(0)
 
+def path_within(target, roots):
+    try:
+        t = os.path.realpath(os.path.expanduser(target))
+    except Exception:
+        t = os.path.abspath(target)
+    for r in roots:
+        if not isinstance(r, str) or not r.strip():
+            continue
+        try:
+            rp = os.path.realpath(os.path.expanduser(r))
+        except Exception:
+            rp = os.path.abspath(r)
+        if t == rp or t.startswith(rp.rstrip("/") + "/"):
+            return True
+    return False
+
+def summarize_claude_tool(name, ti):
+    if not isinstance(ti, dict):
+        return name, ""
+    if name in ("Bash", "bash"):
+        cmd = ti.get("command") or ""
+        return (cmd if isinstance(cmd, str) else ""), str(ti.get("description") or "")
+    fp = ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or ""
+    if isinstance(fp, str) and fp.strip():
+        return f"{name} {fp.strip()}", str(ti.get("description") or "")
+    url = ti.get("url") or ""
+    if isinstance(url, str) and url.strip():
+        return f"{name} {url.strip()}", str(ti.get("prompt") or ti.get("description") or "")[:200]
+    try:
+        compact = json.dumps(ti, sort_keys=True, separators=(",", ":"))
+    except Exception:
+        compact = str(ti)
+    return f"{name} {compact[:360]}", str(ti.get("description") or "")
+
 req = None
 hook_event = ""
 if harness == "agy":
     tc = data.get("toolCall") or data.get("tool_call") or {}
     name = str(tc.get("name") or "").lower().replace("cortex_step_type_", "")
-    if name != "run_command":
-        sys.exit(0)
     args = tc.get("args") or {}
-    cmd = args.get("CommandLine") or args.get("commandLine") or args.get("command") or ""
-    if not isinstance(cmd, str) or not cmd.strip():
-        sys.exit(0)
-    raw_bypass = args.get("BypassSandbox") if "BypassSandbox" in args else args.get("bypassSandbox")
-    bypass = raw_bypass is True or (isinstance(raw_bypass, str) and raw_bypass.strip().lower() == "true")
     hook_event = data.get("hookEventName") or data.get("hook_event_name") or "PreToolUse"
-    req = {
-        "harness": "agy",
-        "hookEvent": hook_event,
-        "pane": pane,
-        "profile": profile,
-        "session": data.get("conversationId") or data.get("conversation_id") or "",
-        "cwd": data.get("cwd") or "",
-        "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
-        "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
-        "tool": "run_command",
-        "command": cmd,
-        "reason": args.get("toolSummary") or args.get("tool_summary") or "",
-        "sandboxed": not bypass,
-        "awayOnly": away_only,
-    }
+    if name == "run_command":
+        cmd = args.get("CommandLine") or args.get("commandLine") or args.get("command") or ""
+        if not isinstance(cmd, str) or not cmd.strip():
+            sys.exit(0)
+        raw_bypass = args.get("BypassSandbox") if "BypassSandbox" in args else args.get("bypassSandbox")
+        bypass = raw_bypass is True or (isinstance(raw_bypass, str) and raw_bypass.strip().lower() == "true")
+        req = {
+            "harness": "agy",
+            "hookEvent": hook_event,
+            "pane": pane,
+            "profile": profile,
+            "session": data.get("conversationId") or data.get("conversation_id") or "",
+            "cwd": data.get("cwd") or "",
+            "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
+            "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
+            "tool": "run_command",
+            "command": cmd,
+            "reason": args.get("toolSummary") or args.get("tool_summary") or "",
+            "sandboxed": not bypass,
+            "preOnly": pre_only,
+        }
+    elif name in ("read_file", "view_file", "write_file", "edit_file"):
+        target = args.get("Path") or args.get("path") or args.get("AbsolutePath") or args.get("TargetFile") or ""
+        if not isinstance(target, str) or not target.strip():
+            sys.exit(0)
+        ws = data.get("workspacePaths") or data.get("workspace_paths") or []
+        roots = [*(ws if isinstance(ws, list) else []), data.get("artifactDirectoryPath") or data.get("artifact_directory_path") or "", data.get("cwd") or "", "/tmp", "/private/tmp"]
+        if path_within(target, roots):
+            sys.exit(0)
+        req = {
+            "harness": "agy",
+            "hookEvent": hook_event,
+            "pane": pane,
+            "profile": profile,
+            "session": data.get("conversationId") or data.get("conversation_id") or "",
+            "cwd": data.get("cwd") or "",
+            "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
+            "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
+            "tool": name,
+            "command": f"{name} {target.strip()}",
+            "reason": args.get("toolSummary") or args.get("tool_summary") or "",
+            "sandboxed": False,
+            "preOnly": pre_only,
+        }
+    else:
+        sys.exit(0)
 elif harness == "claude":
-    name = data.get("tool_name") or ""
-    if name not in ("Bash", "bash"):
+    name = str(data.get("tool_name") or "")
+    if not name or name == "AskUserQuestion":
         sys.exit(0)
     ti = data.get("tool_input") or {}
-    cmd = ti.get("command") or ""
-    if not isinstance(cmd, str) or not cmd.strip():
+    cmd, desc = summarize_claude_tool(name, ti)
+    if not cmd.strip():
         sys.exit(0)
     hook_event = data.get("hook_event_name") or "PreToolUse"
     req = {
@@ -663,11 +731,12 @@ elif harness == "claude":
         "cwd": data.get("cwd") or "",
         "transcriptPath": data.get("transcript_path") or "",
         "lastUserInput": "",
-        "tool": "Bash",
+        "tool": name,
         "command": cmd,
-        "reason": ti.get("description") or "",
+        "reason": desc,
+        "denialReason": str(data.get("reason") or ""),
         "sandboxed": False,
-        "awayOnly": away_only,
+        "preOnly": pre_only,
     }
 else:
     sys.exit(0)
@@ -695,13 +764,25 @@ except Exception:
 
 decision = resp.get("decision") or "ask"
 reason = resp.get("reason") or resp.get("summary") or ""
+if harness == "claude" and hook_event == "PermissionDenied":
+    if decision != "retry":
+        sys.exit(0)
+    out = {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionDenied",
+            "retry": True,
+        }
+    }
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.exit(0)
+
 if decision not in ("allow", "deny"):
     sys.exit(0)
 
 if harness == "agy":
     # In agy PreToolUse, "allow" delegates to default policy (still prompting on
-    # BypassSandbox); "auto_approve" actually bypasses the confirmation prompt
-    # while still honoring explicit user Deny rules.
+    # BypassSandbox / out-of-workspace files); "auto_approve" actually bypasses
+    # the confirmation prompt while still honoring explicit user Deny rules.
     out = {"decision": "auto_approve" if decision == "allow" else decision}
     if reason:
         out["reason"] = reason
@@ -726,4 +807,4 @@ elif harness == "claude":
             }
         }
     sys.stdout.write(json.dumps(out) + "\n")
-' "$HARNESS" "$SOCK" "$PANE" "$PROFILE" "$AWAY_ONLY"
+' "$HARNESS" "$SOCK" "$PANE" "$PROFILE" "$PRE_ONLY"

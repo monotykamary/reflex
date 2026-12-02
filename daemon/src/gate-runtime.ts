@@ -4,7 +4,7 @@
 //   - Watches blocked TUI panes (Codex, unhooked panes, owned cloud boxes)
 //   - Enforces gdp-wired per-pane anti-thrash, veto, and stale-prompt invariants
 
-import {appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
 import {dirname, join} from 'node:path'
 import * as Core from './core.ts'
@@ -76,6 +76,7 @@ export type GateHost = {
   home: string
   data: string
   agents: () => Agent[]
+  machines?: () => string[]
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
   press: (pane: string, key: string) => Promise<boolean>
   type: (pane: string, text: string) => Promise<boolean>
@@ -96,6 +97,14 @@ type HookDecision = {
   reason: string
 }
 
+type RetryGrant = {
+  at: number
+  tool: string
+  compactHash: number
+  consumed: boolean
+  reason: string
+}
+
 type PaneHookContext = {
   transcriptPath: string
   profile: string
@@ -106,6 +115,8 @@ type PaneHookContext = {
 const MAX_STATUS_RECENT = 50
 const MAX_SENT_HISTORY = 8
 const MAX_HOOK_DECISIONS = 16
+const MAX_RETRY_GRANTS = 16
+const RETRY_GRANT_TTL_MS = 60000
 const HOOK_DEDUPE_MS = 4000
 const HOOK_APPROVE_FALLBACK_MS = 800
 const HOOK_DECISION_TTL_MS = 90000
@@ -206,16 +217,17 @@ function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, n
     if (now - d.at >= HOOK_DECISION_TTL_MS) continue
     if (compactCmd(d.command) === scr) return i
   }
-  // 2. Prefix / ellipsized match: only accept when unambiguous across distinct commands.
+  // 2. Prefix / containment match: only accept when unambiguous across distinct commands.
   const ellipsized = /(?:\.\.\.|…)\s*$/.test(screenCmd.trim())
   const prefix = compactCmd(screenCmd.replace(/(?:\.\.\.|…)\s*$/, ''))
-  if (prefix.length < (ellipsized ? 8 : 20)) return -1
+  if (prefix.length < (ellipsized ? 8 : 16)) return -1
   let hitIdx = -1
   let hitHash = 0
   for (let i = decs.length - 1; i >= 0; i--) {
     const d = decs[i]!
     if (now - d.at >= HOOK_DECISION_TTL_MS) continue
-    if (compactCmd(d.command).startsWith(prefix)) {
+    const dc = compactCmd(d.command)
+    if (dc.startsWith(prefix) || (prefix.length >= 24 && dc.includes(prefix))) {
       if (hitIdx < 0) {
         hitIdx = i
         hitHash = d.compactHash
@@ -278,6 +290,7 @@ export class GateRuntime {
   private inFlight = new Set<string>()
   private hookHandledAt = new Map<string, number>() // pane -> epoch ms
   private hookDecisions = new Map<string, HookDecision[]>()
+  private retryGrants = new Map<string, RetryGrant[]>()
   private paneHookCtx = new Map<string, PaneHookContext>()
   private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
   private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -358,6 +371,7 @@ export class GateRuntime {
     this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
     this.pendingSteerText.delete(pane)
     this.hookDecisions.delete(pane)
+    this.retryGrants.delete(pane)
     this.clearPaneMaskState(pane)
     if (text && text.trim()) {
       const prev = this.sentHistory.get(pane) ?? []
@@ -375,6 +389,7 @@ export class GateRuntime {
     }
     this.pendingSteerText.delete(pane)
     this.hookDecisions.delete(pane)
+    this.retryGrants.delete(pane)
     this.clearPaneMaskState(pane)
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'veto'}))
@@ -428,6 +443,29 @@ export class GateRuntime {
 
   private paneState(pane: string): PaneGateState {
     return this.panes.get(pane) ?? EMPTY_PANE_GATE
+  }
+
+  // User's known Reflex/herdr/boat machine names so Jev recognizes SSH/SCP
+  // targets that belong to the user's own computers (e.g. mini, anh-1, workbench).
+  private knownMachines(): string[] {
+    const names = new Set<string>()
+    for (const m of this.host.machines?.() ?? []) {
+      const t = m.trim()
+      if (t) names.add(t)
+    }
+    for (const a of this.host.agents()) {
+      const m = paneMachine(a.pane)
+      if (m) names.add(m)
+    }
+    try {
+      const boatDir = join(this.host.data, 'boat', 'machines')
+      if (existsSync(boatDir)) {
+        for (const e of readdirSync(boatDir)) {
+          if (e && !e.startsWith('.')) names.add(e)
+        }
+      }
+    } catch {}
+    return [...names].sort()
   }
 
   // Multi-Mac deduplication: only act on local panes, or cloud boxes whose
@@ -699,7 +737,7 @@ export class GateRuntime {
       if (existsSync(this.sockPath)) unlinkSync(this.sockPath)
     } catch {}
     return new Promise((resolve) => {
-      const srv = createServer((s) => this.handleSockConn(s))
+      const srv = createServer({allowHalfOpen: true}, (s) => this.handleSockConn(s))
       srv.once('error', (err) => {
         process.stderr.write('reflexd: gate.sock failed: ' + String((err as Error).message) + '\n')
         resolve()
@@ -803,7 +841,86 @@ export class GateRuntime {
     const op = Js.textAt(parsed.v, 'op')
     if (op === 'log') return this.queryLogJson(this.parseLogFilter(parsed.v))
     if (op === 'state' || op === 'status') return this.statusJson()
+    if (op === 'eval') return this.handleEval(parsed.v)
     return this.handleHook(parsed.v)
+  }
+
+  // Dry-run evaluation over gate.sock or /api/gate/eval: exercises the live
+  // policy and warm Jev session with zero side effects (no log writes, no pane
+  // state mutations, no receipts/notes).
+  async handleEval(body: J): Promise<string> {
+    const t = (k: string) => Js.textAt(body, k)
+    const source = t('source') === 'tui' ? 'tui' : 'hook'
+    const mode = parseMode(t('mode'), this.cfg.mode === 'off' ? 'intent' : this.cfg.mode)
+    const awayRaw = Js.get(body, 'away')
+    const away = awayRaw !== undefined ? (awayRaw.t === 'bool' ? awayRaw.v : parseBool(t('away'), this.isAway())) : this.isAway()
+    const userMessages = Js.asList(Js.get(body, 'userMessages'))
+      .map((x) => Js.textOf(x))
+      .filter(Boolean)
+    const userGlobalRules = t('userGlobalRules') || undefined
+    const userMachinesList = Js.asList(Js.get(body, 'userMachines'))
+      .map((x) => Js.textOf(x))
+      .filter(Boolean)
+    const optionsList = Js.asList(Js.get(body, 'options'))
+      .map((x) => Js.textOf(x))
+      .filter(Boolean)
+    const overrideCtx =
+      Js.get(body, 'userMessages') !== undefined
+        ? {
+            userMessages,
+            userGlobalRules,
+            precedingAssistantProposal: t('precedingAssistantProposal') || undefined,
+            verified: userMessages.length > 0,
+          }
+        : undefined
+    const req: GateRequest = {
+      source,
+      harness: t('harness') || 'claude',
+      pane: t('pane') || '',
+      profile: normalizeProfile(t('profile')),
+      session: t('session') || '',
+      cwd: t('cwd') || '',
+      machine: t('machine') || '',
+      userMachines: userMachinesList.length > 0 ? userMachinesList : this.knownMachines(),
+      tool: t('tool') || 'Bash',
+      command: t('command'),
+      reason: t('reason'),
+      harnessDenialReason: t('denialReason') || undefined,
+      truncated: Js.asBool(Js.get(body, 'truncated')),
+      isPermPrompt: Js.get(body, 'isPermPrompt') !== undefined ? Js.asBool(Js.get(body, 'isPermPrompt')) : true,
+      hasOneTimeYes: Js.get(body, 'hasOneTimeYes') !== undefined ? Js.asBool(Js.get(body, 'hasOneTimeYes')) : true,
+      options: optionsList.length > 0 ? optionsList : undefined,
+      transcriptPath: t('transcriptPath') || undefined,
+      lastUserInput: t('lastUserInput') || undefined,
+    }
+    const ev = await evaluateGate(
+      req,
+      {...this.cfg, mode, shadow: false},
+      away,
+      EMPTY_PANE_GATE,
+      this.host.home,
+      this.host.callJev,
+      overrideCtx,
+    )
+    const scoresJson = ev.scores
+      ? Js.obj([
+          Js.kv('pPerm', Js.num(ev.scores.pPerm)),
+          Js.kv('pHarmless', Js.num(ev.scores.pHarmless)),
+          Js.kv('pHighStakes', Js.num(ev.scores.pHighStakes)),
+          Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
+          Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
+        ])
+      : 'null'
+    return Js.obj([
+      Js.kv('ok', 'true'),
+      Js.kv('verdict', Js.str(ev.verdict)),
+      Js.kv('rawVerdict', Js.str(ev.rawVerdict)),
+      Js.kv('decision', Js.str(ev.hookDecision)),
+      Js.kv('reason', Js.str(ev.reason)),
+      Js.kv('hasVerifiedIntent', Js.bool(ev.hasVerifiedIntent)),
+      ...(ev.jevMs !== undefined ? [Js.kv('jevMs', Js.num(ev.jevMs))] : []),
+      Js.kv('scores', scoresJson),
+    ])
   }
 
   // Evaluate a hook request (via gate.sock or HTTP POST /api/gate).
@@ -822,10 +939,12 @@ export class GateRuntime {
     const tool = t('tool') || 'command'
     const command = t('command')
     const reason = t('reason')
+    const denialReason = t('denialReason')
     const transcriptPath = t('transcriptPath')
     const lastUserInput = t('lastUserInput')
     const sandboxed = Js.asBool(Js.get(body, 'sandboxed'))
-    const awayOnly = Js.asBool(Js.get(body, 'awayOnly'))
+    const preOnly = Js.asBool(Js.get(body, 'preOnly')) || Js.asBool(Js.get(body, 'awayOnly'))
+    const isShellTool = !tool || /^(?:command|bash|run_command|shell|shell_command|exec_command|local_shell)$/i.test(tool)
 
     // Cache verified hook metadata (transcriptPath/profile/session/cwd) for this pane
     // so any later TUI fallback on the same pane gets full Tier 2 context too.
@@ -854,30 +973,94 @@ export class GateRuntime {
     }
 
     const away = this.isAway()
+    const paneState = pane ? this.paneState(pane) : EMPTY_PANE_GATE
+    const hardNever = isShellTool && checkHardNever(command).blocked
+    const now = Date.now()
+    const h = compactCmdHash(command || tool)
 
-    // Zero-Jev pass-throughs:
-    // 1. Commands already inside the harness's OS sandbox (agy BypassSandbox=false) unless hard-never.
-    if (sandboxed && !checkHardNever(command).blocked) {
+    // 1. Pre-hook fast path (`claude --pre` / legacy `--away-only`):
+    //    - 1ms 0-Jev override grant: if PermissionDenied just approved a retry for this
+    //      exact (pane, tool, input), return `allow` to bypass the harness's cautious
+    //      auto-mode classifier.
+    //    - Deterministic hard-never protection while away (0 Jev calls).
+    //    - Otherwise 0-Jev pass-through so routine commands never get slowed or deferred.
+    if (preOnly) {
+      if (pane && h !== 0 && !this.cfg.shadow && !paneState.vetoed) {
+        const grants = (this.retryGrants.get(pane) ?? []).filter((g) => now - g.at < RETRY_GRANT_TTL_MS)
+        if (grants.length === 0) this.retryGrants.delete(pane)
+        else this.retryGrants.set(pane, grants)
+        for (let i = grants.length - 1; i >= 0; i--) {
+          const g = grants[i]!
+          if (!g.consumed && g.tool === tool && g.compactHash === h) {
+            g.consumed = true
+            this.hookHandledAt.set(pane, now)
+            const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => now - d.at < HOOK_DECISION_TTL_MS)
+            prevDecs.push({
+              at: now,
+              verdict: 'approve',
+              hookDecision: 'allow',
+              hookEvent: 'PreToolUse',
+              compactHash: h,
+              command: command || tool,
+              reason: g.reason,
+            })
+            this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
+            return Js.obj([
+              Js.kv('ok', 'true'),
+              Js.kv('decision', Js.str('allow')),
+              Js.kv('verdict', Js.str('approve')),
+              Js.kv('rawVerdict', Js.str('approve')),
+              Js.kv('reason', Js.str('Reflex Permission Guard approved retry (overriding overly cautious auto-block)')),
+              Js.kv('summary', Js.str(g.reason)),
+            ])
+          }
+        }
+      }
+      if (!away || !hardNever) {
+        return Js.obj([
+          Js.kv('ok', 'true'),
+          Js.kv('decision', Js.str('ask')),
+          Js.kv('verdict', Js.str('ask')),
+          Js.kv('reason', Js.str('pre-hook fast pass-through')),
+        ])
+      }
+    }
+
+    // 2. Commands already inside the harness's OS sandbox (agy BypassSandbox=false) unless hard-never.
+    if (sandboxed && !hardNever) {
       return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
     }
 
-    // 2. Deny-only harnesses (pi, opencode) and away-only pre-hooks (claude PreToolUse when
-    //    PermissionRequest handles interactive prompts): while Present, Reflex never denies,
-    //    so skip Jev completely (0 calls, 0 latency).
-    if (!away && (awayOnly || harness === 'pi' || harness === 'opencode')) {
+    // 3. Deny-only harnesses (pi, opencode): 0-Jev pass-through unless a deterministic
+    //    hard-never catastrophe occurs while away (never defer normal overnight work).
+    if ((harness === 'pi' || harness === 'opencode') && (!away || !hardNever)) {
       return Js.obj([
         Js.kv('ok', 'true'),
         Js.kv('decision', Js.str('ask')),
         Js.kv('verdict', Js.str('ask')),
-        Js.kv('reason', Js.str(awayOnly ? 'present pass-through (away-only pre-hook)' : 'present pass-through (deny-only harness)')),
+        Js.kv('reason', Js.str(away ? 'away pass-through (deny-only harness, non-catastrophic)' : 'present pass-through (deny-only harness)')),
       ])
     }
 
-    // 3. Deduplicate Claude PermissionRequest if PreToolUse already evaluated the exact same
-    //    command moments ago (e.g. while Away and PreToolUse returned 'ask').
+    // 4. Loop guard on Claude PermissionDenied: never grant more than one retry per
+    //    distinct (pane, tool, input) within RETRY_GRANT_TTL_MS.
+    if (hookEvent === 'PermissionDenied' && pane && h !== 0) {
+      const grants = (this.retryGrants.get(pane) ?? []).filter((g) => now - g.at < RETRY_GRANT_TTL_MS)
+      if (grants.length === 0) this.retryGrants.delete(pane)
+      else this.retryGrants.set(pane, grants)
+      if (grants.some((g) => g.tool === tool && g.compactHash === h)) {
+        return Js.obj([
+          Js.kv('ok', 'true'),
+          Js.kv('decision', Js.str('ask')),
+          Js.kv('verdict', Js.str('ask')),
+          Js.kv('reason', Js.str('auto-block retry already attempted')),
+        ])
+      }
+    }
+
+    // 5. Deduplicate Claude PermissionRequest if PreToolUse already evaluated the exact same
+    //    command moments ago.
     if (pane && hookEvent === 'PermissionRequest') {
-      const now = Date.now()
-      const h = compactCmdHash(command)
       const prevDecs = this.hookDecisions.get(pane)
       if (h !== 0 && prevDecs) {
         for (let i = prevDecs.length - 1; i >= 0; i--) {
@@ -896,7 +1079,7 @@ export class GateRuntime {
       }
     }
 
-    if (pane) this.hookHandledAt.set(pane, Date.now())
+    if (pane) this.hookHandledAt.set(pane, now)
 
     const req: GateRequest = {
       source: 'hook',
@@ -906,9 +1089,12 @@ export class GateRuntime {
       session,
       cwd,
       machine,
+      userMachines: this.knownMachines(),
       tool,
       command,
       reason,
+      harnessDenialReason:
+        denialReason || (hookEvent === 'PermissionDenied' ? 'denied by harness auto-mode classifier' : undefined),
       truncated: false,
       isPermPrompt: true,
       hasOneTimeYes: true,
@@ -917,9 +1103,7 @@ export class GateRuntime {
       reflexSent: pane ? this.sentHistory.get(pane) : undefined,
     }
 
-    const paneState = pane ? this.paneState(pane) : EMPTY_PANE_GATE
-    const hardNever = checkHardNever(command).blocked
-    const maskHook = Boolean(pane && !this.cfg.shadow && !paneState.vetoed && !(hardNever && !away))
+    const maskHook = Boolean(pane && hookEvent !== 'PermissionDenied' && !this.cfg.shadow && !paneState.vetoed && !(hardNever && !away))
     if (maskHook && pane) {
       const until = Date.now() + EVAL_MASK_MAX_MS
       const prev = this.hookInFlight.get(pane)
@@ -938,24 +1122,40 @@ export class GateRuntime {
       }
     }
 
+    const doneAt = Date.now()
+    const isDeniedOverride = hookEvent === 'PermissionDenied'
+    const outDecision = isDeniedOverride ? (ev.verdict === 'approve' ? 'retry' : 'ask') : ev.hookDecision
+
     if (pane) {
-      const doneAt = Date.now()
       this.hookHandledAt.set(pane, doneAt)
-      const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => doneAt - d.at < HOOK_DECISION_TTL_MS)
-      prevDecs.push({
-        at: doneAt,
-        verdict: ev.verdict,
-        hookDecision: ev.hookDecision,
-        hookEvent,
-        compactHash: compactCmdHash(ev.command || command),
-        command: ev.command || command,
-        reason: ev.steer ?? ev.reason,
-      })
-      this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
-      if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
+      if (isDeniedOverride && ev.verdict === 'approve' && !this.cfg.shadow) {
+        const grants = (this.retryGrants.get(pane) ?? []).filter((g) => doneAt - g.at < RETRY_GRANT_TTL_MS)
+        grants.push({
+          at: doneAt,
+          tool,
+          compactHash: compactCmdHash(ev.command || command || tool),
+          consumed: false,
+          reason: ev.reason,
+        })
+        this.retryGrants.set(pane, grants.slice(-MAX_RETRY_GRANTS))
+      }
+      if (!isDeniedOverride) {
+        const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => doneAt - d.at < HOOK_DECISION_TTL_MS)
+        prevDecs.push({
+          at: doneAt,
+          verdict: ev.verdict,
+          hookDecision: ev.hookDecision,
+          hookEvent,
+          compactHash: compactCmdHash(ev.command || command),
+          command: ev.command || command,
+          reason: ev.steer ?? ev.reason,
+        })
+        this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
+      }
+      if (!isDeniedOverride && (ev.verdict === 'defer' || ev.verdict === 'reject_hard')) {
         this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
       }
-      if (!this.cfg.shadow) {
+      if (!this.cfg.shadow && !isDeniedOverride) {
         if (ev.verdict === 'approve' || ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
           const until = doneAt + SETTLED_GRACE_MS
           this.hookSettledUntil.set(pane, until)
@@ -976,11 +1176,11 @@ export class GateRuntime {
       }
     }
 
-    this.afterDecision('hook', pane, session, harness, profile, cwd, away, ev)
+    this.afterDecision('hook', pane, session, harness, profile, cwd, away, ev, isDeniedOverride && ev.verdict === 'approve')
 
     return Js.obj([
       Js.kv('ok', 'true'),
-      Js.kv('decision', Js.str(ev.hookDecision)),
+      Js.kv('decision', Js.str(outDecision)),
       Js.kv('verdict', Js.str(ev.verdict)),
       Js.kv('rawVerdict', Js.str(ev.rawVerdict)),
       Js.kv('reason', Js.str(ev.steer ?? ev.reason)),
@@ -1336,9 +1536,11 @@ export class GateRuntime {
       session: a.session || cached?.session || '',
       cwd: a.cwd,
       machine: paneMachine(a.pane),
+      userMachines: this.knownMachines(),
       tool: 'command',
       command: analysis.command,
       reason: analysis.reason,
+      harnessDenialReason: analysis.harnessCaution,
       truncated: analysis.truncated,
       isPermPrompt: analysis.isPermissionPrompt,
       hasOneTimeYes: Boolean(analysis.oneTimeYesKey),
@@ -1409,6 +1611,7 @@ export class GateRuntime {
     cwd: string,
     away: boolean,
     ev: GateEvaluation,
+    overrodeAutoBlock = false,
   ) {
     const at = Date.now()
     this.recordEvent({
@@ -1436,7 +1639,8 @@ export class GateRuntime {
       return
     }
     if (ev.verdict === 'approve' && source === 'hook') {
-      this.host.postReceipt(`jev approved · ${clip(ev.command, 48)}`, true, ev.reason)
+      const prefix = overrodeAutoBlock ? 'jev overrode auto-block' : 'jev approved'
+      this.host.postReceipt(`${prefix} · ${clip(ev.command, 48)}`, true, ev.reason)
     } else if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
       const title = ev.verdict === 'defer' ? 'deferred while away' : 'blocked while away'
       this.host.postNote(pane, label, title, `${clip(ev.command, 200)}\n\n${ev.reason}`)
