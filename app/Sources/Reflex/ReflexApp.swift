@@ -252,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let s = NSScreen.main { self.edge.show(on: s, y: top ? s.visibleFrame.maxY - 140 : s.visibleFrame.midY, hold: 3600) }
                 // Dev: close it again, to watch the exit.
                 if ProcessInfo.processInfo.environment["REFLEX_DEMO_HIDE"] != nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.edge.hide() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.edge.hide(force: true) }
                 }
             case "none": break
             case "onboarding":
@@ -477,8 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menuPanel = p
         }
         guard let p = menuPanel else { return }
-        if InboxModel.shared.shown { hideInbox() }
-        RailModel.shared.panel = .auto
+        hideSidePanels()
+        if let b = bar, b.isVisible { hideBar(keep: true) }
+        RailModel.shared.closeSide(clearFiltersNow: true)
         placeMenuPanel()
         MenuBarModel.shared.open = true
         p.orderFrontRegardless()
@@ -494,8 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard !model.open else { return }
             self?.menuPanel?.orderOut(nil)
-            let rail = RailModel.shared
-            rail.panel = .auto; rail.filter = ""; rail.stateFilter = nil
+            RailModel.shared.closeSide(clearFiltersNow: true)
         }
     }
 
@@ -605,15 +605,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.railY = y
             self?.placeStrip()
         }
-        edge.keepOpen = { InboxModel.shared.shown }
+        edge.keepOpen = { false }
         edge.menuOpen = { [weak self] in self?.hasOpenPopupMenu ?? false }
-        // Quiet only while the bar or the inbox actually has the keys: one
-        // left up behind another window must not deaden the edge.
+        // Quiet while the bar, inbox, desktops, or pairing panel actually has
+        // the keys: one left behind another window must not deaden the edge.
         edge.othersKey = { [weak self] in
             guard let self else { return false }
             let bar = self.bar.map { $0.isVisible && $0.isKeyWindow && self.command.shown } ?? false
-            let inbox = self.inbox.map { $0.isVisible && $0.isKeyWindow && InboxModel.shared.shown } ?? false
-            return bar || inbox
+            let inbox = self.inbox.map { $0.isVisible && $0.isKeyWindow } ?? false
+            let desktops = self.desktops.map { $0.isVisible && $0.isKeyWindow } ?? false
+            let pairing = self.pairing.map { $0.isVisible && $0.isKeyWindow } ?? false
+            return bar || inbox || desktops || pairing
+        }
+        // Only claim keyboard focus when the rail side shows an interactive
+        // surface (agent list or question card), never for the bare column.
+        edge.wantsKeys = {
+            switch Rail.side(RailModel.shared, Store.shared, otherSideOpen: Rail.otherSideOpen) {
+            case .agents, .question: return true
+            case .none, .pill: return false
+            }
         }
         edge.onReveal = { Onboarding.shared.noteEdgeReveal() }
         edge.enabled = { !Settings.shared.menuBar }
@@ -646,9 +656,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { self.placeStrip(); self.updateMouse() }
         }.store(in: &bag)
-        RailModel.shared.$panel.dropFirst().removeDuplicates().sink { [weak self] _ in
-            self?.edge.noteActivity()
-            DispatchQueue.main.async { self?.updateMouse() }
+        RailModel.shared.$panel.dropFirst().removeDuplicates().sink { [weak self] panel in
+            if panel == .agents { self?.edge.noteActivity() }
+            DispatchQueue.main.async {
+                self?.updateMouse()
+                if panel == .agents { self?.edge.syncKeysNow() }
+            }
         }.store(in: &bag)
         RailModel.shared.$filter.dropFirst().removeDuplicates().sink { [weak self] q in
             if !q.isEmpty { self?.edge.noteActivity() }
@@ -658,6 +671,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.updateMouse() }
         }.store(in: &bag)
         RailModel.shared.$sideSize.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        DesktopsModel.shared.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        DesktopsModel.shared.$cardSize.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        InboxModel.shared.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        InboxModel.shared.$size.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        Pairing.shared.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateMouse() }
+        }.store(in: &bag)
+        Pairing.shared.$cardSize.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateMouse() }
         }.store(in: &bag)
         command.$size.dropFirst().removeDuplicates().sink { [weak self] _ in
@@ -761,16 +792,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            window == nil || (window !== menuPanel && window !== status?.button?.window) {
             closeMenuPanel()
         }
-        let mine = [strip, side, railKeys, inbox, pairing].compactMap { $0 }
-        if DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false),
-           window == nil || window !== desktops {
-            hideDesktops()
-        }
-        if let window, window === desktops, DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false) {
-            hideDesktops()
+
+        // Clicks on the rail column itself are handled by the rail buttons
+        // (toggle off, switch panels, or open the ⋯ menu). Don't dismiss side
+        // panels on mouseDown here or clicking a panel's own rail icon would
+        // close it on mouseDown and immediately reopen it on mouseUp.
+        if let window, window === strip || window === railKeys { return }
+
+        // Clicks inside a visible side surface keep that surface open, while
+        // clicks landing in its transparent padding still dismiss it.
+        if let window, window === desktops {
+            if DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false) { hideDesktops() }
             return
         }
-        if let window, mine.contains(where: { $0 === window }) || window === desktops { return }
+        if let window, window === inbox {
+            if InboxModel.shared.shown, !(inboxRect()?.contains(p) ?? false) { hideInbox() }
+            return
+        }
+        if let window, window === pairing { return }
+        if let window, window === side, railRects().side?.contains(p) ?? false { return }
+
+        // Clicking anywhere else (another app, a terminal, Settings, etc.)
+        // closes Desktops, Inbox, and the rail / open agent list.
+        // (Pairing QR intentionally stays up while you pick up your phone.)
+        if DesktopsModel.shared.shown, !(desktopsRect()?.contains(p) ?? false) {
+            hideDesktops()
+        }
         if InboxModel.shared.shown, !(inboxRect()?.contains(p) ?? false) {
             hideInbox()
         }
@@ -778,10 +825,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pinned = ProcessInfo.processInfo.environment["REFLEX_SHOW"].map { ["rail", "agents", "railclick"].contains($0) } ?? false
         // Click-away uses exact visible bounds (not the generous hover deadzone)
         // so clicking just outside an open agent list immediately closes it.
-        if RailModel.shared.visible && !Settings.shared.railAlways && !pinned && !edge.containsExact(p) {
-            // The click is activating whatever it landed on; leave focus to it.
-            edge.hide(returnFocus: false)
-            closeMenuPanel()
+        if RailModel.shared.visible && !pinned && !edge.containsExact(p) {
+            if Settings.shared.railAlways {
+                // Keep the column pinned, but dismiss the open agents list.
+                if RailModel.shared.panel == .agents {
+                    RailModel.shared.closeSide()
+                    edge.releaseKeys(returnFocus: false)
+                }
+            } else {
+                // The click is activating whatever it landed on; leave focus to it.
+                RailModel.shared.closeSide()
+                edge.hide(returnFocus: false)
+                closeMenuPanel()
+            }
         }
     }
 
@@ -848,7 +904,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let column = anchored(rail.columnSize, at: rail.anchor, in: p.frame)
         var beside: NSRect?
         if let sp = side {
-            switch Rail.side(rail, Store.shared, inboxShown: InboxModel.shared.shown) {
+            switch Rail.side(rail, Store.shared, otherSideOpen: Rail.otherSideOpen) {
             case .none, .pill: break
             default: beside = anchored(rail.sideSize, at: rail.anchor, in: sp.frame)
             }
@@ -862,9 +918,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         at: RailModel.shared.tabAnchor, in: tw.frame)
     }
 
+    /// Distance from the screen's right edge to the trailing edge of every
+    /// rail-side card (Agents, Question, Inbox, Desktops, Pairing) so they all
+    /// sit along the same vertical gutter.
+    private var sideGutter: CGFloat { Settings.shared.menuBar ? 16 : Rail.columnWidth + 12 }
+
     /// The inbox's cards, at the top of its window.
     private func inboxRect() -> NSRect? {
-        guard let w = inbox, w.isVisible else { return nil }
+        guard let w = inbox, w.isVisible, InboxModel.shared.shown else { return nil }
         let m = InboxModel.shared.size
         guard m.height > 0 else { return nil }
         let h = min(m.height, w.frame.height)
@@ -873,17 +934,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The visible Desktops card inside its padded transparent panel.
     private func desktopsRect() -> NSRect? {
-        guard let w = desktops, w.isVisible else { return nil }
+        guard let w = desktops, w.isVisible, DesktopsModel.shared.shown else { return nil }
         let s = DesktopsModel.shared.cardSize
         guard s.width > 0, s.height > 0 else { return w.frame }
         let h = min(s.height, max(0, w.frame.height - 32))
         return NSRect(x: w.frame.maxX - 16 - s.width, y: w.frame.maxY - 16 - h, width: s.width, height: h)
     }
 
+    /// The visible Pairing QR card inside its padded transparent panel.
+    private func pairingRect() -> NSRect? {
+        guard let w = pairing, w.isVisible, Pairing.shared.shown else { return nil }
+        let s = Pairing.shared.cardSize
+        guard s.width > 0, s.height > 0 else { return w.frame }
+        let h = min(s.height, max(0, w.frame.height - 32))
+        return NSRect(x: w.frame.maxX - 16 - s.width, y: w.frame.midY - h / 2, width: s.width, height: h)
+    }
+
+    enum SidePanel { case inbox, desktops, pairing }
+    private var desktopsTicket = 0
+    private var inboxTicket = 0
+    private var pairingTicket = 0
+
+    /// Hide all dedicated floating panels that share the rail's side slot
+    /// (Inbox, Desktops, Pairing QR), leaving the rail column itself untouched.
+    func hideSidePanels(except keep: SidePanel? = nil) {
+        if keep != .inbox, InboxModel.shared.shown || inbox?.isVisible == true { hideInbox() }
+        if keep != .desktops, DesktopsModel.shared.shown || desktops?.isVisible == true { hideDesktops() }
+        if keep != .pairing, Pairing.shared.shown || pairing?.isVisible == true { hidePairing() }
+    }
+
+    /// Switching to the rail's Agents list: dismiss any competing side panel
+    /// and stash the Ask bar if open.
+    func prepareForRailAgents() {
+        hideSidePanels()
+        if let b = bar, b.isVisible { hideBar(keep: true) }
+    }
+
+    /// Pressing Esc in the Agents list (with an empty search filter): close
+    /// the list and return keyboard focus to the previous app.
+    func dismissRailOnEscape() {
+        RailModel.shared.closeSide()
+        edge.hide(returnFocus: true)
+    }
+
     func dismissOverlays() {
+        RailModel.shared.closeSide()
         edge.hide(returnFocus: false)
         closeMenuPanel()
-        if DesktopsModel.shared.shown { hideDesktops() }
+        hideSidePanels()
     }
 
     func noteRailActivity() {
@@ -908,6 +1006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         gate(side, r.side)
         if let ib = inbox, ib.isVisible { gate(ib, inboxRect()) }
         if let dk = desktops, dk.isVisible { gate(dk, desktopsRect()) }
+        if let pr = pairing, pr.isVisible { gate(pr, pairingRect()) }
         if let mp = menuPanel, mp.isVisible { gate(mp, menuRect()) }
     }
 
@@ -915,6 +1014,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleBar() {
         if let b = bar, b.isVisible { hideBar(keep: true); return }
+        dismissOverlays()
         if bar == nil {
             let p = Panels.floating(CommandBar(model: command), size: NSSize(width: 720, height: 560), key: true)
             p.onEscape = { [weak self] in self?.command.escape() }
@@ -975,8 +1075,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// From the rail: close it without handing the keys back, then open the
     /// bar (pinned to an agent, when one was picked).
     func openBar(pinned: AgentInfo?) {
-        edge.hide(returnFocus: false)
-        closeMenuPanel()
+        dismissOverlays()
         if let b = bar, b.isVisible { b.makeKey() } else { toggleBar() }
         if let a = pinned { command.target = a.pane }
     }
@@ -1001,49 +1100,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Take Reflex with you — a one-time QR beside the rail
 
-    @objc func checkForUpdates() { Updater.check() }
+    @objc func checkForUpdates() {
+        dismissOverlays()
+        Updater.check()
+    }
 
     @objc func showPairing() {
         if Pairing.shared.shown { hidePairing(); return }
+        RailModel.shared.closeSide()
         edge.hide(returnFocus: false)
         closeMenuPanel()
-        if InboxModel.shared.shown { hideInbox() }
-        if DesktopsModel.shared.shown { hideDesktops() }
+        if let b = bar, b.isVisible { hideBar(keep: true) }
+        hideSidePanels(except: .pairing)
         if pairing == nil {
             let view = PairingHost(done: { [weak self] in self?.hidePairing() })
-            let p = Panels.floating(view, size: NSSize(width: 340, height: 560), key: true)
+            let p = Panels.floating(view, size: NSSize(width: 332, height: 560), key: true)
             p.onEscape = { [weak self] in self?.hidePairing() }
             pairing = p
         }
         guard let w = pairing else { return }
+        pairingTicket += 1
+        let ticket = pairingTicket
         let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
         let y = min(max((railY ?? s.midY) - 280, s.minY), s.maxY - 560)
-        w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 340, y: y, width: 340, height: 560), display: true)
+        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 332).rounded(), y: y.rounded(), width: 332, height: 560), display: true)
+        TailnetState.shared.refresh()
         Pairing.shared.start()
         w.contentView?.layoutSubtreeIfNeeded()
         w.displayIfNeeded()
-        AppDelegate.activateSelf()
-        w.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { Pairing.shared.shown = true }
+        w.ignoresMouseEvents = false
+        w.orderFrontRegardless()
+        w.makeKey()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pairingTicket == ticket else { return }
+            Pairing.shared.shown = true
+            self.updateMouse()
+        }
     }
 
     private func hidePairing() {
+        pairingTicket += 1
+        let ticket = pairingTicket
         Pairing.shared.shown = false
         Pairing.shared.stop()
+        if RailModel.shared.hoverDot != nil { RailModel.shared.hoverDot = nil }
+        if let w = pairing {
+            w.ignoresMouseEvents = true
+            if w.isKeyWindow { w.resignKey() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
-            if !Pairing.shared.shown {
-                self?.pairing?.orderOut(nil)
-                Pairing.shared.reset()
-            }
+            guard let self, self.pairingTicket == ticket, !Pairing.shared.shown else { return }
+            self.pairing?.orderOut(nil)
+            Pairing.shared.reset()
         }
     }
 
     @objc func showDesktops() {
         if DesktopsModel.shared.shown { hideDesktops(); return }
+        RailModel.shared.closeSide()
         edge.hide(returnFocus: false)
         closeMenuPanel()
-        if InboxModel.shared.shown { hideInbox() }
-        if Pairing.shared.shown { hidePairing() }
+        if let b = bar, b.isVisible { hideBar(keep: true) }
+        hideSidePanels(except: .desktops)
         if desktops == nil {
             let view = DesktopsHost(
                 openQR: { [weak self] in self?.showPairing() },
@@ -1058,20 +1176,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             desktops = p
         }
         guard let w = desktops else { return }
+        desktopsTicket += 1
+        let ticket = desktopsTicket
         let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
         let y = min(max((railY ?? s.midY) - 290, s.minY), s.maxY - 580)
-        w.setFrame(NSRect(x: s.maxX - Rail.columnWidth - 12 - 412, y: y, width: 412, height: 580), display: true)
-        DesktopsModel.shared.refresh()
-        AppDelegate.activateSelf()
-        w.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { DesktopsModel.shared.shown = true }
+        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 412).rounded(), y: y.rounded(), width: 412, height: 580), display: true)
+        DesktopsModel.shared.startPolling()
+        w.ignoresMouseEvents = false
+        w.orderFrontRegardless()
+        w.makeKey()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.desktopsTicket == ticket else { return }
+            DesktopsModel.shared.shown = true
+            self.updateMouse()
+        }
     }
 
     private func hideDesktops() {
+        desktopsTicket += 1
+        let ticket = desktopsTicket
         DesktopsModel.shared.shown = false
         DesktopsModel.shared.stopPolling()
+        if RailModel.shared.hoverDot != nil { RailModel.shared.hoverDot = nil }
+        if let w = desktops {
+            w.ignoresMouseEvents = true
+            if w.isKeyWindow { w.resignKey() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
-            if !DesktopsModel.shared.shown { self?.desktops?.orderOut(nil) }
+            guard let self, self.desktopsTicket == ticket, !DesktopsModel.shared.shown else { return }
+            self.desktops?.orderOut(nil)
         }
     }
 
@@ -1085,32 +1218,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             p.onEscape = { [weak self] in self?.hideInbox() }
             inbox = p
         }
-        if inbox!.isVisible && InboxModel.shared.shown { hideInbox(); return }
+        if InboxModel.shared.shown { hideInbox(); return }
+        RailModel.shared.closeSide()
         edge.hide(returnFocus: false)
         closeMenuPanel()
-        InboxModel.shared.maxList = inboxMaxHeight - 120
-        placeInbox()
-        inbox!.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { InboxModel.shared.shown = true }
+        if let b = bar, b.isVisible { hideBar(keep: true) }
+        hideSidePanels(except: .inbox)
+        guard let w = inbox else { return }
+        inboxTicket += 1
+        let ticket = inboxTicket
+        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
+        InboxModel.shared.maxList = inboxMaxHeight(in: s) - 120
+        placeInbox(in: s)
+        w.ignoresMouseEvents = false
+        w.orderFrontRegardless()
+        w.makeKey()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.inboxTicket == ticket else { return }
+            InboxModel.shared.shown = true
+            self.updateMouse()
+        }
     }
 
-    private var inboxMaxHeight: CGFloat { min(760, Panels.screen.height * 0.86) }
+    private func inboxMaxHeight(in s: NSRect) -> CGFloat { min(760, s.height * 0.86) }
 
     /// Beside the rail: a window as tall as the inbox may grow, placed once
     /// as it opens; the cards sit at its top and it never resizes under them.
-    private func placeInbox() {
+    private func placeInbox(in s: NSRect) {
         guard let w = inbox else { return }
-        let s = Panels.screen
-        let h = inboxMaxHeight
-        let f = NSRect(x: (s.maxX - Rail.columnWidth - 16 - InboxView.width).rounded(), y: (s.midY - h / 2).rounded(),
+        let h = inboxMaxHeight(in: s)
+        let f = NSRect(x: (s.maxX - sideGutter - InboxView.width).rounded(), y: (s.midY - h / 2).rounded(),
                        width: InboxView.width, height: h.rounded())
         if w.frame != f { w.setFrame(f, display: true) }
     }
 
     private func hideInbox() {
+        inboxTicket += 1
+        let ticket = inboxTicket
         InboxModel.shared.shown = false
+        if RailModel.shared.hoverDot != nil { RailModel.shared.hoverDot = nil }
+        if let w = inbox {
+            w.ignoresMouseEvents = true
+            if w.isKeyWindow { w.resignKey() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
-            if !InboxModel.shared.shown { self?.inbox?.orderOut(nil) }
+            guard let self, self.inboxTicket == ticket, !InboxModel.shared.shown else { return }
+            self.inbox?.orderOut(nil)
         }
     }
 
@@ -1183,15 +1336,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showPane(_ pane: String) {
         // A background session's note: attach it in herdr (then it is a pane).
         if pane.hasPrefix("bg:") {
-            if InboxModel.shared.shown { hideInbox() }
+            dismissOverlays()
             BackgroundWatch.open(pane)
             return
         }
         Recents.shared.touch(pane)
         Store.shared.seen(pane)
-        edge.hide(returnFocus: false)
-        closeMenuPanel()
-        if InboxModel.shared.shown { hideInbox() }
+        dismissOverlays()
         // The bar goes first, at once: left to fade while still key, it would
         // hand focus back to the app it came from as it left.
         // A request still being written waits for you; one just sent is done with.
@@ -1258,8 +1409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openGuide() { showOnboarding() }
 
     func showOnboarding(at step: Onboarding.Step = .welcome) {
-        edge.hide(returnFocus: false)
-        closeMenuPanel()
+        dismissOverlays()
         if onboarding == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 600),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -1290,8 +1440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showAbout() { showSettings(pane: .about) }
 
     func showSettings(pane: SettingsPane?) {
-        edge.hide(returnFocus: false)
-        closeMenuPanel()
+        dismissOverlays()
         if let pane { SettingsNav.shared.pane = pane }
         if settings == nil {
             let host = NSHostingController(rootView: SettingsView())

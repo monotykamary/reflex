@@ -42,6 +42,41 @@ final class RailModel: ObservableObject {
     @Published var anchor: CGFloat = 400
     /// The same for the edge tab, which stays where the rail last was.
     @Published var tabAnchor: CGFloat = 400
+
+    private var sideResetTicket = 0
+
+    /// Put away the agent list / hover pill immediately, deferring filter
+    /// cleanup until after the exit fade so a filtered list never flashes
+    /// unfiltered rows mid-fade.
+    func closeSide(clearFiltersNow: Bool = false) {
+        sideResetTicket += 1
+        let ticket = sideResetTicket
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { hoverDot = nil }
+        if panel != .auto { panel = .auto }
+        if clearFiltersNow || (filter.isEmpty && stateFilter == nil) {
+            if !filter.isEmpty { filter = "" }
+            if stateFilter != nil { stateFilter = nil }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.sideResetTicket == ticket, self.panel != .agents else { return }
+            self.filter = ""
+            self.stateFilter = nil
+        }
+    }
+
+    /// Open the agent list freshly (no stale search/state filter, no hover pill).
+    func openAgents() {
+        sideResetTicket += 1
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { hoverDot = nil }
+        if !filter.isEmpty { filter = "" }
+        if stateFilter != nil { stateFilter = nil }
+        if panel != .agents { panel = .agents }
+    }
 }
 
 /// Puts each child at the trailing edge with its centre `y` points from the
@@ -297,6 +332,7 @@ struct EdgeTabShape: InsettableShape {
 
 private struct RoundButton<Label: View>: View {
     var help: String
+    var active: Bool = false
     var action: () -> Void
     @ViewBuilder var label: Label
     var body: some View {
@@ -304,9 +340,16 @@ private struct RoundButton<Label: View>: View {
             label
                 .frame(width: 40, height: 40)
                 .raySurface(Circle())
+                .overlay {
+                    if active {
+                        Circle().fill(Color.primary.opacity(0.14))
+                        Circle().strokeBorder(Color.primary.opacity(0.24), lineWidth: 1)
+                    }
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(Pressable())
+        .animation(Motion.micro, value: active)
         .help(help)
     }
 }
@@ -315,18 +358,27 @@ private struct RoundButton<Label: View>: View {
 private struct PillButton: View {
     var symbol: String
     var help: String
+    var active: Bool = false
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(hover ? Ink.text : Ink.dim)
+                .foregroundStyle(active || hover ? Ink.text : Ink.dim)
                 .frame(width: 40, height: 34)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.primary.opacity(0.16))
+                            .frame(width: 32, height: 28)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
         .onHover { h in withAnimation(Motion.micro) { hover = h } }
+        .animation(Motion.micro, value: active)
         .help(help)
     }
 }
@@ -428,10 +480,16 @@ extension Rail {
         return q.indices.contains(rail.cardIndex) ? q[rail.cardIndex] : q.first
     }
 
+    /// Whether any dedicated floating panel beside the rail (Inbox, Desktops,
+    /// or Pairing QR) is currently open.
+    @MainActor static var otherSideOpen: Bool {
+        InboxModel.shared.shown || DesktopsModel.shared.shown || Pairing.shared.shown
+    }
+
     /// The waiting question; every agent only once you click the dots; a
-    /// pill while a dot is hovered; nothing while the inbox is open.
-    @MainActor static func side(_ rail: RailModel, _ store: Store, inboxShown: Bool) -> RailSideMode {
-        guard rail.visible, !inboxShown else { return .none }
+    /// pill while a dot is hovered; nothing while Inbox, Desktops, or Pairing is open.
+    @MainActor static func side(_ rail: RailModel, _ store: Store, otherSideOpen: Bool) -> RailSideMode {
+        guard rail.visible, !otherSideOpen else { return .none }
         let agents = store.state.agents
         if rail.panel == .agents && !(agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) { return .agents }
         let rows = dotRows(store)
@@ -450,7 +508,12 @@ extension Rail {
     @MainActor static func key(_ press: KeyPress) -> KeyPress.Result {
         let rail = RailModel.shared
         guard rail.visible else { return .ignored }
-        return key(press, mode: side(rail, Store.shared, inboxShown: InboxModel.shared.shown))
+        let mode = side(rail, Store.shared, otherSideOpen: otherSideOpen)
+        if mode == .agents && press.key == .escape && rail.filter.isEmpty {
+            AppDelegate.current?.dismissRailOnEscape()
+            return .handled
+        }
+        return key(press, mode: mode)
     }
 
     /// The same, for whatever shows the question or the list (the menu bar's panel too).
@@ -486,9 +549,16 @@ extension Rail {
         guard mods.isEmpty else { return false }
         let rail = RailModel.shared
         guard rail.visible else { return false }
-        let mode = side(rail, Store.shared, inboxShown: InboxModel.shared.shown)
+        let mode = side(rail, Store.shared, otherSideOpen: otherSideOpen)
         if mode == .agents {
-            if e.keyCode == 53 { rail.filter = ""; return true }
+            if e.keyCode == 53 {
+                if !rail.filter.isEmpty {
+                    rail.filter = ""
+                } else {
+                    AppDelegate.current?.dismissRailOnEscape()
+                }
+                return true
+            }
             if e.keyCode == 51 { if !rail.filter.isEmpty { rail.filter.removeLast() }; return true }
             let c = e.characters ?? ""
             if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
@@ -527,6 +597,8 @@ struct Rail: View {
     @ObservedObject var rail = RailModel.shared
     @ObservedObject var settings = Settings.shared
     @ObservedObject var inbox = InboxModel.shared
+    @ObservedObject var desktops = DesktopsModel.shared
+    @ObservedObject var pairing = Pairing.shared
     @ObservedObject var updater = Updater.shared
     @ObservedObject var tools = Onboarding.shared
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -539,7 +611,8 @@ struct Rail: View {
     var openDesktops: () -> Void
     var quit: () -> Void
 
-    private var side: RailSideMode { Rail.side(rail, store, inboxShown: inbox.shown) }
+    private var otherSideOpen: Bool { inbox.shown || desktops.shown || pairing.shown }
+    private var side: RailSideMode { Rail.side(rail, store, otherSideOpen: otherSideOpen) }
 
     var body: some View {
         GlassEffectContainer(spacing: 14) {
@@ -574,7 +647,7 @@ struct Rail: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !rail.visible else { return }
-                rail.panel = .auto; rail.hoverDot = nil; rail.filter = ""; rail.stateFilter = nil
+                rail.closeSide(clearFiltersNow: true)
             }
         }
     }
@@ -584,7 +657,6 @@ struct Rail: View {
     /// Every agent, whichever row was clicked: the chips and typing are what
     /// narrow the list. A row again puts it away.
     private func open(_ row: RailDot) {
-        rail.stateFilter = nil
         toggleAgents()
     }
 
@@ -597,19 +669,26 @@ struct Rail: View {
     }
 
     private func toggleAgents() {
-        if inbox.shown { InboxModel.shared.shown = false }
-        let next: RailModel.Panel = side == .agents ? .auto : .agents
-        // The pill goes at once, unanimated, so it never sits over the list
-        // as the list comes in; then the list animates in on its own.
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) { rail.hoverDot = nil }
-        DispatchQueue.main.async { rail.panel = next }
+        let opening = side != .agents
+        if opening {
+            AppDelegate.current?.prepareForRailAgents()
+            // The pill goes at once, unanimated, so it never sits over the list
+            // as the list comes in; then the list animates in on its own.
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { rail.hoverDot = nil }
+            DispatchQueue.main.async {
+                guard !Rail.otherSideOpen else { return }
+                rail.openAgents()
+            }
+        } else {
+            rail.closeSide()
+        }
     }
 
     private var column: some View {
         VStack(spacing: 10) {
-            RoundButton(help: "Inbox", action: openInbox) {
+            RoundButton(help: inbox.shown ? "Hide inbox" : "Inbox", active: inbox.shown, action: openInbox) {
                 Image(systemName: "tray").font(.system(size: 15)).foregroundStyle(Ink.text)
             }
             .overlay(alignment: .topTrailing) {
@@ -651,7 +730,7 @@ struct Rail: View {
                         .buttonStyle(Pressable())
                         .onHover { h in
                             if h {
-                                rail.hoverDot = row.id
+                                if !otherSideOpen { rail.hoverDot = row.id }
                             } else {
                                 // A beat before letting go: sliding to the next dot
                                 // moves the pill instead of dropping and redrawing it.
@@ -665,12 +744,20 @@ struct Rail: View {
                 }
                 .padding(.vertical, Rail.dotsPad(store.state.agents, starting: store.starting))
                 .raySurface(Capsule())
+                .overlay {
+                    if side == .agents {
+                        Capsule().fill(Color.primary.opacity(0.1))
+                        Capsule().strokeBorder(Color.primary.opacity(0.24), lineWidth: 1)
+                    }
+                }
+                .animation(Motion.micro, value: side == .agents)
                 .help(side == .agents ? "Hide agents" : "Show agents")
             }
 
             VStack(spacing: 0) {
                 PillButton(symbol: "sparkle", help: "Ask (⌥⌥)") { openBar(nil) }
-                PillButton(symbol: "display", help: "Desktops & Stream a Mac", action: openDesktops)
+                PillButton(symbol: "display", help: desktops.shown ? "Hide desktops" : "Desktops & Stream a Mac",
+                           active: desktops.shown || pairing.shown, action: openDesktops)
                 PillButton(symbol: "gearshape", help: "Settings", action: openSettings)
             }
             .padding(.vertical, 4)
@@ -679,7 +766,7 @@ struct Rail: View {
             if updater.pending != nil || !tools.updates.isEmpty {
                 // Reflex's own update first; herdr's and jev-fabric's are in Setup.
                 RoundButton(help: updater.pending.map { "Update to \($0)" } ?? tools.updates.map(\.title).joined(separator: "\n"),
-                            action: { if updater.pending != nil { Updater.check() } else { AppDelegate.current?.showSettings(pane: .setup) } }) {
+                            action: { if updater.pending != nil { AppDelegate.current?.checkForUpdates() } else { AppDelegate.current?.showSettings(pane: .setup) } }) {
                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 17)).foregroundStyle(Tone.done)
                 }
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
@@ -800,7 +887,7 @@ struct MoreMenuButton: View {
         }
 
         if Updater.available {
-            menu.addItem(makeItem(Updater.shared.menuTitle) { Updater.check() })
+            menu.addItem(makeItem(Updater.shared.menuTitle) { AppDelegate.current?.checkForUpdates() ?? Updater.check() })
         }
         for u in Onboarding.shared.updates {
             menu.addItem(makeItem(u.menuTitle) { Onboarding.shared.perform(u) })
@@ -881,12 +968,15 @@ struct RailSide: View {
     @ObservedObject var archive = SessionArchive.shared
     @ObservedObject var rail = RailModel.shared
     @ObservedObject var inbox = InboxModel.shared
+    @ObservedObject var desktops = DesktopsModel.shared
+    @ObservedObject var pairing = Pairing.shared
     @Environment(\.accessibilityReduceMotion) private var reduce
     var openAgent: (AgentInfo) -> Void
     var openBar: (AgentInfo?) -> Void
     var reveal: (AgentInfo) -> Void
 
-    private var mode: RailSideMode { Rail.side(rail, store, inboxShown: inbox.shown) }
+    private var otherSideOpen: Bool { inbox.shown || desktops.shown || pairing.shown }
+    private var mode: RailSideMode { Rail.side(rail, store, otherSideOpen: otherSideOpen) }
     private var questions: [ItemInfo] { Rail.questions(store.state.inbox) }
 
     var body: some View {
@@ -901,7 +991,7 @@ struct RailSide: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(Motion.enter, value: mode)
+        .animation(mode == .none ? Motion.exit : Motion.enter, value: mode)
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { Rail.key($0) }
@@ -916,7 +1006,7 @@ struct RailSide: View {
                                  agent: store.state.agents.first { $0.pane == q.pane },
                                  pending: store.state.pending.first { $0.item == q.id },
                                  openAgent: openAgent,
-                                 showAgents: store.state.agents.isEmpty ? nil : { rail.panel = .agents })
+                                 showAgents: (store.state.agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) ? nil : { rail.openAgents() })
                     KeyHint(keys: q.options.map(\.key).filter { $0 != "⇥" })
                 }
                 .transition(.surface(reduce: reduce))

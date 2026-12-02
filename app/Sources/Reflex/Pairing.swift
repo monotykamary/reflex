@@ -11,6 +11,7 @@ final class Pairing: ObservableObject {
     enum Phase: Equatable { case preparing, ready(url: String), paired, expired, failed(String) }
     @Published private(set) var phase: Phase = .preparing
     @Published var shown = false
+    @Published var cardSize: CGSize = .zero
 
     static let lifetime: TimeInterval = 600
     private var file: URL { Settings.supportDir.appendingPathComponent("pair.txt") }
@@ -171,6 +172,7 @@ struct PairingCard: View {
         .padding(20)
         .frame(width: 300)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { pairing.cardSize = $0 }
         .onAppear { tailnet.refresh() }
     }
 
@@ -196,7 +198,7 @@ struct PairingHost: View {
     var body: some View {
         PairingCard(done: done)
             .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .opacity(pairing.shown ? 1 : 0)
             .scaleEffect(pairing.shown || reduce ? 1 : 0.97, anchor: .trailing)
             .offset(x: pairing.shown || reduce ? 0 : 14)

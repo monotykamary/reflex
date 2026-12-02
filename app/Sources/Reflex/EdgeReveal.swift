@@ -87,8 +87,12 @@ final class EdgeReveal {
     var keepOpen: () -> Bool = { false }
     /// A popup menu, submenu, or context menu owned by Reflex is open.
     var menuOpen: () -> Bool = { false }
-    /// Another Reflex panel (the bar, the inbox) has the keys: leave them there.
+    /// Another Reflex panel (the bar, inbox, desktops, pairing) has the keys: leave them there.
     var othersKey: () -> Bool = { false }
+    /// Whether the rail currently shows an interactive side surface (agent list
+    /// or question card) that handles keyboard input. Keeps a pinned rail from
+    /// stealing keys when the pointer merely brushes past the bare column.
+    var wantsKeys: () -> Bool = { true }
     var onReveal: () -> Void = {}
     /// Off while the rail lives in the menu bar.
     var enabled: () -> Bool = { true }
@@ -101,12 +105,14 @@ final class EdgeReveal {
 
     /// Pure focus action for one rail tick: acquire keys on entering visible
     /// content, hold keys across gaps/deadzone/search shrink, and never fight
-    /// an open popup menu or the Ask bar / inbox.
+    /// an open popup menu or the Ask bar / inbox / desktops / pairing.
     enum KeyAction: Equatable { case hold, acquire, release }
 
     static func keyAction(under: Bool, near: Bool, keepOpen: Bool, menuOpen: Bool,
-                          othersKey: Bool, filtering: Bool, oursKey: Bool) -> KeyAction {
+                          othersKey: Bool, filtering: Bool, oursKey: Bool,
+                          wantsKeys: Bool = true) -> KeyAction {
         if menuOpen || othersKey { return .hold }
+        if !wantsKeys { return oursKey ? .release : .hold }
         if under { return oursKey ? .hold : .acquire }
         if oursKey {
             if near || keepOpen || filtering { return .hold }
@@ -158,7 +164,7 @@ final class EdgeReveal {
         if debugDwell { return }
         let rail = RailModel.shared
         guard enabled() else {
-            if rail.visible { hide() }
+            if rail.visible { hide(force: true) }
             if dwellStart != nil || rail.dwell != 0 { dwellStart = nil; rail.dwell = 0 }
             return
         }
@@ -173,14 +179,13 @@ final class EdgeReveal {
             }
         }
         if let s = screen(at: p), covered.contains(where: { $0 === s }) {
-            if rail.visible, !keepOpen() { hide() }
+            if rail.visible, !keepOpen() { hide(force: true) }
             if dwellStart != nil || rail.dwell != 0 { dwellStart = nil; rail.dwell = 0 }
             tabHoverAt = nil
             return
         }
         if Settings.shared.railAlways {
             if !rail.visible, let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) { show(on: s, y: y) }
-            return
         }
         if rail.visible {
             let currentRects = rects()
@@ -202,9 +207,10 @@ final class EdgeReveal {
             let hovering = under || menu || debugHover
             if rail.hovering != hovering { rail.hovering = hovering }
             takeKeys(under: under, near: isNear, keepOpen: stay, menuOpen: menu, filtering: filtering)
-            if !menu && now > holdUntil { hide() }
+            if !Settings.shared.railAlways && !menu && now > holdUntil { hide() }
             return
         }
+        if Settings.shared.railAlways { return }
         // The bar or inbox is up: the edge stays quiet.
         if othersKey() {
             if dwellStart != nil || rail.dwell != 0 { dwellStart = nil; rail.dwell = 0 }
@@ -252,7 +258,8 @@ final class EdgeReveal {
         }
         let oursKey = ours.contains(where: \.isKeyWindow)
         switch EdgeReveal.keyAction(under: under, near: near, keepOpen: keepOpen, menuOpen: menuOpen,
-                                    othersKey: false, filtering: filtering, oursKey: oursKey) {
+                                    othersKey: false, filtering: filtering, oursKey: oursKey,
+                                    wantsKeys: wantsKeys()) {
         case .acquire:
             let front = NSWorkspace.shared.frontmostApplication
             lent = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -267,6 +274,20 @@ final class EdgeReveal {
         }
     }
 
+    /// Re-evaluate key focus immediately (e.g. right after clicking the agent
+    /// dots so typing works without waiting for the next 33 ms timer tick).
+    func syncKeysNow() {
+        let rail = RailModel.shared
+        guard rail.visible, enabled() else { return }
+        let p = NSEvent.mouseLocation
+        let currentRects = rects()
+        let under = currentRects.contains { $0.contains(p) }
+        let isNear = under || near(p)
+        let menu = menuOpen()
+        let filtering = rail.panel == .agents && !rail.filter.isEmpty
+        takeKeys(under: under, near: isNear, keepOpen: keepOpen() || menu, menuOpen: menu, filtering: filtering)
+    }
+
     private var ours: [NSWindow] { [panel(), side(), keys()].compactMap { $0 } }
 
     /// Immediately re-evaluate fullscreen coverage (e.g. when a streamed Mac
@@ -275,7 +296,7 @@ final class EdgeReveal {
         let own = ownFullScreen()
         if !own.isEmpty {
             cover(own)
-            if RailModel.shared.visible, !keepOpen() { hide(returnFocus: false) }
+            if RailModel.shared.visible, !keepOpen() { hide(returnFocus: false, force: true) }
         }
         coveredAt = 0
         let frames = NSScreen.screens.map(\.frame), me = ProcessInfo.processInfo.processIdentifier
@@ -304,6 +325,18 @@ final class EdgeReveal {
         lent = nil
     }
 
+    /// Release keyboard focus from the rail's key panel without hiding the
+    /// rail column (used when dismissing the agents list in pinned rail mode).
+    func releaseKeys(returnFocus: Bool = true) {
+        filterBounds = nil
+        if returnFocus {
+            returnKeys()
+        } else {
+            if let w = ours.first(where: \.isKeyWindow) { w.resignKey() }
+            lent = nil
+        }
+    }
+
     private func screen(at p: NSPoint) -> NSScreen? {
         NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) }
     }
@@ -330,13 +363,14 @@ final class EdgeReveal {
 
     /// Close the rail. Pass `returnFocus: false` when another Reflex panel is
     /// about to take the keys, so the app the rail borrowed them from does not
-    /// snatch them back.
-    func hide(returnFocus: Bool = true) {
+    /// snatch them back. When "Keep the rail open" (`railAlways`) is on and
+    /// `force` is false, keep the button column steady and only release keys.
+    func hide(returnFocus: Bool = true, force: Bool = false) {
         let rail = RailModel.shared
         guard rail.visible else { return }
-        filterBounds = nil
-        if returnFocus { returnKeys() } else { lent = nil }
+        releaseKeys(returnFocus: returnFocus)
         rail.hovering = false
+        if Settings.shared.railAlways && !force { return }
         rail.visible = false
     }
 

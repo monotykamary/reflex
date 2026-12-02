@@ -104,7 +104,7 @@ struct MenuBarPanel: View {
                                  agent: store.state.agents.first { $0.pane == q.pane },
                                  pending: store.state.pending.first { $0.item == q.id },
                                  openAgent: openAgent,
-                                 showAgents: store.state.agents.isEmpty ? nil : { rail.panel = .agents })
+                                 showAgents: (store.state.agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) ? nil : { rail.openAgents() })
                     KeyHint(keys: q.options.map(\.key).filter { $0 != "⇥" })
                 }
                 .transition(.surface(reduce: reduce))
