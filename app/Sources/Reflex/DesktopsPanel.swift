@@ -304,7 +304,6 @@ struct DesktopsCard: View {
         .frame(width: 376)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { model.cardSize = $0 }
-        .onAppear { model.startPolling() }
         .onDisappear { model.stopPolling() }
     }
 

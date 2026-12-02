@@ -118,6 +118,43 @@ func runTests() {
     check(!EdgeReveal.isInsideExact(strandedPoint, rects: [column, sideShrunk]),
           "clicking outside shrunk agent list closes it immediately (does not use filterBounds)")
 
+    // 8. Bare rail column (wantsKeys == false) never steals focus, and closing agents/question releases keys
+    check(
+        EdgeReveal.keyAction(under: true, near: true, keepOpen: false, menuOpen: false,
+                             othersKey: false, filtering: false, oursKey: false, wantsKeys: false) == .hold,
+        "hovering bare rail column without agents or question never steals keyboard focus"
+    )
+    check(
+        EdgeReveal.keyAction(under: true, near: true, keepOpen: false, menuOpen: false,
+                             othersKey: false, filtering: false, oursKey: true, wantsKeys: false) == .release,
+        "closing agents list or answering last question releases railKeys back to previous app"
+    )
+    check(
+        EdgeReveal.keyAction(under: true, near: true, keepOpen: false, menuOpen: false,
+                             othersKey: true, filtering: false, oursKey: true, wantsKeys: false) == .hold,
+        "opening Desktops, Inbox, Pairing, or Ask bar holds without reactivating background app"
+    )
+
+    // 9. Pinned rail (`railAlways == true`): hide() keeps the column steady unless forced (fullscreen / menu bar)
+    let reveal = EdgeReveal()
+    Settings.shared.railAlways = true
+    RailModel.shared.visible = true
+    RailModel.shared.hovering = true
+    reveal.hide(returnFocus: false)
+    check(RailModel.shared.visible == true,
+          "hide() with railAlways keeps column visible (no 33 ms blink when opening Desktops/Inbox)")
+    check(RailModel.shared.hovering == false,
+          "hide() with railAlways still clears hovering state")
+    reveal.hide(returnFocus: false, force: true)
+    check(RailModel.shared.visible == false,
+          "hide(force: true) hides pinned rail for fullscreen or menu bar mode")
+
+    Settings.shared.railAlways = false
+    RailModel.shared.visible = true
+    reveal.hide(returnFocus: false)
+    check(RailModel.shared.visible == false,
+          "hide() with auto-hide rail closes the rail normally")
+
     print("Rail focus & menu deadzone: all checks passed")
 }
 
