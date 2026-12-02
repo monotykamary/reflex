@@ -65,7 +65,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.current = self
         Daemon.shared.start()
         Machines.shared.start()
-        // reflexd asks the app for herdr-core screens the phone shows.
+        // reflexd asks the app for herdr-core screens the phone shows, and to
+        // wake paused sandboxes when an answer or terminal open arrives remotely.
+        PhoneScreens.shared.onWake = { machine in
+            try await BoatLifetime.shared.wake(machine)
+        }
+        PhoneScreens.shared.onActivity = { machine in
+            BoatLifetime.shared.noteActivity(on: machine)
+        }
         AppLink.shared.start()
         RemoteIndex.shared.start()
         Store.shared.start()
@@ -1341,6 +1348,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Recents.shared.touch(pane)
+        // Opening a terminal on a paused/stopped sandbox automatically resumes it.
+        let paneMachine = Machines.machine(of: pane)
+        if !paneMachine.isEmpty, Sandbox.of(paneMachine) != nil, BoatLifetime.shared.needsWake(paneMachine) {
+            BoatLifetime.shared.resume(paneMachine)
+        }
         Store.shared.seen(pane)
         dismissOverlays()
         // The bar goes first, at once: left to fade while still key, it would

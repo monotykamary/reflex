@@ -128,19 +128,42 @@ record() { echo "$DIR/machines/$1"; }
 provider_of_id() { case $1 in m_*) echo instabox ;; *) echo boat ;; esac; }
 boat_id() { [ -f "$(record "$1")" ] && sed -n 1p "$(record "$1")"; }
 ours() { [ -f "$(record "$1")" ]; }
+# Default idle window (seconds) for an instabox box: 10m for lanes, 15m for others.
+instabox_ttl() { case $1 in lane-*) echo 600 ;; *) echo 900 ;; esac; }
 # How herdr-core here reaches a machine (its --via command).
 target_of() { # target_of NAME
   hc machine ls --json 2>/dev/null | NAME=$1 perl -MJSON::PP -0777 -ne '
     for (@{ JSON::PP->new->decode($_)->{machines} // [] }) { if ($_->{name} eq $ENV{NAME}) { print $_->{target} // ""; exit 0 } }
     exit 1'
 }
-# A sandbox this Mac looks after (boat's or instabox's): one it made, or one
-# another Mac shared (so it stays up, and comes back, with that Mac off). Its id.
-sandbox_id() { # sandbox_id NAME
-  if ours "$1"; then boat_id "$1"; return; fi
-  [ -f "$DIR/shared/$1" ] || return 1
+# A sandbox this Mac looks after: one it made, one another Mac shared, or any
+# instabox box added to herdr-core (`instabox ssh ID-OR-NAME`). Sets _sp
+# (instabox|boat) and _sid (id or instabox box name).
+sandbox_info() { # sandbox_info NAME
+  _sp="" _sid=""
+  if ours "$1"; then
+    _sid=$(boat_id "$1")
+    [ -n "$_sid" ] || return 1
+    _sp=$(provider_of_id "$_sid")
+    return 0
+  fi
   _st=$(target_of "$1") || return 1
-  printf '%s' "$_st" | perl -ne 'print $1 // $2 if /boat ssh (bx_\w+)|instabox ssh (m_\w+)/' | grep . || return 1
+  _ib=$(printf '%s' "$_st" | perl -ne 'print $1 if /(?:^|\s)\S*instabox\s+ssh\s+([A-Za-z0-9._-]+)/' | head -n 1)
+  if [ -n "$_ib" ]; then
+    _sp=instabox _sid=$_ib
+    return 0
+  fi
+  [ -f "$DIR/shared/$1" ] || return 1
+  _bx=$(printf '%s' "$_st" | perl -ne 'print $1 if /(?:^|\s)\S*boat\s+ssh\s+(bx_\w+)/' | head -n 1)
+  if [ -n "$_bx" ]; then
+    _sp=boat _sid=$_bx
+    return 0
+  fi
+  return 1
+}
+sandbox_id() { # sandbox_id NAME
+  sandbox_info "$1" || return 1
+  printf '%s' "$_sid"
 }
 
 # Run a shell line there, stdin passed through, its exit code back. "."
@@ -220,9 +243,9 @@ instabox_size() {
 UNTIL='mkdir -p "$HOME/.reflex" && echo $(( $(date +%s) + $1 )) > "$HOME/.reflex/until"'
 
 machine_new() {
-  # An hour: Reflex renews it while an agent there works, so the hour
-  # starts when the machine goes idle (and when Reflex isn't watching).
-  from="" type="" name="" ttl=3600 tmpl=0 meta="" idle=30m
+  # Idle window: 15m for instabox boxes (10m for lanes), 1h for boat sandboxes.
+  # Reflex renews it while an agent works or a user types there.
+  from="" type="" name="" ttl="" tmpl=0 meta="" idle=""
   while [ $# -gt 0 ]; do
     case $1 in
       --provider) PROVIDER=$2; shift 2 ;;
@@ -242,14 +265,24 @@ machine_new() {
     instabox)
       command -v instabox >/dev/null || die "the instabox CLI isn't installed (https://instabox.sh)"
       sz=$(instabox_size "$type") || exit 1
+      idle=${idle:-${REFLEX_INSTABOX_IDLE:-15m}}
+      ttl=${ttl:-$(instabox_ttl "${name:-}")}
       say "Starting an instabox box${from:+ from $from}..."
-      # Its own idle pause stays on (30 minutes): with no Mac connected it
-      # pauses itself; while one is, Reflex pauses it (machine lapse).
+      # Its own idle pause stays on (15m default, 10m for lanes; free plan falls
+      # back to instabox's 30m default): with no Mac connected it pauses itself;
+      # while one is, Reflex pauses it (machine lapse).
       # shellcheck disable=SC2086
       # (Its name is unique in the account: yours, else reflex- and 8 hex.)
       _box=${name:-reflex-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')}
       out=$(instabox create --json --auto-suspend "$idle" ${meta:---meta reflex=1} ${from:+--snapshot "$from"} $sz \
-        --name "$_box" 2>/dev/null) || die "instabox create failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+        --name "$_box" 2>/dev/null) || {
+        if printf '%s' "$out" | grep -q 'spec_not_allowed'; then
+          out=$(instabox create --json ${meta:---meta reflex=1} ${from:+--snapshot "$from"} $sz \
+            --name "$_box" 2>/dev/null) || die "instabox create failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+        else
+          die "instabox create failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+        fi
+      }
       id=$(printf '%s' "$out" | jget id 2>/dev/null) || true
       case $id in m_*) ;; *) die "instabox create gave no box id: $(printf '%s' "$out" | tail -n 3)" ;; esac
       _short=$(printf '%s' "${id#m_}" | cut -c1-8)
@@ -257,6 +290,7 @@ machine_new() {
       via="instabox ssh $id --" ;;
     boat)
       command -v boat >/dev/null || die "the boat CLI isn't installed (https://docs.boat.dev/cli-reference)"
+      ttl=${ttl:-3600}
       say "Starting a boat sandbox${from:+ from $from}..."
       out=$(boat new --json --no-update ${from:+--from "$from"} ${type:+--type "$type"} ${ttl:+--ttl "$ttl"} \
         --name "${name:-reflex}" 2>&1) || die "boat new failed: $(printf '%s' "$out" | tail -n 3)"
@@ -327,25 +361,26 @@ machine_rm() {
 # pauses it once that passes (machine lapse): a pause keeps its memory and
 # programs, so it comes back as it was.
 machine_extend() { # machine_extend NAME SECONDS
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
-  case $(provider_of_id "$_id") in
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
+  case $_sp in
     instabox) rsh "$1" "set -- $(q "$2"); $UNTIL" >/dev/null || die "setting $1's time failed" ;;
-    *) boat extend "$_id" --ttl "$2" --json --no-update >/dev/null 2>&1 || die "boat extend $_id failed" ;;
+    *) boat extend "$_sid" --ttl "$2" --json --no-update >/dev/null 2>&1 || die "boat extend $_sid failed" ;;
   esac
 }
-# An instabox box past its time with no window open on it on any Mac (its
-# holds): paused. Any Mac looking after it may ask; prints what it did.
-# (With no Mac connected, its own idle pause does this.)
-machine_lapse() { # machine_lapse NAME
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
-  [ "$(provider_of_id "$_id")" = instabox ] || { echo kept; return 0; }
-  _lr=$(rsh "$1" 'u=$(cat "$HOME/.reflex/until" 2>/dev/null); now=$(date +%s)
-    if ls "$HOME/.reflex/held"/* >/dev/null 2>&1; then echo held
-    elif [ -z "$u" ]; then set -- 3600; '"$UNTIL"'; echo kept
+# An instabox box past its time: paused (memory and programs kept). Open
+# windows do not pin instabox boxes awake; any legacy ~/.reflex/held files are
+# cleared so an older Reflex cannot pin a box indefinitely.
+machine_lapse() { # machine_lapse NAME [FALLBACK_SECONDS]
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
+  [ "$_sp" = instabox ] || { echo kept; return 0; }
+  _fb=${2:-$(instabox_ttl "$1")}
+  _lr=$(rsh "$1" 'rm -rf "$HOME/.reflex/held" 2>/dev/null || true
+    u=$(cat "$HOME/.reflex/until" 2>/dev/null); now=$(date +%s)
+    if [ -z "$u" ]; then set -- '"$_fb"'; '"$UNTIL"'; echo kept
     elif [ "$now" -ge "$u" ]; then echo due
     else echo "kept $((u - now))"; fi') || { echo unreachable; return 0; }
   if [ "$_lr" = due ]; then
-    instabox suspend "$_id" >/dev/null 2>&1 || die "instabox suspend $_id failed"
+    instabox suspend "$_sid" >/dev/null 2>&1 || die "instabox suspend $_sid failed"
     echo paused
   else
     echo "$_lr"
@@ -357,14 +392,14 @@ machine_lapse() { # machine_lapse NAME
 # days, and has no pause). Every Mac's hold on it goes first, so it doesn't
 # keep itself up. Prints what it is now.
 machine_sleep() { # machine_sleep NAME pause|off
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
   if connected "$1"; then
     rsh "$1" 'rm -f "$HOME/.reflex/held"/* 2>/dev/null; systemctl --user stop reflex-keep >/dev/null 2>&1; true' >/dev/null 2>&1 || true
   fi
-  case $(provider_of_id "$_id"):$2 in
-    instabox:pause) instabox suspend "$_id" >/dev/null 2>&1 || die "instabox suspend $_id failed"; echo paused ;;
-    instabox:off) instabox stop "$_id" >/dev/null 2>&1 || die "instabox stop $_id failed"; echo stopped ;;
-    boat:pause|boat:off) boat stop "$_id" --json --no-update >/dev/null 2>&1 || die "boat stop $_id failed"; echo stopped ;;
+  case $_sp:$2 in
+    instabox:pause) instabox suspend "$_sid" >/dev/null 2>&1 || die "instabox suspend $_sid failed"; echo paused ;;
+    instabox:off) instabox stop "$_sid" >/dev/null 2>&1 || die "instabox stop $_sid failed"; echo stopped ;;
+    boat:pause|boat:off) boat stop "$_sid" --json --no-update >/dev/null 2>&1 || die "boat stop $_sid failed"; echo stopped ;;
     *) die "machine pause|off NAME" ;;
   esac
 }
@@ -399,11 +434,12 @@ function found(p) { if (p in got) return; got[p] = 1; count++; if (count <= 3) s
   kids[$2] = kids[$2] " " p
 }
 END {
-  helper = "mcp|language-server|tsserver|lsp|cua-driver"
-  base = "herdr-core|sshd|systemd|dbus|ibus|at-spi|pulseaudio|sunshine|ascii|ssh-agent|gpg-agent|bus listen"
+  helper = "mcp|language-server|tsserver|lsp|cua-driver|reflex-keys"
+  base = "herdr-core|sshd|systemd|dbus|ibus|at-spi|pulseaudio|pipewire|wireplumber|sunshine|ascii|ssh-agent|gpg-agent|bus listen|reflex-keys|instabox"
+  harnesses = "^(pi|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)$"
   for (p in args) {
     split(args[p], w, " "); c = w[1]; sub(/.*\//, "", c)
-    if (c == "pi" || c == "claude" || c == "codex" || (c == "node" && args[p] ~ /\/(pi|claude|codex)( |$)/)) agent[p] = 1
+    if (c ~ harnesses || ((c == "node" || c == "bun") && args[p] ~ /\/(pi|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)( |$)/)) agent[p] = 1
   }
   for (p in agent) walk(p, age[p])
   for (p in args) if (ppid[p] == 1 && user[p] == me && up - age[p] > 600 && args[p] !~ base) found(p)
@@ -411,7 +447,7 @@ END {
   # command typed in a shell there): a program itself, or what its shell
   # runs. (A terminal has a tty; what herdr-core execs, Reflex asking, not.
   # One with an agent in it belongs to that agent.)
-  shell = "^-?(/[^ ]*/)?(ba|z|da|fi)?sh( -[il]+)?$"
+  shell = "^-?(/[^ ]*/)?(ba|z|da|fi)?sh( (-[il]+|--login))*$"
   for (p in args) {
     q = ppid[p]; split(args[q], w, " "); c = w[1]; sub(/.*\//, "", c)
     if (c != "herdr-core" || tty[p] == "?" || user[p] != me || holds(p)) continue
@@ -433,7 +469,7 @@ CPU_PROBE='if [ -r /proc/stat ]; then
 fi
 '
 machine_busy() { # machine_busy NAME: "none", or the background work there
-  sandbox_id "$1" >/dev/null || die "$1 isn't a sandbox Reflex made or was shared"
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
   rsh "$1" "$CPU_PROBE$BUSY_PROBE"
 }
 
@@ -525,9 +561,14 @@ machine_terminals() { # machine_terminals NAME: its herdr-core's terminals, as J
   rsh "$1" 'PATH="$HOME/.local/bin:$PATH"; herdr-core ls --json'
 }
 machine_hold() { # machine_hold NAME HOLDER [PANE...]
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
-  # (An instabox box needs no loop: machine lapse leaves one that's held.)
-  _keep=1; [ "$(provider_of_id "$_id")" = instabox ] && _keep=0
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
+  # Instabox boxes pause cleanly with memory kept; open windows do not hold them.
+  if [ "$_sp" = instabox ]; then
+    rsh "$1" 'rm -rf "$HOME/.reflex/held" 2>/dev/null || true' >/dev/null 2>&1 || true
+    echo free
+    return 0
+  fi
+  _id=$_sid
   _hn=$1 _hh=$2; shift 2
   case $_hh in ''|*/*|.*) die "hold: a holder name" ;; esac
   _hp=""; for _x in "$@"; do _hp="$_hp $(q "$_x")"; done
@@ -536,7 +577,6 @@ machine_hold() { # machine_hold NAME HOLDER [PANE...]
     cat > \"\$HOME/.reflex/reflex-keep\"
     if [ -n $(q "$_hp") ]; then printf '%s\n'$_hp > \"\$d\"/$(q "$_hh"); else rm -f \"\$d\"/$(q "$_hh"); fi
     ls \"\$d\"/* >/dev/null 2>&1 || { systemctl --user stop reflex-keep >/dev/null 2>&1; echo free; exit 0; }
-    [ $_keep = 1 ] || { echo held; exit 0; }
     if command -v systemd-run >/dev/null 2>&1; then
       systemctl --user is-active -q reflex-keep 2>/dev/null || { systemctl --user reset-failed reflex-keep >/dev/null 2>&1; systemd-run --user --unit=reflex-keep --collect sh \"\$HOME/.reflex/reflex-keep\" $(q "$_id") >/dev/null 2>&1; }
     else
@@ -553,17 +593,18 @@ IB_STATE='my $m = eval { JSON::PP->new->decode(<STDIN>) } or exit 1;
   $s = "starting" if $s =~ /^(creating|starting|resuming|restarting)$/;
   print $s'
 machine_state() { # machine_state NAME: the service's word for it (running, idle, stopped...)
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
-  case $(provider_of_id "$_id") in
-    instabox) instabox get "$_id" --json 2>/dev/null | perl -MJSON::PP -0777 -e "$IB_STATE" || die "instabox get $_id failed" ;;
-    *) boat info "$_id" --json --no-update 2>/dev/null | jget sandbox state || die "boat info $_id failed" ;;
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
+  case $_sp in
+    instabox) instabox get "$_sid" --json 2>/dev/null | perl -MJSON::PP -0777 -e "$IB_STATE" || die "instabox get $_sid failed" ;;
+    *) boat info "$_sid" --json --no-update 2>/dev/null | jget sandbox state || die "boat info $_sid failed" ;;
   esac
   echo
 }
 machine_resume() { # machine_resume NAME [--type T]: running (at that size) and connected again
-  _id=$(sandbox_id "$1") || die "$1 isn't a sandbox Reflex made or was shared"
+  sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
+  _id=$_sid
   _rt=""; [ "${2:-}" = --type ] && _rt=${3:-}
-  [ "$(provider_of_id "$_id")" = instabox ] && { instabox_resume "$1" "$_id"; return; }
+  [ "$_sp" = instabox ] && { instabox_resume "$1" "$_id"; return; }
   # (Added again the way it was reached, should its herdr-core be a new one.)
   _via=$(target_of "$1" 2>/dev/null || true); [ -n "$_via" ] || _via="boat ssh $_id"
   # (Already running, after all: nothing to resume.)
@@ -631,7 +672,7 @@ machine_resume() { # machine_resume NAME [--type T]: running (at that size) and 
 
 # An instabox box back: a paused one resumed (its programs as they were), a
 # stopped one started, one whose host stopped answering power-cycled; then
-# connected again, with an hour's time.
+# connected again, with a fresh idle window (15m, or 10m for lanes).
 instabox_resume() { # instabox_resume NAME ID
   _st=$(machine_state "$1" 2>/dev/null || true)
   case $_st in
@@ -651,7 +692,7 @@ instabox_resume() { # instabox_resume NAME ID
     i=$((i + 1)); [ $i -lt 180 ] || die "$1 is running again but herdr-core hasn't reconnected (hc machine ls)"
     sleep 1
   done
-  rsh "$1" "set -- 3600; $UNTIL" >/dev/null 2>&1 || true
+  rsh "$1" "set -- $(instabox_ttl "$1"); $UNTIL" >/dev/null 2>&1 || true
   echo "$1"
 }
 
@@ -808,11 +849,11 @@ lane_list() {
     for (@$l) { printf "%s\t%s\t%s\n", $_->{metadata}{lane} // $_->{name}, $_->{id}, $_->{state} }'
 }
 
-# The instabox box a machine is, or nothing.
+# The instabox box a machine is (id or box name), or nothing.
 box_of() { # box_of MACHINE
   [ "$1" = . ] && return 1
-  _bi=$(sandbox_id "$1" 2>/dev/null || target_of "$1" 2>/dev/null | perl -ne 'print $1 if /instabox ssh (m_\w+)/' || true)
-  case $_bi in m_*) printf '%s' "$_bi" ;; *) return 1 ;; esac
+  sandbox_info "$1" 2>/dev/null && [ "$_sp" = instabox ] && [ -n "$_sid" ] && { printf '%s' "$_sid"; return 0; }
+  return 1
 }
 
 lane_name() {
@@ -855,13 +896,20 @@ lane_new() {
   # unless DIR is a worktree and no branch was named: then that one.
   if [ -n "$_wsrc" ] && [ -z "$_lb" ]; then _lb=$_wbr; else _wsrc=""; _lb=${_lb:-lane/$_ln}; fi
   [ -n "$_lb" ] || die "$_lr is a worktree on no branch: name one (--branch B)"
-  _sid=$(box_of "$SRC" || true)
-  if [ -n "$_sid" ]; then
+  _srcbox=$(box_of "$SRC" || true)
+  if [ -n "$_srcbox" ]; then
     sz=$(instabox_size "$_lsz") || exit 1
-    say "Forking $SRC ($_sid) as $m..."
+    say "Forking $SRC ($_srcbox) as $m..."
     # shellcheck disable=SC2086
-    out=$(instabox fork "$_sid" --name "$m" --json --auto-suspend "$LANE_IDLE" --meta reflex=lane --meta lane="$_ln" \
-      --meta from="$SRC" $sz 2>&1) || die "instabox fork failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+    out=$(instabox fork "$_srcbox" --name "$m" --json --auto-suspend "$LANE_IDLE" --meta reflex=lane --meta lane="$_ln" \
+      --meta from="$SRC" $sz 2>&1) || {
+      if printf '%s' "$out" | grep -q 'spec_not_allowed'; then
+        out=$(instabox fork "$_srcbox" --name "$m" --json --meta reflex=lane --meta lane="$_ln" \
+          --meta from="$SRC" $sz 2>&1) || die "instabox fork failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+      else
+        die "instabox fork failed: $(printf '%s' "$out" | grep -o '"message": *"[^"]*"' | head -n 1)"
+      fi
+    }
     id=$(printf '%s' "$out" | grep -o '"id": *"m_[a-z0-9]*"' | head -n 1 | grep -o 'm_[a-z0-9]*' || true)
     [ -n "$id" ] || die "instabox fork gave no box id: $(printf '%s' "$out" | tail -n 3)"
     # A copy of its source's disk, not of what makes the source itself: its
@@ -870,12 +918,12 @@ lane_new() {
     instabox exec "$id" --timeout 120 -- sh -c 'systemctl --user stop "hc-serve-*.service" >/dev/null 2>&1
       rm -rf "$HOME/.local/state/herdr-core" "$HOME/.reflex/held" "$HOME/.reflex/bus" "$HOME/.reflex/id" "$HOME/.reflex/until" \
         "$HOME/.reflex/lane" "$HOME/.reflex/lane-fetched" "$HOME/.reflex/lane-start"; true' >/dev/null 2>&1 || say "couldn't clear $SRC's own state on $m"
-    machine_join "$m" "$id" "instabox ssh $id --" "fork:$SRC" 3600
+    machine_join "$m" "$id" "instabox ssh $id --" "fork:$SRC" 600
     _rtop=$_top
     _wt=${_wsrc:-$(dirname "$_top")/$(basename "$_top")-$_ln}
   else
     _tm=""; PROVIDER=instabox template_field snapshot >/dev/null 2>&1 && _tm=--template
-    ( machine_new --provider instabox $_tm ${_lsz:+--type "$_lsz"} --name "$m" --idle "$LANE_IDLE" \
+    ( machine_new --provider instabox $_tm ${_lsz:+--type "$_lsz"} --name "$m" --idle "$LANE_IDLE" --ttl 600 \
       --meta reflex=lane --meta lane="$_ln" --meta from="$SRC" ) >/dev/null || exit 1
     _rtop=$( ( sync "$m" "$_top" --from "$SRC" ) | tail -n 1) || die "copying $_top to $m failed"
     if [ -n "$_wsrc" ]; then

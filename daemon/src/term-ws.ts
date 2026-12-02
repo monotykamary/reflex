@@ -30,6 +30,7 @@ export type TermWsEnv = {
   linkSock: string
   coreStream: CoreStreamClient
   noteAction: (pane: string) => void
+  ensureAwake?: (machine: string, pane?: string) => Promise<void>
 }
 
 type ClientMsg =
@@ -147,6 +148,11 @@ export class TermWsSession {
 
   private async startCore() {
     try {
+      const m = Herdr.machine(this.pane)
+      if (m && this.env.ensureAwake) {
+        await this.env.ensureAwake(m, this.pane)
+        if (this.closed) return
+      }
       const [info, macWindowOpen] = await Promise.all([
         Hc.call(this.env.coreSock, 'terminal.get', Js.obj([Js.kv('terminal', Js.str(this.pane))]), 4000),
         Link.hasWindow(this.env.linkSock, this.pane),

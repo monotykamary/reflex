@@ -1099,7 +1099,7 @@ private struct MachineCardsSection: View {
                                                                           : svc == .boat ? "Turned off; its disk is kept 14 days" : "Turned off; its disk is kept")
             }
             if lifetime.downWhy[m.name] == "error" { return (Tone.blocked, "\(svc.rawValue) lost its machine; Resume brings it back") }
-            if svc == .instabox { return (Color.secondary, "Paused after an hour idle; its programs are kept") }
+            if svc == .instabox { return (Color.secondary, "Paused after \(BoatLifetime.idleLabel(for: m.name)) idle; its programs are kept") }
             return (Color.secondary, "Stopped after an hour idle; its disk is kept 14 days")
         }
         if let p = lifetime.problem[m.name] { return (Tone.blocked, p) }
@@ -1113,7 +1113,7 @@ private struct MachineCardsSection: View {
     }
 
     private func isMac(_ m: CoreMachines.Machine) -> Bool {
-        !Boat.made(m.name) && !CoreMachines.sharedByReflex(m.name) && kinds.models[m.name] != "Linux"
+        !Boat.made(m.name) && !CoreMachines.sharedByReflex(m.name) && Sandbox.of(m.name) == nil && kinds.models[m.name] != "Linux"
     }
 
     /// The one button a card shows: Stream a connected Mac, Resume a stopped
@@ -1159,7 +1159,7 @@ private struct MachineCardsSection: View {
         }
         // A sandbox up: paused now (an instabox box keeps its programs and
         // costs only its disk) or turned off (stopped; all boat can do).
-        if let svc = Sandbox.of(m.name), Boat.made(m.name) || CoreMachines.sharedByReflex(m.name) {
+        if let svc = Sandbox.of(m.name), svc == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name) {
             let busy = lifetime.isDown(m.name) || lifetime.sleeping.contains(m.name) || lifetime.resuming.contains(m.name)
             Divider()
             if svc == .instabox {
@@ -1183,12 +1183,14 @@ private struct MachineCardsSection: View {
             let kind = m.target.contains("instabox ssh") ? "instabox box" : m.target.contains("boat ssh") ? "boat sandbox" : "ssh \(m.target)"
             return kind + " · shared from \(from)"
         }
+        if Sandbox.of(m.name) == .instabox { return "instabox box" }
         if let model = kinds.models[m.name] { return "\(model) · \(m.host.isEmpty ? m.target : m.host)" }
         return m.temporary ? "temporary · \(m.target)" : "ssh \(m.target)"
     }
 
     private func card(_ m: CoreMachines.Machine) -> some View {
-        let svc = Boat.made(m.name) || CoreMachines.sharedByReflex(m.name) ? Sandbox.of(m.name) : nil
+        let detected = Sandbox.of(m.name)
+        let svc = (detected == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name)) ? detected : nil
         let agents = store.state.agents.filter { $0.machine == m.name }
         let movable = agents.filter { HerdrMove.kinds.contains($0.kind) && !$0.session.isEmpty }
         let via = m.target.contains(" ssh ") && svc != nil ? m.target : "ssh \(m.target)"
@@ -1375,7 +1377,7 @@ private struct BoatSection: View {
                 } label: {
                     Label("Box size", systemImage: "cpu")
                 }
-                .help("For instabox boxes Reflex makes (your plan has to offer the size). Reflex pauses a box an hour after its agents go idle, with no window open on it; a pause keeps its programs, and Resume carries on where it left off.")
+                .help("For instabox boxes Reflex makes (your plan has to offer the size). Reflex pauses an instabox box after 15 minutes idle (10 minutes for lanes), keeping its programs in memory; answering a prompt, opening a terminal, or clicking Resume carries on where it left off.")
             }
             if p == .boat { LabeledContent {
                 Button(skill ? "Reinstall" : "Install") {

@@ -174,11 +174,13 @@ benchmarks) through supercomputer rather than running it on the box; a box
 kept busy answers slowly, and the user's windows on it
 go blank while requests to their Mac stall.
 
-A box's lifetime is Reflex's to keep: it renews it while you work or wait
-on the user, and lets it pause once you go idle: its memory and programs are
-kept, and it carries on where it was when the user resumes it, with you in
-the same terminal. Don't change its idle pause (`instabox auto-suspend`) or
-pause it yourself, and don't ask the user to.
+A box's lifetime is Reflex's to keep: it renews it while you work or type in a
+terminal, and pauses it after 15 idle minutes (10 minutes for lanes), even if
+you are waiting on a user answer or an idle window is open: its memory and
+programs are kept, waiting prompts stay in Reflex's inbox/rail, and answering a
+prompt or opening the terminal resumes the box automatically. Don't change its
+idle pause (`instabox auto-suspend`) or pause it yourself, and don't ask the
+user to.
 
 ### Something missing? Ask the Reflex that moved you
 

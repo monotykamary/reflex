@@ -286,6 +286,7 @@ private struct Row: View {
     var answer: (String) -> Void
     var dismiss: () -> Void
     var open: () -> Void
+    @ObservedObject private var lifetime = BoatLifetime.shared
     @State private var hover = false
 
     private var tone: Color {
@@ -304,8 +305,14 @@ private struct Row: View {
                     }
                     Text(item.agent).font(Type.title).lineLimit(1)
                 }
-                MachineChip(machine: Machines.machine(of: item.pane))
-                Text(item.title).font(Type.meta).foregroundStyle(.secondary).lineLimit(1)
+                let m = Machines.machine(of: item.pane)
+                MachineChip(machine: m)
+                let noteTitle: String = {
+                    if !m.isEmpty, lifetime.resuming.contains(m) { return "resuming \(m)…" }
+                    if !m.isEmpty, lifetime.isDown(m), !item.options.isEmpty { return "\(item.title) · paused (resumes on answer)" }
+                    return item.title
+                }()
+                Text(noteTitle).font(Type.meta).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 6)
                 ZStack(alignment: .trailing) {
                     Text(ago).font(Type.meta).foregroundStyle(.tertiary).monospacedDigit()

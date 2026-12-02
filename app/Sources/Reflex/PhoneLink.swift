@@ -27,6 +27,10 @@ final class PhoneScreens {
 
     private var viewers: [String: PhoneViewer] = [:]
     private var sweep: Timer?
+    /// Hooked by the app to wake a paused sandbox (from phone/web requests) and
+    /// record interactive activity without coupling standalone test harnesses.
+    var onWake: ((String) async throws -> Void)?
+    var onActivity: ((String) -> Void)?
 
     private func viewer(_ pane: String) -> PhoneViewer {
         if let v = viewers[pane] { return v }
@@ -56,6 +60,21 @@ final class PhoneScreens {
     }
 
     func handle(_ method: String, _ p: [String: Any]) async -> [String: Any] {
+        if method == "wake" {
+            let machine = p["machine"] as? String ?? ""
+            guard !machine.isEmpty else { return ["ok": false, "error": "missing machine"] }
+            do {
+                try await onWake?(machine)
+                return ["ok": true]
+            } catch {
+                return ["ok": false, "error": error.localizedDescription]
+            }
+        }
+        if method == "activity" {
+            let machine = p["machine"] as? String ?? ""
+            if !machine.isEmpty { onActivity?(machine) }
+            return ["ok": true]
+        }
         let pane = p["terminal"] as? String ?? ""
         guard HerdrCore.isCore(pane) else { return ["ok": false, "error": "not a herdr-core terminal"] }
         let v = viewer(pane)
@@ -76,6 +95,7 @@ final class PhoneScreens {
                     "gen": v.gen,
                 ]
             case "type":
+                if let slash = pane.firstIndex(of: "/") { onActivity?(String(pane[..<slash])) }
                 try await v.open(active: true)
                 v.type(p["text"] as? String ?? "")
                 return ["ok": true]
@@ -463,7 +483,8 @@ final class AppLink: @unchecked Sendable {
             reply = await PhoneScreens.shared.handle(method, params)
             done.signal()
         }
-        if done.wait(timeout: .now() + 8) == .timedOut { reply = ["ok": false, "error": "the app didn't answer in time"] }
+        let timeout: TimeInterval = method == "wake" ? 180 : 8
+        if done.wait(timeout: .now() + timeout) == .timedOut { reply = ["ok": false, "error": "the app didn't answer in time"] }
         var out = (try? JSONSerialization.data(withJSONObject: reply)) ?? Data(#"{"ok":false}"#.utf8)
         out.append(0x0a)
         out.withUnsafeBytes { _ = write(c, $0.baseAddress, $0.count) }

@@ -55,6 +55,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             // Taking the size and sending keys use the same persistent stream,
             // in order. A read-only screen refresh must never take it back.
             if self.core {
+                BoatLifetime.shared.noteActivity(on: Machines.machine(of: self.pane))
                 if self.sizedElsewhere { self.takeSize() }
                 self.stream?.write(Data(data))
                 return true
@@ -247,8 +248,9 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             return
         }
         let back = ["lost", "unavailable", "timeout", "signaled", "server_stop", "stopped_by_restart", "holder_lost"]
-        // (A boat machine that stopped isn't coming back by itself: Resume.)
-        let stopped = BoatLifetime.shared.isDown(Machines.machine(of: pane))
+        // (A paused/stopped or resuming sandbox isn't coming back on its own stream: wait for Resume.)
+        let machine = Machines.machine(of: pane)
+        let stopped = BoatLifetime.shared.isDown(machine) || BoatLifetime.shared.resuming.contains(machine)
         // Another machine's line can be slow for minutes (a busy sandbox):
         // its windows keep trying, every few seconds, for about ten.
         let remote = !Machines.machine(of: pane).isEmpty
@@ -1169,9 +1171,10 @@ struct AgentPopout: View {
                             let lost = lifetime.downWhy[machine] == "error"
                             let svc = Sandbox.of(machine) ?? .boat
                             let paused = svc == .instabox && !lost
-                            Text(lost ? "\(machine) stopped answering" : paused ? "\(machine) paused" : "\(machine) stopped").font(Type.title)
+                            let isResuming = lifetime.resuming.contains(machine)
+                            Text(isResuming ? "Resuming \(machine)…" : lost ? "\(machine) stopped answering" : paused ? "\(machine) paused" : "\(machine) stopped").font(Type.title)
                             Text(lost ? "\(svc.rawValue) lost the machine it runs on. Its disk is kept; Resume starts it again with \(agent?.kind ?? "this session") where it was."
-                                      : paused ? "Reflex pauses an instabox box an hour after its agents go idle. Its programs are kept as they were; Resume carries on with \(agent?.kind ?? "this session") where it left off."
+                                      : paused ? "Reflex pauses an instabox box after \(BoatLifetime.idleLabel(for: machine)) idle. Its programs are kept as they were; Resume carries on with \(agent?.kind ?? "this session") where it left off."
                                       : "boat stops a machine after an hour idle. Its disk is kept for 14 days; Resume starts it again with \(agent?.kind ?? "this session") where it was.")
                                 .font(.system(size: 12)).foregroundStyle(Ink.dim).multilineTextAlignment(.center).frame(maxWidth: 360)
                             if let why = lifetime.problem[machine] {
@@ -1329,7 +1332,8 @@ struct SandboxPauseButton: View {
     private var stops: Bool { Sandbox.of(machine) == .boat }
     private var word: String { stops ? "Stop" : "Pause" }
     private var shown: Bool {
-        Sandbox.of(machine) != nil && (Boat.made(machine) || CoreMachines.sharedByReflex(machine))
+        guard let svc = Sandbox.of(machine) else { return false }
+        return (svc == .instabox || Boat.made(machine) || CoreMachines.sharedByReflex(machine))
             && !lifetime.isDown(machine) && !lifetime.resuming.contains(machine)
     }
     private var help: String {

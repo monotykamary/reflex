@@ -32,15 +32,16 @@ enum Sandbox: String, CaseIterable, Identifiable {
     }
     @MainActor static var available: [Sandbox] { allCases.filter(\.installed) }
 
-    /// The service a machine Reflex made, or one shared with this Mac, is on:
-    /// its record's id (bx_..., m_...), else how herdr-core reaches it.
+    /// The service a machine Reflex made, one shared with this Mac, or any
+    /// instabox box added to herdr-core is on: its record's id (bx_..., m_...),
+    /// else how herdr-core reaches it.
     @MainActor static func of(_ machine: String) -> Sandbox? {
         let record = Settings.supportDir.appendingPathComponent("boat/machines/\(machine)")
         if let id = (try? String(contentsOf: record, encoding: .utf8))?.split(separator: "\n").first {
             return id.hasPrefix("m_") ? .instabox : .boat
         }
         let target = CoreMachines.known.first { $0.name == machine }?.target ?? ""
-        if target.contains("instabox ssh m_") { return .instabox }
+        if target.range(of: #"(?:^|\s)\S*instabox\s+ssh\s+[A-Za-z0-9._-]+"#, options: .regularExpression) != nil { return .instabox }
         if target.contains("boat ssh bx_") { return .boat }
         return nil
     }
@@ -439,12 +440,20 @@ final class MoveRequests: ObservableObject {
 /// work. A machine boat stopped is shown as stopped, with Resume: its
 /// disk is kept, and its kept terminals start their agents again (same
 /// sessions, same terminals), so their windows reattach.
+/// How long Reflex's sandboxes stay up. Instabox boxes pause (keeping memory
+/// and processes intact) 15 minutes after going idle (10 minutes for lanes),
+/// including while an agent waits on you or an idle window stays open;
+/// answering a notification or opening its terminal resumes it automatically.
+/// boat sandboxes have no pause (stop ends processes), so they keep a 1-hour
+/// idle window, hold open windows, and stay up while blocked on you.
 @MainActor
 final class BoatLifetime: ObservableObject {
     static let shared = BoatLifetime()
     static let hour = 3600
+    static let instaboxIdle = 900
+    static let laneIdle = 600
 
-    /// Machines boat stopped, with their agents as last seen.
+    /// Machines boat stopped or instabox paused, with their agents as last seen.
     @Published private(set) var down: [String: [AgentInfo]] = [:]
     @Published private(set) var resuming: Set<String> = []
     /// Why the last resume of a machine didn't work.
@@ -462,11 +471,13 @@ final class BoatLifetime: ObservableObject {
     private var probedAt: [String: Date] = [:]
     /// Kept up by background work alone for `backgroundLimit`: no longer.
     private var capped: Set<String> = []
-    /// How long work left running keeps a sandbox up while its agents are
-    /// idle (a stray daemon shouldn't keep one up for good).
-    static let backgroundLimit: TimeInterval = 12 * 3600
+    /// How long low-CPU background processes keep a sandbox up while its agents
+    /// are idle (high CPU >= 0.75 cores keeps it up indefinitely).
+    static let boatBackgroundLimit: TimeInterval = 12 * 3600
+    static let instaboxBackgroundLimit: TimeInterval = 2 * 3600
     private var timer: Timer?
-    /// What this Mac last told each machine it holds (its open windows'
+    private var wakeObserver: NSObjectProtocol?
+    /// What this Mac last told each boat machine it holds (its open windows'
     /// panes there; [] let go), and when; a hold being sent.
     private var held: [String: [String]] = [:]
     private var heldAt: [String: Date] = [:]
@@ -476,7 +487,7 @@ final class BoatLifetime: ObservableObject {
     /// When a held machine boat stopped anyway was last resumed by itself.
     private var autoResumed: [String: Date] = [:]
     /// Why each machine is down: boat's word ("stopped", or "error" for one
-    /// whose machine boat lost).
+    /// whose machine boat lost), or "suspended" for a paused instabox box.
     @Published private(set) var downWhy: [String: String] = [:]
     /// Since when boat has called a machine `error` (lost): down past a grace.
     private var erroredAt: [String: Date] = [:]
@@ -493,15 +504,50 @@ final class BoatLifetime: ObservableObject {
     private var ran: [String: [Ran]] = [:]
     private var ranAt: [String: Date] = [:]
     private var recording: Set<String> = []
-    /// When each instabox box was last asked whether its time is up.
+    /// When each instabox box was last asked whether its time is up, and active checks.
     private var lapsedAt: [String: Date] = [:]
+    private var lapsing: Set<String> = []
+    /// Grace window right after suspending/stopping while herdr-core drops the dead SSH socket.
+    private var sleepGrace: [String: Date] = [:]
     /// Being paused or turned off now (Settings → Machines).
     @Published private(set) var sleeping: Set<String> = []
-    /// Paused or turned off by you: down until you resume it, even with a
-    /// window open on it here, and when.
+    /// Paused or turned off by you: down until you resume it, and when.
     @Published private(set) var putDown: [String: Date] = [:]
     /// Machines being turned off (vs paused), so Settings says "Turning off…".
     @Published private(set) var turningOff: Set<String> = []
+
+    static func idleSeconds(for m: String) -> Int {
+        guard Sandbox.of(m) == .instabox else { return hour }
+        return m.hasPrefix("lane-") ? laneIdle : instaboxIdle
+    }
+
+    static func idleLabel(for m: String) -> String {
+        let s = idleSeconds(for: m)
+        return s == 3600 ? "an hour" : "\(s / 60) minutes"
+    }
+
+    static func backgroundLimit(for m: String) -> TimeInterval {
+        Sandbox.of(m) == .instabox ? instaboxBackgroundLimit : boatBackgroundLimit
+    }
+
+    static func renewInterval(for m: String) -> TimeInterval {
+        min(600, Double(idleSeconds(for: m)) / 3)
+    }
+
+    static func probeInterval(for m: String) -> TimeInterval {
+        Sandbox.of(m) == .instabox ? 180 : 300
+    }
+
+    /// Interactive user input in a terminal (Mac or phone) keeps an instabox
+    /// box from pausing while actively used.
+    func noteActivity(on m: String) {
+        guard !m.isEmpty, Sandbox.of(m) == .instabox, down[m] == nil, !resuming.contains(m) else { return }
+        quietSince[m] = nil
+        capped.remove(m)
+        if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
+            extend(m, "terminal input")
+        }
+    }
 
     /// Drop an intentionally closed or ended pane from cached machine state so
     /// pausing right afterwards doesn't record or resume a dead session.
@@ -530,9 +576,12 @@ final class BoatLifetime: ObservableObject {
                 sleeping.remove(m)
                 turningOff.remove(m)
             }
+            await Client.local.setMachinePausing(m, paused: true)
             do {
                 let s = try await Boat.reflex(["machine", off ? "off" : "pause", m], timeout: 600)
-                putDown[m] = Date()
+                let now = Date()
+                putDown[m] = now
+                sleepGrace[m] = now
                 down[m] = seen[m] ?? Store.shared.state.agents.filter { $0.machine == m }
                 downWhy[m] = s == "paused" ? "suspended" : "stopped"
                 working[m] = nil
@@ -540,6 +589,7 @@ final class BoatLifetime: ObservableObject {
                 Store.shared.forgetMachine(m)
                 NSLog("Reflex: %@ %@ (asked here)", m, s)
             } catch {
+                await Client.local.setMachinePausing(m, paused: false)
                 problem[m] = error.localizedDescription
             }
         }
@@ -548,19 +598,30 @@ final class BoatLifetime: ObservableObject {
     /// Every sandbox up, paused (boat's stopped): the quick way to stop paying for them.
     func sleepAll() {
         let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        for m in made + shared where up.contains(m) && down[m] == nil { sleep(m, off: Sandbox.of(m) == .boat) }
+        for m in managed where up.contains(m) && down[m] == nil { sleep(m, off: Sandbox.of(m) == .boat) }
     }
 
-    /// Up, and Reflex's or shared with this Mac: what Pause All would pause.
+    /// Up sandboxes this Mac manages: what Pause All would pause.
     var awake: [String] {
         let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        return (made + shared).filter { up.contains($0) && down[$0] == nil }
+        return managed.filter { up.contains($0) && down[$0] == nil }
     }
 
     func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { BoatLifetime.shared.tick() }
+        }
+        // After Mac wake, re-check instabox deadlines right away so any box
+        // herdr-core woke via SSH reconnect with an already-expired deadline
+        // pauses promptly instead of lingering.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                BoatLifetime.shared.lapsedAt = [:]
+                BoatLifetime.shared.tick()
+            }
         }
         tick()
     }
@@ -571,14 +632,23 @@ final class BoatLifetime: ObservableObject {
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }
     }
 
-    /// The boat sandboxes another Mac shared with this one. Looked after
-    /// here too, so they stay up and come back with that Mac off (it takes
-    /// a boat login here, which the mesh gives a Mac that has none).
-    /// Renewing sets the hour again: two Macs doing it are the same as one.
+    /// The sandboxes another Mac shared with this one.
     private var shared: [String] {
         let dir = Settings.supportDir.appendingPathComponent("boat/shared")
         let names = Set(((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") })
-        return CoreMachines.known.filter { names.contains($0.name) && ($0.target.contains("boat ssh bx_") || $0.target.contains("instabox ssh m_")) }.map(\.name)
+        return CoreMachines.known.filter { names.contains($0.name) && Sandbox.of($0.name) != nil }.map(\.name)
+    }
+
+    /// Every sandbox this Mac manages: Reflex-made, shared, and any instabox
+    /// box added directly to herdr-core (e.g. `hc machine add --via "instabox ssh workbench"`).
+    private var managed: [String] {
+        var out: [String] = []
+        var seenNames = Set<String>()
+        for m in made + shared where seenNames.insert(m).inserted { out.append(m) }
+        for m in CoreMachines.known where Sandbox.of(m.name) == .instabox && seenNames.insert(m.name).inserted {
+            out.append(m.name)
+        }
+        return out
     }
 
     /// Whether the Mac that shared `m` is reachable (it says when it stops).
@@ -588,60 +658,79 @@ final class BoatLifetime: ObservableObject {
         return CoreMachines.known.contains { $0.state == "connected" && !$0.host.isEmpty && base($0.host) == base(owner) }
     }
 
-    static func isWorking(_ a: AgentInfo) -> Bool { ["working", "blocked", "busy"].contains(a.status) }
+    /// Instabox pauses cleanly with memory intact, so an agent merely waiting
+    /// on user input (`blocked`) does not keep the box running forever; boat
+    /// stops kill processes, so `blocked` keeps boat sandboxes up.
+    static func isWorking(_ a: AgentInfo, on service: Sandbox) -> Bool {
+        if service == .instabox { return ["working", "busy"].contains(a.status) }
+        return ["working", "blocked", "busy"].contains(a.status)
+    }
 
     private func tick() {
-        let machines = made + shared.filter { !made.contains($0) }
+        let machines = managed
         let agents = Store.shared.state.agents
         let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        for m in machines where down[m] == nil && !resuming.contains(m) && up.contains(m) {
+        for m in Array(sleepGrace.keys) where !up.contains(m) { sleepGrace[m] = nil }
+        for m in machines where down[m] == nil && !resuming.contains(m) && !sleeping.contains(m) && up.contains(m) {
+            let svc = Sandbox.of(m) ?? .boat
             let here = agents.filter { $0.machine == m }
             if !here.isEmpty { seen[m] = here }
-            let now = here.contains(where: Self.isWorking)
+            let now = here.contains { Self.isWorking($0, on: svc) }
             if now {
                 // Never near the end while it works.
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > 600 { extend(m, "an agent works there") }
+                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
+                    extend(m, "an agent works there")
+                }
                 quietSince[m] = nil
                 capped.remove(m)
             } else {
-                if working[m] != false {
-                    // Just went idle (or first seen idle): the hour starts now.
+                if working[m] == true {
+                    // Transitioned from working to idle: start a fresh idle window.
                     extend(m, "idle from now")
                     quietSince[m] = Date()
+                } else if working[m] == nil {
+                    // First seen idle (launch, reconnect, second Mac): preserve the
+                    // box's existing `~/.reflex/until` instead of resetting its clock.
+                    if svc == .boat { extend(m, "idle from now") }
+                    quietSince[m] = quietSince[m] ?? Date()
                 }
                 // Agents idle isn't the sandbox idle: one may be waiting on
                 // work it left running there.
-                if Date().timeIntervalSince(probedAt[m] ?? .distantPast) > 300 { probe(m) }
-                // An instabox box's time is Reflex's to end: past it, with no
-                // window open on it on any Mac, it pauses (its programs kept).
-                if Sandbox.of(m) == .instabox, Date().timeIntervalSince(lapsedAt[m] ?? .distantPast) > 120 { lapse(m) }
+                if Date().timeIntervalSince(probedAt[m] ?? .distantPast) > Self.probeInterval(for: m) { probe(m) }
+                // An instabox box's time is Reflex's to end: past it, it pauses
+                // with memory and processes preserved.
+                if svc == .instabox, Date().timeIntervalSince(lapsedAt[m] ?? .distantPast) > 60 { lapse(m) }
             }
             working[m] = now
             erroredAt[m] = nil
             record(m)
         }
         hold(machines, up: up)
-        for m in Array(down.keys) where !machines.contains(m) { down[m] = nil; downWhy[m] = nil }
+        for m in Array(down.keys) where !machines.contains(m) {
+            down[m] = nil; downWhy[m] = nil; putDown[m] = nil; sleepGrace[m] = nil
+        }
         // Back without Resume here (another Reflex, boat itself, a script):
         // not stopped any more, and its windows reattach. Its sessions again,
         // from the Mac that made it (one Mac, not each).
         for m in Array(down.keys) where up.contains(m) && !resuming.contains(m) {
             // (Just paused here: herdr-core takes a moment to see it gone.)
-            if let at = putDown[m], Date().timeIntervalSince(at) < 120 { continue }
+            if let at = sleepGrace[m], Date().timeIntervalSince(at) < 120 { continue }
             putDown[m] = nil
+            sleepGrace[m] = nil
             NSLog("Reflex: %@ is connected again", m)
             let were = down[m] ?? []
+            let wasSuspended = downWhy[m] == "suspended"
             down[m] = nil
             downWhy[m] = nil
             back[m] = Date()
-            if made.contains(m) { Task { await bringBack(m, were: were) } }
+            if made.contains(m), !wasSuspended { Task { await bringBack(m, were: were) } }
         }
         Task { await checkDown(machines) }
     }
 
     /// Work an agent left running there (a waiter on a remote run, a build,
-    /// a loop) keeps the hour renewed, as an agent working does, up to
-    /// `backgroundLimit` after the agents went idle.
+    /// a loop) keeps the box renewed while agents are idle, up to
+    /// `backgroundLimit(for:)` (high CPU >= 0.75 cores keeps it up indefinitely).
     private func probe(_ m: String) {
         probedAt[m] = Date()
         Task {
@@ -649,7 +738,9 @@ final class BoatLifetime: ObservableObject {
                 // No answer in time: a machine too busy to answer isn't idle
                 // (a slow one is what full CPUs look like from here).
                 guard working[m] == false, down[m] == nil else { return }
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > 600 { extend(m, "it didn't answer the check for work") }
+                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
+                    extend(m, "it didn't answer the check for work")
+                }
                 return
             }
             let lines = out.split(separator: "\n").map(String.init)
@@ -657,28 +748,34 @@ final class BoatLifetime: ObservableObject {
             let quiet = Date().timeIntervalSince(quietSince[m] ?? Date())
             // Its CPUs working is never idle, however long.
             let cpu = lines.dropFirst().first?.hasPrefix("cpu:") == true
-            if quiet < Self.backgroundLimit || cpu {
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > 600 {
+            if quiet < Self.backgroundLimit(for: m) || cpu {
+                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
                     extend(m, "background work: \(lines.dropFirst().first ?? first)".prefix(160).description)
                 }
             } else if !capped.contains(m) {
                 capped.insert(m)
-                NSLog("Reflex: %@ kept up %d h by background work alone; the last hour starts", m, Int(quiet / 3600))
-                MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stops in an hour",
-                                  body: "Its agents have been idle \(Int(quiet / 3600)) hours while work they left runs there. Reflex kept it up that long; it stops in an hour unless an agent works.")
+                let svc = Sandbox.of(m) ?? .boat
+                let hrs = max(1, Int(quiet / 3600))
+                let soon = Self.idleLabel(for: m)
+                NSLog("Reflex: %@ kept up %d h by background work alone; final %@ window starts", m, hrs, soon)
+                if svc == .instabox {
+                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) pauses in \(soon)",
+                                      body: "Its agents have been idle \(hrs) hours while background work runs there. Reflex kept it up that long; it pauses in \(soon) unless an agent works or CPUs stay busy.")
+                } else {
+                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stops in an hour",
+                                      body: "Its agents have been idle \(hrs) hours while work they left runs there. Reflex kept it up that long; it stops in an hour unless an agent works.")
+                }
             }
         }
     }
 
-    /// A session there with its terminal window open here: the machine
-    /// never stops. Renewed from here every 10 minutes, and held there too
-    /// (`reflex machine hold`: the sandbox renews itself while any Mac holds
-    /// it, so this Mac asleep still holds it). Stopped anyway (boat itself):
-    /// resumed at once. A window closed lets go; a first pass after launch
-    /// lets go of what an earlier run held.
+    /// For boat sandboxes (which kill processes on stop): a session with its
+    /// terminal window open holds the machine up and auto-resumes if boat
+    /// stopped it anyway. Instabox boxes pause cleanly with memory intact and
+    /// resume on demand, so open windows do not hold or auto-resume them.
     private func hold(_ machines: [String], up: Set<String>) {
         let open = Dictionary(grouping: AppDelegate.current?.openPanes ?? [], by: { Machines.machine(of: $0) })
-        for m in machines {
+        for m in machines where Sandbox.of(m) == .boat {
             let panes = (open[m] ?? []).sorted()
             if !panes.isEmpty {
                 if down[m] != nil {
@@ -713,22 +810,40 @@ final class BoatLifetime: ObservableObject {
         }
     }
 
-    /// `reflex machine lapse`: paused when its time is up and nothing holds it.
+    /// `reflex machine lapse`: pause an instabox box once its idle deadline passes.
     private func lapse(_ m: String) {
+        guard !lapsing.contains(m), !sleeping.contains(m), !resuming.contains(m), down[m] == nil else { return }
+        lapsing.insert(m)
         lapsedAt[m] = Date()
+        let ttl = Self.idleSeconds(for: m)
         Task {
-            guard let out = try? await Boat.reflex(["machine", "lapse", m], timeout: 60) else { return }
-            if out == "paused" { NSLog("Reflex: %@ paused (an hour idle, no window open on it)", m) }
+            defer { lapsing.remove(m) }
+            // Mark pausing in reflexd before suspend so blocked agents and
+            // their inbox ask cards survive the SSH drop without any race.
+            await Client.local.setMachinePausing(m, paused: true)
+            let out = try? await Boat.reflex(["machine", "lapse", m, String(ttl)], timeout: 60)
+            if out == "paused" {
+                let now = Date()
+                sleepGrace[m] = now
+                down[m] = seen[m] ?? Store.shared.state.agents.filter { $0.machine == m }
+                downWhy[m] = "suspended"
+                working[m] = nil
+                Store.shared.forgetMachine(m)
+                NSLog("Reflex: %@ paused (%@ idle)", m, Self.idleLabel(for: m))
+            } else {
+                await Client.local.setMachinePausing(m, paused: false)
+            }
         }
     }
 
     private func extend(_ m: String, _ why: String) {
-        NSLog("Reflex: %@ stays up another hour (%@)", m, why)
+        let ttl = Self.idleSeconds(for: m)
+        NSLog("Reflex: %@ stays up another %@ (%@)", m, Self.idleLabel(for: m), why)
         renewed[m] = Date()
-        Task { _ = try? await Boat.reflex(["machine", "extend", m, String(Self.hour)], timeout: 60) }
+        Task { _ = try? await Boat.reflex(["machine", "extend", m, String(ttl)], timeout: 60) }
     }
 
-    /// One herdr-core can't reach: boat's word on it (a minute apart).
+    /// One herdr-core can't reach: boat's or instabox's word on it (a minute apart).
     private func checkDown(_ machines: [String]) async {
         let states = Dictionary(await CoreMachines.list().map { ($0.name, $0.state) }, uniquingKeysWith: { a, _ in a })
         for m in machines where states[m] != "connected" && states[m] != "connecting" && down[m] == nil && !resuming.contains(m) {
@@ -755,14 +870,15 @@ final class BoatLifetime: ObservableObject {
                 if s == "error" {
                     MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stopped answering",
                                       body: "\(svc.rawValue) lost the machine it runs on (unreachable for \(Int(Self.errorGrace / 60)) minutes). Its disk is kept: Resume in its window or Settings → Machines brings it back with its sessions.")
+                    if !(seen[m] ?? []).isEmpty { NSApp.requestUserAttention(.informationalRequest) }
                 } else if svc == .instabox && s == "suspended" {
                     MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) paused",
-                                      body: "Reflex pauses an instabox box an hour after its agents go idle, with no window open on it. Its programs are kept as they were: Resume in its window or Settings → Machines carries on where it left off.")
+                                      body: "Reflex pauses an instabox box after \(Self.idleLabel(for: m)) idle. Its programs are kept as they were: answering a waiting prompt, opening its terminal, or clicking Resume carries on where it left off.")
                 } else {
                     MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stopped",
                                       body: "boat stops a sandbox after an hour idle. Its disk is kept 14 days: Resume in its window or Settings → Machines brings it back with its agents.")
+                    if !(seen[m] ?? []).isEmpty { NSApp.requestUserAttention(.informationalRequest) }
                 }
-                if !(seen[m] ?? []).isEmpty { NSApp.requestUserAttention(.informationalRequest) }
             }
         }
     }
@@ -884,12 +1000,13 @@ final class BoatLifetime: ObservableObject {
     }
 
     /// Up again: boat/instabox resumes it, herdr-core reconnects, and its
-    /// agents start again in the same terminals.
+    /// agents carry on (suspended instabox) or restart in the same terminals.
     func resume(_ m: String) {
         guard !resuming.contains(m), connectTasks[m] == nil else { return }
         resuming.insert(m)
         problem[m] = nil
         let were = down[m] ?? []
+        let wasSuspended = Sandbox.of(m) == .instabox && downWhy[m] != "stopped" && downWhy[m] != "error"
         let connect = Task { () -> Bool in
             defer {
                 self.resuming.remove(m)
@@ -900,12 +1017,15 @@ final class BoatLifetime: ObservableObject {
                 _ = try await Boat.reflex(["machine", "resume", m] + Boat.resumeArgs(m), timeout: 2400)
                 NSLog("Reflex: %@ resumed", m)
                 self.putDown[m] = nil
+                self.sleepGrace[m] = nil
                 self.down[m] = nil
                 self.downWhy[m] = nil
                 self.erroredAt[m] = nil
                 self.working[m] = nil
                 self.renewed[m] = Date()
+                await Client.local.setMachinePausing(m, paused: false)
                 _ = await CoreMachines.list(fresh: 0)
+                if wasSuspended { self.back[m] = Date() }
                 return true
             } catch {
                 self.problem[m] = error.localizedDescription
@@ -916,6 +1036,15 @@ final class BoatLifetime: ObservableObject {
         resumes[m] = Task {
             defer { self.resumes[m] = nil }
             guard await connect.value else { return }
+            if wasSuspended {
+                // Memory and running terminals survived suspend; run bringBack as
+                // a quick safety check only for Reflex-made boxes in case it cold-booted.
+                if self.made.contains(m) {
+                    try? await Task.sleep(for: .seconds(3))
+                    await self.bringBack(m, were: were)
+                }
+                return
+            }
             // (Its kept terminals take a moment to start their agents.)
             try? await Task.sleep(for: .seconds(8))
             self.back[m] = Date()

@@ -22,6 +22,20 @@ export async function hasWindow(sock: string, pane: string): Promise<boolean> {
   return r.ok && Js.asBool(Js.get(r.v, 'open'))
 }
 
+// Wake a paused or stopped sandbox (instabox/boat) through the Mac app.
+export async function wake(sock: string, machine: string): Promise<Res<string>> {
+  if (!sock || !machine) return Js.fail(1, 'no app link')
+  const r = await call(sock, 'wake', Js.obj([Js.kv('machine', Js.str(machine))]), 180_000)
+  if (!r.ok) return r
+  return Js.asBool(Js.get(r.v, 'ok')) ? Js.done('awake') : Js.fail(1, Js.textAt(r.v, 'error') || 'wake failed')
+}
+
+// Note interactive user activity on a machine (e.g. phone typing) so idle pause resets.
+export async function activity(sock: string, machine: string): Promise<void> {
+  if (!sock || !machine) return
+  await call(sock, 'activity', Js.obj([Js.kv('machine', Js.str(machine))]), 2000)
+}
+
 // The terminal's screen with its colors, as the app's viewer has it.
 export async function screen(sock: string, pane: string): Promise<Res<string>> {
   const r = await call(sock, 'screen', Js.obj([Js.kv('terminal', Js.str(pane))]), 8000)

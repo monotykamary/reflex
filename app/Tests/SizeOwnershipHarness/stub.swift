@@ -8,7 +8,9 @@ enum Motion { static let enter = 0 }
 enum Machines { static func machine(of pane: String) -> String { pane.contains("/") ? String(pane.split(separator: "/")[0]) : "" } }
 @MainActor final class BoatLifetime {
     static let shared = BoatLifetime()
+    var resuming: Set<String> = []
     func isDown(_ machine: String) -> Bool { false }
+    func noteActivity(on machine: String) {}
 }
 @MainActor final class Store {
     static let shared = Store()

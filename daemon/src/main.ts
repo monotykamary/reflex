@@ -226,6 +226,11 @@ export class Daemon {
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
   private blipHoldSince = new Map<string, number>()
+  private pausedMachines = new Map<string, {until: number; sawDown: boolean}>()
+  private transientMissing = new Map<string, number>()
+  private recentClosedPanes = new Map<string, number>()
+  private lastDownMachines = new Set<string>()
+  private activityPingedAt = new Map<string, number>()
   private stateClients = new Set<ServerWebSocket<WsData>>()
   private lastPushedState = ''
   private pushScheduled = false
@@ -260,8 +265,32 @@ export class Daemon {
 
   private noteAction(pane: string) {
     if (!pane) return
-    this.recentActionAt.set(pane, Date.now())
+    const now = Date.now()
+    this.recentActionAt.set(pane, now)
     this.blipHoldSince.delete(pane)
+    const m = Herdr.machine(pane)
+    if (m && now - (this.activityPingedAt.get(m) ?? 0) >= 60_000) {
+      this.activityPingedAt.set(m, now)
+      void Link.activity(this.cfg.link, m).catch(() => {})
+    }
+  }
+
+  async ensureMachineAwake(machine: string, pane = ''): Promise<void> {
+    if (!machine) return
+    if (!this.lastDownMachines.has(machine) && !this.pausedMachines.has(machine)) return
+    const r = await Link.wake(this.cfg.link, machine)
+    if (!r.ok) return
+    this.pausedMachines.delete(machine)
+    this.lastDownMachines.delete(machine)
+    this.transientMissing.delete(machine)
+    if (pane && Term.core(pane)) {
+      const pTerm = Js.obj([Js.kv('terminal', Js.str(pane))])
+      for (let i = 0; i < 32; i++) {
+        const g = await Hc.call(this.cfg.core, 'terminal.get', pTerm, 3000)
+        if (g.ok) break
+        await Host.sleep(250)
+      }
+    }
   }
 
   private republishUi() {
@@ -516,16 +545,19 @@ export class Daemon {
     const c = this.cfg
     switch (a.type) {
       case 'prompt': {
-        // A prompt to a live session: delivered, then watched until it runs.
+        // A prompt to a live session: wake if paused, deliver, then watch until it runs.
+        await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
         this.noteAction(a.pane)
         const r = await Term.prompt(at(c, a.pane), Term.bare(a.pane), a.text)
         if (r.ok) this.confirmStart(true, at(c, a.pane), Term.bare(a.pane), a.text)
         return okDetail(r, 'sent')
       }
       case 'press':
+        await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
         this.noteAction(a.pane)
         return okDetail(await Term.press(at(c, a.pane), Term.bare(a.pane), a.key), 'pressed ' + a.key)
       case 'btw': {
+        await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
         this.noteAction(a.pane)
         const r = await Term.prompt(at(c, a.pane), Term.bare(a.pane), '/btw ' + a.text)
         void this.captureBtw(a.pane, label)
@@ -536,10 +568,12 @@ export class Daemon {
       // A folder on another Mac ("work:/Users/you/VCS/app") starts there.
       case 'resume': {
         const m = Ix.machineOf(a.cwd)
+        await this.ensureMachineAwake(m)
         return this.resumeOn(await this.useCore(m), id, m, a.cwd, a.kind, a.session, a.mode, a.text, a.profile ?? '')
       }
       case 'spawn': {
         const m = Ix.machineOf(a.cwd)
+        await this.ensureMachineAwake(m)
         // A new project folder may not exist yet; on another Mac the folder
         // comes from its own index: it is there.
         if (isEmpty(m)) await Host.run('/bin/mkdir', ['-p', a.cwd], '', 4096, 5000)
@@ -582,9 +616,14 @@ export class Daemon {
       .filter((s) => !isEmpty(s))
   }
 
-  async screens(cur: Agent[], prev: Agent[]): Promise<Agent[]> {
+  async screens(cur: Agent[], prev: Agent[], skipMachines: ReadonlySet<string> = new Set()): Promise<Agent[]> {
     const out: Agent[] = []
     for (const a of cur) {
+      const m = Herdr.machine(a.pane)
+      if (m && skipMachines.has(m)) {
+        out.push(a)
+        continue
+      }
       const p = Core.findAgent(prev, a.pane)
       if (!wantsScreen(p, a)) {
         out.push(a)
@@ -592,7 +631,7 @@ export class Daemon {
       }
       const detect = a.status === 'blocked' || (p !== undefined && Core.isBlocked(p.status) && a.status === 'working')
       const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), detect ? 'detection' : 'recent_unwrapped', 40)
-      out.push({...a, screen: textOr(r, '')})
+      out.push({...a, screen: textOr(r, p?.screen ?? '')})
     }
     return out
   }
@@ -653,9 +692,30 @@ export class Daemon {
           remote.push(...(r.ok ? Herdr.tags(m, r.v) : Herdr.on(m, prev).filter((a) => !Term.core(a.pane))))
         }
         const busy = await this.readBusy()
-        const cs = c.ok ? [...marks(c.v.agents, busy), ...onDown(c.v.down, kept(true, prev))] : keptIf(cm, true, prev)
+        const nowMs = Date.now()
+        for (const [pane, atMs] of this.recentClosedPanes) {
+          if (nowMs - atMs > 30_000) this.recentClosedPanes.delete(pane)
+        }
+        const activePaused = new Set<string>()
+        if (c.ok) {
+          const downNow = new Set(c.v.down)
+          const liveMachinesNow = new Set(c.v.agents.map((a) => Herdr.machine(a.pane)).filter((m) => !isEmpty(m)))
+          for (const [m, st] of this.pausedMachines) {
+            if (downNow.has(m)) st.sawDown = true
+            if (nowMs > st.until || (st.sawDown && liveMachinesNow.has(m) && !downNow.has(m))) {
+              this.pausedMachines.delete(m)
+            } else {
+              activePaused.add(m)
+            }
+          }
+        }
+        const merged = c.ok
+          ? mergeCoreAgents(marks(c.v.agents, busy), c.v.down, activePaused, kept(true, prev), this.transientMissing, this.recentClosedPanes, nowMs)
+          : {agents: keptIf(cm, true, prev), effectiveDown: new Set(this.lastDownMachines)}
+        const cs = merged.agents
+        this.lastDownMachines = merged.effectiveDown
         const hs = h.ok ? marks(h.v, busy) : keptIf(hm, false, prev)
-        const rawXs = await this.screens([...cs, ...hs, ...remote], prev)
+        const rawXs = await this.screens([...cs, ...hs, ...remote], prev, merged.effectiveDown)
         const xs = this.stabilizeAgents(rawXs, prev)
         // Your agents can be reached: through the core or herdr (sessions
         // start in herdr while the core isn't there), or through herdr when you
@@ -904,6 +964,8 @@ export class Daemon {
   // its colors comes from the app's viewer; everything else from the pane's
   // own backend.
   async paneRead(id: string, format: string, source: string, lines: number): Promise<Res<string>> {
+    const m = Herdr.machine(id)
+    if (m && this.lastDownMachines.has(m)) return Js.fail(1, m + ' is paused or offline')
     const ansi = format === 'ansi'
     if (Term.core(id) && ansi) return Link.screen(this.cfg.link, id)
     if (ansi) return Term.readPaneAnsi(at(this.cfg, id), Term.bare(id), source === 'visible' ? 'visible' : 'recent', lines)
@@ -1068,21 +1130,39 @@ export class Daemon {
         this.gate.noteUserVeto(t('pane'))
         return ok('{"ok":true}')
       case '/api/focus':
+        await this.ensureMachineAwake(Herdr.machine(t('pane')), t('pane'))
         return ok(paneJson(okDetail(await Term.focus(at(c, t('pane')), Term.bare(t('pane'))), 'focused')))
       // A note from the app (a background session finished or needs you): an
       // inbox item that stays until you open or clear it.
       case '/api/note':
         return ok(this.askText({m: 'post', kind: 'note', pane: t('pane'), agent: t('agent'), title: t('title'), body: t('body'), opts: []}))
       case '/api/keys':
+        await this.ensureMachineAwake(Herdr.machine(t('pane')), t('pane'))
         this.noteAction(t('pane'))
         return ok(paneJson(okDetail(await Term.press(at(c, t('pane')), Term.bare(t('pane')), t('key')), 'pressed')))
       case '/api/text':
+        await this.ensureMachineAwake(Herdr.machine(t('pane')), t('pane'))
         this.noteAction(t('pane'))
         return ok(paneJson(okDetail(await this.sendText(t('pane'), t('text')), 'typed')))
       case '/api/term':
         return ok(await this.termControl(body))
       case '/api/close':
+        if (t('pane')) this.recentClosedPanes.set(t('pane'), Date.now())
         return ok(paneJson(okDetail(await Term.closePane(at(c, t('pane')), Term.bare(t('pane'))), 'closed')))
+      case '/api/machine/pausing': {
+        const m = t('machine')
+        const paused = isTrue(t('paused'))
+        if (m) {
+          if (paused) {
+            this.pausedMachines.set(m, {until: Date.now() + 180_000, sawDown: false})
+            this.lastDownMachines.add(m)
+          } else {
+            this.pausedMachines.delete(m)
+            this.transientMissing.delete(m)
+          }
+        }
+        return ok('{"ok":true}')
+      }
       case '/api/sessions':
         return ok(Js.obj([Js.kv('ok', 'true'), Js.kv('sessions', Js.arr((await this.readPasts()).map(P.pastJson)))]))
       case '/api/resume': {
@@ -1395,6 +1475,7 @@ export class Daemon {
               linkSock: this.cfg.link,
               coreStream: this.coreStream,
               noteAction: (pane) => this.noteAction(pane),
+              ensureAwake: (machine, pane) => this.ensureMachineAwake(machine, pane),
             })
             d.session = session
             void session.start()
@@ -1561,6 +1642,7 @@ const ENDPOINTS = new Set([
   '/api/text',
   '/api/term',
   '/api/close',
+  '/api/machine/pausing',
   '/api/sessions',
   '/api/resume',
   '/api/stopped',
@@ -1651,8 +1733,68 @@ const UNREACHABLE_AFTER = 4
 
 const keptIf = (misses: number, core: boolean, prev: Agent[]) => (misses < GRACE ? kept(core, prev) : [])
 
-// The core's agents on machines whose line is down: kept as they were.
-const onDown = (down: string[], xs: Agent[]) => xs.filter((a) => down.includes(Herdr.machine(a.pane)))
+// Hold agents on a connected remote machine that suddenly drops to 0 terminals
+// for up to 20s while herdr-core detects a suspended VM's dead SSH socket, so
+// blocked agents and their inbox ask cards are never pruned during suspend.
+export const TRANSIENT_MISSING_MS = 20_000
+
+export function mergeCoreAgents(
+  live: Agent[],
+  down: readonly string[],
+  paused: ReadonlySet<string>,
+  prevCore: readonly Agent[],
+  transient: Map<string, number>,
+  closedPanes: ReadonlyMap<string, number>,
+  nowMs: number,
+): {agents: Agent[]; effectiveDown: Set<string>} {
+  const downSet = new Set(down)
+  const livePanes = new Set(live.map((a) => a.pane))
+  const liveMachines = new Set(live.map((a) => Herdr.machine(a.pane)).filter((m) => !isEmpty(m)))
+  for (const m of liveMachines) transient.delete(m)
+  for (const m of downSet) transient.delete(m)
+
+  const prevByMachine = new Map<string, Agent[]>()
+  for (const a of prevCore) {
+    const m = Herdr.machine(a.pane)
+    if (!m) continue
+    const list = prevByMachine.get(m)
+    if (list) list.push(a)
+    else prevByMachine.set(m, [a])
+  }
+
+  const effectiveDown = new Set<string>(downSet)
+  for (const m of paused) {
+    if (!liveMachines.has(m)) effectiveDown.add(m)
+  }
+
+  for (const [m, prevAgents] of prevByMachine) {
+    if (liveMachines.has(m) || effectiveDown.has(m)) continue
+    const allClosed = prevAgents.every((a) => {
+      const at = closedPanes.get(a.pane)
+      return at !== undefined && nowMs - at <= 30_000
+    })
+    if (allClosed) {
+      transient.delete(m)
+      continue
+    }
+    const since = transient.get(m) ?? nowMs
+    if (!transient.has(m)) transient.set(m, since)
+    if (nowMs - since < TRANSIENT_MISSING_MS) {
+      effectiveDown.add(m)
+    } else {
+      transient.delete(m)
+    }
+  }
+  for (const m of [...transient.keys()]) {
+    if (!prevByMachine.has(m)) transient.delete(m)
+  }
+
+  const preserved = prevCore.filter((a) => {
+    const m = Herdr.machine(a.pane)
+    return !isEmpty(m) && effectiveDown.has(m) && !livePanes.has(a.pane)
+  })
+  return {agents: [...live, ...preserved], effectiveDown}
+}
 
 // A blocked agent's screen is read every poll: its question can change while
 // it stays blocked (the next question, a ticked box, the review). Also read one
