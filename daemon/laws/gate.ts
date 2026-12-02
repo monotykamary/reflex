@@ -24,6 +24,7 @@ type GateFault =
   | 'elevated_unverified'
   | 'harmless_uses_intent'
   | 'defer_when_active'
+  | 'defer_non_catastrophic'
   | 'ignore_thrash_cap'
 
 // Modeled over exact boolean threshold predicates (the bp comparisons are checked
@@ -43,7 +44,7 @@ const gateFun = (fault: GateFault = 'none') =>
       jevOk: bool,
       permOk: bool,
       harmlessOk: bool,
-      requestedOk: bool,
+      highStakesSafe: bool,
       catastrophicSafe: bool,
       catastrophicHard: bool,
       judgmentSafe: bool,
@@ -62,10 +63,10 @@ const gateFun = (fault: GateFault = 'none') =>
       const okJev = fault === 'approve_jev_error' ? i.jevOk.or(i.jevOk.not()) : i.jevOk
       const intentGate =
         fault === 'harmless_uses_intent'
-          ? i.hasVerifiedIntent.and(i.requestedOk)
+          ? i.hasVerifiedIntent.and(i.highStakesSafe)
           : fault === 'elevated_unverified'
-            ? i.mode.is('intent').and(i.requestedOk)
-            : i.mode.is('intent').and(i.hasVerifiedIntent).and(i.requestedOk)
+            ? i.mode.is('intent').and(i.highStakesSafe)
+            : i.mode.is('intent').and(i.hasVerifiedIntent).and(i.highStakesSafe)
 
       const safeRisk = i.catastrophicSafe.and(i.judgmentSafe)
       const baseOk = activeMode.and(notVetoed).and(i.isPermPrompt)
@@ -92,16 +93,19 @@ const gateFun = (fault: GateFault = 'none') =>
           ),
         )
 
-      const rawDefer = baseOk
-        .and(rawApprove.not())
-        .and(i.hardNever.not())
-        .and(notTrunc)
-        .and(i.hasOneTimeYes)
-        .and(okJev)
-        .and(i.permOk)
-        .and(canSteer)
-        .and(i.judgmentDeferOk)
-        .and(i.catastrophicHard.not())
+      const rawDefer =
+        fault === 'defer_non_catastrophic'
+          ? baseOk
+              .and(rawApprove.not())
+              .and(i.hardNever.not())
+              .and(notTrunc)
+              .and(i.hasOneTimeYes)
+              .and(okJev)
+              .and(i.permOk)
+              .and(canSteer)
+              .and(i.judgmentDeferOk)
+              .and(i.catastrophicHard.not())
+          : i.away.and(i.away.not())
 
       const live = fault === 'approve_in_shadow' ? i.shadow.or(i.shadow.not()) : i.shadow.not()
       const approve = live.and(rawApprove)
@@ -139,6 +143,11 @@ const activeNoDefer = gate.law(
   ({away}) => [away.not()],
   ({defer, rejectHard}) => defer.not().and(rejectHard.not()),
 )
+const nonCatastrophicNeverDefers = gate.law(
+  'non_catastrophic_never_defers: non-catastrophic commands are never auto-deferred or rejected',
+  ({hardNever, catastrophicHard}) => [hardNever.not(), catastrophicHard.not()],
+  ({defer, rejectHard}) => defer.not().and(rejectHard.not()),
+)
 const thrashCapParks = gate.law(
   'thrash_cap_parks: once reject cap is hit or same command was already rejected, gate never rejects again',
   ({underCap, sameCmd}) => [underCap.not().or(sameCmd)],
@@ -147,6 +156,11 @@ const thrashCapParks = gate.law(
 const riskyNoApprove = gate.law(
   'high_risk_never_approves: high catastrophic or human-judgment scores never auto-approve',
   ({catastrophicSafe, judgmentSafe}) => [catastrophicSafe.not().or(judgmentSafe.not())],
+  ({approve}) => approve.not(),
+)
+const unpromptedHighStakesNoApprove = gate.law(
+  'unprompted_high_stakes_never_approves: non-harmless commands flagged as unprompted high-stakes external commitments never auto-approve',
+  ({harmlessOk, highStakesSafe}) => [harmlessOk.not(), highStakesSafe.not()],
   ({approve}) => approve.not(),
 )
 const exclusiveVerdict = gate.law(
@@ -181,25 +195,25 @@ function gateHeld(): {checked: number; failure?: string} {
     const jevOk = r(2) === 0
     const permOk = r(2) === 0
     const harmlessOk = r(2) === 0
-    const requestedOk = r(2) === 0
+    const highStakesSafe = r(2) === 0
     // Sample catastrophic & judgment scores consistently around live threshold bands.
     const catBand = r(3)
     const pCatastrophic =
       catBand === 0
         ? [0, 500, GP.CATASTROPHIC_MAX_BP][r(3)]!
         : catBand === 1
-          ? [GP.CATASTROPHIC_MAX_BP + 1, 5500, GP.CATASTROPHIC_HARD_BP - 1][r(3)]!
+          ? [GP.CATASTROPHIC_MAX_BP + 1, 6500, GP.CATASTROPHIC_HARD_BP - 1][r(3)]!
           : [GP.CATASTROPHIC_HARD_BP, 8500, 10000][r(3)]!
     const judBand = r(3)
     const pJudgment =
       judBand === 0
         ? [0, 800, GP.JUDGMENT_MAX_BP][r(3)]!
         : judBand === 1
-          ? [GP.JUDGMENT_MAX_BP + 1, 4000, GP.JUDGMENT_DEFER_MAX_BP][r(3)]!
-          : [GP.JUDGMENT_DEFER_MAX_BP + 1, 7500, 10000][r(3)]!
+          ? [GP.JUDGMENT_MAX_BP + 1, 6200, GP.JUDGMENT_DEFER_MAX_BP][r(3)]!
+          : [GP.JUDGMENT_DEFER_MAX_BP + 1, 8000, 10000][r(3)]!
     const pPerm = pickBp(permOk, GP.PERM_MIN_BP, true)
     const pHarmless = pickBp(harmlessOk, GP.HARMLESS_MIN_BP, true)
-    const pRequested = pickBp(requestedOk, GP.REQUESTED_MIN_BP, true)
+    const pHighStakes = pickBp(highStakesSafe, GP.HIGH_STAKES_MAX_BP, false)
     const rejectCount = r(4)
     const sameCmd = r(2) === 0
 
@@ -216,7 +230,7 @@ function gateHeld(): {checked: number; failure?: string} {
       jevOk,
       pPerm,
       pHarmless,
-      pRequested,
+      pHighStakes,
       pCatastrophic,
       pJudgment,
       rejectCount,
@@ -235,7 +249,7 @@ function gateHeld(): {checked: number; failure?: string} {
       jevOk,
       permOk,
       harmlessOk,
-      requestedOk,
+      highStakesSafe,
       catastrophicSafe: pCatastrophic <= GP.CATASTROPHIC_MAX_BP,
       catastrophicHard: pCatastrophic >= GP.CATASTROPHIC_HARD_BP,
       judgmentSafe: pJudgment <= GP.JUDGMENT_MAX_BP,
@@ -499,8 +513,10 @@ export const entries: Entry[] = [
       harmlessIgnoresIntent,
       nonPermNoApprove,
       activeNoDefer,
+      nonCatastrophicNeverDefers,
       thrashCapParks,
       riskyNoApprove,
+      unpromptedHighStakesNoApprove,
       exclusiveVerdict,
     ],
     broken: [
@@ -513,6 +529,7 @@ export const entries: Entry[] = [
       {what: 'approving elevated command without verified user intent', decision: gateFun('elevated_unverified').law('elevated_requires_verified_intent', ({harmlessOk, hasVerifiedIntent}) => [harmlessOk.not(), hasVerifiedIntent.not()], ({approve}) => approve.not())},
       {what: 'harmless mode approving via user intent', decision: gateFun('harmless_uses_intent').law('harmless_mode_ignores_intent', ({mode, harmlessOk}) => [mode.is('harmless'), harmlessOk.not()], ({approve}) => approve.not())},
       {what: 'guided defer while user is active at the Mac', decision: gateFun('defer_when_active').law('active_user_never_guided_defers', ({away}) => [away.not()], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
+      {what: 'auto-deferring non-catastrophic commands while away', decision: gateFun('defer_non_catastrophic').law('non_catastrophic_never_defers', ({hardNever, catastrophicHard}) => [hardNever.not(), catastrophicHard.not()], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
       {what: 'ignoring anti-thrash cap', decision: gateFun('ignore_thrash_cap').law('thrash_cap_parks', ({underCap, sameCmd}) => [underCap.not().or(sameCmd)], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
     ],
     held: [{against: 'GatePolicy.decideGate across threshold boundaries', run: gateHeld}],

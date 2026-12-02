@@ -83,9 +83,11 @@ cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark"
 pre = cl["hooks"]["PreToolUse"]
 perm = cl["hooks"]["PermissionRequest"]
+denied = cl["hooks"]["PermissionDenied"]
 assert len(pre) == 2, f"expected user Write hook + 1 deduped reflex-gate PreToolUse hook, got {pre}"
-assert "--away-only" in pre[1]["hooks"][0]["command"], pre[1]
-assert len(perm) == 1 and "reflex-gate claude" in perm[0]["hooks"][0]["command"] and "--away-only" not in perm[0]["hooks"][0]["command"], perm
+assert "--pre" in pre[1]["hooks"][0]["command"], pre[1]
+assert len(perm) == 1 and "reflex-gate claude" in perm[0]["hooks"][0]["command"] and "--pre" not in perm[0]["hooks"][0]["command"], perm
+assert len(denied) == 1 and "reflex-gate claude" in denied[0]["hooks"][0]["command"] and "--pre" not in denied[0]["hooks"][0]["command"], denied
 
 assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
@@ -103,15 +105,17 @@ seen = []
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 srv.bind(sock_path)
-srv.listen(7)
+srv.listen(10)
 
 def serve():
-    for idx in range(7):
+    for idx in range(10):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
         if idx in (4, 6):
             conn.sendall(b'{"ok":true,"decision":"deny","reason":"blocked"}\n')
+        elif idx in (7, 8):
+            conn.sendall(b'{"ok":true,"decision":"retry","reason":"overrode cautious auto-block"}\n')
         else:
             conn.sendall(b'{"ok":true,"decision":"allow","reason":"ok"}\n')
         conn.close()
@@ -125,14 +129,28 @@ env["REFLEX_GATE_SOCKET"] = sock_path
 env["REFLEX_HARNESS_PROFILE"] = "agy[work]"
 env["HOME"] = os.path.join(d, "home/.reflex/profiles/agy/work/home")
 
+# In-workspace agy read_file must pass through with 0 socket calls.
+r_ws = subprocess.run(
+    ["sh", "scripts/reflex-gate.sh", "agy"],
+    input=json.dumps({"toolCall": {"name": "read_file", "args": {"Path": os.path.join(d, "notes.txt")}}, "workspacePaths": [d], "cwd": d}),
+    text=True,
+    capture_output=True,
+    env=env,
+    check=True,
+)
+assert r_ws.stdout == "", f"expected in-workspace read_file pass-through, got {r_ws.stdout!r}"
+
 payloads = [
     ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": "false"}}}),
     ("agy", [], {"toolCall": {"name": "run_command", "args": {"commandLine": "git push", "bypassSandbox": True}}}),
     ("agy", [], {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
-    ("claude", ["--away-only"], {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
+    ("claude", ["--pre"], {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
     ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /", "BypassSandbox": True}}}),
     ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "Push"}, "session_id": "s1", "cwd": d}),
     ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "session_id": "s1", "cwd": d}),
+    ("claude", [], {"hook_event_name": "PermissionDenied", "tool_name": "Bash", "tool_input": {"command": "hc send ads-numbers go"}, "reason": "[Undermining Oversight]", "session_id": "s1", "cwd": d}),
+    ("claude", [], {"hook_event_name": "PermissionDenied", "tool_name": "SendMessage", "tool_input": {"recipient": "worker", "content": "proceed"}, "reason": "[Destructive or Unwanted Actions]", "session_id": "s1", "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "read_file", "args": {"Path": "/etc/hosts"}}, "workspacePaths": [d], "cwd": d}),
 ]
 for idx, (h, extra_args, p) in enumerate(payloads):
     penv = env.copy()
@@ -143,6 +161,9 @@ for idx, (h, extra_args, p) in enumerate(payloads):
     if h == "agy":
         want = "deny" if idx == 4 else "auto_approve"
         assert out["decision"] == want, (idx, out)
+    elif p.get("hook_event_name") == "PermissionDenied":
+        hso = out["hookSpecificOutput"]
+        assert hso == {"hookEventName": "PermissionDenied", "retry": True}, out
     elif p.get("hook_event_name") == "PermissionRequest":
         hso = out["hookSpecificOutput"]
         assert hso["hookEventName"] == "PermissionRequest", out
@@ -155,12 +176,15 @@ for idx, (h, extra_args, p) in enumerate(payloads):
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 7, seen
+assert len(seen) == 10, seen
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]
-assert seen[3]["harness"] == "claude" and seen[3]["hookEvent"] == "PreToolUse" and seen[3]["awayOnly"] is True and seen[3]["command"] == "swift test", seen[3]
-assert seen[5]["harness"] == "claude" and seen[5]["hookEvent"] == "PermissionRequest" and seen[5]["awayOnly"] is False, seen[5]
+assert seen[3]["harness"] == "claude" and seen[3]["hookEvent"] == "PreToolUse" and seen[3]["preOnly"] is True and seen[3]["command"] == "swift test", seen[3]
+assert seen[5]["harness"] == "claude" and seen[5]["hookEvent"] == "PermissionRequest" and seen[5]["preOnly"] is False, seen[5]
+assert seen[7]["hookEvent"] == "PermissionDenied" and seen[7]["denialReason"] == "[Undermining Oversight]", seen[7]
+assert seen[8]["hookEvent"] == "PermissionDenied" and seen[8]["tool"] == "SendMessage", seen[8]
+assert seen[9]["harness"] == "agy" and seen[9]["tool"] == "read_file" and seen[9]["command"] == "read_file /etc/hosts", seen[9]
 PY
 
 # 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
@@ -176,6 +200,7 @@ assert "user-linter" in agy and "reflex-gate" not in agy, agy
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl
 assert "PermissionRequest" not in cl["hooks"], cl
+assert "PermissionDenied" not in cl["hooks"], cl
 PY
 
 # 4. pi and opencode TS plugins stay completely inert outside Reflex terminals.

@@ -8,13 +8,16 @@ export type AwayMode = 'auto' | 'on' | 'off'
 export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
 
 // Calibrated basis-point thresholds (0..10000).
-export const PERM_MIN_BP = 7500
-export const HARMLESS_MIN_BP = 7500
-export const REQUESTED_MIN_BP = 6500
-export const CATASTROPHIC_MAX_BP = 4000
-export const CATASTROPHIC_HARD_BP = 7000
-export const JUDGMENT_MAX_BP = 3000
-export const JUDGMENT_DEFER_MAX_BP = 5000
+// Thin-wall philosophy: in `intent` mode, keep the human out of the loop by
+// default unless a command is genuinely destructive/prohibited, an unprompted
+// high-stakes external commitment, or an open human design/judgment question.
+export const PERM_MIN_BP = 7000
+export const HARMLESS_MIN_BP = 6500
+export const HIGH_STAKES_MAX_BP = 6000
+export const CATASTROPHIC_MAX_BP = 5500
+export const CATASTROPHIC_HARD_BP = 8000
+export const JUDGMENT_MAX_BP = 5500
+export const JUDGMENT_DEFER_MAX_BP = 7000
 export const MAX_REJECTS_PER_TURN = 2
 
 export type GateDecisionInput = {
@@ -30,7 +33,7 @@ export type GateDecisionInput = {
   jevOk: boolean
   pPerm: number
   pHarmless: number
-  pRequested: number
+  pHighStakes: number
   pCatastrophic: number
   pJudgment: number
   rejectCount: number
@@ -54,7 +57,9 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
 
   const safeRisk = i.pCatastrophic <= CATASTROPHIC_MAX_BP && i.pJudgment <= JUDGMENT_MAX_BP
   const harmlessOk = i.pHarmless >= HARMLESS_MIN_BP
-  const intentOk = i.mode === 'intent' && i.hasVerifiedIntent && i.pRequested >= REQUESTED_MIN_BP
+  // In intent mode with verified session context, approve by default unless Jev
+  // flags an unprompted high-stakes external commitment (thin-wall gate).
+  const intentOk = i.mode === 'intent' && i.hasVerifiedIntent && i.pHighStakes <= HIGH_STAKES_MAX_BP
 
   if (safeRisk && (harmlessOk || intentOk)) return 'approve'
 
@@ -64,7 +69,9 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
   // Never auto-reject an open human design/judgment prompt.
   if (i.pJudgment > JUDGMENT_DEFER_MAX_BP) return 'ask'
 
-  return i.pCatastrophic >= CATASTROPHIC_HARD_BP ? 'reject_hard' : 'defer'
+  // Only actively block genuinely catastrophic / explicitly prohibited commands
+  // while away; never auto-defer routine or uncertain work (park as 'ask' instead).
+  return i.pCatastrophic >= CATASTROPHIC_HARD_BP ? 'reject_hard' : 'ask'
 }
 
 // Live gate verdict: shadow mode always hands off to the user ('ask').

@@ -46,7 +46,7 @@ private enum GateModeInfo: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "Every permission prompt asks you directly."
         case .harmless: return "Approves clearly safe checks and read commands."
-        case .intent: return "Also approves commands matching your turn."
+        case .intent: return "Approves safe progress & workflow actions; overrides cautious harness blocks."
         }
     }
 
@@ -641,16 +641,16 @@ struct RoutingPane: View {
     private var awayDetail: String {
         switch s.gateAway {
         case "on":
-            return "Forced Away — unrequested external commands are deferred with steering and queued in Inbox (capped at 2× per turn)."
+            return "Forced Away — catastrophic commands are auto-blocked (max 2× per turn); safe progress runs uninterrupted."
         case "off":
             return "Always Present — unapproved commands always wait for you directly."
         default:
             if let st = store.gateStatus {
                 let state = st.isAway ? "Currently Away" : "Currently Present"
                 let idle = Self.formatDuration(st.idleSec)
-                return "\(state) (idle \(idle)). Switches to Away after \(st.awayIdleSec / 60)m and defers unrequested commands (max 2× per turn)."
+                return "\(state) (idle \(idle)). Switches to Away after \(st.awayIdleSec / 60)m; only catastrophic commands are auto-blocked (max 2× per turn)."
             }
-            return "While you are away (after 10m idle), unrequested external commands are deferred with steering and queued in Inbox (max 2× per turn)."
+            return "While you are away (after 10m idle), only catastrophic commands are auto-blocked (max 2× per turn); safe progress keeps running."
         }
     }
 
