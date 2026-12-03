@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://reflex.farm/</loc></url>
+  <url><loc>https://reflex.farm/docs/</loc></url>
+  <url><loc>https://reflex.farm/docs/install/</loc></url>
+  <url><loc>https://reflex.farm/docs/routing/</loc></url>
+  <url><loc>https://reflex.farm/docs/permissions/</loc></url>
+  <url><loc>https://reflex.farm/docs/machines/</loc></url>
+  <url><loc>https://reflex.farm/docs/sandboxes/</loc></url>
+  <url><loc>https://reflex.farm/docs/profiles/</loc></url>
+  <url><loc>https://reflex.farm/docs/phone-and-desktops/</loc></url>
+  <url><loc>https://reflex.farm/docs/migrating-from-herdr/</loc></url>
 </urlset>

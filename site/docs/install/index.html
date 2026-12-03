@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install &amp; First Launch — Reflex Docs</title>
+<meta name="description" content="Install Reflex on macOS 26 Apple Silicon, set up herdr-core, grant Accessibility, and choose Edge Rail or Menu Bar mode.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>01 · Setup</span><span class="pill green">Recommended</span></div>
+    <h1>Install &amp; First Launch</h1>
+    <p class="lead">From downloading the DMG to your first routed coding agent running inside <code>herdr-core</code>. Every onboarding check also lives permanently in <strong>Settings → Setup</strong>.</p>
+
+    <h2 id="download">1. Install Reflex.app</h2>
+    <p>Download the latest signed and notarized <code>Reflex.dmg</code> and drag <code>Reflex.app</code> into <code>/Applications</code>.</p>
+    <div class="callout warn">
+      <strong class="c-title">Keep Reflex in /Applications</strong>
+      <p>macOS requires apps with System Extensions (like <strong>Reflex Camera</strong>) and Sparkle auto-updates to launch from <code>/Applications/Reflex.app</code>, not from <code>~/Downloads</code> or the mounted DMG.</p>
+    </div>
+    <p>When you open Reflex for the first time, it starts its local daemon (<code>reflexd</code> on <code>127.0.0.1:47823</code> with a fresh per-launch bearer token) and opens the 7-screen Welcome walkthrough automatically.</p>
+
+    <h2 id="herdr-core">2. Set up herdr-core</h2>
+    <p>Step 1 of onboarding installs and verifies <a class="u" href="https://herdr.dev/core/">herdr-core</a> (<code>hc</code>), the lightweight terminal daemon where your agents run.</p>
+    <p>Click <strong>Install</strong> inside onboarding (or run the exact same official installer in your terminal):</p>
+    <div class="code-block">
+      <div class="code-head"><span>Install herdr-core into ~/.local/bin (no sudo)</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code></pre>
+    </div>
+    <p>Once installed, Reflex starts the core server automatically (<code>HC_SESSION=default hc server start</code>). Verify anytime with:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Verify herdr-core</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>hc server status --json</code></pre>
+    </div>
+
+    <h3 id="status-protocol">How agents report status (OSC 7501)</h3>
+    <p>Unlike legacy <code>herdr</code>, <code>herdr-core</code> does <strong>not</strong> require installing status hooks into your agent configs:</p>
+    <ul>
+      <li><strong>Claude Code &amp; pi</strong> report working, waiting, and done directly via <strong>OSC 7501</strong> (Program Status Protocol). For resumed Claude Code sessions, Reflex also reads Claude’s title glyph automatically.</li>
+      <li><strong>Codex</strong> runs cleanly in <code>herdr-core</code> terminals (and shows without status badges until it adopts OSC 7501).</li>
+      <li><strong>pi background shells:</strong> If you use <code>pi</code>, open <strong>Settings → Setup</strong> to install the bundled <code>reflex-shells.ts</code> extension so background shells count as active work until finished.</li>
+    </ul>
+
+    <h2 id="projects">3. Choose project folders &amp; default harness</h2>
+    <p>In onboarding Step 3 (and later under <strong>Settings → Projects</strong>):</p>
+    <ul>
+      <li><strong>Project roots:</strong> Reflex defaults to indexing git repositories under <code>~/VCS</code> (depth 6) plus multi-repo parent folders. Click <strong>Add folder…</strong> for additional roots like <code>~/code</code> or <code>~/Work</code>.</li>
+      <li><strong>Default harness:</strong> Pick which installed agent (or signed-in profile like <code>claude[work]</code>) new sessions start with: <code>claude</code>, <code>codex</code>, <code>pi</code>, <code>agy</code>, <code>opencode</code>, <code>amp</code>, or <code>grok</code>.</li>
+    </ul>
+
+    <h2 id="accessibility">4. Grant Accessibility &amp; learn the gestures</h2>
+    <p>Reflex needs macOS <strong>Accessibility</strong> permission so global double-tap <kbd>⌥</kbd><kbd>⌥</kbd> works from any app (and for remote keyboard/Homerow control in <code>voxl</code>).</p>
+    <ol>
+      <li>Click <strong>Allow…</strong> in Step 4 of onboarding (or <strong>Settings → Setup</strong>).</li>
+      <li>Reflex opens <strong>System Settings → Privacy &amp; Security → Accessibility</strong> and floats a small glass card right beneath it holding a draggable <code>Reflex.app</code> icon.</li>
+      <li>Drag the icon from that card directly into the Accessibility list — Reflex detects permission automatically within a second and closes the card.</li>
+      <li>Practice both core gestures in onboarding: double-tap <kbd>⌥</kbd> to summon the Ask bar, and rest your pointer against the right screen edge for half a second to reveal the rail.</li>
+    </ol>
+
+    <h2 id="edge-vs-menubar">Edge Rail vs. Menu Bar mode</h2>
+    <p>By default, Reflex lives on your right screen edge as a slim Meniscus tab showing live status rings (blue spinning = working, amber = waiting on you, green = done). Hover it for the full rail, inbox, and question cards — press <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd> to answer directly.</p>
+    <p>Prefer zero chrome on your screen edge? Open <strong>Settings → Edge &amp; Rail → Where the rail lives</strong> and choose <strong>Menu bar</strong>:</p>
+    <ul>
+      <li>Removes the edge tab completely and hides the Dock icon except while a terminal window is open (so <kbd>⌘</kbd><kbd>Tab</kbd> still finds open terminals).</li>
+      <li>Shows live amber (questions) and blue (working) counts right in your menu bar; click to open the panel, right-click for quick actions.</li>
+    </ul>
+
+    <h2 id="terminals-and-updates">Terminals, Ghostty themes &amp; updates</h2>
+    <ul>
+      <li><strong>Terminal controls:</strong> SwiftTerm windows support <kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>⌘</kbd><kbd>←</kbd>/<kbd>→</kbd>, <kbd>⇧</kbd><kbd>⏎</kbd> newline and <kbd>⌃</kbd><kbd>⏎</kbd> steer in Claude Code, <kbd>⌥</kbd>+arrows (like Ghostty), <kbd>⌘</kbd>-click links, and <kbd>⌘</kbd><kbd>V</kbd> to paste screenshots as image paths.</li>
+      <li><strong>Themes:</strong> Under <strong>Settings → Terminal</strong>, Reflex auto-imports all installed Ghostty themes (or defaults to TokyoNight) with linked Dark/Light slots that sync live to <code>herdr-core</code>.</li>
+      <li><strong>Keep Awake:</strong> Under <strong>Settings → General</strong>, Reflex prevents idle sleep while agents work and lets go automatically below your battery floor (default 20%).</li>
+      <li><strong>Unified updates:</strong> Once at launch and daily, Reflex checks for newer Reflex (Sparkle), <code>herdr-core</code> (<code>hc update</code>, in-place without dropping sessions), <code>jev-fabric</code>, and <code>instabox</code> releases.</li>
+    </ul>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

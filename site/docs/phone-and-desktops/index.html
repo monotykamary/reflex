@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone, voxl Desktops &amp; Reflex Camera — Reflex Docs</title>
+<meta name="description" content="Pair your phone over Tailscale HTTPS, use the xterm.js 6.0 mobile terminal, stream 60 fps remote desktops with voxl, and pass both your phone's mic (BlackHole 2ch) and camera (Reflex Camera) into macOS.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>07 · Remote</span><span class="pill teal">voxl · Mic + Camera Passthrough</span></div>
+    <h1>Phone, Desktops (<code>voxl</code>) &amp; Reflex Camera</h1>
+    <p class="lead">Control every agent from your phone’s browser, stream your Macs and cloud Linux desktops at 60 fps, and pass <strong>both your phone’s microphone and camera</strong> straight into macOS as native devices.</p>
+
+    <div class="callout tip">
+      <strong class="c-title">Full two-way mic &amp; camera passthrough</strong>
+      <p>Unlike typical remote desktop tools, Reflex streams your client’s <strong>camera</strong> into macOS as a native virtual webcam (<strong>Reflex Camera</strong>, NV12 zero-copy for Google Meet, Zoom, and Chrome) and loops your client’s <strong>microphone</strong> into macOS via <strong>BlackHole 2ch</strong> — while streaming Mac system audio back at 128 kbps Opus.</p>
+    </div>
+
+    <h2 id="tailscale-qr">1. Pair your phone over Tailscale HTTPS</h2>
+    <p>Install <a class="u" href="https://tailscale.com">Tailscale</a> on your Mac and your phone (the Mac app, Homebrew, or headless <code>tailscaled</code> all work), and ensure <strong>MagicDNS</strong> and <strong>HTTPS Certificates</strong> are enabled in your <a class="u" href="https://login.tailscale.com/admin/dns">Tailscale Admin → DNS</a> settings.</p>
+    <ol>
+      <li>Open <strong>Settings → Phone → Pair a Phone…</strong> (or click <strong>Pair QR</strong> inside the Desktops panel).</li>
+      <li>Reflex automatically configures <code>tailscale serve --bg --yes --https=&lt;port&gt; http://127.0.0.1:47823</code> on the first free port of <code>443</code>, <code>8443</code>, or <code>10000</code> (never clobbering existing services) so mobile browsers get a real TLS secure context for WebCodecs, Clipboard, Wake Lock, Mic, Camera, and Keyboard Lock.</li>
+      <li>Scan the QR code with your phone. The one-time code expires after 10 minutes, trades once at <code>/api/pair</code> for a bearer token, and never exposes tokens in the QR. Revoke all devices anytime via <strong>Sign Out Phones</strong>.</li>
+    </ol>
+
+    <h2 id="mobile-pwa">2. The matte mobile PWA &amp; xterm.js 6.0 terminal</h2>
+    <p>No App Store download required — add the paired URL to your home screen for a 3-tab matte PWA (<strong>Agents</strong>, <strong>Desktops</strong>, <strong>Settings</strong>):</p>
+    <ul>
+      <li><strong>Agents tab:</strong> Live Ask compose bar with image attach, waiting question cards with big tap buttons, New Session / Resume Recent sheet, and full status badges.</li>
+      <li><strong>Cell-by-cell xterm.js 6.0 terminal:</strong> Hardware WebGL + Unicode 11 rendering over <code>/ws/term</code> with formally proven <strong>zero-flicker multi-viewer size ownership</strong> (<code>daemon/laws/size.ts</code>). Observing a session from your phone never resizes your Mac window; tap <strong>Fit to phone</strong> (or type) to claim size cleanly.</li>
+      <li><strong>3 input modes:</strong> <em>Message</em> (compose prompt), <em>Code Keys</em> (programmer OSK with 4-corner diagonal symbol swipes, multi-touch Shift/Ctrl/Alt chords, and a 4-way spacebar arrow trackpad), and <em>Keyboard</em> (system keyboard). Supports 1-finger inertial scroll, long-press drag selection with auto-copy, tap-to-open URLs, and 2-finger pinch font zoom.</li>
+    </ul>
+
+    <h2 id="voxl">3. Set up <code>voxl</code> 60 fps remote desktops</h2>
+    <p>Reflex launches <a class="u" href="https://github.com/voxl-stream/voxl">voxl</a> (<code>voxl-server</code>) strictly on demand on loopback (<code>127.0.0.1</code>) with a fresh 128-bit password per run, automatic idle shutdown, and direct-first Tailscale HTTPS routing (connecting directly to remote Macs with Reflex 0.1.143+ using 60-second single-use bootstrap grants, and supporting cloud sandbox Linux X11 desktops such as Instabox over SSH).</p>
+    <p>Click <strong>Install</strong> in <strong>Settings → Setup</strong> or <strong>Settings → Phone</strong>, or install manually (requires Homebrew and Rust/cargo):</p>
+    <div class="code-block">
+      <div class="code-head"><span>Install voxl-server</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>brew install x264 opus pkgconf esbuild &amp;&amp; cargo install voxl-server</code></pre>
+    </div>
+    <p>Then grant <strong>Screen Recording</strong> permission in <strong>System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording</strong>.</p>
+
+    <h3 id="quality">Encoder presets &amp; input ergonomics</h3>
+    <p>Under <strong>Settings → Phone → Stream Quality &amp; Encoding</strong>, Reflex defaults to <strong>Sharp (Recommended)</strong> — H.264 High Profile via x264 <code>superfast</code>, CRF 18, crisp still paint-over at CRF 12 (3-frame burst after 120 ms), 6–45 Mbps, 60 fps, up to 2560×1600, 128 kbps Opus audio, and two-way clipboard — plus <strong>Balanced</strong>, <strong>Low Bandwidth</strong>, <strong>Stock voxl</strong>, and full <strong>Custom</strong> controls.</p>
+    <p>Controls are embedded natively inside <code>voxl</code>’s <code>#tools</code> bar: <strong>Camera stream + picker/flip</strong>, <strong>Mic passthrough</strong>, <strong>Mac keyboard mode</strong> (<code>⌘=⌘</code> or <code>⌘↔⌃</code>), <strong>Hold Keys</strong> (for Homerow <code>⌘⇧Space</code> and modifiers), <strong>Stats HUD</strong>, <strong>Trackpad</strong>, and clean fullscreen. Android Desktop Mode and Bluetooth keyboards suppress unwanted soft-keyboard popups (opening only on I-beam text cursors).</p>
+
+    <h2 id="mic-passthrough">4. Enable Mic Passthrough (BlackHole 2ch)</h2>
+    <p>To route your phone or remote browser’s microphone into macOS (so Google Meet, Zoom, Discord, or dictation on your Mac hears your phone’s mic):</p>
+    <ol>
+      <li>Open <strong>Settings → Setup</strong> or <strong>Settings → Phone</strong> (or the Desktops card) and click <strong>Install BlackHole 2ch</strong>.</li>
+      <li>Reflex downloads SHA-256-verified <code>BlackHole2ch-0.7.1.pkg</code>, runs macOS’s native installer prompt, and reloads <code>coreaudiod</code> cleanly by exact PID — <strong>no reboot required</strong>. (Or install via <code>brew install --cask blackhole-2ch</code>.)</li>
+      <li>Grant Microphone permission when prompted, toggle <strong>Mic</strong> inside the <code>voxl</code> toolbar on your phone, and select <strong>BlackHole 2ch</strong> as the microphone input inside Meet/Zoom on your Mac.</li>
+    </ol>
+
+    <h2 id="reflex-camera">5. Enable Reflex Camera (Virtual Webcam)</h2>
+    <p><strong>Reflex Camera</strong> is a native macOS <code>CMIOExtension</code> bundled inside <code>/Applications/Reflex.app</code> that turns your phone or remote laptop’s webcam into a <code>1280×720 @ 30 fps</code> virtual camera named <strong>Reflex Camera</strong> using NV12 (<code>420v</code>) pixel format for Chromium/Google Meet’s zero-copy GPU fast path.</p>
+    <ol>
+      <li>Confirm Reflex is running from <code>/Applications/Reflex.app</code> (macOS <code>sysextd</code> requires system extensions to live in <code>/Applications</code>).</li>
+      <li>In <strong>Settings → Setup</strong> or <strong>Settings → Phone</strong>, click <strong>Enable Reflex Camera</strong>.</li>
+      <li>Approve the extension in <strong>System Settings → General → Login Items &amp; Extensions → Camera Extensions</strong>.</li>
+      <li>During any <code>voxl</code> stream, toggle <strong>Camera</strong> in the toolbar (Reflex automatically prefers real hardware webcams over OBS/virtual cameras and includes a camera picker + front/back flip button). Select <strong>Reflex Camera</strong> in Google Meet, Zoom, Chrome, or FaceTime.</li>
+    </ol>
+    <div class="callout note">
+      <strong class="c-title">Stable across Reflex updates</strong>
+      <p>Reflex Camera’s bundle version is decoupled from <code>Reflex.app</code>’s build number, so routine Sparkle updates will never tear down your camera extension or interrupt an active video call.</p>
+    </div>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

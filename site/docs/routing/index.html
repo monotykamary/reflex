@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask Bar &amp; System 1 Routing — Reflex Docs</title>
+<meta name="description" content="Configure jev-fabric, choose TypeSafe, OpenRouter, Vercel, or SubQ Snap, master Ask bar slash commands, and inspect routing memory.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>02 · Routing</span><span class="pill violet">System 1</span></div>
+    <h1>Ask Bar &amp; System 1 Routing</h1>
+    <p class="lead">Double-tap <kbd>⌥</kbd> from anywhere. Reflex decides <em>where</em> and <em>when</em> using typed System 1 questions in ~1 second; your words and images arrive verbatim.</p>
+
+    <h2 id="install-jev">1. Install jev-fabric &amp; pick a provider</h2>
+    <p>Click <strong>Install</strong> in onboarding Step 2 or <strong>Settings → Setup</strong>, or install <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a> manually:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Install jev-fabric into ~/.local/bin</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh</code></pre>
+    </div>
+    <p>Reflex keeps a single warm <code>jev-fabric serve</code> child process alive so TLS and credentials stay hot for both Ask bar routing and Permission Guard. Under <strong>Settings → Routing</strong>, pick any of four providers (each keeps its own macOS Keychain entry):</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Provider</th><th>Env Variable</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td><strong>TypeSafe Jev</strong> (Default)</td><td><code>TYPESAFE_API_KEY</code></td><td>Purpose-built System 1 decision model. Can reuse an existing <code>pi</code> key.</td></tr>
+          <tr><td><strong>OpenRouter</strong></td><td><code>OPENROUTER_API_KEY</code></td><td>Route through your OpenRouter key.</td></tr>
+          <tr><td><strong>Vercel AI Gateway</strong></td><td><code>AI_GATEWAY_API_KEY</code></td><td>Route through Vercel’s gateway.</td></tr>
+          <tr><td><strong>SubQ Snap</strong></td><td><code>SUBQ_API_KEY</code></td><td>Requires <code>jev-fabric</code> 0.7.0+ (Settings offers one-click Update).</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 id="credential-cmd">Using a secret manager (1Password, Vault, etc.)</h3>
+    <p>Instead of pasting a key into Keychain, set a <strong>Credential command</strong> in <strong>Settings → Routing</strong> as a JSON argv array. It overrides Keychain whenever Reflex starts <code>reflexd</code>:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Settings → Routing → Credential command</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>["op", "read", "op://Vault/Jev/credential"]</code></pre>
+    </div>
+
+    <h2 id="dry-run">2. Test with Dry Run (nothing sent)</h2>
+    <p>Both onboarding Step 2 and <strong>Settings → Routing → Try routing</strong> include a live <strong>Dry run</strong> tester. Type a real request against your indexed repos to see which session, folder, or earlier conversation Jev picks and its latency — zero prompts are sent to any agent.</p>
+    <div class="callout tip">
+      <strong class="c-title">Works offline / without a key too</strong>
+      <p>Without <code>jev-fabric</code> or an API key, nothing leaves your Mac. The <kbd>⌥</kbd><kbd>⌥</kbd> bar still searches live sessions, folders, and earlier conversations locally — you simply select the destination row yourself.</p>
+    </div>
+
+    <h2 id="ask-bar">3. Mastering the ⌥⌥ Ask bar</h2>
+    <p>A few words act as instant search (most recently used sessions first, then earlier conversations and folders). A full sentence or question triggers live System 1 ranking with probability weights beside every candidate row.</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Shortcut / Token</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>⏎</kbd></td><td>Send to the highlighted session or folder in the background (terminal stays closed).</td></tr>
+          <tr><td><kbd>⌘</kbd><kbd>⏎</kbd></td><td>Send <strong>and</strong> open its live SwiftTerm terminal immediately.</td></tr>
+          <tr><td><kbd>⇧</kbd><kbd>⏎</kbd> or <kbd>⌥</kbd><kbd>⏎</kbd></td><td>Insert a newline for multi-line prompts (<kbd>Tab</kbd> and <kbd>⌃N</kbd>/<kbd>⌃P</kbd> always move row selection).</td></tr>
+          <tr><td><kbd>Esc</kbd> / <kbd>⌘Z</kbd></td><td>Dismissing by clicking away preserves your draft; <kbd>Esc</kbd> clears it, and <kbd>⌘Z</kbd> restores an unsent draft.</td></tr>
+          <tr><td><code>/claude</code>, <code>/pi</code>, <code>/codex</code>, <code>/claude[work]</code></td><td>Pick the harness or named profile for a new session.</td></tr>
+          <tr><td><code>/btw</code> (or start with <code>btw</code>)</td><td>Ask a side question without interrupting (native <code>/btw</code> on Claude Code, read-only unsaved fork on pi or blocked Claude).</td></tr>
+          <tr><td><code>/resume</code></td><td>List earlier Claude, pi, and Codex sessions (<kbd>⏎</kbd> resumes, <kbd>⌘⏎</kbd> forks).</td></tr>
+          <tr><td><code>/new</code> · <code>/folder</code></td><td>Create a new folder under your root, or browse any folder directly.</td></tr>
+          <tr><td><code>@studio</code> · <code>@instabox</code> · <code>@boat</code></td><td>Scope search, Jev candidates, and spawning to another Mac or a fresh cloud sandbox (type <code>@</code> to list machines and providers).</td></tr>
+          <tr><td>Paste or drop images</td><td>Jev routes using your words only (images are never sent to Jev); Reflex delivers the image straight to the agent (auto-copying over SSH/core if remote).</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="memory-and-laws">4. Routing memory &amp; proven safety laws</h2>
+    <p>Reflex keeps a local memory on your Mac (<code>memory.json</code>) of where recent requests went (so <em>“also add tests for that”</em> lands in the same session) and where you overrode Jev. Inspect or forget entries anytime in <strong>Settings → Routing</strong>.</p>
+    <p>The routing policy in <code>daemon/laws/routing.ts</code> is formally proven and kernel-checked with <code>gdp-wired</code>:</p>
+    <ul>
+      <li><strong>Unsure never acts:</strong> Below the 60% confidence threshold, Reflex never sends on its own — it highlights Jev’s guess for you to confirm or override.</li>
+      <li><strong>Live session beats resume:</strong> Reflex never resurrects an old transcript over a fitting live session.</li>
+      <li><strong>No native <code>/btw</code> into a blocked TUI:</strong> Side questions never type into an agent waiting on a dialog.</li>
+      <li><strong>Bounded candidate set:</strong> At most 8 folders, 12 live agents, and 5 earlier conversations are ever sent to Jev.</li>
+    </ul>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

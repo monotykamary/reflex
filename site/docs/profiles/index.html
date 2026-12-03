@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profiles, Credentials &amp; Usage — Reflex Docs</title>
+<meta name="description" content="Run multiple named harness accounts with reflex profile, sync rotating OAuth tokens cleanly with reflex-keys, and monitor 5-hour and weekly plan usage.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>06 · Accounts</span><span class="pill violet">reflex-keys</span></div>
+    <h1>Profiles, Credentials &amp; Usage</h1>
+    <p class="lead">Use multiple work and personal accounts across 7 coding harnesses, keep them signed in across every Mac and Linux sandbox without refresh-token logouts, and watch live 5-hour and weekly plan usage.</p>
+
+    <h2 id="profiles">1. Named harness profiles</h2>
+    <p>Reflex supports <strong>7 coding harnesses</strong>: <code>claude</code>, <code>codex</code>, <code>pi</code>, <code>agy</code>, <code>opencode</code>, <code>amp</code>, and <code>grok</code>.</p>
+    <p>A profile pairs one harness with one name — like <code>claude[work]</code>, <code>codex[personal]</code>, or <code>agy[tom]</code>. Each profile isolates only its login credentials (its own unlocked macOS Keychain <code>reflex-profile.keychain-db</code> or <code>0600</code> file on Linux) and its harness session folder under <code>~/.reflex/profiles/&lt;harness&gt;/&lt;name&gt;/</code>. Your git repos, SSH keys, <code>gh</code>, skills, and settings stay shared via symlinks.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Manage and run named profiles (quote brackets in zsh)</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex profile ls
+reflex profile login 'claude[work]'
+reflex profile adopt 'claude[personal]'   # adopt your existing home login into a named profile
+reflex profile run 'claude[work]' "fix the billing retry loop"
+reflex profile run claude --resume &lt;ID&gt;   # auto-starts in whichever profile owns that session</code></pre>
+    </div>
+    <p>In <strong>Settings → Profiles</strong>, choose a default profile per harness for each connected machine. Sessions started through Reflex carry a <code>reflex.profile</code> label so profile chips show in the rail and survive session moves, restarts, and resumes.</p>
+
+    <h2 id="credential-holder">2. How <code>reflex-keys</code> prevents OAuth logouts</h2>
+    <p>Claude Code, Codex, and pi use single-use rotating refresh tokens. Simply copying <code>auth.json</code> or Keychain items to multiple Macs or cloud boxes logs them out as soon as two machines refresh the same token.</p>
+    <p><code>reflex-keys</code> solves this with a <strong>formally proven single-holder lease protocol</strong> (<code>keys/laws/protocol.ts</code>, 11 laws verified by <code>gdp-wired</code>):</p>
+    <ul>
+      <li><strong>One holder per profile:</strong> Exactly one machine holds the real refresh token and refreshes proactively using the real harness itself (<code>claude daemon run</code> for Claude, <code>codex app-server</code> for Codex, <code>pi auth print-bearer-token</code> for pi).</li>
+      <li><strong>Push over <code>herdr-core</code>:</strong> A background LaunchAgent (<code>reflex-keys watch</code>) watches for token updates every 15 seconds and runs a full tick every 10 minutes, pushing numbered generations to every other Mac and cloud sandbox over <code>hc exec --on M -i</code>.</li>
+      <li><strong>Safe non-holders:</strong> Non-holder machines receive only the fresh access token plus a safe non-usable refresh placeholder, so they can never burn the holder’s refresh token.</li>
+      <li><strong>Clean handover:</strong> Moving the holder role between Macs uses a lease handover that stops the old holder, sends the newest generation, and increments the epoch.</li>
+    </ul>
+    <div class="code-block">
+      <div class="code-head"><span>Inspect or transfer credential holders</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex keys status                    # holder, epoch, generation, expiry &amp; sync state
+reflex-keys seed 'claude[work]'       # make this Mac the initial holder
+reflex-keys hold 'claude[work]' --on studio   # clean lease handover to studio</code></pre>
+    </div>
+
+    <h2 id="usage">3. Live 5-hour &amp; weekly plan usage</h2>
+    <p><strong>Settings → Profiles</strong> displays live read-only plan usage bars and reset countdowns (cached to <code>~/.reflex/keys/usage.json</code>, never triggering a token refresh):</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Harness</th><th>What’s shown</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Claude Code</strong></td><td>5-hour and 7-day utilization percentages with reset times.</td></tr>
+          <tr><td><strong>Codex</strong></td><td>Primary &amp; secondary rate-limit windows, plan type, and reset countdowns.</td></tr>
+          <tr><td><strong>agy</strong></td><td>Model quota groups (5-hour and weekly buckets, including Gemini’s weekly limit via <code>agy -p /usage</code> at most every 15 min) and tier.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Hover any usage bar in Settings → Profiles to inspect the exact numbers broken down by window, or query it in scripts with <code>reflex-keys usage --json</code>.</p>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>
