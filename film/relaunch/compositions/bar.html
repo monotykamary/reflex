@@ -1,0 +1,269 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+
+    /* Right-edge EdgeStrip tab (EdgeStrip.swift EdgeTabShape), 26x99 pt at 2.2x */
+    #bar-edge {
+      position: absolute; right: 0; top: 0; bottom: 0;
+      display: flex; align-items: center; zoom: 2.2;
+    }
+
+    /* CommandBar (CommandBar.swift): 680 pt wide, split field + list, enlarged cleanly with zoom 1.85 */
+    #bar-wrap {
+      position: absolute; left: 179px; top: 102px; width: 680px; zoom: 1.85;
+      display: flex; flex-direction: column; gap: 10px; opacity: 0;
+    }
+
+    /* Top field (.raySurface r=24pt) */
+    .bar-field-card {
+      position: relative; border-radius: 24px; overflow: hidden;
+      background: #18191e; border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
+    }
+    .bar-field {
+      min-height: 60px; display: flex; align-items: center; gap: 10px; padding: 16px 18px;
+      font-size: 19px; line-height: 1.3;
+    }
+    .bar-field .ic { font-size: 16px; width: 20px; color: rgba(237, 237, 239, 0.55); }
+    #bar-ph { position: absolute; left: 48px; color: rgba(237, 237, 239, 0.34); }
+    #bar-caret { display: inline-block; width: 1.5px; height: 21px; background: var(--working); margin-left: 1px; vertical-align: -4px; }
+    #bar-think {
+      position: absolute; left: 24px; right: 24px; bottom: 0; height: 2px; overflow: hidden; opacity: 0;
+    }
+    #bar-think-bar {
+      width: 40%; height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, transparent, rgba(158, 122, 255, 0.9), transparent);
+    }
+
+    /* Bottom list (.raySurface r=18pt) */
+    .bar-list-card {
+      border-radius: 18px; overflow: hidden;
+      background: #18191e; border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
+    }
+    .bar-inner { padding: 6px; }
+    .bar-sec {
+      position: relative; height: 22px; padding: 5px 12px 2px;
+      font-size: 11px; font-weight: 600; color: rgba(237, 237, 239, 0.55);
+    }
+    .bar-sec span { position: absolute; left: 12px; top: 5px; }
+    .bar-rows { position: relative; height: 176px; }
+    #bar-sel {
+      position: absolute; left: 0; right: 0; top: 0; height: 42px;
+      border-radius: 9px; background: rgba(255, 255, 255, 0.12);
+    }
+    .bar-row {
+      position: absolute; left: 0; right: 0; top: 0; height: 42px;
+      display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 9px;
+    }
+    .bar-row .slot { width: 22px; height: 22px; display: grid; place-items: center; flex: none; }
+    .bar-row .tx { flex: 1; min-width: 0; }
+    .bar-row .tline { display: flex; align-items: center; gap: 5px; }
+    .bar-row .tline img { width: 14px; height: 14px; object-fit: contain; flex: none; }
+    .bar-row b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .bar-row span.d {
+      display: block; font-size: 11.5px; color: rgba(237, 237, 239, 0.56);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
+    }
+    .bar-jev {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 10.5px; font-weight: 600; color: var(--route);
+      background: rgba(158, 122, 255, 0.14); padding: 2px 7px; border-radius: 99px; opacity: 0;
+    }
+    .bar-jev .ic { font-size: 9px; }
+    .bar-wt { width: 36px; text-align: right; font: 11px var(--mono); color: rgba(237, 237, 239, 0.36); opacity: 0; }
+    .bar-sc { width: 24px; text-align: right; font-size: 10.5px; font-weight: 500; color: rgba(237, 237, 239, 0.38); opacity: 0; }
+
+    /* Footer bar (CommandBar.swift:1643-1736) */
+    .bar-foot {
+      height: 36px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+      background: rgba(255, 255, 255, 0.04); border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+    }
+    .bar-foot-l { position: relative; height: 18px; flex: 1; }
+    .bar-foot-l > div {
+      position: absolute; left: 0; top: 0; height: 18px;
+      display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    }
+    .bf-dim { color: rgba(237, 237, 239, 0.56); }
+    .bf-mut { color: rgba(237, 237, 239, 0.36); }
+    .bf-mono { font: 11.5px var(--mono); color: rgba(237, 237, 239, 0.38); }
+    .bf-key { font-size: 11px; font-weight: 700; color: rgba(237, 237, 239, 0.56); }
+    .bar-foot-r { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: rgba(237, 237, 239, 0.88); }
+    .keycap-sm {
+      width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
+      font-size: 11px; font-weight: 700; color: var(--ink);
+      background: rgba(255, 255, 255, 0.14); border: 0.5px solid rgba(255, 255, 255, 0.24);
+    }
+
+    #bar-l1 { top: 68px; opacity: 1; }
+    #bar-k1 { left: 818px; top: 884px; opacity: 0; }
+    #bar-k2 { left: 1010px; top: 884px; opacity: 0; }
+    #bar-k3 { left: 885px; top: 884px; opacity: 0; }
+
+    /* Seamless morph target matching AgentPopout in term-move.html */
+    #bar-grow {
+      position: absolute; left: 240px; top: 196px; width: 1440px; height: 780px;
+      border-radius: 22px; background: #1a1b26; border: 1px solid rgba(255, 255, 255, 0.09); opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="bar" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <!-- Real concave-ear EdgeTabShape (EdgeStrip.swift) visible from frame 0 -->
+    <div id="bar-edge">
+      <div class="etab" id="bar-tab">
+        <svg class="etab-bg" viewBox="0 0 26 99" aria-hidden="true">
+          <path d="M 26 0 Q 26 9 17 9 L 12 9 Q 0 9 0 21 L 0 78 Q 0 90 12 90 L 17 90 Q 26 90 26 99 Z" fill="#14151a"/>
+          <path d="M 25.5 0 Q 25.5 9.5 17 9.5 L 12 9.5 Q 0.5 9.5 0.5 21 L 0.5 78 Q 0.5 89.5 12 89.5 L 17 89.5 Q 25.5 89.5 25.5 99" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        </svg>
+        <div class="etab-row">
+          <div class="gl" style="--s:11px"><svg class="ring bar-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+          <span class="etab-n">4</span>
+        </div>
+        <div class="etab-row">
+          <div class="gl" style="--s:11px"><div class="dot done"></div></div>
+          <span class="etab-n">2</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="bar-wrap">
+      <div class="bar-field-card">
+        <div class="bar-field">
+          <svg class="ic"><use href="#i-sparkle"/></svg>
+          <span id="bar-ph">Search sessions, or ask your agents…</span>
+          <span><span id="bar-typed"></span><span id="bar-caret"></span></span>
+        </div>
+        <div id="bar-think"><div id="bar-think-bar"></div></div>
+      </div>
+
+      <div class="bar-list-card">
+        <div class="bar-inner">
+          <div class="bar-sec">
+            <span id="bar-sec1">Sessions</span>
+            <span id="bar-sec2" style="opacity:0">Jev's pick</span>
+          </div>
+          <div class="bar-rows">
+            <div id="bar-sel"></div>
+
+            <!-- Row 1: Claude mobile session, ranked to top by Jev -->
+            <div class="bar-row" id="bar-r1">
+              <div class="slot"><div class="gl" style="--s:11px;--bgc:#18191e"><svg class="ring bar-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div></div>
+              <div class="tx">
+                <div class="tline"><img src="assets/logos/claude.png" alt="" /><b>Fix iOS push token</b></div>
+                <span class="d">claude[work] · mobile · working</span>
+              </div>
+              <div class="bar-jev" id="bar-jev"><svg class="ic"><use href="#i-sparkle"/></svg>Jev</div>
+              <div class="bar-wt bar-w">92%</div>
+              <div class="bar-sc bar-w">⌘1</div>
+            </div>
+
+            <!-- Row 2 -->
+            <div class="bar-row" id="bar-r2">
+              <div class="slot"><div class="gl" style="--s:11px;--bgc:#18191e"><svg class="ring bar-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div></div>
+              <div class="tx">
+                <div class="tline"><img src="assets/logos/codex.png" alt="" /><b>Billing webhooks</b></div>
+                <span class="d">codex[team] · billing · working</span>
+              </div>
+              <div class="bar-wt bar-w">4%</div>
+              <div class="bar-sc"></div>
+            </div>
+
+            <!-- Row 3 -->
+            <div class="bar-row" id="bar-r3">
+              <div class="slot"><div class="gl" style="--s:11px;--bgc:#18191e"><div class="dot done"></div><div class="badge"></div></div></div>
+              <div class="tx">
+                <div class="tline"><img src="assets/logos/claude.png" alt="" /><b>Ingest pipeline</b><span class="chip"><svg class="ic"><use href="#i-desk"/></svg>studio</span></div>
+                <span class="d">claude[work] · pipeline on studio · done</span>
+              </div>
+              <div class="bar-wt bar-w">3%</div>
+              <div class="bar-sc"></div>
+            </div>
+
+            <!-- Row 4 -->
+            <div class="bar-row" id="bar-r4">
+              <div class="slot"><div class="gl" style="--s:11px;--bgc:#18191e"><div class="dot idle"></div></div></div>
+              <div class="tx">
+                <div class="tline"><img src="assets/logos/agy.png" alt="" /><b>Docs refresh</b></div>
+                <span class="d">agy[mono] · site · idle</span>
+              </div>
+              <div class="bar-wt bar-w">1%</div>
+              <div class="bar-sc"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bar-foot">
+          <div class="bar-foot-l">
+            <div id="bar-f1"><span class="bf-dim">Jev is reading…</span></div>
+            <div id="bar-f2" style="opacity:0"><span class="bf-dim">Jev</span><span class="bf-mono">118 ms</span><span class="bf-key" style="margin-left:8px">⌘⏎</span><span class="bf-mut">send &amp; open</span></div>
+          </div>
+          <div class="bar-foot-r">
+            <span>Send to claude</span>
+            <span class="keycap-sm">⏎</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="line say" id="bar-l1"><span class="m"><span class="w">Say</span></span> <span class="m"><span class="w">what</span></span> <span class="m"><span class="w">you</span></span> <span class="m"><span class="w">need.</span></span></div>
+    <div class="key" id="bar-k1">⌥</div>
+    <div class="key" id="bar-k2">⌥</div>
+    <div class="key" id="bar-k3">⌘ ⏎</div>
+    <div id="bar-grow"></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    document.querySelectorAll("#root .bar-spin").forEach((el) => RF.spin(tl, el, 0, 5.22));
+    const H = 44;
+
+    // Initial deterministic row order (MRU before Jev ranks)
+    tl.fromTo("#bar-r2", { y: 0 }, { y: 0, duration: 0.01 }, 0);
+    tl.fromTo("#bar-r3", { y: H }, { y: H, duration: 0.01 }, 0);
+    tl.fromTo("#bar-r1", { y: 2 * H }, { y: 2 * H, duration: 0.01 }, 0);
+    tl.fromTo("#bar-r4", { y: 3 * H }, { y: 3 * H, duration: 0.01 }, 0);
+
+    // Beat 1: ⌥ ⌥ double-tap drops in CommandBar
+    RF.press(tl, "#bar-k1", 0.35);
+    RF.press(tl, "#bar-k2", 0.65);
+    tl.to(["#bar-k1", "#bar-k2"], { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 0.95);
+    tl.fromTo("#bar-wrap", { opacity: 0, y: -26, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.52, ease: "expo.out" }, 0.68);
+
+    // Typing request + ThinkingLine shimmer while Jev scores
+    tl.set("#bar-ph", { opacity: 0 }, 1.15);
+    RF.type(tl, "#bar-typed", "fix ios push token retries", 1.15, 0.036);
+    tl.fromTo("#bar-think", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 1.55);
+    tl.fromTo("#bar-think-bar", { xPercent: -100 }, { xPercent: 250, duration: 0.95, ease: "none" }, 1.55);
+    tl.to("#bar-think", { opacity: 0, duration: 0.12 }, 2.52);
+
+    // Bar 2 (2.61 s): Jev locks pick — Fix iOS push token slides to top
+    tl.to("#bar-r1", { y: 0, duration: 0.44, ease: "power4.inOut" }, 2.45);
+    tl.to("#bar-r2", { y: H, duration: 0.44, ease: "power4.inOut" }, 2.45);
+    tl.to("#bar-r3", { y: 2 * H, duration: 0.44, ease: "power4.inOut" }, 2.45);
+    tl.to("#bar-sec1", { opacity: 0, duration: 0.08 }, 2.50);
+    tl.to("#bar-sec2", { opacity: 1, duration: 0.14 }, 2.60);
+    tl.fromTo("#bar-jev", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.34, ease: "back.out(1.6)" }, 2.61);
+    tl.fromTo(".bar-w", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 2.61);
+    tl.to("#bar-f1", { opacity: 0, duration: 0.08 }, 2.50);
+    tl.to("#bar-f2", { opacity: 1, duration: 0.14 }, 2.60);
+
+    // Beat 7 (3.91 s): ⌘⏎ sends and opens its terminal
+    RF.press(tl, "#bar-k3", 3.91);
+    RF.lineOut(tl, "#bar-l1", 4.18);
+    tl.to("#bar-k3", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 4.22);
+
+    // 4.56 s -> 5.22 s: row morphs seamlessly into AgentPopout (#1a1b26)
+    tl.to(["#bar-wrap", "#bar-edge"], { opacity: 0, filter: "blur(10px)", duration: 0.28, ease: "power2.in" }, 4.55);
+    tl.fromTo("#bar-grow",
+      { opacity: 1, scaleX: 0.858, scaleY: 0.095, y: -175, backgroundColor: "#2d2e35" },
+      { opacity: 1, scaleX: 1, scaleY: 1, y: 0, backgroundColor: "#1a1b26", duration: 0.62, ease: "power4.inOut", immediateRender: false },
+      4.56
+    );
+
+    window.__timelines["bar"] = tl;
+  </script>
+</template>

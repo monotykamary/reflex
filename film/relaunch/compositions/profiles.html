@@ -1,0 +1,322 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #pr-view {
+      position: absolute; left: 0; right: 0; top: 152px; bottom: 0; overflow: hidden;
+      -webkit-mask-image: linear-gradient(transparent, #000 32px);
+      mask-image: linear-gradient(transparent, #000 32px);
+    }
+    #pr-cam { position: absolute; inset: 0; }
+
+    /* Identical macOS 26 Settings window continuing seamlessly from routing-guard.html */
+    #pr-win {
+      position: absolute; left: 328px; top: 12px; width: 820px; height: 690px; zoom: 1.3;
+      border-radius: 22px; overflow: hidden; background: #232427;
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 60px rgba(0, 0, 0, 0.55);
+      font-size: 13px;
+    }
+    #pr-win .a { position: absolute; }
+    .s-side { left: 0; top: 0; bottom: 0; width: 230px; background: #1c1d20; box-shadow: inset -0.5px 0 rgba(255, 255, 255, 0.06); }
+    .s-lights { left: 19px; top: 19.5px; display: flex; gap: 9px; }
+    .s-lights i { width: 14px; height: 14px; border-radius: 50%; }
+    .s-search {
+      left: 10px; top: 62px; width: 210px; height: 28px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.09); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+      display: flex; align-items: center; gap: 6px; padding-left: 9px; color: rgba(237, 237, 239, 0.5); font-size: 13px;
+    }
+    .s-me { left: 19px; top: 110px; display: flex; align-items: center; gap: 11px; }
+    .s-me img { width: 34px; height: 34px; }
+    .s-me b { display: block; font-size: 13px; font-weight: 700; }
+    .s-me span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: rgba(237, 237, 239, 0.55); margin-top: 1px; }
+    .s-me span i { width: 6px; height: 6px; border-radius: 50%; background: var(--done); }
+
+    #pr-selbg {
+      left: 10px; top: 360px; width: 210px; height: 31px; border-radius: 10px; background: #3478f6;
+    }
+    .s-item {
+      left: 10px; width: 210px; height: 31px; border-radius: 10px;
+      display: flex; align-items: center; gap: 7px; padding-left: 8px; font-size: 13px;
+    }
+    .s-item b {
+      width: 22px; height: 22px; border-radius: 5.8px; display: grid; place-items: center;
+      color: #fff; flex: none; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+    }
+    .s-item b .ic { font-size: 12px; }
+
+    .s-nav {
+      left: 239px; top: 9px; width: 72px; height: 35px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+      display: flex; align-items: center; justify-content: space-around; padding: 0 6px;
+    }
+    .s-nav .ic { font-size: 15px; color: rgba(237, 237, 239, 0.85); }
+    .s-nav .ic.off { color: rgba(237, 237, 239, 0.35); }
+    .s-title { left: 323px; top: 17px; font-size: 15px; font-weight: 700; }
+
+    /* Profiles detail pane (ProfilesPane.swift) */
+    #pr-detail { left: 250px; top: 62px; width: 549px; opacity: 1; }
+    .pr-hdr {
+      height: 118px; border-radius: 16px; background: #2b2c2f;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0 22px;
+    }
+    .pr-tile {
+      width: 44px; height: 44px; border-radius: 11.5px; background: #ed5c8c;
+      display: grid; place-items: center; color: #fff; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+    }
+    .pr-tile .ic { font-size: 22px; }
+    .pr-hdr b { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    .pr-hdr span { font-size: 11.5px; color: rgba(237, 237, 239, 0.58); text-align: center; }
+
+    .pr-h3 { font-size: 13px; font-weight: 700; margin: 16px 0 8px 10px; }
+
+    /* Accounts 2-column LoginCard grid (ProfilesPane.swift:484-655) */
+    .pr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .lcard {
+      padding: 11px; border-radius: 12px; background: #2b2c2f;
+      border: 0.5px solid rgba(255, 255, 255, 0.09);
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .lc-hd { display: flex; align-items: center; gap: 10px; }
+    .lc-logo {
+      width: 38px; height: 38px; border-radius: 9.8px; flex: none;
+      background: rgba(255, 255, 255, 0.07); border: 0.5px solid rgba(255, 255, 255, 0.10);
+      display: grid; place-items: center; padding: 6.5px;
+    }
+    .lc-logo img { width: 100%; height: 100%; object-fit: contain; }
+    .lc-nm { font-size: 13px; font-weight: 600; }
+    .lc-st {
+      display: flex; align-items: baseline; gap: 5px; margin-top: 2px;
+      font-size: 10.5px; line-height: 1.3; color: rgba(237, 237, 239, 0.56);
+    }
+    .lc-st i { width: 6px; height: 6px; border-radius: 50%; background: var(--done); flex: none; transform: translateY(-1px); }
+
+    /* Exact dual week + 5h UsageBars (ProfilesPane.swift:659-772) */
+    .ubars { display: flex; flex-direction: column; gap: 4px; }
+    .urow { display: flex; align-items: center; gap: 7px; height: 16px; }
+    .urow span { width: 72px; font-size: 10.5px; color: rgba(237, 237, 239, 0.56); flex: none; }
+    .utrack {
+      position: relative; flex: 1; height: 7px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08); overflow: hidden;
+    }
+    .uweek {
+      position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;
+      transform-origin: left center;
+    }
+    .ushort {
+      position: absolute; left: 0; top: 2px; height: 3px; border-radius: 99px;
+      transform-origin: left center;
+    }
+    .ureset { font: 10px var(--mono); color: rgba(237, 237, 239, 0.36); margin-top: 2px; }
+
+    /* FlowChips: synced machines */
+    .fchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+    .fchip {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2.5px 7px; border-radius: 99px;
+      font-size: 10.5px; font-weight: 500;
+      color: var(--done); background: rgba(64, 209, 135, 0.13);
+    }
+    .fchip .ic { font-size: 8.5px; }
+
+    /* Default on each machine (PlaceRow, ProfilesPane.swift:826-907) */
+    .pr-places {
+      border-radius: 14px; background: #2b2c2f; padding: 6px 12px;
+      display: flex; flex-direction: column;
+    }
+    .prow { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+    .prow + .prow { border-top: 0.5px solid rgba(255, 255, 255, 0.08); }
+    .prow-l { display: flex; align-items: center; gap: 10px; }
+    .prow-tile {
+      width: 28px; height: 28px; border-radius: 7.3px; display: grid; place-items: center;
+      color: #fff; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+    }
+    .prow-tile .ic { font-size: 14px; }
+    .prow-l b { display: block; font-size: 13px; font-weight: 600; }
+    .prow-l span { display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: rgba(237, 237, 239, 0.56); margin-top: 1px; }
+    .prow-l span i { width: 5px; height: 5px; border-radius: 50%; background: var(--done); }
+
+    .prow-pickers { display: flex; align-items: center; gap: 7px; }
+    .ppick {
+      width: 102px; padding: 4px 9px; border-radius: 99px;
+      display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700;
+    }
+    .ppick img { width: 13px; height: 13px; object-fit: contain; flex: none; }
+    .ppick span { flex: 1; }
+    .ppick .ic { font-size: 7.5px; color: rgba(237, 237, 239, 0.5); }
+    .ppick.claude { color: var(--claude); background: rgba(217, 120, 87, 0.15); border: 0.5px solid rgba(217, 120, 87, 0.35); }
+    .ppick.codex { color: var(--codex); background: rgba(107, 115, 250, 0.15); border: 0.5px solid rgba(107, 115, 250, 0.35); }
+    .ppick.agy { color: var(--agy); background: rgba(66, 133, 245, 0.15); border: 0.5px solid rgba(66, 133, 245, 0.35); }
+
+    .pr-foot {
+      font-size: 10.5px; line-height: 1.3; color: rgba(237, 237, 239, 0.48); margin: 8px 10px 0;
+    }
+
+    #pr-cur { position: absolute; left: 0; top: 0; width: 26px; height: 26px; opacity: 0; z-index: 6; }
+    #pr-l1 { top: 66px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="profiles" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="pr-view">
+      <div id="pr-cam">
+        <div id="pr-win">
+          <div class="a s-side"></div>
+          <div class="a s-lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <div class="a s-search"><svg class="ic" style="font-size:13px"><use href="#i-search"/></svg>Search settings</div>
+          <div class="a s-me"><img src="assets/icon.png" alt="" /><div><b>Reflex</b><span><i></i>6 agents</span></div></div>
+
+          <div class="a" id="pr-selbg"></div>
+          <div class="a s-item" style="top:168px"><b style="background:#737373"><svg class="ic"><use href="#i-gear"/></svg></b>General</div>
+          <div class="a s-item" style="top:200px"><b style="background:#5c8cff"><svg class="ic"><use href="#i-side"/></svg></b>Edge &amp; Rail</div>
+          <div class="a s-item" style="top:232px"><b style="background:#292929"><svg class="ic"><use href="#i-prompt"/></svg></b>Terminal</div>
+          <div class="a s-item" id="pr-it-routing" style="top:264px"><b style="background:#9e7aff"><svg class="ic"><use href="#i-branch"/></svg></b>Routing</div>
+          <div class="a s-item" style="top:296px"><b style="background:#3399f2"><svg class="ic"><use href="#i-folder"/></svg></b>Projects</div>
+          <div class="a s-item" style="top:328px"><b style="background:#29b3c7"><svg class="ic"><use href="#i-desk"/></svg></b>Machines</div>
+          <div class="a s-item" id="pr-it-profiles" style="top:360px;font-weight:600"><b style="background:#ed5c8c"><svg class="ic"><use href="#i-people"/></svg></b>Profiles</div>
+          <div class="a s-item" style="top:392px"><b style="background:#40d187"><svg class="ic"><use href="#i-phone"/></svg></b>Phone</div>
+          <div class="a s-item" style="top:434px"><b style="background:#ffb021"><svg class="ic"><use href="#i-checklist"/></svg></b>Setup</div>
+          <div class="a s-item" style="top:466px"><b style="background:#737373"><svg class="ic"><use href="#i-info"/></svg></b>About</div>
+
+          <div class="a s-nav"><svg class="ic"><use href="#i-back"/></svg><svg class="ic off"><use href="#i-fwd"/></svg></div>
+          <div class="a s-title" id="pr-t-prof">Profiles</div>
+
+          <!-- Profiles detail pane -->
+          <div class="a" id="pr-detail">
+            <div class="pr-hdr">
+              <div class="pr-tile"><svg class="ic"><use href="#i-people"/></svg></div>
+              <b>Profiles</b>
+              <span>Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine.</span>
+            </div>
+
+            <div class="pr-h3">Accounts</div>
+            <div class="pr-grid">
+              <!-- LoginCard 1: claude[work] -->
+              <div class="lcard">
+                <div class="lc-hd">
+                  <div class="lc-logo"><img src="assets/logos/claude.png" alt="" /></div>
+                  <div>
+                    <div class="lc-nm">claude<span style="color:var(--claude)">[work]</span></div>
+                    <div class="lc-st"><i></i><span>Max · Kept fresh by this Mac · token 6h left</span></div>
+                  </div>
+                </div>
+                <div class="ubars">
+                  <div class="urow">
+                    <span>All models</span>
+                    <div class="utrack">
+                      <div class="uweek pr-bar" style="width:44%;background:rgba(217,120,87,.38)"></div>
+                      <div class="ushort pr-bar" style="width:19%;background:var(--claude)"></div>
+                    </div>
+                  </div>
+                  <div class="urow">
+                    <span>Sonnet</span>
+                    <div class="utrack">
+                      <div class="uweek pr-bar" style="width:26%;background:rgba(217,120,87,.38)"></div>
+                      <div class="ushort pr-bar" style="width:11%;background:var(--claude)"></div>
+                    </div>
+                  </div>
+                  <div class="ureset">resets: 5h in 2h 37m · week Thu 14:00</div>
+                </div>
+                <div class="fchips">
+                  <span class="fchip"><svg class="ic"><use href="#i-check-plain"/></svg>studio</span>
+                  <span class="fchip"><svg class="ic"><use href="#i-check-plain"/></svg>box-mobile</span>
+                </div>
+              </div>
+
+              <!-- LoginCard 2: codex[team] -->
+              <div class="lcard">
+                <div class="lc-hd">
+                  <div class="lc-logo"><img src="assets/logos/codex.png" alt="" /></div>
+                  <div>
+                    <div class="lc-nm">codex<span style="color:var(--codex)">[team]</span></div>
+                    <div class="lc-st"><i></i><span>Pro · Kept fresh by this Mac · token 4d left</span></div>
+                  </div>
+                </div>
+                <div class="ubars">
+                  <div class="urow">
+                    <span>All models</span>
+                    <div class="utrack">
+                      <div class="uweek pr-bar" style="width:31%;background:rgba(107,115,250,.38)"></div>
+                      <div class="ushort pr-bar" style="width:14%;background:var(--codex)"></div>
+                    </div>
+                  </div>
+                  <div class="urow">
+                    <span>Spark</span>
+                    <div class="utrack">
+                      <div class="uweek pr-bar" style="width:18%;background:rgba(107,115,250,.38)"></div>
+                      <div class="ushort pr-bar" style="width:8%;background:var(--codex)"></div>
+                    </div>
+                  </div>
+                  <div class="ureset">resets: 5h in 3h 12m · week Mon 09:00</div>
+                </div>
+                <div class="fchips">
+                  <span class="fchip"><svg class="ic"><use href="#i-check-plain"/></svg>studio</span>
+                  <span class="fchip"><svg class="ic"><use href="#i-check-plain"/></svg>box-mobile</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="pr-h3">Default on each machine</div>
+            <div class="pr-places">
+              <div class="prow">
+                <div class="prow-l">
+                  <div class="prow-tile" style="background:#5c6378"><svg class="ic"><use href="#i-laptop"/></svg></div>
+                  <div><b>MacBook Pro</b><span><i></i>This Mac</span></div>
+                </div>
+                <div class="prow-pickers">
+                  <div class="ppick claude"><img src="assets/logos/claude.png" alt="" /><span>work</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                  <div class="ppick codex"><img src="assets/logos/codex.png" alt="" /><span>team</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                  <div class="ppick agy"><img src="assets/logos/agy.png" alt="" /><span>mono</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                </div>
+              </div>
+
+              <div class="prow">
+                <div class="prow-l">
+                  <div class="prow-tile" style="background:var(--remote)"><svg class="ic"><use href="#i-studio"/></svg></div>
+                  <div><b>studio</b><span><i></i>Connected</span></div>
+                </div>
+                <div class="prow-pickers">
+                  <div class="ppick claude"><img src="assets/logos/claude.png" alt="" /><span>work</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                  <div class="ppick codex"><img src="assets/logos/codex.png" alt="" /><span>team</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                  <div class="ppick agy"><img src="assets/logos/agy.png" alt="" /><span>mono</span><svg class="ic"><use href="#i-chev-updown"/></svg></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="pr-foot">A login's refresh token works once, so one Mac (its keeper) refreshes it early and pushes it to every other machine.</div>
+          </div>
+
+          <svg id="pr-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="line say" id="pr-l1"><span class="m"><span class="w">Every</span></span> <span class="m"><span class="w">account,</span></span> <span class="m"><span class="w">synced.</span></span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    const cam = (px, py, s, cx = 960, cy = 464) => ({ x: cx - px * s, y: cy - py * s, scale: s, transformOrigin: "0 0" });
+    const at = (x, y) => [(328 + x) * 1.3, (12 + y) * 1.3];
+    const HOME = cam(960, 464, 1);
+    const ACCOUNTS = cam(...at(475, 345), 1.38);
+    const DEFAULTS = cam(...at(475, 515), 1.36);
+
+    // 0.00 s: Settings -> Profiles lands cleanly
+    tl.fromTo("#pr-cam", { ...HOME, opacity: 0, scale: 0.97, x: 960 * 0.03, y: 464 * 0.03 }, { ...HOME, opacity: 1, duration: 0.40, ease: "expo.out" }, 0);
+    RF.lineIn(tl, "#pr-l1", 0.14);
+
+    // Push in on Accounts usage bars + synced machine chips
+    tl.to("#pr-cam", { ...ACCOUNTS, duration: 0.62, ease: "power4.inOut" }, 0.72);
+    tl.fromTo(".pr-bar", { scaleX: 0 }, { scaleX: 1, duration: 0.58, ease: "expo.out", stagger: 0.06 }, 1.10);
+
+    // Glide down to Default on each machine pickers
+    tl.to("#pr-cam", { ...DEFAULTS, duration: 0.60, ease: "power4.inOut" }, 2.75);
+
+    // Pull back slightly and blur cleanly into DesktopsCard
+    RF.lineOut(tl, "#pr-l1", 4.65);
+    tl.to("#pr-cam", { opacity: 0, filter: "blur(8px)", duration: 0.30, ease: "power2.in" }, 4.82);
+
+    window.__timelines["profiles"] = tl;
+  </script>
+</template>

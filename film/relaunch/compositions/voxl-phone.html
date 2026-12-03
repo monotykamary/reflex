@@ -1,0 +1,406 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #vp-view {
+      position: absolute; left: 0; right: 0; top: 148px; bottom: 0; overflow: hidden;
+      -webkit-mask-image: linear-gradient(transparent, #000 28px);
+      mask-image: linear-gradient(transparent, #000 28px);
+    }
+    #vp-cam { position: absolute; inset: 0; }
+
+    /* Restrained matte obsidian landscape phone bezel — zero gradient/glow slop */
+    #vp-phone {
+      position: absolute; left: 196px; top: 34px; width: 1528px; height: 830px;
+      border-radius: 56px; padding: 18px; background: #14151a;
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 32px 84px rgba(0, 0, 0, 0.68), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    }
+    .vp-screen {
+      position: relative; width: 100%; height: 100%; border-radius: 40px; overflow: hidden;
+      background: #000; display: flex; flex-direction: column;
+    }
+
+    /* Exact verbatim web/index.html .dview-bar (web/styles.css:1566-1654), zoomed 1.38x */
+    .dview-bar {
+      height: 44px; zoom: 1.38; flex: none;
+      display: flex; align-items: center; gap: 7px; padding: 0 14px;
+      background: rgba(18, 18, 22, 0.95); border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      color: #f0f0f3;
+    }
+    .dv-btn {
+      height: 30px; padding: 0 10px; border-radius: 8.5px;
+      font-size: 12px; font-weight: 600; color: #fff;
+      background: rgba(255, 255, 255, 0.10);
+      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none;
+    }
+    .dv-btn.danger { background: rgba(242, 95, 102, 0.20); color: #ff8c91; }
+    .dv-sel {
+      height: 30px; padding: 0 11px; border-radius: 8.5px;
+      background: rgba(255, 255, 255, 0.09); color: #fff;
+      font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .dv-sel .ic { font-size: 10px; opacity: 0.65; }
+    .dv-stat {
+      font: 500 11.5px/1 var(--mono); color: rgba(255, 255, 255, 0.72);
+      padding: 5px 9px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); white-space: nowrap;
+    }
+    .dv-stat.locked { color: #3dd68c; background: rgba(61, 214, 140, 0.14); }
+
+    /* Live streamed macOS desktop inside .dview-frame-wrap */
+    .vp-desk {
+      position: relative; flex: 1; background: #0f1117; overflow: hidden;
+    }
+
+    /* Streamed macOS menu bar */
+    .vp-mbar {
+      height: 32px; padding: 0 22px; display: flex; align-items: center; justify-content: space-between;
+      background: rgba(20, 21, 27, 0.90); border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 14px; color: rgba(237, 237, 239, 0.88);
+    }
+    .vp-ml { display: flex; align-items: center; gap: 18px; }
+    .vp-ml b { font-weight: 700; }
+    .vp-mr { display: flex; align-items: center; gap: 14px; font-size: 13.5px; color: rgba(237, 237, 239, 0.76); }
+    .vp-pdot {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px;
+      font-size: 12px; font-weight: 600; opacity: 0;
+    }
+    .vp-pdot i { width: 7px; height: 7px; border-radius: 50%; }
+    #vp-mdot { color: #ffb340; background: rgba(255, 159, 10, 0.14); }
+    #vp-mdot i { background: #ff9f0a; }
+    #vp-cdot { color: #5ee6a5; background: rgba(48, 209, 88, 0.15); }
+    #vp-cdot i { background: #30d158; }
+
+    /* Real #rx-cam-toast (web/voxl-overlay.js:157-185) */
+    .vp-toast-wrap {
+      position: absolute; top: 38px; left: 0; right: 0;
+      display: flex; justify-content: center; pointer-events: none; z-index: 8;
+    }
+    #vp-toast {
+      padding: 6px 14px; border-radius: 99px;
+      background: rgba(20, 20, 22, 0.95); border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      color: rgba(242, 242, 245, 0.95); font-size: 13.5px; font-weight: 500; white-space: nowrap;
+      opacity: 0;
+    }
+
+    /* Streamed desktop Window 1: real Reflex AgentPopout terminal */
+    .vp-term {
+      position: absolute; left: 36px; top: 76px; width: 690px; height: 570px;
+      border-radius: 16px; background: #1a1b26; border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45); overflow: hidden;
+    }
+    .vp-thd {
+      height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 9px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 13px; color: #c0caf5;
+    }
+    .vp-tl { display: flex; gap: 6px; margin-right: 4px; }
+    .vp-tl i { width: 10px; height: 10px; border-radius: 50%; }
+    .vp-thd img { width: 15px; height: 15px; object-fit: contain; }
+    .vp-tbody {
+      padding: 18px 22px; font: 15px/1.65 var(--mono); color: #c0caf5;
+    }
+    .vp-tbody .dim { color: rgba(192, 202, 245, 0.45); }
+    .vp-tbody .ok { color: #9ece6a; }
+    .vp-tbody .dot { color: #e0af68; }
+
+    /* Streamed desktop Window 2: Clean macOS Video/Audio Meeting Preview showing BlackHole 2ch + Reflex Camera */
+    .vp-call {
+      position: absolute; left: 752px; top: 76px; width: 702px; height: 570px;
+      border-radius: 16px; background: #1c1d22; border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45); overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .vp-chd {
+      height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-size: 13px; font-weight: 600; color: rgba(237, 237, 239, 0.85);
+    }
+    .vp-stage {
+      position: relative; margin: 14px 16px 0; height: 326px; border-radius: 12px;
+      background: #101116; border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden;
+    }
+    .vp-cam-off {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+      color: rgba(237, 237, 239, 0.42); font-size: 15px; font-weight: 500;
+    }
+    .vp-cam-off .ic { font-size: 32px; opacity: 0.55; }
+
+    /* Live Reflex Camera feed state — clean monochrome desk/studio portrait silhouette, zero neon slop */
+    #vp-cam-live {
+      position: absolute; inset: 0; opacity: 0;
+      background: radial-gradient(540px 320px at 50% 42%, #232630, #13151b 72%, #0e0f14);
+    }
+    .vp-live-pill {
+      position: absolute; left: 14px; top: 14px;
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px;
+      background: rgba(16, 17, 22, 0.84); border: 1px solid rgba(255, 255, 255, 0.12);
+      font: 600 12px var(--mono); color: #5ee6a5;
+    }
+    .vp-live-pill i { width: 7px; height: 7px; border-radius: 50%; background: #40d187; }
+    .vp-cam-tag {
+      position: absolute; left: 14px; bottom: 14px;
+      padding: 5px 10px; border-radius: 8px;
+      background: rgba(16, 17, 22, 0.84); border: 1px solid rgba(255, 255, 255, 0.10);
+      font-size: 13px; font-weight: 600; color: rgba(237, 237, 239, 0.92);
+    }
+
+    /* Audio & Camera input device rows inside the macOS window */
+    .vp-devs {
+      flex: 1; padding: 14px 18px; display: flex; flex-direction: column; justify-content: center; gap: 12px;
+    }
+    .vp-dev {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 14px; border-radius: 11px;
+      background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .vp-dev-l { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: rgba(237, 237, 239, 0.78); }
+    .vp-dev-l .ic { font-size: 16px; color: rgba(237, 237, 239, 0.52); }
+    .vp-dev-val { position: relative; height: 26px; width: 310px; }
+    .vp-dv {
+      position: absolute; right: 0; top: 0; height: 26px;
+      display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap;
+    }
+    .vp-dv.dim { color: rgba(237, 237, 239, 0.5); font-weight: 500; }
+    .vp-dv.on { color: #ededef; }
+    .vp-dv.on i { width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+
+    /* Subtle real audio input meter bars beside BlackHole 2ch */
+    .vp-meter { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 14px; margin-left: 4px; }
+    .vp-meter b { width: 3px; border-radius: 2px; background: var(--done); display: block; transform-origin: bottom; }
+
+    /* Exact bottom-right #tools bar from web/voxl-overlay.js */
+    #vp-tools {
+      position: absolute; right: 20px; bottom: 20px; zoom: 1.35;
+      display: flex; align-items: center; gap: 4px; padding: 5px 6px; border-radius: 12px;
+      background: rgba(20, 20, 22, 0.92); border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52); z-index: 7;
+    }
+    .vt-ib {
+      width: 28px; height: 28px; border-radius: 7px;
+      display: grid; place-items: center; color: rgba(242, 242, 245, 0.80);
+      font-size: 14px;
+    }
+    .vt-swap {
+      height: 28px; padding: 0 7px; border-radius: 7px;
+      display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 600;
+      color: rgba(242, 242, 245, 0.80);
+    }
+    #vp-cam-sel {
+      height: 28px; padding: 0 10px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12);
+      color: rgba(242, 242, 245, 0.92); font-size: 11.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+      opacity: 0;
+    }
+    #vp-cam-sel .ic { font-size: 10px; opacity: 0.7; }
+
+    /* Clean subtle touch tap ripple */
+    #vp-tap {
+      position: absolute; left: 0; top: 0; width: 42px; height: 42px; margin: -21px 0 0 -21px;
+      border-radius: 50%; background: rgba(255, 255, 255, 0.30); border: 1.5px solid rgba(255, 255, 255, 0.65);
+      opacity: 0; z-index: 12; pointer-events: none;
+    }
+
+    #vp-l1, #vp-l2 { top: 54px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="voxl-phone" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="vp-view">
+      <div id="vp-cam">
+        <div id="vp-phone">
+          <div class="vp-screen">
+            <!-- Exact verbatim web/index.html .dview-bar -->
+            <div class="dview-bar">
+              <div class="dv-btn">‹ Back</div>
+              <div class="dv-sel">studio<svg class="ic"><use href="#i-chev-down"/></svg></div>
+              <span class="dv-stat">60 fps · 9 ms</span>
+              <span class="dv-stat locked">Keys Locked</span>
+              <span style="flex:1"></span>
+              <div class="dv-btn" id="vp-mic">Mic</div>
+              <div class="dv-btn" id="vp-cam-btn">Cam</div>
+              <div class="dv-btn" id="vp-flip" style="opacity:0.35">Flip</div>
+              <div class="dv-btn">Trackpad</div>
+              <div class="dv-btn danger">Stop</div>
+            </div>
+
+            <div class="vp-desk">
+              <!-- Streamed studio macOS menu bar -->
+              <div class="vp-mbar">
+                <div class="vp-ml"><b>Reflex</b><span>File</span><span>Edit</span><span>View</span><span>Window</span></div>
+                <div class="vp-mr">
+                  <span class="vp-pdot" id="vp-mdot"><i></i>Mic</span>
+                  <span class="vp-pdot" id="vp-cdot"><i></i>Camera</span>
+                  <span>studio</span>
+                  <span>Thu 10:42</span>
+                </div>
+              </div>
+
+              <!-- Real #rx-cam-toast -->
+              <div class="vp-toast-wrap"><div id="vp-toast">Reflex Camera live</div></div>
+
+              <!-- Left window: live Reflex terminal on studio -->
+              <div class="vp-term">
+                <div class="vp-thd">
+                  <div class="vp-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+                  <img src="assets/logos/claude.png" alt="" />
+                  <b>claude · mobile</b>
+                  <span class="chip" style="font-size:11px;padding:2px 7px"><svg class="ic"><use href="#i-desk"/></svg>box-mobile</span>
+                </div>
+                <div class="vp-tbody">
+                  <div class="dim">&gt; fix ios push token retries</div>
+                  <div>&nbsp;</div>
+                  <div><span class="dot">⏺</span> Bash(swift test --filter APNsRetryTests)</div>
+                  <div class="ok">  ⎿  Executed 14 tests, with 0 failures (0.62 s)</div>
+                  <div>&nbsp;</div>
+                  <div><span class="dot">⏺</span> Update(Sources/Push/TokenStore.swift)</div>
+                  <div class="dim">  ⎿  Persisted retry cursor across reconnects</div>
+                  <div>&nbsp;</div>
+                  <div><span class="dot">⏺</span> Ready for review on PR #418.</div>
+                </div>
+              </div>
+
+              <!-- Right window: Clean macOS Meeting / Device Preview showing BlackHole 2ch + Reflex Camera -->
+              <div class="vp-call">
+                <div class="vp-chd">
+                  <div class="vp-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+                  <span>Studio Call · Input Devices</span>
+                </div>
+
+                <div class="vp-stage">
+                  <div class="vp-cam-off" id="vp-cam-off">
+                    <svg class="ic"><use href="#i-cam"/></svg>
+                    <span>Camera off</span>
+                  </div>
+                  <div id="vp-cam-live">
+                    <!-- Minimal architectural studio frame silhouette representing live phone camera feed -->
+                    <svg viewBox="0 0 670 344" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true">
+                      <rect x="44" y="34" width="170" height="220" rx="6" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.06)"/>
+                      <rect x="476" y="48" width="150" height="190" rx="6" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.05)"/>
+                      <circle cx="335" cy="144" r="46" fill="rgba(237,237,239,0.14)"/>
+                      <path d="M235 344c12-66 49-106 100-106s88 40 100 106Z" fill="rgba(237,237,239,0.14)"/>
+                      <line x1="0" y1="300" x2="670" y2="300" stroke="rgba(255,255,255,0.05)"/>
+                    </svg>
+                    <div class="vp-live-pill"><i></i>LIVE · 720p 30fps</div>
+                    <div class="vp-cam-tag">Reflex Camera · iPhone Front Camera</div>
+                  </div>
+                </div>
+
+                <div class="vp-devs">
+                  <div class="vp-dev" id="vp-row-mic">
+                    <div class="vp-dev-l"><svg class="ic"><use href="#i-mic"/></svg>Microphone</div>
+                    <div class="vp-dev-val">
+                      <div class="vp-dv dim" id="vp-mic-off">Mac Studio Mic</div>
+                      <div class="vp-dv on" id="vp-mic-on" style="opacity:0">
+                        <i></i>BlackHole 2ch (Phone)
+                        <span class="vp-meter">
+                          <b class="vm-b" style="height:6px"></b>
+                          <b class="vm-b" style="height:12px"></b>
+                          <b class="vm-b" style="height:9px"></b>
+                          <b class="vm-b" style="height:14px"></b>
+                          <b class="vm-b" style="height:8px"></b>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="vp-dev" id="vp-row-cam">
+                    <div class="vp-dev-l"><svg class="ic"><use href="#i-cam"/></svg>Camera</div>
+                    <div class="vp-dev-val">
+                      <div class="vp-dv dim" id="vp-cam-none">No camera selected</div>
+                      <div class="vp-dv on" id="vp-cam-on" style="opacity:0"><i></i>Reflex Camera (Virtual)</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Exact bottom-right #tools bar from web/voxl-overlay.js -->
+              <div id="vp-tools">
+                <div class="vt-ib" id="vt-mic"><svg class="ic"><use href="#i-mic"/></svg></div>
+                <div class="vt-ib" id="vt-cam"><svg class="ic"><use href="#i-cam"/></svg></div>
+                <div id="vp-cam-sel">Front Camera<svg class="ic"><use href="#i-chev-down"/></svg></div>
+                <div class="vt-ib"><svg class="ic"><use href="#i-flip"/></svg></div>
+                <div class="vt-swap">⌘=⌘</div>
+                <div class="vt-ib"><svg class="ic"><use href="#i-hold"/></svg></div>
+                <div class="vt-ib"><svg class="ic"><use href="#i-stats"/></svg></div>
+              </div>
+            </div>
+
+            <!-- Subtle touch tap pulse -->
+            <div id="vp-tap"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="line say" id="vp-l1"><span class="m"><span class="w">Stream</span></span> <span class="m"><span class="w">your</span></span> <span class="m"><span class="w">Mac</span></span> <span class="m"><span class="w">to</span></span> <span class="m"><span class="w">your</span></span> <span class="m"><span class="w">phone.</span></span></div>
+    <div class="line say" id="vp-l2"><span class="m"><span class="w">Phone</span></span> <span class="m"><span class="w">mic</span></span> <span class="m"><span class="w">and</span></span> <span class="m"><span class="w">camera,</span></span> <span class="m"><span class="w">live.</span></span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    const cam = (px, py, s, cx = 960, cy = 448) => ({ x: cx - px * s, y: cy - py * s, scale: s, transformOrigin: "0 0" });
+    const HOME = cam(960, 448, 1);
+    const FOCUS = cam(1170, 456, 1.10, 1020, 466);
+
+    // 0.00 s: phone voxl viewer lands cleanly
+    tl.fromTo("#vp-cam", { ...HOME, opacity: 0, scale: 0.96, x: 960 * 0.04, y: 448 * 0.04 }, { ...HOME, opacity: 1, duration: 0.45, ease: "expo.out" }, 0);
+    RF.lineIn(tl, "#vp-l1", 0.14);
+
+    // 1.50 s: gentle push toward right half (Mic/Cam bar + macOS Call Audio/Camera devices)
+    tl.to("#vp-cam", { ...FOCUS, duration: 0.62, ease: "power4.inOut" }, 1.48);
+
+    // 2.00 s (global 33.30 s): tap Mic in .dview-bar -> turns .mic-on (#ff8c91), macOS picks up BlackHole 2ch
+    tl.set("#vp-tap", { x: 1102, y: 30 }, 1.94);
+    tl.fromTo("#vp-tap", { opacity: 0.9, scale: 0.4 }, { opacity: 0, scale: 1.5, duration: 0.34, ease: "power2.out" }, 1.96);
+    tl.to("#vp-mic", { backgroundColor: "rgba(242,95,102,.22)", color: "#ff8c91", duration: 0.18 }, 2.00);
+    tl.to("#vt-mic", { backgroundColor: "rgba(242,95,102,.22)", color: "#ff8c91", duration: 0.18 }, 2.00);
+    tl.to("#vp-mdot", { opacity: 1, duration: 0.22 }, 2.04);
+    tl.to("#vp-mic-off", { opacity: 0, duration: 0.16 }, 2.06);
+    tl.to("#vp-mic-on", { opacity: 1, duration: 0.22 }, 2.10);
+    tl.to("#vp-row-mic", { borderColor: "rgba(64,209,135,.32)", backgroundColor: "rgba(64,209,135,.06)", duration: 0.26 }, 2.10);
+
+    // Deterministic gentle voice level pulse on BlackHole 2ch meter bars (from 2.2 s to 7.4 s)
+    gsap.utils.toArray(".vm-b").forEach((bar, i) => {
+      tl.to(bar, {
+        scaleY: i % 2 === 0 ? 1.45 : 0.48,
+        duration: 0.26 + i * 0.04,
+        repeat: 16,
+        yoyo: true,
+        ease: "sine.inOut",
+      }, 2.2 + i * 0.05);
+    });
+
+    // 2.65 s: swap headline to "Phone mic and camera, live."
+    RF.lineOut(tl, "#vp-l1", 2.50);
+    RF.lineIn(tl, "#vp-l2", 2.82);
+
+    // 3.80 s (global 35.10 s): tap Cam in .dview-bar -> turns .cam-on (#5ee6a5), #rx-cam-toast "Reflex Camera live", Reflex Camera goes live!
+    tl.set("#vp-tap", { x: 1172, y: 30 }, 3.74);
+    tl.fromTo("#vp-tap", { opacity: 0.9, scale: 0.4 }, { opacity: 0, scale: 1.5, duration: 0.34, ease: "power2.out" }, 3.76);
+    tl.to("#vp-cam-btn", { backgroundColor: "rgba(61,214,140,.20)", color: "#5ee6a5", duration: 0.18 }, 3.80);
+    tl.to("#vp-flip", { opacity: 1, duration: 0.2 }, 3.82);
+    tl.to("#vt-cam", { backgroundColor: "rgba(61,214,140,.20)", color: "#5ee6a5", duration: 0.18 }, 3.80);
+    tl.to("#vp-cam-sel", { opacity: 1, duration: 0.22 }, 3.84);
+    tl.to("#vp-cdot", { opacity: 1, duration: 0.22 }, 3.86);
+
+    // #rx-cam-toast drops in verbatim: "Reflex Camera live"
+    tl.fromTo("#vp-toast", { opacity: 0, y: -10 }, { opacity: 1, y: 0, duration: 0.26, ease: "expo.out" }, 3.88);
+    tl.to("#vp-toast", { opacity: 0, y: -6, duration: 0.24, ease: "power2.in" }, 6.10);
+
+    // Live Reflex Camera feed & device row update
+    tl.to("#vp-cam-off", { opacity: 0, duration: 0.2 }, 3.88);
+    tl.to("#vp-cam-live", { opacity: 1, duration: 0.32, ease: "power2.out" }, 3.92);
+    tl.to("#vp-cam-none", { opacity: 0, duration: 0.16 }, 3.88);
+    tl.to("#vp-cam-on", { opacity: 1, duration: 0.22 }, 3.94);
+    tl.to("#vp-row-cam", { borderColor: "rgba(64,209,135,.32)", backgroundColor: "rgba(64,209,135,.06)", duration: 0.26 }, 3.94);
+
+    // 6.20 s: pull back to full landscape phone view for clean hold, then blur out into claim
+    tl.to("#vp-cam", { ...HOME, duration: 0.62, ease: "power4.inOut" }, 6.15);
+    RF.lineOut(tl, "#vp-l2", 7.36);
+    tl.to("#vp-cam", { opacity: 0, filter: "blur(8px)", scale: 0.97, x: 960 * 0.03, y: 448 * 0.03, duration: 0.30, ease: "power2.in" }, 7.46);
+
+    window.__timelines["voxl-phone"] = tl;
+  </script>
+</template>
