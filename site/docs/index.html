@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onboarding &amp; Docs — Reflex</title>
+<meta name="description" content="Get started with Reflex on herdr-core: install, System 1 routing, Permission Guard, other Macs, cloud sandboxes, profiles, and voxl remote desktops with mic &amp; camera passthrough.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>Start Here</span><span class="pill" data-version>v0.1.162</span><span class="pill green">herdr-core</span></div>
+    <h1>Welcome to Reflex</h1>
+    <p class="lead">One calm place to route, guard, answer, and stream every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone.</p>
+
+    <div class="callout note">
+      <strong class="c-title">Recommended runtime: herdr-core</strong>
+      <p>Reflex now starts new sessions in <a class="u" href="https://herdr.dev/core/">herdr-core</a> (<code>hc</code>) by default instead of legacy <code>herdr</code>. It needs no agent status hooks, streams to unlimited Mac windows and phones at once without Take Over, and updates in place without dropping running agents. Coming from legacy <code>herdr</code>? Jump to <a class="u" href="/docs/migrating-from-herdr/">Migrating from legacy herdr</a>.</p>
+    </div>
+
+    <h2 id="quickstart">5-minute quickstart</h2>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <h3>Download Reflex into <code>/Applications</code></h3>
+          <p>Download the signed, notarized DMG from <a class="u" data-get href="https://github.com/monotykamary/reflex/releases/latest">reflex.farm</a> and drag <code>Reflex.app</code> into <code>/Applications</code> (required for Sparkle updates and the Reflex Camera system extension).</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <h3>Install <code>herdr-core</code></h3>
+          <p>Reflex’s first-run walkthrough installs <code>herdr-core</code> with one click, or run its installer directly:</p>
+          <div class="code-block">
+            <div class="code-head"><span>Shell</span><button type="button" data-copy>Copy</button></div>
+            <pre><code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code></pre>
+          </div>
+          <p>Reflex automatically starts <code>hc server start</code> for you whenever it launches.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <h3>Connect a System 1 router (optional)</h3>
+          <p>In Step 2 of onboarding, click <strong>Install</strong> for <code>jev-fabric</code> and paste an API key for TypeSafe Jev (or choose OpenRouter, Vercel, or SubQ Snap in Settings → Routing). Without a key, Reflex still works — you just choose rows manually.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">4</div>
+        <div class="step-body">
+          <h3>Grant Accessibility &amp; double-tap <kbd>⌥</kbd></h3>
+          <p>Pick your project roots (default <code>~/VCS</code>) and default harness, drag Reflex into macOS Accessibility using the floating card, then press <kbd>⌥</kbd><kbd>⌥</kbd> anywhere and say what you want.</p>
+        </div>
+      </div>
+    </div>
+
+    <h2 id="requirements">System requirements</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Piece</th><th>Requirement</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Mac</strong></td><td>macOS 26.0+, Apple Silicon (<code>arm64</code>)</td><td>Built natively on SwiftUI Liquid Glass and SwiftTerm.</td></tr>
+          <tr><td><strong>Agent Runtime</strong></td><td><code>herdr-core</code> 0.1.14+ (<code>hc</code>)</td><td>One-click install in onboarding. Legacy <code>herdr</code> 0.9+ optional.</td></tr>
+          <tr><td><strong>Coding Agent</strong></td><td>At least one supported CLI harness</td><td>Claude Code, Codex, pi, agy, opencode, amp, or Grok.</td></tr>
+          <tr><td><strong>Routing (optional)</strong></td><td><code>jev-fabric</code> + provider key</td><td>TypeSafe Jev (default), OpenRouter, Vercel, or SubQ Snap (<code>jev-fabric</code> 0.7+).</td></tr>
+          <tr><td><strong>Phone &amp; Desktops (optional)</strong></td><td>Tailscale + <code>voxl-server</code></td><td>Add BlackHole 2ch for mic passthrough &amp; Reflex Camera for virtual webcam.</td></tr>
+          <tr><td><strong>Cloud Sandboxes (optional)</strong></td><td>Sandbox provider CLI (e.g. <code>instabox</code> or <code>boat</code>)</td><td>Sign in with your provider CLI (e.g. <code>instabox login</code> from <a class="u" href="https://instabox.sh">instabox.sh</a> or <code>boat</code>).</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="architecture">How the pieces fit together</h2>
+    <div class="code-block">
+      <div class="code-head"><span>Architecture</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>Reflex.app (SwiftUI · Edge / Menu Bar · ⌥⌥ · Terminals)   Phone / Browser (PWA + voxl)
+                     │ HTTP + WS + bearer token               │ Tailscale Serve HTTPS
+                     └────────────────────┬───────────────────┘
+                                  reflexd (TypeScript/Bun)
+                        pure proven core (gdp-wired · 7 domains)
+                    ├── herdr-core (terminals, OSC 7501 status, remote Macs)
+                    ├── jev-fabric serve (warm System 1 routing + Permission Guard)
+                    ├── voxl-server + cam-relay (60 fps desktop + mic/camera passthrough)
+                    └── reflex-keys (single-holder profile credential sync + usage)</code></pre>
+    </div>
+
+    <h2 id="guides">Onboarding guides</h2>
+    <p>Follow these pages in order for a complete setup, or jump straight to the capability you want:</p>
+    <div class="card-grid">
+      <a class="dcard" href="/docs/install/"><span class="dn">01 · REQUIRED</span><strong>Install &amp; First Launch</strong><span>DMG install, herdr-core, Accessibility drag card, Edge vs Menu Bar.</span></a>
+      <a class="dcard" href="/docs/routing/"><span class="dn">02 · ROUTING</span><strong>Ask Bar &amp; System 1 Routing</strong><span>jev-fabric, 4 providers, dry-run testing, slash commands &amp; memory.</span></a>
+      <a class="dcard" href="/docs/permissions/"><span class="dn">03 · SAFETY</span><strong>Permission Guard</strong><span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; hooks.</span></a>
+      <a class="dcard" href="/docs/machines/"><span class="dn">04 · FLEET</span><strong>Other Macs &amp; Remote Sessions</strong><span>hc machine add, SSH checks, Full Disk Access &amp; reflex home.</span></a>
+      <a class="dcard" href="/docs/sandboxes/"><span class="dn">05 · CLOUD</span><strong>Sandboxes &amp; Lanes</strong><span>Private templates, moving sessions, auto-pause &amp; reflex lane.</span></a>
+      <a class="dcard" href="/docs/profiles/"><span class="dn">06 · ACCOUNTS</span><strong>Profiles, Credentials &amp; Usage</strong><span>Named accounts, reflex-keys sync &amp; live 5h/weekly usage bars.</span></a>
+      <a class="dcard" href="/docs/phone-and-desktops/"><span class="dn">07 · REMOTE</span><strong>Phone, voxl &amp; Reflex Camera</strong><span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; webcam passthrough.</span></a>
+      <a class="dcard" href="/docs/migrating-from-herdr/"><span class="dn">08 · UPGRADE</span><strong>Migrating from Legacy herdr</strong><span>Switch cleanly from herdr 0.9 to herdr-core with Move from herdr.</span></a>
+    </div>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

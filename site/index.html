@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reflex — Say what. Reflex finds where.</title>
-<meta name="description" content="Every coding agent starts in a folder. Reflex is in between cd-ing there yourself and having it hidden: say what you want, and it finds the repo, the parent, the conversation you already had, or a new folder. Free and open source, for the Mac.">
+<meta name="description" content="Terminal-native control for every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone. System 1 routing, Permission Guard, harness profiles, and voxl remote desktops with mic and camera passthrough.">
 <meta name="theme-color" content="#08090c">
 <meta property="og:title" content="Reflex — Say what. Reflex finds where.">
-<meta property="og:description" content="Say what you want. Reflex finds the folder for your coding agent — the nested repo, the parent, the conversation you already had. Free and open source, for the Mac.">
+<meta property="og:description" content="Terminal-native control for every coding agent across your Macs, cloud sandboxes, and phone. System 1 routing, Permission Guard, profiles, and remote desktops with mic &amp; camera passthrough.">
 <link rel="canonical" href="https://reflex.farm/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://reflex.farm/">
@@ -19,340 +19,670 @@
 <link rel="icon" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="alternate" type="application/rss+xml" title="Reflex updates" href="appcast.xml">
-<style>
-  :root {
-    --bg: #08090c; --surface: #101115; --raise: #17181d;
-    --line: rgba(255,255,255,.08); --hair: rgba(255,255,255,.06);
-    --ink: #ededef; --ink2: rgba(237,237,239,.62); --ink3: rgba(237,237,239,.38);
-    --blue: #6e94ff; --amber: #ffb224; --green: #3dd68c; --violet: #a58bff;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", "Geist Mono", Menlo, monospace;
-    --expo: cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  * { box-sizing: border-box; }
-  html { background: var(--bg); color-scheme: dark; }
-  body { margin: 0; color: var(--ink); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
-  a { color: inherit; text-decoration: none; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-
-  /* Lines rise through a mask, word by word — the film's one entrance. */
-  .rise .m { display: inline-block; overflow: hidden; vertical-align: top; padding: .3em .06em; margin: -.3em -.06em; }
-  .rise .w { display: inline-block; transform: translateY(calc(100% + .45em)); transition: transform .7s var(--expo); transition-delay: calc(var(--i) * 60ms); }
-  .rise.in .w { transform: none; }
-  .fade { opacity: 0; transform: translateY(14px); transition: opacity .6s var(--expo), transform .7s var(--expo); transition-delay: calc(var(--d, 0) * 1ms); }
-  .fade.in { opacity: 1; transform: none; }
-  @media (prefers-reduced-motion: reduce) { .rise .w, .fade { transform: none !important; opacity: 1 !important; transition: none; } }
-
-  nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
-    background: color-mix(in srgb, var(--bg) 80%, transparent); border-bottom: 1px solid var(--hair); }
-  nav .wrap { display: flex; align-items: center; gap: 12px; height: 60px; }
-  nav img { width: 28px; height: 28px; }
-  nav b { font-size: 16px; letter-spacing: -.01em; }
-  nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 14px; color: var(--ink2); }
-  nav .links a:hover { color: var(--ink); }
-  nav .get { height: 32px; padding: 0 14px; border-radius: 10px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; }
-  nav .links .get:hover { color: var(--bg); background: #fff; }
-  @media (max-width: 640px) { nav .links a:not(.get) { display: none; } }
-  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 10px; }
-
-  .hero { padding: 84px 0 0; text-align: center; }
-  .hero .icon { width: 92px; height: 92px; display: block; margin: 0 auto 30px; }
-  h1 { font-size: clamp(46px, 8.4vw, 104px); line-height: 1.02; letter-spacing: -.05em; margin: 0; font-weight: 700; }
-  h1 .l, .end h2 .l { display: block; }
-  .lede { max-width: 640px; margin: 28px auto 0; font-size: clamp(17px, 2.1vw, 20px); color: var(--ink2); }
-  .lede b { color: var(--ink); font-weight: 600; }
-  .ctas { display: flex; gap: 12px; justify-content: center; margin-top: 34px; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 14px; font-weight: 600; font-size: 15px;
-    transition: transform .15s var(--expo), background-color .2s var(--expo); }
-  .btn:active { transform: scale(.97); }
-  .btn.primary { background: var(--ink); color: var(--bg); }
-  .btn.primary:hover { background: #fff; }
-  .btn.ghost { background: var(--raise); border: 1px solid var(--line); }
-  .btn.ghost:hover { background: #1e1f25; }
-  .fine { margin-top: 14px; font-size: 13px; color: var(--ink3); }
-
-  /* The film, playing live: the same page that renders the launch video. */
-  .stage { margin: 64px auto 0; max-width: 1080px; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; position: relative;
-    border: 1px solid var(--line); background: var(--bg); }
-  .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; pointer-events: none; }
-  .stage-note { margin-top: 14px; font-size: 13px; color: var(--ink3); text-align: center; }
-
-  section { padding: 128px 0 0; }
-  .kicker { font-size: 13px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); }
-  h2 { font-size: clamp(32px, 4.8vw, 56px); letter-spacing: -.04em; line-height: 1.06; margin: 12px 0 0; max-width: 18ch; font-weight: 700; }
-  .sub { color: var(--ink2); max-width: 660px; margin-top: 18px; font-size: 18px; }
-  code { font: 13px var(--mono); }
-
-  /* The two extremes, and the middle. */
-  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 48px; }
-  @media (max-width: 880px) { .three { grid-template-columns: minmax(0, 1fr); } }
-  .way { padding: 24px; border-radius: 20px; background: var(--surface); border: 1px solid var(--hair); display: flex; flex-direction: column; gap: 14px; }
-  .way h3 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
-  .way p { margin: 0; color: var(--ink2); font-size: 15px; }
-  .way .shot { border-radius: 12px; background: #0b0c0f; border: 1px solid var(--hair); padding: 14px 16px; font: 13px/1.7 var(--mono); color: rgba(192,202,245,.86); min-height: 112px; overflow-wrap: anywhere; }
-  .shot .dim { color: rgba(192,202,245,.4); }
-  .bubble { display: block; width: fit-content; max-width: 90%; padding: 7px 12px; border-radius: 14px; font: 13px/1.4 var(--sans); margin-bottom: 7px; }
-  .bubble.me { margin-left: auto; background: #2c5bd6; color: #fff; }
-  .bubble.it { background: rgba(255,255,255,.08); color: var(--ink); }
-  .way.mid { border-color: rgba(110,148,255,.35); }
-  .bar-mini { border-radius: 12px; background: #18191e; border: 1px solid var(--line); overflow: hidden; font: 13px/1.4 var(--sans); min-height: 112px; }
-  .bar-mini .f { padding: 10px 12px; border-bottom: 1px solid var(--hair); }
-  .bar-mini .f::before { content: "✦ "; color: var(--ink3); }
-  .bar-mini .r { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
-  .bar-mini .r.sel { background: rgba(255,255,255,.07); }
-  .bar-mini .r .p { margin-left: auto; font: 11px var(--mono); color: var(--ink3); }
-
-  /* Say what → where. */
-  .finds { margin-top: 48px; border-top: 1px solid var(--hair); }
-  .find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 12px 40px; padding: 26px 0; border-bottom: 1px solid var(--hair); align-items: start; }
-  @media (max-width: 760px) { .find { grid-template-columns: 1fr; } }
-  .find .said { font-size: clamp(18px, 2.2vw, 22px); font-weight: 600; letter-spacing: -.015em; }
-  .find .said::before { content: "“"; color: var(--ink3); }
-  .find .said::after { content: "”"; color: var(--ink3); }
-  .find .why { color: var(--ink2); font-size: 15px; margin-top: 6px; }
-  .path { font: 14px/1.9 var(--mono); color: var(--ink3); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; padding-top: 4px; }
-  .path i { font-style: normal; color: rgba(226,222,212,.28); padding: 0 6px; }
-  .path .hit { color: var(--ink); background: rgba(110,148,255,.16); border: 1px solid rgba(110,148,255,.45); padding: 1px 9px; border-radius: 8px; }
-  .path .kid { color: #b9c8ff; border: 1px solid rgba(110,148,255,.3); padding: 0 8px; border-radius: 8px; margin: 2px 6px 2px 0; }
-  .path .ghost { color: #d2c4ff; background: rgba(165,139,255,.12); border: 1px dashed rgba(165,139,255,.6); padding: 1px 9px; border-radius: 8px; }
-  .path .bud { color: var(--green); background: rgba(61,214,140,.1); border: 1px solid rgba(61,214,140,.45); padding: 1px 9px; border-radius: 8px; }
-  .path .guess { color: var(--amber); border: 1px dashed rgba(255,178,36,.55); padding: 1px 9px; border-radius: 8px; margin-right: 6px; }
-  .path .guess.on { border-style: solid; background: rgba(255,178,36,.1); }
-  .path .note { width: 100%; font: 13px/1.5 var(--sans); color: var(--ink3); margin-top: 6px; }
-  kbd { font: 600 12px var(--sans); padding: 2px 6px; border-radius: 6px; background: var(--raise); border: 1px solid var(--line); color: var(--ink); }
-
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 48px; }
-  .f { padding: 24px; border-radius: 20px; background: var(--surface); border: 1px solid var(--hair); }
-  .f h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; display: flex; gap: 10px; align-items: center; }
-  .f p { margin: 8px 0 0; color: var(--ink2); font-size: 15px; }
-  .f .ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--raise); font-size: 14px; flex: none; }
-  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 48px; counter-reset: s; }
-  .step { padding: 24px; border-radius: 20px; border: 1px solid var(--hair); position: relative; }
-  .step::before { counter-increment: s; content: counter(s); position: absolute; right: 20px; top: 14px; font: 700 34px var(--sans); color: rgba(255,255,255,.07); }
-  .step h3 { margin: 0; font-size: 17px; }
-  .step p { margin: 8px 0 0; color: var(--ink2); font-size: 15px; }
-  .req { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 28px; margin-top: 32px; color: var(--ink2); font-size: 15px; }
-  .req div::before { content: "—"; color: var(--ink3); margin-right: 8px; }
-  .u { text-decoration: underline; text-decoration-color: var(--ink3); text-underline-offset: 3px; }
-
-  /* Get started. */
-  .start { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 48px; }
-  @media (max-width: 880px) { .start { grid-template-columns: minmax(0, 1fr); } }
-  .start > div { padding: 24px; border-radius: 20px; background: var(--surface); border: 1px solid var(--hair); display: flex; flex-direction: column; gap: 10px; }
-  .start .n { font: 600 13px var(--mono); color: var(--ink3); }
-  .start h3 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
-  .start p { margin: 0; color: var(--ink2); font-size: 15px; }
-  .cmd { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 12px 10px 10px 14px; border-radius: 12px; background: #0b0c0f; border: 1px solid var(--hair);
-    font: 12px var(--mono); color: rgba(192,202,245,.9); }
-  /* One command a line; a command too long for the card continues indented. */
-  .cmd code { min-width: 0; line-height: 1.7; }
-  .cmd code span { display: block; padding-left: 2ch; text-indent: -2ch; overflow-wrap: anywhere; }
-  .cmd button { align-self: flex-end; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--raise); color: var(--ink2); font: 600 12px var(--sans); cursor: pointer; }
-  .cmd button:hover { color: var(--ink); }
-  .start .soft { margin-top: auto; font-size: 13px; color: var(--ink3); }
-
-  /* Questions. */
-  .faq { margin-top: 40px; border-top: 1px solid var(--hair); max-width: 820px; }
-  .faq details { border-bottom: 1px solid var(--hair); }
-  .faq summary { list-style: none; cursor: pointer; padding: 22px 36px 22px 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; position: relative; }
-  .faq summary::-webkit-details-marker { display: none; }
-  .faq summary::after { content: "+"; position: absolute; right: 4px; top: 18px; font: 400 26px var(--sans); color: var(--ink3); transition: transform .4s var(--expo); }
-  .faq details[open] summary::after { transform: rotate(45deg); }
-  .faq .a { color: var(--ink2); font-size: 16px; padding: 0 0 24px; max-width: 700px; }
-  .faq .a p { margin: 0 0 10px; }
-
-  .end { margin: 140px 0 0; padding: 88px 0 64px; text-align: center; border-top: 1px solid var(--hair); }
-  .end img { width: 76px; height: 76px; }
-  .end h2 { margin: 24px auto 0; max-width: none; font-size: clamp(36px, 6vw, 72px); }
-  footer { padding: 28px 0 48px; color: var(--ink3); font-size: 13px; display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
-  footer a:hover { color: var(--ink2); }
-</style>
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
-<nav><div class="wrap">
-  <img src="assets/icon-512.png" alt=""><b>Reflex</b>
-  <div class="links"><a href="#where">How it finds where</a><a href="#reach">Features</a><a href="#start">Get started</a><a href="#faq">FAQ</a><a href="https://github.com/monotykamary/reflex">GitHub</a><a class="get" data-get href="#start">Download</a></div>
-</div></nav>
 
-<header class="hero"><div class="wrap">
-  <img class="icon fade" src="assets/icon-512.png" alt="Reflex">
-  <h1 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h1>
-  <p class="lede fade" style="--d:350">Every coding agent starts in a folder. Reflex is the bar you say it to — and it finds <b>the repo nested four deep</b>, <b>the parent</b> when the work spans repos, <b>the conversation you already had</b>, or a new folder, only when you ask.</p>
-  <div class="ctas fade" style="--d:480">
-    <a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest">
-      <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true"><path d="M13.3 9.6c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.8-.8C4.4 4.5 3 5.4 2.2 6.8.7 9.5 1.8 13.4 3.3 15.5c.7 1 1.5 2.2 2.6 2.1 1-.1 1.4-.7 2.7-.7 1.2 0 1.6.7 2.7.6 1.1 0 1.8-1 2.5-2.1.8-1.2 1.1-2.3 1.1-2.4 0 0-2.1-.8-2.1-3.4zM11.2 3.2c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2z"/></svg>
-      <span data-get-label>Download for Mac</span></a>
-    <a class="btn ghost" href="https://github.com/monotykamary/reflex">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.6 0 0 3.6 0 8c0 3.5 2.3 6.5 5.5 7.6.4.1.5-.2.5-.4v-1.4c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.2 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8.6-.2 1.3-.3 2-.3s1.4.1 2 .3c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.7-3.7 3.9.3.3.6.8.6 1.5v2.2c0 .2.1.5.6.4C13.7 14.5 16 11.5 16 8c0-4.4-3.6-8-8-8z"/></svg>
-      View on GitHub</a>
-  </div>
-  <div class="fine fade" style="--d:560" data-get-fine>Free and open source · macOS 26 · Apple Silicon</div>
-  <div class="stage fade" style="--d:650"><iframe id="film" title="Reflex finding where four requests should go" tabindex="-1" aria-hidden="true"></iframe></div>
-  <div class="stage-note fade" style="--d:700">Not a video: the launch film’s own page, drawn live in your browser.</div>
-</div></header>
-
-<section id="problem"><div class="wrap">
-  <div class="kicker fade">The folder problem</div>
-  <h2 class="rise">Every agent starts in a folder.</h2>
-  <p class="sub fade">Some work lives in one repo, some in the parent of three, some in a conversation you had on Tuesday. Today you either do the finding yourself, or you never get to see where the work went.</p>
-  <div class="three">
-    <div class="way fade">
-      <div class="shot"><span class="dim">~ </span>❯ cd ~/VCS/work/acme/studio/form-builder<br><span class="dim">form-builder </span>❯ claude<br><span class="dim">…and the parent, for work across repos?</span></div>
-      <h3>Choose it yourself</h3>
-      <p>Every harness waits for you to <code>cd</code> first. Fine for one repo; slow for the parent, the sibling, the one whose name you forgot.</p>
-    </div>
-    <div class="way fade" style="--d:80">
-      <div class="shot"><span class="bubble me">Add a webmcp adapter to the form builder</span><span class="bubble it">Done! I made it in my workspace.</span><span class="bubble me">…which repo is that in?</span></div>
-      <h3>Or have it hidden</h3>
-      <p>Chat-first bots skip the question with a workspace of their own. Easy to start; hard to find your work, your branches and your history afterwards.</p>
-    </div>
-    <div class="way mid fade" style="--d:160">
-      <div class="bar-mini"><div class="f">add a webmcp adapter to the form builder</div>
-        <div class="r sel">▰ <b>form-builder</b><span class="p">91%</span></div>
-        <div class="r">▰ studio<span class="p">5%</span></div><div class="r">▰ webmcp-sdk<span class="p">3%</span></div></div>
-      <h3>Reflex is in between</h3>
-      <p>Say what you want. Reflex finds where in about a second, and shows you before it sends. Your agent starts in a real folder, on your git, where you can find it.</p>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="assets/icon-512.png" alt=""><span>Reflex</span></a>
+    <div class="links">
+      <a class="hide-sm" href="#where">Routing</a>
+      <a class="hide-sm" href="#permissions">Permissions</a>
+      <a class="hide-xs" href="#remote">Remote Desktop</a>
+      <a href="/docs/">Docs</a>
+      <a class="hide-sm" href="#faq">FAQ</a>
+      <a class="hide-xs" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
     </div>
   </div>
-</div></section>
+</nav>
 
-<section id="where"><div class="wrap">
-  <div class="kicker fade">How it finds where</div>
-  <h2 class="rise">Say what. Reflex finds where.</h2>
-  <p class="sub fade">Double-tap <kbd>⌥</kbd> and type. Reflex builds the candidates itself — every git repo under your roots, their parents, your live sessions and your earlier conversations — and Jev, a System 1 model, picks among them.</p>
-  <div class="finds">
-    <div class="find fade"><div><div class="said">add a webmcp adapter to the form builder</div><div class="why">A repo nested deep in your tree.</div></div>
-      <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i>acme<i>/</i>studio<i>/</i><span class="hit">form-builder</span></div></div>
-    <div class="find fade"><div><div class="said">update the shared button across web and mobile</div><div class="why">The parent, when the work spans repos.</div></div>
-      <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i><span class="hit">acme</span><i>→</i><span class="kid">web</span><span class="kid">mobile</span><span class="kid">shared-ui</span></div></div>
-    <div class="find fade"><div><div class="said">continue the logo exploration</div><div class="why">The conversation you already had: resumed, not restarted.</div></div>
-      <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i>acme<i>/</i>brand<i>→</i><span class="ghost">↺ Logo exploration · claude · 2 days ago</span></div></div>
-    <div class="find fade"><div><div class="said">start a new project for the pitch deck</div><div class="why">A new folder, only when you say so.</div></div>
-      <div class="path">~<i>/</i>VCS<i>/</i><span class="bud">+ pitch-deck</span></div></div>
-    <div class="find fade"><div><div class="said">make the buttons rounder</div><div class="why">Not sure? It asks, then remembers.</div></div>
-      <div class="path"><span class="guess">web</span><span class="guess on">shared-ui</span><span class="note">Jev’s guess is highlighted; <kbd>↓</kbd> <kbd>⏎</kbd> picks another, and your correction shapes the next pick.</span></div></div>
+<header class="hero">
+  <div class="wrap">
+    <a class="hero-badge fade" href="/docs/migrating-from-herdr/">
+      <i class="dot" aria-hidden="true"></i>
+      <span><strong data-version>v0.1.162</strong> · Now on <code>herdr-core</code>, Permission Guard &amp; voxl passthrough →</span>
+    </a>
+    <img class="icon fade" style="--d:40" src="assets/icon-512.png" alt="Reflex">
+    <h1 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h1>
+    <p class="lede fade" style="--d:160">
+      Terminal-native control for every coding agent you run — on <b>this Mac</b>, your <b>other Macs</b>, <b>cloud sandboxes</b>, and your <b>phone</b>. Routed by a System 1 model, guarded by intent, and streamed with live desktop, mic and camera passthrough.
+    </p>
+    <div class="ctas fade" style="--d:240">
+      <a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest">
+        <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true"><path d="M13.3 9.6c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.8-.8C4.4 4.5 3 5.4 2.2 6.8.7 9.5 1.8 13.4 3.3 15.5c.7 1 1.5 2.2 2.6 2.1 1-.1 1.4-.7 2.7-.7 1.2 0 1.6.7 2.7.6 1.1 0 1.8-1 2.5-2.1.8-1.2 1.1-2.3 1.1-2.4 0 0-2.1-.8-2.1-3.4zM11.2 3.2c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2z"/></svg>
+        <span data-get-label>Download for Mac</span>
+      </a>
+      <a class="btn ghost" href="/docs/">Get Started Docs</a>
+      <a class="btn ghost" href="https://github.com/monotykamary/reflex">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.6 0 0 3.6 0 8c0 3.5 2.3 6.5 5.5 7.6.4.1.5-.2.5-.4v-1.4c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.2 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8.6-.2 1.3-.3 2-.3s1.4.1 2 .3c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.7-3.7 3.9.3.3.6.8.6 1.5v2.2c0 .2.1.5.6.4C13.7 14.5 16 11.5 16 8c0-4.4-3.6-8-8-8z"/></svg>
+        GitHub
+      </a>
+    </div>
+    <div class="fine fade" style="--d:280" data-get-fine>Free and open source · macOS 26 · Apple Silicon</div>
+
+    <!-- Relaunch film stage (muted autoplay loop + Watch with sound) -->
+    <div class="stage fade" style="--d:320" data-stage>
+      <video id="film" src="assets/relaunch.mp4" poster="assets/relaunch-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Reflex v0.1.162 relaunch film"></video>
+      <div class="stage-ui">
+        <button type="button" class="stage-btn primary" id="film-sound" aria-label="Watch relaunch film with sound">
+          <svg class="ic-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
+          <svg class="ic-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span id="film-sound-label">Watch with sound</span>
+        </button>
+        <button type="button" class="stage-btn sq" id="film-toggle" aria-label="Pause video">
+          <svg class="ic-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg class="ic-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 7 5.2Z"/></svg>
+        </button>
+      </div>
+      <div class="stage-prog" aria-hidden="true"><i id="film-bar"></i></div>
+    </div>
+    <div class="stage-note fade" style="--d:360">Reflex <span data-version>v0.1.162</span> relaunch film · <a class="u" href="/film/launch.html">or view the original live-coded launch film</a></div>
+
+    <!-- Real harness & System 1 provider logos -->
+    <div class="eco-strip fade" style="--d:400" aria-label="Supported harnesses and System 1 routing providers">
+      <div class="eco-group">
+        <span class="eco-label">Harnesses</span>
+        <span class="logo-pill"><img src="assets/logos/claude.png" alt="">Claude Code</span>
+        <span class="logo-pill"><img src="assets/logos/codex.png" alt="">Codex</span>
+        <span class="logo-pill"><img src="assets/logos/pi.png" alt="">pi</span>
+        <span class="logo-pill"><img src="assets/logos/agy.png" alt="">agy</span>
+        <span class="logo-pill"><img src="assets/logos/opencode.png" alt="">opencode</span>
+        <span class="logo-pill"><img src="assets/logos/amp.png" alt="">amp</span>
+        <span class="logo-pill"><img src="assets/logos/grok.png" alt="">Grok</span>
+      </div>
+      <div class="eco-sep" aria-hidden="true"></div>
+      <div class="eco-group">
+        <span class="eco-label">System 1 Routing</span>
+        <span class="logo-pill"><img src="assets/logos/typesafe.png" alt="">TypeSafe Jev</span>
+        <span class="logo-pill"><img src="assets/logos/openrouter.png" alt="">OpenRouter</span>
+        <span class="logo-pill"><img src="assets/logos/vercel.png" alt="">Vercel</span>
+        <span class="logo-pill"><img src="assets/logos/subq.png" alt="">SubQ Snap</span>
+      </div>
+    </div>
   </div>
-</div></section>
+</header>
 
-<section id="reach"><div class="wrap">
-  <div class="kicker fade">Once they’re running</div>
-  <h2 class="rise">Then it keeps every agent in reach.</h2>
-  <p class="sub fade">Reflex never wraps your agents in an SDK or a chat API. They run in their own TUIs inside herdr, on the plans you already pay for. Reflex just knows where they are.</p>
-  <div class="grid">
-    <div class="f fade"><h3><span class="ic">◐</span>The edge of your screen</h3><p>A small tab grows from the right edge while agents work: a ring for each, amber when one waits on you, green when done. Hover it for the rail.</p></div>
-    <div class="f fade" style="--d:60"><h3><span class="ic">1</span>Questions, answered anywhere</h3><p>Every question an agent stops on — numbered options, multi-select, “trust this folder?” — becomes a card you answer with 1, 2, 3.</p></div>
-    <div class="f fade" style="--d:120"><h3><span class="ic">▯</span>Take it with you</h3><p>Scan a code that works once. Your phone gets your agents, their questions and a live terminal you can type into, over Tailscale, private and from anywhere.</p></div>
-    <div class="f fade"><h3><span class="ic">↺</span>Nothing is lost</h3><p>Earlier Claude, pi and Codex sessions come back with a keystroke. Background sessions and shells count as work until they’re really done.</p></div>
-    <div class="f fade" style="--d:60"><h3><span class="ic">⌘</span>Your words, verbatim</h3><p>No model rewrites what you typed, and pasted images go along too. ⏎ sends; ⌘⏎ sends and opens the terminal.</p></div>
-    <div class="f fade" style="--d:120"><h3><span class="ic">☕</span>Awake while they work</h3><p>Your Mac doesn’t idle-sleep while an agent is working, and lets go on battery before it runs low.</p></div>
+<section id="problem">
+  <div class="wrap">
+    <div class="kicker fade">The folder problem</div>
+    <h2 class="rise">Every agent starts in a folder.</h2>
+    <p class="sub fade">Some work lives in one repo, some in the parent of three, some in a conversation from Tuesday, and some on another Mac or cloud box. Today you either hunt for it yourself, or let a chat wrapper hide where your code went.</p>
+    <div class="three">
+      <div class="way fade">
+        <div class="shot"><span class="dim">~ </span>❯ cd ~/VCS/work/acme/studio/form-builder<br><span class="dim">form-builder </span>❯ claude<br><span class="dim">…and the parent, or your other Mac?</span></div>
+        <h3>Choose it yourself</h3>
+        <p>Every harness waits for you to <code>cd</code> or SSH first. Fine for one repo; slow for the parent, the sibling, or the session you left on another machine.</p>
+      </div>
+      <div class="way fade" style="--d:80">
+        <div class="shot"><span class="bubble me">Add a webmcp adapter to the form builder</span><span class="bubble it">Done! I made it in my workspace.</span><span class="bubble me">…which repo is that in?</span></div>
+        <h3>Or have it hidden</h3>
+        <p>Chat-first bots skip the question with a sandboxed workspace of their own. Easy to start; hard to keep your real git repos, TUIs, and subscriptions.</p>
+      </div>
+      <div class="way mid fade" style="--d:160">
+        <div class="bar-mini">
+          <div class="f">add a webmcp adapter to the form builder</div>
+          <div class="r sel">▰ <b>form-builder</b><span class="p">91%</span></div>
+          <div class="r">▰ studio<span class="p">5%</span></div>
+          <div class="r">▰ webmcp-sdk<span class="p">3%</span></div>
+        </div>
+        <h3>Reflex is in between</h3>
+        <p>Say what you want. Reflex finds where in about a second and shows you before it sends. Your agent runs in a real folder inside <code>herdr-core</code>, on your own plan.</p>
+      </div>
+    </div>
   </div>
-</div></section>
+</section>
 
-<section id="routing"><div class="wrap">
-  <div class="kicker fade">Under the hood</div>
-  <h2 class="rise">A System 1 model, not a chat agent at the helm.</h2>
-  <p class="sub fade">Reflex asks <a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">Jev</a> typed questions over candidates it built itself, and gets back keys and probabilities in about a second.</p>
-  <div class="steps">
-    <div class="step fade"><h3>Candidates, built deterministically</h3><p>Your live sessions (folder, state, last lines), the git repos under your roots and their parents, and your earlier conversations, ranked so Jev only ever chooses among a few.</p></div>
-    <div class="step fade" style="--d:60"><h3>One typed call</h3><p>Which session? Which folder? A side question? Earlier work? Plus where your last requests went, so “also add tests for that” lands right.</p></div>
-    <div class="step fade" style="--d:120"><h3>Sure, or it asks</h3><p>When Jev is sure, your words go. When it isn’t, its guess is highlighted for you to confirm. Those rules are laws, proven with gdp-wired.</p></div>
+<section id="where">
+  <div class="wrap">
+    <div class="kicker fade">How it finds where</div>
+    <h2 class="rise">Say what. Reflex finds where.</h2>
+    <p class="sub fade">Double-tap <kbd>⌥</kbd> anywhere and type. Reflex deterministically builds candidates from your live sessions, git repos, parent folders, earlier conversations, and connected Macs — and a System 1 model picks among them.</p>
+    <div class="finds">
+      <div class="find fade">
+        <div><div class="said">add a webmcp adapter to the form builder</div><div class="why">A repo nested four levels deep in your tree.</div></div>
+        <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i>acme<i>/</i>studio<i>/</i><span class="hit">form-builder</span></div>
+      </div>
+      <div class="find fade">
+        <div><div class="said">update the shared button across web and mobile</div><div class="why">The parent folder, when the work spans repos.</div></div>
+        <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i><span class="hit">acme</span><i>→</i><span class="kid">web</span><span class="kid">mobile</span><span class="kid">shared-ui</span></div>
+      </div>
+      <div class="find fade">
+        <div><div class="said">continue the logo exploration</div><div class="why">The conversation you already had: resumed, not restarted.</div></div>
+        <div class="path">~<i>/</i>VCS<i>/</i>work<i>/</i>acme<i>/</i>brand<i>→</i><span class="ghost">↺ Logo exploration · claude · 2 days ago</span></div>
+      </div>
+      <div class="find fade">
+        <div><div class="said">@studio rerun the ingest benchmark</div><div class="why">Target another Mac, or <code>@instabox</code> / <code>@boat</code> for a fresh cloud sandbox.</div></div>
+        <div class="path"><span class="rem">@studio</span>~<i>/</i>VCS<i>/</i><span class="hit">pipeline</span><i>→</i><span class="kid">live session · herdr-core</span></div>
+      </div>
+      <div class="find fade">
+        <div><div class="said">start a new project for the pitch deck</div><div class="why">A new folder, only when you say so (or <code>/btw</code> to ask on the side without interrupting).</div></div>
+        <div class="path">~<i>/</i>VCS<i>/</i><span class="bud">+ pitch-deck</span></div>
+      </div>
+      <div class="find fade">
+        <div><div class="said">make the buttons rounder</div><div class="why">Not sure? It asks, then remembers your correction.</div></div>
+        <div class="path"><span class="guess">web</span><span class="guess on">shared-ui</span><span class="note">Jev’s best guess is highlighted; <kbd>↓</kbd> <kbd>⏎</kbd> picks another, and Settings → Routing remembers it.</span></div>
+      </div>
+    </div>
+    <a class="section-link fade" href="/docs/routing/">Explore Ask bar commands &amp; System 1 routing →</a>
   </div>
-  <div class="req fade">
-    <div>macOS 26, Apple Silicon</div>
-    <div><a class="u" href="https://herdr.dev">herdr</a> 0.9 with its agent integrations</div>
-    <div>Claude Code, Codex or pi</div>
-    <div>For routing: jev-fabric and a Jev key</div>
-    <div>For your phone: Tailscale</div>
-    <div>MIT licensed, built in the open</div>
+</section>
+
+<section id="core">
+  <div class="wrap">
+    <div class="kicker fade">Terminal-native runtime <span class="tag">herdr-core</span></div>
+    <h2 class="rise">Real TUIs on herdr-core. Always in reach.</h2>
+    <p class="sub fade">Reflex now recommends <a class="u" href="https://herdr.dev/core/">herdr-core</a> (<code>hc</code>). Agents stream directly into SwiftTerm windows and your phone at the same time — no wrapper SDK, no Take Over dance, and updates restart the core without dropping your sessions.</p>
+
+    <div class="split">
+      <div class="points">
+        <div class="pt fade">
+          <h3><i class="badge-dot blue"></i>Edge tab, rail, or Menu Bar mode</h3>
+          <p>A slim tab on your right screen edge shows spinning blue rings for working agents, amber for questions, and green for done. Prefer a clean screen edge? Switch to <b>Menu Bar mode</b> — live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.</p>
+        </div>
+        <div class="pt fade" style="--d:60">
+          <h3><i class="badge-dot green"></i>Zero-contention multi-viewer terminals</h3>
+          <p><code>herdr-core</code> streams natively to unlimited Mac windows and phones at once. Whichever surface you focus, resize, or type in cleanly owns the size, Ghostty light/dark themes update live, and <code>hc update</code> reattaches windows automatically.</p>
+        </div>
+        <div class="pt fade" style="--d:120">
+          <h3><i class="badge-dot amber"></i>OSC 7501 status &amp; Stopped recovery</h3>
+          <p>Claude Code and pi report working, waiting, and done directly via the Program Status Protocol — no brittle screen scraping. If a restart or crash ever loses a process, it waits under <b>Stopped</b> for one-click Resume.</p>
+        </div>
+        <a class="section-link fade" href="/docs/install/">Install Reflex with herdr-core (or migrate from herdr) →</a>
+      </div>
+
+      <div class="mock fade" style="--d:90" aria-label="herdr-core terminal, question card, and Meniscus edge sliver preview">
+        <div class="mock-head">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Meniscus Edge · herdr-core</span>
+          <span class="pill blue" style="margin-left:auto">OSC 7501</span>
+          <span class="pill dim">TokyoNight</span>
+        </div>
+        <div class="meniscus-stage">
+          <div>
+            <div class="term-card">
+              <div class="term-bar">
+                <i class="badge-dot blue"></i>
+                <strong>claude · form-builder</strong>
+                <span class="pill teal">studio</span>
+                <span class="pill dim" style="margin-left:auto">claude[work]</span>
+              </div>
+              <div><span class="hl">❯</span> bun test tests/webmcp-adapter.test.ts</div>
+              <div><span class="ok">✓</span> 14 pass · 0 fail <span class="mut">(318 ms)</span></div>
+              <div><span class="mut">Streaming to 2 viewers (Mac + Phone) · auto-reattach ready</span></div>
+            </div>
+            <div class="q-card">
+              <div class="q-top">
+                <i class="badge-dot amber"></i>
+                <span>claude · billing</span>
+                <span class="pill amber" style="margin-left:auto">Waiting on you</span>
+              </div>
+              <div class="q-body">Run database migration against local staging snapshot?</div>
+              <div class="q-opts">
+                <div class="q-opt"><span>1</span>Yes, run migration</div>
+                <div class="q-opt"><span>2</span>Skip for now</div>
+              </div>
+            </div>
+          </div>
+          <div class="edge-sliver" aria-hidden="true">
+            <svg class="edge-ear-svg" viewBox="0 0 26 99">
+              <path d="M 26 0 Q 26 9 17 9 L 12 9 Q 0 9 0 21 L 0 78 Q 0 90 12 90 L 17 90 Q 26 90 26 99 Z" fill="#14161c"/>
+              <path d="M 25.5 0 Q 25.5 9.5 17 9.5 L 12 9.5 Q 0.5 9.5 0.5 21 L 0.5 78 Q 0.5 89.5 12 89.5 L 17 89.5 Q 25.5 89.5 25.5 99" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+            </svg>
+            <div class="edge-count"><span class="spin-ring"></span><b>4</b></div>
+            <div class="edge-count"><span class="edge-bead done"></span><b>2</b></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
-</div></section>
+</section>
 
-<section id="start"><div class="wrap">
-  <div class="kicker fade">Get started</div>
-  <h2 class="rise">Three steps, about five minutes.</h2>
-  <p class="sub fade">Reflex sits on top of what you already run. The first launch checks each piece for you, and everything it checks lives in Settings → Setup afterwards.</p>
-  <div class="start">
-    <div class="fade"><span class="n">01</span><h3>Run your agents in herdr</h3><p><a class="u" href="https://herdr.dev">herdr</a> 0.9 or later, with its integrations, lets Reflex see each agent’s state and questions. Reflex’s first launch installs both with a click; or do it by hand:</p>
-      <div class="cmd"><code><span>curl -fsSL https://herdr.dev/install.sh | sh</span>
-<span>herdr integration install claude</span>
-<span>herdr integration install pi</span></code><button type="button" data-copy>Copy</button></div></div>
-    <div class="fade" style="--d:60"><span class="n">02</span><h3>Open Reflex</h3><p>It walks you through herdr, connecting Jev (and trying a request without sending anything), the folders to index, <kbd>⌥</kbd><kbd>⌥</kbd> and the edge.</p>
-      <div class="soft" data-get-step>macOS 26 on Apple Silicon. Built from source until the first signed release.</div></div>
-    <div class="fade" style="--d:120"><span class="n">03</span><h3>Say what</h3><p>Double-tap <kbd>⌥</kbd> anywhere and say what you want. Reflex finds where, and you see it before it sends. ⏎ sends; ⌘⏎ sends and opens the terminal.</p>
-      <div class="soft">Routing uses <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a> and a Jev key. Reflex installs jev-fabric for you, and can reuse the key pi already has.</div></div>
+<section id="permissions">
+  <div class="wrap">
+    <div class="kicker fade">Permission Guard <span class="tag green">Thin-Wall Intent Policy</span></div>
+    <h2 class="rise">Stop babysitting safe tool prompts.</h2>
+    <p class="sub fade">Turn on Permission Guard in Settings → Routing. Routine reads, tests, and intent-aligned work keep moving while deterministic hard-never guardrails catch destructive commands and genuine judgment calls still come to you.</p>
+
+    <div class="split rev">
+      <div class="mock fade" aria-label="Permission Guard evaluation log preview">
+        <div class="mock-head">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Permission Guard · Intent-aligned</span>
+          <span class="pill green" style="margin-left:auto">Hooks active</span>
+        </div>
+        <div class="gate-list">
+          <div class="gate-row">
+            <div>
+              <div class="gate-cmd">bun test daemon/tests/gate.test.ts</div>
+              <div class="gate-meta">claude · reflex · matches user intent · 410 ms</div>
+            </div>
+            <span class="pill green">Approved</span>
+          </div>
+          <div class="gate-row">
+            <div>
+              <div class="gate-cmd">git commit -F .tmp/commit-msg.txt</div>
+              <div class="gate-meta">agy · mobile · local workflow step · 480 ms</div>
+            </div>
+            <span class="pill green">Approved</span>
+          </div>
+          <div class="gate-row blocked">
+            <div>
+              <div class="gate-cmd">git push --force origin main</div>
+              <div class="gate-meta">Deterministic hard-never rule · code always beats Jev</div>
+            </div>
+            <span class="pill red">Blocked</span>
+          </div>
+          <div class="gate-row escalated">
+            <div>
+              <div class="gate-cmd">railway up --environment production</div>
+              <div class="gate-meta">High-stakes deploy · sent to edge rail &amp; phone</div>
+            </div>
+            <span class="pill amber">Asked you</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="points">
+        <div class="pt fade">
+          <h3><i class="badge-dot green"></i>Harmless &amp; Intent-aligned modes</h3>
+          <p>Start with <b>Harmless</b> for read-only and local test checks, or enable <b>Intent-aligned</b> so work that clearly matches what you asked runs smoothly — even overriding cautious harness auto-blocks with one-shot retry grants.</p>
+        </div>
+        <div class="pt fade" style="--d:60">
+          <h3><i class="badge-dot red"></i>Deterministic hard-never guardrails</h3>
+          <p>Force pushes, <code>git reset --hard</code>, <code>rm -rf</code> on protected roots, <code>DROP TABLE</code>, <code>terraform destroy</code>, and Keychain/SSH key exfiltration are blocked in deterministic code before Jev ever sees them.</p>
+        </div>
+        <div class="pt fade" style="--d:120">
+          <h3><i class="badge-dot amber"></i>Overnight away mode &amp; audit logs</h3>
+          <p>Step away or toggle <b>Overnight</b>: only catastrophic commands are auto-rejected, while real questions park cleanly in your inbox. Native hooks for Claude Code, agy, pi, and opencode (+ Codex TUI watcher), all inspectable via <code>reflex gate log</code>.</p>
+        </div>
+        <a class="section-link fade" href="/docs/permissions/">Configure Permission Guard &amp; hooks →</a>
+      </div>
+    </div>
   </div>
-</div></section>
+</section>
 
-<section id="faq"><div class="wrap">
-  <div class="kicker fade">Questions</div>
-  <h2 class="rise">Good to know.</h2>
-  <div class="faq fade">
-    <details><summary>What leaves my Mac?</summary><div class="a">
-      <p>Only the routing call. When you ask, Jev gets your request and a short description of the candidates Reflex built: folder names and descriptions, recent commit subjects, each live agent’s last few lines, and the titles of earlier conversations. Never your files or your diffs.</p>
-      <p>Without a Jev key, nothing leaves at all: you pick where each request goes. Your agents talk to their own providers exactly as they do today.</p></div></details>
-    <details><summary>Does it change what I typed?</summary><div class="a"><p>No. Reflex decides where and when; your words are delivered verbatim, images included. No model rewrites them.</p></div></details>
-    <details><summary>What if Jev picks the wrong folder?</summary><div class="a"><p>When Jev isn’t sure, nothing is sent on its own: its guess is highlighted and you confirm or choose another with <kbd>↓</kbd> <kbd>⏎</kbd>. Reflex remembers what you chose, so a similar request goes there next time. Settings → Routing shows that memory and forgets it.</p></div></details>
-    <details><summary>Which agents work with it?</summary><div class="a"><p>Anything herdr runs: Claude Code, Codex and pi are first-class, with their earlier sessions resumable and their questions answerable as cards. Your agents stay in their own terminal UIs, on the plans you already pay for.</p></div></details>
-    <details><summary>How does the phone connect?</summary><div class="a"><p>Over <a class="u" href="https://tailscale.com">Tailscale</a>, so it is private and works from anywhere. ⋯ on the rail shows a QR code that works once and expires in ten minutes; sign phones out from Settings → Phone. No app to install, and no account of ours.</p></div></details>
-    <details><summary>What does it cost?</summary><div class="a"><p>Reflex is free and MIT licensed. Routing calls go to your own Jev provider with your own key; everything else runs on your Mac.</p></div></details>
-    <details><summary>Intel Macs, or older macOS?</summary><div class="a"><p>Not for now: Reflex needs macOS 26 on Apple Silicon.</p></div></details>
+<section id="machines">
+  <div class="wrap">
+    <div class="kicker fade">Multi-machine &amp; cloud <span class="tag teal">Other Macs · Sandboxes · Lanes</span></div>
+    <h2 class="rise">Every Mac and cloud sandbox in one rail.</h2>
+    <p class="sub fade">Bring your other Macs in over SSH via <code>herdr-core</code>, or click the move button in a terminal header to move a live Claude, pi, or Codex session to a cloud sandbox (like <a class="u" href="https://instabox.sh">Instabox</a> or Boat) — conversation, repos, worktrees, and files intact.</p>
+
+    <div class="split">
+      <div class="points">
+        <div class="pt fade">
+          <h3><i class="badge-dot teal"></i>Move live sessions to a sandbox or another Mac</h3>
+          <p>Move from this Mac to a sandbox, from a sandbox back home, or bulk-migrate an entire Mac. Your agent names extra files it needs, Reflex syncs them to identical <code>~</code> paths, and resumes the same conversation in place.</p>
+        </div>
+        <div class="pt fade" style="--d:60">
+          <h3><i class="badge-dot amber"></i>Idle auto-pause that remembers your questions</h3>
+          <p>Sandboxes start from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes) so only disk costs. Waiting prompts stay in your rail — answering one wakes the box right where it left off.</p>
+        </div>
+        <div class="pt fade" style="--d:120">
+          <h3><i class="badge-dot blue"></i>Parallel Lanes &amp; <code>reflex home</code></h3>
+          <p>Heavy loop or parallel experiments? An agent spins up an isolated fork in seconds (<code>reflex lane new</code>), lands branches back with <code>reflex lane fetch</code>, and can reach back to your Mac anytime over <code>reflex home fetch</code>.</p>
+        </div>
+        <a class="section-link fade" href="/docs/sandboxes/">Set up Other Macs, Sandboxes &amp; Lanes →</a>
+      </div>
+
+      <div class="mock fade" style="--d:90" aria-label="Multi-machine fleet and cloud sandbox lanes preview">
+        <div class="mock-head">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Settings → Machines</span>
+          <span class="pill teal" style="margin-left:auto">4 machines</span>
+        </div>
+        <div class="fleet-grid">
+          <div class="machine-card">
+            <div class="machine-top"><span>this-mac</span><span class="pill green">Local</span></div>
+            <div class="machine-sub">herdr-core · 3 agents active</div>
+            <div class="machine-foot"><span class="pill blue">claude</span><span class="pill dim">pi</span></div>
+          </div>
+          <div class="machine-card">
+            <div class="machine-top"><span>studio</span><span class="pill teal">Connected</span></div>
+            <div class="machine-sub">hc SSH · 2 agents · remote index</div>
+            <div class="machine-foot"><span class="pill teal">@studio</span><span class="pill dim">Open In</span></div>
+          </div>
+          <div class="machine-card paused">
+            <div class="machine-top"><span>instabox-api</span><span class="pill amber">Paused · 1 question</span></div>
+            <div class="machine-sub">4×8 · template up to date · RAM kept</div>
+            <div class="machine-foot"><span class="pill amber">Answer to wake</span></div>
+          </div>
+          <div class="machine-card">
+            <div class="machine-top"><span>lane-perf</span><span class="pill violet">Lane · 16×32</span></div>
+            <div class="machine-sub">forked box · ovnfs checkouts</div>
+            <div class="machine-foot"><span class="pill violet">reflex lane fetch</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
-</div></section>
+</section>
 
-<div class="end"><div class="wrap">
-  <img class="fade" src="assets/icon-512.png" alt="">
-  <h2 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h2>
-  <div class="ctas fade" style="--d:300"><a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest"><span data-get-label>Download for Mac</span></a><a class="btn ghost" href="https://github.com/monotykamary/reflex#build-and-run">Build from source</a></div>
-</div></div>
-<footer><span>Reflex · MIT</span><a href="https://github.com/monotykamary/reflex">GitHub</a><a href="https://github.com/monotykamary/reflex/releases">Releases</a><a href="appcast.xml">Updates feed</a></footer>
+<section id="remote">
+  <div class="wrap">
+    <div class="kicker fade">Remote Desktops &amp; Phone <span class="tag teal">voxl · Mic + Camera Passthrough</span></div>
+    <h2 class="rise">Your full Mac desktop — with mic &amp; camera passthrough.</h2>
+    <p class="sub fade">Almost no remote desktop tool lets you pass <b>both your phone’s microphone and camera</b> straight into your Mac as native hardware devices. Reflex streams your Macs and cloud Linux desktops at 60 fps via <code>voxl</code> over Tailscale HTTPS — so you can code, click, and even join Google Meet or Zoom on your Mac right from your phone.</p>
 
-<script>
-(() => {
-  // Split each headline into masked words; reveal them, and everything that
-  // fades, as it scrolls into view, once.
-  document.querySelectorAll(".rise").forEach((h) => {
-    let i = 0;
-    const split = (node) => node.textContent.split(" ").map((w) => `<span class="m"><span class="w" style="--i:${i++}">${w}</span></span>`).join(" ");
-    const parts = h.querySelectorAll(".l");
-    if (parts.length) parts.forEach((l) => { l.innerHTML = split(l); }); else h.innerHTML = split(h);
-  });
-  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { rootMargin: "0px 0px -8% 0px" });
-  document.querySelectorAll(".rise, .fade").forEach((el) => io.observe(el));
+    <div class="voxl-spotlight fade">
+      <div class="voxl-top">
+        <div class="voxl-screen" aria-label="voxl remote desktop stream with Reflex Camera and BlackHole 2ch mic passthrough">
+          <div class="voxl-toolbar">
+            <span class="pill teal">studio · 60 fps · High Profile</span>
+            <span class="voxl-tool cam">● Camera: iPhone Front → Reflex Camera</span>
+            <span class="voxl-tool on">● Mic → BlackHole 2ch</span>
+            <span class="voxl-tool" style="margin-left:auto">⌘=⌘ · Hold Keys</span>
+          </div>
+          <div class="voxl-body">
+            <div class="meet-mock">
+              <div class="meet-row">
+                <strong>Mac Session · Google Meet / Zoom / IDE</strong>
+                <span class="pill green">Direct Tailscale HTTPS</span>
+              </div>
+              <div class="device-io">
+                <div class="io-line"><span>macOS Camera</span><span class="cam-hl">Reflex Camera (NV12 720p30)</span></div>
+                <div class="io-line"><span>macOS Mic Input</span><span class="live">BlackHole 2ch ← Phone Mic</span></div>
+                <div class="io-line"><span>Host Audio Out</span><span>Opus 128 kbps → Phone</span></div>
+                <div class="io-line"><span>Video Encoder</span><span>x264 High · CRF 18 · Paint-over 12</span></div>
+              </div>
+            </div>
+            <div class="phone-pip">
+              <div class="notch" aria-hidden="true"></div>
+              <div class="pip-label">Your Phone</div>
+              <div class="pip-stream">
+                <div>↑ H.264 Cam WS</div>
+                <div>↑ Live Mic PCM</div>
+                <div>↓ 60 fps Desktop</div>
+                <div>↓ Opus Audio</div>
+              </div>
+              <span class="pill blue" style="justify-content:center">One QR · No App</span>
+            </div>
+          </div>
+        </div>
 
-  // The film's search, looping (bars 7–17), paused while it's off screen;
-  // one still frame for reduced motion.
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const film = document.getElementById("film");
-  film.src = reduce ? "film/launch.html?embed&t=19.6" : "film/launch.html?embed&loop=16.8,40.8";
-  new IntersectionObserver(([e]) => film.contentWindow?.postMessage({ paused: !e.isIntersecting }, location.origin)).observe(film);
+        <div class="voxl-aside">
+          <h3>Native macOS virtual camera &amp; zero-reboot mic loopback</h3>
+          <p><b>Reflex Camera</b> ships as a real macOS <code>CMIOExtension</code> using NV12 (<code>420v</code>) so Chrome, Google Meet, Zoom, and FaceTime take the zero-copy GPU path. Pick any hardware webcam or flip front/back right inside <code>voxl</code>’s toolbar.</p>
+          <p>For audio back to your Mac, Reflex installs SHA-256-verified <b>BlackHole 2ch</b> and reloads <code>coreaudiod</code> cleanly without rebooting — turning any phone or remote browser into a full two-way workstation.</p>
+          <div class="spec-pills">
+            <span class="pill teal">Direct-first Tailnet</span>
+            <span class="pill blue">Android Desktop Mode</span>
+            <span class="pill green">Bluetooth + Homerow</span>
+            <span class="pill dim">Sandbox X11</span>
+          </div>
+        </div>
+      </div>
 
-  // Download: the newest release, read from the same appcast Sparkle updates
-  // from. Before the first one, the buttons build from source.
-  const dl = (q) => document.querySelectorAll(q);
-  fetch("appcast.xml", { cache: "no-cache" }).then((r) => r.ok ? r.text() : Promise.reject())
-    .then((xml) => {
-      const item = new DOMParser().parseFromString(xml, "application/xml").querySelector("item");
-      const enc = item?.querySelector("enclosure");
-      if (!enc) return Promise.reject();
-      const version = item.getElementsByTagName("sparkle:shortVersionString")[0]?.textContent ?? "";
-      const mb = Math.round(+enc.getAttribute("length") / 1e6);
-      dl("[data-get]").forEach((a) => { a.href = enc.getAttribute("url"); });
-      dl("[data-get-fine]").forEach((d) => { d.textContent = `Version ${version}${mb ? ` · ${mb} MB` : ""} · Free and open source · macOS 26 · Apple Silicon`; });
-      dl("[data-get-step]").forEach((d) => { d.textContent = `Reflex ${version}, signed and notarized. It keeps itself up to date.`; });
-    })
-    .catch(() => {
-      dl("[data-get]").forEach((a) => { a.href = "https://github.com/monotykamary/reflex#build-and-run"; });
-      dl("[data-get-label]").forEach((s) => { s.textContent = "Build for your Mac"; });
-      dl("[data-get-fine]").forEach((d) => { d.textContent = "Free and open source · macOS 26 · Apple Silicon · The first signed build is on its way"; });
-      dl("nav [data-get]").forEach((a) => { a.textContent = "Get it"; });
-    });
+      <div class="voxl-cards">
+        <div class="voxl-card">
+          <h4><i class="badge-dot blue"></i>Sharp, Balanced &amp; Custom encoder presets</h4>
+          <p>Tuned out of the box to H.264 High Profile (CRF 18 with crisp still paint-over at CRF 12, up to 2560×1600 @ 60 fps), with full bitrate, thread, clipboard, and live stats controls in Settings → Phone.</p>
+        </div>
+        <div class="voxl-card">
+          <h4><i class="badge-dot teal"></i>Overhauled xterm.js 6.0 mobile terminal</h4>
+          <p>Cell-by-cell WebGL terminal with formally proven zero-flicker size ownership (observing your phone never resizes your Mac window), plus the <b>Code Keys</b> programmer keyboard with diagonal symbol swipes and a 4-way spacebar arrow trackpad.</p>
+        </div>
+        <div class="voxl-card">
+          <h4><i class="badge-dot green"></i>Private by default via Tailscale Serve HTTPS</h4>
+          <p>Reflex configures Tailscale Serve HTTPS automatically on a free port so WebCodecs, clipboard, camera, mic, and keyboard lock work in any browser. Scan a 10-minute one-time QR code — no account of ours, no App Store install.</p>
+        </div>
+      </div>
+    </div>
+    <a class="section-link fade" href="/docs/phone-and-desktops/">Set up Phone pairing, voxl Desktops, BlackHole &amp; Reflex Camera →</a>
+  </div>
+</section>
 
-  // Copy buttons.
-  dl("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(b.previousElementSibling.textContent); b.textContent = "Copied"; } catch { b.textContent = "Select it"; }
-    setTimeout(() => { b.textContent = "Copy"; }, 1600);
-  }));
-})();
-</script>
+<section id="profiles">
+  <div class="wrap">
+    <div class="kicker fade">Profiles &amp; Usage <span class="tag violet">reflex-keys</span></div>
+    <h2 class="rise">Multiple accounts, synced across every machine.</h2>
+    <p class="sub fade">Keep work and personal subscriptions cleanly separated as named profiles (<code>claude[work]</code>, <code>codex[personal]</code>, <code>agy[tom]</code>) while sharing your repos, SSH, and git config — with live 5-hour and weekly usage bars.</p>
+
+    <div class="split rev">
+      <div class="mock fade" aria-label="Settings Profiles and live usage bars preview">
+        <div class="mock-head">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Settings → Profiles</span>
+          <span class="pill violet" style="margin-left:auto">Single-holder lease</span>
+        </div>
+        <div class="profile-stack">
+          <div class="prof-card">
+            <div class="prof-head">
+              <img src="assets/logos/claude.png" alt="">
+              <strong>claude[work]</strong>
+              <span class="pill green">3/3 machines current</span>
+              <span class="holder">Holder: this-mac</span>
+            </div>
+            <div class="usage-row"><span class="lbl">5-hour</span><span class="meter"><i class="blue" style="width:42%"></i></span><span class="val">42% · 2h 14m</span></div>
+            <div class="usage-row"><span class="lbl">Weekly</span><span class="meter"><i class="green" style="width:28%"></i></span><span class="val">28% · 4d 6h</span></div>
+          </div>
+          <div class="prof-card">
+            <div class="prof-head">
+              <img src="assets/logos/codex.png" alt="">
+              <strong>codex[personal]</strong>
+              <span class="pill green">3/3 machines current</span>
+              <span class="holder">Holder: this-mac</span>
+            </div>
+            <div class="usage-row"><span class="lbl">5-hour</span><span class="meter"><i class="amber" style="width:71%"></i></span><span class="val">71% · 1h 05m</span></div>
+            <div class="usage-row"><span class="lbl">Weekly</span><span class="meter"><i class="blue" style="width:39%"></i></span><span class="val">39% · 3d 11h</span></div>
+          </div>
+          <div class="prof-card">
+            <div class="prof-head">
+              <img src="assets/logos/agy.png" alt="">
+              <strong>agy[tom]</strong>
+              <span class="pill teal">Mac + Linux boxes</span>
+              <span class="holder">Synced</span>
+            </div>
+            <div class="usage-row"><span class="lbl">Gemini</span><span class="meter"><i class="green" style="width:19%"></i></span><span class="val">19% · 4h 40m</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="points">
+        <div class="pt fade">
+          <h3><i class="badge-dot violet"></i>No more refresh-token logouts across Macs</h3>
+          <p>Copying OAuth files across machines breaks rotating refresh tokens. <code>reflex-keys</code> elects one <b>holder</b> per profile (formally proven with <code>gdp-wired</code>) that refreshes proactively and pushes fresh access tokens to every other Mac and cloud sandbox.</p>
+        </div>
+        <div class="pt fade" style="--d:60">
+          <h3><i class="badge-dot blue"></i>Per-machine defaults &amp; automatic resume matching</h3>
+          <p>Start agents via <code>reflex profile run</code> or pick a profile tile in the Ask bar. Resuming an earlier session automatically launches inside the profile that owns it — never crossing accounts.</p>
+        </div>
+        <div class="pt fade" style="--d:120">
+          <h3><i class="badge-dot green"></i>Live 5-hour &amp; weekly plan usage</h3>
+          <p>Read-only quota checks for Claude, Codex, and agy show your 5-hour and weekly buckets and reset timers right in Settings without touching or rotating your tokens.</p>
+        </div>
+        <a class="section-link fade" href="/docs/profiles/">Read the Profiles &amp; reflex-keys guide →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="routing">
+  <div class="wrap">
+    <div class="kicker fade">Under the hood</div>
+    <h2 class="rise">A System 1 model, backed by formal proofs.</h2>
+    <p class="sub fade">The routing and policy daemon (<code>reflexd</code>) is a single native TypeScript/Bun binary. It asks <a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">Jev</a> (or OpenRouter, Vercel, or SubQ Snap via <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a>) typed questions over deterministic candidates, with every core safety rule proven using <a class="u" href="https://github.com/monotykamary/gdp-wired">gdp-wired</a>.</p>
+
+    <div class="steps">
+      <div class="step fade">
+        <h3>Candidates, built deterministically</h3>
+        <p>Live sessions across every connected machine, git repos and multi-repo parents under your roots, and earlier conversations — ranked locally so the model only chooses among a crisp shortlist.</p>
+      </div>
+      <div class="step fade" style="--d:60">
+        <h3>One warm typed call</h3>
+        <p>A persistent <code>jev-fabric serve</code> session answers target, folder, side-question, resume, and Permission Guard checks in ~1 second — using your own provider key in Keychain or a credential command.</p>
+      </div>
+      <div class="step fade" style="--d:120">
+        <h3>Sure, or it asks</h3>
+        <p>When unsure, Reflex highlights its guess for you to confirm. Your text and pasted images arrive verbatim — no chat model ever rewrites your prompt.</p>
+      </div>
+    </div>
+
+    <div class="law-strip fade">
+      <strong>ALL LAWS PROVEN</strong>
+      <span>Kernel-checked with <code>gdp-wired</code> across 7 policy domains: routing safety · Permission Guard &amp; anti-flash masks · single-holder credential leases · multi-viewer terminal size ownership · inbox transitions · undo timers · voxl sidecar auth.</span>
+    </div>
+
+    <div class="req fade">
+      <div>macOS 26 or later, Apple Silicon</div>
+      <div><a class="u" href="https://herdr.dev/core/">herdr-core</a> 0.1.14+ (installed in one click; legacy <a class="u" href="https://herdr.dev">herdr</a> 0.9+ optional)</div>
+      <div>Claude Code, Codex, pi, agy, opencode, amp or Grok</div>
+      <div>Optional routing: jev-fabric + TypeSafe, OpenRouter, Vercel or SubQ key</div>
+      <div>Optional remote: Tailscale, voxl-server, BlackHole 2ch, sandbox CLI (Instabox / Boat)</div>
+      <div>MIT licensed, built in the open</div>
+    </div>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <div class="kicker fade">Onboarding &amp; Docs</div>
+    <h2 class="rise">Up and running on herdr-core in five minutes.</h2>
+    <p class="sub fade">Reflex’s first launch checks and installs each piece for you, and our multipage docs walk through everything from initial setup to Permission Guard, cloud sandboxes, profiles, and voxl desktop streaming.</p>
+
+    <div class="docs-gateway">
+      <div class="quick-box fade">
+        <span class="pill blue" style="width:fit-content">Quickstart · Recommended</span>
+        <h3>1. Install herdr-core &amp; open Reflex</h3>
+        <p>Reflex’s welcome walkthrough installs <code>herdr-core</code> and <code>jev-fabric</code> with a click, or install <code>herdr-core</code> right now:</p>
+        <div class="cmd">
+          <code><span>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</span></code>
+          <button type="button" data-copy>Copy</button>
+        </div>
+        <p>Drag <code>Reflex.app</code> into <code>/Applications</code>, grant Accessibility with the floating drag-and-drop card, and double-tap <kbd>⌥</kbd><kbd>⌥</kbd>.</p>
+        <div class="ctas" style="justify-content:flex-start;margin-top:8px">
+          <a class="btn primary" href="/docs/">Start Onboarding Docs →</a>
+          <a class="btn ghost" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download DMG</a>
+        </div>
+        <div class="soft" data-get-step>Signed and notarized for Apple Silicon on macOS 26.</div>
+      </div>
+
+      <div class="guide-grid fade" style="--d:90">
+        <a class="guide-card" href="/docs/install/">
+          <span class="gn">01 · SETUP</span>
+          <strong>Install &amp; First Launch</strong>
+          <span>DMG to /Applications, herdr-core, Accessibility, Edge vs Menu Bar.</span>
+        </a>
+        <a class="guide-card" href="/docs/routing/">
+          <span class="gn">02 · ROUTING</span>
+          <strong>Ask Bar &amp; System 1 Routing</strong>
+          <span>jev-fabric, 4 providers, dry-run testing, /btw, /resume &amp; memory.</span>
+        </a>
+        <a class="guide-card" href="/docs/permissions/">
+          <span class="gn">03 · SAFETY</span>
+          <strong>Permission Guard</strong>
+          <span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; harness hooks.</span>
+        </a>
+        <a class="guide-card" href="/docs/machines/">
+          <span class="gn">04 · FLEET</span>
+          <strong>Other Macs &amp; Remote Sessions</strong>
+          <span>hc machine add, SSH diagnostics, @machine scoping &amp; reflex home.</span>
+        </a>
+        <a class="guide-card" href="/docs/sandboxes/">
+          <span class="gn">05 · CLOUD</span>
+          <strong>Sandboxes &amp; Lanes</strong>
+          <span>Private templates, session moves, idle auto-pause &amp; reflex lane.</span>
+        </a>
+        <a class="guide-card" href="/docs/profiles/">
+          <span class="gn">06 · ACCOUNTS</span>
+          <strong>Profiles, Credentials &amp; Usage</strong>
+          <span>Named accounts, reflex-keys single-holder sync &amp; 5h/weekly bars.</span>
+        </a>
+        <a class="guide-card" href="/docs/phone-and-desktops/">
+          <span class="gn">07 · REMOTE</span>
+          <strong>Phone, voxl &amp; Reflex Camera</strong>
+          <span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; virtual webcam.</span>
+        </a>
+        <a class="guide-card" href="/docs/migrating-from-herdr/">
+          <span class="gn">08 · UPGRADE</span>
+          <strong>Migrating from Legacy herdr</strong>
+          <span>Why herdr-core wins and one-click Move from herdr without losing turns.</span>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="kicker fade">Questions</div>
+    <h2 class="rise">Good to know.</h2>
+    <div class="faq fade">
+      <details>
+        <summary>Why does Reflex recommend herdr-core instead of herdr?</summary>
+        <div class="a">
+          <p><a class="u" href="https://herdr.dev/core/">herdr-core</a> (<code>hc</code>) streams terminals natively to multiple Mac windows and your phone at the same time (no Take Over needed), reads agent status directly via OSC 7501 without installing status hooks, and updates in place with <code>hc update</code> without dropping running agents.</p>
+          <p>Already using legacy <code>herdr 0.9+</code>? Reflex lists those agents alongside <code>herdr-core</code> and offers one-click <b>Move from herdr</b> in Settings → Setup. See <a class="u" href="/docs/migrating-from-herdr/">Migrating from legacy herdr</a>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How does mic and camera passthrough work with voxl remote desktops?</summary>
+        <div class="a">
+          <p>When you stream your Mac over <code>voxl</code> (from your phone or another computer over Tailscale HTTPS), toggle Camera and Mic directly in the embedded toolbar. Your client’s camera streams over an authenticated WebSocket into <b>Reflex Camera</b>, a native macOS <code>CMIOExtension</code> (NV12 <code>420v</code>) that appears in Google Meet, Zoom, Chrome, and FaceTime.</p>
+          <p>Your client’s microphone loops into macOS through <b>BlackHole 2ch</b> (installed cleanly from Settings without a reboot), while Mac system audio streams back in Opus 128 kbps.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Is Permission Guard safe to run while I’m away?</summary>
+        <div class="a">
+          <p>Permission Guard is off by default. When enabled, deterministic code rules always run first and block destructive commands (force pushes, <code>git reset --hard</code>, protected <code>rm -rf</code>, SQL drops, secret exfiltration) before the model is even consulted. While you are away or in Overnight mode, non-catastrophic uncertain actions and design questions simply park in your inbox rather than guessing.</p>
+        </div>
+      </details>
+      <details>
+        <summary>What leaves my Mac?</summary>
+        <div class="a">
+          <p>Only the routing or Permission Guard calls you opt into — carrying your request (or evaluated command) and compact candidate metadata (folder names, descriptions, recent commit subjects, session titles and last screen lines). Never your full repository, diffs, or images. Without a System 1 provider key, nothing leaves your Mac at all and you choose targets manually.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Which coding agents work with Reflex?</summary>
+        <div class="a">
+          <p>Reflex supports <b>Claude Code</b>, <b>Codex</b>, <b>pi</b>, <b>agy</b>, <b>opencode</b>, <b>amp</b>, and <b>Grok</b> — including named multi-account profiles and cross-machine credential sync via <code>reflex-keys</code>. Your agents stay in their real TUIs on the subscriptions you already pay for.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How does sandbox idle auto-pause work?</summary>
+        <div class="a">
+          <p>Reflex renews your cloud sandbox (such as an Instabox box) while agents work or you type, then pauses it automatically after 15 idle minutes (10 minutes for lanes) with its RAM and running programs preserved so you only pay for disk. Any question an agent stopped on stays visible in your rail and inbox — answering it or opening the terminal wakes the box right where it left off.</p>
+        </div>
+      </details>
+      <details>
+        <summary>What does Reflex cost?</summary>
+        <div class="a">
+          <p>Reflex is free and MIT licensed. Routing and Permission Guard calls go to your own System 1 provider (TypeSafe Jev, OpenRouter, Vercel, or SubQ Snap) with your own key; cloud sandboxes use your own Instabox account; everything else runs locally on your Mac.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Intel Macs or older macOS?</summary>
+        <div class="a">
+          <p>Not for now: Reflex requires macOS 26 (Liquid Glass) on Apple Silicon.</p>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<div class="end">
+  <div class="wrap">
+    <img class="fade" src="assets/icon-512.png" alt="">
+    <h2 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h2>
+    <div class="ctas fade" style="--d:280">
+      <a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest"><span data-get-label>Download for Mac</span></a>
+      <a class="btn ghost" href="/docs/">Read Onboarding Docs</a>
+      <a class="btn ghost" href="https://github.com/monotykamary/reflex#build-and-run">Build from source</a>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <span>Reflex · MIT</span>
+  <a href="/docs/">Docs</a>
+  <a href="https://github.com/monotykamary/reflex">GitHub</a>
+  <a href="https://github.com/monotykamary/reflex/releases">Releases</a>
+  <a href="appcast.xml">Updates feed</a>
+</footer>
+
+<script src="site.js"></script>
 </body>
 </html>

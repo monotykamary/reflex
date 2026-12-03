@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating from Legacy herdr — Reflex Docs</title>
+<meta name="description" content="Why Reflex now recommends herdr-core over legacy herdr, and how to move live sessions with one click in Settings → Setup → Move from herdr.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>08 · Upgrade</span><span class="pill green">herdr → herdr-core</span></div>
+    <h1>Migrating from Legacy <code>herdr</code></h1>
+    <p class="lead">Reflex now recommends <a class="u" href="https://herdr.dev/core/">herdr-core</a> (<code>hc</code>) for all new sessions. Existing <code>herdr 0.9+</code> sessions keep working side-by-side until you move them over with one click.</p>
+
+    <h2 id="why-core">Why <code>herdr-core</code> is now the default</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Capability</th><th><code>herdr-core</code> (Recommended)</th><th>Legacy <code>herdr</code> 0.9+</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Multi-viewer terminals</strong></td><td>Native direct stream to unlimited Mac windows and phones at once — no <em>Take Over</em> needed.</td><td>Single attached client at a time (<em>Shared</em> mode requires clicking <em>Take Over</em>).</td></tr>
+          <tr><td><strong>Agent status</strong></td><td>Native <strong>OSC 7501</strong> (Program Status Protocol) — zero status hook installation needed.</td><td>Requires <code>herdr integration install claude</code> / <code>pi</code> / etc.</td></tr>
+          <tr><td><strong>Updates</strong></td><td><code>hc update</code> restarts the core in place; terminals and agents keep running and windows reattach automatically.</td><td><code>herdr update</code> requires restarting the server, which stops running agents.</td></tr>
+          <tr><td><strong>Other Macs &amp; Sandboxes</strong></td><td><code>hc machine add</code> dials natively over your SSH config (no extra Reflex tunnels); required for sandbox moves &amp; <code>reflex-keys</code> push.</td><td>Requires Reflex to maintain per-Mac SSH socket tunnels.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="move-steps">Move running agents in one click</h2>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <h3>Install <code>herdr-core</code></h3>
+          <p>Open <strong>Settings → Setup</strong> and click <strong>Install</strong> beside <code>herdr-core</code>, or run:</p>
+          <div class="code-block">
+            <div class="code-head"><span>Shell</span><button type="button" data-copy>Copy</button></div>
+            <pre><code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code></pre>
+          </div>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <h3>Set new sessions to start in <code>herdr-core</code></h3>
+          <p>In <strong>Settings → Projects → New sessions start in</strong>, confirm <strong>herdr-core</strong> is selected (this is the default for fresh installs).</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <h3>Use <strong>Move from herdr</strong></h3>
+          <p>Open <strong>Settings → Setup → Move from herdr</strong>. Every agent still running inside legacy <code>herdr</code> appears with <strong>Move</strong> and <strong>Move All</strong> buttons.</p>
+          <p>Reflex waits until an agent finishes its current turn, closes the old <code>herdr</code> pane cleanly, and resumes the exact same session ID inside <code>herdr-core</code> in the same folder and on the same Mac. Nothing is interrupted mid-turn.</p>
+        </div>
+      </div>
+    </div>
+
+    <h2 id="stopped-recovery">Stopped agent recovery</h2>
+    <p>If <code>herdr-core</code> ever loses an agent to a crash or lost holder (not one you deliberately quit or closed), Reflex keeps it listed under <strong>Stopped</strong> in the rail. Click <strong>Resume</strong> to bring that exact conversation back in a fresh <code>herdr-core</code> terminal, or click <code>×</code> to forget it.</p>
+
+    <h2 id="legacy-reference">Keeping legacy <code>herdr</code> alongside</h2>
+    <p>You never have to uninstall legacy <code>herdr</code> immediately — Reflex reads both sockets concurrently. If you ever need legacy <code>herdr</code> for an older workflow, its commands remain:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Legacy herdr (optional only)</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>curl -fsSL https://herdr.dev/install.sh | sh
+herdr integration install claude
+herdr integration install pi</code></pre>
+    </div>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

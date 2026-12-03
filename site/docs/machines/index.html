@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Other Macs &amp; Remote Sessions — Reflex Docs</title>
+<meta name="description" content="Connect your other Macs to Reflex with herdr-core over SSH, scope requests with @machine, move sessions between Macs, and use reflex home.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>04 · Fleet</span><span class="pill teal">Multi-Mac</span></div>
+    <h1>Other Macs &amp; Remote Sessions</h1>
+    <p class="lead">Every agent running on your other Macs appears in the same rail, inbox, Ask bar, and SwiftTerm windows — wearing a teal machine badge so you always know where it lives.</p>
+
+    <h2 id="add-mac">1. Add another Mac</h2>
+    <p>Open <strong>Settings → Machines</strong> (or the optional Machines step in onboarding), enter your other Mac’s SSH host name (for example <code>studio</code> or a Tailscale hostname), and click <strong>Test</strong>.</p>
+    <p><strong>Test</strong> checks every common SSH blocker and tells you exactly what to fix:</p>
+    <ul>
+      <li><strong>Remote Login off</strong> (or restricted to specific users) on the target Mac.</li>
+      <li><strong>Missing SSH key</strong> (<code>ssh-copy-id</code>) or an unseen host key (<code>ssh &lt;host&gt;</code> once).</li>
+      <li><strong>Asleep or off the tailnet</strong> (supports Tailscale userspace SSH via <code>ProxyCommand tailscale nc %h %p</code> in <code>~/.ssh/config</code>).</li>
+      <li><strong><code>herdr-core</code> missing</strong> on the remote Mac (install with <code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code>).</li>
+    </ul>
+    <p>Once green, click <strong>Add</strong>. Reflex saves the machine with <code>hc machine add &lt;host&gt;</code> — <code>herdr-core</code> dials it natively over your own SSH config with no extra tunnel daemon to install on the other Mac, and its terminals appear as <code>studio/t7</code>.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Or add from the terminal directly</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>hc machine add studio</code></pre>
+    </div>
+
+    <h2 id="fda">2. Full Disk Access for remote file fetching</h2>
+    <p>If an agent running on another Mac or cloud sandbox asks to fetch a file from <code>~/Downloads</code>, <code>~/Desktop</code>, or <code>~/Documents</code> on this Mac, macOS TCC requires <strong>Full Disk Access</strong> for <code>herdr-core</code>.</p>
+    <p>In <strong>Settings → Setup → Files for your other machines</strong> (or the Machines onboarding step), click <strong>Allow…</strong> — Reflex opens Full Disk Access and reveals the exact <code>herdr-core</code> binary in Finder so you can drag it in.</p>
+
+    <h2 id="scoping">3. Searching, routing &amp; resuming with <code>@machine</code></h2>
+    <p>Reflex indexes your other Macs’ git folders (every 15 minutes) and earlier Claude, pi, and Codex sessions (every minute) over SSH/core without installing extra daemons there.</p>
+    <ul>
+      <li>Type <code>@</code> in the <kbd>⌥</kbd><kbd>⌥</kbd> Ask bar to pick a connected Mac (e.g., <code>@studio rerun the ingest tests</code>).</li>
+      <li>Everything stays scoped to that machine: live sessions, remote folders, earlier conversations to resume, and Jev’s candidate shortlist.</li>
+      <li>Paste or drop an image into a request or remote terminal: Reflex copies the image to that Mac’s temp folder over SSH/core first so the remote agent can read it natively.</li>
+      <li><strong>Open In:</strong> Open any remote project directly as an SSH shell in Ghostty, Terminal, iTerm, or Warp — or straight in VS Code, Cursor, or Windsurf over SSH.</li>
+    </ul>
+
+    <h2 id="moving">4. Moving live sessions between Macs</h2>
+    <p>Click the <strong>box button</strong> in any Claude, pi, or Codex terminal header to move a live session between this Mac, any other connected Mac, or a cloud sandbox (Instabox or Boat) — or use <strong>Settings → Machines → Move every session</strong> to migrate an entire Mac when retiring hardware.</p>
+    <p>Your agent lists any extra repos, worktrees, or loose files its work depends on (<code>reflex move self --to NAME PATH...</code>), Reflex syncs everything through this Mac to identical <code>~</code> paths, closes the old turn cleanly, and resumes the exact conversation in the same window.</p>
+
+    <h2 id="reflex-home">5. Reaching home with <code>reflex home</code> &amp; <code>reflex on</code></h2>
+    <p>Every moved session keeps a mesh line back to the Mac that moved it (even from a sandbox behind NAT) over <code>herdr-core</code>:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Mesh commands from any remote session</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex home machines                                   # list every machine Reflex reaches
+reflex home ls ~/Downloads                             # browse a folder on the home Mac
+reflex home fetch ~/Downloads/spec.pdf ~/code/notes    # copy files to the same ~ path
+reflex home run --cwd ~/VCS/app 'git log --oneline -5' # run a command and return exit code
+reflex on studio fetch ~/notes/plan.md                 # fetch from another connected Mac</code></pre>
+    </div>
+    <p>By default, every remote fetch, command, or self-move prompts you with an approval banner right in the terminal window. Adjust automatic permissions in <strong>Settings → Machines → What sessions elsewhere may do</strong>.</p>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

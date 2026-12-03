@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandboxes &amp; Lanes — Reflex Docs</title>
+<meta name="description" content="Move live Claude, pi, and Codex sessions to cloud sandboxes (Instabox, Boat), build private templates without secrets, rely on idle auto-pause, and spawn parallel lanes.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>05 · Cloud</span><span class="pill teal">Sandboxes</span></div>
+    <h1>Sandboxes &amp; Lanes</h1>
+    <p class="lead">Offload long builds, parallel experiments, or overnight sessions to cloud sandboxes (such as <a class="u" href="https://instabox.sh">Instabox</a> or Boat) — keeping your exact conversation, repos, and tools while auto-pausing when idle.</p>
+
+    <h2 id="setup">1. Sign into Instabox</h2>
+    <p>Install the <a class="u" href="https://instabox.sh">instabox</a> CLI and authenticate once:</p>
+    <div class="code-block">
+      <div class="code-head"><span>Sign in once on your Mac</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>instabox login</code></pre>
+    </div>
+    <p>Open <strong>Settings → Machines</strong> to pick your default box size (<code>2x4</code>, <code>4x8</code> default, <code>8x16</code>, <code>16x32</code>, or <code>32x64</code> vCPUs/GB RAM), optionally set new sessions to start on Instabox by default, or use <code>@instabox</code> in the <kbd>⌥</kbd><kbd>⌥</kbd> Ask bar anytime.</p>
+
+    <h2 id="template">2. Your private template snapshot</h2>
+    <p>The first time you move a session to Instabox, Reflex asks your agent (via the bundled <code>reflex</code> skill) to build a private <strong>template snapshot</strong> inside your Instabox account matching your Mac’s setup:</p>
+    <ul>
+      <li>Matches your Claude Code, pi, and Codex versions, converts local <code>pi</code> packages to published npm/git packages, installs runtime tools for <code>mcporter</code>, <code>supercomputer</code>, <code>gh</code>, <code>bun</code>, <code>uv</code>, and copies non-secret instructions (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, skills).</li>
+      <li><strong>Zero secrets in the snapshot:</strong> Reflex verifies no tokens or logins exist before saving <code>reflex snapshot</code>. Logins are synced per-machine separately via <code>reflex-keys</code> / <code>reflex creds</code>.</li>
+      <li><strong>Automatic staleness detection:</strong> Reflex hashes the local config files in your template manifest and shows <strong>Changed here</strong> in Settings → Machines when a local file updates (offering <strong>Keep</strong> or <strong>Rebuild…</strong>).</li>
+    </ul>
+
+    <h2 id="move">3. Moving a live session to a box</h2>
+    <p>Click the <strong>box button</strong> in any Claude, pi, or Codex terminal header (or let an agent ask with <code>reflex move self --to NAME</code>):</p>
+    <ol>
+      <li>The agent reviews the conversation and names everything the work stands on: this git repo, sibling repos or worktrees, files from <code>~/Downloads</code>, scratch notes, or gitignored configs (skipping rebuildable <code>node_modules</code> and caches).</li>
+      <li>Reflex spins up a box from your template in seconds, copies the project, extra paths, conversation transcripts, and Claude project memory to the same <code>~</code> paths, closes the local turn cleanly, and resumes inside the same terminal window.</li>
+      <li>Want it back locally? Click the box button again and choose <strong>Move to This Mac</strong>.</li>
+    </ol>
+
+    <h2 id="auto-pause">4. Idle auto-pause &amp; preserved questions</h2>
+    <p>Reflex manages every Instabox box’s lifecycle automatically so you never leave idle compute burning:</p>
+    <ul>
+      <li>While an agent is working or you are typing in its terminal, Reflex keeps renewing the box’s lease.</li>
+      <li>After <strong>15 idle minutes</strong> (<strong>10 minutes for lanes</strong>) — even if an agent is waiting on your answer or an idle terminal window is open — Reflex pauses the box with its RAM and running programs intact so only disk costs.</li>
+      <li><strong>Waiting questions stay alive in your rail and inbox:</strong> answering a prompt, clicking <strong>Resume</strong>, or opening its terminal automatically wakes the box right where it left off.</li>
+      <li>Use <strong>Pause</strong>, <strong>Turn Off</strong>, or <strong>Pause All</strong> anytime from <strong>Settings → Machines</strong> or the terminal window header.</li>
+    </ul>
+
+    <h2 id="lanes">5. Parallel work with Lanes</h2>
+    <p>When an agent wants isolated compute for several parallel branches or a heavy test loop, it can spin up a <strong>lane</strong> — a dedicated Instabox box (up to 10 concurrent lanes):</p>
+    <div class="code-block">
+      <div class="code-head"><span>Create, inspect, fetch, and clean up a lane</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex lane new perf --repo ~/VCS/app --branch fix/x --size 16x32
+hc run --on lane-perf --cwd ~/VCS/app-perf --bg --name worker reflex profile run claude "run benchmarks"
+reflex lane ls
+reflex lane fetch perf   # pulls every branch back as lane-perf/&lt;branch&gt;
+reflex lane rm perf      # refuses if any commits or work are unfetched/uncommitted</code></pre>
+    </div>
+    <div class="callout tip">
+      <strong class="c-title">Instant forks &amp; ovnfs</strong>
+      <p>Creating a lane from an existing Instabox box forks that box with every repo, dependency, and build cache already warm in seconds. Agents on a lane prefer <code>ovnfs</code> for extra parallel checkouts before landing branches back with <code>reflex lane fetch</code>.</p>
+    </div>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

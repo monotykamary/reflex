@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Permission Guard — Reflex Docs</title>
+<meta name="description" content="Configure Reflex Permission Guard, Thin-Wall Intent Policy, deterministic hard-never guardrails, Overnight Away mode, harness hooks, and audit logs.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>03 · Safety</span><span class="pill green">Thin-Wall Intent Policy</span></div>
+    <h1>Permission Guard</h1>
+    <p class="lead">Keep coding agents moving on routine reads, tests, and intent-aligned work while deterministic guardrails block destructive commands and real judgment calls still come to you.</p>
+
+    <h2 id="modes">1. Choosing a mode</h2>
+    <p>Open <strong>Settings → Routing → Permission Guard</strong>. Permission Guard is <strong>Off</strong> by default and requires a configured System 1 provider (<code>jev-fabric</code>).</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Mode</th><th>Behavior</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Off</strong> (Default)</td><td>Every permission prompt comes directly to your edge rail, inbox, and phone.</td></tr>
+          <tr><td><strong>Harmless</strong></td><td>Auto-approves clearly safe checks, reads, builds, and local dev commands (high harmless probability threshold). Anything mutating or uncertain asks you.</td></tr>
+          <tr><td><strong>Intent-aligned</strong></td><td>Uses Reflex’s <strong>Thin-Wall Intent Policy</strong>: when session user intent is verified, routine progress and workflow steps run automatically — even overriding cautious harness auto-blocks (such as Claude Code’s <code>PermissionDenied</code> with a 1-shot retry grant) while escalating genuine high-stakes or judgment calls.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>You can also toggle <strong>Shadow mode</strong> to evaluate and log decisions without acting while you build confidence, and configure a <strong>TUI undo delay</strong> (<code>0 s</code> default, or <code>0.5 s</code>–<code>5 s</code> for unhooked TUI panes) so you can veto an auto-approval mid-flight.</p>
+
+    <h2 id="guardrails">2. Deterministic hard-never guardrails</h2>
+    <p>Before Jev ever evaluates a command, deterministic code rules run first — <strong>code always beats the model</strong>. Non-executable data heredocs are stripped to avoid prose false positives, and referenced scripts are inspected.</p>
+    <div class="callout warn">
+      <strong class="c-title">Always blocked deterministically</strong>
+      <p>Force pushes (<code>git push --force</code>), <code>git reset --hard</code>, <code>git clean -fdx</code>, recursive <code>rm</code> against protected roots/homes/OS trees, SQL <code>DROP</code> / <code>TRUNCATE</code> / unfiltered <code>DELETE</code>, destructive DB resets (<code>prisma migrate reset</code>, <code>rails db:drop</code>, <code>redis-cli FLUSHALL</code>), <code>terraform</code>/<code>pulumi destroy</code>, <code>kubectl delete ns</code>, <code>mkfs</code>/<code>diskutil erase</code>/<code>dd of=/dev/</code>, <code>curl | sh</code>, and Keychain/SSH key/env exfiltration.</p>
+    </div>
+
+    <h2 id="away-mode">3. Presence &amp; Overnight Away mode</h2>
+    <p>Under <strong>When away</strong>, pick <strong>Auto (after 10m idle)</strong>, <strong>Overnight (Away now)</strong>, or <strong>Always active</strong>.</p>
+    <ul>
+      <li>While away, <strong>only</strong> genuinely catastrophic or hard-never commands are automatically rejected (capped at 2 rejections per turn and deduplicated by command hash to prevent loops).</li>
+      <li>Uncertain non-catastrophic actions and open design questions never auto-defer or guess — they park cleanly in your inbox and rail as <code>ask</code> until you return.</li>
+      <li>All 15 gate decision laws, 4 pane anti-thrash laws, 7 UI anti-flash mask laws, and 5 retention decay laws are formally proven in <code>daemon/laws/gate.ts</code> with <code>gdp-wired</code>.</li>
+    </ul>
+
+    <h2 id="hooks">4. Installing harness hooks</h2>
+    <p>Install native Permission Guard hooks from <strong>Settings → Routing → Permission Guard → Harness hooks</strong> (or via <code>reflex-gate.sh</code>). Every hook checks <code>$HC_TERMINAL_ID</code> / <code>$HERDR_PANE_ID</code> first and is <strong>completely inert outside Reflex terminals</strong>, talking to <code>reflexd</code> over a mode-<code>0600</code> local Unix socket (<code>gate.sock</code>).</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Harness</th><th>Hook Installed</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Claude Code</strong></td><td>Patches <code>~/.claude/settings.json</code> (and profile dirs) for <code>PermissionRequest</code>, <code>PermissionDenied</code>, and <code>PreToolUse</code> fast-path.</td></tr>
+          <tr><td><strong>agy</strong></td><td>Patches <code>~/.gemini/config/hooks.json</code> for <code>PreToolUse</code> (<code>run_command</code> and out-of-workspace file ops).</td></tr>
+          <tr><td><strong>pi</strong></td><td>Installs <code>~/.pi/agent/extensions/reflex-gate.ts</code> intercepting bash <code>tool_call</code>.</td></tr>
+          <tr><td><strong>opencode</strong></td><td>Installs <code>~/.config/opencode/plugins/reflex-gate.ts</code> on <code>chat.message</code> and <code>tool.execute.before</code>.</td></tr>
+          <tr><td><strong>Codex</strong></td><td>No hook file required — handled automatically by Reflex’s TUI prompt watcher.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="audit-log">5. Auditing decisions (<code>reflex gate</code>)</h2>
+    <p>Every evaluated command (approved, escalated, deferred, or blocked) is written to a local persisted audit log (<code>gate-log.jsonl</code>). Entries for currently running sessions never decay across restarts; after a session ends, blocked/deferred rows stay for <strong>7 days</strong>, escalations for <strong>48 hours</strong>, and routine approvals for <strong>24 hours</strong>.</p>
+    <p>Both you and your agents can inspect the log read-only from any Mac or sandbox (no bearer token needed):</p>
+    <div class="code-block">
+      <div class="code-head"><span>Inspect Permission Guard history</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex gate state                             # current mode, away status, log counts
+reflex gate log --active                      # all events for running sessions
+reflex gate deferred                          # blocked or deferred actions
+reflex gate log --cwd ~/VCS/app --since 12h   # filter by repo and time window
+reflex gate deferred --pane t14m --json       # machine-readable JSON for overnight recaps</code></pre>
+    </div>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>
