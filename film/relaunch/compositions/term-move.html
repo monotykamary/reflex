@@ -1,0 +1,233 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #tm-cam { position: absolute; inset: 0; }
+
+    /* AgentPopout (AgentPopout.swift): Tokyo Night #1a1b26, exact match-cut landing */
+    #tm-win {
+      position: absolute; left: 240px; top: 196px; width: 1440px; height: 780px;
+      border-radius: 22px; background: #1a1b26; overflow: visible;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
+    }
+    #tm-clip { position: absolute; inset: 0; border-radius: 22px; overflow: hidden; }
+
+    /* Titlebar (28 pt at zoom 2 = 56 px) */
+    .tm-hd {
+      height: 28px; zoom: 2; display: flex; align-items: center; gap: 8px;
+      padding: 0 10px 0 14px; color: #c0caf5; --bgc: #1a1b26;
+    }
+    .tm-lights { display: flex; gap: 8px; width: 64px; flex: none; }
+    .tm-lights i { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    .tm-ident { display: flex; align-items: center; gap: 5px; }
+    .tm-ident img { width: 14px; height: 14px; object-fit: contain; flex: none; }
+    .tm-ident b { font-size: 13px; font-weight: 600; color: #c0caf5; white-space: nowrap; }
+    .tm-st { position: relative; height: 16px; flex: 1; min-width: 140px; font-size: 12px; color: rgba(192, 202, 245, 0.55); }
+    .tm-st span { position: absolute; left: 0; top: 0; white-space: nowrap; }
+
+    /* Right-side titlebar controls: SandboxPauseButton, MoveButton, OpenInButton, CloseSessionButton */
+    .tm-actions { display: flex; align-items: center; gap: 5px; color: rgba(192, 202, 245, 0.62); }
+    .tm-ib {
+      height: 22px; min-width: 22px; padding: 0 4px; border-radius: 5px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+      font-size: 12px;
+    }
+    .tm-ib .chev { font-size: 8px; opacity: 0.7; }
+    #tm-chip { opacity: 0; transform-origin: left center; }
+    #tm-pause { opacity: 0; }
+
+    /* MoveBanner (.raySurface(Capsule), MoveButton.swift:130-140) */
+    .tm-banner-wrap {
+      position: absolute; left: 0; right: 0; top: 36px; zoom: 2;
+      display: flex; justify-content: center; pointer-events: none; z-index: 4;
+    }
+    #tm-banner {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 99px;
+      background: rgba(28, 29, 36, 0.94); border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+      font-size: 12px; font-weight: 500; color: var(--ink); white-space: nowrap;
+      opacity: 0;
+    }
+    #tm-banner .spin-sm { width: 12px; height: 12px; }
+    #tm-banner .x-ic { font-size: 9px; color: rgba(237, 237, 239, 0.55); margin-left: 2px; }
+
+    /* Real native macOS Menu opened from MoveButton (MoveButton.swift:50-80) */
+    #tm-menu {
+      position: absolute; right: 70px; top: 30px; zoom: 2; width: 258px;
+      padding: 5px; border-radius: 10px;
+      background: rgba(38, 39, 44, 0.97); border: 0.5px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
+      opacity: 0; transform-origin: top right; z-index: 6;
+    }
+    .tm-msec {
+      padding: 4px 10px 2px; font-size: 10.5px; font-weight: 600;
+      color: rgba(237, 237, 239, 0.46);
+    }
+    .tm-mi {
+      padding: 4.5px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 400;
+      color: rgba(237, 237, 239, 0.94); white-space: nowrap;
+    }
+    .tm-mdiv { height: 0.5px; background: rgba(255, 255, 255, 0.12); margin: 4px 8px; }
+    .tm-mfoot {
+      padding: 3px 10px 4px; font-size: 10.5px; color: rgba(237, 237, 239, 0.42);
+      white-space: nowrap;
+    }
+
+    /* SwiftTerm body (Geist Mono, Tokyo Night) */
+    .tm-body {
+      padding: 24px 38px; font: 23px/1.62 var(--mono); color: #c0caf5;
+    }
+    .tm-body > div { opacity: 0; white-space: pre; min-height: 1.62em; }
+    .t-dim { color: rgba(192, 202, 245, 0.45); }
+    .t-ok { color: #9ece6a; }
+    .t-dot { color: #e0af68; }
+    .t-cyan { color: #7dcfff; }
+    .t-me { color: rgba(192, 202, 245, 0.62); }
+
+    #tm-input {
+      position: absolute; left: 38px; right: 38px; bottom: 30px; height: 60px;
+      border: 1.5px solid rgba(192, 202, 245, 0.24); border-radius: 10px;
+      font: 23px var(--mono); color: #c0caf5; background: #1a1b26;
+      display: flex; align-items: center; padding: 0 20px; gap: 12px;
+    }
+    .tm-caret { display: inline-block; width: 11px; height: 24px; background: #c0caf5; }
+
+    #tm-cur { position: absolute; left: 0; top: 0; width: 32px; height: 32px; opacity: 0; z-index: 9; }
+
+    #tm-l1, #tm-l2 { top: 68px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="term-move" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="tm-cam">
+      <div id="tm-win">
+        <div id="tm-clip">
+          <div class="tm-hd" id="tm-hd">
+            <div class="tm-lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+            <div class="gl" style="--s:10px">
+              <svg class="ring" id="tm-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg>
+              <div class="badge" id="tm-badge" style="opacity:0"></div>
+            </div>
+            <div class="tm-ident"><img src="assets/logos/claude.png" alt="" /><b>claude · mobile</b></div>
+            <span class="pchip claude"><svg class="ic"><use href="#i-person"/></svg>work</span>
+            <span class="chip" id="tm-chip"><svg class="ic"><use href="#i-desk"/></svg>box-mobile</span>
+            <div class="tm-st">
+              <span id="tm-st1">working · Fix iOS push token</span>
+              <span id="tm-st2" style="opacity:0">working · Fix iOS push token</span>
+            </div>
+            <div class="tm-actions">
+              <div class="tm-ib" id="tm-pause"><svg class="ic"><use href="#i-pause-circle"/></svg></div>
+              <div class="tm-ib" id="tm-move-btn"><svg class="ic"><use href="#i-box"/></svg></div>
+              <div class="tm-ib"><svg class="ic"><use href="#i-open-in"/></svg><svg class="ic chev"><use href="#i-chev-down"/></svg></div>
+              <div class="tm-ib"><svg class="ic" style="font-size:10px"><use href="#i-x"/></svg></div>
+            </div>
+          </div>
+
+          <!-- Real MoveBanner (.raySurface Capsule) -->
+          <div class="tm-banner-wrap">
+            <div id="tm-banner">
+              <svg class="spin-sm" id="tm-bspin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8.5" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2.6"/><circle cx="11" cy="11" r="8.5" fill="none" stroke="#ededef" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="36 54"/></svg>
+              <span>Moving session to sandbox…</span>
+              <svg class="ic x-ic"><use href="#i-x"/></svg>
+            </div>
+          </div>
+
+          <!-- Real SwiftTerm output -->
+          <div class="tm-body">
+            <div class="t-me">&gt; fix ios push token retries</div>
+            <div> </div>
+            <div><span class="t-dot">⏺</span> Read(Sources/Push/APNsClient.swift)</div>
+            <div class="t-dim">  ⎿  Found missing backoff on HTTP 429 &amp; 503 responses</div>
+            <div><span class="t-dot">⏺</span> Update(Sources/Push/APNsClient.swift)</div>
+            <div class="t-ok">  ⎿  +24 -6 lines · added jittered retry queue</div>
+            <div> </div>
+            <div class="t-cyan">  Resumed in sandbox box-mobile · same git tree &amp; session id</div>
+            <div><span class="t-dot">⏺</span> Bash(swift test --filter APNsRetryTests)</div>
+            <div class="t-ok">  ⎿  Executed 14 tests, with 0 failures (0.62 s)</div>
+          </div>
+
+          <div id="tm-input"><span class="t-dim">&gt;</span><span class="tm-caret"></span></div>
+        </div>
+
+        <!-- Real native macOS MoveButton Menu (MoveButton.swift:50-80) -->
+        <div id="tm-menu">
+          <div class="tm-msec">instabox</div>
+          <div class="tm-mi" id="tm-mi-box">New instabox Box</div>
+          <div class="tm-mi">Rebuild Template, Then Move</div>
+          <div class="tm-mdiv"></div>
+          <div class="tm-msec">boat.dev</div>
+          <div class="tm-mi">New Boat Machine</div>
+          <div class="tm-mi">Rebuild Template, Then Move</div>
+          <div class="tm-mdiv"></div>
+          <div class="tm-msec">Machines</div>
+          <div class="tm-mi">Move to studio</div>
+          <div class="tm-mdiv"></div>
+          <div class="tm-mfoot">claude copies what its work needs, then moves</div>
+        </div>
+
+        <svg id="tm-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+      </div>
+    </div>
+
+    <div class="line say" id="tm-l1"><span class="m"><span class="w">Live</span></span> <span class="m"><span class="w">on</span></span> <span class="m"><span class="w">herdr-core.</span></span></div>
+    <div class="line say" id="tm-l2"><span class="m"><span class="w">Move</span></span> <span class="m"><span class="w">to</span></span> <span class="m"><span class="w">a</span></span> <span class="m"><span class="w">sandbox.</span></span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    const cam = (px, py, s, cx = 960, cy = 586) => ({ x: cx - px * s, y: cy - py * s, scale: s, transformOrigin: "0 0" });
+    const HOME = cam(960, 586, 1);
+
+    RF.spin(tl, "#tm-spin", 0, 7.82);
+    RF.spin(tl, "#tm-bspin", 4.5, 6.2);
+    tl.fromTo("#tm-cam", HOME, { ...HOME, duration: 0.01 }, 0);
+
+    // 0.00 s: header & initial herdr-core output settle inside the landed window
+    tl.fromTo(["#tm-hd", "#tm-input"], { opacity: 0 }, { opacity: 1, duration: 0.22, ease: "power2.out" }, 0);
+    RF.lineIn(tl, "#tm-l1", 0.12);
+    const rows = gsap.utils.toArray("#tm-win .tm-body > div");
+    [0.06, 0.18, 0.36, 0.78, 1.25, 1.68].forEach((t, i) => tl.to(rows[i], { opacity: 1, duration: 0.08 }, t));
+
+    // 2.05 s: switch headline to "Move to a sandbox." and push into top-right MoveButton
+    RF.lineOut(tl, "#tm-l1", 2.00);
+    RF.lineIn(tl, "#tm-l2", 2.32);
+    tl.to("#tm-cam", { ...cam(1460, 340, 1.48, 1180, 470), duration: 0.62, ease: "power4.inOut" }, 2.18);
+
+    // Cursor glides to the real shippingbox MoveButton (x=1278, y=28 inside #tm-win)
+    tl.fromTo("#tm-cur", { opacity: 0, x: 1160, y: 150 }, { opacity: 1, x: 1160, y: 150, duration: 0.12 }, 2.28);
+    tl.to("#tm-cur", { x: 1276, y: 26, duration: 0.42, ease: "power3.inOut" }, 2.42);
+    tl.to("#tm-move-btn", { backgroundColor: "rgba(255,255,255,.14)", color: "#ededef", duration: 0.12 }, 2.74);
+
+    // 2.86 s: click opens the native macOS MoveButton Menu
+    tl.fromTo("#tm-menu", { opacity: 0, y: -8, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: "expo.out" }, 2.86);
+
+    // Cursor glides down to "New instabox Box" (first sandbox option in menu)
+    tl.to("#tm-cur", { x: 1120, y: 116, duration: 0.42, ease: "power3.inOut" }, 3.35);
+    tl.to("#tm-mi-box", { backgroundColor: "#3478f6", color: "#fff", duration: 0.1 }, 3.74);
+
+    // 4.42 s: click starts move -> menu closes, MoveBanner appears, camera returns HOME
+    tl.to("#tm-mi-box", { scale: 0.97, duration: 0.05, yoyo: true, repeat: 1 }, 4.38);
+    tl.to("#tm-menu", { opacity: 0, scale: 0.97, duration: 0.16, ease: "power2.in" }, 4.46);
+    tl.to("#tm-move-btn", { backgroundColor: "rgba(255,255,255,0)", color: "rgba(192,202,245,.62)", duration: 0.16 }, 4.46);
+    tl.to("#tm-cur", { opacity: 0, duration: 0.18 }, 4.55);
+    tl.to("#tm-cam", { ...HOME, duration: 0.56, ease: "power4.inOut" }, 4.52);
+
+    // Real MoveBanner glides down across the top of the terminal (hold ~1.35 s)
+    tl.fromTo("#tm-banner", { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.26, ease: "expo.out" }, 4.58);
+
+    // 6.10 s: move completes! Banner hides; box-mobile MachineChip, remote badge, pause.circle appear; tests run
+    tl.to("#tm-banner", { opacity: 0, y: -10, duration: 0.22, ease: "power2.in" }, 5.95);
+    tl.fromTo("#tm-chip", { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.32, ease: "back.out(1.8)" }, 6.12);
+    tl.to(["#tm-badge", "#tm-pause"], { opacity: 1, duration: 0.24, ease: "power2.out" }, 6.12);
+    [6.14, 6.26, 6.46, 6.78].forEach((t, j) => tl.to(rows[6 + j], { opacity: 1, duration: 0.08 }, t));
+
+    // Clean exit into Settings -> Routing
+    RF.lineOut(tl, "#tm-l2", 7.36);
+    tl.to("#tm-cam", { opacity: 0, scale: 0.97, x: 960 * 0.03, y: 586 * 0.03, filter: "blur(8px)", duration: 0.3, ease: "power2.in" }, 7.46);
+
+    window.__timelines["term-move"] = tl;
+  </script>
+</template>

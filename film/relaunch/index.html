@@ -1,0 +1,233 @@
+<!doctype html>
+<!-- Reflex Relaunch Film (v0.1.162).
+     46.00 s @ 30 fps, 1920x1080, locked to the measured 92 BPM beat grid of
+     assets/score.wav (ElevenLabs eleven_music_v2_5, 16 bars to 41.74 s + 4.26 s tail).
+     Every UI surface is rebuilt verbatim from app/Sources/Reflex/ and web/ in
+     SwiftUI pt sizes and enlarged cleanly via CSS zoom, matching film/other-macs. -->
+<html lang="en" data-resolution="landscape" data-fps="30">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "SF"; src: url("assets/fonts/SFNS.ttf"); font-weight: 1 1000; }
+      @font-face { font-family: "SF Mono"; src: url("assets/fonts/SFNSMono.ttf"); font-weight: 1 1000; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono.ttf"); font-weight: 100 900; }
+      :root {
+        --ground: #08090c;
+        --ink: #ededef;
+        --ink2: rgba(237, 237, 239, 0.62);
+        --ink3: rgba(237, 237, 239, 0.36);
+        --panel: #18191e;
+        --line: rgba(255, 255, 255, 0.10);
+        /* Design.swift Tone tokens */
+        --working: #5c8cff;
+        --blocked: #ffb021;
+        --done: #40d187;
+        --route: #9e7aff;
+        --remote: #29b3c7;
+        /* ProfilesPane.swift HarnessLook tints */
+        --claude: #d97857;
+        --codex: #6b73fa;
+        --agy: #4285f5;
+        --sans: "SF", system-ui, sans-serif;
+        --mono: "Geist Mono", "SF Mono", ui-monospace, monospace;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root { width: 100%; height: 100%; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+      .ground { position: absolute; inset: 0; background: radial-gradient(1100px 760px at 50% 52%, #101218, var(--ground)); }
+
+      /* Headlines: exact film/other-macs masked word-rise typography */
+      .line { position: absolute; left: 0; right: 0; text-align: center; font-weight: 700; letter-spacing: -0.035em; white-space: nowrap; }
+      .line .m { display: inline-block; overflow: hidden; vertical-align: top; padding: 0.3em 0.08em; margin: -0.3em -0.08em; }
+      .line .w { display: inline-block; }
+      .say { font-size: 64px; }
+      .big { font-size: 128px; letter-spacing: -0.045em; line-height: 1.05; }
+
+      /* Reflex surfaces (.raySurface in Design.swift) */
+      .surface { background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52); }
+      .ic { width: 1em; height: 1em; fill: currentColor; flex: none; }
+      .ic-stroke { width: 1em; height: 1em; fill: none; stroke: currentColor; flex: none; }
+
+      /* AgentGlyph (EdgeStrip.swift) */
+      .gl { position: relative; width: var(--s); height: var(--s); flex: none; }
+      .gl svg.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .gl .dot { position: absolute; left: 19%; top: 19%; width: 62%; height: 62%; border-radius: 50%; }
+      .gl .dot.wait { background: var(--blocked); }
+      .gl .dot.done { background: var(--done); }
+      .gl .dot.idle { left: 25%; top: 25%; width: 50%; height: 50%; background: rgba(255, 255, 255, 0.28); }
+      .gl .badge {
+        position: absolute;
+        width: calc(var(--s) * 0.42);
+        height: calc(var(--s) * 0.42);
+        right: calc(var(--s) * -0.16);
+        top: calc(var(--s) * -0.16);
+        border-radius: 50%;
+        background: var(--remote);
+        box-shadow: 0 0 0 0.8px var(--bgc, #18191e);
+      }
+
+      /* MachineChip (EdgeStrip.swift) */
+      .chip {
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 1.5px 5px; border-radius: 99px;
+        font-size: 9.5px; font-weight: 600;
+        color: var(--remote); background: rgba(41, 179, 199, 0.13);
+        white-space: nowrap;
+      }
+      .chip .ic { font-size: 8px; }
+
+      /* ProfileChip (EdgeStrip.swift) */
+      .pchip {
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 1.5px 5px; border-radius: 99px;
+        font-size: 9.5px; font-weight: 600;
+        white-space: nowrap;
+      }
+      .pchip .ic { font-size: 8px; }
+      .pchip.claude { color: var(--claude); background: rgba(217, 120, 87, 0.14); }
+      .pchip.codex { color: var(--codex); background: rgba(107, 115, 250, 0.14); }
+
+      /* Tactile keycaps (film/other-macs) */
+      .key {
+        position: absolute; min-width: 92px; height: 92px; padding: 0 26px; border-radius: 22px;
+        display: grid; place-items: center; font: 600 40px var(--sans); color: var(--ink);
+        background: #222329; border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 5px 0 rgba(0, 0, 0, 0.6);
+      }
+
+      /* Exact EdgeTabShape (EdgeStrip.swift:307-331, 934-960): concave meniscus ears + compact state counts */
+      .etab {
+        position: relative; width: 26px; height: 99px; flex: none;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px;
+        padding: 21px 7px 21px 8px;
+      }
+      .etab-bg {
+        position: absolute; inset: 0; width: 26px; height: 99px; overflow: visible; pointer-events: none;
+      }
+      .etab-row {
+        position: relative; z-index: 1; height: 23px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+      }
+      .etab-n {
+        font-size: 9px; font-weight: 600; line-height: 11px;
+        color: rgba(237, 237, 239, 0.56); font-variant-numeric: tabular-nums;
+      }
+    </style>
+    <script>
+      window.RF = {
+        lineIn(tl, sel, t) {
+          tl.fromTo(sel, { opacity: 1 }, { opacity: 1, duration: 0.01, immediateRender: false }, t);
+          tl.fromTo(sel + " .w", { yPercent: 110, opacity: 1, filter: "blur(0px)" }, { yPercent: 0, opacity: 1, filter: "blur(0px)", duration: 0.58, ease: "expo.out", stagger: 0.075 }, t);
+        },
+        lineOut(tl, sel, t) {
+          tl.to(sel + " .w", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in", stagger: 0.035 }, t);
+        },
+        press(tl, sel, t) {
+          tl.fromTo(sel, { opacity: 0, y: 14, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: "back.out(1.6)" }, t - 0.28);
+          tl.to(sel, { y: 5, boxShadow: "0 0 0 rgba(0,0,0,.6)", duration: 0.05, ease: "power2.in" }, t - 0.05);
+          tl.to(sel, { y: 0, boxShadow: "0 5px 0 rgba(0,0,0,.6)", duration: 0.12, ease: "power2.out" }, t + 0.03);
+        },
+        spin(tl, sel, from, to) {
+          tl.fromTo(sel, { rotation: 0 }, { rotation: ((to - from) / 0.9) * 360, duration: to - from, ease: "none", transformOrigin: "50% 50%" }, from);
+        },
+        type(tl, sel, text, t, per) {
+          const o = { n: 0 };
+          tl.fromTo(o, { n: 0 }, {
+            n: text.length, duration: text.length * per, ease: "none",
+            onUpdate: () => {
+              const el = document.querySelector(sel);
+              if (el) el.textContent = text.slice(0, Math.round(o.n));
+            }
+          }, t);
+        },
+      };
+    </script>
+  </head>
+  <body>
+    <!-- SF Symbol & Reflex icon definitions -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="i-desk" viewBox="0 0 24 24"><path d="M3.5 4h17A1.5 1.5 0 0 1 22 5.5v10a1.5 1.5 0 0 1-1.5 1.5h-6l.6 2.5H17v1.5H7V19.5h1.9l.6-2.5h-6A1.5 1.5 0 0 1 2 15.5v-10A1.5 1.5 0 0 1 3.5 4Zm.5 2v9h16V6Z"/></symbol>
+      <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5V16H3V6.5A1.5 1.5 0 0 1 4.5 5Zm.5 2v7h14V7ZM1.5 17.5h21a.8.8 0 0 1 .7 1.1l-.4.7a1.5 1.5 0 0 1-1.3.7h-19a1.5 1.5 0 0 1-1.3-.7l-.4-.7a.8.8 0 0 1 .7-1.1Z"/></symbol>
+      <symbol id="i-studio" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2.5"/><rect x="7" y="14" width="3.5" height="1.2" rx=".6" fill="#18191e"/><circle cx="16.2" cy="14.6" r=".8" fill="#18191e"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm4.6 6.3-6 6.1-3.2-3.1-1.4 1.4 4.6 4.5 7.4-7.5Z"/></symbol>
+      <symbol id="i-check-plain" viewBox="0 0 24 24"><path d="M9.6 16.6 5.2 12.2l1.5-1.5 2.9 2.9 7.7-7.7 1.5 1.5Z"/></symbol>
+      <symbol id="i-circle" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 1.8a7.2 7.2 0 1 1 0 14.4 7.2 7.2 0 0 1 0-14.4Z"/></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 1.5c.5 4.9 2.6 7.9 9.5 10.5-6.9 2.6-9 5.6-9.5 10.5-.5-4.9-2.6-7.9-9.5-10.5C9.4 9.4 11.5 6.4 12 1.5Z"/></symbol>
+      <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 2.2 3.2 6.6v10.8L12 21.8l8.8-4.4V6.6L12 2.2Zm0 2.1 6.4 3.2-2.2 1.1-6.4-3.2 2.2-1.1Zm-4.2 2.1 6.4 3.2-2.2 1.1-6.4-3.2 2.2-1.1ZM5 9.4l6.1 3.1v6.9L5 16.3V9.4Zm14 0v6.9l-6.1 3.1v-6.9L19 9.4Z"/></symbol>
+      <symbol id="i-pause-circle" viewBox="0 0 24 24"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm0 1.8a7.7 7.7 0 1 1 0 15.4 7.7 7.7 0 0 1 0-15.4ZM9.2 8.5h2v7h-2Zm3.6 0h2v7h-2Z"/></symbol>
+      <symbol id="i-open-in" viewBox="0 0 24 24"><path d="M5 4h7v2H6.5A.5.5 0 0 0 6 6.5v11a.5.5 0 0 0 .5.5h11a.5.5 0 0 0 .5-.5V12h2v5.5A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-11A2.5 2.5 0 0 1 6.5 4Zm9 0h6v6h-2V7.4l-6.3 6.3-1.4-1.4L16.6 6H14Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></symbol>
+      <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 4a3.2 3.2 0 1 1 0 6.4A3.2 3.2 0 0 1 12 6Zm0 13.8a7.8 7.8 0 0 1-5.8-2.6c.4-2 3.8-3.1 5.8-3.1s5.4 1.1 5.8 3.1a7.8 7.8 0 0 1-5.8 2.6Z"/></symbol>
+      <symbol id="i-people" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7 1a2.8 2.8 0 1 0 0-5.6A2.8 2.8 0 0 0 16 12ZM3 18.5c0-2.6 3.5-4.3 6-4.3s6 1.7 6 4.3V20H3Zm13.2-4.1c2.2.4 4.8 1.6 4.8 4.1V20h-4.5v-1.6c0-1.6-.6-3-1.6-4h1.3Z"/></symbol>
+      <symbol id="i-shield-slash" viewBox="0 0 24 24"><path d="M4.2 3 21 19.8l-1.4 1.4-2.8-2.8C15.5 20 13.8 21 12 21.6 6.8 19.9 4 15.6 4 10.6V6.8l-1.2-1.2L4.2 3ZM12 2.4l8 3.2v5c0 2-.5 3.8-1.3 5.3L6.6 3.8 12 2.4Z"/></symbol>
+      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M12 2.2 4 5.4v5.2c0 5.1 3.3 9.7 8 11.2 4.7-1.5 8-6.1 8-11.2V5.4l-8-3.2Zm-1.2 13-3.5-3.4 1.4-1.4 2.1 2 4.6-4.6 1.4 1.4-6 6Z"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M14.7 3.2a8.8 8.8 0 1 0 6.1 14.3 7.2 7.2 0 0 1-6.1-14.3Z"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.5 2h3l.5 2.6 1.8.8 2.2-1.5 2.1 2.1-1.5 2.2.8 1.8 2.6.5v3l-2.6.5-.8 1.8 1.5 2.2-2.1 2.1-2.2-1.5-1.8.8-.5 2.6h-3l-.5-2.6-1.8-.8-2.2 1.5-2.1-2.1 1.5-2.2-.8-1.8L2 13.5v-3l2.6-.5.8-1.8-1.5-2.2 2.1-2.1 2.2 1.5 1.8-.8ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/></symbol>
+      <symbol id="i-side" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v12h11V6Zm13 0v12h3V6Z"/></symbol>
+      <symbol id="i-prompt" viewBox="0 0 24 24"><path d="m4 6.4 1.3-1.5 5.4 4.6-5.4 4.6L4 12.6l3.6-3.1ZM11 13h8v2h-8Z"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24"><path d="M11 3h2v7.2l5.3-3.5-1.6-1.2H22v5.3l-1.3-1.7L13 14.2V21h-2v-6.8L3.3 9.1 2 10.8V5.5h5.3L5.7 6.7 11 10.2Z"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h5l2 2.5h8A1.5 1.5 0 0 1 21 8v10.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 3v14h8V5Z"/></symbol>
+      <symbol id="i-checklist" viewBox="0 0 24 24"><path d="m3 5.3 1.3-1.2 1.2 1.3 2.7-2.7 1.3 1.3-4 4ZM11 5h10v2H11Zm-8 7.3 1.3-1.2 1.2 1.3 2.7-2.7 1.3 1.3-4 4ZM11 12h10v2H11Zm-8 6a2 2 0 1 1 4 0 2 2 0 0 1-4 0Zm8 0h10v2H11Z"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-1 8v7h2v-7Zm1-4a1.3 1.3 0 1 0 0 2.6A1.3 1.3 0 0 0 12 6Z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 0 1 5.96 12.05l4.75 4.74-1.42 1.42-4.74-4.75A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15.3 4.3 1.4 1.4L10.4 12l6.3 6.3-1.4 1.4L7.6 12Z"/></symbol>
+      <symbol id="i-fwd" viewBox="0 0 24 24"><path d="m8.7 4.3 7.7 7.7-7.7 7.7-1.4-1.4 6.3-6.3-6.3-6.3Z"/></symbol>
+      <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6.4 8.7 12 14.3l5.6-5.6 1.4 1.4-7 7-7-7Z"/></symbol>
+      <symbol id="i-chev-updown" viewBox="0 0 24 24"><path d="m12 4.5 4.6 4.6-1.4 1.4L12 7.3l-3.2 3.2-1.4-1.4L12 4.5Zm0 15-4.6-4.6 1.4-1.4 3.2 3.2 3.2-3.2 1.4 1.4-4.6 4.6Z"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.6 6.4A7.9 7.9 0 0 0 12 4a8 8 0 1 0 7.7 10h-2.1a6 6 0 1 1-1.4-6.2L14 10h6V4l-2.4 2.4Z"/></symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3V3Zm2 2v3h3V5H5Zm9-2h7v7h-7V3Zm2 2v3h3V5h-3ZM3 14h7v7H3v-7Zm2 2v3h3v-3H5Zm9 0h2v2h-2v-2Zm3-2h4v4h-2v-2h-2v-2Zm-3 4h4v3h-2v-1h-2v-2Zm5 1h2v2h-2v-2Z"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3.5 3.5 0 0 1 3.5 3.5v6a3.5 3.5 0 1 1-7 0v-6A3.5 3.5 0 0 1 12 2Zm-6.5 9.5h1.8a4.7 4.7 0 0 0 9.4 0h1.8a6.5 6.5 0 0 1-5.6 6.4V21h-1.8v-3.1a6.5 6.5 0 0 1-5.6-6.4Z"/></symbol>
+      <symbol id="i-cam" viewBox="0 0 24 24"><path d="M15 8.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1.5l6 3V5.5l-6 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4M4 13a8.1 8.1 0 0 0 15.5 2M20 19v-4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-hold" viewBox="0 0 24 24"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-stats" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 2.5v17.2l4.3-4.1 2.8 6.4 3-1.3-2.8-6.3h6Z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    </svg>
+
+    <div id="root" data-composition-id="main" data-start="0" data-duration="46" data-width="1920" data-height="1080">
+      <!-- Track 1: 8 continuous scenes locked to the 92 BPM beat grid -->
+      <div id="bar" data-composition-id="bar" data-composition-src="compositions/bar.html"
+        data-start="0" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="term-move" data-composition-id="term-move" data-composition-src="compositions/term-move.html"
+        data-start="5.22" data-duration="7.82" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="routing-guard" data-composition-id="routing-guard" data-composition-src="compositions/routing-guard.html"
+        data-start="13.04" data-duration="7.83" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="profiles" data-composition-id="profiles" data-composition-src="compositions/profiles.html"
+        data-start="20.87" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="desktops" data-composition-id="desktops" data-composition-src="compositions/desktops.html"
+        data-start="26.09" data-duration="5.21" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="voxl-phone" data-composition-id="voxl-phone" data-composition-src="compositions/voxl-phone.html"
+        data-start="31.30" data-duration="7.83" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="claim" data-composition-id="claim" data-composition-src="compositions/claim.html"
+        data-start="39.13" data-duration="2.61" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="end" data-composition-id="end" data-composition-src="compositions/end.html"
+        data-start="41.74" data-duration="4.26" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+
+      <!-- Track 2: LAKEY INSPIRED 92 BPM chillhop score (ElevenLabs eleven_music_v2_5) -->
+      <audio id="bgm-score" class="clip" src="assets/score.wav" data-start="0" data-duration="46" data-track-index="2" data-volume="0.92"></audio>
+
+      <!-- Track 3: Crisp dry UI foley placed 1 frame after each visual hit (ElevenLabs eleven_text_to_sound_v2) -->
+      <audio id="sfx-opt" class="clip" src="assets/sfx/opt_tap.wav" data-start="0.68" data-duration="0.57" data-track-index="3" data-volume="0.9"></audio>
+      <audio id="sfx-jev1" class="clip" src="assets/sfx/jev_lock.wav" data-start="2.64" data-duration="0.88" data-track-index="3" data-volume="0.85"></audio>
+      <audio id="sfx-morph" class="clip" src="assets/sfx/card_glide.wav" data-start="4.58" data-duration="0.68" data-track-index="3" data-volume="0.65"></audio>
+      <audio id="sfx-menu" class="clip" src="assets/sfx/card_glide.wav" data-start="8.08" data-duration="0.68" data-track-index="3" data-volume="0.6"></audio>
+      <audio id="sfx-move-click" class="clip" src="assets/sfx/ui_approve.wav" data-start="9.65" data-duration="0.48" data-track-index="3" data-volume="0.85"></audio>
+      <audio id="sfx-sandbox-live" class="clip" src="assets/sfx/jev_lock.wav" data-start="11.35" data-duration="0.88" data-track-index="3" data-volume="0.82"></audio>
+      <audio id="sfx-guard-click" class="clip" src="assets/sfx/ui_approve.wav" data-start="15.32" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-guard-log" class="clip" src="assets/sfx/ui_approve.wav" data-start="18.28" data-duration="0.48" data-track-index="3" data-volume="0.78"></audio>
+      <audio id="sfx-profiles" class="clip" src="assets/sfx/card_glide.wav" data-start="21.48" data-duration="0.68" data-track-index="3" data-volume="0.62"></audio>
+      <audio id="sfx-stream" class="clip" src="assets/sfx/ui_approve.wav" data-start="29.92" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-mic" class="clip" src="assets/sfx/ui_approve.wav" data-start="33.32" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-cam" class="clip" src="assets/sfx/cam_toggle.wav" data-start="35.12" data-duration="0.60" data-track-index="3" data-volume="0.92"></audio>
+      <audio id="sfx-end" class="clip" src="assets/sfx/jev_lock.wav" data-start="41.78" data-duration="0.88" data-track-index="3" data-volume="0.85"></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

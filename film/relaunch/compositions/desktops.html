@@ -1,0 +1,199 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #dt-cam { position: absolute; inset: 0; }
+    #dt-z {
+      position: absolute; right: 0; top: 0; bottom: 0;
+      display: flex; align-items: center; gap: 16px; zoom: 2.0;
+    }
+
+    /* Native Floating DesktopsCard (DesktopsPanel.swift:66-463), exact 376 pt wide */
+    #dt-card {
+      position: relative; width: 376px; padding: 16px; border-radius: 22px;
+      display: flex; flex-direction: column; gap: 12px;
+      background: #18191e; border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); opacity: 0;
+    }
+
+    .dt-hd { display: flex; align-items: center; gap: 8px; }
+    .dt-hd b { font-size: 16px; font-weight: 600; flex: 1; color: rgba(237, 237, 239, 0.94); }
+    .dt-ref { width: 26px; height: 26px; display: grid; place-items: center; color: rgba(237, 237, 239, 0.55); font-size: 12px; }
+    .dt-pill {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 5px 10px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.10); font-size: 12px; font-weight: 600; color: rgba(237, 237, 239, 0.94);
+      white-space: nowrap;
+    }
+    .dt-pill .ic { font-size: 12px; }
+
+    /* DesktopMachineRow list */
+    .dt-list { display: flex; flex-direction: column; gap: 7px; }
+    .dt-row {
+      display: flex; align-items: center; gap: 10px;
+      padding: 9px 10px; border-radius: 12px;
+      background: rgba(255, 255, 255, 0.045);
+    }
+    .dt-ico {
+      position: relative; width: 32px; height: 32px; border-radius: 8px; flex: none;
+      background: rgba(255, 255, 255, 0.07); display: grid; place-items: center;
+      font-size: 15px; color: rgba(237, 237, 239, 0.92);
+    }
+    .dt-live {
+      position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px;
+      border-radius: 50%; background: var(--done); border: 1.2px solid rgba(0, 0, 0, 0.65);
+    }
+    .dt-meta { flex: 1; min-width: 0; }
+    .dt-meta b { display: block; font-size: 13px; font-weight: 600; color: rgba(237, 237, 239, 0.94); }
+    .dt-meta span { display: block; font-size: 11.5px; color: rgba(237, 237, 239, 0.58); margin-top: 1px; white-space: nowrap; }
+
+    .dt-stream {
+      position: relative; height: 26px; min-width: 66px; padding: 0 12px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.10); display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 600; color: rgba(237, 237, 239, 0.94); flex: none;
+    }
+    .dt-stream span { position: absolute; white-space: nowrap; }
+
+    .dt-div { height: 0.5px; background: rgba(255, 255, 255, 0.10); }
+
+    /* This Mac · Setup & Permissions */
+    .dt-setup-hd { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+    .dt-setup-hd b { font-weight: 600; color: rgba(237, 237, 239, 0.56); }
+    .dt-setup-hd span { font-weight: 500; color: var(--working); }
+
+    #dt-ready {
+      display: flex; align-items: center; gap: 7px; padding: 5px 8px; margin: -3px -8px; border-radius: 8px;
+    }
+    #dt-ready .ic { font-size: 13px; color: var(--done); }
+    #dt-ready span { font-size: 11.5px; color: rgba(237, 237, 239, 0.72); white-space: nowrap; }
+
+    /* Footer buttons */
+    .dt-foot { display: flex; gap: 8px; padding-top: 2px; }
+    .dt-fbtn {
+      height: 34px; border-radius: 10px; background: rgba(255, 255, 255, 0.10);
+      display: grid; place-items: center; font-size: 13px; font-weight: 600; color: rgba(237, 237, 239, 0.94);
+    }
+
+    #dt-cur { position: absolute; left: 0; top: 0; width: 22px; height: 22px; opacity: 0; z-index: 6; }
+
+    /* Left-aligned headline matching film/other-macs/ask.html & rail.html */
+    #dt-l1 { left: 140px; right: auto; text-align: left; top: 452px; opacity: 0; }
+    #dt-sub {
+      position: absolute; left: 144px; top: 538px;
+      font-size: 28px; font-weight: 500; letter-spacing: -0.015em;
+      color: rgba(237, 237, 239, 0.56); opacity: 0;
+    }
+  </style>
+
+  <div id="root" data-composition-id="desktops" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="dt-cam">
+      <div id="dt-z">
+        <div id="dt-card">
+          <div class="dt-hd">
+            <b>Desktops</b>
+            <div class="dt-ref"><svg class="ic"><use href="#i-refresh"/></svg></div>
+            <div class="dt-pill"><svg class="ic"><use href="#i-qr"/></svg>Pair QR</div>
+          </div>
+
+          <div class="dt-list">
+            <div class="dt-row">
+              <div class="dt-ico"><svg class="ic"><use href="#i-studio"/></svg><i class="dt-live"></i></div>
+              <div class="dt-meta">
+                <b>studio</b>
+                <span>Direct HTTPS · BlackHole 2ch</span>
+              </div>
+              <div class="dt-stream" id="dt-sbtn">
+                <span id="dt-st1">Stream</span>
+                <span id="dt-st2" style="opacity:0">Opening…</span>
+              </div>
+            </div>
+
+            <div class="dt-row">
+              <div class="dt-ico"><svg class="ic"><use href="#i-laptop"/></svg></div>
+              <div class="dt-meta">
+                <b>MacBook Pro</b>
+                <span>This Mac · BlackHole 2ch</span>
+              </div>
+              <div class="dt-stream"><span>Stream</span></div>
+            </div>
+          </div>
+
+          <div class="dt-div"></div>
+
+          <div class="dt-setup-hd">
+            <b>This Mac · Setup &amp; Permissions</b>
+            <span>All Settings…</span>
+          </div>
+          <div id="dt-ready">
+            <svg class="ic"><use href="#i-check"/></svg>
+            <span>Ready · voxl · BlackHole 2ch · Reflex Camera · HTTPS</span>
+          </div>
+
+          <div class="dt-foot">
+            <div class="dt-fbtn" style="flex:1">Open Web App</div>
+            <div class="dt-fbtn" style="width:78px">Done</div>
+          </div>
+
+          <svg id="dt-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+
+        <!-- Real concave-ear EdgeTabShape (EdgeStrip.swift) -->
+        <div class="etab" id="dt-tab">
+          <svg class="etab-bg" viewBox="0 0 26 99" aria-hidden="true">
+            <path d="M 26 0 Q 26 9 17 9 L 12 9 Q 0 9 0 21 L 0 78 Q 0 90 12 90 L 17 90 Q 26 90 26 99 Z" fill="#14151a"/>
+            <path d="M 25.5 0 Q 25.5 9.5 17 9.5 L 12 9.5 Q 0.5 9.5 0.5 21 L 0.5 78 Q 0.5 89.5 12 89.5 L 17 89.5 Q 25.5 89.5 25.5 99" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+          </svg>
+          <div class="etab-row">
+            <div class="gl" style="--s:11px"><svg class="ring dt-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+            <span class="etab-n">4</span>
+          </div>
+          <div class="etab-row">
+            <div class="gl" style="--s:11px"><div class="dot done"></div></div>
+            <span class="etab-n">2</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="line say" id="dt-l1"><span class="m"><span class="w">Stream</span></span> <span class="m"><span class="w">any</span></span> <span class="m"><span class="w">Mac.</span></span></div>
+    <div id="dt-sub">Low-latency voxl over Tailscale HTTPS.</div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    document.querySelectorAll("#dt-tab .dt-spin").forEach((el) => RF.spin(tl, el, 0, 5.21));
+
+    // 0.00 s: tab arrives on right edge; DesktopsCard slides cleanly out from behind tab
+    tl.fromTo("#dt-tab", { opacity: 0, x: 20 }, { opacity: 1, x: 0, duration: 0.35, ease: "expo.out" }, 0);
+    tl.fromTo("#dt-card",
+      { opacity: 1, x: 50, clipPath: "inset(0px 0px 0px 100% round 22px)" },
+      { opacity: 1, x: 0, clipPath: "inset(0px 0px 0px 0% round 22px)", duration: 0.65, ease: "expo.out" },
+      0.16
+    );
+    RF.lineIn(tl, "#dt-l1", 0.28);
+    tl.fromTo("#dt-sub", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 0.56);
+
+    // 1.55 s: subtle surface highlight on the green Ready · voxl · BlackHole 2ch · Reflex Camera · HTTPS line
+    tl.to("#dt-ready", { backgroundColor: "rgba(64,209,135,.10)", duration: 0.35, ease: "power2.out" }, 1.55);
+    tl.to("#dt-ready", { backgroundColor: "rgba(64,209,135,0)", duration: 0.45, ease: "power2.inOut" }, 2.65);
+
+    // 2.60 s: cursor glides onto studio's Stream pill and clicks at 3.80 s (global 29.89 s)
+    tl.fromTo("#dt-cur", { opacity: 0, x: 210, y: 200 }, { opacity: 1, x: 210, y: 200, duration: 0.14 }, 2.55);
+    tl.to("#dt-cur", { x: 318, y: 82, duration: 0.52, ease: "power3.inOut" }, 2.70);
+    tl.to("#dt-sbtn", { backgroundColor: "rgba(255,255,255,.20)", duration: 0.12 }, 3.18);
+
+    tl.to("#dt-sbtn", { scale: 0.93, duration: 0.05, yoyo: true, repeat: 1 }, 3.78);
+    tl.to("#dt-st1", { opacity: 0, duration: 0.1 }, 3.82);
+    tl.to("#dt-st2", { opacity: 1, duration: 0.14 }, 3.85);
+    tl.to("#dt-cur", { opacity: 0, duration: 0.18 }, 4.20);
+
+    // Clean exit into the live phone voxl stream
+    RF.lineOut(tl, "#dt-l1", 4.65);
+    tl.to("#dt-sub", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 4.68);
+    tl.to("#dt-cam", { opacity: 0, filter: "blur(8px)", scale: 0.97, duration: 0.30, ease: "power2.in" }, 4.80);
+
+    window.__timelines["desktops"] = tl;
+  </script>
+</template>

@@ -1,0 +1,25 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #claim-a { top: 340px; opacity: 0; }
+    #claim-b { top: 506px; opacity: 0; }
+    #claim-hi { color: var(--remote); }
+  </style>
+
+  <div id="root" data-composition-id="claim" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+    <div class="line big" id="claim-a">Every agent.</div>
+    <div class="line big" id="claim-b">Every <span id="claim-hi">screen.</span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Exact film/other-macs/claim.html cadence on Bar 16 beats 1 and 3 (0.00 s and 1.30 s)
+    tl.set("#claim-a", { opacity: 1 }, 0);
+    tl.fromTo("#claim-a", { scale: 1.06 }, { scale: 1, duration: 0.3, ease: "expo.out" }, 0);
+    tl.set("#claim-b", { opacity: 1 }, 1.30);
+    tl.fromTo("#claim-b", { scale: 1.06 }, { scale: 1, duration: 0.3, ease: "expo.out" }, 1.30);
+    tl.to(["#claim-a", "#claim-b"], { opacity: 0, filter: "blur(8px)", duration: 0.22, ease: "power2.in" }, 2.34);
+    window.__timelines["claim"] = tl;
+  </script>
+</template>

@@ -1,0 +1,10 @@
+# Generated assets & renders (not committed; see README.md)
+assets/
+renders/
+snapshots/
+# Studio caches
+.hyperframes/
+.thumbnails/
+.waveform-cache/
+AGENTS.md
+CLAUDE.md

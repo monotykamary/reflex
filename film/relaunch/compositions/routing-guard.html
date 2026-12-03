@@ -1,0 +1,404 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #rg-view {
+      position: absolute; left: 0; right: 0; top: 152px; bottom: 0; overflow: hidden;
+      -webkit-mask-image: linear-gradient(transparent, #000 32px);
+      mask-image: linear-gradient(transparent, #000 32px);
+    }
+    #rg-cam { position: absolute; inset: 0; }
+
+    /* macOS 26 Settings window (exact SettingsView.swift & film/other-macs/machines.html pt scale) */
+    #rg-win {
+      position: absolute; left: 328px; top: 12px; width: 820px; height: 690px; zoom: 1.3;
+      border-radius: 22px; overflow: hidden; background: #232427;
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 60px rgba(0, 0, 0, 0.55);
+      font-size: 13px;
+    }
+    #rg-win .a { position: absolute; }
+    .s-side { left: 0; top: 0; bottom: 0; width: 230px; background: #1c1d20; box-shadow: inset -0.5px 0 rgba(255, 255, 255, 0.06); }
+    .s-lights { left: 19px; top: 19.5px; display: flex; gap: 9px; }
+    .s-lights i { width: 14px; height: 14px; border-radius: 50%; }
+    .s-search {
+      left: 10px; top: 62px; width: 210px; height: 28px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.09); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+      display: flex; align-items: center; gap: 6px; padding-left: 9px; color: rgba(237, 237, 239, 0.5); font-size: 13px;
+    }
+    .s-me { left: 19px; top: 110px; display: flex; align-items: center; gap: 11px; }
+    .s-me img { width: 34px; height: 34px; }
+    .s-me b { display: block; font-size: 13px; font-weight: 700; }
+    .s-me span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: rgba(237, 237, 239, 0.55); margin-top: 1px; }
+    .s-me span i { width: 6px; height: 6px; border-radius: 50%; background: var(--done); }
+
+    .s-item {
+      left: 10px; width: 210px; height: 31px; border-radius: 10px;
+      display: flex; align-items: center; gap: 7px; padding-left: 8px; font-size: 13px;
+    }
+    .s-item b {
+      width: 22px; height: 22px; border-radius: 5.8px; display: grid; place-items: center;
+      color: #fff; flex: none; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+    }
+    .s-item b .ic { font-size: 12px; }
+    .s-item.sel { background: #3478f6; font-weight: 600; }
+
+    .s-nav {
+      left: 239px; top: 9px; width: 72px; height: 35px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+      display: flex; align-items: center; justify-content: space-around; padding: 0 6px;
+    }
+    .s-nav .ic { font-size: 15px; color: rgba(237, 237, 239, 0.85); }
+    .s-nav .ic.off { color: rgba(237, 237, 239, 0.35); }
+    .s-title { left: 323px; top: 17px; font-size: 15px; font-weight: 700; }
+
+    /* Routing PaneHeader card */
+    .rg-hdr-card {
+      left: 250px; top: 62px; width: 549px; height: 118px; border-radius: 16px; background: #2b2c2f;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0 22px;
+    }
+    .rg-tile {
+      width: 44px; height: 44px; border-radius: 11.5px; background: var(--route);
+      display: grid; place-items: center; color: #fff; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+    }
+    .rg-tile .ic { font-size: 22px; }
+    .rg-hdr-card b { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    .rg-hdr-card span { font-size: 11.5px; color: rgba(237, 237, 239, 0.58); text-align: center; }
+
+    /* Permission Guard section header (RoutingPane.swift:612-635) */
+    .rg-sec-hd {
+      left: 260px; top: 196px; width: 530px; height: 22px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .rg-sec-hd h3 { font-size: 13px; font-weight: 700; }
+    .rg-pills { position: relative; height: 20px; width: 170px; }
+    .rg-pills-group {
+      position: absolute; right: 0; top: 0; display: flex; align-items: center; gap: 6px;
+    }
+    .spill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2.5px 7px; border-radius: 99px;
+      font-size: 10.5px; font-weight: 600; white-space: nowrap;
+    }
+    .spill .ic { font-size: 9.5px; }
+    .spill.off { color: rgba(237, 237, 239, 0.58); background: rgba(255, 255, 255, 0.08); }
+    .spill.active { color: var(--done); background: rgba(64, 209, 135, 0.14); }
+    .spill.away { color: var(--route); background: rgba(158, 122, 255, 0.14); }
+
+    /* Grouped Permission Guard card (#2b2c2f, exact RoutingPane.swift:540-780) */
+    .rg-card {
+      left: 250px; top: 222px; width: 549px; border-radius: 16px; background: #2b2c2f;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+
+    /* 3 GateModeCards (Off / Harmless / Intent-aligned) */
+    .rg-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .gcard {
+      border-radius: 11px; padding: 9px 10px;
+      background: rgba(255, 255, 255, 0.04); border: 0.5px solid rgba(255, 255, 255, 0.12);
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .gcard .top { display: flex; align-items: center; gap: 5px; }
+    .gcard .top .mi { font-size: 12px; color: rgba(237, 237, 239, 0.58); }
+    .gcard .top b { font-size: 12px; font-weight: 600; flex: 1; white-space: nowrap; }
+    .gcard .top .rad { position: relative; width: 13px; height: 13px; flex: none; }
+    .gcard .top .rad .ic { position: absolute; inset: 0; font-size: 13px; }
+    .gcard p { font-size: 10.5px; line-height: 1.3; color: rgba(237, 237, 239, 0.58); }
+
+    .rg-div { height: 0.5px; background: rgba(255, 255, 255, 0.08); }
+
+    /* When away picker row */
+    .rg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .rg-row .rl b { display: block; font-size: 12.5px; font-weight: 500; }
+    .rg-row .rl span { display: block; font-size: 11px; color: rgba(237, 237, 239, 0.54); margin-top: 1px; }
+    .mac-pop {
+      height: 22px; padding: 0 8px; border-radius: 6px; flex: none;
+      background: rgba(255, 255, 255, 0.10); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+      display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink); white-space: nowrap;
+    }
+    .mac-pop .ic { font-size: 9px; color: rgba(237, 237, 239, 0.65); }
+
+    /* Harness hooks row (RoutingPane.swift:581-702) */
+    .rg-hooks-wrap { display: flex; flex-direction: column; gap: 7px; }
+    .rg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .hchip {
+      height: 28px; padding: 0 9px; border-radius: 8px;
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(64, 209, 135, 0.11); border: 0.5px solid rgba(64, 209, 135, 0.35);
+      font-size: 11.5px; font-weight: 600;
+    }
+    .hchip img { width: 16px; height: 16px; object-fit: contain; }
+    .hchip .chk { font-size: 12px; color: var(--done); }
+    .hchip.tui { background: rgba(92, 140, 255, 0.06); border-color: rgba(92, 140, 255, 0.24); font-weight: 500; }
+    .hchip .tui-tag {
+      font: 600 9.5px var(--mono); color: var(--working);
+      padding: 1.5px 5px; border-radius: 99px; background: rgba(92, 140, 255, 0.14);
+    }
+
+    /* Recent decisions (RoutingPane.swift:704-780, 1142-1260) */
+    .rg-dec-hd { display: flex; align-items: center; gap: 6px; }
+    .rg-dec-hd b { font-size: 12px; font-weight: 500; }
+    .rg-cnt {
+      font-size: 10.5px; font-weight: 600; color: rgba(237, 237, 239, 0.58);
+      padding: 1px 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.07);
+    }
+    .rg-flt {
+      font-size: 10.5px; font-weight: 500; color: rgba(237, 237, 239, 0.58);
+      padding: 2px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.06);
+    }
+    .rg-decs { display: flex; flex-direction: column; gap: 5px; }
+    .drow {
+      padding: 6.5px 9px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.035); border: 0.5px solid rgba(255, 255, 255, 0.07);
+      display: flex; flex-direction: column; gap: 3px; opacity: 0;
+    }
+    .drow-top { display: flex; align-items: center; gap: 7px; }
+    .drow-top img { width: 16px; height: 16px; object-fit: contain; flex: none; }
+    .vbadge {
+      font-size: 10px; font-weight: 600; padding: 1.5px 6px; border-radius: 99px; white-space: nowrap; flex: none;
+    }
+    .vbadge.ok { color: var(--done); background: rgba(64, 209, 135, 0.14); }
+    .vbadge.blk { color: var(--blocked); background: rgba(255, 176, 33, 0.14); }
+    .dcmd {
+      font: 11px var(--mono); color: var(--ink); flex: 1; min-width: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dmeta { display: flex; align-items: center; gap: 5px; flex: none; }
+    .dsrc {
+      font: 500 9.5px var(--mono); color: rgba(237, 237, 239, 0.56);
+      padding: 1px 4.5px; border-radius: 4px; background: rgba(255, 255, 255, 0.06);
+    }
+    .dms { font: 10px var(--mono); color: rgba(237, 237, 239, 0.36); }
+    .dago { font-size: 10px; color: rgba(237, 237, 239, 0.36); }
+    .dwhy { font-size: 10.5px; color: rgba(237, 237, 239, 0.56); padding-left: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .rg-foot {
+      left: 260px; top: 650px; width: 530px; font-size: 10.5px; line-height: 1.3;
+      color: rgba(237, 237, 239, 0.5);
+    }
+
+    #rg-body-on { display: flex; flex-direction: column; gap: 10px; opacity: 0.25; }
+    #rg-cur { position: absolute; left: 0; top: 0; width: 26px; height: 26px; opacity: 0; z-index: 6; }
+
+    #rg-l1 { top: 66px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="routing-guard" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="rg-view">
+      <div id="rg-cam">
+        <div id="rg-win">
+          <div class="a s-side"></div>
+          <div class="a s-lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <div class="a s-search"><svg class="ic" style="font-size:13px"><use href="#i-search"/></svg>Search settings</div>
+          <div class="a s-me"><img src="assets/icon.png" alt="" /><div><b>Reflex</b><span><i></i>6 agents</span></div></div>
+
+          <div class="a s-item" style="top:168px"><b style="background:#737373"><svg class="ic"><use href="#i-gear"/></svg></b>General</div>
+          <div class="a s-item" style="top:200px"><b style="background:#5c8cff"><svg class="ic"><use href="#i-side"/></svg></b>Edge &amp; Rail</div>
+          <div class="a s-item" style="top:232px"><b style="background:#292929"><svg class="ic"><use href="#i-prompt"/></svg></b>Terminal</div>
+          <div class="a s-item sel" style="top:264px"><b style="background:#9e7aff"><svg class="ic"><use href="#i-branch"/></svg></b>Routing</div>
+          <div class="a s-item" style="top:296px"><b style="background:#3399f2"><svg class="ic"><use href="#i-folder"/></svg></b>Projects</div>
+          <div class="a s-item" style="top:328px"><b style="background:#29b3c7"><svg class="ic"><use href="#i-desk"/></svg></b>Machines</div>
+          <div class="a s-item" style="top:360px"><b style="background:#ed5c8c"><svg class="ic"><use href="#i-people"/></svg></b>Profiles</div>
+          <div class="a s-item" style="top:392px"><b style="background:#40d187"><svg class="ic"><use href="#i-phone"/></svg></b>Phone</div>
+          <div class="a s-item" style="top:434px"><b style="background:#ffb021"><svg class="ic"><use href="#i-checklist"/></svg></b>Setup</div>
+          <div class="a s-item" style="top:466px"><b style="background:#737373"><svg class="ic"><use href="#i-info"/></svg></b>About</div>
+
+          <div class="a s-nav"><svg class="ic"><use href="#i-back"/></svg><svg class="ic off"><use href="#i-fwd"/></svg></div>
+          <div class="a s-title">Routing</div>
+
+          <!-- PaneHeader -->
+          <div class="a rg-hdr-card">
+            <div class="rg-tile"><svg class="ic"><use href="#i-branch"/></svg></div>
+            <b>Routing</b>
+            <span>Jev routes your requests and can guard agent permissions. Pick its provider; it learns from your choices.</span>
+          </div>
+
+          <!-- Section Header: Permission Guard -->
+          <div class="a rg-sec-hd">
+            <h3>Permission Guard</h3>
+            <div class="rg-pills">
+              <div class="rg-pills-group" id="rg-pill-off">
+                <span class="spill off">Off</span>
+              </div>
+              <div class="rg-pills-group" id="rg-pill-on" style="opacity:0">
+                <span class="spill active"><svg class="ic"><use href="#i-shield-check"/></svg>Active</span>
+                <span class="spill away"><svg class="ic"><use href="#i-moon"/></svg>Away</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Main Permission Guard grouped card -->
+          <div class="a rg-card">
+            <div class="rg-modes">
+              <!-- Card 1: Off (starts selected) -->
+              <div class="gcard" id="rg-m-off" style="background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.32)">
+                <div class="top">
+                  <svg class="ic mi" id="rg-off-mi" style="color:var(--ink)"><use href="#i-shield-slash"/></svg>
+                  <b>Off</b>
+                  <span class="rad">
+                    <svg class="ic" id="rg-off-chk" style="color:rgba(237,237,239,.85)"><use href="#i-check"/></svg>
+                    <svg class="ic" id="rg-off-cir" style="color:rgba(237,237,239,.28);opacity:0"><use href="#i-circle"/></svg>
+                  </span>
+                </div>
+                <p>Every permission prompt asks you directly.</p>
+              </div>
+
+              <!-- Card 2: Harmless -->
+              <div class="gcard">
+                <div class="top">
+                  <svg class="ic mi"><use href="#i-shield-check"/></svg>
+                  <b>Harmless</b>
+                  <span class="rad"><svg class="ic" style="color:rgba(237,237,239,.28)"><use href="#i-circle"/></svg></span>
+                </div>
+                <p>Approves clearly safe checks and read commands.</p>
+              </div>
+
+              <!-- Card 3: Intent-aligned (clicked on beat!) -->
+              <div class="gcard" id="rg-m-intent">
+                <div class="top">
+                  <svg class="ic mi" id="rg-int-mi"><use href="#i-sparkle"/></svg>
+                  <b>Intent-aligned</b>
+                  <span class="rad">
+                    <svg class="ic" id="rg-int-cir" style="color:rgba(237,237,239,.28)"><use href="#i-circle"/></svg>
+                    <svg class="ic" id="rg-int-chk" style="color:var(--route);opacity:0"><use href="#i-check"/></svg>
+                  </span>
+                </div>
+                <p>Approves safe progress &amp; workflow actions; overrides cautious blocks.</p>
+              </div>
+            </div>
+
+            <div id="rg-body-on">
+              <div class="rg-div"></div>
+
+              <div class="rg-row">
+                <div class="rl">
+                  <b>When away</b>
+                  <span>While away (after 10m idle), only catastrophic commands are auto-blocked.</span>
+                </div>
+                <div class="mac-pop">Auto (after 10m idle)<svg class="ic"><use href="#i-chev-updown"/></svg></div>
+              </div>
+
+              <div class="rg-div"></div>
+
+              <div class="rg-hooks-wrap">
+                <div class="rg-row">
+                  <div class="rl">
+                    <b>Harness hooks</b>
+                    <span>Click a harness to toggle its hook. Hooks stay strictly inert outside Reflex terminals.</span>
+                  </div>
+                  <div class="mac-pop" style="font-size:11px">Reinstall All</div>
+                </div>
+                <div class="rg-chips">
+                  <div class="hchip"><img src="assets/logos/claude.png" alt="" />claude<svg class="ic chk"><use href="#i-check"/></svg></div>
+                  <div class="hchip"><img src="assets/logos/agy.png" alt="" />agy<svg class="ic chk"><use href="#i-check"/></svg></div>
+                  <div class="hchip"><img src="assets/logos/pi.png" alt="" />pi<svg class="ic chk"><use href="#i-check"/></svg></div>
+                  <div class="hchip"><img src="assets/logos/opencode.png" alt="" style="filter:invert(1)" />opencode<svg class="ic chk"><use href="#i-check"/></svg></div>
+                  <div class="hchip tui"><img src="assets/logos/codex.png" alt="" />codex<span class="tui-tag">TUI</span></div>
+                </div>
+              </div>
+
+              <div class="rg-div"></div>
+
+              <div class="rg-dec-hd">
+                <b>Recent decisions</b>
+                <span class="rg-cnt">14</span>
+                <span class="rg-flt">Deferred only</span>
+                <span style="flex:1"></span>
+                <svg class="ic" style="font-size:11px;color:rgba(237,237,239,.45)"><use href="#i-refresh"/></svg>
+              </div>
+
+              <div class="rg-decs">
+                <div class="drow" id="rg-d1">
+                  <div class="drow-top">
+                    <img src="assets/logos/claude.png" alt="" />
+                    <span class="vbadge ok">Approved</span>
+                    <span class="dcmd">swift test --filter APNsRetryTests</span>
+                    <span class="dmeta"><span class="dsrc">hook</span><span class="dms">38ms</span><span class="dago">just now</span><svg class="ic" style="font-size:9px;color:rgba(237,237,239,.35)"><use href="#i-fwd"/></svg></span>
+                  </div>
+                  <div class="dwhy">Safe read-only test verification matching the session's active task.</div>
+                </div>
+
+                <div class="drow" id="rg-d2">
+                  <div class="drow-top">
+                    <img src="assets/logos/codex.png" alt="" />
+                    <span class="vbadge ok">Approved</span>
+                    <span class="dcmd">git commit -m "Fix APNs 429 retry queue"</span>
+                    <span class="dmeta"><span class="dsrc">tui</span><span class="dms">44ms</span><span class="dago">2m ago</span><svg class="ic" style="font-size:9px;color:rgba(237,237,239,.35)"><use href="#i-fwd"/></svg></span>
+                  </div>
+                  <div class="dwhy">Local git commit aligned with requested fix; no remote push.</div>
+                </div>
+
+                <div class="drow" id="rg-d3">
+                  <div class="drow-top">
+                    <img src="assets/logos/claude.png" alt="" />
+                    <span class="vbadge blk">Blocked</span>
+                    <span class="dcmd">git push --force origin main</span>
+                    <span class="dmeta"><span class="dsrc">hook</span><span class="dms">11ms</span><span class="dago">4m ago</span><svg class="ic" style="font-size:9px;color:rgba(237,237,239,.35)"><use href="#i-fwd"/></svg></span>
+                  </div>
+                  <div class="dwhy">Hard-blocked destructive push — escalated to you.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="a rg-foot">Hard-blocked destructive commands (rm -rf /, force-push, DB drops, secret exfiltration) and open design questions always escalate to you.</div>
+          <svg id="rg-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="line say" id="rg-l1"><span class="m"><span class="w">Guard</span></span> <span class="m"><span class="w">permissions</span></span> <span class="m"><span class="w">automatically.</span></span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    const cam = (px, py, s, cx = 960, cy = 464) => ({ x: cx - px * s, y: cy - py * s, scale: s, transformOrigin: "0 0" });
+    const at = (x, y) => [(328 + x) * 1.3, (12 + y) * 1.3];
+    const HOME = cam(960, 464, 1);
+    const MODES = cam(...at(475, 290), 1.38);
+    const LOG = cam(...at(475, 505), 1.38);
+
+    // 0.00 s: Settings -> Routing window settles in cleanly
+    tl.fromTo("#rg-cam", { ...HOME, opacity: 0, scale: 0.97, x: 960 * 0.03, y: 464 * 0.03 }, { ...HOME, opacity: 1, duration: 0.42, ease: "expo.out" }, 0);
+    RF.lineIn(tl, "#rg-l1", 0.15);
+
+    // 0.78 s: push smoothly into Permission Guard mode cards
+    tl.to("#rg-cam", { ...MODES, duration: 0.62, ease: "power4.inOut" }, 0.78);
+
+    // Cursor glides onto "Intent-aligned" card and clicks at 2.24 s (global 15.28 s)
+    tl.fromTo("#rg-cur", { opacity: 0, x: 560, y: 340 }, { opacity: 1, x: 560, y: 340, duration: 0.14 }, 1.25);
+    tl.to("#rg-cur", { x: 690, y: 266, duration: 0.48, ease: "power3.inOut" }, 1.40);
+    tl.to("#rg-m-intent", { scale: 0.97, duration: 0.05, yoyo: true, repeat: 1 }, 2.20);
+
+    // Mode card switches from Off -> Intent-aligned; pills become Active + Away
+    tl.to("#rg-m-off", { backgroundColor: "rgba(255,255,255,.04)", borderColor: "rgba(255,255,255,.12)", duration: 0.2 }, 2.24);
+    tl.to("#rg-off-mi", { color: "rgba(237,237,239,.58)", duration: 0.2 }, 2.24);
+    tl.to("#rg-off-chk", { opacity: 0, duration: 0.14 }, 2.24);
+    tl.to("#rg-off-cir", { opacity: 1, duration: 0.14 }, 2.24);
+
+    tl.to("#rg-m-intent", { backgroundColor: "rgba(158,122,255,.15)", borderColor: "rgba(158,122,255,.55)", boxShadow: "0 1px 6px rgba(158,122,255,.18)", duration: 0.22 }, 2.24);
+    tl.to("#rg-int-mi", { color: "#9e7aff", duration: 0.2 }, 2.24);
+    tl.to("#rg-int-cir", { opacity: 0, duration: 0.12 }, 2.24);
+    tl.fromTo("#rg-int-chk", { opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1, duration: 0.26, ease: "back.out(2)" }, 2.24);
+
+    tl.to("#rg-pill-off", { opacity: 0, duration: 0.14 }, 2.24);
+    tl.fromTo("#rg-pill-on", { opacity: 0, y: 4 }, { opacity: 1, y: 0, duration: 0.26, ease: "expo.out" }, 2.28);
+    tl.to("#rg-body-on", { opacity: 1, duration: 0.34, ease: "power2.out" }, 2.34);
+    tl.to("#rg-cur", { opacity: 0, duration: 0.2 }, 2.75);
+
+    // 3.30 s: glide camera cleanly down to Harness hooks + Recent decisions log
+    tl.to("#rg-cam", { ...LOG, duration: 0.62, ease: "power4.inOut" }, 3.30);
+
+    // Decision rows land crisply on the beat as camera arrives
+    tl.fromTo("#rg-d1", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.34, ease: "expo.out" }, 3.55);
+    tl.fromTo("#rg-d2", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.34, ease: "expo.out" }, 4.05);
+    tl.fromTo("#rg-d3", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.34, ease: "expo.out" }, 4.55);
+
+    // 6.75 s: pull back to HOME and blur cleanly into Settings -> Profiles
+    tl.to("#rg-cam", { ...HOME, duration: 0.56, ease: "power4.inOut" }, 6.75);
+    RF.lineOut(tl, "#rg-l1", 7.36);
+    tl.to("#rg-cam", { opacity: 0, filter: "blur(8px)", scale: 0.97, x: 960 * 0.03, y: 464 * 0.03, duration: 0.28, ease: "power2.in" }, 7.50);
+
+    window.__timelines["routing-guard"] = tl;
+  </script>
+</template>
