@@ -1379,8 +1379,22 @@ export class Daemon {
     }
 
     // Static assets under web/ (supports binary files: PNG, ICO, SVG, WOFF2, JSON)
-    // plus harness logos at /logos/<name>.png.
+    // plus harness logos at /logos/<name>.png and terminal fonts at /fonts/<name>.woff2.
     if (!pathname.startsWith('/api/')) {
+      const fontMatch = /^\/fonts\/([a-z0-9._-]+\.woff2)$/.exec(pathname)
+      if (fontMatch) {
+        const fontFile = Bun.file(join(this.cfg.web, 'fonts', fontMatch[1]!))
+        if (await fontFile.exists()) {
+          return new Response(fontFile, {
+            status: 200,
+            headers: {
+              'content-type': 'font/woff2',
+              'cache-control': 'public, max-age=31536000, immutable',
+            },
+          })
+        }
+        return new Response('not found', {status: 404})
+      }
       const logoMatch = /^\/logos\/([a-z0-9_-]+\.png)$/.exec(pathname)
       if (logoMatch) {
         const logoName = logoMatch[1]!

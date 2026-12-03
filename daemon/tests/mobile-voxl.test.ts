@@ -1789,4 +1789,209 @@ describe('web client runtime boot smoke tests', () => {
       m2.close()
     }
   })
+
+  test('daemon serves bundled terminal & symbol WOFF2 fonts with immutable caching and rejects traversal', async () => {
+    const dataDir = makeTempDir('reflex-fonts-data-')
+    const webDir = resolve(import.meta.dir, '../../web')
+    const daemon = new Daemon(makeCfg(dataDir, webDir))
+    activeDaemons.push(daemon)
+    const dispatch = (path: string): Promise<Response> =>
+      (daemon as unknown as {handleBunFetch(req: Request, srv: unknown): Promise<Response>}).handleBunFetch(
+        new Request(`http://127.0.0.1:4200${path}`),
+        {},
+      )
+
+    const fonts = [
+      'geist-mono-1.7.0.woff2',
+      'geist-mono-italic-1.7.0.woff2',
+      'juliamono-symbols-0.63.2.woff2',
+      'nerd-symbols-3.5.1.woff2',
+    ]
+    for (const f of fonts) {
+      const res = await dispatch(`/fonts/${f}`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('font/woff2')
+      expect(res.headers.get('cache-control')).toContain('immutable')
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      // WOFF2 magic header: "wOF2"
+      expect(String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!)).toBe('wOF2')
+      expect(bytes.byteLength).toBeGreaterThan(10_000)
+    }
+
+    const missing = await dispatch('/fonts/does-not-exist.woff2')
+    expect(missing.status).toBe(404)
+
+    const traversal = await dispatch('/fonts/..%2Findex.html')
+    expect(traversal.status).toBe(404)
+  })
+
+  test('web/term.js loads terminal symbol fonts, enables glyph rescaling, refreshes atlas on font load, and lazily loads Nerd Font PUA', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+    const code = readFileSync(join(webDir, 'term.js'), 'utf8')
+
+    expect(html).toContain('/fonts/geist-mono-1.7.0.woff2')
+    expect(html).toContain('/fonts/juliamono-symbols-0.63.2.woff2')
+    expect(css).toContain('font-family: "Reflex Mono"')
+    expect(css).toContain('font-family: "Reflex Symbols"')
+    expect(css).toContain('font-family: "Reflex Nerd Symbols"')
+
+    let termOpts: any = null
+    let atlasClears = 0
+    let charMeasures = 0
+    let refreshes = 0
+    const fontLoads: Array<{spec: string; text: string}> = []
+    let loadingDoneListener: (() => void) | null = null
+    let removedListener = false
+    const wsMessageListeners: Array<(ev: {data: unknown}) => void> = []
+
+    class FakeTerminal {
+      cols = 80
+      rows = 24
+      options: any
+      buffer = {active: {type: 'normal', viewportY: 0, baseY: 0, length: 24, getLine: () => null}}
+      modes = {mouseTrackingMode: 'none'}
+      unicode = {activeVersion: '6'}
+      _core = {
+        _charSizeService: {
+          measure: () => {
+            charMeasures++
+          },
+        },
+        _renderService: {dimensions: {css: {cell: {width: 7.2, height: 15}}}},
+      }
+      constructor(opts: any) {
+        termOpts = opts
+        this.options = {...opts}
+      }
+      loadAddon() {}
+      open() {}
+      onData() {}
+      onScroll() {}
+      reset() {}
+      resize(c: number, r: number) {
+        this.cols = c
+        this.rows = r
+      }
+      write(_data: unknown, cb?: () => void) {
+        if (cb) cb()
+      }
+      clearTextureAtlas() {
+        atlasClears++
+      }
+      refresh() {
+        refreshes++
+      }
+      dispose() {}
+    }
+
+    class FakeWebSocket {
+      static OPEN = 1
+      readyState = 1
+      binaryType = ''
+      addEventListener(type: string, fn: any) {
+        if (type === 'message') wsMessageListeners.push(fn)
+      }
+      send() {}
+      close() {}
+    }
+
+    const makeEl = () => ({
+      style: {} as Record<string, string>,
+      classList: {add() {}, remove() {}, toggle() {}},
+      getBoundingClientRect: () => ({left: 0, top: 0, width: 390, height: 700}),
+      addEventListener() {},
+      removeEventListener() {},
+    })
+
+    const ctx: any = {
+      console,
+      Math,
+      Number,
+      String,
+      Array,
+      Map,
+      Set,
+      Promise,
+      Uint8Array,
+      ArrayBuffer,
+      URLSearchParams,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      performance: {now: () => 0},
+      location: {protocol: 'http:', host: '127.0.0.1:4200'},
+      navigator: {},
+      ResizeObserver: class {
+        observe() {}
+        disconnect() {}
+      },
+      Terminal: FakeTerminal,
+      WebSocket: FakeWebSocket,
+      document: {
+        visibilityState: 'visible',
+        addEventListener() {},
+        removeEventListener() {},
+        fonts: {
+          load(spec: string, text = '') {
+            fontLoads.push({spec, text})
+            return Promise.resolve([])
+          },
+          addEventListener(type: string, fn: () => void) {
+            if (type === 'loadingdone') loadingDoneListener = fn
+          },
+          removeEventListener(type: string, fn: () => void) {
+            if (type === 'loadingdone' && fn === loadingDoneListener) removedListener = true
+          },
+        },
+      },
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/term.js'})
+    const ctrl = new ctx.ReflexTerminal({
+      stageEl: makeEl(),
+      mountEl: makeEl(),
+      touchEl: makeEl(),
+      getThemeTuple: () => ['#1a1b26', '#c0caf5', '#15161e '.repeat(16).trim()],
+    })
+
+    expect(termOpts.fontFamily).toContain('"Reflex Mono"')
+    expect(termOpts.fontFamily).toContain('"Reflex Symbols"')
+    expect(termOpts.fontFamily).toContain('"Reflex Nerd Symbols"')
+    expect(termOpts.customGlyphs).toBe(true)
+    expect(termOpts.rescaleOverlappingGlyphs).toBe(true)
+
+    // Eager core fonts (Mono + Symbols) loaded immediately; Nerd Font stays lazy until PUA arrives
+    expect(fontLoads.some((f) => f.spec.includes('"Reflex Mono"'))).toBe(true)
+    expect(fontLoads.some((f) => f.spec.includes('"Reflex Symbols"') && f.text.includes('⏺') && f.text.includes('⎿'))).toBe(true)
+    expect(fontLoads.some((f) => f.spec.includes('"Reflex Nerd Symbols"'))).toBe(false)
+
+    await new Promise((r) => setTimeout(r, 60))
+    expect(atlasClears).toBeGreaterThanOrEqual(1)
+    expect(charMeasures).toBeGreaterThanOrEqual(1)
+    expect(refreshes).toBeGreaterThanOrEqual(1)
+
+    // Receiving non-PUA agy/claude glyphs does NOT trigger the 488 KB Nerd Font download
+    ctrl.open('t1')
+    const agyClaudeBytes = new TextEncoder().encode('⏺ Read(web/term.js)\r\n  ⎿  Done ✻ ⛁ ⠋\r\n❯ ')
+    for (const fn of wsMessageListeners) fn({data: agyClaudeBytes.buffer})
+    await new Promise((r) => setTimeout(r, 40))
+    expect(fontLoads.some((f) => f.spec.includes('"Reflex Nerd Symbols"'))).toBe(false)
+
+    // Receiving a Nerd Font PUA glyph lazily triggers Reflex Nerd Symbols load & atlas refresh
+    const clearsBefore = atlasClears
+    const puaBytes = new TextEncoder().encode('main \ue0b0 \uf07b reflex\r\n')
+    for (const fn of wsMessageListeners) fn({data: puaBytes.buffer})
+    await new Promise((r) => setTimeout(r, 60))
+    expect(fontLoads.some((f) => f.spec.includes('"Reflex Nerd Symbols"'))).toBe(true)
+    expect(atlasClears).toBeGreaterThan(clearsBefore)
+
+    ctrl.destroy()
+    expect(removedListener).toBe(true)
+  })
 })

@@ -23,6 +23,28 @@
 
   const URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/g
 
+  const TERM_FONT_FAMILY =
+    '"Reflex Mono", "Reflex Symbols", "Reflex Nerd Symbols", "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, monospace'
+
+  function hasNerdPuaBytes(bytes) {
+    // BMP Private Use Area U+E000..U+F8FF encodes in UTF-8 as:
+    //   0xEE 0x80..0xBF 0x80..0xBF  (U+E000..U+EFFF)
+    //   0xEF 0x80..0xA3 0x80..0xBF  (U+F000..U+F8FF)
+    for (let i = 0; i + 2 < bytes.length; i++) {
+      const b0 = bytes[i]
+      if (b0 === 0xee) {
+        const b1 = bytes[i + 1]
+        const b2 = bytes[i + 2]
+        if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) return true
+      } else if (b0 === 0xef) {
+        const b1 = bytes[i + 1]
+        const b2 = bytes[i + 2]
+        if (b1 >= 0x80 && b1 <= 0xa3 && (b2 & 0xc0) === 0x80) return true
+      }
+    }
+    return false
+  }
+
   function isQueryReply(data) {
     return typeof data === 'string' && data.length > 1 && data.charCodeAt(0) === 0x1b && QUERY_REPLY_RE.test(data)
   }
@@ -111,8 +133,13 @@
       this.pinchStartDist = 0
       this.pinchStartFont = 12
       this.wakeLock = null
+      this._destroyed = false
+      this._fontRefreshTimer = null
+      this._nerdFontRequested = false
+      this._onFontsDone = null
 
       this._initXterm()
+      this._installFontWatch()
       this._installTouch()
       this._installResizeObserver()
       this._onVisibility = () => {
@@ -130,9 +157,11 @@
       const term = new TermCtor({
         cursorBlink: true,
         cursorStyle: 'bar',
-        fontFamily: '"Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, monospace',
+        fontFamily: TERM_FONT_FAMILY,
         fontSize: this.fontSize,
         lineHeight: this.lineHeight,
+        customGlyphs: true,
+        rescaleOverlappingGlyphs: true,
         scrollback: 5000,
         convertEol: false,
         allowProposedApi: true,
@@ -189,6 +218,62 @@
       })
 
       this.term = term
+    }
+
+    _installFontWatch() {
+      const fonts = document.fonts
+      if (!fonts || typeof fonts.load !== 'function') return
+      const px = `${this.fontSize}px`
+      const schedule = () => this._scheduleFontRefresh()
+
+      this._onFontsDone = schedule
+      if (typeof fonts.addEventListener === 'function') {
+        fonts.addEventListener('loadingdone', this._onFontsDone)
+      }
+
+      // Eagerly fetch core monospace + Unicode terminal symbol fonts so WebGL
+      // (whose glyph rasterizer uses a detached canvas) never caches tofu boxes
+      // on mobile Safari/Chrome before @font-face finishes decoding.
+      Promise.allSettled([
+        fonts.load(`400 ${px} "Reflex Mono"`, 'M'),
+        fonts.load(`700 ${px} "Reflex Mono"`, 'M'),
+        fonts.load(`italic 400 ${px} "Reflex Mono"`, 'M'),
+        fonts.load(`400 ${px} "Reflex Symbols"`, '⏺⎿❯⏵✻⠋⛁'),
+      ]).then(schedule)
+    }
+
+    _ensureNerdFontLoaded() {
+      if (this._nerdFontRequested || this._destroyed) return
+      this._nerdFontRequested = true
+      const fonts = document.fonts
+      if (!fonts || typeof fonts.load !== 'function') return
+      fonts.load(`400 ${this.fontSize}px "Reflex Nerd Symbols"`, '\ue0b0\uf07b').then(
+        () => this._scheduleFontRefresh(),
+        () => {},
+      )
+    }
+
+    _scheduleFontRefresh() {
+      if (this._destroyed || !this.term) return
+      if (this._fontRefreshTimer !== null) return
+      this._fontRefreshTimer = setTimeout(() => {
+        this._fontRefreshTimer = null
+        this._refreshForFonts()
+      }, 24)
+    }
+
+    _refreshForFonts() {
+      if (this._destroyed || !this.term) return
+      try {
+        this.term._core?._charSizeService?.measure()
+      } catch {}
+      try {
+        this.term.clearTextureAtlas()
+      } catch {}
+      try {
+        if (this.term.rows > 0) this.term.refresh(0, this.term.rows - 1)
+      } catch {}
+      if (!this.closed) this.refit()
     }
 
     _installResizeObserver() {
@@ -297,7 +382,11 @@
       ws.addEventListener('message', (ev) => {
         if (this.ws !== ws || this.closed) return
         if (ev.data instanceof ArrayBuffer) {
-          this.term.write(new Uint8Array(ev.data))
+          const bytes = new Uint8Array(ev.data)
+          if (!this._nerdFontRequested && hasNerdPuaBytes(bytes)) {
+            this._ensureNerdFontLoaded()
+          }
+          this.term.write(bytes)
           return
         }
         if (typeof ev.data !== 'string') return
@@ -823,6 +912,13 @@
     }
 
     destroy() {
+      this._destroyed = true
+      clearTimeout(this._fontRefreshTimer)
+      this._fontRefreshTimer = null
+      if (this._onFontsDone && document.fonts && typeof document.fonts.removeEventListener === 'function') {
+        document.fonts.removeEventListener('loadingdone', this._onFontsDone)
+      }
+      this._onFontsDone = null
       this.close()
       document.removeEventListener('visibilitychange', this._onVisibility)
       this._ro?.disconnect()

@@ -2,6 +2,40 @@
    Quiet macOS/Raycast neutral surfaces, crisp status colours, zero-flicker
    terminal overlays, Unexpected-Keyboard programmer OSK, and Voxl desktop stage. */
 
+@font-face {
+  font-family: "Reflex Mono";
+  src: url("/fonts/geist-mono-1.7.0.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Reflex Mono";
+  src: url("/fonts/geist-mono-italic-1.7.0.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Reflex Symbols";
+  src: url("/fonts/juliamono-symbols-0.63.2.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0370-03FF, U+2000-2BFF, U+1F780-1F7FF, U+1FB00-1FBFF;
+}
+
+@font-face {
+  font-family: "Reflex Nerd Symbols";
+  src: url("/fonts/nerd-symbols-3.5.1.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+E000-F8FF;
+}
+
 :root {
   --bg: #f4f4f6;
   --surface: #ffffff;
@@ -20,8 +54,8 @@
   --violet: #7856ee;
   --red: #e04349;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --mono: "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Reflex Symbols", sans-serif;
+  --mono: "Reflex Mono", "Reflex Symbols", "Reflex Nerd Symbols", "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --out: cubic-bezier(0.23, 1, 0.32, 1);
   --r: 16px;
   --vvh: 100dvh;

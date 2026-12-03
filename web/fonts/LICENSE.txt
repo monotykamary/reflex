@@ -1,0 +1,24 @@
+Reflex Web Terminal Font Assets — Licenses & Attribution
+
+1. geist-mono-1.7.0.woff2, geist-mono-italic-1.7.0.woff2
+   Geist Mono v1.700 by Vercel (https://vercel.com/font)
+   Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1).
+
+2. juliamono-symbols-0.63.2.woff2
+   Subset of JuliaMono v0.63.2 by Cormullion (https://juliamono.netlify.app/)
+   Contains Greek (U+0370-03FF), terminal symbols/arrows/math/technical/box/
+   block/geometric/dingbat/braille ranges (U+2000-2BFF excluding
+   Emoji_Presentation=Yes and zero-width formatters), Geometric Shapes Extended
+   (U+1F780-1F7FF), and Symbols for Legacy Computing (U+1FB00-1FBFF).
+   Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1).
+
+3. nerd-symbols-3.5.1.woff2
+   BMP Private Use Area symbol subset (U+E000-E00A, U+E0A0-E0D7, U+E200-E2A9,
+   U+E300-E3E3, U+E5FA-E6B7, U+E700-E8EF, U+EA60-EC1E, U+ED00-F2FF,
+   U+F300-F381, U+F400-F533) extracted from BlexMono Nerd Font Mono (Nerd Fonts
+   v3.5.1, https://www.nerdfonts.com/).
+   Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1) and the MIT
+   License (Nerd Fonts patcher / glyph sets).
+
+SIL Open Font License 1.1: https://openfontlicense.org/
+MIT License: https://opensource.org/licenses/MIT
