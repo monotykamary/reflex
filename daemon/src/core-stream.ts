@@ -117,6 +117,8 @@ export class CoreChannel {
 }
 
 export function findHcBinary(home: string): string | null {
+  const override = process.env.REFLEX_TEST_HC
+  if (override && existsSync(override)) return override
   const pathEnv = process.env.PATH ?? ''
   const dirs = [...pathEnv.split(':').filter(Boolean), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
   for (const d of dirs) {
@@ -435,6 +437,11 @@ export class CoreStreamClient {
 
   subscribe(terminal: string): Promise<CoreChannel> {
     return this.openChannel('events.subscribe', {terminal})
+  }
+
+  // Global fact stream for every terminal here and on connected machines.
+  subscribeAll(): Promise<CoreChannel> {
+    return this.openChannel('events.subscribe', {})
   }
 }
 

@@ -13,6 +13,7 @@
 // Terminals are addressed "t7" here and "box/t7" on a machine this core
 // added; the local core answers for both, so every call goes to one socket.
 
+import {existsSync} from 'node:fs'
 import {readText, unixCall} from './host.ts'
 import * as Js from './js.ts'
 import type {J, Res} from './js.ts'
@@ -149,10 +150,45 @@ const downOf = (xs: J[]) => xs.filter((x) => Js.textAt(x, 'state') !== 'connecte
 const fgPid = (t: J) => Js.textOf(Js.path(['foreground', 'pid'], t))
 
 // A harness's own folder: yours, or a profile's (`reflex profile`: Claude's
-// CLAUDE_CONFIG_DIR, pi's agent folder).
-export function harnessDir(home: string, kind: 'claude' | 'pi', profile: string): string {
+// CLAUDE_CONFIG_DIR, pi's PI_CODING_AGENT_DIR, Codex's CODEX_HOME).
+export function harnessDir(home: string, kind: 'claude' | 'pi' | 'codex', profile: string): string {
   if (profile) return home + '/.reflex/profiles/' + kind + '/' + profile + '/' + kind
-  return kind === 'claude' ? home + '/.claude' : home + '/.pi/agent'
+  return kind === 'claude' ? home + '/.claude' : kind === 'pi' ? home + '/.pi/agent' : home + '/.codex'
+}
+
+// Parse `~/.reflex/profiles/defaults` (`<harness> <profile>` per line).
+export function defaultProfileFromText(text: string, kind: string): string {
+  for (const raw of text.split('\n')) {
+    const parts = trim(raw).split(/\s+/)
+    if (parts.length >= 2 && parts[0] === kind && parts[1]) return parts[1]
+  }
+  return ''
+}
+
+// Profile isolation env persisted in herdr-core's `restart_env`, so OSC 7577
+// in-place recovery after a crash or reboot resumes inside the same harness
+// profile (without altering the login shell's HOME).
+export function profileEnv(home: string, m: string, kind: string, profile: string): Array<[string, string]> {
+  if (!isEmpty(m) || isEmpty(home) || isEmpty(profile)) return []
+  if (kind === 'claude') {
+    return [
+      ['CLAUDE_CONFIG_DIR', harnessDir(home, 'claude', profile)],
+      ['REFLEX_HARNESS_PROFILE', 'claude[' + profile + ']'],
+    ]
+  }
+  if (kind === 'pi') {
+    return [
+      ['PI_CODING_AGENT_DIR', harnessDir(home, 'pi', profile)],
+      ['REFLEX_HARNESS_PROFILE', 'pi[' + profile + ']'],
+    ]
+  }
+  if (kind === 'codex') {
+    return [
+      ['CODEX_HOME', harnessDir(home, 'codex', profile)],
+      ['REFLEX_HARNESS_PROFILE', 'codex[' + profile + ']'],
+    ]
+  }
+  return []
 }
 
 export const sessionFile = (home: string, pid: string, profile = ''): string => harnessDir(home, 'claude', profile) + '/sessions/' + pid + '.json'
@@ -240,8 +276,14 @@ const carried = (xs: J[], addr: string, name: string, session: string) =>
       ((!isEmpty(name) && Js.textAt(x, 'name') === name) || (!isEmpty(session) && sameSession(label(x, 'reflex.session'), session))),
   )
 
-const stoppedWant = (all: J[], t: J) =>
-  !isEmpty(lostWhy(t)) && !isEmpty(kindOfAny(t)) && !carried(all, Js.textAt(t, 'address'), Js.textAt(t, 'name'), label(t, 'reflex.session'))
+const stoppedWant = (all: J[], t: J, restarting: ReadonlySet<string>) => {
+  const addr = Js.textAt(t, 'address')
+  // A kept terminal that just emitted `restarted` may still be booting its
+  // OSC 7577 resume command inside the login shell: hold briefly so we never
+  // flash it under Stopped and cause a double-resume.
+  if (!finished(t) && restarting.has(addr)) return false
+  return !isEmpty(lostWhy(t)) && !isEmpty(kindOfAny(t)) && !carried(all, addr, Js.textAt(t, 'name'), label(t, 'reflex.session'))
+}
 
 const stoppedJson = (t: J) =>
   Js.obj([
@@ -256,15 +298,15 @@ const stoppedJson = (t: J) =>
     ...(isEmpty(label(t, 'reflex.profile')) ? [] : [Js.kv('profile', Js.str(label(t, 'reflex.profile')))]),
   ])
 
-export function stoppedOf(r: Res<J>): string {
+export function stoppedOf(r: Res<J>, restarting: ReadonlySet<string> = new Set()): string {
   if (!r.ok) return '{"ok":false,"stopped":[]}'
   const all = Js.asList(Js.get(r.v, 'terminals'))
-  return '{"ok":true,"stopped":' + Js.arr(all.filter((t) => stoppedWant(all, t)).map(stoppedJson)) + '}'
+  return '{"ok":true,"stopped":' + Js.arr(all.filter((t) => stoppedWant(all, t, restarting)).map(stoppedJson)) + '}'
 }
 
 // The agents the core lost, this Mac's and its connected machines', as JSON.
-export async function listStopped(sock: string): Promise<string> {
-  return stoppedOf(await call(sock, 'terminal.list', '{"all":true}', 3000))
+export async function listStopped(sock: string, restarting: ReadonlySet<string> = new Set()): Promise<string> {
+  return stoppedOf(await call(sock, 'terminal.list', '{"all":true}', 3000), restarting)
 }
 
 // Requests
@@ -394,7 +436,24 @@ export function wrap(shell: string, m: string, xs: string[]): string[] {
 // 52), not only to the clipboard of the machine it runs on: herdr-core passes
 // it to Reflex's window, so a copy from another Mac's pi lands on this one.
 // (Claude Code does that already; pi only does it over ssh.)
-export function pRun(shell: string, name: string, m: string, cwd: string, kind: string, session: string, xs: string[], profile = ''): string {
+export function pRun(
+  shell: string,
+  name: string,
+  m: string,
+  cwd: string,
+  kind: string,
+  session: string,
+  xs: string[],
+  profile = '',
+  home = '',
+  envProfile = profile,
+): string {
+  const envEntries = [
+    Js.kv('TERM', Js.str('xterm-256color')),
+    Js.kv('COLORTERM', Js.str('truecolor')),
+    Js.kv('PI_CLIPBOARD_OSC52', Js.str('1')),
+    ...profileEnv(home, m, kind, envProfile).map(([k, v]) => Js.kv(k, Js.str(v))),
+  ]
   return Js.obj([
     Js.kv('name', Js.str(name)),
     Js.kv('cwd', Js.str(cwd)),
@@ -402,9 +461,20 @@ export function pRun(shell: string, name: string, m: string, cwd: string, kind: 
     Js.kv('labels', labels(kind, session, profile)),
     Js.kv('no_parent', 'true'),
     Js.kv('keep', 'true'),
-    Js.kv('env', Js.obj([Js.kv('TERM', Js.str('xterm-256color')), Js.kv('COLORTERM', Js.str('truecolor')), Js.kv('PI_CLIPBOARD_OSC52', Js.str('1'))])),
+    Js.kv('env', Js.obj(envEntries)),
     ...(isEmpty(m) ? [] : [Js.kv('on', Js.str(m))]),
   ])
+}
+
+async function effectiveLocalProfile(home: string, m: string, kind: string, profile: string, pinned: boolean): Promise<string> {
+  if (!isEmpty(m) || isEmpty(home)) return ''
+  if (!isEmpty(profile)) return profile
+  if (pinned || (kind !== 'claude' && kind !== 'pi' && kind !== 'codex')) return ''
+  const r = await readText(home + '/.reflex/profiles/defaults', 65536)
+  if (!r.ok) return ''
+  const def = defaultProfileFromText(r.v, kind)
+  if (!def) return ''
+  return existsSync(harnessDir(home, kind, def)) ? def : ''
 }
 
 // Start an agent in a new terminal, on this Mac or machine m, in cwd (there):
@@ -421,8 +491,10 @@ export async function run(
   text: string,
   profile = '',
   pinned = false,
+  home = '',
 ): Promise<Res<string>> {
-  const r = await call(sock, 'terminal.run', pRun(shell, name, m, cwd, kind, session, profiled(kind, profile, argv(kind, args, text), pinned), profile), 30000)
+  const envProfile = await effectiveLocalProfile(home, m, kind, profile, pinned)
+  const r = await call(sock, 'terminal.run', pRun(shell, name, m, cwd, kind, session, profiled(kind, profile, argv(kind, args, text), pinned), profile, home, envProfile), 30000)
   return r.ok ? Js.done(Js.textAt(r.v, 'address')) : r
 }
 
