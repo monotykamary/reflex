@@ -76,6 +76,7 @@ final class Onboarding: ObservableObject {
     @Published var ping: Ping = .idle
     @Published var installed: Set<String> = []
     @Published var folders: [FolderInfo] = []
+    @Published var coreMachines: [CoreMachines.Machine] = CoreMachines.listed ? CoreMachines.known : []
     @Published var trusted = false
     @Published var triedHotkey = false
     @Published var triedEdge = false
@@ -144,7 +145,71 @@ final class Onboarding: ObservableObject {
         if s == .jev { askLatest() }
         if s == .projects || s == .jev { Task { await loadFolders() } }
         if s == .done, !(ping.isOK) { test() }
-        if s == .machines { Machines.shared.refresh() }
+        if s == .machines {
+            Machines.shared.refresh()
+            Task { await loadCoreMachines() }
+        }
+    }
+
+    func loadCoreMachines() async {
+        let fresh = await CoreMachines.list(fresh: 2)
+        guard CoreMachines.listed else { return }
+        if fresh != coreMachines { coreMachines = fresh }
+    }
+
+    struct MachineRowItem: Identifiable, Equatable {
+        let id: String
+        let key: String
+        let title: String
+        let ok: Bool
+        let detail: String
+    }
+
+    nonisolated static func herdrMachineDetail(_ row: MachinesModel.Row) -> String {
+        switch row.link {
+        case .connected: return "connected · ssh \(row.target)"
+        case .off: return "disabled in herdr"
+        case .connecting: return "connecting to \(row.target)…"
+        case .down(let why): return why
+        }
+    }
+
+    nonisolated static func coreMachineDetail(_ m: CoreMachines.Machine) -> String {
+        if m.state == "connected" { return "connected · ssh \(m.target)" }
+        if !m.why.isEmpty { return m.why }
+        switch m.state {
+        case "connecting", "": return "connecting to \(m.target)…"
+        case "needs_login": return "needs login on \(m.target)"
+        case "needs_update": return "needs herdr-core update on \(m.target)"
+        default: return "\(m.state) (\(m.target))"
+        }
+    }
+
+    nonisolated static func machineItems(usesCore: Bool, core: [CoreMachines.Machine], herdr: [MachinesModel.Row]) -> [MachineRowItem] {
+        var items: [MachineRowItem] = []
+        var seen = Set<String>()
+        if usesCore {
+            for m in core {
+                seen.insert(m.name)
+                items.append(MachineRowItem(
+                    id: "core:" + m.name,
+                    key: m.name,
+                    title: m.name,
+                    ok: m.state == "connected",
+                    detail: coreMachineDetail(m)
+                ))
+            }
+        }
+        for r in herdr where !seen.contains(r.key) {
+            items.append(MachineRowItem(
+                id: "herdr:" + r.id,
+                key: r.key,
+                title: r.label,
+                ok: r.link == .connected,
+                detail: herdrMachineDetail(r)
+            ))
+        }
+        return items
     }
 
     func next() { if let n = Step(rawValue: step.rawValue + 1) { go(n) } else { end() } }
@@ -1340,13 +1405,18 @@ struct OnboardingView: View {
                     if access.granted != true { GlassAction("Allow…") { access.allow() } }
                 }
                 .onAppear { access.check() }
-                ForEach(machines.rows) { m in
-                    Check(ok: m.link == .connected, title: m.label,
-                          detail: m.link == .connected ? "connected · ssh \(m.target)" : (m.link == .off ? "disabled in herdr" : "connecting to \(m.target)…")) { EmptyView() }
+                ForEach(onboardingMachines) { m in
+                    Check(ok: m.ok, title: m.title, detail: m.detail) { EmptyView() }
                 }
                 AddMachineView()
                     .padding(14)
                     .pane(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .task {
+                while !Task.isCancelled {
+                    await model.loadCoreMachines()
+                    try? await Task.sleep(for: .seconds(3))
+                }
             }
         case .keys:
             VStack(alignment: .leading, spacing: 10) {
@@ -1379,6 +1449,10 @@ struct OnboardingView: View {
         }
     }
 
+    private var onboardingMachines: [Onboarding.MachineRowItem] {
+        Onboarding.machineItems(usesCore: settings.usesCore, core: model.coreMachines, herdr: machines.rows)
+    }
+
     // MARK: Stage (illustrations)
 
     private var stage: some View {
@@ -1390,7 +1464,7 @@ struct OnboardingView: View {
             case .projects: FoldersIllustration(folders: model.folders)
             case .machines:
                 VStack(spacing: 18) {
-                    MachinesIllustration(rows: machines.rows, agents: store.state.agents)
+                    MachinesIllustration(items: onboardingMachines, agents: store.state.agents)
                     MachineSteps()
                         .padding(14)
                         .frame(width: 340)
@@ -1607,12 +1681,12 @@ private struct FoldersIllustration: View {
 /// This Mac, and the others its agents come from: one curve from it to each,
 /// so the picture reads the same with one other Mac or three.
 private struct MachinesIllustration: View {
-    var rows: [MachinesModel.Row]
+    var items: [Onboarding.MachineRowItem]
     var agents: [AgentInfo]
 
     private var others: [(String, Int, Bool)] {
-        rows.isEmpty ? [("work-laptop", 3, true), ("mac-mini", 1, true)]
-            : rows.prefix(3).map { r in (r.key, agents.filter { $0.machine == r.key }.count, r.link == .connected) }
+        items.isEmpty ? [("work-laptop", 3, true), ("mac-mini", 1, true)]
+            : items.prefix(3).map { r in (r.key, agents.filter { $0.machine == r.key }.count, r.ok) }
     }
 
     var body: some View {
