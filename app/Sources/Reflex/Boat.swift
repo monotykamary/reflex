@@ -31,6 +31,7 @@ enum Sandbox: String, CaseIterable, Identifiable {
         return yes
     }
     @MainActor static var available: [Sandbox] { allCases.filter(\.installed) }
+    @MainActor static func resetCache() { Self.found.removeAll() }
 
     /// The service a machine Reflex made, one shared with this Mac, or any
     /// instabox box added to herdr-core is on: its record's id (bx_..., m_...),

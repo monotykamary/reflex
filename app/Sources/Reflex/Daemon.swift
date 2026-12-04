@@ -54,6 +54,7 @@ final class Daemon: ObservableObject {
         p.waitUntilExit()
         let found = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let extra = ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/.local/bin",
+                     NSHomeDirectory() + "/.ascii/bin",
                      NSHomeDirectory() + "/.cargo/bin", NSHomeDirectory() + "/.bun/bin",
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return ([found] + extra).filter { !$0.isEmpty }.joined(separator: ":")

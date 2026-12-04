@@ -54,6 +54,13 @@ final class Onboarding: ObservableObject {
     @Published var instaboxVersion: String? { didSet { recount() } }
     @Published var instaboxLatest: String? { didSet { recount() } }
     private var instaboxSeen = ""
+    /// boat CLI (optional sandbox provider), when installed.
+    @Published var boatInstalled = false
+    @Published var boatVersion: String? { didSet { recount() } }
+    @Published var boatLatest: String? { didSet { recount() } }
+    private var boatSeen = ""
+    /// True while a release check is in flight.
+    @Published private(set) var checkingUpdates = false
     /// voxl (optional remote desktop streaming sidecar, `tembo/voxl`).
     @Published var voxlInstalled = false
     @Published var voxlVersion: String?
@@ -71,7 +78,7 @@ final class Onboarding: ObservableObject {
     var micAllowed: Bool { micStatus == .authorized }
     var cameraAllowed: Bool { cameraStatus == .authorized }
     private var voxlSeen = ""
-    /// What's out for herdr, jev-fabric, and instabox, for the reminders beside Reflex's own.
+    /// What's out for herdr, jev-fabric, instabox, and boat, for the reminders beside Reflex's own.
     @Published private(set) var updates: [ToolUpdate] = []
     @Published var ping: Ping = .idle
     @Published var installed: Set<String> = []
@@ -457,22 +464,11 @@ final class Onboarding: ObservableObject {
     /// The oldest jev-fabric a provider works with.
     static func jevMinimum(_ provider: String) -> String? { provider == "subq" ? "0.7.0" : nil }
 
-    private static func older(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedAscending }
+    private static func older(_ a: String, than b: String) -> Bool { CLIUpdates.isOlder(a, than: b) }
 
     /// What `--version` says, down to its number.
     nonisolated static func version(of path: String, _ args: [String] = ["--", "--version"], env: [String: String]? = nil) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        let out = Pipe()
-        p.standardInput = FileHandle.nullDevice
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        if let env { p.environment = env }
-        guard (try? p.run()) != nil else { return nil }
-        let said = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        p.waitUntilExit()
-        return said.firstMatch(of: #/\d+\.\d+\.\d+/#).map { String($0.output) }
+        CLIUpdates.readVersion(of: path, args: args, env: env)
     }
 
     /// Read again only when the binary changed (an update swaps a symlink).
@@ -489,17 +485,40 @@ final class Onboarding: ObservableObject {
         }
     }
 
-    /// Ask for the newest releases, at most once an hour: GitHub answers
-    /// jev-fabric's /releases/latest with a redirect to that tag, and herdr
-    /// publishes latest.json (what `herdr update` reads).
+    /// Ask for the newest releases, at most once an hour (or after 60 s when
+    /// an installed tool still has no known latest version): GitHub answers
+    /// jev-fabric's /releases/latest with a redirect to that tag, herdr and
+    /// herdr-core publish latest.json, instabox publishes on npm, and boat
+    /// serves /api/boat/cli/version.
     func askLatest(force: Bool = false) {
-        guard force || Date().timeIntervalSince(latestAsked) > 3600 else { return }
+        let elapsed = Date().timeIntervalSince(latestAsked)
+        let missing = (jevInstalled && jevLatest == nil)
+            || (herdrInstalled && herdrLatest == nil)
+            || (coreInstalled && coreLatest == nil)
+            || (instaboxInstalled && instaboxLatest == nil)
+            || (boatInstalled && boatLatest == nil)
+        guard force || elapsed > 3600 || (missing && elapsed > 60) else { return }
         latestAsked = Date()
+        let checkJev = jevInstalled
+        let checkHerdr = herdrInstalled
+        let checkCore = coreInstalled
+        let checkInstabox = instaboxInstalled
+        let checkBoat = boatInstalled
+        let env = Daemon.shared.childEnvironment()
+        checkingUpdates = true
         Task {
-            if jevInstalled, let v = await Onboarding.jevRelease() { jevLatest = v }
-            if herdrInstalled, let v = await Onboarding.herdrRelease() { herdrLatest = v }
-            if coreInstalled, let v = await Onboarding.coreRelease() { coreLatest = v }
-            if instaboxInstalled, let v = await Onboarding.instaboxRelease() { instaboxLatest = v }
+            defer { self.checkingUpdates = false }
+            async let jv: String? = checkJev ? Onboarding.jevRelease() : nil
+            async let hv: String? = checkHerdr ? Onboarding.herdrRelease() : nil
+            async let cv: String? = checkCore ? Onboarding.coreRelease() : nil
+            async let iv: String? = checkInstabox ? Onboarding.instaboxRelease(env: env) : nil
+            async let bv: String? = checkBoat ? Onboarding.boatRelease(env: env) : nil
+            let (j, h, c, i, b) = await (jv, hv, cv, iv, bv)
+            if let j { jevLatest = j }
+            if let h { herdrLatest = h }
+            if let c { coreLatest = c }
+            if let i { instaboxLatest = i }
+            if let b { boatLatest = b }
         }
     }
 
@@ -507,10 +526,8 @@ final class Onboarding: ObservableObject {
     nonisolated static func coreRelease() async -> String? {
         var r = URLRequest(url: URL(string: "https://releases.herdr.dev/core/latest.json")!)
         r.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: r),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let v = json["version"] as? String, v.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
-        return v
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return CLIUpdates.parseReleaseJSON(data)
     }
 
     nonisolated static func jevRelease() async -> String? {
@@ -525,30 +542,38 @@ final class Onboarding: ObservableObject {
     nonisolated static func herdrRelease() async -> String? {
         var r = URLRequest(url: URL(string: "https://herdr.dev/latest.json")!)
         r.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: r),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let v = json["version"] as? String, v.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
-        return v
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return CLIUpdates.parseReleaseJSON(data)
     }
 
-    nonisolated static func instaboxRelease() async -> String? {
-        var r = URLRequest(url: URL(string: "https://registry.npmjs.org/instabox/latest")!)
+    nonisolated static func instaboxRelease(env: [String: String] = ProcessInfo.processInfo.environment) async -> String? {
+        guard let url = CLIUpdates.instaboxReleaseURL(env: env) else { return nil }
+        var r = URLRequest(url: url)
         r.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: r),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let v = json["version"] as? String, v.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
-        return v
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return CLIUpdates.parseReleaseJSON(data)
+    }
+
+    nonisolated static func boatRelease(env: [String: String] = ProcessInfo.processInfo.environment) async -> String? {
+        guard let url = CLIUpdates.boatReleaseURL(env: env) else { return nil }
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return CLIUpdates.parseReleaseJSON(data)
     }
 
     private func readInstaboxVersion() {
         guard let path = Onboarding.path(of: Tool.instabox.rawValue) else { instaboxSeen = ""; instaboxVersion = nil; return }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        let date = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date
-        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0)"
+        let attrs = try? FileManager.default.attributesOfItem(atPath: real)
+        let date = attrs?[.modificationDate] as? Date
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0) \(size)"
         guard seen != instaboxSeen else { return }
         instaboxSeen = seen
         var env = Daemon.shared.childEnvironment()
         env["INSTABOX_NO_UPDATE_CHECK"] = "1"
+        env["INSTABOX_NO_TELEMETRY"] = "1"
         let childEnv = env
         Task {
             let v = await Blocking.run { Onboarding.version(of: real, ["version"], env: childEnv) }
@@ -561,15 +586,81 @@ final class Onboarding: ObservableObject {
         return Onboarding.older(v, than: l)
     }
 
+    /// What the instabox row says once it is installed.
+    var instaboxDetail: String? {
+        if working == Tool.instabox.rawValue { return instaboxInstalled ? "Updating…" : "Installing…" }
+        if let why = failures[Tool.instabox.rawValue] { return instaboxInstalled ? "Didn't update: \(why)" : "Didn't install: \(why)" }
+        guard let v = instaboxVersion else { return instaboxInstalled ? "Installed." : nil }
+        if instaboxBehind, let l = instaboxLatest { return "This is \(v); \(l) is out." }
+        return "Version \(v)."
+    }
+
     func updateInstabox() {
         guard working == nil else { return }
         let before = instaboxVersion
-        run(Tool.instabox.rawValue, "instabox update") {
+        let bin = Onboarding.path(of: Tool.instabox.rawValue) ?? "instabox"
+        let quoted = bin.replacingOccurrences(of: "'", with: "'\\''")
+        run(Tool.instabox.rawValue, "'\(quoted)' update") {
+            Sandbox.resetCache()
             guard let path = Onboarding.path(of: Tool.instabox.rawValue) else { return "It ran, but instabox isn't on PATH." }
             var env = Daemon.shared.childEnvironment()
             env["INSTABOX_NO_UPDATE_CHECK"] = "1"
-            if let before, Onboarding.version(of: path, ["version"], env: env) == before, before != self.instaboxLatest {
+            env["INSTABOX_NO_TELEMETRY"] = "1"
+            let now = Onboarding.version(of: path, ["version"], env: env)
+            if let now { self.instaboxVersion = now }
+            if let before, now == before, before != self.instaboxLatest {
                 return "It ran, but instabox is still \(before)."
+            }
+            return nil
+        }
+    }
+
+    private func readBoatVersion() {
+        guard let path = Onboarding.path(of: Tool.boat.rawValue) else { boatSeen = ""; boatVersion = nil; return }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let attrs = try? FileManager.default.attributesOfItem(atPath: real)
+        let date = attrs?[.modificationDate] as? Date
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0) \(size)"
+        guard seen != boatSeen else { return }
+        boatSeen = seen
+        var env = Daemon.shared.childEnvironment()
+        env["BOAT_NO_UPDATE"] = "1"
+        let childEnv = env
+        Task {
+            let v = await Blocking.run { Onboarding.version(of: real, ["--no-update", "--version"], env: childEnv) }
+            await MainActor.run { if self.boatSeen == seen { self.boatVersion = v } }
+        }
+    }
+
+    var boatBehind: Bool {
+        guard let v = boatVersion, let l = boatLatest else { return false }
+        return Onboarding.older(v, than: l)
+    }
+
+    /// What the boat row says once it is installed.
+    var boatDetail: String? {
+        if working == Tool.boat.rawValue { return "Updating…" }
+        if let why = failures[Tool.boat.rawValue] { return "Didn't update: \(why)" }
+        guard let v = boatVersion else { return boatInstalled ? "Installed." : nil }
+        if boatBehind, let l = boatLatest { return "This is \(v); \(l) is out." }
+        return "Version \(v)."
+    }
+
+    func updateBoat() {
+        guard working == nil else { return }
+        let before = boatVersion
+        let bin = Onboarding.path(of: Tool.boat.rawValue) ?? "boat"
+        let quoted = bin.replacingOccurrences(of: "'", with: "'\\''")
+        run(Tool.boat.rawValue, "unset BOAT_NO_UPDATE; '\(quoted)' self-update") {
+            Sandbox.resetCache()
+            guard let path = Onboarding.path(of: Tool.boat.rawValue) else { return "It ran, but boat isn't on PATH." }
+            var env = Daemon.shared.childEnvironment()
+            env["BOAT_NO_UPDATE"] = "1"
+            let now = Onboarding.version(of: path, ["--no-update", "--version"], env: env)
+            if let now { self.boatVersion = now }
+            if let before, now == before, before != self.boatLatest {
+                return "It ran, but boat is still \(before)."
             }
             return nil
         }
@@ -729,6 +820,7 @@ final class Onboarding: ObservableObject {
         else if herdrRestartDue, let v = herdrVersion { next.append(ToolUpdate(tool: .herdr, version: v, restart: true)) }
         if jevBehind, let l = jevLatest { next.append(ToolUpdate(tool: .jev, version: l, restart: false)) }
         if instaboxBehind, let l = instaboxLatest { next.append(ToolUpdate(tool: .instabox, version: l, restart: false)) }
+        if boatBehind, let l = boatLatest { next.append(ToolUpdate(tool: .boat, version: l, restart: false)) }
         if next != updates { updates = next }
     }
 
@@ -737,7 +829,27 @@ final class Onboarding: ObservableObject {
         else if u.tool == .core { updateCore() }
         else if u.tool == .herdr { updateHerdr() }
         else if u.tool == .instabox { updateInstabox() }
+        else if u.tool == .boat { updateBoat() }
         else { install(.jev) }
+    }
+
+    func updateDetail(for u: ToolUpdate) -> String? {
+        switch u.tool {
+        case .core: return coreDetail
+        case .herdr: return herdrDetail
+        case .jev: return jevDetail
+        case .instabox: return instaboxDetail
+        case .boat: return boatDetail
+        case .voxl: return voxlDetail
+        }
+    }
+
+    func isUpdating(_ u: ToolUpdate) -> Bool {
+        working == u.tool.rawValue || (u.restart && working == "herdr-restart")
+    }
+
+    func failure(for u: ToolUpdate) -> String? {
+        u.restart ? failures["herdr-restart"] : failures[u.tool.rawValue]
     }
 
     /// herdr's own updater. It replaces the binary; the running server
@@ -804,9 +916,12 @@ final class Onboarding: ObservableObject {
         return "Version \(v)."
     }
 
-    /// The install button's word: an installed jev-fabric is updated.
+    /// The install button's word: an installed tool is updated.
     func installLabel(_ tool: Tool) -> String {
-        let update = (tool == .jev && jevVersion != nil) || (tool == .core && coreVersion != nil)
+        let update = (tool == .jev && jevVersion != nil)
+            || (tool == .core && coreVersion != nil)
+            || (tool == .instabox && instaboxInstalled)
+            || (tool == .boat && boatInstalled)
         if working == tool.rawValue { return update ? "Updating…" : "Installing…" }
         if failures[tool.rawValue] != nil { return "Try Again" }
         return update ? "Update" : "Install"
@@ -821,6 +936,7 @@ final class Onboarding: ObservableObject {
         } else if coreRunning { coreRunning = false }
         jevInstalled = Onboarding.which("jev-fabric")
         instaboxInstalled = Onboarding.which("instabox")
+        boatInstalled = Onboarding.which("boat")
         voxlInstalled = Onboarding.voxlPath() != nil
         screenRecording = CGPreflightScreenCaptureAccess()
         blackHoleDeviceName = Onboarding.detectLoopbackAudioDevice()
@@ -832,6 +948,7 @@ final class Onboarding: ObservableObject {
         readHerdrVersion()
         readCoreVersion()
         readInstaboxVersion()
+        readBoatVersion()
         readVoxlVersion()
         installed = Set(Onboarding.harnesses.filter { Onboarding.which($0) })
         let home = NSHomeDirectory()
@@ -902,25 +1019,37 @@ final class Onboarding: ObservableObject {
         }
     }
 
-    /// The two things Reflex needs and does not ship. Each has its own
-    /// installer: it checks its download and puts one binary in ~/.local/bin,
-    /// with no password asked. Reflex runs that for you.
+    /// External CLIs Reflex works with and does not bundle. Each has its own
+    /// installer (and self-updater where supported). Reflex runs that for you.
     enum Tool: String {
-        case core = "herdr-core", herdr, jev = "jev-fabric", instabox, voxl
+        case core = "herdr-core", herdr, jev = "jev-fabric", instabox, boat, voxl
         var command: String {
             switch self {
             case .core: return "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
             case .herdr: return "curl -fsSL https://herdr.dev/install.sh | sh"
             case .jev: return "curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh"
-            case .instabox: return "instabox update"
+            case .instabox: return "curl -fsSL https://instabox.sh/install.sh | sh"
+            case .boat: return "curl -fsSL https://boat.dev/install | sh"
             case .voxl: return "brew install x264 opus pkgconf esbuild && cargo install voxl-server"
+            }
+        }
+        /// The command that updates an already-installed copy.
+        var updateCommand: String {
+            switch self {
+            case .core: return "hc update"
+            case .herdr: return "herdr update"
+            case .jev: return command
+            case .instabox: return "instabox update"
+            case .boat: return "boat self-update"
+            case .voxl: return command
             }
         }
         /// Where its installer comes from, in a word.
         var source: String {
             switch self {
             case .jev: return "GitHub"
-            case .instabox: return "npm"
+            case .instabox: return "instabox.sh"
+            case .boat: return "boat.dev"
             case .voxl: return "Homebrew & crates.io"
             case .core, .herdr: return "herdr.dev"
             }
@@ -937,6 +1066,7 @@ final class Onboarding: ObservableObject {
         let before = tool == .jev ? jevVersion : nil
         let timeout: TimeInterval = tool == .voxl ? 480 : 180
         run(tool.rawValue, "set -o pipefail; " + tool.command, timeout: timeout) { [weak self] in
+            if tool == .instabox || tool == .boat { Sandbox.resetCache() }
             let resolved: String? = switch tool {
             case .core: HerdrCore.binary(Daemon.shared.childEnvironment())
             case .voxl: Onboarding.voxlPath()
@@ -945,9 +1075,11 @@ final class Onboarding: ObservableObject {
             guard let path = resolved else {
                 return tool == .voxl
                     ? "It ran, but voxl wasn't found in ~/.cargo/bin or PATH."
-                    : "It ran, but \(tool.rawValue) isn't in ~/.local/bin."
+                    : "It ran, but \(tool.rawValue) wasn't found on PATH."
             }
-            guard tool == .jev else { return nil }  // herdr, herdr-core, voxl: picked up on demand.
+            if tool == .instabox, self?.instaboxLatest == nil { self?.askLatest(force: true) }
+            if tool == .boat, self?.boatLatest == nil { self?.askLatest(force: true) }
+            guard tool == .jev else { return nil }  // herdr, herdr-core, instabox, boat, voxl: picked up on demand.
             guard let before else { self?.test(); return nil }
             // Another copy earlier on the PATH would still be the one in use.
             if Onboarding.version(of: path) == before {
@@ -968,6 +1100,12 @@ final class Onboarding: ObservableObject {
         if tool == .voxl {
             return "Optional Parsec replacement: runs voxl-server on demand behind Reflex's Tailscale HTTPS auth. Needs Homebrew and Rust (cargo)."
         }
+        if tool == .instabox {
+            return "Optional cloud sandbox CLI. Install runs its installer from instabox.sh, into ~/.local/bin."
+        }
+        if tool == .boat {
+            return "Optional boat.dev sandbox CLI."
+        }
         return "Install runs its installer from \(tool.source), into ~/.local/bin."
     }
 
@@ -978,31 +1116,7 @@ final class Onboarding: ObservableObject {
         failures[label] = nil
         let env = Daemon.shared.childEnvironment()
         Task {
-          let failed = await Blocking.run { () -> String? in
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = ["-c", command]
-            p.environment = env
-            p.standardOutput = FileHandle.nullDevice
-            let err = Pipe()
-            p.standardError = err
-            var why: String?
-            do {
-                try p.run()
-                // An installer that hangs (no network) is stopped, not waited on forever.
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } }
-                let said = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                p.waitUntilExit()
-                if p.terminationStatus != 0 {
-                    // Its last words, without the terminal colours or the ✗ in front.
-                    let plain = said.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
-                    let marks = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "✗!>"))
-                    let last = plain.split(separator: "\n").map { $0.trimmingCharacters(in: marks) }.last { !$0.isEmpty }
-                    why = last.map { String($0.prefix(160)) } ?? "it stopped with status \(p.terminationStatus)."
-                }
-            } catch { why = error.localizedDescription }
-            return why
-          }
+            let failed = await Blocking.run { CLIUpdates.runCommand(command, env: env, timeout: timeout) }
             await MainActor.run {
                 self.working = nil
                 self.refresh()
@@ -2025,7 +2139,8 @@ private extension View {
     }
 }
 
-/// A newer herdr or jev-fabric, or a herdr installed but not yet running.
+/// A newer herdr-core, herdr, jev-fabric, instabox or boat, or a herdr
+/// installed but not yet running.
 struct ToolUpdate: Equatable, Identifiable {
     var tool: Onboarding.Tool
     var version: String

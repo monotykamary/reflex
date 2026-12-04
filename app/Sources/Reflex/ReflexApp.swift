@@ -158,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Onboarding.shared.$updates.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateStatusTitle() }
         }.store(in: &bag)
+        Onboarding.shared.$working.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateStatusTitle() }
+        }.store(in: &bag)
         MenuBarModel.shared.$size.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.placeMenuPanel() }
         }.store(in: &bag)
@@ -359,6 +362,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusMenu: NSMenu?
     private var updateItem: NSMenuItem?
+    private var settingsItem: NSMenuItem?
+    private var toolUpdateItems: [NSMenuItem] = []
 
     private func setupStatusItem() {
         let s = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -371,7 +376,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(item("Ask… (⌥⌥)", #selector(toggleBar), key: ""))
         m.addItem(item("Inbox", #selector(showInbox), key: ""))
         m.addItem(.separator())
-        m.addItem(item("Settings…", #selector(showSettings as () -> Void), key: ""))
+        let settings = item("Settings…", #selector(showSettings as () -> Void), key: "")
+        m.addItem(settings)
+        settingsItem = settings
         if Updater.available {
             let u = item("Check for Updates…", #selector(checkForUpdates), key: "")
             m.addItem(u)
@@ -415,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.image = AppDelegate.statusIcon(update: waiting)
         }
         updateItem?.title = Updater.shared.menuTitle
+        syncStatusToolUpdates()
         let state = Store.shared.state
         guard Settings.shared.menuBar else {
             let n = state.inbox.count
@@ -433,6 +441,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var waitingShown = false
+
+    private func syncStatusToolUpdates() {
+        guard let menu = statusMenu else { return }
+        for mi in toolUpdateItems { menu.removeItem(mi) }
+        toolUpdateItems.removeAll()
+        guard let anchor = updateItem ?? settingsItem else { return }
+        let baseIndex = menu.index(of: anchor)
+        guard baseIndex >= 0 else { return }
+        let o = Onboarding.shared
+        for (offset, u) in o.updates.enumerated() {
+            let busy = o.isUpdating(u)
+            let title = busy ? (u.restart ? "Restarting herdr…" : "Updating \(u.tool.rawValue)…") : u.menuTitle
+            let mi = NSMenuItem(
+                title: title,
+                action: o.working == nil ? #selector(performToolUpdate(_:)) : nil,
+                keyEquivalent: ""
+            )
+            mi.target = self
+            mi.representedObject = u.id
+            menu.insertItem(mi, at: baseIndex + 1 + offset)
+            toolUpdateItems.append(mi)
+        }
+    }
+
+    @objc private func performToolUpdate(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let u = Onboarding.shared.updates.first(where: { $0.id == id }) else { return }
+        Onboarding.shared.perform(u)
+    }
 
     /// Reflex's bolt, with a green dot at its corner while an update waits.
     /// (Drawn, not a template, so the dot keeps its colour; the bolt takes

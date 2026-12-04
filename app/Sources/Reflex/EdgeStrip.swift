@@ -764,7 +764,7 @@ struct Rail: View {
             .raySurface(Capsule())
 
             if updater.pending != nil || !tools.updates.isEmpty {
-                // Reflex's own update first; herdr's and jev-fabric's are in Setup.
+                // Reflex's own update first; CLI updates (herdr-core, herdr, jev-fabric, instabox, boat) are in Setup.
                 RoundButton(help: updater.pending.map { "Update to \($0)" } ?? tools.updates.map(\.title).joined(separator: "\n"),
                             action: { if updater.pending != nil { AppDelegate.current?.checkForUpdates() } else { AppDelegate.current?.showSettings(pane: .setup) } }) {
                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 17)).foregroundStyle(Tone.done)
@@ -890,7 +890,11 @@ struct MoreMenuButton: View {
             menu.addItem(makeItem(Updater.shared.menuTitle) { AppDelegate.current?.checkForUpdates() ?? Updater.check() })
         }
         for u in Onboarding.shared.updates {
-            menu.addItem(makeItem(u.menuTitle) { Onboarding.shared.perform(u) })
+            let busy = Onboarding.shared.isUpdating(u)
+            let title = busy ? (u.restart ? "Restarting herdr…" : "Updating \(u.tool.rawValue)…") : u.menuTitle
+            let mi = makeItem(title) { Onboarding.shared.perform(u) }
+            mi.isEnabled = Onboarding.shared.working == nil
+            menu.addItem(mi)
         }
         menu.addItem(.separator())
         menu.addItem(makeItem("Restart reflexd") { actions.restart() })
