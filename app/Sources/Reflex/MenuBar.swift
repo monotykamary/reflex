@@ -66,7 +66,14 @@ struct MenuBarPanel: View {
                         update("Reflex \(v) is available", "Update…") { close(); Updater.check() }
                     }
                     ForEach(tools.updates) { u in
-                        update(u.title, tools.working == u.tool.rawValue || (u.restart && tools.working == "herdr-restart") ? "Updating…" : u.action) {
+                        let busy = tools.isUpdating(u)
+                        let failed = tools.failure(for: u)
+                        update(
+                            u.title,
+                            busy ? (u.restart ? "Restarting…" : "Updating…") : (failed != nil ? "Try Again" : u.action),
+                            detail: failed,
+                            disabled: tools.working != nil
+                        ) {
                             if u.restart { close() }
                             tools.perform(u)
                         }
@@ -149,12 +156,22 @@ struct MenuBarPanel: View {
     }
 
     /// A version Sparkle found while Reflex was in the background, or a
-    /// newer herdr or jev-fabric.
-    private func update(_ title: String, _ verb: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+    /// newer herdr-core, herdr, jev-fabric, instabox or boat.
+    @ViewBuilder
+    private func update(_ title: String, _ verb: String, detail: String? = nil, disabled: Bool = false, _ run: @escaping () -> Void) -> some View {
+        let button = Button(action: run) {
             HStack(spacing: 8) {
-                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Tone.done)
-                Text(title).foregroundStyle(Ink.text)
+                Image(systemName: detail == nil ? "arrow.down.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(detail == nil ? Tone.done : Tone.blocked)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).foregroundStyle(Ink.text)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Tone.blocked)
+                            .lineLimit(2)
+                    }
+                }
                 Spacer(minLength: 8)
                 Text(verb).foregroundStyle(Ink.dim)
             }
@@ -164,8 +181,16 @@ struct MenuBarPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
-        .raySurface(Capsule())
-        .transition(.surface(reduce: reduce))
+        .disabled(disabled)
+        if detail == nil {
+            button
+                .raySurface(Capsule())
+                .transition(.surface(reduce: reduce))
+        } else {
+            button
+                .raySurface(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .transition(.surface(reduce: reduce))
+        }
     }
 
     private func action(_ symbol: String, _ help: String, badge: Int = 0, _ run: @escaping () -> Void) -> some View {

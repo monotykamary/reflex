@@ -82,7 +82,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
         case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
-        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream"
+        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream instabox boat sandbox cli update"
         case .about: return "version"
         }
     }
@@ -850,19 +850,24 @@ private struct ProjectsPane: View {
 private struct MachinesPane: View {
     @ObservedObject var machines = MachinesModel.shared
     @ObservedObject var store = Store.shared
+    @ObservedObject var onboarding = Onboarding.shared
     @State private var addOpen = false
     @State private var herdrOpen = !Settings.shared.usesCore
 
     var body: some View {
         Form {
             Section { PaneHeader(pane: .machines) }
-                .onAppear { Machines.shared.refresh() }
+                .onAppear {
+                    Machines.shared.refresh()
+                    onboarding.refresh()
+                    onboarding.askLatest()
+                }
             MachineCardsSection()
             SessionsSection()
             TrustSection()
             BoatSection(p: .instabox)
             // (boat only while its CLI is installed: instabox is where Reflex makes machines)
-            if Sandbox.boat.installed { BoatSection(p: .boat) }
+            if onboarding.boatInstalled || Sandbox.boat.installed { BoatSection(p: .boat) }
             if !machines.rows.isEmpty {
                 Section {
                     DisclosureRow(isExpanded: $herdrOpen) {
@@ -1303,10 +1308,15 @@ private struct TrustSection: View {
 private struct BoatSection: View {
     var p: Sandbox
     @ObservedObject var s = Settings.shared
+    @ObservedObject private var o = Onboarding.shared
     @ObservedObject private var boatTemplate = BoatTemplate.shared
     @ObservedObject private var instaboxTemplate = BoatTemplate.instabox
     @State private var skill = Boat.skillInstalled
     private var template: BoatTemplate { p == .boat ? boatTemplate : instaboxTemplate }
+    private var tool: Onboarding.Tool { p == .boat ? .boat : .instabox }
+    private var cliInstalled: Bool { p == .boat ? (o.boatInstalled || p.installed) : (o.instaboxInstalled || p.installed) }
+    private var cliBehind: Bool { p == .boat ? o.boatBehind : o.instaboxBehind }
+    private var cliDetail: String? { p == .boat ? o.boatDetail : o.instaboxDetail }
 
     private var templateText: (title: String, tone: Color, detail: String) {
         switch template.state {
@@ -1319,13 +1329,66 @@ private struct BoatSection: View {
 
     var body: some View {
         Section {
-            if !p.installed {
+            if !cliInstalled {
                 if p == .boat {
                     RowLabel("The boat CLI isn't installed", "Install it from docs.boat.dev and run boat login: then the box button in a terminal window moves a session to a new boat machine.")
                 } else {
-                    RowLabel("The instabox CLI isn't installed", "Install it from instabox.sh and run instabox login: then the box button in a terminal window moves a session to a new instabox box.")
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            if o.failures[tool.rawValue] != nil {
+                                Button("Copy Command") { o.copy(tool.command) }.controlSize(.small)
+                            }
+                            Button(o.installLabel(.instabox)) { o.install(.instabox) }
+                                .controlSize(.small)
+                                .disabled(o.working != nil)
+                                .help(tool.command)
+                        }
+                    } label: {
+                        RowLabel("The instabox CLI isn't installed",
+                                 o.failures[tool.rawValue].map { "Didn't install: \($0)" }
+                                    ?? "Install it from instabox.sh and run instabox login: then the box button in a terminal window moves a session to a new instabox box.")
+                    }
                 }
             } else {
+                let updating = o.working == tool.rawValue
+                let failed = o.failures[tool.rawValue] != nil
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        if cliBehind {
+                            Text("Update available")
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Tone.done.opacity(0.16), in: Capsule())
+                                .foregroundStyle(Tone.done)
+                        }
+                        if failed {
+                            Button("Copy Command") { o.copy(tool.updateCommand) }.controlSize(.small)
+                        }
+                        if cliBehind || failed || updating {
+                            Button(updating ? "Updating…" : (failed ? "Try Again" : "Update")) {
+                                if p == .boat { o.updateBoat() } else { o.updateInstabox() }
+                            }
+                            .controlSize(.small)
+                            .disabled(o.working != nil)
+                            .help(tool.updateCommand)
+                        } else {
+                            Button(o.checkingUpdates ? "Checking…" : "Check") { o.checkTools() }
+                                .controlSize(.small)
+                                .disabled(o.checkingUpdates || o.working != nil)
+                                .help("Check for \(p.rawValue) CLI updates")
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("\(p.rawValue) CLI", systemImage: "terminal")
+                        if let cliDetail {
+                            Text(cliDetail)
+                                .font(.system(size: 11))
+                                .foregroundStyle(failed ? Tone.blocked : .secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
                 LabeledContent {
                     HStack(spacing: 8) {
                         Text(templateText.title)
@@ -1367,7 +1430,7 @@ private struct BoatSection: View {
                     Label("Machine size", systemImage: "cpu")
                 }
                 .help("For boat machines Reflex makes, and for one it resumes after boat stopped it: a sandbox your lanes keep busy answers slowly over its line (blank windows, slow commands); a bigger one keeps up.")
-            } else if p.installed {
+            } else if cliInstalled {
                 Picker(selection: $s.instaboxSize) {
                     Text("Default · 4 vCPUs, 8 GB").tag("")
                     Text("2 vCPUs, 4 GB").tag("2x4")
@@ -1977,6 +2040,7 @@ private struct SetupPane: View {
     @ObservedObject var o = Onboarding.shared
     @ObservedObject var s = Settings.shared
     @ObservedObject var store = Store.shared
+    @ObservedObject var updater = Updater.shared
     @ObservedObject var camExt = CameraExtensionManager.shared
     var openTour: () -> Void = { AppDelegate.current?.showOnboarding() }
 
@@ -1984,6 +2048,43 @@ private struct SetupPane: View {
         Form {
             Section { PaneHeader(pane: .setup) }
                 .onAppear { o.refresh(); o.readHerdrServer(); o.askLatest() }
+            if updater.pending != nil || !o.updates.isEmpty {
+                Section("Updates") {
+                    if let v = updater.pending {
+                        LabeledContent {
+                            Button("Update…") { Updater.check() }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .foregroundStyle(Tone.done)
+                                RowLabel("Reflex \(v) is available", "Opens Reflex's updater.")
+                            }
+                        }
+                    }
+                    ForEach(o.updates) { u in
+                        let busy = o.isUpdating(u)
+                        let failed = o.failure(for: u) != nil
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                if failed && !u.restart {
+                                    Button("Copy Command") { o.copy(u.tool.updateCommand) }
+                                }
+                                Button(busy ? (u.restart ? "Restarting…" : "Updating…") : (failed ? "Try Again" : u.action)) {
+                                    o.perform(u)
+                                }
+                                .disabled(o.working != nil)
+                                .help(u.restart ? "Restarts herdr to use \(u.version)" : u.tool.updateCommand)
+                            }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
+                                    .foregroundStyle(failed ? Tone.blocked : Tone.done)
+                                RowLabel(u.title, o.updateDetail(for: u))
+                            }
+                        }
+                    }
+                }
+            }
             if s.usesCore {
                 Section("herdr-core") {
                     coreInstalledRow
@@ -2008,13 +2109,19 @@ private struct SetupPane: View {
             } else {
                 Section("herdr") {
                     CheckRow(ok: o.herdrInstalled, title: "herdr installed", detail: o.herdrInstalled ? o.herdrDetail : o.installDetail(.herdr),
-                             showAccessory: o.herdrBehind || o.herdrRestartDue) {
+                             showAccessory: o.herdrBehind || o.herdrRestartDue || o.working == "herdr" || o.working == "herdr-restart" || o.failures["herdr"] != nil || o.failures["herdr-restart"] != nil,
+                             updateAvailable: o.herdrBehind || o.herdrRestartDue) {
                         if !o.herdrInstalled {
                             installButtons(.herdr)
                         } else if o.herdrBehind {
-                            Button(o.working == "herdr" ? "Updating…" : "Update") { o.updateHerdr() }
-                                .disabled(o.working != nil)
-                                .help("herdr update")
+                            HStack(spacing: 6) {
+                                if o.failures["herdr"] != nil {
+                                    Button("Copy Command") { o.copy(Onboarding.Tool.herdr.updateCommand) }
+                                }
+                                Button(o.working == "herdr" ? "Updating…" : (o.failures["herdr"] != nil ? "Try Again" : "Update")) { o.updateHerdr() }
+                                    .disabled(o.working != nil)
+                                    .help("herdr update")
+                            }
                         } else {
                             Button(o.working == "herdr-restart" ? "Restarting…" : "Restart herdr…") { o.confirmHerdrRestart() }
                                 .disabled(o.working != nil)
@@ -2032,7 +2139,9 @@ private struct SetupPane: View {
                 }
             }
             Section("Jev") {
-                CheckRow(ok: o.jevInstalled && !o.jevTooOld, title: "jev-fabric installed", detail: o.jevInstalled ? o.jevDetail : o.installDetail(.jev), showAccessory: o.jevBehind) {
+                CheckRow(ok: o.jevInstalled && !o.jevTooOld, title: "jev-fabric installed", detail: o.jevInstalled ? o.jevDetail : o.installDetail(.jev),
+                         showAccessory: o.jevBehind || o.working == "jev-fabric" || o.failures["jev-fabric"] != nil,
+                         updateAvailable: o.jevBehind) {
                     installButtons(.jev)
                 }
                 CheckRow(ok: pingOK, title: "Jev answering", detail: pingDetail, showAccessory: true) {
@@ -2042,6 +2151,44 @@ private struct SetupPane: View {
             Section("Keys") {
                 CheckRow(ok: o.trusted, title: "Accessibility", detail: o.trusted ? "⌥⌥ works in every app, and voxl can forward keyboard & mouse input." : "Lets Reflex hear ⌥⌥ in other apps and lets voxl forward remote input.") {
                     Button("Allow…") { AccessGuide.shared.start() }
+                }
+            }
+            Section("Sandboxes") {
+                CheckRow(ok: o.instaboxInstalled, title: "instabox installed",
+                         detail: o.instaboxInstalled ? o.instaboxDetail : o.installDetail(.instabox),
+                         showAccessory: o.instaboxBehind || o.working == "instabox" || o.failures["instabox"] != nil,
+                         updateAvailable: o.instaboxBehind) {
+                    if !o.instaboxInstalled {
+                        installButtons(.instabox)
+                    } else {
+                        HStack(spacing: 6) {
+                            if o.failures["instabox"] != nil {
+                                Button("Copy Command") { o.copy(Onboarding.Tool.instabox.updateCommand) }
+                            }
+                            Button(o.working == "instabox" ? "Updating…" : (o.failures["instabox"] != nil ? "Try Again" : "Update")) {
+                                o.updateInstabox()
+                            }
+                            .disabled(o.working != nil)
+                            .help(Onboarding.Tool.instabox.updateCommand)
+                        }
+                    }
+                }
+                if o.boatInstalled || o.working == "boat" || o.failures["boat"] != nil {
+                    CheckRow(ok: o.boatInstalled, title: "boat installed",
+                             detail: o.boatDetail ?? o.installDetail(.boat),
+                             showAccessory: o.boatBehind || o.working == "boat" || o.failures["boat"] != nil,
+                             updateAvailable: o.boatBehind) {
+                        HStack(spacing: 6) {
+                            if o.failures["boat"] != nil {
+                                Button("Copy Command") { o.copy(Onboarding.Tool.boat.updateCommand) }
+                            }
+                            Button(o.working == "boat" ? "Updating…" : (o.failures["boat"] != nil ? "Try Again" : "Update")) {
+                                o.updateBoat()
+                            }
+                            .disabled(o.working != nil)
+                            .help(Onboarding.Tool.boat.updateCommand)
+                        }
+                    }
                 }
             }
             Section("Desktop Streaming (voxl)") {
@@ -2113,6 +2260,12 @@ private struct SetupPane: View {
             }
             Section {
                 LabeledContent {
+                    Button(o.checkingUpdates ? "Checking…" : "Check Now") { o.checkTools() }
+                        .disabled(o.checkingUpdates || o.working != nil)
+                } label: {
+                    RowLabel("CLI updates", "Checks herdr-core, herdr, jev-fabric, instabox, and boat for newer releases.")
+                }
+                LabeledContent {
                     Button("Show Welcome…", action: openTour)
                 } label: {
                     RowLabel("Welcome tour", "The first-run walkthrough: try a request, the double tap, and the edge.")
@@ -2128,13 +2281,19 @@ private struct SetupPane: View {
 
     private var coreInstalledRow: some View {
         CheckRow(ok: o.coreInstalled, title: "herdr-core installed", detail: o.coreInstalled ? o.coreDetail : o.installDetail(.core),
-                 showAccessory: o.coreBehind) {
+                 showAccessory: o.coreBehind || o.working == "herdr-core" || o.failures["herdr-core"] != nil,
+                 updateAvailable: o.coreBehind) {
             if !o.coreInstalled {
                 installButtons(.core)
             } else {
-                Button(o.working == "herdr-core" ? "Updating…" : "Update") { o.updateCore() }
-                    .disabled(o.working != nil)
-                    .help("hc update: your agents keep running")
+                HStack(spacing: 6) {
+                    if o.failures["herdr-core"] != nil {
+                        Button("Copy Command") { o.copy(Onboarding.Tool.core.updateCommand) }
+                    }
+                    Button(o.working == "herdr-core" ? "Updating…" : (o.failures["herdr-core"] != nil ? "Try Again" : "Update")) { o.updateCore() }
+                        .disabled(o.working != nil)
+                        .help("hc update: your agents keep running")
+                }
             }
         }
     }
@@ -2270,6 +2429,7 @@ private struct CheckRow<Accessory: View>: View {
     var title: String
     var detail: String?
     var showAccessory = false
+    var updateAvailable = false
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
@@ -2277,13 +2437,14 @@ private struct CheckRow<Accessory: View>: View {
             if !ok || showAccessory { accessory }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed")
+                Image(systemName: !ok ? "circle.dashed" : updateAvailable ? "arrow.down.circle.fill" : "checkmark.circle.fill")
                     .foregroundStyle(ok ? Tone.done : Tone.blocked)
                     .contentTransition(.symbolEffect(.replace))
                 RowLabel(title, detail)
             }
         }
         .animation(Motion.enter, value: ok)
+        .animation(Motion.enter, value: updateAvailable)
     }
 }
 
