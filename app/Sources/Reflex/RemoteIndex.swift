@@ -200,13 +200,26 @@ final class RemoteIndex: @unchecked Sendable {
         return out
     }
 
+    /// Wrap a POSIX command in `sh -c` so non-POSIX remote login shells (fish, csh) parse it.
+    static func sshCommand(_ command: String) -> String {
+        var out = ""
+        for ch in command {
+            switch ch {
+            case "'": out += #"'"'"'"#
+            case "\\": out += #"'"\\"'"#
+            default: out.append(ch)
+            }
+        }
+        return "sh -c '\(out)'"
+    }
+
     /// stdout of `command` run on `target` with `input` on its stdin, if it
     /// succeeded within `timeout` seconds.
     private static func ssh(_ target: String, _ command: String, input: String, env: [String: String], timeout: TimeInterval) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         p.arguments = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "Compression=yes",
-                       "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", target, command]
+                       "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", target, sshCommand(command)]
         p.environment = env
         let stdin = Pipe(), out = Pipe()
         p.standardInput = stdin
