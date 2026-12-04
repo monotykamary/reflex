@@ -527,7 +527,7 @@ struct RoutingPane: View {
                     probing = false
                     withAnimation(Motion.enter) {
                         probeResult = nil
-                        probeError = "reflexd is not answering yet."
+                        probeError = Daemon.shared.unreachableReason + "."
                     }
                 }
             }

@@ -1284,6 +1284,7 @@ struct CommandBar: View {
     @ObservedObject var model: CommandModel
     @ObservedObject var store = Store.shared
     @ObservedObject var archive = SessionArchive.shared
+    @ObservedObject var daemon = Daemon.shared
     @FocusState private var focused: Bool
     @FocusState private var nameFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -1672,7 +1673,8 @@ struct CommandBar: View {
                 }
             default:
                 if !store.connected {
-                    Label("reflexd offline", systemImage: "bolt.horizontal.circle").foregroundStyle(Tone.blocked)
+                    Label(daemon.portInUse ? "reflexd offline — port \(Settings.shared.port) in use" : "reflexd offline",
+                          systemImage: "bolt.horizontal.circle").foregroundStyle(Tone.blocked)
                 } else if model.thinking {
                     Text("Jev is reading…").foregroundStyle(.secondary)
                 } else if store.state.folders == 0 && !model.request.isEmpty {
