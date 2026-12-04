@@ -1192,7 +1192,7 @@ private struct MachineCardsSection: View {
         let detected = Sandbox.of(m.name)
         let svc = (detected == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name)) ? detected : nil
         let agents = store.state.agents.filter { $0.machine == m.name }
-        let movable = agents.filter { HerdrMove.kinds.contains($0.kind) && !$0.session.isEmpty }
+        let movable = agents.filter { HerdrMove.crossMachineKinds.contains($0.kind) && !$0.session.isEmpty }
         let via = m.target.contains(" ssh ") && svc != nil ? m.target : "ssh \(m.target)"
         let hint = via + (m.version.isEmpty ? "" : " · hc \(m.version)")
         return MachineCard(name: m.name, title: m.name, subtitle: subtitle(m),
@@ -1215,7 +1215,7 @@ private struct SessionsSection: View {
     private func label(_ m: String) -> String { m == Boat.here ? "This Mac" : m }
 
     private var sessions: [AgentInfo] {
-        store.state.agents.filter { Boat.name($0.machine) == from && HerdrMove.kinds.contains($0.kind) && !$0.session.isEmpty }
+        store.state.agents.filter { Boat.name($0.machine) == from && HerdrMove.crossMachineKinds.contains($0.kind) && !$0.session.isEmpty }
     }
 
     var body: some View {
@@ -2238,7 +2238,10 @@ private struct MoveFromHerdr: View {
         switch move.readiness(a) {
         case .ready: return "Between turns · \(a.place)"
         case .busy: return a.status == "blocked" ? "Waiting on you: it can move once answered." : "Working: it can move once it's done."
-        case .noSession: return "herdr has no session id for it: run `herdr integration install \(a.kind)`, and it can move after its next turn."
+        case .noSession:
+            return Onboarding.integrationFiles[a.kind] != nil
+                ? "herdr has no session id for it: run `herdr integration install \(a.kind)`, and it can move after its next turn."
+                : "herdr has no session id for this \(a.kind) session yet."
         case .kind: return "\(a.kind) can't be resumed by id: start a new session in herdr-core once it's done."
         case .machine: return "\(a.machine) has no herdr-core connected: add it under Machines first."
         case .notHere: return "Only this Mac's agents move to another machine."

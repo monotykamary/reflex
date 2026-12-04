@@ -45,15 +45,19 @@ final class HerdrMove: ObservableObject {
         case notHere
     }
 
-    /// The agents Reflex resumes by id (daemon/src/route.ts's resumeArgs).
-    static let kinds: Set = ["claude", "pi", "codex"]
+    /// Agents Reflex can resume by id on the same machine (matches daemon/src/route.ts's resumeArgs).
+    static let resumableKinds: Set = ["claude", "pi", "codex", "agy", "opencode", "amp"]
+    /// Agents whose conversation files scripts/reflex.sh's session() can copy to another machine.
+    static let crossMachineKinds: Set = ["claude", "pi", "codex"]
 
     static func inHerdr(_ a: AgentInfo) -> Bool { !HerdrCore.isCore(a.pane) }
 
     func readiness(_ a: AgentInfo, to target: String? = nil) -> Readiness {
-        if !Self.kinds.contains(a.kind) { return .kind }
+        let crossMachine = target != nil && target != Boat.name(a.machine)
+        let allowed = crossMachine ? Self.crossMachineKinds : Self.resumableKinds
+        if !allowed.contains(a.kind) { return .kind }
         if a.session.isEmpty { return .noSession }
-        if let target, target != Boat.name(a.machine) {
+        if crossMachine {
             // To another machine, from wherever it is: through this Mac.
         } else if a.remote && !reachable.contains(a.machine) {
             return .machine

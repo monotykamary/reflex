@@ -970,7 +970,7 @@ final class BoatLifetime: ObservableObject {
     private func bringBack(_ m: String, were: [AgentInfo]) async {
         var want = lastRan(m)
         if want.isEmpty {
-            want = were.filter { HerdrMove.kinds.contains($0.kind) && !$0.session.isEmpty }
+            want = were.filter { HerdrMove.resumableKinds.contains($0.kind) && !$0.session.isEmpty }
                 .map { Ran(kind: $0.kind, cwd: $0.cwd, session: $0.session, profile: $0.profile) }
         }
         var once = Set<String>()
