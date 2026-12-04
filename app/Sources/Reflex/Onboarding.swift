@@ -343,14 +343,10 @@ final class Onboarding: ObservableObject {
         return "Virtual audio loopback so your phone's microphone shows up as a Mac microphone during meetings."
     }
 
-    /// Downloads the official SHA-256-verified BlackHole 2ch installer pkg,
-    /// prompts once with macOS's native admin authorization dialog, installs it,
-    /// and kickstarts `coreaudiod` so no reboot is required.
-    func installBlackHole() {
-        guard working == nil else { return }
-        let pkgURL = "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg"
-        let expectedSHA = "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf"
-        let cmd = """
+    /// Shell command that downloads, verifies, and installs BlackHole 2ch with
+    /// admin authorization via `osascript` `on run argv` (avoiding nested quote escaping).
+    nonisolated static func blackHoleInstallCommand(pkgURL: String, expectedSHA: String) -> String {
+        """
         set -euo pipefail
         TMP="$(mktemp -d)"
         trap 'rm -rf "$TMP"' EXIT
@@ -370,9 +366,22 @@ final class Onboarding: ObservableObject {
         done
         EOS
         chmod 700 "$TMP/run.sh"
-        /usr/bin/osascript -e "do shell script \"'$TMP/run.sh' '$PKG'\" with administrator privileges"
+        /usr/bin/osascript \\
+          -e 'on run argv' \\
+          -e 'do shell script ((quoted form of (item 1 of argv)) & " " & (quoted form of (item 2 of argv))) with administrator privileges' \\
+          -e 'end run' "$TMP/run.sh" "$PKG"
         sleep 2
         """
+    }
+
+    /// Downloads the official SHA-256-verified BlackHole 2ch installer pkg,
+    /// prompts once with macOS's native admin authorization dialog, installs it,
+    /// and kickstarts `coreaudiod` so no reboot is required.
+    func installBlackHole() {
+        guard working == nil else { return }
+        let pkgURL = "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg"
+        let expectedSHA = "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf"
+        let cmd = Onboarding.blackHoleInstallCommand(pkgURL: pkgURL, expectedSHA: expectedSHA)
         run("blackhole-2ch", cmd, timeout: 180) { [weak self] in
             self?.refresh()
             if Onboarding.detectLoopbackAudioDevice() != nil || Onboarding.blackHoleDriverExists() {
