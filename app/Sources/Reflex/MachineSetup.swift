@@ -35,6 +35,13 @@ final class MachineSetup: ObservableObject {
     private var tool: String { core ? "herdr-core" : "herdr" }
     var canTest: Bool { !target.isEmpty && phase != .testing && phase != .adding }
 
+    /// Remote SSH probe wrapped in `sh -c` so non-POSIX login shells (fish, csh) parse it.
+    nonisolated static func probeCommand(core: Bool) -> String {
+        let look = core ? "{ command -v herdr-core || command -v hc; } >/dev/null" : "command -v herdr >/dev/null"
+        let path = #"PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH""#
+        return "sh -c '\(path); \(look) && echo herdr-yes || echo herdr-no'"
+    }
+
     func test() {
         let target = target
         guard !target.isEmpty else { return }
@@ -44,9 +51,8 @@ final class MachineSetup: ObservableObject {
         Task {
             // -v: whether it got as far as signing in tells "Remote Login
             // allows only some users" from "nothing answers SSH there".
-            let look = core ? "{ command -v herdr-core || command -v hc; } >/dev/null" : "command -v herdr >/dev/null"
             let r = await Blocking.run { Self.run(env, "/usr/bin/ssh", ["-v", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target,
-                                              "PATH=\"$HOME/.local/bin:$PATH\"; \(look) && echo herdr-yes || echo herdr-no"]) }
+                                              Self.probeCommand(core: core)]) }
             let verdict = Self.verdict(r)
             await MainActor.run { if self.target == target { self.phase = .tested(verdict) } }
         }

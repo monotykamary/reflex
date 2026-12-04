@@ -347,12 +347,22 @@ final class Machines: @unchecked Sendable {
         }
     }
 
+    /// POSIX `sh` wrapper for `ssh` so non-POSIX remote login shells (fish, csh)
+    /// execute the probe under `sh`, with Homebrew paths included for macOS/Linux.
+    static func remoteSocketsCommand(session: String) -> String {
+        let path = #"PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH""#
+        if session.isEmpty || session == "default" {
+            return "sh -c '\(path); herdr status server --json'"
+        }
+        let clean = session.filter { $0 != "'" && $0 != "\\" }
+        return "sh -c '\(path); herdr --session \"$1\" status server --json' _ '\(clean)'"
+    }
+
     /// Where the machine's herdr listens, from its own `herdr status server`
     /// (it knows its session and config folder); the client socket sits next
     /// to the API's, as herdr names it.
     private func remoteSockets(_ p: Profile) -> (String, String)? {
-        let session = p.session.isEmpty || p.session == "default" ? "" : " --session '\(p.session.replacingOccurrences(of: "'", with: ""))'"
-        let cmd = "PATH=\"$HOME/.local/bin:$PATH\"; herdr\(session) status server --json"
+        let cmd = Self.remoteSocketsCommand(session: p.session)
         guard let out = run("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", p.target, cmd], timeout: 30),
               let json = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
               let sock = json["socket"] as? String, sock.hasSuffix(".sock")

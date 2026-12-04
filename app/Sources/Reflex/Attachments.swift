@@ -142,9 +142,11 @@ enum Attachments {
     }
 
     /// Its per-user temporary folder: an ssh session may not set TMPDIR.
-    private static func uploadCommand(_ name: String) -> String {
-        #"d="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)}"; d="${d:-/tmp/}"; d="${d%/}/Reflex"; "#
-            + #"mkdir -p "$d" && cat > "$d/\#(name)" && printf '%s' "$d/\#(name)""#
+    /// Wrapped in `sh -c` so non-POSIX remote login shells (fish, csh) parse it.
+    static func uploadCommand(_ name: String) -> String {
+        let script = #"d="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)}"; d="${d:-/tmp/}"; d="${d%/}/Reflex"; "#
+            + #"mkdir -p "$d" && cat > "$d/\#(name)" && printf "%s" "$d/\#(name)""#
+        return "sh -c '\(script)'"
     }
 
     private static func upload(_ file: URL, to target: String, env: [String: String]) throws -> String {
