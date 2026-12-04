@@ -16,7 +16,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
-import {CoreStreamClient} from './core-stream.ts'
+import {CoreChannel, CoreStreamClient} from './core-stream.ts'
 import * as Ix from './folders.ts'
 import {sameBlockedPrompt} from './gate.ts'
 import {GateRuntime} from './gate-runtime.ts'
@@ -214,6 +214,44 @@ export type WsData =
   | {kind: 'cam-local'; role: CamRole}
   | {kind: 'cam-remote'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
 
+export const POLL_FAST_MS = 700
+export const POLL_EVENTS_MS = 3000
+export const EVENT_WAKE_DEBOUNCE_MS = 40
+export const RESTART_GRACE_MS = 2500
+
+export type CoreEventAction = {wake: boolean; restartedTerminal?: string}
+
+// Classify one JSON line from herdr-core `events.subscribe {}`.
+// Ignores high-frequency / non-agent-state notifications (size, doc, heartbeat)
+// and flags `restarted` terminals so OSC 7577 in-place recovery gets a brief
+// boot grace window before /api/stopped treats them as fallen back to a shell.
+export function classifyCoreEventLine(line: string): CoreEventAction {
+  if (!line) return {wake: false}
+  let parsed: {method?: string; params?: {type?: string; terminal?: string}}
+  try {
+    parsed = JSON.parse(line) as typeof parsed
+  } catch {
+    return {wake: false}
+  }
+  const method = parsed.method ?? ''
+  if (method === 'heartbeat') return {wake: false}
+  if (method === 'missed') return {wake: true}
+  if (method !== 'event') return {wake: false}
+  const kind = parsed.params?.type ?? ''
+  if (!kind || kind === 'size' || kind === 'doc' || kind === 'heartbeat') return {wake: false}
+  const terminal = typeof parsed.params?.terminal === 'string' ? parsed.params.terminal : ''
+  if (kind === 'restarted' && terminal) return {wake: true, restartedTerminal: terminal}
+  return {wake: true}
+}
+
+// Reconciliation poll cadence: 700 ms when push events aren't active, when any
+// agent is blocked (modal screens can change without a 7501 event), or when
+// legacy herdr sockets are active; 3000 ms safety tick while push events run.
+export function pollIntervalMs(eventsLive: boolean, hasBlocked: boolean, hasLegacyHerdr: boolean): number {
+  if (!eventsLive || hasBlocked || hasLegacyHerdr) return POLL_FAST_MS
+  return POLL_EVENTS_MS
+}
+
 export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
@@ -221,6 +259,14 @@ export class Daemon {
   readonly coreStream: CoreStreamClient
   readonly voxl: VoxlManager
   readonly cam = new CameraRelay()
+  private closed = false
+  private coreEventsSub: CoreChannel | null = null
+  private coreEventsLive = false
+  private coreEventsBuf = ''
+  private recentRestarted = new Map<string, number>()
+  private pollWakeResolve: (() => void) | null = null
+  private pollWakePending = false
+  private pollWakeTimer: ReturnType<typeof setTimeout> | null = null
   private rawAgents: Agent[] = []
   private knownMachineNames: string[] = []
   private lastPollOk = false
@@ -273,6 +319,123 @@ export class Daemon {
       this.activityPingedAt.set(m, now)
       void Link.activity(this.cfg.link, m).catch(() => {})
     }
+    this.wakePoller(false)
+  }
+
+  private wakePoller(immediate = false) {
+    if (this.closed) return
+    if (immediate) {
+      if (this.pollWakeTimer !== null) {
+        clearTimeout(this.pollWakeTimer)
+        this.pollWakeTimer = null
+      }
+      if (this.pollWakeResolve) {
+        const r = this.pollWakeResolve
+        this.pollWakeResolve = null
+        r()
+      } else {
+        this.pollWakePending = true
+      }
+      return
+    }
+    if (this.pollWakeTimer !== null) return
+    this.pollWakeTimer = setTimeout(() => {
+      this.pollWakeTimer = null
+      this.wakePoller(true)
+    }, EVENT_WAKE_DEBOUNCE_MS)
+  }
+
+  private sleepOrWake(ms: number): Promise<void> {
+    if (this.closed) return Promise.resolve()
+    if (this.pollWakePending) {
+      this.pollWakePending = false
+      return Host.sleep(EVENT_WAKE_DEBOUNCE_MS)
+    }
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        if (this.pollWakeResolve === done) this.pollWakeResolve = null
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      this.pollWakeResolve = done
+    })
+  }
+
+  activeRestartingPanes(nowMs = Date.now()): Set<string> {
+    const out = new Set<string>()
+    for (const [pane, atMs] of this.recentRestarted) {
+      if (nowMs - atMs < RESTART_GRACE_MS) out.add(pane)
+      else this.recentRestarted.delete(pane)
+    }
+    return out
+  }
+
+  // Push event listener on herdr-core's global `events.subscribe {}`: wakes
+  // `poller()` in ~40 ms on status/lifecycle changes while letting idle polls
+  // relax to 3 s. Only subscribes when the core socket is already up (never
+  // spawns `hc connect` against a stopped/disabled core) and falls back cleanly
+  // to 700 ms polling on disconnect or older cores.
+  async watchCoreEvents() {
+    let backoffMs = 1000
+    while (!this.closed) {
+      if (isEmpty(this.cfg.core) || !(await Hc.up(this.cfg.core))) {
+        this.coreEventsLive = false
+        await Host.sleep(backoffMs)
+        backoffMs = Math.min(5000, backoffMs * 2)
+        continue
+      }
+      let sub: CoreChannel
+      try {
+        sub = await this.coreStream.subscribeAll()
+      } catch {
+        this.coreEventsLive = false
+        await Host.sleep(backoffMs)
+        backoffMs = Math.min(10000, backoffMs * 2)
+        continue
+      }
+      if (this.closed) {
+        sub.close()
+        return
+      }
+      backoffMs = 1000
+      this.coreEventsSub = sub
+      this.coreEventsLive = true
+      this.coreEventsBuf = ''
+      this.wakePoller(true)
+      await new Promise<void>((resolve) => {
+        sub.start({
+          onData: (bytes) => {
+            if (this.closed || this.coreEventsSub !== sub) return
+            this.coreEventsBuf += new TextDecoder().decode(bytes)
+            for (;;) {
+              const nl = this.coreEventsBuf.indexOf('\n')
+              if (nl < 0) break
+              const line = this.coreEventsBuf.slice(0, nl)
+              this.coreEventsBuf = this.coreEventsBuf.slice(nl + 1)
+              const act = classifyCoreEventLine(line)
+              if (act.restartedTerminal) {
+                const now = Date.now()
+                this.recentRestarted.set(act.restartedTerminal, now)
+                for (const [pane, atMs] of this.recentRestarted) {
+                  if (now - atMs >= RESTART_GRACE_MS * 4) this.recentRestarted.delete(pane)
+                }
+              }
+              if (act.wake) this.wakePoller(false)
+            }
+          },
+          onClose: () => {
+            if (this.coreEventsSub === sub) {
+              this.coreEventsSub = null
+              this.coreEventsLive = false
+            }
+            this.wakePoller(true)
+            resolve()
+          },
+        })
+      })
+      if (!this.closed) await Host.sleep(backoffMs)
+    }
   }
 
   async ensureMachineAwake(machine: string, pane = ''): Promise<void> {
@@ -318,6 +481,16 @@ export class Daemon {
   }
 
   close() {
+    this.closed = true
+    if (this.pollWakeTimer !== null) {
+      clearTimeout(this.pollWakeTimer)
+      this.pollWakeTimer = null
+    }
+    this.pollWakeResolve?.()
+    this.pollWakeResolve = null
+    this.coreEventsSub?.close()
+    this.coreEventsSub = null
+    this.coreEventsLive = false
     this.gate.close()
     this.jevSession.close()
     this.coreStream.close()
@@ -498,7 +671,7 @@ export class Daemon {
   // argument: nothing to type in, nothing to wait for).
   async coreRun(id: number, m: string, cwd: string, kind: string, session: string, args: string[], text: string, profile: string, pinned = false): Promise<Res<string>> {
     const name = agentName(id, Host.randomU32())
-    const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, text, profile, pinned)
+    const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, text, profile, pinned, this.cfg.home)
     if (!a.ok) return a
     // A request that went in counts as using its folder.
     await this.recordUse(!isEmpty(trim(text)), cwd)
@@ -529,7 +702,7 @@ export class Daemon {
       // (Pinned: it comes back in the profile it was saved in, your own included.)
       if (mode !== 'attach') return this.coreRun(id, m, cwd, kind, mode === 'fork' ? '' : session, args, text, profile, true)
       const name = agentName(id, Host.randomU32())
-      const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, '', profile, true)
+      const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, '', profile, true, this.cfg.home)
       if (!a.ok) return a
       return this.resumed(isEmpty(text), this.cfg.core, m, cwd, name, a.v, text, Js.done(Js.NULL))
     }
@@ -672,11 +845,13 @@ export class Daemon {
     let prev: Agent[] = []
     let cm = 0
     let hm = 0
-    for (;;) {
+    let hasLegacyHerdr = false
+    while (!this.closed) {
       try {
         const c = await Hc.listAgents(this.cfg.core, this.cfg.home)
         const h = await Herdr.listAgents(this.cfg.sock)
         const ms = await this.readMachines()
+        hasLegacyHerdr = ms.length > 0 || (h.ok && h.v.length > 0)
         if (ms.length > 0 || (c.ok && c.v.down.length > 0)) {
           const seen = new Set(this.knownMachineNames)
           for (const m of ms) seen.add(m)
@@ -732,7 +907,8 @@ export class Daemon {
       } catch (err) {
         process.stderr.write('reflexd: poll failed: ' + String(err) + '\n')
       }
-      await Host.sleep(700)
+      const hasBlocked = prev.some((a) => Core.isBlocked(a.status))
+      await this.sleepOrWake(pollIntervalMs(this.coreEventsLive, hasBlocked, hasLegacyHerdr))
     }
   }
 
@@ -1172,7 +1348,7 @@ export class Daemon {
       }
       // The agents the core lost (a restart, a lost holder): shown to bring back.
       case '/api/stopped':
-        return ok(await Hc.listStopped(c.core))
+        return ok(await Hc.listStopped(c.core, this.activeRestartingPanes()))
       case '/api/desktops':
         return ok(JSON.stringify({ok: true, desktops: await this.voxl.listStatus()}))
       case '/api/desktops/launch': {
@@ -1871,6 +2047,7 @@ async function main() {
   const start = Host.nowMs()
   print(readyLine(cfg))
   void d.ticker(start)
+  void d.watchCoreEvents()
   void d.poller()
   void d.indexer()
   // With REFLEX_EXIT_WITH_PARENT=1 (the app sets it), reflexd exits once its
