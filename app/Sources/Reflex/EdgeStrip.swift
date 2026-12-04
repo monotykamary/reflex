@@ -1745,12 +1745,18 @@ private struct OpenInAction: View {
     @ObservedObject private var settings = Settings.shared
 
     var body: some View {
-        let t = agent.remote ? OpenIn.herdr : OpenIn.preferred
+        let pref = OpenIn.preferred
+        let t: OpenTarget = {
+            if pref.kind == .herdrApp { return HerdrCore.isCore(agent.pane) ? pref : OpenIn.herdr }
+            return agent.remote ? OpenIn.herdr : pref
+        }()
         Menu {
             OpenInItems(agent: agent, pane: agent.pane)
         } label: {
             if t.kind == .herdr {
                 Image(systemName: "arrow.up.forward.app").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.text)
+            } else if t.kind == .herdrApp && t.app == nil {
+                Image(systemName: "macwindow").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.text)
             } else {
                 Image(nsImage: OpenIn.icon(t))
             }
@@ -1760,7 +1766,9 @@ private struct OpenInAction: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .frame(width: 22, height: 22)
-        .help(t.kind == .herdr ? (HerdrCore.isCore(agent.pane) ? "Open its terminal (hold for more)" : "Show in herdr (hold for more)") : "Open \(agent.folder) in \(t.name) (hold for more)")
+        .help(t.kind == .herdr
+            ? (HerdrCore.isCore(agent.pane) ? "Open its terminal (hold for more)" : "Show in herdr (hold for more)")
+            : (t.kind == .herdrApp ? "Open in herdr-app (hold for more)" : "Open \(agent.folder) in \(t.name) (hold for more)"))
         .id(settings.openIn)
     }
 }

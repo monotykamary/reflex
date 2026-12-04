@@ -371,6 +371,10 @@ private struct GeneralPane: View {
                         : "When off, Reflex lives in the menu bar and at the edge, and in the Dock only while a terminal window is open.")
                 }
                 .disabled(s.menuBar)
+                Toggle(isOn: $s.openCoreInHerdrApp) {
+                    RowLabel("Open herdr-core agents in herdr-app",
+                             "Focus or attach herdr-core terminals in a running herdr-app window instead of Reflex's own window. Falls back to Reflex when herdr-app isn't running.")
+                }
                 LabeledContent {
                     HStack(spacing: 4) { KeyCap(key: "⌥"); KeyCap(key: "⌥") }
                 } label: {
