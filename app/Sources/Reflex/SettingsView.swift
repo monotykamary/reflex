@@ -1813,7 +1813,7 @@ private struct StreamQualitySection: View {
                 RowLabel("Clipboard Sync", "Direction for copy/paste sync between the remote viewer and this Mac.")
             }
 
-            DisclosureGroup("Advanced Encoder & Capture Settings", isExpanded: $showAdvanced) {
+            DisclosureRow(isExpanded: $showAdvanced) {
                 Picker("x264 Preset", selection: Binding(
                     get: { m.settings.preset },
                     set: { v in m.settings.preset = v; m.applyPatch(["preset": v]) }
@@ -1996,6 +1996,8 @@ private struct StreamQualitySection: View {
                     }
                     .padding(.top, 4)
                 }
+            } label: {
+                RowLabel("Advanced Encoder & Capture Settings", "Preset, CRF, paint-over, framerate, bitrate, threads, capture scale, and audio.")
             }
 
             if let note = m.statusNote {
