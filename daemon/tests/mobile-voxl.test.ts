@@ -1356,6 +1356,22 @@ describe('web client runtime boot smoke tests', () => {
     expect(css).toContain('.term-stage .xterm .xterm-scrollable-element > .scrollbar')
   })
 
+  test('web settings sign-out button progressively discloses icon on narrow rows and keeps text on wide rows', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const appJs = readFileSync(join(webDir, 'app.js'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+
+    expect(appJs).toContain('<div class="pref-row signout-row">')
+    expect(appJs).toContain('class="btn sm danger signout-btn" data-signout aria-label="Sign Out" title="Sign Out"')
+    expect(appJs).toContain('class="signout-ico"')
+    expect(appJs).toContain('<span class="signout-label">Sign Out</span>')
+
+    expect(css).toContain('.pref-row .btn {\n  flex: none;\n  white-space: nowrap;\n}')
+    expect(css).toContain('.pref-row.signout-row {\n  container-type: inline-size;\n  container-name: signout-row;\n}')
+    expect(css).toContain('@container signout-row (max-width: 480px)')
+    expect(css).toContain('.btn.sm.signout-btn')
+  })
+
   test('parseInstaboxTarget and buildRemoteSshSpec handle Instabox and standard SSH hosts', async () => {
     const {parseInstaboxTarget, buildRemoteSshSpec} = await import('../src/voxl.ts')
     expect(parseInstaboxTarget('instabox ssh m_agrac2hkauycu4xtofe3mmcjqm --')).toBe('m_agrac2hkauycu4xtofe3mmcjqm')
