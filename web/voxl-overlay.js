@@ -76,14 +76,82 @@
       opacity: 1 !important;
       pointer-events: auto !important;
     }
-    /* Keep #tools above safe-area insets on mobile touch */
+    /* Keep #tools above safe-area insets on mobile touch, and fit cleanly in portrait */
     #tools.touch {
       bottom: max(12px, env(safe-area-inset-bottom, 0px));
       right: max(8px, env(safe-area-inset-right, 0px));
+      box-sizing: border-box;
+      max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    }
+    @media (max-width: 520px) {
+      #tools.touch {
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        width: max-content;
+        max-width: calc(100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 2px;
+        padding: 3px;
+        border-radius: 14px;
+      }
+      #tools.touch .ib {
+        width: 34px;
+        height: 38px;
+        border-radius: 9px;
+      }
+      #tools.touch .ib svg.i {
+        width: 18px;
+        height: 18px;
+      }
+      #tools.touch #display-btn {
+        height: 38px;
+        padding: 0 6px;
+        max-width: 120px;
+      }
+    }
+    @media (max-width: 390px) {
+      #tools.touch {
+        gap: 1px;
+        padding: 2px;
+      }
+      #tools.touch .ib {
+        width: 32px;
+        height: 36px;
+        border-radius: 8px;
+      }
+      #tools.touch .ib svg.i {
+        width: 17px;
+        height: 17px;
+      }
+      #tools.touch #display-btn {
+        height: 36px;
+        padding: 0 5px;
+        max-width: 108px;
+      }
     }
     /* Expose voxl's native Keyboard icon in Android Desktop Mode too (in case soft kbd is wanted) */
     body.reflex-android #tools:not(.read-only) #kb-btn {
       display: inline-grid !important;
+    }
+    #tools.read-only .rx-ib-swap,
+    #tools.read-only .rx-ib-plock,
+    #tools.read-only .rx-ib-hold {
+      display: none !important;
+    }
+    /* Show voxl's live remote macOS cursor bitmap while Pointer Lock hides the OS cursor */
+    #surface.reflex-pointer-lock #pointer {
+      display: block;
+    }
+    #surface.reflex-pointer-lock #pointer.none {
+      display: none;
+    }
+    /* Keep corner toolbar out of the way while cursor is captured */
+    body.reflex-pointer-locked #tools:not(.menu-open) {
+      opacity: 0 !important;
+      pointer-events: none !important;
     }
     #tools [hidden] {
       display: none !important;
@@ -99,23 +167,102 @@
       color: #f2c94c;
     }
     #tools .rx-ib-swap {
-      width: auto;
-      min-width: 28px;
-      padding: 0 7px;
-      font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-      color: var(--text-default, rgba(242, 242, 245, 0.8));
-      white-space: nowrap;
+      box-sizing: border-box;
+      padding: 0;
+      overflow: hidden;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5px;
+      color: var(--icon-default, rgba(242, 242, 245, 0.78));
+      line-height: 1;
     }
-    #tools.touch .rx-ib-swap {
-      min-width: 40px;
-      padding: 0 10px;
-      font-size: 12.5px;
+    #tools .rx-ib-swap:hover {
+      color: var(--icon-title, #f2f2f5);
     }
     #tools .rx-ib-swap.on,
     #tools .rx-ib-swap.on:hover {
       background: rgba(255, 255, 255, 0.92);
       color: #0e0e10;
     }
+    #tools .rx-swap-pair {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5px;
+      line-height: 1;
+    }
+    #tools .rx-swap-cmd {
+      width: 10px;
+      height: 10px;
+      display: block;
+      flex: none;
+    }
+    #tools .rx-swap-ctrl {
+      width: 8.5px;
+      height: 8.5px;
+      display: block;
+      flex: none;
+    }
+    #tools .rx-swap-state {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 7px;
+      line-height: 1;
+      opacity: 0.72;
+    }
+    #tools .rx-ib-swap.on .rx-swap-state {
+      opacity: 1;
+    }
+    #tools .rx-swap-arrows {
+      width: 14px;
+      height: 7px;
+      display: block;
+    }
+    #tools .rx-swap-tag {
+      font: 700 6.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    #tools.touch .rx-swap-cmd {
+      width: 11.5px;
+      height: 11.5px;
+    }
+    #tools.touch .rx-swap-ctrl {
+      width: 10px;
+      height: 10px;
+    }
+    #tools.touch .rx-swap-state {
+      height: 8px;
+    }
+    #tools.touch .rx-swap-arrows {
+      width: 16px;
+      height: 8px;
+    }
+    #tools.touch .rx-swap-tag {
+      font-size: 7.5px;
+    }
+    @media (max-width: 520px) {
+      #tools.touch .rx-swap-cmd {
+        width: 10.5px;
+        height: 10.5px;
+      }
+      #tools.touch .rx-swap-ctrl {
+        width: 9px;
+        height: 9px;
+      }
+      #tools.touch .rx-swap-arrows {
+        width: 14px;
+        height: 7px;
+      }
+      #tools.touch .rx-swap-tag {
+        font-size: 7px;
+      }
+    }
+    #tools .rx-ib-plock.on,
+    #tools .rx-ib-plock.on:hover,
     #tools .rx-ib-hold.on,
     #tools .rx-ib-hold.on:hover,
     #tools .rx-ib-stats.on,
@@ -180,7 +327,7 @@
     }
     body.reflex-touch #rx-cam-toast {
       top: auto;
-      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 56px));
+      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + var(--rx-tools-h, 46px) + 18px));
     }
     #rx-cam-toast.show { opacity: 1; }
     /* Hold-and-release keyboard bar (for Homerow, modifiers, arrows) */
@@ -208,7 +355,7 @@
       -webkit-user-select: none;
     }
     body.reflex-touch:not(.reflex-fs-clean) #rx-holdbar {
-      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 56px));
+      bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + var(--rx-tools-h, 46px) + 18px));
     }
     #rx-holdbar::-webkit-scrollbar { display: none; }
     #rx-holdbar.open { display: flex; }
@@ -839,8 +986,328 @@
     camSelect: null,
     camFlipBtn: null,
     swapBtn: null,
+    plockBtn: null,
     holdBtn: null,
     statsBtn: null,
+  }
+
+  // ---------- Pointer Lock Cursor Capture (Android Chromium / MagicOS Desktop Mode) ----------
+  // Captures the OS cursor via Element.requestPointerLock() so Honor MagicOS / Android Desktop
+  // Mode stops stealing screen-edge gestures (top titlebar, bottom dock, edge back) and translates
+  // relative movementX/movementY + clicks + 2-finger wheel scrolls onto voxl's #surface while
+  // rendering voxl's live macOS #pointer cursor bitmap.
+  let pointerLocked = false
+  let pointerLockPending = false
+  let pointerLockLockedAt = 0
+  let pointerLockFirstMove = false
+  let pointerLockArmNextClick = false
+  let plNx = 0.5
+  let plNy = 0.5
+  let lastLockedPointerMoveTs = -1
+  const synthesizedPointerEvents = new WeakSet()
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v))
+
+  function isPointerLockSupported() {
+    const surface = document.getElementById('surface')
+    return Boolean(
+      (surface && typeof surface.requestPointerLock === 'function') ||
+        (typeof Element !== 'undefined' && typeof Element.prototype?.requestPointerLock === 'function'),
+    )
+  }
+
+  function isPointerLocked() {
+    const surface = document.getElementById('surface')
+    return Boolean(surface && document.pointerLockElement === surface)
+  }
+
+  function getSurfaceRect() {
+    const surface = document.getElementById('surface')
+    if (!surface || typeof surface.getBoundingClientRect !== 'function') return null
+    const r = surface.getBoundingClientRect()
+    return r && r.width > 0 && r.height > 0 ? r : null
+  }
+
+  function virtualClientPoint(rect) {
+    return {
+      clientX: rect.left + plNx * rect.width,
+      clientY: rect.top + plNy * rect.height,
+    }
+  }
+
+  function syncVirtualPointerEl() {
+    const ptr = document.getElementById('pointer')
+    if (!ptr) return
+    ptr.style.left = `${(plNx * 100).toFixed(4)}%`
+    ptr.style.top = `${(plNy * 100).toFixed(4)}%`
+  }
+
+  function dispatchSyntheticPointer(type, src, clientX, clientY) {
+    const surface = document.getElementById('surface')
+    if (!surface) return
+    const Ctor =
+      typeof PointerEvent === 'function'
+        ? PointerEvent
+        : typeof MouseEvent === 'function'
+          ? MouseEvent
+          : null
+    if (!Ctor) return
+    const ev = new Ctor(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX,
+      clientY,
+      screenX: clientX,
+      screenY: clientY,
+      button: src?.button ?? 0,
+      buttons: src?.buttons ?? 0,
+      ctrlKey: Boolean(src?.ctrlKey),
+      shiftKey: Boolean(src?.shiftKey),
+      altKey: Boolean(src?.altKey),
+      metaKey: Boolean(src?.metaKey),
+      pointerId: src?.pointerId ?? 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    })
+    synthesizedPointerEvents.add(ev)
+    surface.dispatchEvent(ev)
+  }
+
+  function dispatchSyntheticWheel(src, clientX, clientY) {
+    const surface = document.getElementById('surface')
+    if (!surface) return
+    const Ctor =
+      typeof WheelEvent === 'function'
+        ? WheelEvent
+        : typeof Event === 'function'
+          ? Event
+          : null
+    if (!Ctor) return
+    const ev = new Ctor('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX,
+      clientY,
+      deltaX: src?.deltaX ?? 0,
+      deltaY: src?.deltaY ?? 0,
+      deltaZ: src?.deltaZ ?? 0,
+      deltaMode: src?.deltaMode ?? 0,
+      ctrlKey: Boolean(src?.ctrlKey),
+      shiftKey: Boolean(src?.shiftKey),
+      altKey: Boolean(src?.altKey),
+      metaKey: Boolean(src?.metaKey),
+    })
+    if (!('clientX' in ev)) {
+      ev.clientX = clientX
+      ev.clientY = clientY
+      ev.deltaX = src?.deltaX ?? 0
+      ev.deltaY = src?.deltaY ?? 0
+      ev.deltaZ = src?.deltaZ ?? 0
+      ev.deltaMode = src?.deltaMode ?? 0
+    }
+    synthesizedPointerEvents.add(ev)
+    surface.dispatchEvent(ev)
+  }
+
+  function applyLockedDelta(dx, dy, src) {
+    if (!dx && !dy) return
+    if (pointerLockFirstMove) {
+      pointerLockFirstMove = false
+      if (Math.hypot(dx, dy) > 300 && performance.now() - pointerLockLockedAt < 80) return
+    }
+    const rect = getSurfaceRect()
+    if (!rect) return
+    plNx = clamp01(plNx + dx / rect.width)
+    plNy = clamp01(plNy + dy / rect.height)
+    syncVirtualPointerEl()
+    const pt = virtualClientPoint(rect)
+    dispatchSyntheticPointer('pointermove', src, pt.clientX, pt.clientY)
+  }
+
+  function requestSurfacePointerLock(showErrToast = false) {
+    const surface = document.getElementById('surface')
+    if (!surface || typeof surface.requestPointerLock !== 'function') {
+      if (showErrToast) showCamToast('Pointer Lock unavailable in this browser', 2400)
+      return false
+    }
+    if (document.pointerLockElement === surface) return true
+    if (document.getElementById('tools')?.classList.contains('read-only')) return false
+    try {
+      pointerLockPending = true
+      const res = surface.requestPointerLock()
+      if (res && typeof res.catch === 'function') {
+        res.catch((err) => {
+          pointerLockPending = false
+          if (isFullscreen && isAndroid && isDesktopPosture()) {
+            pointerLockArmNextClick = true
+          }
+          if (showErrToast) {
+            showCamToast(
+              err?.name === 'NotSupportedError' ? 'Pointer Lock unavailable in this browser' : 'Could not capture cursor',
+              2400,
+            )
+          }
+          syncTopBarState()
+        })
+      }
+      return true
+    } catch {
+      pointerLockPending = false
+      if (showErrToast) showCamToast('Could not capture cursor', 2400)
+      return false
+    }
+  }
+
+  function exitSurfacePointerLock() {
+    pointerLockPending = false
+    pointerLockArmNextClick = false
+    if (isPointerLocked() && typeof document.exitPointerLock === 'function') {
+      try {
+        document.exitPointerLock()
+      } catch {}
+    }
+  }
+
+  function togglePointerLock() {
+    if (isPointerLocked()) exitSurfacePointerLock()
+    else requestSurfacePointerLock(true)
+  }
+
+  function installPointerLockBridge() {
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (synthesizedPointerEvents.has(e)) return
+        if (!isPointerLocked()) {
+          if (e.pointerType !== 'touch') {
+            const rect = getSurfaceRect()
+            if (rect && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+              if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                plNx = clamp01((e.clientX - rect.left) / rect.width)
+                plNy = clamp01((e.clientY - rect.top) / rect.height)
+              }
+            }
+          }
+          return
+        }
+        if (e.pointerType === 'touch') return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        lastLockedPointerMoveTs = e.timeStamp || performance.now()
+        applyLockedDelta(e.movementX || 0, e.movementY || 0, e)
+      },
+      true,
+    )
+
+    // Fallback for Android Chromium Beta builds delivering relative deltas on mousemove
+    window.addEventListener(
+      'mousemove',
+      (e) => {
+        if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
+        const ts = e.timeStamp || performance.now()
+        if (Math.abs(ts - lastLockedPointerMoveTs) <= 4) return
+        const dx = e.movementX || 0
+        const dy = e.movementY || 0
+        if (!dx && !dy) return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        applyLockedDelta(dx, dy, e)
+      },
+      true,
+    )
+
+    const onLockedButton = (e) => {
+      if (synthesizedPointerEvents.has(e)) return
+      if (!isPointerLocked()) {
+        if (
+          e.type === 'pointerdown' &&
+          pointerLockArmNextClick &&
+          isFullscreen &&
+          isAndroid &&
+          isDesktopPosture() &&
+          e.pointerType !== 'touch'
+        ) {
+          const surface = document.getElementById('surface')
+          const onDesk =
+            e.target === surface ||
+            Boolean(e.target?.closest?.('#surface')) ||
+            e.target === document.body ||
+            e.target?.id === 'pad'
+          if (onDesk) {
+            pointerLockArmNextClick = false
+            requestSurfacePointerLock(false)
+          }
+        }
+        return
+      }
+      if (e.pointerType === 'touch') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.type === 'pointerdown') focusVoxlInput()
+      const rect = getSurfaceRect()
+      if (!rect) return
+      const pt = virtualClientPoint(rect)
+      dispatchSyntheticPointer(e.type, e, pt.clientX, pt.clientY)
+    }
+    window.addEventListener('pointerdown', onLockedButton, true)
+    window.addEventListener('pointerup', onLockedButton, true)
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        const rect = getSurfaceRect()
+        if (!rect) return
+        const pt = virtualClientPoint(rect)
+        dispatchSyntheticWheel(e, pt.clientX, pt.clientY)
+      },
+      {capture: true, passive: false},
+    )
+
+    window.addEventListener(
+      'contextmenu',
+      (e) => {
+        if (isPointerLocked()) e.preventDefault()
+      },
+      true,
+    )
+
+    document.addEventListener('pointerlockchange', () => {
+      const locked = isPointerLocked()
+      const surface = document.getElementById('surface')
+      const tools = document.getElementById('tools')
+      pointerLocked = locked
+      pointerLockPending = false
+      if (surface) surface.classList.toggle('reflex-pointer-lock', locked)
+      document.body.classList.toggle('reflex-pointer-locked', locked)
+      if (locked) {
+        pointerLockArmNextClick = false
+        pointerLockLockedAt = performance.now()
+        pointerLockFirstMove = true
+        if (tools && !tools.classList.contains('menu-open')) tools.classList.remove('show')
+        syncVirtualPointerEl()
+        const rect = getSurfaceRect()
+        if (rect) {
+          const pt = virtualClientPoint(rect)
+          dispatchSyntheticPointer('pointermove', {}, pt.clientX, pt.clientY)
+        }
+        focusVoxlInput()
+        showCamToast(isFullscreen ? 'Cursor captured — hold Esc to exit' : 'Cursor captured — press Esc to release', 2200)
+      } else {
+        pointerLockArmNextClick = false
+      }
+      syncTopBarState()
+    })
+
+    document.addEventListener('pointerlockerror', () => {
+      pointerLockPending = false
+      if (isFullscreen && isAndroid && isDesktopPosture()) {
+        pointerLockArmNextClick = true
+      }
+      syncTopBarState()
+    })
   }
 
   const STATS_STORE_KEY = 'reflex-show-stats'
@@ -889,6 +1356,21 @@
 
   setInterval(renderStatsHud, 500)
 
+  const SWAP_CMD_SVG = `<svg class="rx-swap-cmd" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18 3A3 3 0 0 0 15 6V18A3 3 0 0 0 18 21A3 3 0 0 0 21 18A3 3 0 0 0 18 15H6A3 3 0 0 0 3 18A3 3 0 0 0 6 21A3 3 0 0 0 9 18V6A3 3 0 0 0 6 3A3 3 0 0 0 3 6A3 3 0 0 0 6 9H18A3 3 0 0 0 21 6A3 3 0 0 0 18 3Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const SWAP_CTRL_SVG = `<svg class="rx-swap-ctrl" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 16L12 8L20 16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  const SWAP_ARROWS_SVG = `<svg class="rx-swap-arrows" viewBox="0 0 20 10" fill="none" aria-hidden="true"><path d="M3 5H17M6 2L3 5L6 8M14 2L17 5L14 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  function renderSwapBtnContent(isMacMode) {
+    const stateMarkup = isMacMode ? `<span class="rx-swap-tag">MAC</span>` : SWAP_ARROWS_SVG
+    return `<span class="rx-swap-pair">${SWAP_CMD_SVG}${SWAP_CTRL_SVG}</span><span class="rx-swap-state">${stateMarkup}</span>`
+  }
+
+  function syncToolsClearance() {
+    const tools = document.getElementById('tools')
+    if (!tools || typeof tools.getBoundingClientRect !== 'function') return
+    const h = Math.round(tools.getBoundingClientRect().height || 0)
+    if (h > 0) document.documentElement?.style?.setProperty?.('--rx-tools-h', `${h}px`)
+  }
+
   function syncTopBarState() {
     if (toolEls.camBtn) {
       toolEls.camBtn.hidden = !camAvailable
@@ -927,11 +1409,26 @@
     if (toolEls.swapBtn) {
       toolEls.swapBtn.hidden = clientIsMac
       toolEls.swapBtn.classList.toggle('on', swapCmdCtrl)
+      toolEls.swapBtn.dataset.mode = swapCmdCtrl ? 'mac' : 'pc'
       toolEls.swapBtn.setAttribute('aria-pressed', String(swapCmdCtrl))
-      toolEls.swapBtn.textContent = swapCmdCtrl ? '⌘=⌘' : '⌘↔⌃'
+      toolEls.swapBtn.setAttribute(
+        'aria-label',
+        swapCmdCtrl ? 'Mac keyboard mode (⌘ stays ⌘, ⌃ stays ⌃)' : 'Swap ⌘ and ⌃ (PC keyboard mode)',
+      )
+      toolEls.swapBtn.innerHTML = renderSwapBtnContent(swapCmdCtrl)
       toolEls.swapBtn.title = swapCmdCtrl
         ? 'Mac keyboard mode ON (⌘ stays ⌘, ⌃ stays ⌃) — click for PC mode'
         : 'Swap ⌘/⌃ for Mac-mode Bluetooth keyboard (click to keep ⌘ as ⌘)'
+    }
+    if (toolEls.plockBtn) {
+      const showPlock = isPointerLockSupported() && !isTouchPosture()
+      const locked = isPointerLocked()
+      toolEls.plockBtn.hidden = !showPlock
+      toolEls.plockBtn.classList.toggle('on', locked)
+      toolEls.plockBtn.setAttribute('aria-pressed', String(locked))
+      toolEls.plockBtn.title = locked
+        ? 'Cursor captured (Pointer Lock) — press Esc to release'
+        : 'Capture cursor (Pointer Lock) — keeps MagicOS/OS edges from stealing the mouse'
     }
     if (toolEls.holdBtn) {
       toolEls.holdBtn.classList.toggle('on', holdBarOpen)
@@ -941,6 +1438,7 @@
       toolEls.statsBtn.classList.toggle('on', showStatsHud)
       toolEls.statsBtn.setAttribute('aria-pressed', String(showStatsHud))
     }
+    syncToolsClearance()
   }
 
   function setUiOpen(open) {
@@ -969,8 +1467,16 @@
             keysLocked = false
           })
       }
+      // On Android / MagicOS Desktop Mode, auto-capture the cursor via Pointer Lock so OS
+      // top-bar / taskbar / edge gestures don't hijack macOS edges; fall back to first canvas click
+      // if Android's fullscreen window-focus transition rejects the immediate request.
+      if (isAndroid && isDesktopPosture() && isPointerLockSupported()) {
+        pointerLockArmNextClick = true
+        requestSurfacePointerLock(false)
+      }
     } else if (!isFullscreen) {
       setUiOpen(false)
+      exitSurfacePointerLock()
       try {
         navigator.keyboard?.unlock?.()
       } catch {}
@@ -1537,11 +2043,20 @@
     const tools = document.getElementById('tools')
     if (!tools) return
     const fsBtn = document.getElementById('fs-btn')
+    const filesBtn = document.getElementById('files-btn')
     const insertTool = (el) => {
       if (fsBtn && typeof tools.insertBefore === 'function' && fsBtn.parentNode === tools) {
         tools.insertBefore(el, fsBtn)
       } else {
         tools.appendChild(el)
+      }
+    }
+    // Place camera controls immediately next to the microphone button (before #files-btn).
+    const insertCameraTool = (el) => {
+      if (filesBtn && typeof tools.insertBefore === 'function' && filesBtn.parentNode === tools) {
+        tools.insertBefore(el, filesBtn)
+      } else {
+        insertTool(el)
       }
     }
 
@@ -1557,7 +2072,7 @@
       e.stopPropagation()
       toggleCamera()
     })
-    insertTool(camBtn)
+    insertCameraTool(camBtn)
     toolEls.camBtn = camBtn
 
     const camSelect = document.createElement('select')
@@ -1574,7 +2089,7 @@
       tools.classList.remove('menu-open')
       if (camSelect.value) selectCamera(camSelect.value)
     })
-    insertTool(camSelect)
+    insertCameraTool(camSelect)
     toolEls.camSelect = camSelect
 
     const camFlipBtn = document.createElement('button')
@@ -1590,7 +2105,7 @@
       e.stopPropagation()
       flipCamera()
     })
-    insertTool(camFlipBtn)
+    insertCameraTool(camFlipBtn)
     toolEls.camFlipBtn = camFlipBtn
 
     const swapBtn = document.createElement('button')
@@ -1599,13 +2114,29 @@
     swapBtn.className = 'ib rx-ib-swap'
     swapBtn.dataset.rx = 'swap-mod'
     swapBtn.setAttribute('aria-label', 'Mac keyboard mode')
-    swapBtn.textContent = swapCmdCtrl ? '⌘=⌘' : '⌘↔⌃'
+    swapBtn.innerHTML = renderSwapBtnContent(swapCmdCtrl)
     swapBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       toggleSwapCmdCtrl()
     })
     insertTool(swapBtn)
     toolEls.swapBtn = swapBtn
+
+    const plockBtn = document.createElement('button')
+    plockBtn.id = 'rx-plock-btn'
+    plockBtn.type = 'button'
+    plockBtn.className = 'ib rx-ib-plock'
+    plockBtn.dataset.rx = 'plock'
+    plockBtn.hidden = true
+    plockBtn.setAttribute('aria-label', 'Capture cursor')
+    plockBtn.title = 'Capture cursor (Pointer Lock) — keeps MagicOS/OS edges from stealing the mouse'
+    plockBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M4 8V6C4 4.89543 4.89543 4 6 4H8M16 4H18C19.1046 4 20 4.89543 20 6V8M20 16V18C20 19.1046 19.1046 20 18 20H16M8 20H6C4.89543 20 4 19.1046 4 18V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 8.5L16.5 12L13 13.2L11.8 16.5L9.5 8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`
+    plockBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      togglePointerLock()
+    })
+    insertTool(plockBtn)
+    toolEls.plockBtn = plockBtn
 
     const holdBtn = document.createElement('button')
     holdBtn.id = 'rx-hold-btn'
@@ -1865,12 +2396,15 @@
         kbd.removeAttribute('inputmode')
       }
     }
+    syncToolsClearance()
+    syncTopBarState()
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
   window.addEventListener('resize', () => syncPostureTools())
   window.addEventListener(
     'pointerdown',
     (e) => {
+      if (synthesizedPointerEvents.has(e)) return
       if (e.pointerType === 'mouse' || e.pointerType === 'touch') syncPostureTools(e.pointerType)
       // On mobile OSes (including Android Desktop Mode), voxl's pointerdown calls
       // e.preventDefault() + app.kbd.focus() (which we suppress to stop virtual keyboard popups).
@@ -1896,6 +2430,7 @@
   // Initial sync once voxl finishes setting up #tools, #pointer, and #kbd
   installMobileKeyboardGuard()
   installExternalKeyboardBridge()
+  installPointerLockBridge()
   syncCursorWatcher()
   syncPostureClasses()
   setTimeout(() => {
