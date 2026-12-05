@@ -3,6 +3,7 @@ import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} 
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import vm from 'node:vm'
+import {inflateSync} from 'node:zlib'
 import * as Http from '../src/http.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
 import {
@@ -2022,6 +2023,23 @@ describe('web client runtime boot smoke tests', () => {
     const manifestJson = JSON.parse(readFileSync(join(webDir, 'manifest.json'), 'utf8'))
     expect(manifestJson.background_color).toBe('#0b0b0d')
     expect(manifestJson.icons.some((i: any) => i.purpose === 'maskable' && String(i.src).startsWith('/icon-maskable-512.png'))).toBe(true)
+    expect(indexHtml).toContain('id="themeColorLight"')
+    expect(indexHtml).toContain('media="(prefers-color-scheme: light)"')
+    expect(indexHtml).toContain('media="(prefers-color-scheme: dark)"')
+    const maskablePng = readFileSync(join(webDir, 'icon-maskable-512.png'))
+    expect(maskablePng.readUInt32BE(16)).toBe(512)
+    expect(maskablePng.readUInt32BE(20)).toBe(512)
+    expect(maskablePng[25]).toBe(6) // RGBA
+    const idatChunks: Buffer[] = []
+    for (let pos = 8; pos + 12 <= maskablePng.length; ) {
+      const len = maskablePng.readUInt32BE(pos)
+      const type = maskablePng.subarray(pos + 4, pos + 8).toString('ascii')
+      if (type === 'IDAT') idatChunks.push(maskablePng.subarray(pos + 8, pos + 8 + len))
+      pos += 12 + len
+    }
+    const rawPixels = inflateSync(Buffer.concat(idatChunks))
+    // First pixel (0,0) on scanline 0 has left=0, above=0, upperLeft=0 under all PNG filters.
+    expect(rawPixels[4]).toBe(0)
 
     const makeKbdEl = (tag = 'div') => {
       const classes = new Set<string>()
