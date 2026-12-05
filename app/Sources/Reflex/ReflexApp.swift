@@ -1377,7 +1377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// event that needs you).
     func surfaceRail() { edge.surface() }
 
-    func showPane(_ pane: String) {
+    func showPane(_ pane: String, forceLocal: Bool = false) {
         // A background session's note: attach it in herdr (then it is a pane).
         if pane.hasPrefix("bg:") {
             dismissOverlays()
@@ -1398,6 +1398,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let b = bar, b.isVisible {
             b.orderOut(nil)
             if case .sent = command.phase { command.reset() } else { command.left() }
+        }
+        if !forceLocal, HerdrCore.isCore(pane), Settings.shared.openCoreInHerdrApp {
+            let folder = Store.shared.state.agents.first { $0.pane == pane }?.cwd
+            Task { @MainActor [weak self] in
+                if await HerdrApp.openAsync(terminal: pane, folder: folder, launch: false) { return }
+                self?.showPane(pane, forceLocal: true)
+            }
+            return
         }
         // Bookkeeping aside, a terminal already open for it is the one to show.
         if let w = popouts[pane] ?? NSApp.windows.first(where: { $0.identifier?.rawValue == "terminal:" + pane && ($0.isVisible || $0.isMiniaturized) }) {

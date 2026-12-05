@@ -9,10 +9,10 @@ import AppKit
 
 @MainActor
 enum HerdrWindow {
-    static func reveal(pane: String) {
-        // herdr-core draws nothing: its terminal opens in Reflex's own window.
+    static func reveal(pane: String, forceLocal: Bool = false) {
+        // herdr-core: open in herdr-app when preferred, else Reflex's own window.
         if HerdrCore.isCore(pane) {
-            AppDelegate.current?.showPane(pane)
+            AppDelegate.current?.showPane(pane, forceLocal: forceLocal)
             return
         }
         Task {
