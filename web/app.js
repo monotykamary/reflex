@@ -1550,9 +1550,12 @@
 
     h += `<div class="section"><div class="label">Connection</div><div class="group">
       <div class="pref-row"><div><b>Origin</b><span>${esc(location.origin)} (${location.protocol === 'https:' ? 'HTTPS secure context' : location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'Local secure context' : 'HTTP — enable Tailscale HTTPS'})</span></div></div>
-      <div class="pref-row">
+      <div class="pref-row signout-row">
         <div><b>Sign out this browser</b><span>Clears local token; scan a fresh QR code on your Mac to pair again.</span></div>
-        <button type="button" class="btn sm danger" data-signout>Sign Out</button>
+        <button type="button" class="btn sm danger signout-btn" data-signout aria-label="Sign Out" title="Sign Out">
+          <svg class="signout-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span class="signout-label">Sign Out</span>
+        </button>
       </div>
     </div></div>`
 

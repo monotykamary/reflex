@@ -2607,6 +2607,15 @@ button:disabled {
   padding: 12px 14px;
 }
 
+.pref-row > :first-child {
+  min-width: 0;
+}
+
+.pref-row .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
 .pref-row + .pref-row {
   border-top: 1px solid var(--hair);
 }
@@ -2621,6 +2630,38 @@ button:disabled {
   display: block;
   font-size: 12.5px;
   color: var(--ink2);
+}
+
+.pref-row.signout-row {
+  container-type: inline-size;
+  container-name: signout-row;
+}
+
+.signout-btn .signout-ico {
+  display: none;
+  flex: none;
+}
+
+.signout-btn .signout-label {
+  display: inline;
+  font-size: inherit;
+  color: inherit;
+  line-height: 1;
+}
+
+@container signout-row (max-width: 480px) {
+  .btn.sm.signout-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 9px;
+  }
+  .signout-btn .signout-ico {
+    display: block;
+  }
+  .signout-btn .signout-label {
+    display: none;
+  }
 }
 
 .sheet .done {
