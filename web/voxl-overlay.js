@@ -27,11 +27,12 @@
   const isAndroid = /Android|HarmonyOS/i.test(ua) || isLinuxTouch
   const isMobileOS = isAndroid || /iPhone|iPad|iPod/i.test(ua)
   const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
+  const anyFineMq = window.matchMedia('(any-pointer: fine)')
   const coarseMq = window.matchMedia('(pointer: coarse)')
   let lastPointerType = ''
   function isDesktopPosture(pointerType) {
     const pt = pointerType || lastPointerType
-    return (fineMq.matches || pt === 'mouse') && window.innerWidth >= 760
+    return (fineMq.matches || anyFineMq.matches || pt === 'mouse') && window.innerWidth >= 760
   }
   function isTouchPosture() {
     return coarseMq.matches && !isDesktopPosture()
@@ -147,6 +148,14 @@
     }
     #surface.reflex-pointer-lock #pointer.none {
       display: none;
+    }
+    #surface.reflex-pointer-lock #pointer:not([style*="background-image"]) {
+      width: 12px;
+      height: 12px;
+      margin: -6px 0 0 -6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1.5px solid rgba(0, 0, 0, 0.85);
     }
     /* Keep corner toolbar out of the way while cursor is captured */
     body.reflex-pointer-locked #tools:not(.menu-open) {
@@ -998,12 +1007,15 @@
   // rendering voxl's live macOS #pointer cursor bitmap.
   let pointerLocked = false
   let pointerLockPending = false
+  let pointerLockShowErrors = false
   let pointerLockLockedAt = 0
   let pointerLockFirstMove = false
   let pointerLockArmNextClick = false
   let plNx = 0.5
   let plNy = 0.5
   let lastLockedPointerMoveTs = -1
+  let lastLockedDownTs = -1
+  let lastLockedUpTs = -1
   const synthesizedPointerEvents = new WeakSet()
 
   const clamp01 = (v) => Math.max(0, Math.min(1, v))
@@ -1017,8 +1029,11 @@
   }
 
   function isPointerLocked() {
-    const surface = document.getElementById('surface')
-    return Boolean(surface && document.pointerLockElement === surface)
+    return Boolean(document.pointerLockElement)
+  }
+
+  function shouldAutoLockInFullscreen() {
+    return isAndroid && (isDesktopPosture() || anyFineMq.matches || window.innerWidth >= 760) && isPointerLockSupported()
   }
 
   function getSurfaceRect() {
@@ -1127,33 +1142,38 @@
   function requestSurfacePointerLock(showErrToast = false) {
     const surface = document.getElementById('surface')
     if (!surface || typeof surface.requestPointerLock !== 'function') {
-      if (showErrToast) showCamToast('Pointer Lock unavailable in this browser', 2400)
+      if (showErrToast) showCamToast('Pointer Lock unavailable in this browser', 2600)
       return false
     }
-    if (document.pointerLockElement === surface) return true
+    if (document.pointerLockElement) return true
     if (document.getElementById('tools')?.classList.contains('read-only')) return false
     try {
       pointerLockPending = true
+      pointerLockShowErrors = Boolean(showErrToast)
       const res = surface.requestPointerLock()
       if (res && typeof res.catch === 'function') {
         res.catch((err) => {
           pointerLockPending = false
-          if (isFullscreen && isAndroid && isDesktopPosture()) {
+          if (isFullscreen && shouldAutoLockInFullscreen()) {
             pointerLockArmNextClick = true
           }
           if (showErrToast) {
-            showCamToast(
-              err?.name === 'NotSupportedError' ? 'Pointer Lock unavailable in this browser' : 'Could not capture cursor',
-              2400,
-            )
+            const name = err?.name || 'Error'
+            const detail =
+              name === 'NotSupportedError'
+                ? 'Pointer Lock unsupported here (needs mouse/trackpad in Chrome 144+)'
+                : err?.message
+                  ? `Pointer Lock failed (${name}): ${err.message}`
+                  : `Could not capture cursor (${name})`
+            showCamToast(detail, 3200)
           }
           syncTopBarState()
         })
       }
       return true
-    } catch {
+    } catch (err) {
       pointerLockPending = false
-      if (showErrToast) showCamToast('Could not capture cursor', 2400)
+      if (showErrToast) showCamToast(`Could not capture cursor (${err?.name || 'error'})`, 2800)
       return false
     }
   }
@@ -1179,6 +1199,9 @@
       (e) => {
         if (synthesizedPointerEvents.has(e)) return
         if (!isPointerLocked()) {
+          if (e.pointerType === 'mouse' && lastPointerType !== 'mouse') {
+            syncPostureTools('mouse')
+          }
           if (e.pointerType !== 'touch') {
             const rect = getSurfaceRect()
             if (rect && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
@@ -1193,13 +1216,18 @@
         if (e.pointerType === 'touch') return
         e.preventDefault()
         e.stopImmediatePropagation()
-        lastLockedPointerMoveTs = e.timeStamp || performance.now()
-        applyLockedDelta(e.movementX || 0, e.movementY || 0, e)
+        const dx = e.movementX || 0
+        const dy = e.movementY || 0
+        if (dx || dy) {
+          lastLockedPointerMoveTs = e.timeStamp || performance.now()
+          applyLockedDelta(dx, dy, e)
+        }
       },
       true,
     )
 
     // Fallback for Android Chromium Beta builds delivering relative deltas on mousemove
+    // (or when pointermove fires with zero delta right before mousemove carries the real delta).
     window.addEventListener(
       'mousemove',
       (e) => {
@@ -1217,33 +1245,17 @@
     )
 
     const onLockedButton = (e) => {
-      if (synthesizedPointerEvents.has(e)) return
-      if (!isPointerLocked()) {
-        if (
-          e.type === 'pointerdown' &&
-          pointerLockArmNextClick &&
-          isFullscreen &&
-          isAndroid &&
-          isDesktopPosture() &&
-          e.pointerType !== 'touch'
-        ) {
-          const surface = document.getElementById('surface')
-          const onDesk =
-            e.target === surface ||
-            Boolean(e.target?.closest?.('#surface')) ||
-            e.target === document.body ||
-            e.target?.id === 'pad'
-          if (onDesk) {
-            pointerLockArmNextClick = false
-            requestSurfacePointerLock(false)
-          }
-        }
-        return
-      }
+      if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
       if (e.pointerType === 'touch') return
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (e.type === 'pointerdown') focusVoxlInput()
+      const ts = e.timeStamp || performance.now()
+      if (e.type === 'pointerdown') {
+        lastLockedDownTs = ts
+        focusVoxlInput()
+      } else {
+        lastLockedUpTs = ts
+      }
       const rect = getSurfaceRect()
       if (!rect) return
       const pt = virtualClientPoint(rect)
@@ -1251,6 +1263,49 @@
     }
     window.addEventListener('pointerdown', onLockedButton, true)
     window.addEventListener('pointerup', onLockedButton, true)
+
+    // Fallback for Android Chromium Beta builds that emit mousedown/mouseup without pointerdown/pointerup under lock.
+    const onLockedMouseFallback = (e) => {
+      if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
+      const ts = e.timeStamp || performance.now()
+      const mappedType = e.type === 'mousedown' ? 'pointerdown' : 'pointerup'
+      const prevTs = mappedType === 'pointerdown' ? lastLockedDownTs : lastLockedUpTs
+      if (Math.abs(ts - prevTs) <= 4) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (mappedType === 'pointerdown') focusVoxlInput()
+      const rect = getSurfaceRect()
+      if (!rect) return
+      const pt = virtualClientPoint(rect)
+      dispatchSyntheticPointer(mappedType, e, pt.clientX, pt.clientY)
+    }
+    window.addEventListener('mousedown', onLockedMouseFallback, true)
+    window.addEventListener('mouseup', onLockedMouseFallback, true)
+
+    // First-click Pointer Lock fallback in Android Desktop Mode fullscreen:
+    // uses `click` (never `pointerdown`) so it never collides with voxl's setPointerCapture
+    // and always runs inside a clean W3C transient user activation.
+    window.addEventListener(
+      'click',
+      (e) => {
+        if (!pointerLockArmNextClick || isPointerLocked()) return
+        if (!isFullscreen || !shouldAutoLockInFullscreen()) {
+          pointerLockArmNextClick = false
+          return
+        }
+        const surface = document.getElementById('surface')
+        const onDesk =
+          e.target === surface ||
+          Boolean(e.target?.closest?.('#surface')) ||
+          e.target === document.body ||
+          e.target?.id === 'pad'
+        if (onDesk) {
+          pointerLockArmNextClick = false
+          requestSurfacePointerLock(true)
+        }
+      },
+      true,
+    )
 
     window.addEventListener(
       'wheel',
@@ -1280,6 +1335,7 @@
       const tools = document.getElementById('tools')
       pointerLocked = locked
       pointerLockPending = false
+      pointerLockShowErrors = false
       if (surface) surface.classList.toggle('reflex-pointer-lock', locked)
       document.body.classList.toggle('reflex-pointer-locked', locked)
       if (locked) {
@@ -1302,9 +1358,14 @@
     })
 
     document.addEventListener('pointerlockerror', () => {
+      const showErr = pointerLockShowErrors
       pointerLockPending = false
-      if (isFullscreen && isAndroid && isDesktopPosture()) {
+      pointerLockShowErrors = false
+      if (isFullscreen && shouldAutoLockInFullscreen()) {
         pointerLockArmNextClick = true
+      }
+      if (showErr) {
+        showCamToast('Pointer Lock blocked — ensure a mouse/trackpad is active and allow pointer lock', 3200)
       }
       syncTopBarState()
     })
@@ -1421,7 +1482,8 @@
         : 'Swap ⌘/⌃ for Mac-mode Bluetooth keyboard (click to keep ⌘ as ⌘)'
     }
     if (toolEls.plockBtn) {
-      const showPlock = isPointerLockSupported() && !isTouchPosture()
+      const showPlock =
+        isPointerLockSupported() && (!isTouchPosture() || anyFineMq.matches || lastPointerType === 'mouse' || window.innerWidth >= 760)
       const locked = isPointerLocked()
       toolEls.plockBtn.hidden = !showPlock
       toolEls.plockBtn.classList.toggle('on', locked)
@@ -1470,7 +1532,7 @@
       // On Android / MagicOS Desktop Mode, auto-capture the cursor via Pointer Lock so OS
       // top-bar / taskbar / edge gestures don't hijack macOS edges; fall back to first canvas click
       // if Android's fullscreen window-focus transition rejects the immediate request.
-      if (isAndroid && isDesktopPosture() && isPointerLockSupported()) {
+      if (shouldAutoLockInFullscreen() && !isPointerLocked()) {
         pointerLockArmNextClick = true
         requestSurfacePointerLock(false)
       }
@@ -2236,7 +2298,21 @@
       {capture: true, passive: true},
     )
 
+    if (fsBtn && typeof fsBtn.addEventListener === 'function') {
+      // Request Pointer Lock synchronously inside the #fs-btn click gesture (after voxl's
+      // requestFullscreen handler) so Chromium's transient user activation is guaranteed intact.
+      fsBtn.addEventListener('click', () => {
+        if (!document.fullscreenElement && shouldAutoLockInFullscreen()) {
+          pointerLockArmNextClick = true
+          requestSurfacePointerLock(false)
+        }
+      })
+    }
+
     syncTopBarState()
+    if (!isFullscreen && !tools.classList.contains('touch')) {
+      showCornerTools(2800)
+    }
   }
 
   if (!inIframe) {
@@ -2400,6 +2476,7 @@
     syncTopBarState()
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
+  anyFineMq.addEventListener?.('change', () => syncPostureTools())
   window.addEventListener('resize', () => syncPostureTools())
   window.addEventListener(
     'pointerdown',
