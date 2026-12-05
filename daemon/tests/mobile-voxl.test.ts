@@ -2381,6 +2381,352 @@ describe('web client runtime boot smoke tests', () => {
     expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(false)
   })
 
+  test('web/voxl-overlay.js detects MagicOS Desktop Mode (coarse + any-pointer: fine), requests lock on #fs-btn click, and preserves mousemove when pointermove has zero delta', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+
+    const headEl = makeStubEl('head', 'head')
+    const bodyEl = makeStubEl('body', 'body')
+    const toolsEl = makeStubEl('tools', 'div')
+    const createdById: Record<string, any> = {}
+    const origAppend = toolsEl.appendChild
+    toolsEl.appendChild = (child: any) => {
+      if (child?.id) createdById[child.id] = child
+      return origAppend(child)
+    }
+    const fsBtn = makeStubEl('fs-btn', 'button')
+    const fsListeners: Record<string, Array<(e: any) => void>> = {}
+    fsBtn.addEventListener = (type: string, fn: (e: any) => void) => {
+      ;(fsListeners[type] ||= []).push(fn)
+    }
+    const kbdEl = makeStubEl('kbd', 'textarea')
+    const pointerEl = makeStubEl('pointer', 'div')
+    const surfaceEl = makeStubEl('surface', 'div')
+    surfaceEl.getBoundingClientRect = () => ({left: 0, top: 0, width: 1000, height: 500, right: 1000, bottom: 500})
+    const dispatched: any[] = []
+    surfaceEl.dispatchEvent = (ev: any) => {
+      dispatched.push(ev)
+      return true
+    }
+
+    let lockAttempts = 0
+    let shouldRejectNext = true
+    let nowMs = 2000
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+    const docStub: any = {
+      head: headEl,
+      body: bodyEl,
+      documentElement: makeStubEl('html', 'html'),
+      activeElement: null,
+      fullscreenElement: null,
+      pointerLockElement: null,
+      exitPointerLock() {
+        docStub.pointerLockElement = null
+        for (const fn of docListeners.pointerlockchange ?? []) fn({})
+      },
+      createElement: (tag: string) => {
+        const el = makeStubEl('', tag)
+        const listeners: Record<string, Array<(e: any) => void>> = {}
+        el._listeners = listeners
+        el.addEventListener = (type: string, fn: (e: any) => void) => {
+          ;(listeners[type] ||= []).push(fn)
+        }
+        return el
+      },
+      getElementById: (id: string) =>
+        ({tools: toolsEl, 'fs-btn': fsBtn, kbd: kbdEl, pointer: pointerEl, surface: surfaceEl}[id] ?? createdById[id] ?? null),
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(docListeners[type] ||= []).push(fn)
+      },
+    }
+    surfaceEl.requestPointerLock = () => {
+      lockAttempts++
+      if (shouldRejectNext) {
+        for (const fn of docListeners.pointerlockerror ?? []) fn({})
+        return Promise.reject(Object.assign(new Error('focus transition'), {name: 'SecurityError'}))
+      }
+      docStub.pointerLockElement = surfaceEl
+      for (const fn of docListeners.pointerlockchange ?? []) fn({})
+      return Promise.resolve()
+    }
+    class FakeEvent {
+      type: string
+      constructor(type: string, init: any = {}) {
+        this.type = type
+        Object.assign(this, init)
+      }
+    }
+    const ctx: any = {
+      console,
+      Map,
+      Set,
+      WeakSet,
+      Promise,
+      URL,
+      Uint8Array,
+      Uint16Array,
+      Math,
+      JSON,
+      Date,
+      performance: {now: () => nowMs},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      Event: FakeEvent,
+      MouseEvent: FakeEvent,
+      PointerEvent: FakeEvent,
+      WheelEvent: FakeEvent,
+      KeyboardEvent: FakeEvent,
+      navigator: {
+        platform: 'Linux armv81',
+        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36',
+        maxTouchPoints: 5,
+      },
+      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
+      localStorage: {getItem: () => null, setItem() {}},
+      // Exact Honor MagicOS Desktop Mode MQ profile: primary pointer is coarse, secondary mouse/touchpad is any-pointer: fine
+      matchMedia: (q: string) => ({
+        matches: q.includes('pointer: coarse') || q.includes('any-pointer: fine'),
+        addEventListener() {},
+      }),
+      innerWidth: 1920,
+      innerHeight: 1080,
+      document: docStub,
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(winListeners[type] ||= []).push(fn)
+      },
+      removeEventListener() {},
+    }
+    ctx.window = ctx
+    ctx.top = ctx
+    ctx.parent = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+
+    // Even with (pointer: coarse) true and (pointer: fine) false, any-pointer: fine surfaces #rx-plock-btn immediately
+    const plockBtn = createdById['rx-plock-btn']
+    expect(plockBtn.hidden).toBe(false)
+
+    // Clicking #fs-btn synchronously attempts Pointer Lock inside the user gesture
+    for (const fn of fsListeners.click ?? []) fn({})
+    expect(lockAttempts).toBe(1)
+
+    // After fullscreen transition settles, first click on #surface re-acquires Pointer Lock cleanly
+    docStub.fullscreenElement = docStub.documentElement
+    for (const fn of docListeners.fullscreenchange ?? []) fn({})
+    shouldRejectNext = false
+    for (const fn of winListeners.click ?? []) {
+      fn({target: surfaceEl, preventDefault() {}, stopImmediatePropagation() {}})
+    }
+    expect(docStub.pointerLockElement).toBe(surfaceEl)
+
+    // Zero-delta pointermove followed immediately by mousemove carrying real movementX/Y must NOT drop mousemove
+    nowMs = 2200
+    for (const fn of winListeners.pointermove ?? []) {
+      fn({pointerType: 'mouse', clientX: 0, clientY: 0, movementX: 0, movementY: 0, timeStamp: nowMs, preventDefault() {}, stopImmediatePropagation() {}})
+    }
+    for (const fn of winListeners.mousemove ?? []) {
+      fn({clientX: 0, clientY: 0, movementX: 80, movementY: 25, timeStamp: nowMs + 0.5, preventDefault() {}, stopImmediatePropagation() {}})
+    }
+    const lastMove = dispatched[dispatched.length - 1]
+    expect(lastMove.type).toBe('pointermove')
+    expect(lastMove.clientX).toBe(580)
+    expect(lastMove.clientY).toBe(275)
+
+    // mousedown fallback fires pointerdown at virtual cursor if pointerdown didn't fire
+    for (const fn of winListeners.mousedown ?? []) {
+      fn({type: 'mousedown', clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: nowMs + 20, preventDefault() {}, stopImmediatePropagation() {}})
+    }
+    const lastDown = dispatched[dispatched.length - 1]
+    expect(lastDown.type).toBe('pointerdown')
+    expect(lastDown.clientX).toBe(580)
+    expect(lastDown.clientY).toBe(275)
+  })
+
+  test('web mobile UI supports two-step Close Session from both Agents list and open session menu', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+
+    expect(html).toContain('id="sCloseSession"')
+    expect(css).toContain('.row-close.armed')
+    expect(css).toContain('.menu button.danger.armed')
+    expect(code).toContain("api('/api/close', {pane})")
+
+    // Verify full two-step arm -> confirm close flow in runtime VM
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      els.set(m[1]!, makeStubEl(m[1]!))
+    }
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-close-123']])
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const posted: Array<{path: string; body: any}> = []
+    let agents = [
+      {pane: 't1', kind: 'claude', profile: 'tom', title: 'Fix bug', cwd: '/repo/reflex', status: 'working'},
+      {pane: 'mini/t2', kind: 'agy', profile: 'mono', title: 'Review', cwd: '/repo/app', status: 'done'},
+    ]
+
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      requestAnimationFrame: () => 1,
+      performance: {now: () => 0},
+      location: {protocol: 'https:', hostname: 'mac.ts.net', origin: 'https://mac.ts.net', pathname: '/', search: '', hash: '', href: 'https://mac.ts.net/'},
+      history: {replaceState() {}, pushState() {}},
+      navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Android)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, String(v)),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      matchMedia: (q: string) => ({matches: q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {}}),
+      fetch: async (path: string, init?: any) => {
+        if (init?.method === 'POST') {
+          const parsed = init.body ? JSON.parse(init.body) : {}
+          posted.push({path, body: parsed})
+          if (path === '/api/close') {
+            agents = agents.filter((a) => a.pane !== parsed.pane)
+            return {status: 200, ok: true, json: async () => ({ok: true, detail: 'closed'})}
+          }
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () =>
+            path.startsWith('/api/desktops')
+              ? {ok: true, desktops: []}
+              : {ok: true, herdr: true, agents, inbox: [], pending: [], receipts: []},
+        }
+      },
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById: (id: string) => els.get(id) ?? null,
+        querySelector: (sel: string) => (sel.includes('theme-color') ? metaTheme : null),
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(docListeners[type] ||= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {height: 800, offsetTop: 0, addEventListener() {}},
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener() {},
+      removeEventListener() {},
+      open: () => null,
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 30))
+
+    // Agents list renders a close button for each session
+    expect(els.get('shell')!.innerHTML).toContain('data-close-pane="t1"')
+    expect(els.get('shell')!.innerHTML).toContain('data-close-pane="mini/t2"')
+
+    // First tap on close button arms it (no /api/close yet)
+    const closeBtnStub = {
+      dataset: {closePane: 't1'},
+      closest(sel: string) {
+        return sel === '[data-close-pane]' ? this : null
+      },
+    }
+    for (const fn of docListeners.click ?? []) {
+      await fn({target: closeBtnStub, stopPropagation() {}})
+    }
+    expect(posted.filter((p) => p.path === '/api/close').length).toBe(0)
+    expect(els.get('shell')!.innerHTML).toContain('class="row-close armed" data-close-pane="t1"')
+
+    // Second tap confirms and calls POST /api/close with {pane: 't1'} and removes t1 immediately
+    for (const fn of docListeners.click ?? []) {
+      await fn({target: closeBtnStub, stopPropagation() {}})
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(posted.filter((p) => p.path === '/api/close')).toEqual([{path: '/api/close', body: {pane: 't1'}}])
+    expect(els.get('shell')!.innerHTML).not.toContain('data-close-pane="t1"')
+    expect(els.get('shell')!.innerHTML).toContain('data-close-pane="mini/t2"')
+
+    // Also test closing from inside an open session via #sCloseSession (two-step)
+    const openRowStub = {
+      dataset: {open: 'mini/t2'},
+      hasAttribute: () => false,
+      closest(sel: string) {
+        return sel.includes('[data-open]') ? this : null
+      },
+    }
+    ctx.ReflexTerminal = class {
+      open() {}
+      close() {}
+      refit() {}
+      setTheme() {}
+      setFontSize() {}
+      setScaleObserver() {}
+      setOptimisticEcho() {}
+    }
+    for (const fn of docListeners.click ?? []) {
+      await fn({target: openRowStub, stopPropagation() {}})
+    }
+    expect(els.get('session')!.classList.contains('on')).toBe(true)
+
+    const menuCloseBtn = els.get('sCloseSession')!
+    // First tap arms the menu item
+    menuCloseBtn.onclick({stopPropagation() {}})
+    expect(menuCloseBtn.classList.contains('armed')).toBe(true)
+    expect(menuCloseBtn.textContent).toBe('Tap again to close')
+    expect(posted.filter((p) => p.path === '/api/close').length).toBe(1)
+
+    // Second tap confirms, closes the pane via /api/close, and exits the session view
+    menuCloseBtn.onclick({stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 20))
+    expect(posted.filter((p) => p.path === '/api/close')).toEqual([
+      {path: '/api/close', body: {pane: 't1'}},
+      {path: '/api/close', body: {pane: 'mini/t2'}},
+    ])
+    expect(els.get('session')!.classList.contains('on')).toBe(false)
+  })
+
   test('web Desktops tab defaults Stream and Watch to direct top-level tabs without embedded viewer chrome', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const appJs = readFileSync(join(webDir, 'app.js'), 'utf8')

@@ -757,6 +757,37 @@ button:disabled {
   align-self: flex-start;
 }
 
+.row[role="button"] {
+  cursor: pointer;
+}
+
+.row-close {
+  flex: none;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.row-close:hover {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.row-close.armed {
+  padding: 0 10px;
+  background: var(--bad);
+  color: #fff;
+}
+
 /* Status glyphs */
 .g {
   width: 20px;
@@ -2219,6 +2250,16 @@ button:disabled {
 .menu button:active {
   background: var(--ov);
   transform: none;
+}
+
+.menu button.danger {
+  color: var(--bad);
+}
+
+.menu button.danger.armed {
+  background: var(--bad);
+  color: #fff;
+  font-weight: 600;
 }
 
 .menu select {

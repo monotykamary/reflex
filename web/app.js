@@ -257,6 +257,13 @@
   let recentSessions = []
   let stoppedSessions = []
 
+  // Two-step close session state (matches desktop CloseSessionButton)
+  let armedClosePane = ''
+  let armedCloseTimer = null
+  let armedMenuClose = false
+  let armedMenuCloseTimer = null
+  const closingPanes = new Set()
+
   const seen = new Set()
   const fresh = (k) => (seen.has(k) ? '' : (seen.add(k), ' new'))
   const leaf = (p) => (p || '').split('/').filter(Boolean).pop() || p || ''
@@ -387,6 +394,81 @@
     return res.path
   }
 
+  function applyIncomingState(next) {
+    if (!next || typeof next !== 'object') return next
+    if (closingPanes.size === 0) return next
+    return {
+      ...next,
+      agents: Array.isArray(next.agents) ? next.agents.filter((a) => !closingPanes.has(a.pane)) : next.agents,
+      inbox: Array.isArray(next.inbox) ? next.inbox.filter((i) => !closingPanes.has(i.pane)) : next.inbox,
+    }
+  }
+
+  function disarmCloseSession(rerender = false) {
+    clearTimeout(armedCloseTimer)
+    armedCloseTimer = null
+    const had = Boolean(armedClosePane)
+    armedClosePane = ''
+    if (rerender && had) render()
+  }
+
+  function armClosePane(pane) {
+    clearTimeout(armedCloseTimer)
+    armedClosePane = pane
+    render()
+    armedCloseTimer = setTimeout(() => {
+      if (armedClosePane === pane) {
+        armedClosePane = ''
+        render()
+      }
+    }, 3500)
+  }
+
+  function disarmMenuClose() {
+    clearTimeout(armedMenuCloseTimer)
+    armedMenuCloseTimer = null
+    armedMenuClose = false
+    const btn = $('sCloseSession')
+    if (btn) {
+      btn.classList.remove('armed')
+      btn.textContent = 'Close session'
+    }
+  }
+
+  async function endSession(pane) {
+    if (!pane || closingPanes.has(pane)) return
+    disarmCloseSession(false)
+    disarmMenuClose()
+    closingPanes.add(pane)
+    const prevAgents = state?.agents ? [...state.agents] : null
+    const prevInbox = state?.inbox ? [...state.inbox] : null
+    if (state) {
+      state.agents = (state.agents || []).filter((a) => a.pane !== pane)
+      state.inbox = (state.inbox || []).filter((i) => i.pane !== pane)
+    }
+    if (openPane === pane) closeSession()
+    render()
+    try {
+      const res = await api('/api/close', {pane})
+      closingPanes.delete(pane)
+      if (!res.ok) {
+        if (state && prevAgents) state.agents = prevAgents
+        if (state && prevInbox) state.inbox = prevInbox
+        render()
+        toast(res.error || 'Could not close session', {bad: true})
+        return
+      }
+      toast('Session closed')
+      void refreshState()
+    } catch {
+      closingPanes.delete(pane)
+      if (state && prevAgents) state.agents = prevAgents
+      if (state && prevInbox) state.inbox = prevInbox
+      render()
+      toast('Could not close session', {bad: true})
+    }
+  }
+
   // ---------- Live State WebSocket & Polling ----------
   function connectStateWs() {
     if (!authed) return
@@ -405,7 +487,7 @@
         const msg = JSON.parse(ev.data)
         if (msg.type === 'pong') return
         if (Array.isArray(msg.agents)) {
-          state = msg
+          state = applyIncomingState(msg)
           offline = false
           render()
           if (openPane) renderSessionChrome()
@@ -423,7 +505,7 @@
     try {
       const next = await api('/api/state')
       authed = true
-      state = next
+      state = applyIncomingState(next)
       offline = false
     } catch (e) {
       if (e.message === 'token') {
@@ -782,15 +864,17 @@
             const m = machineOf(a)
             const prof = profileOf(a)
             const hk = baseHarness(a.kind) || a.kind
-            return `<button type="button" class="row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
+            const armed = armedClosePane === a.pane
+            return `<div class="row agent-row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}" role="button" tabindex="0"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
               ${glyph(norm(a.status))}
               ${harnessLogoTile(a.kind)}
               <div class="text">
                 <div class="t1"><span>${esc(a.title || `${hk} · ${leaf(a.cwd)}`)}</span>${prof ? `<span class="pchip">${esc(prof)}</span>` : ''}${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
                 <div class="t2">${esc(hk)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
               </div>
+              <button type="button" class="row-close${armed ? ' armed' : ''}" data-close-pane="${esc(a.pane)}" aria-label="${armed ? 'Confirm close session' : 'Close session'}" title="${armed ? 'Tap again to close session' : 'Close session'}">${armed ? 'Close' : xIcon}</button>
               ${chev}
-            </button>`
+            </div>`
           })
           .join('') +
         `</div>`
@@ -1577,6 +1661,7 @@
     openPane = pane
     oskOpen = false
     $('sMenu').hidden = true
+    disarmMenuClose()
     $('sSwitcher').hidden = true
     $('kbdSheet').hidden = true
     $('session').classList.add('on')
@@ -1598,6 +1683,7 @@
     oskCtrl?.destroy()
     oskCtrl = null
     $('sMenu').hidden = true
+    disarmMenuClose()
     $('sSwitcher').hidden = true
     $('kbdSheet').hidden = true
     $('session').classList.remove('on')
@@ -1619,6 +1705,7 @@
       return
     }
     $('sMenu').hidden = true
+    disarmMenuClose()
     $('sSwitcher').hidden = true
     if (actualDepth < 3 && !$('kbdSheet').hidden) {
       $('kbdSheet').hidden = true
@@ -2028,7 +2115,9 @@
   $('sMore').onclick = (e) => {
     e.stopPropagation()
     $('sSwitcher').hidden = true
-    $('sMenu').hidden = !$('sMenu').hidden
+    const willOpen = $('sMenu').hidden
+    $('sMenu').hidden = !willOpen
+    if (!willOpen) disarmMenuClose()
   }
   $('sTheme').onchange = (e) => {
     themeName = e.target.value
@@ -2072,10 +2161,26 @@
   }
   $('sFocusMac').onclick = async () => {
     $('sMenu').hidden = true
+    disarmMenuClose()
     if (openPane) {
       await api('/api/focus', {pane: openPane}).catch(() => {})
       showTermToast('Brought to front on Mac')
     }
+  }
+  $('sCloseSession').onclick = (e) => {
+    e.stopPropagation()
+    if (!openPane) return
+    if (armedMenuClose) {
+      $('sMenu').hidden = true
+      void endSession(openPane)
+      return
+    }
+    armedMenuClose = true
+    const btn = $('sCloseSession')
+    btn.classList.add('armed')
+    btn.textContent = 'Tap again to close'
+    clearTimeout(armedMenuCloseTimer)
+    armedMenuCloseTimer = setTimeout(() => disarmMenuClose(), 3500)
   }
   $('jumpBottom').onclick = () => termCtrl?.scrollToBottom()
   $('newSheetClose').onclick = () => ($('newSheet').hidden = true)
@@ -2090,10 +2195,35 @@
     }
   })
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    const target = e.target
+    if (!target || target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
+    const row = target.closest?.('.row[data-open]')
+    if (row && row === target) {
+      e.preventDefault()
+      openSession(row.dataset.open)
+    }
+  })
+
   document.addEventListener('click', async (e) => {
     const target = e.target
-    if (!target.closest('#sMenu') && !target.closest('#sMore')) $('sMenu').hidden = true
+    if (!target.closest('#sMenu') && !target.closest('#sMore')) {
+      $('sMenu').hidden = true
+      disarmMenuClose()
+    }
     if (!target.closest('#sSwitcher') && !target.closest('#sTitleBtn')) $('sSwitcher').hidden = true
+
+    const closeBtn = target.closest('[data-close-pane]')
+    if (closeBtn) {
+      e.stopPropagation()
+      const pane = closeBtn.dataset.closePane
+      if (!pane) return
+      if (armedClosePane === pane) void endSession(pane)
+      else armClosePane(pane)
+      return
+    }
+    if (armedClosePane) disarmCloseSession(true)
 
     // Tab switching
     const tabBtn = target.closest('[data-tab]')
