@@ -115,6 +115,7 @@
   let kbdHaptics = store.get('reflex.haptics', '1') !== '0'
   let kbdPreview = store.get('reflex.preview', '1') !== '0'
   let kbdRepeat = store.get('reflex.repeat', '1') !== '0'
+  let kbdDynamicZones = store.get('reflex.dynamicZones', '1') !== '0'
   let optimisticEcho = store.get('reflex.echo', '1') !== '0'
   let scaleObserver = store.get('reflex.scaleObs', '1') !== '0'
 
@@ -167,9 +168,48 @@
   }
 
   let openPane = ''
-  let oskOpen = true
+  let oskOpen = false
   let termCtrl = null
   let oskCtrl = null
+  const navEpoch = Date.now()
+  let historyDepth = 0
+  let navBackInFlight = false
+  let navBackResetTimer = null
+
+  function desiredNavDepth() {
+    if (!openPane) return 0
+    if (!oskOpen) return 1
+    if (!$('kbdSheet').hidden) return 3
+    return 2
+  }
+
+  function syncNavHistory() {
+    if (typeof history?.pushState !== 'function') return
+    const desired = desiredNavDepth()
+    if (navBackInFlight) return
+    if (historyDepth < desired) {
+      for (let d = historyDepth + 1; d <= desired; d++) {
+        const view = d === 1 ? 'session' : d === 2 ? 'osk' : 'kbdSheet'
+        history.pushState({reflexDepth: d, reflexEpoch: navEpoch, view, pane: openPane}, '')
+      }
+      historyDepth = desired
+    } else if (historyDepth > desired) {
+      const delta = desired - historyDepth
+      if (typeof history.go === 'function') {
+        navBackInFlight = true
+        clearTimeout(navBackResetTimer)
+        navBackResetTimer = setTimeout(() => {
+          navBackInFlight = false
+          historyDepth = desiredNavDepth()
+        }, 400)
+        history.go(delta)
+      } else {
+        historyDepth = desired
+      }
+    } else if (desired === 1 && typeof history.replaceState === 'function') {
+      history.replaceState({reflexDepth: 1, reflexEpoch: navEpoch, view: 'session', pane: openPane}, '')
+    }
+  }
   let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
   let termConn = {live: false, label: ''}
 
@@ -1499,6 +1539,10 @@
         <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
       </div>
       <div class="pref-row">
+        <div><b>Dynamic tap zones</b><span>Subtly expand likely next keys and adapt to thumb offset.</span></div>
+        <button type="button" class="btn sm" data-toggle-dynamic-zones>${kbdDynamicZones ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
         <div><b>Optimistic typing</b><span>Show keystrokes immediately on remote machines, sandboxes, and mobile links before the echo returns.</span></div>
         <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
       </div>
@@ -1644,7 +1688,6 @@
   function renderSessionDock() {
     const dock = $('sdock')
     const body = $('sdockBody')
-    const showBtn = $('kbdShow')
     const barBtn = $('sKbdBtn')
     const menuBtn = $('sKbdToggle')
     oskCtrl?.destroy()
@@ -1658,14 +1701,12 @@
     if (!oskOpen) {
       body.innerHTML = ''
       dock.hidden = true
-      showBtn.hidden = false
       if (menuBtn) menuBtn.textContent = 'Show Code Keys'
       setTimeout(() => termCtrl?.refit(), 60)
       return
     }
 
     dock.hidden = false
-    showBtn.hidden = true
     if (menuBtn) menuBtn.textContent = 'Hide Code Keys'
     const host = document.createElement('div')
     body.innerHTML = ''
@@ -1675,6 +1716,7 @@
       getHaptics: () => kbdHaptics,
       getPreview: () => kbdPreview,
       getRepeat: () => kbdRepeat,
+      getDynamicZones: () => kbdDynamicZones,
       onAttachImage: () => $('oskFile').click(),
       onSettings: () => openKbdSheet(),
       onDismiss: () => setOskOpen(false),
@@ -1683,9 +1725,11 @@
     setTimeout(() => termCtrl?.refit(), 60)
   }
 
-  function setOskOpen(open) {
+  function setOskOpen(open, opts = {}) {
     oskOpen = !!open
+    if (!oskOpen) $('kbdSheet').hidden = true
     renderSessionDock()
+    if (!opts.fromPop) syncNavHistory()
   }
 
   function renderKbdSheet() {
@@ -1721,6 +1765,10 @@
         <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
       </div>
       <div class="pref-row">
+        <div><b>Dynamic tap zones</b><span>Expand likely next keys and adapt to thumb offset.</span></div>
+        <button type="button" class="btn sm" data-toggle-dynamic-zones>${kbdDynamicZones ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
         <div><b>Optimistic typing</b><span>Instant local echo on remote/mobile links.</span></div>
         <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
       </div>
@@ -1730,11 +1778,18 @@
   function openKbdSheet() {
     $('kbdSheet').hidden = false
     renderKbdSheet()
+    syncNavHistory()
   }
 
-  $('kbdSheetClose').onclick = () => ($('kbdSheet').hidden = true)
+  function closeKbdSheet() {
+    if ($('kbdSheet').hidden) return
+    $('kbdSheet').hidden = true
+    syncNavHistory()
+  }
+
+  $('kbdSheetClose').onclick = () => closeKbdSheet()
   $('kbdSheet').addEventListener('click', (e) => {
-    if (e.target === $('kbdSheet')) $('kbdSheet').hidden = true
+    if (e.target === $('kbdSheet')) closeKbdSheet()
   })
 
   $('oskFile').onchange = async (e) => {
@@ -1755,35 +1810,64 @@
 
   function openSession(pane) {
     openPane = pane
-    oskOpen = lastPosture !== 'desktop'
+    oskOpen = false
     $('sMenu').hidden = true
     $('sSwitcher').hidden = true
+    $('kbdSheet').hidden = true
     $('session').classList.add('on')
     $('session').setAttribute('aria-hidden', 'false')
     syncNavChrome()
     applyTheme()
     renderSessionChrome()
     renderSessionDock()
+    syncNavHistory()
     const ctrl = ensureTerminalController()
     ctrl.open(pane)
     setTimeout(() => ctrl.refit(), 280)
   }
 
-  function closeSession() {
+  function closeSession(opts = {}) {
     if (!openPane) return
     openPane = ''
+    oskOpen = false
     oskCtrl?.destroy()
     oskCtrl = null
     $('sMenu').hidden = true
     $('sSwitcher').hidden = true
     $('kbdSheet').hidden = true
-    $('kbdShow').hidden = true
     $('session').classList.remove('on')
     $('session').setAttribute('aria-hidden', 'true')
     termCtrl?.close()
     syncNavChrome()
     setThemeColor()
+    if (!opts.fromPop) syncNavHistory()
   }
+
+  window.addEventListener('popstate', (e) => {
+    const actualDepth = e.state?.reflexEpoch === navEpoch ? Number(e.state.reflexDepth) || 0 : 0
+    historyDepth = actualDepth
+    if (navBackInFlight) {
+      navBackInFlight = false
+      clearTimeout(navBackResetTimer)
+      navBackResetTimer = null
+      syncNavHistory()
+      return
+    }
+    $('sMenu').hidden = true
+    $('sSwitcher').hidden = true
+    if (actualDepth < 3 && !$('kbdSheet').hidden) {
+      $('kbdSheet').hidden = true
+    }
+    if (actualDepth < 2 && oskOpen) {
+      setOskOpen(false, {fromPop: true})
+    }
+    if (actualDepth < 1 && openPane) {
+      closeSession({fromPop: true})
+    }
+    if (actualDepth > desiredNavDepth()) {
+      syncNavHistory()
+    }
+  })
 
   // ---------- New Session & Resume Sheet ----------
   async function openNewSheet(tab = 'spawn') {
@@ -2204,7 +2288,6 @@
     setOskOpen(!oskOpen)
   }
   $('sKbdBtn').onclick = () => setOskOpen(!oskOpen)
-  $('kbdShow').onclick = () => setOskOpen(true)
   $('sCopyScreen').onclick = () => {
     $('sMenu').hidden = true
     const text = termCtrl?.copyVisibleText() || ''
@@ -2451,6 +2534,13 @@
     if (target.closest('[data-toggle-repeat]')) {
       kbdRepeat = !kbdRepeat
       store.set('reflex.repeat', kbdRepeat ? '1' : '0')
+      if (!$('kbdSheet').hidden) renderKbdSheet()
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-dynamic-zones]')) {
+      kbdDynamicZones = !kbdDynamicZones
+      store.set('reflex.dynamicZones', kbdDynamicZones ? '1' : '0')
       if (!$('kbdSheet').hidden) renderKbdSheet()
       render()
       return
