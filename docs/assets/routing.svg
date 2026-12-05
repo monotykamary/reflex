@@ -34,13 +34,13 @@
       to { stroke-dashoffset: 0; }
     }
     @keyframes scoreBar {
-      0%, 10% { width: 12px; opacity: 0.4; }
-      28%, 84% { width: 168px; opacity: 1; }
-      100% { width: 168px; opacity: 0.85; }
+      0%, 10% { transform: scaleX(0.08); opacity: 0.45; }
+      28%, 84% { transform: scaleX(1); opacity: 1; }
+      100% { transform: scaleX(1); opacity: 0.85; }
     }
     @keyframes rowPulse {
-      0%, 18%, 100% { stroke: rgba(158,122,255,0.28); fill: rgba(158,122,255,0.08); }
-      32%, 80% { stroke: rgba(158,122,255,0.62); fill: rgba(158,122,255,0.14); }
+      0%, 18%, 100% { stroke: #9e7aff; stroke-opacity: 0.28; fill: #9e7aff; fill-opacity: 0.08; }
+      32%, 80% { stroke: #9e7aff; stroke-opacity: 0.62; fill: #9e7aff; fill-opacity: 0.14; }
     }
     @keyframes termReveal {
       0%, 36% { opacity: 0.25; }
@@ -55,14 +55,14 @@
     .caret { animation: caretBlink 1.05s steps(1) infinite; }
     .wire { stroke-dasharray: 5 7; animation: flowDash 1.4s linear infinite; }
     .wire2 { stroke-dasharray: 5 7; animation: flowDash 1.4s linear infinite; animation-delay: -0.45s; }
-    .bar-fill { animation: scoreBar 5s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+    .bar-fill { transform-box: view-box; transform-origin: 0 0; animation: scoreBar 5s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
     .top-row { animation: rowPulse 5s ease-in-out infinite; }
     .term-live { animation: termReveal 5s ease-in-out infinite; }
-    .t-spin { transform-origin: 28px 20px; animation: spinDot 1.3s linear infinite; }
+    .t-spin { transform-box: view-box; transform-origin: 0 0; animation: spinDot 1.3s linear infinite; }
 
     @media (prefers-reduced-motion: reduce) {
       .caret, .wire, .wire2, .bar-fill, .top-row, .term-live, .t-spin { animation: none !important; }
-      .bar-fill { width: 168px; opacity: 1; }
+      .bar-fill { transform: scaleX(1); opacity: 1; }
       .term-live { opacity: 1; }
     }
   </style>
@@ -124,7 +124,9 @@
       <text x="24" y="60" class="mono" font-size="11.5" font-weight="600" fill="#ededef">form-builder</text>
       <text x="246" y="60" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#c3acff">91%</text>
       <rect x="24" y="70" width="188" height="6" rx="3" fill="#ffffff" fill-opacity="0.07"/>
-      <rect class="bar-fill" x="24" y="70" width="168" height="6" rx="3" fill="url(#barGrad)"/>
+      <g transform="translate(24, 70)">
+        <rect class="bar-fill" x="0" y="0" width="168" height="6" rx="3" fill="url(#barGrad)"/>
+      </g>
 
       <!-- Runner-up 1 -->
       <rect x="14" y="96" width="242" height="30" rx="8" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.06"/>
@@ -145,9 +147,11 @@
       <!-- Titlebar -->
       <path d="M 15 0 L 249 0 Q 264 0 264 15 L 264 36 L 0 36 L 0 15 Q 0 0 15 0 Z" fill="#171923"/>
       <line x1="0" y1="36" x2="264" y2="36" stroke="#ffffff" stroke-opacity="0.07"/>
-      <circle cx="28" cy="20" r="5" fill="none" stroke="#5c8cff" stroke-opacity="0.22" stroke-width="1.8"/>
-      <g class="t-spin">
-        <path d="M 28 15 A 5 5 0 0 1 33 20" fill="none" stroke="#5c8cff" stroke-width="1.9" stroke-linecap="round"/>
+      <g transform="translate(28, 20)">
+        <circle cx="0" cy="0" r="5" fill="none" stroke="#5c8cff" stroke-opacity="0.22" stroke-width="1.8"/>
+        <g class="t-spin">
+          <path d="M 0 -5 A 5 5 0 0 1 5 0" fill="none" stroke="#5c8cff" stroke-width="1.9" stroke-linecap="round"/>
+        </g>
       </g>
       <text x="41" y="24" class="mono" font-size="11.5" font-weight="600" fill="#ededef">claude · form-builder</text>
 

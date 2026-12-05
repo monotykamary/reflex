@@ -67,14 +67,14 @@
     </g>
 
     <!-- Connectors Top -> Middle -->
-    <path d="M 246 110 L 246 127 L 430 127 L 430 140" fill="none" stroke="#5c8cff" stroke-opacity="0.24" stroke-width="1.8"/>
-    <path class="bus" d="M 246 110 L 246 127 L 430 127 L 430 140" fill="none" stroke="#5c8cff" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M 246 110 L 246 129 L 430 129 L 430 140" fill="none" stroke="#5c8cff" stroke-opacity="0.24" stroke-width="1.8"/>
+    <path class="bus" d="M 246 110 L 246 129 L 430 129 L 430 140" fill="none" stroke="#5c8cff" stroke-width="1.8" stroke-linecap="round"/>
 
-    <path d="M 714 110 L 714 127 L 530 127 L 530 140" fill="none" stroke="#29b3c7" stroke-opacity="0.24" stroke-width="1.8"/>
-    <path class="bus" d="M 714 110 L 714 127 L 530 127 L 530 140" fill="none" stroke="#29b3c7" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M 714 110 L 714 129 L 530 129 L 530 140" fill="none" stroke="#29b3c7" stroke-opacity="0.24" stroke-width="1.8"/>
+    <path class="bus" d="M 714 110 L 714 129 L 530 129 L 530 140" fill="none" stroke="#29b3c7" stroke-width="1.8" stroke-linecap="round"/>
 
-    <text x="342" y="122" text-anchor="middle" class="mono" font-size="9.5" fill="#7f879e">HTTP + WS · bearer token</text>
-    <text x="618" y="122" text-anchor="middle" class="mono" font-size="9.5" fill="#55b2c2">HttpOnly cookie · 60s ?g= grant</text>
+    <text x="338" y="121" text-anchor="middle" class="mono" font-size="9.5" fill="#7f879e">HTTP + WS · bearer token</text>
+    <text x="622" y="121" text-anchor="middle" class="mono" font-size="9.5" fill="#55b2c2">HttpOnly cookie · 60s ?g= grant</text>
 
     <!-- MIDDLE TIER: reflexd -->
     <g transform="translate(88, 140)">
