@@ -77,30 +77,29 @@
       50% { opacity: 1; transform: scale(1.08); }
     }
     @keyframes amberRipple {
-      0% { r: 4.5; opacity: 0.7; }
-      70% { r: 10.5; opacity: 0; }
-      100% { r: 10.5; opacity: 0; }
+      0% { transform: scale(1); opacity: 0.72; }
+      70% { transform: scale(2.35); opacity: 0; }
+      100% { transform: scale(2.35); opacity: 0; }
     }
     @keyframes peekFloat {
       0%, 100% { transform: translateX(0px); }
       50% { transform: translateX(-2px); }
     }
     @keyframes keyHighlight {
-      0%, 55%, 100% { fill: rgba(255,255,255,0.06); stroke: rgba(255,255,255,0.11); }
-      68%, 85% { fill: rgba(255,176,33,0.16); stroke: rgba(255,176,33,0.48); }
+      0%, 55%, 100% { fill: #ffffff; fill-opacity: 0.06; stroke: #ffffff; stroke-opacity: 0.11; }
+      68%, 85% { fill: #ffb021; fill-opacity: 0.16; stroke: #ffb021; stroke-opacity: 0.48; }
     }
 
     .bot-float { animation: floatBot 4.2s ease-in-out infinite; }
-    .bot-eyes { transform-origin: 49px 41px; animation: blinkEyes 5.6s ease-in-out infinite; }
-    .ring-spin { transform-origin: 942px 128px; animation: spinRing 1.35s linear infinite; }
-    .ring-spin-pill { transform-origin: 15px 15px; animation: spinRing 1.35s linear infinite; }
-    .bead-breathe { transform-origin: 942px 180px; animation: breathe 2.1s ease-in-out infinite; }
-    .amber-pulse { animation: amberRipple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+    .bot-eyes { transform-box: view-box; transform-origin: 0 0; animation: blinkEyes 5.6s ease-in-out infinite; }
+    .ring-spin { transform-box: view-box; transform-origin: 0 0; animation: spinRing 1.35s linear infinite; }
+    .bead-breathe { transform-box: view-box; transform-origin: 0 0; animation: breathe 2.1s ease-in-out infinite; }
+    .amber-pulse { transform-box: view-box; transform-origin: 0 0; animation: amberRipple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
     .peek-card { animation: peekFloat 4.6s ease-in-out infinite; }
     .opt-hit { animation: keyHighlight 4.6s ease-in-out infinite; }
 
     @media (prefers-reduced-motion: reduce) {
-      .bot-float, .bot-eyes, .ring-spin, .ring-spin-pill, .bead-breathe, .amber-pulse, .peek-card, .opt-hit {
+      .bot-float, .bot-eyes, .ring-spin, .bead-breathe, .amber-pulse, .peek-card, .opt-hit {
         animation: none !important;
       }
     }
@@ -123,9 +122,11 @@
             <path d="M 0 -30 C 14 -30 33 -17 33 0 C 33 20 12 29 0 29 C -12 29 -33 20 -33 0 C -33 -17 -14 -30 0 -30 Z" fill="url(#pebbleGrad)"/>
           </g>
           <!-- Horizontal slit eyes along the face roll -->
-          <g class="bot-eyes">
-            <rect x="39" y="39" width="17" height="6" rx="3" transform="rotate(-13 47.5 42)" fill="#141519"/>
-            <rect x="61" y="34.5" width="13.5" height="5.2" rx="2.6" transform="rotate(-13 67.7 37.1)" fill="#141519"/>
+          <g transform="translate(55, 39.5)">
+            <g class="bot-eyes">
+              <rect x="-16" y="-0.5" width="17" height="6" rx="3" transform="rotate(-13 -7.5 2.5)" fill="#141519"/>
+              <rect x="6" y="-5" width="13.5" height="5.2" rx="2.6" transform="rotate(-13 12.7 -2.4)" fill="#141519"/>
+            </g>
           </g>
         </g>
       </g>
@@ -149,9 +150,11 @@
     <g transform="translate(54, 246)">
       <!-- Working -->
       <rect x="0" y="0" width="92" height="30" rx="15" fill="#12141a" stroke="#5c8cff" stroke-opacity="0.24"/>
-      <circle cx="15" cy="15" r="5" fill="none" stroke="#5c8cff" stroke-opacity="0.24" stroke-width="1.8"/>
-      <g class="ring-spin-pill">
-        <path d="M 15 10 A 5 5 0 0 1 20 15" fill="none" stroke="#5c8cff" stroke-width="1.9" stroke-linecap="round"/>
+      <g transform="translate(15, 15)">
+        <circle cx="0" cy="0" r="5" fill="none" stroke="#5c8cff" stroke-opacity="0.24" stroke-width="1.8"/>
+        <g class="ring-spin">
+          <path d="M 0 -5 A 5 5 0 0 1 5 0" fill="none" stroke="#5c8cff" stroke-width="1.9" stroke-linecap="round"/>
+        </g>
       </g>
       <text x="28" y="19" class="sans" font-size="12" font-weight="500" fill="#d7d9e0">Working</text>
 
@@ -177,42 +180,50 @@
     </g>
 
     <!-- Meniscus Peek question card budding beside the right edge -->
-    <g class="peek-card" transform="translate(658, 92)" filter="url(#softShadow)">
-      <rect width="246" height="126" rx="15" fill="url(#cardGrad)" stroke="#ffffff" stroke-opacity="0.11"/>
-      <circle cx="18" cy="21" r="4" fill="#ffb021" filter="url(#glowAmber)"/>
-      <text x="29" y="25" class="mono" font-size="11" font-weight="600" fill="#d6d8df">claude · billing</text>
-      <rect x="160" y="12" width="74" height="18" rx="9" fill="#ffb021" fill-opacity="0.14"/>
-      <text x="197" y="24" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#ffb021">Waiting</text>
+    <g transform="translate(658, 92)">
+      <g class="peek-card" filter="url(#softShadow)">
+        <rect width="246" height="126" rx="15" fill="url(#cardGrad)" stroke="#ffffff" stroke-opacity="0.11"/>
+        <circle cx="18" cy="21" r="4" fill="#ffb021" filter="url(#glowAmber)"/>
+        <text x="29" y="25" class="mono" font-size="11" font-weight="600" fill="#d6d8df">claude · billing</text>
+        <rect x="160" y="12" width="74" height="18" rx="9" fill="#ffb021" fill-opacity="0.14"/>
+        <text x="197" y="24" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#ffb021">Waiting</text>
 
-      <text x="16" y="51" class="sans" font-size="12.5" font-weight="500" fill="#ededef">Run staging DB migration?</text>
-      <text x="16" y="67" class="mono" font-size="10.5" fill="#777a86">bun run db:migrate --env=staging</text>
+        <text x="16" y="51" class="sans" font-size="12.5" font-weight="500" fill="#ededef">Run staging DB migration?</text>
+        <text x="16" y="67" class="mono" font-size="10.5" fill="#777a86">bun run db:migrate --env=staging</text>
 
-      <!-- Option 1 -->
-      <rect class="opt-hit" x="14" y="79" width="106" height="32" rx="9" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.10"/>
-      <rect x="21" y="86" width="18" height="18" rx="5" fill="#ffffff" fill-opacity="0.10"/>
-      <text x="30" y="99" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#ededef">1</text>
-      <text x="46" y="99" class="sans" font-size="11.5" font-weight="600" fill="#ededef">Yes, run</text>
+        <!-- Option 1 -->
+        <rect class="opt-hit" x="14" y="79" width="106" height="32" rx="9" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.10"/>
+        <rect x="21" y="86" width="18" height="18" rx="5" fill="#ffffff" fill-opacity="0.10"/>
+        <text x="30" y="99" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#ededef">1</text>
+        <text x="46" y="99" class="sans" font-size="11.5" font-weight="600" fill="#ededef">Yes, run</text>
 
-      <!-- Option 2 -->
-      <rect x="126" y="79" width="106" height="32" rx="9" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
-      <rect x="133" y="86" width="18" height="18" rx="5" fill="#ffffff" fill-opacity="0.08"/>
-      <text x="142" y="99" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#a8aab4">2</text>
-      <text x="158" y="99" class="sans" font-size="11.5" font-weight="500" fill="#a8aab4">Skip</text>
+        <!-- Option 2 -->
+        <rect x="126" y="79" width="106" height="32" rx="9" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+        <rect x="133" y="86" width="18" height="18" rx="5" fill="#ffffff" fill-opacity="0.08"/>
+        <text x="142" y="99" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#a8aab4">2</text>
+        <text x="158" y="99" class="sans" font-size="11.5" font-weight="500" fill="#a8aab4">Skip</text>
+      </g>
     </g>
 
     <!-- Meniscus liquid-glass edge ear anchored to right border -->
     <g>
       <path d="M 960 88 Q 960 100 947 100 L 939 100 Q 924 100 924 115 L 924 195 Q 924 210 939 210 L 947 210 Q 960 210 960 222 Z" fill="url(#earGrad)" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1"/>
       <!-- Spinning blue working ring -->
-      <circle cx="942" cy="128" r="6" fill="none" stroke="#5c8cff" stroke-opacity="0.22" stroke-width="2"/>
-      <g class="ring-spin">
-        <path d="M 942 122 A 6 6 0 0 1 948 128" fill="none" stroke="#5c8cff" stroke-width="2.2" stroke-linecap="round" filter="url(#glowBlue)"/>
+      <g transform="translate(942, 128)">
+        <circle cx="0" cy="0" r="6" fill="none" stroke="#5c8cff" stroke-opacity="0.22" stroke-width="2"/>
+        <g class="ring-spin">
+          <path d="M 0 -6 A 6 6 0 0 1 6 0" fill="none" stroke="#5c8cff" stroke-width="2.2" stroke-linecap="round" filter="url(#glowBlue)"/>
+        </g>
       </g>
       <!-- Pulsing amber waiting bead -->
-      <circle cx="942" cy="154" r="4.5" fill="none" stroke="#ffb021" stroke-width="1.4" class="amber-pulse"/>
-      <circle cx="942" cy="154" r="4.5" fill="#ffb021" filter="url(#glowAmber)"/>
+      <g transform="translate(942, 154)">
+        <circle cx="0" cy="0" r="4.5" fill="none" stroke="#ffb021" stroke-width="1.2" vector-effect="non-scaling-stroke" class="amber-pulse"/>
+        <circle cx="0" cy="0" r="4.5" fill="#ffb021" filter="url(#glowAmber)"/>
+      </g>
       <!-- Breathing green done bead -->
-      <circle cx="942" cy="180" r="4.2" fill="#40d187" class="bead-breathe" filter="url(#glowGreen)"/>
+      <g transform="translate(942, 180)">
+        <circle cx="0" cy="0" r="4.2" fill="#40d187" class="bead-breathe" filter="url(#glowGreen)"/>
+      </g>
     </g>
   </g>
 
