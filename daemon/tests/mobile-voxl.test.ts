@@ -2010,6 +2010,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(indexHtml).not.toContain('id="ghost"')
     expect(indexHtml).not.toContain('data-imode=')
     expect(indexHtml).toContain('id="sdock"')
+    expect(indexHtml).toContain('id="sKbdBtn"')
     expect(indexHtml).toContain('id="kbdShow"')
     expect(indexHtml).toContain('id="sKbdToggle"')
     expect(appCode).not.toContain('renderKeybar')
@@ -2017,6 +2018,10 @@ describe('web client runtime boot smoke tests', () => {
     expect(stylesCss).not.toContain('.keybar')
     expect(stylesCss).not.toContain('.mode-seg')
     expect(stylesCss).toContain('.kbd-fab')
+    expect(stylesCss).toContain('.bar .kbd-toggle')
+    const manifestJson = JSON.parse(readFileSync(join(webDir, 'manifest.json'), 'utf8'))
+    expect(manifestJson.background_color).toBe('#0b0b0d')
+    expect(manifestJson.icons.some((i: any) => i.purpose === 'maskable' && String(i.src).startsWith('/icon-maskable-512.png'))).toBe(true)
 
     const makeKbdEl = (tag = 'div') => {
       const classes = new Set<string>()

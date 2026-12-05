@@ -1801,6 +1801,7 @@ button:disabled {
 }
 
 .bar .back,
+.bar .kbd-toggle,
 .bar .more {
   width: 38px;
   height: 38px;
@@ -1811,15 +1812,30 @@ button:disabled {
 }
 
 .bar .back:active,
+.bar .kbd-toggle:active,
 .bar .more:active {
   background: var(--ov);
+}
+
+.bar .kbd-toggle {
+  opacity: 0.72;
+}
+
+.bar .kbd-toggle[aria-pressed="true"] {
+  background: var(--ov);
+  opacity: 1;
+}
+
+.bar .kbd-toggle[aria-pressed="true"] .kbd-ico-show,
+.bar .kbd-toggle[aria-pressed="false"] .kbd-ico-hide {
+  display: none;
 }
 
 .bar .title-btn {
   flex: 1;
   min-width: 0;
-  text-align: center;
-  padding: 4px 8px;
+  text-align: left;
+  padding: 4px 6px;
   border-radius: 10px;
 }
 

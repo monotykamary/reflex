@@ -1643,9 +1643,15 @@
     const dock = $('sdock')
     const body = $('sdockBody')
     const showBtn = $('kbdShow')
+    const barBtn = $('sKbdBtn')
     const menuBtn = $('sKbdToggle')
     oskCtrl?.destroy()
     oskCtrl = null
+
+    if (barBtn) {
+      barBtn.setAttribute('aria-pressed', String(oskOpen))
+      barBtn.setAttribute('aria-label', oskOpen ? 'Hide Code Keys' : 'Show Code Keys')
+    }
 
     if (!oskOpen) {
       body.innerHTML = ''
@@ -2195,6 +2201,7 @@
     $('sMenu').hidden = true
     setOskOpen(!oskOpen)
   }
+  $('sKbdBtn').onclick = () => setOskOpen(!oskOpen)
   $('kbdShow').onclick = () => setOskOpen(true)
   $('sCopyScreen').onclick = () => {
     $('sMenu').hidden = true
