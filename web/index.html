@@ -135,34 +135,6 @@
   <input type="file" id="oskFile" accept="image/*" hidden>
 </section>
 
-<!-- Full-screen Live Mac Desktop Viewer (Voxl) -->
-<section class="dview" id="desktopViewer" hidden aria-label="Mac Desktop Stream">
-  <div class="dview-bar" id="dviewBar">
-    <button type="button" class="dview-btn" id="dvBack">‹ Back</button>
-    <select id="dvMachine" aria-label="Choose Mac"></select>
-    <span class="dview-stat" id="dvStats">Connecting…</span>
-    <span class="dview-stat locked" id="dvKeyLockBadge" hidden>Keys Locked</span>
-    <span style="flex:1"></span>
-    <button type="button" class="dview-btn" id="dvMic" hidden title="Stream your phone or browser microphone to this Mac">Mic</button>
-    <button type="button" class="dview-btn" id="dvCam" hidden title="Stream your phone or browser camera to Reflex Camera on this Mac">Cam</button>
-    <button type="button" class="dview-btn" id="dvCamFlip" hidden title="Switch front/back camera">Flip</button>
-    <button type="button" class="dview-btn" id="dvTrackpad" title="Toggle trackpad mode">Trackpad</button>
-    <button type="button" class="dview-btn" id="dvHoldKeys" title="Hold-and-release keyboard bar (Homerow, modifiers, arrows)">Hold Keys</button>
-    <button type="button" class="dview-btn primary" id="dvFullscreen">Fullscreen</button>
-    <button type="button" class="dview-btn" id="dvFullTab" title="Open directly on this Mac's Tailscale HTTPS origin">Direct Tab ↗</button>
-    <button type="button" class="dview-btn" id="dvHideBar" title="Hide controls">Hide</button>
-    <button type="button" class="dview-btn danger" id="dvStop">Stop</button>
-  </div>
-  <div class="dview-frame-wrap" id="dvFrameWrap">
-    <button type="button" class="dview-reveal" id="dvRevealBar" aria-label="Show Reflex Controls">
-      <img src="/favicon.png" alt="">
-      <span class="dv-mic-dot" id="dvPillMicDot" hidden></span>
-      <span>Reflex Controls ▾</span>
-    </button>
-    <iframe class="dview-frame" id="dvFrame" allow="fullscreen; clipboard-read; clipboard-write; microphone; camera; autoplay; display-capture"></iframe>
-  </div>
-</section>
-
 <script src="/xterm-6.0.0.js"></script>
 <script src="/xterm-addon-fit-0.11.0.js"></script>
 <script src="/xterm-addon-unicode11-0.9.0.js"></script>

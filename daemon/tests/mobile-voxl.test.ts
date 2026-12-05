@@ -1930,13 +1930,21 @@ describe('web client runtime boot smoke tests', () => {
       expect(surfaceDispatched[surfaceDispatched.length - 1].code).toBe(code)
     }
 
-    // Enabling Mac keyboard mode (⌘=⌘ inside #tools) swaps MetaLeft -> ControlLeft (cancelling voxl's Android Cmd/Ctrl swap)
-    // and swaps metaKey/ctrlKey on chorded keys like ⌘+V even when targeting #surface directly
+    // Enabling Mac keyboard mode (compact ⌘/⌃ toggle inside #tools) swaps MetaLeft -> ControlLeft
+    // (cancelling voxl's Android Cmd/Ctrl swap) and swaps metaKey/ctrlKey on chorded keys like ⌘+V
     const swapBtn = createdById['rx-swap-btn']
+    expect(swapBtn.dataset.mode).toBe('pc')
+    expect(swapBtn.innerHTML).toContain('rx-swap-cmd')
+    expect(swapBtn.innerHTML).toContain('rx-swap-ctrl')
+    expect(swapBtn.innerHTML).toContain('rx-swap-arrows')
     for (const fn of swapBtn._listeners.click ?? []) {
       fn({stopPropagation() {}})
     }
-    expect(swapBtn.textContent).toBe('⌘=⌘')
+    expect(swapBtn.dataset.mode).toBe('mac')
+    expect(swapBtn.classList.contains('on')).toBe(true)
+    expect(swapBtn.innerHTML).toContain('rx-swap-cmd')
+    expect(swapBtn.innerHTML).toContain('rx-swap-ctrl')
+    expect(swapBtn.innerHTML).toContain('MAC')
     for (const fn of winListeners.keydown ?? []) {
       fn({
         type: 'keydown',
@@ -2009,6 +2017,391 @@ describe('web client runtime boot smoke tests', () => {
     // Live Stats HUD toggle (#rx-stats-btn) is mounted in #tools
     expect(createdById['rx-stats-btn']).toBeDefined()
     expect(toolsChildren).toContain(createdById['rx-stats-btn'])
+  })
+
+  test('web/voxl-overlay.js places camera next to mic, fits portrait touch toolbar, and renders compact non-overflowing ⌘/⌃ toggle', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+
+    // Portrait touch layout + compact non-overflowing swap button CSS
+    expect(code).toContain('@media (max-width: 520px)')
+    expect(code).toContain('@media (max-width: 390px)')
+    expect(code).toContain('flex-wrap: wrap;')
+    expect(code).toContain('#tools.read-only .rx-ib-swap')
+    expect(code).toContain('#tools .rx-ib-swap {\n      box-sizing: border-box;\n      padding: 0;\n      overflow: hidden;')
+
+    // Build a realistic #tools tree with mic -> files -> fs and verify camera mounts before files (next to mic)
+    const headEl = makeStubEl('head', 'head')
+    const bodyEl = makeStubEl('body', 'body')
+    const toolsEl = makeStubEl('tools', 'div')
+    const ordered: any[] = []
+    toolsEl.appendChild = (child: any) => {
+      child.parentNode = toolsEl
+      ordered.push(child)
+      return child
+    }
+    toolsEl.insertBefore = (child: any, ref: any) => {
+      child.parentNode = toolsEl
+      const idx = ordered.indexOf(ref)
+      if (idx >= 0) ordered.splice(idx, 0, child)
+      else ordered.push(child)
+      return child
+    }
+    const kbBtn = makeStubEl('kb-btn', 'button')
+    const tpBtn = makeStubEl('tp-btn', 'button')
+    const micBtn = makeStubEl('mic-btn', 'button')
+    const filesBtn = makeStubEl('files-btn', 'button')
+    const fsBtn = makeStubEl('fs-btn', 'button')
+    for (const el of [kbBtn, tpBtn, micBtn, filesBtn, fsBtn]) toolsEl.appendChild(el)
+
+    const kbdEl = makeStubEl('kbd', 'textarea')
+    const surfaceEl = makeStubEl('surface', 'div')
+    const byId: Record<string, any> = {
+      tools: toolsEl,
+      'kb-btn': kbBtn,
+      'tp-btn': tpBtn,
+      'mic-btn': micBtn,
+      'files-btn': filesBtn,
+      'fs-btn': fsBtn,
+      kbd: kbdEl,
+      surface: surfaceEl,
+    }
+    const ctx: any = {
+      console,
+      Map,
+      Set,
+      WeakSet,
+      Promise,
+      URL,
+      Uint8Array,
+      Uint16Array,
+      Math,
+      JSON,
+      Date,
+      performance: {now: () => 1000},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      KeyboardEvent: class {},
+      navigator: {
+        platform: 'Linux armv8l',
+        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36',
+        maxTouchPoints: 5,
+        mediaDevices: {getUserMedia: async () => ({})},
+      },
+      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
+      localStorage: {getItem: () => null, setItem() {}},
+      matchMedia: (q: string) => ({
+        matches: q.includes('pointer: coarse'),
+        addEventListener() {},
+      }),
+      innerWidth: 390,
+      innerHeight: 844,
+      document: {
+        head: headEl,
+        body: bodyEl,
+        documentElement: makeStubEl('html', 'html'),
+        activeElement: null,
+        fullscreenElement: null,
+        createElement: (tag: string) => makeStubEl('', tag),
+        getElementById: (id: string) => byId[id] ?? null,
+        addEventListener() {},
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    ctx.window = ctx
+    ctx.top = ctx
+    ctx.parent = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+    const ids = ordered.map((el) => el.id)
+    expect(ids).toEqual([
+      'kb-btn',
+      'tp-btn',
+      'mic-btn',
+      'rx-cam-btn',
+      'rx-cam-select',
+      'rx-cam-flip',
+      'files-btn',
+      'rx-swap-btn',
+      'rx-plock-btn',
+      'rx-hold-btn',
+      'rx-stats-btn',
+      'fs-btn',
+    ])
+    // On handheld portrait touch, Pointer Lock button stays hidden so it never crowds the bottom bar
+    const plockBtn = ordered.find((el) => el.id === 'rx-plock-btn')
+    expect(plockBtn.hidden).toBe(true)
+  })
+
+  test('web/voxl-overlay.js captures cursor via Pointer Lock in Android/MagicOS Desktop Mode and translates relative motion, clicks, and wheel scrolls', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+
+    const headEl = makeStubEl('head', 'head')
+    const bodyEl = makeStubEl('body', 'body')
+    const toolsEl = makeStubEl('tools', 'div')
+    const createdById: Record<string, any> = {}
+    const trackAppend = (parent: any) => {
+      const orig = parent.appendChild
+      parent.appendChild = (child: any) => {
+        if (child?.id) createdById[child.id] = child
+        return orig(child)
+      }
+    }
+    trackAppend(bodyEl)
+    trackAppend(toolsEl)
+
+    const kbdEl = makeStubEl('kbd', 'textarea')
+    const pointerEl = makeStubEl('pointer', 'div')
+    const surfaceEl = makeStubEl('surface', 'div')
+    surfaceEl.getBoundingClientRect = () => ({left: 100, top: 50, width: 1000, height: 500, right: 1100, bottom: 550})
+    const dispatched: any[] = []
+    surfaceEl.dispatchEvent = (ev: any) => {
+      dispatched.push(ev)
+      return true
+    }
+
+    let lockRequests = 0
+    let exitRequests = 0
+    let nowMs = 1000
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+
+    const docStub: any = {
+      head: headEl,
+      body: bodyEl,
+      documentElement: makeStubEl('html', 'html'),
+      activeElement: null,
+      fullscreenElement: null,
+      pointerLockElement: null,
+      exitPointerLock() {
+        exitRequests++
+        docStub.pointerLockElement = null
+        for (const fn of docListeners.pointerlockchange ?? []) fn({})
+      },
+      createElement: (tag: string) => {
+        const el = makeStubEl('', tag)
+        const listeners: Record<string, Array<(e: any) => void>> = {}
+        el._listeners = listeners
+        el.addEventListener = (type: string, fn: (e: any) => void) => {
+          ;(listeners[type] ||= []).push(fn)
+        }
+        return el
+      },
+      getElementById: (id: string) =>
+        ({tools: toolsEl, kbd: kbdEl, pointer: pointerEl, surface: surfaceEl}[id] ?? createdById[id] ?? null),
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(docListeners[type] ||= []).push(fn)
+      },
+    }
+
+    surfaceEl.requestPointerLock = () => {
+      lockRequests++
+      docStub.pointerLockElement = surfaceEl
+      for (const fn of docListeners.pointerlockchange ?? []) fn({})
+      return Promise.resolve()
+    }
+
+    class FakeEvent {
+      type: string
+      constructor(type: string, init: any = {}) {
+        this.type = type
+        Object.assign(this, init)
+      }
+    }
+
+    const ctx: any = {
+      console,
+      Map,
+      Set,
+      WeakSet,
+      Promise,
+      URL,
+      Uint8Array,
+      Uint16Array,
+      Math,
+      JSON,
+      Date,
+      performance: {now: () => nowMs},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      Event: FakeEvent,
+      MouseEvent: FakeEvent,
+      PointerEvent: FakeEvent,
+      WheelEvent: FakeEvent,
+      KeyboardEvent: FakeEvent,
+      navigator: {
+        platform: 'Linux armv81',
+        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36',
+        maxTouchPoints: 5,
+      },
+      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
+      localStorage: {getItem: () => null, setItem() {}},
+      matchMedia: (q: string) => ({
+        matches: q.includes('pointer: fine') || q.includes('hover: hover'),
+        addEventListener() {},
+      }),
+      innerWidth: 1920,
+      innerHeight: 1080,
+      document: docStub,
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(winListeners[type] ||= []).push(fn)
+      },
+      removeEventListener() {},
+    }
+    ctx.window = ctx
+    ctx.top = ctx
+    ctx.parent = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+
+    // Pointer Lock button is visible in Android/MagicOS Desktop Mode
+    const plockBtn = createdById['rx-plock-btn']
+    expect(plockBtn).toBeDefined()
+    expect(plockBtn.hidden).toBe(false)
+
+    // Pre-lock hover seeds virtual cursor position (600, 300) => normalized (0.5, 0.5)
+    for (const fn of winListeners.pointermove ?? []) {
+      fn({pointerType: 'mouse', clientX: 600, clientY: 300, preventDefault() {}, stopImmediatePropagation() {}})
+    }
+
+    // Clicking Pointer Lock button captures cursor on #surface and shows remote #pointer cursor
+    for (const fn of plockBtn._listeners.click ?? []) {
+      fn({stopPropagation() {}})
+    }
+    expect(lockRequests).toBe(1)
+    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(true)
+    expect(bodyEl.classList.contains('reflex-pointer-locked')).toBe(true)
+    expect(plockBtn.classList.contains('on')).toBe(true)
+    expect(pointerEl.style.left).toBe('50.0000%')
+    expect(pointerEl.style.top).toBe('50.0000%')
+
+    // First-frame huge Chromium jump spike (<80ms, >300px) is ignored
+    nowMs = 1020
+    const beforeSpike = dispatched.length
+    for (const fn of winListeners.pointermove ?? []) {
+      fn({
+        pointerType: 'mouse',
+        clientX: 0,
+        clientY: 0,
+        movementX: 500,
+        movementY: 500,
+        timeStamp: nowMs,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    expect(dispatched.length).toBe(beforeSpike)
+
+    // Relative movement updates virtual cursor (50% + 100/1000 = 60%, 50% - 50/500 = 40%) -> client (700, 250)
+    nowMs = 1100
+    let stopped = false
+    for (const fn of winListeners.pointermove ?? []) {
+      fn({
+        pointerType: 'mouse',
+        clientX: 0,
+        clientY: 0,
+        movementX: 100,
+        movementY: -50,
+        timeStamp: nowMs,
+        preventDefault() {},
+        stopImmediatePropagation() {
+          stopped = true
+        },
+      })
+    }
+    expect(stopped).toBe(true)
+    expect(pointerEl.style.left).toBe('60.0000%')
+    expect(pointerEl.style.top).toBe('40.0000%')
+    const moveEv = dispatched[dispatched.length - 1]
+    expect(moveEv.type).toBe('pointermove')
+    expect(moveEv.clientX).toBe(700)
+    expect(moveEv.clientY).toBe(250)
+
+    // Locked right-click (2-finger tap) and 2-finger wheel scroll fire at virtual cursor (700, 250), NOT frozen (0, 0)
+    for (const fn of winListeners.pointerdown ?? []) {
+      fn({
+        type: 'pointerdown',
+        pointerType: 'mouse',
+        clientX: 0,
+        clientY: 0,
+        button: 2,
+        buttons: 2,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    const downEv = dispatched[dispatched.length - 1]
+    expect(downEv.type).toBe('pointerdown')
+    expect(downEv.button).toBe(2)
+    expect(downEv.clientX).toBe(700)
+    expect(downEv.clientY).toBe(250)
+
+    for (const fn of winListeners.wheel ?? []) {
+      fn({
+        type: 'wheel',
+        clientX: 0,
+        clientY: 0,
+        deltaX: 12,
+        deltaY: -48,
+        deltaMode: 0,
+        preventDefault() {},
+        stopImmediatePropagation() {},
+      })
+    }
+    const wheelEv = dispatched[dispatched.length - 1]
+    expect(wheelEv.type).toBe('wheel')
+    expect(wheelEv.clientX).toBe(700)
+    expect(wheelEv.clientY).toBe(250)
+    expect(wheelEv.deltaX).toBe(12)
+    expect(wheelEv.deltaY).toBe(-48)
+
+    // Entering fullscreen in Android Desktop Mode auto-requests Pointer Lock, and exiting fullscreen unlocks
+    docStub.exitPointerLock()
+    expect(exitRequests).toBe(1)
+    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(false)
+
+    docStub.fullscreenElement = docStub.documentElement
+    for (const fn of docListeners.fullscreenchange ?? []) fn({})
+    expect(lockRequests).toBe(2)
+    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(true)
+
+    docStub.fullscreenElement = null
+    for (const fn of docListeners.fullscreenchange ?? []) fn({})
+    expect(exitRequests).toBe(2)
+    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(false)
+  })
+
+  test('web Desktops tab defaults Stream and Watch to direct top-level tabs without embedded viewer chrome', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const appJs = readFileSync(join(webDir, 'app.js'), 'utf8')
+    const indexHtml = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+
+    // No embedded iframe desktop viewer or separate Direct Tab / Watch Only labels
+    expect(indexHtml).not.toContain('id="desktopViewer"')
+    expect(indexHtml).not.toContain('id="dvFrame"')
+    expect(appJs).not.toContain('data-stream-tab')
+    expect(appJs).not.toContain('Direct Tab')
+    expect(appJs).not.toContain('Watch Only')
+    expect(appJs).not.toContain('openDesktopViewer')
+    expect(css).not.toContain('.dview-frame')
+
+    // Stream/Connect and Watch both launch in direct top-level tab mode
+    expect(appJs).toContain('>Watch</button>')
+    expect(appJs).toContain("const tabWin = window.open('about:blank', '_blank')")
+    expect(appJs).toContain("if (!readOnly && machine !== 'this-mac')")
+    expect(appJs).toContain('openDesktopTab(tabWin, launch.url)')
+    expect(appJs).toContain('openDesktopTab(tabWin, `/desktop/${encodeURIComponent(id)}/`)')
   })
 
   test('VoxlStreamSettings defaults to sharp High Profile, validates/clamps overrides, builds CLI flags, and persists to disk', () => {

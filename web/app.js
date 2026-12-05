@@ -247,10 +247,7 @@
   let desktopSettingsArgs = []
   let desktopAdvOpen = false
   let startingMachines = new Set()
-  let activeDesktop = ''
-  let desktopStatsTimer = null
   let desktopListTimer = null
-  let keyboardLocked = false
 
   // New Session / Resume sheet state
   let newSheetTab = 'spawn'
@@ -311,7 +308,7 @@
   }
 
   function setThemeColor() {
-    const color = activeDesktop ? '#000000' : openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
+    const color = openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
     $('themeColor').content = color
     $('themeColorLight').content = color
   }
@@ -466,7 +463,6 @@
                 if (st.ok && st.stats) {
                   desktopStats[d.id] = st.stats
                   if (activeTab === 'desktops') render()
-                  if (activeDesktop === d.id) updateDesktopViewerStats()
                 }
               })
               .catch(() => {})
@@ -476,27 +472,34 @@
     } catch {}
     desktopsLoading = false
     if (activeTab === 'desktops') render()
-    if (activeDesktop) syncDesktopSwitcher()
   }
 
-  async function startDesktop(machine, {readOnly = false, fullTab = false} = {}) {
+  function openDesktopTab(tabWin, url) {
+    if (tabWin && !tabWin.closed) {
+      tabWin.location.href = url
+      return
+    }
+    const opened = window.open(url, '_blank')
+    if (!opened) location.href = url
+  }
+
+  async function startDesktop(machine, {readOnly = false} = {}) {
     // Pre-open the tab synchronously inside the click gesture so Safari /
     // Chromium never block a direct cross-host URL as a popup after await.
-    const tabWin = fullTab ? window.open('about:blank', '_blank') : null
+    const tabWin = window.open('about:blank', '_blank')
     startingMachines.add(machine)
     render()
     try {
-      // Direct-first for full-tab remote launches: hit the remote Mac's own
-      // Tailscale HTTPS Reflex endpoint directly (zero SSH tunnel, survives
-      // this hub Mac sleeping) whenever it's running Reflex over Tailscale.
-      if (fullTab && !readOnly && machine !== 'this-mac') {
+      // Direct-first for remote launches: hit the remote Mac's own Tailscale
+      // HTTPS Reflex endpoint directly (zero SSH tunnel, survives this hub
+      // Mac sleeping) whenever it's running Reflex over Tailscale.
+      if (!readOnly && machine !== 'this-mac') {
         try {
           const launch = await api('/api/desktops/launch', {machine})
           if (launch.ok && launch.mode === 'direct' && launch.url) {
             startingMachines.delete(machine)
             await refreshDesktops(true)
-            if (tabWin && !tabWin.closed) tabWin.location.href = launch.url
-            else window.open(launch.url, '_blank')
+            openDesktopTab(tabWin, launch.url)
             return
           }
         } catch {}
@@ -510,13 +513,7 @@
         return
       }
       const id = res.machine || machine
-      if (fullTab) {
-        const proxyUrl = `/desktop/${encodeURIComponent(id)}/`
-        if (tabWin && !tabWin.closed) tabWin.location.href = proxyUrl
-        else window.open(proxyUrl, '_blank')
-      } else {
-        openDesktopViewer(id)
-      }
+      openDesktopTab(tabWin, `/desktop/${encodeURIComponent(id)}/`)
     } catch (err) {
       if (tabWin && !tabWin.closed) tabWin.close()
       startingMachines.delete(machine)
@@ -529,7 +526,6 @@
     try {
       await api('/api/desktops/stop', {machine})
       delete desktopStats[machine]
-      if (activeDesktop === machine) closeDesktopViewer()
       await refreshDesktops(true)
       toast('Desktop stream stopped')
     } catch (err) {
@@ -562,243 +558,10 @@
     }
   }
 
-  // ---------- Live Desktop Viewer + Fullscreen Keyboard Lock ----------
-  let dvUiOpen = false
-  let dvRevealTimer = 0
-  let dvPillHover = false
-  let dvHoldOpen = false
-
-  function postToDesktopFrame(msg) {
-    try {
-      $('dvFrame').contentWindow?.postMessage(msg, location.origin)
-    } catch {}
-  }
-
-  function showDvPill(ms = 2200) {
-    if (dvUiOpen || !$('dviewBar').hidden) return
-    const pill = $('dvRevealBar')
-    pill.classList.add('show')
-    clearTimeout(dvRevealTimer)
-    if (ms > 0) {
-      dvRevealTimer = setTimeout(() => {
-        if (!dvPillHover && !dvUiOpen) pill.classList.remove('show')
-      }, ms)
-    }
-  }
-
-  function hideDvPill() {
-    clearTimeout(dvRevealTimer)
-    $('dvRevealBar').classList.remove('show')
-  }
-
-  function setDvUiOpen(open) {
-    dvUiOpen = Boolean(open)
-    $('dviewBar').hidden = !dvUiOpen
-    if (dvUiOpen) hideDvPill()
-    postToDesktopFrame({type: 'reflex:ui', open: dvUiOpen})
-  }
-
-  function syncDesktopSwitcher() {
-    const sel = $('dvMachine')
-    const list = desktops.length ? desktops : [{id: activeDesktop || 'this-mac', name: activeDesktop || 'This Mac'}]
-    sel.innerHTML = list
-      .map((d) => `<option value="${esc(d.id)}"${d.id === activeDesktop ? ' selected' : ''}>${esc(d.name || d.id)}</option>`)
-      .join('')
-  }
-
-  function updateDesktopViewerStats() {
-    const st = desktopStats[activeDesktop]
-    const el = $('dvStats')
-    if (!st) {
-      el.textContent = 'Live · voxl'
-      return
-    }
-    const fps = typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null
-    const mbps = typeof st.bitrate_kbps === 'number' ? `${(st.bitrate_kbps / 1000).toFixed(1)} Mbps` : typeof st.bitrate === 'number' ? `${(st.bitrate / 1e6).toFixed(1)} Mbps` : null
-    const viewers = Array.isArray(st.clients)
-      ? `${st.clients.length} viewer${st.clients.length === 1 ? '' : 's'}`
-      : typeof st.clients === 'number'
-        ? `${st.clients} viewer${st.clients === 1 ? '' : 's'}`
-        : null
-    el.textContent = [fps, mbps, viewers].filter(Boolean).join(' · ') || 'Live · voxl'
-  }
-
-  function openDesktopViewer(machine) {
-    activeDesktop = machine
-    dvUiOpen = true
-    dvHoldOpen = false
-    $('desktopViewer').hidden = false
-    $('dviewBar').hidden = false
-    hideDvPill()
-    $('dvMic').hidden = true
-    $('dvCam').hidden = true
-    $('dvCamFlip').hidden = true
-    $('dvHoldKeys').classList.remove('on')
-    syncDesktopSwitcher()
-    updateDesktopViewerStats()
-    setThemeColor()
-    const target = `/desktop/${encodeURIComponent(machine)}/`
-    if ($('dvFrame').getAttribute('src') !== target) {
-      $('dvFrame').setAttribute('src', target)
-    }
-    clearInterval(desktopStatsTimer)
-    desktopStatsTimer = setInterval(async () => {
-      if (!activeDesktop) return
-      try {
-        const res = await api(`/api/desktops/stats?machine=${encodeURIComponent(activeDesktop)}`)
-        if (res.ok && res.stats) {
-          desktopStats[activeDesktop] = res.stats
-          updateDesktopViewerStats()
-        }
-      } catch {}
-    }, 3000)
-  }
-
-  function closeDesktopViewer() {
-    activeDesktop = ''
-    dvUiOpen = false
-    dvHoldOpen = false
-    clearInterval(desktopStatsTimer)
-    hideDvPill()
-    if (document.fullscreenElement === $('desktopViewer')) {
-      document.exitFullscreen?.().catch(() => {})
-    }
-    try {
-      navigator.keyboard?.unlock?.()
-    } catch {}
-    keyboardLocked = false
-    $('dvKeyLockBadge').hidden = true
-    $('dvFrame').setAttribute('src', 'about:blank')
-    $('desktopViewer').hidden = true
-    setThemeColor()
-    if (location.hash.startsWith('#desktop/')) {
-      history.replaceState(null, '', '#desktops')
-    }
-  }
-
-  document.addEventListener('fullscreenchange', async () => {
-    const isFs = document.fullscreenElement === $('desktopViewer')
-    $('dvFullscreen').textContent = isFs ? 'Exit Fullscreen' : 'Fullscreen'
-    if (isFs) {
-      // Hide EVERYTHING when entering fullscreen (and enable trackpad mode inside voxl).
-      setDvUiOpen(false)
-      postToDesktopFrame({type: 'reflex:fs', fs: true})
-      // Lock ALL keys (no subset filter) so Cmd+Shift+Space (Homerow), Cmd+Tab, Esc, etc. pass through.
-      if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
-        try {
-          await navigator.keyboard.lock()
-          keyboardLocked = true
-        } catch {
-          keyboardLocked = false
-        }
-      }
-    } else {
-      postToDesktopFrame({type: 'reflex:fs', fs: false})
-      setDvUiOpen(true)
-      try {
-        navigator.keyboard?.unlock?.()
-      } catch {}
-      keyboardLocked = false
-    }
-    $('dvKeyLockBadge').hidden = !keyboardLocked
-  })
-
-  // Relay messages from web/voxl-overlay.js inside #dvFrame.
-  window.addEventListener('message', (ev) => {
-    if (ev.origin !== location.origin || !activeDesktop) return
-    const msg = ev.data
-    if (!msg || typeof msg !== 'object') return
-    if (msg.type === 'reflex:top-hover') {
-      if (msg.active && !dvUiOpen) showDvPill(2400)
-    } else if (msg.type === 'reflex:caps') {
-      $('dvMic').hidden = !msg.micAvailable
-      $('dvMic').classList.toggle('mic-on', Boolean(msg.micOn))
-      $('dvMic').textContent = msg.micOn ? '● Mic On' : 'Mic'
-      $('dvCam').hidden = !msg.camAvailable
-      $('dvCam').classList.toggle('cam-on', Boolean(msg.camOn))
-      $('dvCam').textContent = msg.camStarting ? 'Cam…' : msg.camOn ? '● Cam On' : 'Cam'
-      $('dvCamFlip').hidden = !msg.camOn || !msg.camCanFlip
-      $('dvPillMicDot').hidden = !msg.micOn && !msg.camOn
-      $('dvTrackpad').classList.toggle('on', Boolean(msg.trackpadOn))
-      $('dvTrackpad').textContent = msg.trackpadOn ? 'Trackpad On' : 'Trackpad'
-      dvHoldOpen = Boolean(msg.holdBarOpen)
-      $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
-    } else if (msg.type === 'reflex:holdbar') {
-      dvHoldOpen = Boolean(msg.open)
-      $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
-    }
-  })
-
-  // Also detect top-center hover directly on the host viewer wrapper.
-  $('desktopViewer').addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType === 'touch' || dvUiOpen) return
-      const cx = window.innerWidth / 2
-      if (e.clientY <= 18 && Math.abs(e.clientX - cx) <= 160) showDvPill(2400)
-    },
-    {passive: true},
-  )
-  $('dvRevealBar').addEventListener('pointerenter', () => {
-    dvPillHover = true
-    clearTimeout(dvRevealTimer)
-  })
-  $('dvRevealBar').addEventListener('pointerleave', () => {
-    dvPillHover = false
-    if (!dvUiOpen) showDvPill(1400)
-  })
-
-  $('dvBack').onclick = () => closeDesktopViewer()
-  $('dvMachine').onchange = async (e) => {
-    const next = e.target.value
-    if (!next || next === activeDesktop) return
-    $('dvStats').textContent = 'Starting…'
-    const res = await api('/api/desktops/start', {machine: next})
-    if (res.ok) openDesktopViewer(res.machine || next)
-    else toast(res.error || 'Failed to switch Mac', {bad: true})
-  }
-  $('dvMic').onclick = () => postToDesktopFrame({type: 'reflex:click-mic'})
-  $('dvCam').onclick = () => postToDesktopFrame({type: 'reflex:click-cam'})
-  $('dvCamFlip').onclick = () => postToDesktopFrame({type: 'reflex:click-cam-flip'})
-  $('dvTrackpad').onclick = () => postToDesktopFrame({type: 'reflex:click-tp'})
-  $('dvHoldKeys').onclick = () => {
-    dvHoldOpen = !dvHoldOpen
-    $('dvHoldKeys').classList.toggle('on', dvHoldOpen)
-    postToDesktopFrame({type: 'reflex:holdbar', open: dvHoldOpen})
-  }
-  $('dvFullscreen').onclick = async () => {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen?.().catch(() => {})
-    } else {
-      await $('desktopViewer').requestFullscreen?.({navigationUI: 'hide'}).catch(() => {
-        toast('Fullscreen unavailable — try Direct Tab ↗')
-      })
-    }
-  }
-  $('dvFullTab').onclick = async () => {
-    if (!activeDesktop) return
-    const w = window.open('about:blank', '_blank')
-    try {
-      const launch = await api('/api/desktops/launch', {machine: activeDesktop})
-      const target = launch.ok && launch.url ? launch.url : `/desktop/${encodeURIComponent(activeDesktop)}/`
-      if (w && !w.closed) w.location.href = target
-      else window.open(target, '_blank')
-    } catch {
-      const fallback = `/desktop/${encodeURIComponent(activeDesktop)}/`
-      if (w && !w.closed) w.location.href = fallback
-      else window.open(fallback, '_blank')
-    }
-  }
-  $('dvHideBar').onclick = () => setDvUiOpen(false)
-  $('dvRevealBar').onclick = () => setDvUiOpen(true)
-  $('dvStop').onclick = () => {
-    if (activeDesktop) void stopDesktop(activeDesktop)
-  }
-
   // ---------- Rendering: Shell & Tabs ----------
   function syncNavChrome() {
     $('tabbar').hidden = !authed
-    $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane || !!activeDesktop
+    $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane
     $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
     const qsCount = state ? state.inbox.filter(asks).length : 0
     const badge = $('tabNeedsBadge')
@@ -1276,12 +1039,11 @@
               <span>${d.local ? 'This Mac' : d.directUrl ? esc(new URL(d.directUrl).host) : esc(d.host || d.id)}${d.model && d.model !== 'This Mac' ? ` · ${esc(d.model)}` : ''}</span>
             </div>
           </div>
-          <div class="dcard-status"><span>${esc(statusLine)}${d.readOnly ? ' · Watch only' : ''}</span>${micTag}</div>
+          <div class="dcard-status"><span>${esc(statusLine)}${d.readOnly ? ' · Watch' : ''}</span>${micTag}</div>
           ${errBlock}
           <div class="dcard-actions">
-            <button type="button" class="btn primary" data-stream="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>${starting ? 'Starting…' : live ? 'Connect' : 'Stream'}</button>
-            <button type="button" class="btn" data-stream-tab="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''} title="Open directly in a top-level tab">Direct Tab ↗</button>
-            ${!live ? `<button type="button" class="btn" data-stream-ro="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>Watch Only</button>` : ''}
+            <button type="button" class="btn primary" data-stream="${esc(d.id)}"${live && d.readOnly ? ' data-stream-mode="ro"' : ''} ${starting || !d.online ? 'disabled' : ''}>${starting ? 'Starting…' : live ? 'Connect' : 'Stream'}</button>
+            ${!live ? `<button type="button" class="btn" data-stream-ro="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>Watch</button>` : ''}
             ${live ? `<button type="button" class="btn danger" data-stream-stop="${esc(d.id)}">Stop</button>` : ''}
           </div>
         </div>`
@@ -2431,12 +2193,7 @@
     }
     const streamBtn = target.closest('[data-stream]')
     if (streamBtn) {
-      void startDesktop(streamBtn.dataset.stream)
-      return
-    }
-    const streamTab = target.closest('[data-stream-tab]')
-    if (streamTab) {
-      void startDesktop(streamTab.dataset.streamTab, {fullTab: true})
+      void startDesktop(streamBtn.dataset.stream, {readOnly: streamBtn.dataset.streamMode === 'ro'})
       return
     }
     const streamRo = target.closest('[data-stream-ro]')
@@ -2612,6 +2369,7 @@
     } else if (h.startsWith('#desktop/')) {
       const m = decodeURIComponent(h.slice('#desktop/'.length))
       if (m) {
+        history.replaceState(null, '', '#desktops')
         switchTab('desktops')
         void startDesktop(m)
       }
