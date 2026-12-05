@@ -48,7 +48,7 @@ export type Action =
   // submit a prompt to an existing agent
   | {type: 'prompt'; pane: string; text: string}
   // open a workspace in cwd, start a harness there, then prompt it
-  // (in `profile`, "" or absent for your own; so for resume and fork)
+  // (in `profile`, "" or absent for your own; so for resume)
   | {type: 'spawn'; cwd: string; kind: string; text: string; profile?: string}
   // bring an earlier session back in cwd — mode "resume" (continue it), "fork"
   // (a copy: it is open elsewhere) or "attach" (a running background session)
@@ -56,11 +56,6 @@ export type Action =
   | {type: 'resume'; cwd: string; kind: string; session: string; mode: string; text: string; profile?: string}
   // press one key in an agent's pane, e.g. "1" to answer a numbered question
   | {type: 'press'; pane: string; key: string}
-  // the harness's own side-question command, typed into its TUI (/btw)
-  | {type: 'btw'; pane: string; text: string}
-  // fork the agent's session headlessly and ask there; the reply comes back
-  // as an inbox item and the original agent is never touched
-  | {type: 'fork'; pane: string; kind: string; cwd: string; session: string; text: string; profile?: string}
 
 // One answer an inbox item offers (pressed as 1, 2, 3...).
 export type Opt = {key: string; label: string; action: Action}
@@ -174,17 +169,6 @@ export function actionJson(a: Action): string {
       ])
     case 'press':
       return obj([kv('type', str('press')), kv('pane', str(a.pane)), kv('key', str(a.key))])
-    case 'btw':
-      return obj([kv('type', str('btw')), kv('pane', str(a.pane)), kv('text', str(a.text))])
-    case 'fork':
-      return obj([
-        kv('type', str('fork')),
-        kv('pane', str(a.pane)),
-        kv('kind', str(a.kind)),
-        kv('cwd', str(a.cwd)),
-        kv('text', str(a.text)),
-        ...profileKv(a.profile),
-      ])
   }
 }
 

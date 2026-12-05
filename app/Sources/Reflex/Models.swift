@@ -233,7 +233,6 @@ struct RankedInfo: Codable, Hashable {
 struct CandidatesResponse: Codable {
     var ok: Bool
     var ms: Int?
-    var side: Int?
     var threshold: Int?
     var harness: String?
     var decision: RouteInfo?

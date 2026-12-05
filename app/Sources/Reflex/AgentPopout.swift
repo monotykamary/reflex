@@ -91,6 +91,9 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         Themes.shared.$current.combineLatest(Themes.shared.$fontSize, Themes.shared.$fontFamily)
             .sink { [weak self] t, s, f in self?.apply(t, font: Themes.font(f, size: s)) }
             .store(in: &bag)
+        Settings.shared.$optimisticTyping
+            .sink { [weak self] on in self?.view.setOptimisticEcho(on) }
+            .store(in: &bag)
     }
 
     func apply(_ t: TermTheme, font: NSFont) {
@@ -104,6 +107,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         view.caretColor = NSColor(hex: t.cursor)
         view.selectedTextBackgroundColor = NSColor(hex: t.selection)
         view.font = font
+        view.refreshEchoStyle(palette: t.palette)
         view.needsDisplay = true
         // Tell herdr-core too: it answers the program's color queries (OSC 11) with these
         // and, for one that asked to hear of it (mode 2031, as Claude Code's auto theme
@@ -577,6 +581,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         // What was killed here ends unheard: nothing comes next.
         live = 0
         try? FileManager.default.removeItem(at: why)
+        view.clearOptimisticEcho()
         TerminalScroll.views[ObjectIdentifier(view)] = nil
         TerminalSelect.toAgent[ObjectIdentifier(view)] = nil
     }
@@ -701,7 +706,10 @@ enum TerminalScroll {
             let p = view.convert(e.locationInWindow, from: nil)
             guard view.bounds.contains(p) else { return e }
             // The text moves out from under a link's hint; the next move finds what's there.
-            (view as? AgentTerminalView)?.hover(at: nil, command: false)
+            if let agentView = view as? AgentTerminalView {
+                agentView.hover(at: nil, command: false)
+                agentView.clearOptimisticEcho()
+            }
             return handle(e, view: view, at: p) ? nil : e
         }
     }
@@ -785,7 +793,127 @@ enum TerminalSelect {
 final class AgentTerminalView: LocalProcessTerminalView {
     /// A new process starts with legacy keys: whatever a killed client pushed
     /// (`CSI > flags u`) was never popped, so pop it all.
-    func resetKeys() { feed(text: "\u{1b}[<99u") }
+    func resetKeys() {
+        cursorHidden = false
+        hasScreenOutput = false
+        echoEngine?.reset()
+        feed(text: "\u{1b}[<99u")
+    }
+
+    // MARK: Optimistic typing
+
+    private var cursorHidden = false
+    private var hasScreenOutput = false
+    private var echoPalette: [UInt32] = []
+    private var echoEngine: OptimisticEchoEngine?
+    private var echoOverlay: OptimisticEchoOverlay?
+
+    private func ensureEchoEngine() -> OptimisticEchoEngine {
+        if let e = echoEngine { return e }
+        let e = OptimisticEchoEngine(
+            enabled: Settings.shared.optimisticTyping,
+            isRemote: !machine.isEmpty,
+            readScreen: { [weak self] in
+                guard let self else { return nil }
+                return SwiftTermEchoScreen(view: self, cursorHidden: self.cursorHidden, palette: self.echoPalette)
+            },
+            onRender: { [weak self] state in
+                self?.renderEchoOverlay(state)
+            }
+        )
+        echoEngine = e
+        return e
+    }
+
+    func setOptimisticEcho(_ enabled: Bool) {
+        ensureEchoEngine().enabled = enabled
+    }
+
+    func clearOptimisticEcho() {
+        echoEngine?.reset()
+    }
+
+    func refreshEchoStyle(palette: [String]? = nil) {
+        if let palette {
+            echoPalette = palette.compactMap { SwiftTermEchoScreen.hexToRGB($0) }
+        }
+        echoEngine?.reset()
+        echoOverlay?.needsDisplay = true
+    }
+
+    private func echoCellMetrics() -> (width: CGFloat, height: CGFloat, yOffset: CGFloat) {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let ascent = CTFontGetAscent(font)
+        let descent = CTFontGetDescent(font)
+        let leading = CTFontGetLeading(font)
+        let rawHeight = ceil(ascent + descent + leading)
+        let glyph = font.glyph(withName: "W")
+        let rawWidth = font.advancement(forGlyph: glyph).width
+        let w = max(1, (rawWidth * scale).rounded() / scale)
+        let h = max(min(ceil(rawHeight * scale) / scale, 8192), 1)
+        return (w, h, ceil(descent + leading))
+    }
+
+    private func renderEchoOverlay(_ state: EchoOverlayState?) {
+        guard let state, !state.text.isEmpty else {
+            echoOverlay?.isHidden = true
+            return
+        }
+        let overlay: OptimisticEchoOverlay
+        if let existing = echoOverlay {
+            overlay = existing
+        } else {
+            let v = OptimisticEchoOverlay()
+            addSubview(v, positioned: .above, relativeTo: nil)
+            echoOverlay = v
+            overlay = v
+        }
+        let m = echoCellMetrics()
+        let x = CGFloat(state.col) * m.width
+        let y = bounds.height - CGFloat(state.row + 1) * m.height
+        let width = CGFloat(state.clearCols) * m.width
+        overlay.frame = NSRect(x: x, y: y, width: width, height: m.height)
+        let bgColor: NSColor
+        if let rgb = state.bgRGB {
+            bgColor = NSColor(
+                srgbRed: CGFloat((rgb >> 16) & 0xff) / 255.0,
+                green: CGFloat((rgb >> 8) & 0xff) / 255.0,
+                blue: CGFloat(rgb & 0xff) / 255.0,
+                alpha: 1.0
+            )
+        } else {
+            bgColor = nativeBackgroundColor
+        }
+        overlay.update(
+            text: state.text,
+            showCaret: state.showCaret,
+            cellWidth: m.width,
+            yOffset: m.yOffset,
+            font: font,
+            foreground: nativeForegroundColor,
+            background: bgColor,
+            caret: caretColor
+        )
+        overlay.isHidden = false
+    }
+
+    override func showCursor(source: Terminal) {
+        cursorHidden = false
+        super.showCursor(source: source)
+    }
+
+    override func hideCursor(source: Terminal) {
+        cursorHidden = true
+        super.hideCursor(source: source)
+    }
+
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        if !slice.isEmpty { hasScreenOutput = true }
+        super.dataReceived(slice: slice)
+        if let e = echoEngine, e.needsReconcile {
+            e.onOutputApplied()
+        }
+    }
 
     // MARK: Links
 
@@ -804,15 +932,23 @@ final class AgentTerminalView: LocalProcessTerminalView {
     private var feeding = false
 
     func feedOutput(_ bytes: ArraySlice<UInt8>) {
+        if !bytes.isEmpty { hasScreenOutput = true }
         feeding = true
         defer { feeding = false }
         feed(byteArray: bytes)
+        if let e = echoEngine, e.needsReconcile {
+            e.onOutputApplied()
+        }
     }
 
     func feedOutput(_ text: String) {
+        if !text.isEmpty { hasScreenOutput = true }
         feeding = true
         defer { feeding = false }
         feed(text: text)
+        if let e = echoEngine, e.needsReconcile {
+            e.onOutputApplied()
+        }
     }
 
     override func send(source: Terminal, data: ArraySlice<UInt8>) {
@@ -824,6 +960,11 @@ final class AgentTerminalView: LocalProcessTerminalView {
     }
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if hasScreenOutput && pinned == nil {
+            ensureEchoEngine().handleInput(data)
+        } else {
+            echoEngine?.reset()
+        }
         if let onInput, onInput(data) { return }
         super.send(source: source, data: data)
     }
@@ -867,6 +1008,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
         }
         guard t.cols != grid.cols || t.rows != grid.rows else { return }
         grid = (t.cols, t.rows)
+        echoEngine?.reset()
         onResize?(t.cols, t.rows)
     }
 
@@ -874,6 +1016,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
     /// own resize, not the view's: that one soft-resets, and wraparound back
     /// on would draw a program that turned it off in the wrong places.
     func pin(_ size: (cols: Int, rows: Int)?) {
+        echoEngine?.reset()
         let t = getTerminal()
         if let size {
             if pinned == nil, grid.cols == 0 { grid = (t.cols, t.rows) }
@@ -898,7 +1041,10 @@ final class AgentTerminalView: LocalProcessTerminalView {
         guard let w = window else { return }
         for (name, on) in [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false)] {
             keyWatch.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.onFocus?(on) }
+                MainActor.assumeIsolated {
+                    if !on { self?.echoEngine?.reset() }
+                    self?.onFocus?(on)
+                }
             })
         }
     }
@@ -906,7 +1052,9 @@ final class AgentTerminalView: LocalProcessTerminalView {
     // MARK: Images
 
     /// The Mac its agent runs on ("" for this one; see Machines), and its pane.
-    var machine = ""
+    var machine = "" {
+        didSet { echoEngine?.isRemote = !machine.isEmpty }
+    }
     var pane = ""
 
     /// ⌘V with an image (a screenshot, a file copied in Finder) pastes its
@@ -1019,6 +1167,220 @@ final class AgentTerminalView: LocalProcessTerminalView {
     static func opens(_ url: String) -> Bool {
         guard let scheme = URL(string: url)?.scheme?.lowercased() else { return false }
         return ["http", "https", "file", "mailto"].contains(scheme)
+    }
+}
+
+/// Read-only adapter exposing SwiftTerm's visible viewport grid to `OptimisticEchoEngine`.
+private struct SwiftTermEchoScreen: EchoScreen {
+    let view: AgentTerminalView
+    let cursorHidden: Bool
+    let themeBgRGB: UInt32
+    private let themeFgRGB: UInt32
+    private let baseContrast: Double
+    private let palette: [UInt32]
+
+    init(view: AgentTerminalView, cursorHidden: Bool, palette: [UInt32]) {
+        self.view = view
+        self.cursorHidden = cursorHidden
+        let bg = Self.nsColorToRGB(view.nativeBackgroundColor) ?? 0x1a1b26
+        let fg = Self.nsColorToRGB(view.nativeForegroundColor) ?? 0xc0caf5
+        self.themeBgRGB = bg
+        self.themeFgRGB = fg
+        self.baseContrast = abs(Self.lum(fg) - Self.lum(bg))
+        self.palette = palette
+    }
+
+    private var terminal: Terminal { view.getTerminal() }
+    var cols: Int { terminal.cols }
+    var rows: Int { terminal.rows }
+    var isAlternate: Bool { terminal.isCurrentBufferAlternate }
+    var isScrolledUp: Bool { view.canScroll && view.scrollPosition < 0.999 }
+    var cursorX: Int { terminal.getCursorLocation().x }
+    var cursorY: Int { terminal.getCursorLocation().y }
+
+    private static func nsColorToRGB(_ c: NSColor) -> UInt32? {
+        guard let s = c.usingColorSpace(.sRGB) else { return nil }
+        let r = UInt32(max(0, min(255, Int((s.redComponent * 255.0).rounded()))))
+        let g = UInt32(max(0, min(255, Int((s.greenComponent * 255.0).rounded()))))
+        let b = UInt32(max(0, min(255, Int((s.blueComponent * 255.0).rounded()))))
+        return (r << 16) | (g << 8) | b
+    }
+
+    static func hexToRGB(_ hex: String) -> UInt32? {
+        let s = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        return v
+    }
+
+    private static func lum(_ rgb: UInt32) -> Double {
+        let r = Double((rgb >> 16) & 0xff)
+        let g = Double((rgb >> 8) & 0xff)
+        let b = Double(rgb & 0xff)
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    }
+
+    private func ansi256ToRGB(_ code: UInt8) -> UInt32 {
+        let idx = Int(code)
+        if idx < 16 {
+            return idx < palette.count ? palette[idx] : 0x808080
+        }
+        if idx <= 231 {
+            let n = idx - 16
+            let r = n / 36
+            let g = (n % 36) / 6
+            let b = n % 6
+            let map: (Int) -> UInt32 = { $0 == 0 ? 0 : UInt32(55 + $0 * 40) }
+            return (map(r) << 16) | (map(g) << 8) | map(b)
+        }
+        let v = UInt32(8 + (idx - 232) * 10)
+        return (v << 16) | (v << 8) | v
+    }
+
+    private func resolveColor(_ color: Attribute.Color) -> UInt32? {
+        switch color {
+        case .defaultColor, .defaultInvertedColor:
+            return nil
+        case .ansi256(let code):
+            return ansi256ToRGB(code)
+        case .trueColor(let r, let g, let b):
+            return (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b)
+        }
+    }
+
+    func cell(row: Int, col: Int) -> EchoCell {
+        guard row >= 0, row < rows, col >= 0, col < cols, let line = terminal.getLine(row: row) else {
+            return .blank
+        }
+        let cd = line[col]
+        let raw = cd.getCharacter()
+        let ch: Character = raw == "\u{0}" ? " " : raw
+        let style = cd.attribute.style
+        let isDim = style.contains(.dim)
+        let bgRGB = resolveColor(cd.attribute.bg)
+
+        var isMuted = isDim
+        if !isMuted {
+            switch cd.attribute.fg {
+            case .defaultColor, .defaultInvertedColor:
+                break
+            case .ansi256(8):
+                isMuted = true
+            case .ansi256(let code):
+                let fgRGB = ansi256ToRGB(code)
+                isMuted = Self.isMutedRGB(fgRGB, bgRGB: bgRGB ?? themeBgRGB, baseContrast: baseContrast)
+            case .trueColor(let r, let g, let b):
+                let fgRGB = (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b)
+                isMuted = Self.isMutedRGB(fgRGB, bgRGB: bgRGB ?? themeBgRGB, baseContrast: baseContrast)
+            }
+        }
+
+        return EchoCell(ch: ch, isInverse: style.contains(.inverse), isDim: isDim, isMuted: isMuted, bgRGB: bgRGB)
+    }
+
+    private static func isMutedRGB(_ fgRGB: UInt32, bgRGB: UInt32, baseContrast: Double) -> Bool {
+        guard baseContrast > 0.15 else { return false }
+        let r = Int((fgRGB >> 16) & 0xff)
+        let g = Int((fgRGB >> 8) & 0xff)
+        let b = Int(fgRGB & 0xff)
+        let chroma = max(r, max(g, b)) - min(r, min(g, b))
+        let contrast = abs(lum(fgRGB) - lum(bgRGB))
+        return chroma <= 72 && contrast < baseContrast * 0.58
+    }
+
+    func rowText(_ row: Int) -> String {
+        guard row >= 0, row < rows, let line = terminal.getLine(row: row) else { return "" }
+        return String((0..<cols).map { c -> Character in
+            let ch = line[c].getCharacter()
+            return ch == "\u{0}" || ch.unicodeScalars.count != 1 ? " " : ch
+        })
+    }
+}
+
+/// Cell-aligned non-destructive overlay rendering optimistic keystrokes above SwiftTerm.
+private final class OptimisticEchoOverlay: NSView {
+    private var text = ""
+    private var showCaret = true
+    private var cellWidth: CGFloat = 8
+    private var yOffset: CGFloat = 3
+    private var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var foreground: NSColor = .textColor
+    private var background: NSColor = .textBackgroundColor
+    private var caret: NSColor = .textColor
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(
+        text: String,
+        showCaret: Bool,
+        cellWidth: CGFloat,
+        yOffset: CGFloat,
+        font: NSFont,
+        foreground: NSColor,
+        background: NSColor,
+        caret: NSColor
+    ) {
+        self.text = text
+        self.showCaret = showCaret
+        self.cellWidth = cellWidth
+        self.yOffset = yOffset
+        self.font = font
+        self.foreground = foreground
+        self.background = background
+        self.caret = caret
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
+        ctx.saveGState()
+        background.setFill()
+        ctx.fill(bounds)
+
+        let muted = foreground.withAlphaComponent(0.72)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: muted,
+        ]
+        var idx = 0
+        for ch in text {
+            let x = CGFloat(idx) * cellWidth
+            if ch != " " {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(ch), attributes: attrs))
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(x: x, y: yOffset)
+                CTLineDraw(line, ctx)
+            }
+            idx += 1
+        }
+
+        // Subtle dotted underline under predicted span (Mosh-style visual cue).
+        let spanWidth = CGFloat(idx) * cellWidth
+        if spanWidth > 0 {
+            ctx.setStrokeColor(foreground.withAlphaComponent(0.45).cgColor)
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [1.5, 2.0])
+            let uy = max(1, yOffset - 2.0)
+            ctx.move(to: CGPoint(x: 0, y: uy))
+            ctx.addLine(to: CGPoint(x: spanWidth, y: uy))
+            ctx.strokePath()
+        }
+
+        if showCaret {
+            let cx = spanWidth
+            if cx + cellWidth <= bounds.width + 0.5 {
+                caret.withAlphaComponent(0.42).setFill()
+                ctx.fill(CGRect(x: cx, y: 0, width: cellWidth, height: bounds.height))
+            }
+        }
+        ctx.restoreGState()
     }
 }
 

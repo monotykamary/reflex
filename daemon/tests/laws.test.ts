@@ -30,7 +30,7 @@ const N = 3000
 const r = rand(7)
 const pick = <T>(xs: readonly T[]): T => xs[r(xs.length)]!
 const STATUS: Status[] = ['idle', 'working', 'blocked', 'finished', 'unknown']
-const TEXT = ['', 'fix it', 'btw why', '/btw what', 'resume the theme work', 'pi-fabric again', 'Ünïcode', 'claude: go']
+const TEXT = ['', 'fix it', 'check the logs', 'resume the theme work', 'pi-fabric again', 'Ünïcode', 'claude: go']
 const action = (): Action => pick<Action>([{type: 'prompt', pane: 't1', text: 'x'}, {type: 'press', pane: 'w1:p2', key: '1'}, {type: 'spawn', cwd: '/a', kind: 'pi', text: ''}])
 const dispatches = (): Dispatch[] => Array.from({length: r(8)}, () => ({id: r(10), action: action(), label: pick(['', 'l']), due: r(100), item: r(4)}))
 const agent = (status: Status = pick(STATUS)): Agent => ({
@@ -113,13 +113,13 @@ const pickOf = (prefix: string, n: number): R.Pick | undefined =>
   r(4) === 0 ? undefined : {key: r(5) === 0 ? 'new' : prefix + r(n + 1), bp: r(10001), all: Array.from({length: n}, (_, i) => ({key: prefix + i, bp: r(10001)}))}
 const seen = (): R.Seen[] => Array.from({length: r(3)}, () => ({agent: agent(), recent: ''}))
 const past = (): Past => ({agent: pick(['claude', 'pi', 'codex']), id: 'i' + r(3), cwd: '/a', title: 't', last: 'l', age: r(50), state: pick(['past', 'running', 'elsewhere']), profile: pick(['', 'tom'])})
-const decision = (): R.Decision => R.decide(pick(TEXT), '/Users/me', 'claude', 6000, seen(), [folder(), folder()], pickOf('a', 2), pickOf('f', 2), r(10001))
+const decision = (): R.Decision => R.decide(pick(TEXT), '/Users/me', 'claude', 6000, seen(), [folder(), folder()], pickOf('a', 2), pickOf('f', 2))
 
 test('unsure_target_never_acts, unsure_folder_never_acts: on any request', () => {
   for (let t = 0; t < N; t++) {
     const sn = seen()
     const fs = [folder(), folder()]
-    const d = R.decideTarget(false, r(2) === 0, r(2) ? agent() : undefined, pick(TEXT), '/Users/me', 'claude', r(10001), sn, fs, pickOf('a', 2), pickOf('f', 2), r(10001))
+    const d = R.decideTarget(false, r(2) === 0, r(2) ? agent() : undefined, pick(TEXT), '/Users/me', 'claude', r(10001), sn, fs, pickOf('a', 2), pickOf('f', 2))
     expect(R.isGo(d)).toBe(false)
     const f = R.decideFolderPick(false, r(2) ? folder() : undefined, pick(TEXT), '/Users/me', 'claude', sn, fs, pickOf('a', 2), pickOf('f', 2))
     expect(R.isGo(f)).toBe(false)
@@ -133,14 +133,6 @@ test('unsure_resume_changes_nothing, live_session_beats_resume: on any decision'
     expect(R.withPast(false, 'p' + r(4), ps, d, pick(TEXT))).toBe(d)
     expect(R.promotePick(true, r(2) ? past() : undefined, d, pick(TEXT))).toBe(d)
     if (R.liveGo(d)) expect(R.withPast(true, 'p0', ps, d, pick(TEXT))).toBe(d)
-  }
-})
-
-test('blocked_agent_gets_no_native_btw: for any kind', () => {
-  for (let t = 0; t < N; t++) {
-    const kind = Array.from({length: r(7)}, () => pick(['c', 'l', 'a', 'u', 'd', 'e', 'p', 'i'])).join('')
-    expect(R.sideFor(kind, 'blocked')).not.toBe('native')
-    expect(R.sideFor('claude', 'blocked')).not.toBe('native')
   }
 })
 

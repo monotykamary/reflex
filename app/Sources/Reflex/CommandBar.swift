@@ -39,7 +39,6 @@ struct Candidate: Identifiable, Equatable {
 enum SlashCommand: Equatable, Hashable {
     case harness(String)
     case newFolder
-    case btw
     case folder
     case resume
     /// "@work": only that Mac's sessions, folders and earlier sessions.
@@ -49,7 +48,6 @@ enum SlashCommand: Equatable, Hashable {
         switch self {
         case .harness(let h): return "/" + h
         case .newFolder: return "/new"
-        case .btw: return "/btw"
         case .folder: return "/folder"
         case .resume: return "/resume"
         case .machine(let m): return "@" + m
@@ -61,7 +59,6 @@ enum SlashCommand: Equatable, Hashable {
         case .harness(let h):
             return h == Settings.shared.harness ? "Start new sessions with \(h) (your default)" : "Start new sessions with \(h) instead of \(Settings.shared.harness)"
         case .newFolder: return "Start in a new project folder"
-        case .btw: return "Ask a side question, without interrupting"
         case .folder: return "Choose any folder to start in"
         case .resume: return "Bring back an earlier session — Claude, pi or Codex"
         case .machine(let m):
@@ -71,7 +68,7 @@ enum SlashCommand: Equatable, Hashable {
     }
 
     @MainActor static var all: [SlashCommand] {
-        [.resume] + Profiles.choices(signedIn: ProfilesModel.shared.signedIn).map { .harness($0) } + [.newFolder, .btw, .folder]
+        [.resume] + Profiles.choices(signedIn: ProfilesModel.shared.signedIn).map { .harness($0) } + [.newFolder, .folder]
     }
 }
 
@@ -106,7 +103,6 @@ final class CommandModel: ObservableObject {
     @Published var harness: String?
     /// /resume: the words filter earlier sessions, nothing else.
     @Published var resumeOnly = false
-    @Published var sideForced = false
     @Published var newForced = false
     /// "@work": the request, the search and new sessions stay on that Mac.
     /// "@boat", "@instabox": new sessions start on a new machine there; the rest is this Mac's.
@@ -210,7 +206,6 @@ final class CommandModel: ObservableObject {
         phase = .typing
         harness = nil
         resumeOnly = false
-        sideForced = false
         newForced = false
         machine = Self.defaultMachine
         jev = nil
@@ -231,7 +226,7 @@ final class CommandModel: ObservableObject {
     /// Words, images or a slash command in force: something to come back to.
     var hasDraft: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
-            || harness != nil || resumeOnly || sideForced || newForced || machine != Self.defaultMachine
+            || harness != nil || resumeOnly || newForced || machine != Self.defaultMachine
     }
 
     /// When the bar last went away with its request unsent.
@@ -336,7 +331,7 @@ final class CommandModel: ObservableObject {
     /// only ever opens a session — it is never sent anywhere.
     var mode: Mode {
         if resumeOnly { return .search }
-        if sideForced || newForced || harness != nil || !attachments.isEmpty { return .ask }
+        if newForced || harness != nil || !attachments.isEmpty { return .ask }
         return CommandModel.looksLikeProse(request) ? .ask : .search
     }
 
@@ -358,7 +353,7 @@ final class CommandModel: ObservableObject {
         let starts: Set<String> = [
             "fix", "add", "make", "why", "what", "how", "when", "where", "who", "which", "can", "could", "should", "would",
             "please", "run", "update", "write", "explain", "refactor", "remove", "delete", "create", "build", "test", "deploy",
-            "check", "review", "implement", "rename", "move", "help", "show", "tell", "find", "investigate", "debug", "btw",
+            "check", "review", "implement", "rename", "move", "help", "show", "tell", "find", "investigate", "debug",
             "change", "set", "install", "upgrade", "bump", "release", "publish", "merge", "rebase", "commit", "push", "revert",
             "is", "are", "does", "do", "did", "summarize", "summarise", "document", "clean", "optimize", "port", "migrate", "try",
         ]
@@ -391,18 +386,6 @@ final class CommandModel: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.armedClose = nil
         }
-    }
-
-    /// You said so yourself (/btw, or "btw …"): only a live session can take it.
-    var sideAsked: Bool { sideForced || request.lowercased().hasPrefix("btw") }
-
-    /// Sent to a live session, this goes on the side: you said so, or Jev
-    /// reads it as a side question. Jev's reading is about the words, not
-    /// about where they go, so it never takes the other rows off the list.
-    var isSide: Bool {
-        if sideAsked { return true }
-        if let s = jev?.side, jevText == request { return s >= 5000 }
-        return false
     }
 
     /// The user's own words for "make a new project folder".
@@ -457,7 +440,6 @@ final class CommandModel: ObservableObject {
         switch c {
         case .harness(let h): harness = h
         case .newFolder: newForced = true
-        case .btw: sideForced = true
         case .folder: chooseFolder()
         case .resume: resumeOnly = true; SessionArchive.shared.refresh()
         case .machine(let m): machine = m
@@ -468,14 +450,13 @@ final class CommandModel: ObservableObject {
     }
 
     /// What sits before the text: the slash commands in force and the images.
-    enum Token: Hashable { case machine, harness, newFolder, side, resume, image(UUID) }
+    enum Token: Hashable { case machine, harness, newFolder, resume, image(UUID) }
 
     /// The × on a token: take that one off.
     func remove(_ t: Token) {
         switch t {
         case .harness: harness = nil
         case .newFolder: newForced = false
-        case .side: sideForced = false
         case .resume: resumeOnly = false
         case .machine: machine = nil
         case .image(let id): attachments.removeAll { $0.id == id }
@@ -486,7 +467,7 @@ final class CommandModel: ObservableObject {
 
     /// Backspace on an empty field takes the last token off.
     func dropToken() -> Bool {
-        if !attachments.isEmpty { attachments.removeLast() } else if resumeOnly { resumeOnly = false } else if newForced { newForced = false } else if sideForced { sideForced = false } else if harness != nil { harness = nil } else if machine != nil { machine = nil } else { return false }
+        if !attachments.isEmpty { attachments.removeLast() } else if resumeOnly { resumeOnly = false } else if newForced { newForced = false } else if harness != nil { harness = nil } else if machine != nil { machine = nil } else { return false }
         schedule()
         return true
     }
@@ -707,7 +688,7 @@ final class CommandModel: ObservableObject {
     var rows: [Candidate] {
         let s = Store.shared.state
         var h = Hasher()
-        h.combine(text); h.combine(listText); h.combine(harness); h.combine(resumeOnly); h.combine(sideForced)
+        h.combine(text); h.combine(listText); h.combine(harness); h.combine(resumeOnly)
         h.combine(newForced); h.combine(machine); h.combine(jevText); h.combine(jevStamp)
         h.combine(local.map(\.path)); h.combine(attachments.count); h.combine(s.folders > 0)
         h.combine(s.agents.map { $0.pane + $0.status + $0.title })
@@ -742,13 +723,12 @@ final class CommandModel: ObservableObject {
         }
         if mode == .search { return searchRows }
         let kind = harness ?? Settings.shared.harness
-        let side = isSide
         var out: [Candidate] = []
         // Sessions: Jev's order when it has one, else live order.
         var sessions = Recents.shared.sorted(agents).map { a in
             Candidate(id: "s:" + a.pane, kind: .session,
                       title: a.title.isEmpty ? a.label : a.title,
-                      detail: (side ? "btw → " : "") + a.label + " · " + StatusWord.of(a.status),
+                      detail: a.label + " · " + StatusWord.of(a.status),
                       bp: bp(for: "s:" + a.pane), agent: a, path: a.cwd)
         }
         // Jev's weight first; equal weights keep the recent order (stable).
@@ -757,36 +737,34 @@ final class CommandModel: ObservableObject {
             return a != b ? a > b : l.offset < r.offset
         }.map(\.element)
         out += sessions
-        if !sideAsked {
-            // Folders: Jev's, then the local index's — once each.
-            var seen = Set<String>()
-            var folders: [Candidate] = []
-            for r in (jevText == request ? jev?.ranked ?? [] : []) where r.action.type == "spawn" {
-                guard let c = r.action.cwd, seen.insert(c).inserted else { continue }
-                folders.append(Candidate(id: "f:" + c, kind: .folder, title: leaf(c), detail: "new \(kind) · \(Place.short(c))", bp: r.bp, path: c))
-            }
-            for f in local where seen.insert(f.path).inserted {
-                folders.append(Candidate(id: "f:" + f.path, kind: .folder, title: f.name,
-                                         detail: "new \(kind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path))
-            }
-            // Folders before earlier sessions: new work is the common case,
-            // and the folders must not fall below the fold.
-            out += folders.prefix(8)
-            // Earlier sessions Jev weighed for this request.
-            for r in (jevText == request ? jev?.ranked ?? [] : []) where r.action.type == "resume" {
-                guard let x = r.action.session else { continue }
-                let past = SessionArchive.shared.sessions.first { $0.id == x }
-                    ?? PastSession(agent: r.action.kind ?? "claude", id: x, cwd: r.action.cwd ?? "", title: r.label,
-                                   last: "", modified: Date(), state: .past)
-                out.append(resumeRow(past, bp: r.bp))
-            }
-            if !request.isEmpty, machine == nil {
-                out.append(Candidate(id: "new", kind: .newFolder, title: "New folder “\(suggestedName)”",
-                                     detail: "new \(kind) · \((Settings.shared.newFolderParent as NSString).appendingPathComponent(suggestedName).abbreviatingHome)"))
-            }
-            if machine == nil {
-                out.append(Candidate(id: "choose", kind: .chooseFolder, title: "Choose folder…", detail: "start in any folder; added to your projects if it's new"))
-            }
+        // Folders: Jev's, then the local index's — once each.
+        var seen = Set<String>()
+        var folders: [Candidate] = []
+        for r in (jevText == request ? jev?.ranked ?? [] : []) where r.action.type == "spawn" {
+            guard let c = r.action.cwd, seen.insert(c).inserted else { continue }
+            folders.append(Candidate(id: "f:" + c, kind: .folder, title: leaf(c), detail: "new \(kind) · \(Place.short(c))", bp: r.bp, path: c))
+        }
+        for f in local where seen.insert(f.path).inserted {
+            folders.append(Candidate(id: "f:" + f.path, kind: .folder, title: f.name,
+                                     detail: "new \(kind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path))
+        }
+        // Folders before earlier sessions: new work is the common case,
+        // and the folders must not fall below the fold.
+        out += folders.prefix(8)
+        // Earlier sessions Jev weighed for this request.
+        for r in (jevText == request ? jev?.ranked ?? [] : []) where r.action.type == "resume" {
+            guard let x = r.action.session else { continue }
+            let past = SessionArchive.shared.sessions.first { $0.id == x }
+                ?? PastSession(agent: r.action.kind ?? "claude", id: x, cwd: r.action.cwd ?? "", title: r.label,
+                               last: "", modified: Date(), state: .past)
+            out.append(resumeRow(past, bp: r.bp))
+        }
+        if !request.isEmpty, machine == nil {
+            out.append(Candidate(id: "new", kind: .newFolder, title: "New folder “\(suggestedName)”",
+                                 detail: "new \(kind) · \((Settings.shared.newFolderParent as NSString).appendingPathComponent(suggestedName).abbreviatingHome)"))
+        }
+        if machine == nil {
+            out.append(Candidate(id: "choose", kind: .chooseFolder, title: "Choose folder…", detail: "start in any folder; added to your projects if it's new"))
         }
         // Jev's pick first.
         if let p = pick, let i = out.firstIndex(where: { $0.id == p }) {
@@ -1008,8 +986,7 @@ final class CommandModel: ObservableObject {
         switch c.kind {
         case .session:
             guard let a = c.agent else { return }
-            let side = isSide
-            let label = (side ? "btw → " : "") + a.label
+            let label = a.label
             let waking = a.remote && BoatLifetime.shared.needsWake(a.machine)
             phase = .sending(waking ? "Resuming \(a.machine)…" : label)
             let t = ticket, started = Date()
@@ -1019,19 +996,10 @@ final class CommandModel: ObservableObject {
                         try await BoatLifetime.shared.wake(a.machine)
                         if t == ticket { phase = .sending(label) }
                     }
-                    if side {
-                        let r = try await Client.local.side(pane: a.pane, text: full)
-                        if let e = r.error ?? r.route?.error { return fail(e, ticket: t) }
-                        if r.route?.decision == "choose" {
-                            return fail("\(a.kind) has no side channel: remove /btw to send it as a prompt.", ticket: t)
-                        }
-                        done(label, ticket: t)
-                    } else {
-                        Recents.shared.touch(a.pane)
-                        let p = try await Client.local.send(pane: a.pane, text: full, label: label)
-                        Diag.slow("send", since: started)
-                        await watch(p.id, label: label, ticket: t)
-                    }
+                    Recents.shared.touch(a.pane)
+                    let p = try await Client.local.send(pane: a.pane, text: full, label: label)
+                    Diag.slow("send", since: started)
+                    await watch(p.id, label: label, ticket: t)
                     if open { openPane(a.pane) }
                 } catch { fail("reflexd did not answer — \(error.localizedDescription)", ticket: t) }
             }
@@ -1388,7 +1356,6 @@ struct CommandBar: View {
     private var isSending: Bool { if case .sending = model.phase { return true } else { return false } }
 
     private var placeholder: String {
-        if model.sideForced { return "Ask on the side…" }
         if model.newForced { return "What's the new project for?" }
         if model.resumeOnly { return "Find an earlier session…" }
         if !model.attachments.isEmpty { return "Say what to do with \(model.attachments.count == 1 ? "it" : "them")…" }
@@ -1402,7 +1369,6 @@ struct CommandBar: View {
             if let m = model.machine { token("@" + m, Tone.remote, .machine) }
             if let h = model.harness { token("/" + h, Tone.route, .harness, harness: h) }
             if model.newForced { token("/new", Tone.done, .newFolder) }
-            if model.sideForced { token("/btw", Tone.blocked, .side) }
             if model.resumeOnly { token("/resume", Tone.working, .resume) }
             ForEach(model.attachments) { a in
                 Removable(remove: { model.remove(.image(a.id)) }) {
@@ -1626,7 +1592,7 @@ struct CommandBar: View {
         if i == 0 && c.id == model.pick { return model.unsure ? "Jev's best guess" : "Jev's pick" }
         func group(_ k: Candidate.Kind) -> String {
             switch k {
-            case .session: return model.mode == .search ? "Open a session" : (model.isSide ? "Ask on the side" : "Sessions")
+            case .session: return model.mode == .search ? "Open a session" : "Sessions"
             case .ask: return "Ask"
             case .folder: return "Start in a folder"
             case .newFolder, .chooseFolder: return "Other"
@@ -1722,7 +1688,7 @@ struct CommandBar: View {
         switch c.kind {
         case .session:
             if model.mode == .search { return "Open terminal" }
-            return model.isSide ? "Ask on the side" : "Send to \(c.agent?.kind ?? "agent")"
+            return "Send to \(c.agent?.kind ?? "agent")"
         case .folder: return "Start \(kind) in \(c.title)"
         case .newFolder: return model.naming ? "Create folder and start" : "Name the new folder"
         case .chooseFolder: return "Choose…"

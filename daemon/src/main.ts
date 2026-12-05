@@ -56,7 +56,6 @@ export type Cfg = {
   data: string
   web: string
   scan: string
-  fork: string
   undo: number
   shown: boolean
 }
@@ -89,7 +88,6 @@ export function load(): Cfg {
     data,
     web: env('REFLEX_WEB', 'web'),
     scan: env('REFLEX_SCAN', 'reflex-scan.sh'),
-    fork: env('REFLEX_FORK', 'reflex-fork.sh'),
     undo: u32Env('REFLEX_UNDO_MS', 0),
     link: env('REFLEX_LINK_SOCKET', data + '/link.sock'),
     shown: isEmpty(given),
@@ -513,27 +511,6 @@ export class Daemon {
     return out
   }
 
-  // Waiting for a TUI to finish answering: read the pane until two reads agree.
-  async settle(sock: string, pane: string): Promise<string> {
-    let text = ''
-    let calm = 0
-    for (let fuel = 30; fuel > 0; fuel--) {
-      if (calm >= 2) break
-      await Host.sleep(1500)
-      const cur = textOr(await Term.readPane(sock, pane, 'visible', 80), text)
-      calm = cur === text ? calm + 1 : 0
-      text = cur
-    }
-    return text
-  }
-
-  // After a native /btw, collect what the agent showed and post it as a reply.
-  async captureBtw(pane: string, label: string) {
-    await Host.sleep(2500)
-    const text = await this.settle(at(this.cfg, pane), Term.bare(pane))
-    this.post({m: 'post', kind: 'reply', pane, agent: label, title: 'btw answer', body: Core.tailLines(text, 30), opts: []})
-  }
-
   // A freshly started agent refuses prompts (agent_not_ready) until it is
   // ready: a moment while it registers — or as long as it waits on you, like
   // Claude's "Do you trust this folder?" in a new folder. Retry that, and only
@@ -630,25 +607,6 @@ export class Daemon {
     return this.spawned(sock, m, cwd, name, pane, text, r)
   }
 
-  // A headless fork runs where the session's files are: on this Mac. One on
-  // another machine isn't forked (yet): its own terminal can take the question.
-  async sideFork(pane: string, label: string, kind: string, cwd: string, session: string, text: string, profile: string): Promise<Res<string>> {
-    if (!isEmpty(Herdr.machine(pane)))
-      return Js.fail(1, 'a side question for an agent on ' + Herdr.machine(pane) + ' needs it free to take /btw: ask in its terminal')
-    // An agent in a profile is forked in it: its sessions are the profile's
-    // (where this Mac's reflex knows profiles).
-    const found = isEmpty(profile) ? null : Bun.which('reflex')
-    const knows = found ? await Host.run(found, ['profile', 'ls'], '', 1048576, 5000) : null
-    const reflex = knows?.ok && knows.v.status === 0 ? found : null
-    const [cmd, args] = reflex
-      ? [reflex, ['profile', 'exec', spec(kind, profile), this.cfg.fork, kind, cwd, session, text]]
-      : [this.cfg.fork, [kind, cwd, session, text]]
-    const r = stdoutOf(await Host.run(cmd, args, '', 4194304, 300000))
-    if (!r.ok) return r
-    this.post({m: 'post', kind: 'reply', pane, agent: label, title: 'btw answer (forked session)', body: trim(r.v), opts: []})
-    return Js.done('answered in a fork')
-  }
-
   readMachines = async (): Promise<string[]> =>
     lines(textOr(await Host.readText(machinesDir(this.cfg) + '/list', 65536), ''))
       .map(trim)
@@ -729,15 +687,6 @@ export class Daemon {
         await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
         this.noteAction(a.pane)
         return okDetail(await Term.press(at(c, a.pane), Term.bare(a.pane), a.key), 'pressed ' + a.key)
-      case 'btw': {
-        await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
-        this.noteAction(a.pane)
-        const r = await Term.prompt(at(c, a.pane), Term.bare(a.pane), '/btw ' + a.text)
-        void this.captureBtw(a.pane, label)
-        return okDetail(r, 'asked with /btw')
-      }
-      case 'fork':
-        return this.sideFork(a.pane, label, a.kind, a.cwd, a.session, a.text, a.profile ?? '')
       // A folder on another Mac ("work:/Users/you/VCS/app") starts there.
       case 'resume': {
         const m = Ix.machineOf(a.cwd)
@@ -1038,16 +987,6 @@ export class Daemon {
     )
   }
 
-  // A side question for one specific agent (from its popout), routed by the
-  // same per-harness rules as a routed "btw".
-  side(pane: string, text: string): string {
-    const ctx = this.context()
-    if (!ctx) return '{"ok":false}'
-    const a = Core.findAgent(ctx.agents, pane)
-    if (!a) return '{"ok":false,"error":"no agent in that pane"}'
-    return this.act(false, text, R.agentDecision(true, a, text, this.cfg.home, this.cfg.harness))
-  }
-
   // One tiny typed Jev call, to prove the credentials and measure latency.
   async jevPing(): Promise<string> {
     const t0 = Host.nowMs()
@@ -1271,8 +1210,6 @@ export class Daemon {
         return ok('{"ok":true,"service":"reflexd"}')
       case '/api/pair':
         return this.pair(t('code'))
-      case '/api/side':
-        return ok(this.side(t('pane'), t('text')))
       case '/api/jev/ping':
         return ok(await this.jevPing())
       case '/api/gate':
@@ -1824,7 +1761,6 @@ const ENDPOINTS = new Set([
   '/api/folders',
   '/api/reindex',
   '/api/health',
-  '/api/side',
   '/api/focus',
   '/api/pair',
   '/api/note',

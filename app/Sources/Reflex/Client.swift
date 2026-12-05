@@ -73,10 +73,6 @@ struct Client {
         try await post("/api/send", ["pane": pane, "text": text, "label": label], as: PendingInfo.self)
     }
 
-    func side(pane: String, text: String) async throws -> RouteResponse {
-        try await post("/api/side", ["pane": pane, "text": text], as: RouteResponse.self)
-    }
-
     /// `kind` may name a profile: "claude[tom]" (see Profiles).
     func spawn(cwd: String, kind: String, text: String) async throws -> PendingInfo {
         let (k, profile) = Profiles.split(kind)

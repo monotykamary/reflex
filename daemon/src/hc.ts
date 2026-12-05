@@ -380,9 +380,9 @@ export function uuid(a: number, b: number, c: number, d: number): string {
   return s.slice(0, 8) + '-' + s.slice(8, 12) + '-4' + s.slice(13, 16) + '-8' + s.slice(17, 20) + '-' + s.slice(20, 32)
 }
 
-// Codex runs its commands in a shared daemon unless told not to: outside
-// this terminal, unseen.
-const cmdOf = (kind: string) => (kind === 'codex' ? ['codex', '--no-daemon'] : [kind])
+// Codex runs its commands in a shared daemon unless told not to (outside
+// this terminal, unseen), and inline mode preserves scrollback + optimistic typing.
+const cmdOf = (kind: string) => (kind === 'codex' ? ['codex', '--no-daemon', '--no-alt-screen'] : [kind])
 
 // A first prompt on the command line. agy (1.5) takes one only after -i
 // (--prompt-interactive) and refuses a bare one, leaving a shell behind.
