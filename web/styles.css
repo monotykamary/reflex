@@ -2002,6 +2002,29 @@ button:disabled {
   color: #fff;
 }
 
+.kbd-fab {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  width: 36px;
+  height: 36px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--chrome) 88%, transparent);
+  border: 1px solid var(--ov2);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: inherit;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.kbd-fab:active {
+  background: var(--ov2);
+  transform: scale(0.94);
+}
+
 .jump-bottom {
   position: absolute;
   right: 12px;
@@ -2035,151 +2058,12 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* Quick TUI keybar */
-.keybar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  background: var(--chrome);
-  border-top: 1px solid var(--edge);
-  flex: none;
-}
-
-.keybar::-webkit-scrollbar {
-  display: none;
-}
-
-.k {
-  flex: 0 0 auto;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 9px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  background: var(--ov);
-  color: inherit;
-  font: 600 12.5px/1 var(--sans);
-  white-space: nowrap;
-}
-
-.k:active {
-  background: var(--ov2);
-  transform: scale(0.94);
-}
-
-.k.num {
-  background: color-mix(in srgb, var(--amber) 24%, transparent);
-  color: var(--amber);
-}
-
-.k.sep {
-  min-width: 1px;
-  width: 1px;
-  height: 20px;
-  padding: 0;
-  background: var(--edge);
-  margin: 0 2px;
-}
-
-/* Terminal bottom dock & input mode switcher */
+/* Terminal bottom dock (Code Keys only) */
 .sdock {
   background: var(--chrome);
   border-top: 1px solid var(--edge);
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  padding: 4px 6px calc(6px + env(safe-area-inset-bottom));
   flex: none;
-}
-
-.mode-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.mode-seg {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 10px;
-  background: var(--ov);
-  flex: 1;
-}
-
-.mode-seg button {
-  height: 28px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0.7;
-  padding: 0 8px;
-}
-
-.mode-seg button[aria-pressed="true"] {
-  background: var(--ov2);
-  opacity: 1;
-}
-
-.sdock .compose {
-  background: var(--ov);
-  border-color: var(--edge);
-  box-shadow: none;
-}
-
-.sdock .compose textarea {
-  color: inherit;
-}
-
-.sdock .compose textarea::placeholder {
-  color: currentColor;
-  opacity: 0.42;
-}
-
-.sdock .send {
-  background: var(--term-fg, #c0caf5);
-  color: var(--term-bg, #1a1b26);
-}
-
-.live-sys {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px 4px 12px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--blue) 20%, transparent);
-  font-size: 13px;
-}
-
-.live-sys span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.live-sys button {
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  font-weight: 600;
-  background: var(--ov2);
-  font-size: 12.5px;
-}
-
-.ghost {
-  position: fixed;
-  left: -9999px;
-  bottom: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  font-size: 16px;
 }
 
 /* ---------- Unexpected-Keyboard Programmer OSK (LocalTerm layout) ---------- */

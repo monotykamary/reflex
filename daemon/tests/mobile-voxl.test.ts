@@ -1999,10 +1999,24 @@ describe('web client runtime boot smoke tests', () => {
     const code = readFileSync(join(webDir, 'keyboard.js'), 'utf8')
     const appCode = readFileSync(join(webDir, 'app.js'), 'utf8')
 
-    // /btw feature is removed from web UI
+    // /btw feature and legacy terminal Message/Keyboard/keybar chrome are removed from web UI
+    const indexHtml = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const stylesCss = readFileSync(join(webDir, 'styles.css'), 'utf8')
     expect(appCode).not.toContain('/api/side')
     expect(appCode).not.toContain('btwMode')
     expect(appCode).not.toContain('sBtw')
+    expect(indexHtml).not.toContain('id="keybar"')
+    expect(indexHtml).not.toContain('id="inputModeSeg"')
+    expect(indexHtml).not.toContain('id="ghost"')
+    expect(indexHtml).not.toContain('data-imode=')
+    expect(indexHtml).toContain('id="sdock"')
+    expect(indexHtml).toContain('id="kbdShow"')
+    expect(indexHtml).toContain('id="sKbdToggle"')
+    expect(appCode).not.toContain('renderKeybar')
+    expect(appCode).not.toContain('setInputMode')
+    expect(stylesCss).not.toContain('.keybar')
+    expect(stylesCss).not.toContain('.mode-seg')
+    expect(stylesCss).toContain('.kbd-fab')
 
     const makeKbdEl = (tag = 'div') => {
       const classes = new Set<string>()
