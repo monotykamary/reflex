@@ -14,13 +14,14 @@
       <stop offset="100%" stop-color="#08090c" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="squircleBg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#25272e"/>
-      <stop offset="100%" stop-color="#0d0e12"/>
+      <stop offset="0%" stop-color="#23252b"/>
+      <stop offset="100%" stop-color="#0b0c0f"/>
     </linearGradient>
-    <radialGradient id="pebbleGrad" cx="62%" cy="28%" r="72%">
+    <radialGradient id="pebbleGrad" cx="64%" cy="22%" r="78%" fx="64%" fy="22%">
       <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="68%" stop-color="#cfd0d4"/>
-      <stop offset="100%" stop-color="#8b8d95"/>
+      <stop offset="46%" stop-color="#f5f6f8"/>
+      <stop offset="82%" stop-color="#e1e2e5"/>
+      <stop offset="100%" stop-color="#cdced3"/>
     </radialGradient>
     <linearGradient id="earGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#21242d" stop-opacity="0.96"/>
@@ -32,6 +33,12 @@
     </linearGradient>
     <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="pebbleShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="2.7" stdDeviation="3.4" flood-color="#000000" flood-opacity="0.50"/>
+    </filter>
+    <filter id="eyeShadow" x="-30%" y="-40%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="0.4" stdDeviation="0.45" flood-color="#000000" flood-opacity="0.25"/>
     </filter>
     <filter id="glowBlue" x="-60%" y="-60%" width="220%" height="220%">
       <feGaussianBlur stdDeviation="2.5" result="b"/>
@@ -52,7 +59,7 @@
       <rect x="0.5" y="0.5" width="959" height="309" rx="20"/>
     </clipPath>
     <clipPath id="iconClip">
-      <rect x="0" y="0" width="92" height="92" rx="21"/>
+      <rect x="0" y="0" width="92" height="92" rx="20.66"/>
     </clipPath>
   </defs>
 
@@ -112,25 +119,25 @@
     <rect width="960" height="310" fill="url(#topGlow)"/>
     <rect width="960" height="310" fill="url(#edgeGlow)"/>
 
-    <!-- Left-side Lazy Bot icon (matching scripts/make-icon.swift) -->
+    <!-- Left-side Lazy Bot icon (exact geometry from scripts/make-icon.swift) -->
     <g transform="translate(54, 62)" filter="url(#softShadow)">
       <g clip-path="url(#iconClip)">
-        <rect width="92" height="92" rx="21" fill="url(#squircleBg)"/>
+        <rect width="92" height="92" rx="20.66" fill="url(#squircleBg)"/>
         <g class="bot-float">
           <!-- Tilted light pebble -->
-          <g transform="translate(45, 48) rotate(-10)">
-            <path d="M 0 -30 C 14 -30 33 -17 33 0 C 33 20 12 29 0 29 C -12 29 -33 20 -33 0 C -33 -17 -14 -30 0 -30 Z" fill="url(#pebbleGrad)"/>
+          <g transform="translate(44.66, 49.57) rotate(-10)" filter="url(#pebbleShadow)">
+            <path d="M 0 -33.50 C 28.58 -33.50 35.73 -18.76 35.73 0 C 35.73 22.78 24.30 33.50 0 33.50 C -24.30 33.50 -35.73 22.78 -35.73 0 C -35.73 -18.76 -28.58 -33.50 0 -33.50 Z" fill="url(#pebbleGrad)"/>
           </g>
-          <!-- Horizontal slit eyes along the face roll -->
-          <g transform="translate(55, 39.5)">
-            <g class="bot-eyes">
-              <rect x="-16" y="-0.5" width="17" height="6" rx="3" transform="rotate(-13 -7.5 2.5)" fill="#141519"/>
-              <rect x="6" y="-5" width="13.5" height="5.2" rx="2.6" transform="rotate(-13 12.7 -2.4)" fill="#141519"/>
+          <!-- Horizontal slit eyes along the -13.75° face roll -->
+          <g transform="translate(58.50, 39.41) rotate(-13.75)">
+            <g class="bot-eyes" filter="url(#eyeShadow)">
+              <rect x="-19.35" y="-2.90" width="17.08" height="5.81" rx="2.90" fill="#141519"/>
+              <rect x="3.77" y="-2.51" width="14.07" height="5.02" rx="2.51" fill="#141519"/>
             </g>
           </g>
         </g>
       </g>
-      <rect x="0.75" y="0.75" width="90.5" height="90.5" rx="20.25" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>
+      <rect x="0.5" y="0.5" width="91" height="91" rx="20.16" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
     </g>
 
     <!-- Status pill above title -->
