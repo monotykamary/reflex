@@ -90,7 +90,7 @@
       <b id="sTitle"></b>
       <span class="sub"><span class="g" id="sGlyph"><i></i></span><span id="sStatus"></span><span class="conn-dot" id="sConnDot"></span></span>
     </button>
-    <button type="button" class="kbd-toggle" id="sKbdBtn" aria-label="Hide Code Keys" aria-pressed="true" title="Hide or show Code Keys">
+    <button type="button" class="kbd-toggle" id="sKbdBtn" aria-label="Show Code Keys" aria-pressed="false" title="Hide or show Code Keys">
       <svg class="kbd-ico-hide" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="12" rx="2.2"/><path d="M6 7h.01M10 7h.01M14 7h.01M18 7h.01M7 11h10"/><path d="m9 18 3 3 3-3"/></svg>
       <svg class="kbd-ico-show" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
     </button>
@@ -113,7 +113,7 @@
     </div>
     <button type="button" id="sScaleToggle">Scale Mac view <span id="sScaleState">On</span></button>
     <button type="button" id="sTakeOrRelease">Fit to phone</button>
-    <button type="button" id="sKbdToggle">Hide Code Keys</button>
+    <button type="button" id="sKbdToggle">Show Code Keys</button>
     <button type="button" id="sCopyScreen">Copy screen</button>
     <button type="button" id="sPaste">Paste clipboard</button>
     <hr>
@@ -124,14 +124,11 @@
     <div class="term-mount" id="termMount"></div>
     <div class="term-touch" id="termTouch"></div>
     <div class="size-pill" id="sizePill" hidden></div>
-    <button type="button" class="kbd-fab" id="kbdShow" hidden aria-label="Show Code Keys" title="Show Code Keys">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
-    </button>
     <button type="button" class="jump-bottom" id="jumpBottom" hidden>↓ Bottom</button>
     <div class="term-toast" id="termToast" hidden></div>
   </div>
 
-  <div class="sdock" id="sdock">
+  <div class="sdock" id="sdock" hidden>
     <div id="sdockBody"></div>
   </div>
 

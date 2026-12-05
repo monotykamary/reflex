@@ -968,6 +968,284 @@ describe('web client runtime boot smoke tests', () => {
     expect(shellHtml).toContain('id="agentSearch"')
   })
 
+  test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      els.set(m[1]!, makeStubEl(m[1]!))
+    }
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-smoke-123']])
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+    let kbdCreateCalls = 0
+    let lastDynamicSetting: any = null
+    let lastKbdOpts: any = null
+
+    // Simulated browser session history stack supporting sync or deferred popstate
+    const histStack: any[] = [null]
+    let histIdx = 0
+    let deferPopstate = false
+    const deferredPops: Array<() => void> = []
+    const firePopstate = () => {
+      const st = histStack[histIdx] ?? null
+      for (const fn of winListeners.popstate || []) fn({state: st})
+    }
+    const simHistory = {
+      get state() {
+        return histStack[histIdx] ?? null
+      },
+      pushState(state: any) {
+        histStack.splice(histIdx + 1)
+        histStack.push(state)
+        histIdx = histStack.length - 1
+      },
+      replaceState(state: any) {
+        histStack[histIdx] = state
+      },
+      go(delta: number) {
+        const next = Math.max(0, Math.min(histStack.length - 1, histIdx + delta))
+        if (next === histIdx) return
+        const run = () => {
+          histIdx = next
+          firePopstate()
+        }
+        if (deferPopstate) deferredPops.push(run)
+        else run()
+      },
+      back() {
+        simHistory.go(-1)
+      },
+    }
+
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout() {
+        return 1
+      },
+      clearTimeout() {},
+      setInterval() {
+        return 1
+      },
+      clearInterval() {},
+      requestAnimationFrame() {
+        return 1
+      },
+      performance: {now: () => 0},
+      location: {
+        protocol: 'https:',
+        hostname: 'toms-macbook-air-1.taild0936.ts.net',
+        origin: 'https://toms-macbook-air-1.taild0936.ts.net',
+        pathname: '/',
+        search: '',
+        hash: '',
+        href: 'https://toms-macbook-air-1.taild0936.ts.net/',
+      },
+      history: simHistory,
+      navigator: {platform: 'iPhone', userAgent: 'Mozilla/5.0 (iPhone)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, String(v))
+        },
+        removeItem: (k: string) => {
+          storage.delete(k)
+        },
+      },
+      matchMedia: () => ({
+        matches: false,
+        media: '',
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+      fetch: async () => ({
+        status: 200,
+        ok: true,
+        json: async () => ({
+          ok: true,
+          herdr: true,
+          agents: [{pane: 't1', kind: 'claude', profile: 'tom', title: 'Fix bug', cwd: '/repo/reflex', status: 'working'}],
+          inbox: [],
+          pending: [],
+          receipts: [],
+          desktops: [],
+        }),
+      }),
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      ReflexTerminal: class {
+        open() {}
+        close() {}
+        refit() {}
+        setTheme() {}
+        setFontSize() {}
+        setScaleObserver() {}
+        setOptimisticEcho() {}
+        sendInput() {}
+        scrollToBottom() {}
+        takeSize() {}
+        releaseSize() {}
+        copyVisibleText() {
+          return ''
+        }
+      },
+      ReflexKeyboard: {
+        create(_host: any, opts: any) {
+          kbdCreateCalls++
+          lastKbdOpts = opts
+          lastDynamicSetting = opts.getDynamicZones()
+          return {setScale() {}, resetModifiers() {}, destroy() {}}
+        },
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById(id: string) {
+          const found = els.get(id)
+          if (!found) throw new Error(`Missing DOM id referenced by app.js: #${id}`)
+          return found
+        },
+        querySelector(sel: string) {
+          if (sel.includes('theme-color')) return metaTheme
+          return null
+        },
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(docListeners[type] ||= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {height: 844, offsetTop: 0, addEventListener() {}},
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener(type: string, fn: (e: any) => void) {
+        ;(winListeners[type] ||= []).push(fn)
+      },
+      removeEventListener() {},
+      open() {
+        return null
+      },
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(docEl.dataset.posture).toBe('handheld')
+
+    const openAgentSession = () => {
+      const openBtn = {dataset: {open: 't1'}, hasAttribute: () => false}
+      const fakeTarget = {
+        closest(sel: string) {
+          return sel.includes('[data-open]') ? openBtn : null
+        },
+      }
+      for (const fn of docListeners.click || []) fn({target: fakeTarget})
+    }
+
+    // 1. Entering a session keeps Code Keys hidden by default and pushes depth=1
+    openAgentSession()
+    expect(els.get('session')!.classList.contains('on')).toBe(true)
+    expect(els.get('sdock')!.hidden).toBe(true)
+    expect(els.get('sKbdBtn')!.getAttribute('aria-pressed')).toBe('false')
+    expect(els.get('sKbdBtn')!.getAttribute('aria-label')).toBe('Show Code Keys')
+    expect(els.get('sKbdToggle')!.textContent).toBe('Show Code Keys')
+    expect(kbdCreateCalls).toBe(0)
+    expect(histIdx).toBe(1)
+
+    // 2. Tapping the top-bar keyboard icon opens Code Keys with dynamic tap zones enabled (depth=2)
+    els.get('sKbdBtn')!.onclick()
+    expect(els.get('sdock')!.hidden).toBe(false)
+    expect(els.get('sKbdBtn')!.getAttribute('aria-pressed')).toBe('true')
+    expect(els.get('sKbdBtn')!.getAttribute('aria-label')).toBe('Hide Code Keys')
+    expect(els.get('sKbdToggle')!.textContent).toBe('Hide Code Keys')
+    expect(kbdCreateCalls).toBe(1)
+    expect(lastDynamicSetting).toBe(true)
+    expect(histIdx).toBe(2)
+
+    // 3. Opening keyboard settings sheet pushes depth=3; Back closes sheet first, keeping Code Keys open
+    lastKbdOpts.onSettings()
+    expect(els.get('kbdSheet')!.hidden).toBe(false)
+    expect(histIdx).toBe(3)
+    simHistory.back()
+    expect(els.get('kbdSheet')!.hidden).toBe(true)
+    expect(els.get('sdock')!.hidden).toBe(false)
+    expect(els.get('session')!.classList.contains('on')).toBe(true)
+    expect(histIdx).toBe(2)
+
+    // 4. Back while Code Keys is open hides Code Keys WITHOUT closing the session or exiting the app
+    simHistory.back()
+    expect(els.get('sdock')!.hidden).toBe(true)
+    expect(els.get('sKbdBtn')!.getAttribute('aria-pressed')).toBe('false')
+    expect(els.get('session')!.classList.contains('on')).toBe(true)
+    expect(histIdx).toBe(1)
+
+    // 5. Next Back closes the session and returns to Agents (still inside the app)
+    simHistory.back()
+    expect(els.get('session')!.classList.contains('on')).toBe(false)
+    expect(histIdx).toBe(0)
+
+    // 6. Manual hide via #sKbdBtn pops depth 2 -> 1 cleanly so subsequent Back leaves session immediately
+    openAgentSession()
+    els.get('sKbdBtn')!.onclick()
+    expect(histIdx).toBe(2)
+    els.get('sKbdBtn')!.onclick()
+    expect(els.get('sdock')!.hidden).toBe(true)
+    expect(histIdx).toBe(1)
+    simHistory.back()
+    expect(els.get('session')!.classList.contains('on')).toBe(false)
+    expect(histIdx).toBe(0)
+
+    // 7. Rapid toggle while programmatic history.back() popstate is deferred still converges to depth=2
+    openAgentSession()
+    els.get('sKbdBtn')!.onclick()
+    expect(histIdx).toBe(2)
+    deferPopstate = true
+    els.get('sKbdBtn')!.onclick() // hides OSK, queues history.go(-1)
+    els.get('sKbdBtn')!.onclick() // immediately re-opens OSK before popstate arrives
+    deferPopstate = false
+    while (deferredPops.length) deferredPops.shift()!()
+    expect(els.get('sdock')!.hidden).toBe(false)
+    expect(histIdx).toBe(2)
+    // System Back now hides Code Keys cleanly
+    simHistory.back()
+    expect(els.get('sdock')!.hidden).toBe(true)
+    expect(els.get('session')!.classList.contains('on')).toBe(true)
+    expect(histIdx).toBe(1)
+  })
+
   test('web/voxl-overlay.js boots cleanly in both top-level and iframe modes', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
@@ -2010,15 +2288,18 @@ describe('web client runtime boot smoke tests', () => {
     expect(indexHtml).not.toContain('id="inputModeSeg"')
     expect(indexHtml).not.toContain('id="ghost"')
     expect(indexHtml).not.toContain('data-imode=')
-    expect(indexHtml).toContain('id="sdock"')
-    expect(indexHtml).toContain('id="sKbdBtn"')
-    expect(indexHtml).toContain('id="kbdShow"')
-    expect(indexHtml).toContain('id="sKbdToggle"')
+    expect(indexHtml).toContain('id="sdock" hidden')
+    expect(indexHtml).toContain('id="sKbdBtn" aria-label="Show Code Keys" aria-pressed="false"')
+    expect(indexHtml).not.toContain('id="kbdShow"')
+    expect(indexHtml).toContain('id="sKbdToggle">Show Code Keys<')
     expect(appCode).not.toContain('renderKeybar')
     expect(appCode).not.toContain('setInputMode')
+    expect(appCode).not.toContain("kbdShow")
+    expect(appCode).toContain('let oskOpen = false')
+    expect(appCode).toContain('data-toggle-dynamic-zones')
     expect(stylesCss).not.toContain('.keybar')
     expect(stylesCss).not.toContain('.mode-seg')
-    expect(stylesCss).toContain('.kbd-fab')
+    expect(stylesCss).not.toContain('.kbd-fab')
     expect(stylesCss).toContain('.bar .kbd-toggle')
     const manifestJson = JSON.parse(readFileSync(join(webDir, 'manifest.json'), 'utf8'))
     expect(manifestJson.background_color).toBe('#0b0b0d')
@@ -2126,7 +2407,16 @@ describe('web client runtime boot smoke tests', () => {
     ctx.globalThis = ctx
 
     vm.runInNewContext(code, ctx, {filename: 'web/keyboard.js'})
-    const {LAYOUT, buildCharOutput, buildSpecialOutput, computeSlideTarget, create} = ctx.ReflexKeyboard
+    const {
+      LAYOUT,
+      buildCharOutput,
+      buildSpecialOutput,
+      computeSlideTarget,
+      rectSignedDistance,
+      createTapZoneModel,
+      resolveKeyHit,
+      create,
+    } = ctx.ReflexKeyboard
 
     // Exact 5-row LocalTerm structure (number row + 3 QWERTY rows + bottom controls)
     expect(LAYOUT.rows.map((r: any) => r.cells.length)).toEqual([10, 10, 9, 9, 4])
@@ -2213,13 +2503,171 @@ describe('web client runtime boot smoke tests', () => {
     expect(buildSpecialOutput('enter', {...off, shift: 'oneShot'})).toBe('\x1b\r')
     expect(buildSpecialOutput('enter', {...off, shift: 'oneShot'}, {kittyKeyboardFlags: 1})).toBe('\x1b[13;2u')
 
-    // DOM mount smoke test
+    // DOM mount smoke test + full dynamic tap-zone pipeline tests
     const host = makeKbdEl('div')
-    const ctrl = create(host, {onData() {}, onAttachImage() {}, onSettings() {}, onDismiss() {}})
+    const emitted: string[] = []
+    let dynamicEnabled = true
+    const ctrl = create(host, {
+      onData(seq: string) {
+        emitted.push(seq)
+      },
+      getDynamicZones: () => dynamicEnabled,
+      onAttachImage() {},
+      onSettings() {},
+      onDismiss() {},
+    })
     ctrl.setScale('compact')
     expect(host.dataset.scale).toBe('compact')
     // 1 callout layer + 5 rows
     expect(host.children.length).toBe(6)
+
+    // Assign realistic 390px phone flex layout rects to every rendered key
+    const keyRects = new Map<string, {left: number; top: number; width: number; height: number}>()
+    const rowY = [4, 46, 88, 130, 172]
+    const rowH = [37, 37, 37, 37, 39]
+    const gap = 5
+    const totalW = 385
+    for (let r = 0; r < LAYOUT.rows.length; r++) {
+      const row = LAYOUT.rows[r]
+      const rowEl = host.children[r + 1]
+      const sumGrow = row.cells.reduce((acc: number, c: any) => acc + (c.grow ?? 1), 0)
+      const availW = totalW - gap * (row.cells.length - 1)
+      let x = 2
+      for (let c = 0; c < row.cells.length; c++) {
+        const w = (availW * (row.cells[c].grow ?? 1)) / sumGrow
+        const rect = {left: x, top: rowY[r]!, width: w, height: rowH[r]!}
+        const keyEl = rowEl.children[c]
+        keyEl.getBoundingClientRect = () => rect
+        const id = `${r}-${c}`
+        keyRects.set(id, rect)
+        x += w + gap
+      }
+    }
+
+    const fire = (type: string, e: Record<string, any>) => {
+      for (const fn of host._listeners[type] || []) fn({preventDefault() {}, pointerId: 1, ...e})
+    }
+    const tapAt = (x: number, y: number, pointerId = 1) => {
+      fire('pointerdown', {clientX: x, clientY: y, pointerId})
+      fire('pointerup', {clientX: x, clientY: y, pointerId})
+    }
+    const centerOf = (keyId: string) => {
+      const r = keyRects.get(keyId)!
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2}
+    }
+
+    // 1. Wide-key edge accuracy: tapping 2px inside the left edge of spacebar hits space (not alt!)
+    const spaceRect = keyRects.get('4-2')!
+    const altRect = keyRects.get('4-1')!
+    expect(rectSignedDistance(spaceRect.left + 2, spaceRect.top + spaceRect.height / 2, spaceRect)).toBeLessThan(0)
+    expect(rectSignedDistance(spaceRect.left + 2, spaceRect.top + spaceRect.height / 2, altRect)).toBeGreaterThan(0)
+    const spaceHit = resolveKeyHit(
+      spaceRect.left + 2,
+      spaceRect.top + spaceRect.height / 2,
+      [
+        {keyId: '4-1', cell: LAYOUT.rows[4].cells[1], rect: altRect},
+        {keyId: '4-2', cell: LAYOUT.rows[4].cells[2], rect: spaceRect},
+      ],
+      {useDynamic: false},
+    )
+    expect(spaceHit.keyId).toBe('4-2')
+
+    // 2. Predictive dynamic tap zone: after 'q', tapping 2px inside neighbor 'y' near 'u' resolves to 'u',
+    //    while a deliberate center tap on 'y' still resolves to 'y'.
+    const qCenter = centerOf('1-0')
+    const yRect = keyRects.get('1-5')!
+    const uRect = keyRects.get('1-6')!
+    tapAt(qCenter.x, qCenter.y)
+    expect(emitted.at(-1)).toBe('q')
+    // Rim tap 2px inside 'y' on the side closest to 'u'
+    tapAt(yRect.left + yRect.width - 2, yRect.top + yRect.height / 2)
+    expect(emitted.at(-1)).toBe('u')
+
+    // Two-thumb rollover: finger 1 still down on 'q' when finger 2 hits 'y' rim -> predicts 'u' immediately
+    ctrl.resetContext()
+    fire('pointerdown', {clientX: qCenter.x, clientY: qCenter.y, pointerId: 11})
+    fire('pointerdown', {clientX: yRect.left + yRect.width - 2, clientY: yRect.top + yRect.height / 2, pointerId: 12})
+    fire('pointerup', {clientX: qCenter.x, clientY: qCenter.y, pointerId: 11})
+    fire('pointerup', {clientX: yRect.left + yRect.width - 2, clientY: yRect.top + yRect.height / 2, pointerId: 12})
+    expect(emitted.slice(-2)).toEqual(['q', 'u'])
+
+    // Deliberate center tap on 'y' after 'q' is never stolen by 'u'
+    ctrl.resetContext()
+    tapAt(qCenter.x, qCenter.y)
+    tapAt(yRect.left + yRect.width / 2, yRect.top + yRect.height / 2)
+    expect(emitted.at(-1)).toBe('y')
+
+    // Disabling dynamic tap zones keeps the rim tap strictly on 'y'
+    ctrl.resetContext()
+    dynamicEnabled = false
+    tapAt(qCenter.x, qCenter.y)
+    tapAt(yRect.left + yRect.width - 2, yRect.top + yRect.height / 2)
+    expect(emitted.at(-1)).toBe('y')
+    dynamicEnabled = true
+
+    // 3. Shell subcommands, session vocabulary, and backspace context restoration
+    const model = createTapZoneModel()
+    for (const ch of 'git ') model.recordOutput(ch, off)
+    const gitBonuses = model.predict(14)
+    expect((gitBonuses.get('s') ?? 0)).toBeGreaterThan((gitBonuses.get('z') ?? 0) + 3)
+    for (const ch of 'stat') model.recordOutput(ch, off)
+    const statBonuses = model.predict(14)
+    expect((statBonuses.get('u') ?? 0)).toBeGreaterThan(8)
+    // Mis-type 'r' then backspace -> 'u' is predicted again
+    model.recordOutput('r', off)
+    model.recordBackspace(off)
+    expect((model.predict(14).get('u') ?? 0)).toBeGreaterThan(8)
+    // Session vocabulary learns custom project identifiers on completion
+    model.reset()
+    for (const ch of 'voxlstream ') model.recordOutput(ch, off)
+    for (const ch of 'voxlst') model.recordOutput(ch, off)
+    expect((model.predict(14).get('r') ?? 0)).toBeGreaterThan(7)
+
+    // 4. Special key safety: tapping inside backspace is NEVER stolen by a strongly predicted neighbor ('l' or 'm')
+    ctrl.resetContext()
+    const bsRect = keyRects.get('3-8')!
+    const hC = centerOf('2-5')
+    const eC = centerOf('1-2')
+    const lC = centerOf('2-8')
+    tapAt(hC.x, hC.y)
+    tapAt(eC.x, eC.y)
+    tapAt(lC.x, lC.y) // 'hel' strongly predicts 'l' right above backspace
+    // Tap 1.5px inside top edge of backspace
+    tapAt(bsRect.left + bsRect.width / 2, bsRect.top + 1.5)
+    expect(emitted.at(-1)).toBe('\x7f')
+
+    // 5. Modifier chord safety: with Ctrl active, dynamic char bias is disabled (no accidental Ctrl+C / Ctrl+U)
+    ctrl.resetContext()
+    tapAt(qCenter.x, qCenter.y)
+    const ctrlC = centerOf('4-0')
+    tapAt(ctrlC.x, ctrlC.y) // one-shot Ctrl
+    // Tap 2px inside 'y' rim toward 'u' -> must emit Ctrl+Y (\x19), NOT Ctrl+U (\x15)!
+    tapAt(yRect.left + yRect.width - 2, yRect.top + yRect.height / 2)
+    expect(emitted.at(-1)).toBe('\x19')
+
+    // 6. Drag-to-correct stays WYSIWYG (unbiased) during pointermove
+    ctrl.resetContext()
+    tapAt(qCenter.x, qCenter.y)
+    // Start on 'u', drag left onto 'y' -> must commit 'y', never pulled back to 'u'
+    fire('pointerdown', {clientX: uRect.left + uRect.width / 2, clientY: uRect.top + uRect.height / 2, pointerId: 9})
+    fire('pointermove', {clientX: yRect.left + yRect.width - 2, clientY: yRect.top + yRect.height / 2, pointerId: 9})
+    fire('pointerup', {clientX: yRect.left + yRect.width - 2, clientY: yRect.top + yRect.height / 2, pointerId: 9})
+    expect(emitted.at(-1)).toBe('y')
+
+    // 7. Adaptive thumb-offset calibration converges gently and respects hard clamp
+    ctrl.resetContext()
+    const fRect = keyRects.get('2-3')!
+    for (let i = 0; i < 30; i++) {
+      // Consistently tap 6px below center (still >2px inside key rect)
+      tapAt(fRect.left + fRect.width / 2, fRect.top + fRect.height / 2 + 6)
+    }
+    const st = ctrl.getTapZoneState()
+    expect(st.offset.y).toBeGreaterThan(2.5)
+    expect(st.offset.y).toBeLessThanOrEqual(4.5)
+    expect(Math.abs(st.offset.x)).toBeLessThanOrEqual(3.5)
+    ctrl.resetContext()
+    expect(ctrl.getTapZoneState().offset).toEqual({x: 0, y: 0})
+
     ctrl.destroy()
     expect(host.children.length).toBe(0)
   })
