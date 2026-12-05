@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 304" width="960" height="304" role="img" aria-label="Reflex Remote Desktops and Phone: bidirectional camera, microphone, 60 fps voxl desktop, and xterm.js terminal over Tailscale HTTPS">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d0f14"/>
+      <stop offset="100%" stop-color="#08090c"/>
+    </linearGradient>
+    <radialGradient id="tealGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#29b3c7" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#08090c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#161820"/>
+      <stop offset="100%" stop-color="#101218"/>
+    </linearGradient>
+    <clipPath id="cardClip">
+      <rect x="0.5" y="0.5" width="959" height="303" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, system-ui, sans-serif; }
+    .mono { font-family: ui-monospace, "SF Mono", "Geist Mono", Menlo, Consolas, monospace; }
+
+    @keyframes flowRight {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes flowLeft {
+      from { stroke-dashoffset: 0; }
+      to { stroke-dashoffset: 36; }
+    }
+    @keyframes liveBlink {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 1; }
+    }
+
+    .stream-r { stroke-dasharray: 5 7; animation: flowRight 1.3s linear infinite; }
+    .stream-r2 { stroke-dasharray: 5 7; animation: flowRight 1.5s linear infinite; }
+    .stream-l { stroke-dasharray: 5 7; animation: flowLeft 1.15s linear infinite; }
+    .stream-bi { stroke-dasharray: 5 7; animation: flowRight 1.6s linear infinite; }
+    .live-dot { animation: liveBlink 1.8s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .stream-r, .stream-r2, .stream-l, .stream-bi, .live-dot { animation: none !important; }
+    }
+  </style>
+
+  <g clip-path="url(#cardClip)">
+    <rect width="960" height="304" fill="url(#bg)"/>
+    <rect width="960" height="304" fill="url(#tealGlow)"/>
+
+    <!-- Header -->
+    <text x="28" y="34" class="sans" font-size="11.5" font-weight="600" letter-spacing="0.9" fill="#777a86">PHONE, REMOTE DESKTOPS &amp; PASSTHROUGH</text>
+    <rect x="742" y="17" width="190" height="24" rx="12" fill="#29b3c7" fill-opacity="0.13" stroke="#29b3c7" stroke-opacity="0.32"/>
+    <text x="837" y="33" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#5ad3e4">Direct Tailscale HTTPS</text>
+
+    <!-- LEFT: Phone / Browser / MagicOS Desktop -->
+    <g transform="translate(28, 56)">
+      <rect width="234" height="202" rx="20" fill="url(#panel)" stroke="#ffffff" stroke-opacity="0.13"/>
+      <!-- Dynamic island / notch -->
+      <rect x="85" y="10" width="64" height="7" rx="3.5" fill="#08090c"/>
+
+      <text x="18" y="38" class="sans" font-size="12.5" font-weight="600" fill="#ededef">Phone · Browser</text>
+      <text x="18" y="54" class="mono" font-size="10" fill="#777a86">One 10m QR · No app install</text>
+
+      <!-- Mini stream preview -->
+      <rect x="16" y="66" width="202" height="74" rx="10" fill="#0b0d12" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="26" y="85" class="mono" font-size="10" fill="#5ad3e4">voxl · 60 fps · High Profile</text>
+      <text x="26" y="102" class="mono" font-size="10" fill="#a8aab4">xterm.js 6.0 · Code Keys</text>
+      <text x="26" y="119" class="mono" font-size="10" fill="#a8aab4">Android Pointer Lock · ⌘/⌃</text>
+
+      <!-- Compact touch dock pill -->
+      <rect x="16" y="150" width="202" height="36" rx="11" fill="#1a1d26" stroke="#ffffff" stroke-opacity="0.10"/>
+      <!-- Mic active -->
+      <rect x="24" y="156" width="28" height="24" rx="7" fill="#ff5c6c" fill-opacity="0.22"/>
+      <circle class="live-dot" cx="38" cy="168" r="4" fill="#ff5c6c"/>
+      <!-- Cam active -->
+      <rect x="58" y="156" width="28" height="24" rx="7" fill="#40d187" fill-opacity="0.22"/>
+      <circle class="live-dot" cx="72" cy="168" r="4" fill="#40d187"/>
+      <!-- Swap badge -->
+      <rect x="92" y="156" width="38" height="24" rx="7" fill="#ffffff" fill-opacity="0.90"/>
+      <text x="111" y="172" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#0e0e10">⌘⌃</text>
+      <!-- Pointer lock -->
+      <rect x="136" y="156" width="34" height="24" rx="7" fill="#5c8cff" fill-opacity="0.22"/>
+      <text x="153" y="172" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#92b3ff">LOCK</text>
+      <!-- FS -->
+      <rect x="176" y="156" width="34" height="24" rx="7" fill="#ffffff" fill-opacity="0.08"/>
+      <text x="193" y="172" text-anchor="middle" class="mono" font-size="9.5" fill="#c8cad2">FS</text>
+    </g>
+
+    <!-- MIDDLE: 4 Animated bidirectional stream lanes -->
+    <g transform="translate(274, 62)">
+      <!-- Lane 1: Camera -> Reflex Camera -->
+      <line x1="8" y1="24" x2="366" y2="24" stroke="#40d187" stroke-opacity="0.20" stroke-width="2"/>
+      <line class="stream-r" x1="8" y1="24" x2="366" y2="24" stroke="#40d187" stroke-width="2" stroke-linecap="round"/>
+      <rect x="46" y="11" width="282" height="26" rx="13" fill="#0e1313" stroke="#40d187" stroke-opacity="0.38"/>
+      <text x="187" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#63e2a0">↑ Camera H.264 → Reflex Camera (NV12)</text>
+
+      <!-- Lane 2: Mic -> BlackHole 2ch -->
+      <line x1="8" y1="74" x2="366" y2="74" stroke="#ff5c6c" stroke-opacity="0.20" stroke-width="2"/>
+      <line class="stream-r2" x1="8" y1="74" x2="366" y2="74" stroke="#ff5c6c" stroke-width="2" stroke-linecap="round"/>
+      <rect x="74" y="61" width="226" height="26" rx="13" fill="#160f12" stroke="#ff5c6c" stroke-opacity="0.38"/>
+      <text x="187" y="78" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#ff8995">↑ Phone Mic → BlackHole 2ch</text>
+
+      <!-- Lane 3: Desktop video + system audio -->
+      <line x1="8" y1="124" x2="366" y2="124" stroke="#29b3c7" stroke-opacity="0.22" stroke-width="2"/>
+      <line class="stream-l" x1="8" y1="124" x2="366" y2="124" stroke="#29b3c7" stroke-width="2" stroke-linecap="round"/>
+      <rect x="46" y="111" width="282" height="26" rx="13" fill="#0d1418" stroke="#29b3c7" stroke-opacity="0.40"/>
+      <text x="187" y="128" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#66d9ea">↓ 60 fps Desktop (x264 CRF 18) + Opus</text>
+
+      <!-- Lane 4: Terminals + Input -->
+      <line x1="8" y1="174" x2="366" y2="174" stroke="#9e7aff" stroke-opacity="0.22" stroke-width="2"/>
+      <line class="stream-bi" x1="8" y1="174" x2="366" y2="174" stroke="#9e7aff" stroke-width="2" stroke-linecap="round"/>
+      <rect x="46" y="161" width="282" height="26" rx="13" fill="#13101b" stroke="#9e7aff" stroke-opacity="0.38"/>
+      <text x="187" y="178" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#c4adff">↔ PTY Stream · Optimistic Echo · Input</text>
+    </g>
+
+    <!-- RIGHT: Macs + Sandboxes -->
+    <g transform="translate(658, 56)">
+      <!-- Mac 1 -->
+      <rect x="0" y="0" width="274" height="60" rx="13" fill="url(#panel)" stroke="#ffffff" stroke-opacity="0.11"/>
+      <circle cx="18" cy="22" r="4" fill="#40d187"/>
+      <text x="30" y="26" class="sans" font-size="13" font-weight="600" fill="#ededef">This Mac</text>
+      <rect x="200" y="11" width="60" height="19" rx="9.5" fill="#40d187" fill-opacity="0.14"/>
+      <text x="230" y="24" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#5ee6a5">Direct</text>
+      <text x="18" y="46" class="mono" font-size="10.5" fill="#828694">Reflex Camera · BlackHole 2ch · Meet</text>
+
+      <!-- Mac 2 -->
+      <rect x="0" y="71" width="274" height="60" rx="13" fill="url(#panel)" stroke="#29b3c7" stroke-opacity="0.24"/>
+      <circle cx="18" cy="93" r="4" fill="#29b3c7"/>
+      <text x="30" y="97" class="sans" font-size="13" font-weight="600" fill="#ededef">studio · Mac mini</text>
+      <rect x="196" y="82" width="64" height="19" rx="9.5" fill="#29b3c7" fill-opacity="0.15"/>
+      <text x="228" y="95" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#5ad3e4">0-hop ?g=</text>
+      <text x="18" y="117" class="mono" font-size="10.5" fill="#828694">Direct Tailnet · survives hub sleep</text>
+
+      <!-- Sandbox -->
+      <rect x="0" y="142" width="274" height="60" rx="13" fill="url(#panel)" stroke="#ffb021" stroke-opacity="0.24"/>
+      <circle cx="18" cy="164" r="4" fill="#ffb021"/>
+      <text x="30" y="168" class="sans" font-size="13" font-weight="600" fill="#ededef">workbench · Instabox</text>
+      <rect x="186" y="153" width="74" height="19" rx="9.5" fill="#ffb021" fill-opacity="0.15"/>
+      <text x="223" y="166" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#ffb021">Auto-pause</text>
+      <text x="18" y="188" class="mono" font-size="10.5" fill="#828694">Linux X11 voxl · wakes on answer</text>
+    </g>
+
+    <text x="28" y="286" class="sans" font-size="11.5" fill="#6d707d">Stream desktop + audio to your phone, and send your phone’s mic &amp; camera straight back into macOS apps like Meet or Zoom.</text>
+  </g>
+
+  <rect x="0.5" y="0.5" width="959" height="303" rx="18" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1"/>
+</svg>
