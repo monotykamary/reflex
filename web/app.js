@@ -2,7 +2,7 @@
 // - Cookie + Bearer auth with seamless zero-re-pair upgrade (/api/auth/cookie)
 // - Live /ws/state push + resilient fallback polling
 // - Real-time /ws/term xterm.js 6.0 controller (zero Mac-vs-Phone resize flicker)
-// - 3-mode terminal dock: Agent Composer (with image upload & /btw) + Code Keys OSK + Native Keyboard
+// - 3-mode terminal dock: Agent Composer (with image upload) + Code Keys OSK + Native Keyboard
 // - First-class Voxl Mac Desktop Streaming tab & Fullscreen Keyboard Lock viewer
 
 (() => {
@@ -115,6 +115,8 @@
   let kbdScale = store.get('reflex.kbdScale', 'normal')
   let kbdHaptics = store.get('reflex.haptics', '1') !== '0'
   let kbdPreview = store.get('reflex.preview', '1') !== '0'
+  let kbdRepeat = store.get('reflex.repeat', '1') !== '0'
+  let optimisticEcho = store.get('reflex.echo', '1') !== '0'
   let scaleObserver = store.get('reflex.scaleObs', '1') !== '0'
 
   const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -167,7 +169,6 @@
 
   let openPane = ''
   let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
-  let btwMode = false
   let termCtrl = null
   let oskCtrl = null
   let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
@@ -1492,6 +1493,14 @@
         <div><b>Haptic feedback</b><span>Subtle tap vibration on supported phones.</span></div>
         <button type="button" class="btn sm" data-toggle-haptics>${kbdHaptics ? 'On' : 'Off'}</button>
       </div>
+      <div class="pref-row">
+        <div><b>Key repeat</b><span>Hold a key or spacebar arrow to repeat continuously.</span></div>
+        <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Optimistic typing</b><span>Show keystrokes immediately on remote machines, sandboxes, and mobile links before the echo returns.</span></div>
+        <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
+      </div>
     </div></div>`
 
     h += `<div class="section"><div class="label">Connection</div><div class="group">
@@ -1552,6 +1561,7 @@
       touchEl: $('termTouch'),
       fontSize,
       scaleObserver,
+      optimisticEcho,
       getToken: () => token,
       getThemeTuple: () => termTheme(),
       onStateChange: (st) => {
@@ -1676,6 +1686,10 @@
         onData: (seq) => termCtrl?.sendInput(seq),
         getHaptics: () => kbdHaptics,
         getPreview: () => kbdPreview,
+        getRepeat: () => kbdRepeat,
+        onAttachImage: () => $('oskFile').click(),
+        onSettings: () => openKbdSheet(),
+        onDismiss: () => setInputMode('compose'),
       })
       oskCtrl.setScale(kbdScale)
       setTimeout(() => termCtrl?.refit(), 60)
@@ -1698,14 +1712,13 @@
       return
     }
 
-    // Composer mode (message + image attach + /btw toggle)
+    // Composer mode (message + image attach)
     body.innerHTML = `<form class="compose" id="sForm">
       <input type="file" id="sFile" accept="image/*" hidden>
       <button type="button" class="attach-btn" id="sAttach" aria-label="Attach image" title="Attach image">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
       </button>
-      <button type="button" class="attach-btn${btwMode ? ' active' : ''}" id="sBtw" aria-label="Side question (/btw)" title="Side question (/btw)" style="font:700 11px var(--mono);width:auto;padding:0 8px">/btw</button>
-      <textarea id="sInput" rows="1" placeholder="${btwMode ? 'Side question (doesn’t interrupt agent)…' : 'Message agent…'}" enterkeyhint="send" autocomplete="off"></textarea>
+      <textarea id="sInput" rows="1" placeholder="Message agent…" enterkeyhint="send" autocomplete="off"></textarea>
       <button type="submit" class="send" id="sSend" aria-label="Send" disabled>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
@@ -1727,10 +1740,6 @@
         $('sForm').requestSubmit()
       }
     })
-    $('sBtw').onclick = () => {
-      btwMode = !btwMode
-      renderSessionDock()
-    }
     $('sAttach').onclick = () => $('sFile').click()
     $('sFile').onchange = async (e) => {
       const file = e.target.files?.[0]
@@ -1759,20 +1768,78 @@
       sendBtn.disabled = true
       const a = state?.agents.find((x) => x.pane === openPane)
       try {
-        if (btwMode) {
-          const r = await api('/api/side', {pane: openPane, text})
-          showTermToast(r.ok ? 'Sent side question' : r.error || 'Failed', {bad: !r.ok})
-          btwMode = false
-          renderSessionDock()
-        } else {
-          await api('/api/send', {pane: openPane, text, label: a ? a.title || leaf(a.cwd) : openPane})
-          showTermToast('Sent')
-        }
+        await api('/api/send', {pane: openPane, text, label: a ? a.title || leaf(a.cwd) : openPane})
+        showTermToast('Sent')
       } catch {
         showTermToast('Failed to send', {bad: true})
       }
     }
     setTimeout(() => termCtrl?.refit(), 60)
+  }
+
+  function renderKbdSheet() {
+    $('kbdSheetBody').innerHTML = `<div class="group">
+      <div class="pref-row">
+        <div><b>Keyboard height</b><span>Size of keys in Code Keys.</span></div>
+        <div class="seg" style="width:168px">${[
+          ['compact', 'S'],
+          ['normal', 'M'],
+          ['tall', 'L'],
+        ]
+          .map(([v, l]) => `<button type="button" data-kbd-scale="${v}" aria-pressed="${kbdScale === v}">${l}</button>`)
+          .join('')}</div>
+      </div>
+      <div class="pref-row">
+        <div><b>Terminal font size</b><span>Adjust columns and readability.</span></div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="btn sm" data-fs-delta="-1">−</button>
+          <span style="font:600 13px var(--mono);min-width:32px;text-align:center">${fontSize}px</span>
+          <button type="button" class="btn sm" data-fs-delta="1">+</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <div><b>Key callout popup</b><span>Magnified preview above finger.</span></div>
+        <button type="button" class="btn sm" data-toggle-preview>${kbdPreview ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Haptic feedback</b><span>Subtle vibration on key taps.</span></div>
+        <button type="button" class="btn sm" data-toggle-haptics>${kbdHaptics ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Key repeat</b><span>Hold a key or arrow to repeat.</span></div>
+        <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
+      </div>
+      <div class="pref-row">
+        <div><b>Optimistic typing</b><span>Instant local echo on remote/mobile links.</span></div>
+        <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
+      </div>
+    </div>`
+  }
+
+  function openKbdSheet() {
+    $('kbdSheet').hidden = false
+    renderKbdSheet()
+  }
+
+  $('kbdSheetClose').onclick = () => ($('kbdSheet').hidden = true)
+  $('kbdSheet').addEventListener('click', (e) => {
+    if (e.target === $('kbdSheet')) $('kbdSheet').hidden = true
+  })
+
+  $('oskFile').onchange = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !openPane) return
+    showTermToast('Uploading image…')
+    try {
+      const path = await uploadImageFile(file)
+      if (path) {
+        termCtrl?.sendInput(path + ' ')
+        showTermToast('Attached ' + leaf(path))
+      }
+    } catch (err) {
+      showTermToast(err.message || 'Upload failed', {bad: true})
+    }
   }
 
   function setInputMode(mode) {
@@ -1803,6 +1870,7 @@
     $('ghost').blur()
     $('sMenu').hidden = true
     $('sSwitcher').hidden = true
+    $('kbdSheet').hidden = true
     $('session').classList.remove('on')
     $('session').setAttribute('aria-hidden', 'true')
     termCtrl?.close()
@@ -1992,13 +2060,11 @@
     const verb =
       a.type === 'prompt'
         ? 'Send'
-        : a.type === 'btw' || a.type === 'fork'
-          ? 'Side question'
-          : a.type === 'spawn'
-            ? 'New session'
-            : a.type === 'resume'
-              ? 'Resume'
-              : 'Run'
+        : a.type === 'spawn'
+          ? 'New session'
+          : a.type === 'resume'
+            ? 'Resume'
+            : 'Run'
     const where = a.cwd ? leaf(a.cwd) : liveAg ? leaf(liveAg.cwd) : ''
     const sub = [verb, kind || null, where || null].filter(Boolean).join(' · ')
     return {kind, machine, sub}
@@ -2096,9 +2162,6 @@
       if (action.type === 'prompt' && action.pane) {
         await api('/api/send', {pane: action.pane, text: action.text || '', label: clean || action.pane})
         toast(clean ? `Sent to ${clean}` : 'Sent', {pane: action.pane})
-      } else if ((action.type === 'btw' || action.type === 'fork') && action.pane) {
-        await api('/api/side', {pane: action.pane, text: action.text || ''})
-        toast(clean ? `Side question → ${clean}` : 'Side question sent', {pane: action.pane})
       } else if (action.type === 'spawn' && action.cwd) {
         await api('/api/spawn', {
           cwd: action.cwd,
@@ -2483,6 +2546,8 @@
       fontSize = Math.max(9, Math.min(22, fontSize + Number(fsDelta.dataset.fsDelta)))
       store.set('reflex.fs', String(fontSize))
       termCtrl?.setFontSize(fontSize)
+      $('sFontLabel').textContent = String(fontSize)
+      if (!$('kbdSheet').hidden) renderKbdSheet()
       render()
       return
     }
@@ -2498,18 +2563,37 @@
       kbdScale = kScale.dataset.kbdScale
       store.set('reflex.kbdScale', kScale.dataset.kbdScale)
       oskCtrl?.setScale(kbdScale)
+      if (!$('kbdSheet').hidden) renderKbdSheet()
+      setTimeout(() => termCtrl?.refit(), 60)
       render()
       return
     }
     if (target.closest('[data-toggle-preview]')) {
       kbdPreview = !kbdPreview
       store.set('reflex.preview', kbdPreview ? '1' : '0')
+      if (!$('kbdSheet').hidden) renderKbdSheet()
       render()
       return
     }
     if (target.closest('[data-toggle-haptics]')) {
       kbdHaptics = !kbdHaptics
       store.set('reflex.haptics', kbdHaptics ? '1' : '0')
+      if (!$('kbdSheet').hidden) renderKbdSheet()
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-repeat]')) {
+      kbdRepeat = !kbdRepeat
+      store.set('reflex.repeat', kbdRepeat ? '1' : '0')
+      if (!$('kbdSheet').hidden) renderKbdSheet()
+      render()
+      return
+    }
+    if (target.closest('[data-toggle-echo]')) {
+      optimisticEcho = !optimisticEcho
+      store.set('reflex.echo', optimisticEcho ? '1' : '0')
+      termCtrl?.setOptimisticEcho(optimisticEcho)
+      if (!$('kbdSheet').hidden) renderKbdSheet()
       render()
       return
     }

@@ -59,7 +59,6 @@ function makeCfg(dataDir: string, webDir: string, token = 'test-secret-token-123
     data: dataDir,
     web: webDir,
     scan: '/usr/bin/true',
-    fork: '/usr/bin/true',
     undo: 0,
     shown: false,
   }
@@ -1993,5 +1992,966 @@ describe('web client runtime boot smoke tests', () => {
 
     ctrl.destroy()
     expect(removedListener).toBe(true)
+  })
+
+  test('web/keyboard.js matches LocalTerm 5-row layout, avoids multi-word corner overlaps, and encodes terminal chords accurately', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'keyboard.js'), 'utf8')
+    const appCode = readFileSync(join(webDir, 'app.js'), 'utf8')
+
+    // /btw feature is removed from web UI
+    expect(appCode).not.toContain('/api/side')
+    expect(appCode).not.toContain('btwMode')
+    expect(appCode).not.toContain('sBtw')
+
+    const makeKbdEl = (tag = 'div') => {
+      const classes = new Set<string>()
+      const attrs = new Map<string, string>()
+      const listeners: Record<string, Array<(e: any) => void>> = {}
+      let html = ''
+      const el: any = {
+        tagName: tag.toUpperCase(),
+        children: [] as any[],
+        textContent: '',
+        get innerHTML() {
+          return html
+        },
+        set innerHTML(v: string) {
+          html = String(v)
+          if (html === '') el.children.length = 0
+        },
+        dataset: {} as Record<string, string>,
+        style: {} as Record<string, string>,
+        classList: {
+          add(...cs: string[]) {
+            cs.forEach((c) => classes.add(c))
+          },
+          remove(...cs: string[]) {
+            cs.forEach((c) => classes.delete(c))
+          },
+          toggle(c: string, force?: boolean) {
+            if (force === undefined) {
+              if (classes.has(c)) classes.delete(c)
+              else classes.add(c)
+            } else if (force) classes.add(c)
+            else classes.delete(c)
+            return classes.has(c)
+          },
+          contains: (c: string) => classes.has(c),
+        },
+        setAttribute(k: string, v: string) {
+          attrs.set(k, String(v))
+        },
+        getAttribute: (k: string) => attrs.get(k) ?? null,
+        appendChild(child: any) {
+          el.children.push(child)
+          child.parentElement = el
+          return child
+        },
+        remove() {
+          if (el.parentElement) {
+            el.parentElement.children = el.parentElement.children.filter((c: any) => c !== el)
+          }
+        },
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(listeners[type] ||= []).push(fn)
+        },
+        removeEventListener(type: string, fn: (e: any) => void) {
+          if (listeners[type]) listeners[type] = listeners[type].filter((f) => f !== fn)
+        },
+        setPointerCapture() {},
+        getBoundingClientRect: () => ({left: 0, top: 0, width: 390, height: 210}),
+        _listeners: listeners,
+      }
+      return el
+    }
+
+    const ctx: any = {
+      console,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      RegExp,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      navigator: {},
+      document: {createElement: (tag: string) => makeKbdEl(tag)},
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/keyboard.js'})
+    const {LAYOUT, buildCharOutput, buildSpecialOutput, computeSlideTarget, create} = ctx.ReflexKeyboard
+
+    // Exact 5-row LocalTerm structure (number row + 3 QWERTY rows + bottom controls)
+    expect(LAYOUT.rows.map((r: any) => r.cells.length)).toEqual([10, 10, 9, 9, 4])
+    expect(LAYOUT.rows[0].cells.map((c: any) => c.center.label).join('')).toBe('1234567890')
+    expect(LAYOUT.rows[1].cells.map((c: any) => c.center.label).join('')).toBe('qwertyuiop')
+    expect(LAYOUT.rows[2].cells.map((c: any) => c.center.label).join('')).toBe('asdfghjkl')
+    expect(LAYOUT.rows[3].cells[0].action).toBe('shift')
+    expect(LAYOUT.rows[3].cells[8].action).toBe('backspace')
+    expect(LAYOUT.rows[4].cells.map((c: any) => (c.type === 'char' ? c.center.label : c.action))).toEqual([
+      'control',
+      'alternate',
+      'space',
+      'enter',
+    ])
+
+    // Every visible corner/edge label is a single glyph or icon (except standalone "fn" in Ctrl NE) — no PgUp/PgDn/Home/End collisions
+    for (const row of LAYOUT.rows) {
+      for (const cell of row.cells) {
+        if (!cell.alternates) continue
+        const topCorners = [cell.alternates.northWest, cell.alternates.northEast].filter(Boolean)
+        const botCorners = [cell.alternates.southWest, cell.alternates.southEast].filter(Boolean)
+        for (const [dir, glyph] of Object.entries(cell.alternates) as Array<[string, any]>) {
+          if (glyph.icon) continue
+          const len = Array.from(String(glyph.label)).length
+          if (glyph.label === 'fn') {
+            expect(dir).toBe('northEast')
+            expect(topCorners.length).toBe(1)
+          } else {
+            expect(len).toBe(1)
+          }
+          if (glyph.fnLabel) expect(Array.from(String(glyph.fnLabel)).length).toBe(1)
+          if (glyph.shiftLabel) expect(Array.from(String(glyph.shiftLabel)).length).toBe(1)
+        }
+        // Bottom corners on the same key must never be multi-char words
+        for (const g of botCorners as any[]) {
+          if (!g.icon) expect(Array.from(String(g.label)).length).toBe(1)
+        }
+      }
+    }
+
+    // Key alternates match LocalTerm exactly
+    expect(LAYOUT.rows[1].cells[0].alternates.northWest).toMatchObject({label: '⎋', output: '\x1b', name: 'esc'})
+    expect(LAYOUT.rows[2].cells[0].alternates.northWest).toMatchObject({label: '⇥', output: '\t', name: 'tab'})
+    expect(LAYOUT.rows[2].cells[8].alternates).toMatchObject({
+      southEast: {label: "'", output: "'"},
+      northEast: {label: '"', output: '"'},
+    })
+    expect(LAYOUT.rows[4].cells[0].alternates.northEast.action).toBe('function')
+    expect(LAYOUT.rows[4].cells[0].alternates.southWest.action).toBe('attach-image')
+    expect(LAYOUT.rows[4].cells[1].alternates.northEast).toMatchObject({label: '⌘', action: 'command'})
+    expect(LAYOUT.rows[4].cells[1].alternates.southWest.action).toBe('keyboard-settings')
+    expect(LAYOUT.rows[4].cells[3].alternates.southEast.action).toBe('dismiss')
+
+    // Angle-gated slide detection leaves wrong-direction swipes free for drag-to-correct
+    const enterAlts = LAYOUT.rows[4].cells[3].alternates
+    expect(computeSlideTarget(18, 18, 18, enterAlts)?.direction).toBe('southEast')
+    expect(computeSlideTarget(-18, 0, 18, enterAlts)).toBeNull()
+    expect(computeSlideTarget(4, 4, 18, enterAlts)).toBeNull()
+
+    // Terminal output semantics match LocalTerm
+    const off = {shift: 'off', control: 'off', alternate: 'off', command: 'off', function: 'off'}
+    expect(buildCharOutput({label: 'a', output: 'a'}, off)).toBe('a')
+    expect(buildCharOutput({label: 'a', output: 'a'}, {...off, shift: 'oneShot'})).toBe('A')
+    expect(buildCharOutput({label: 'c', output: 'c'}, {...off, control: 'oneShot'})).toBe('\x03')
+    expect(buildCharOutput({label: 'b', output: 'b'}, {...off, alternate: 'oneShot'})).toBe('\x1bb')
+    expect(buildCharOutput({label: '⇥', output: '\t'}, {...off, shift: 'oneShot'})).toBe('\x1b[Z')
+
+    // Arrow editing + fn navigation remaps (no xterm ;3D/;5D leaks)
+    expect(buildCharOutput({label: '←', output: '\x1b[D'}, {...off, alternate: 'oneShot'})).toBe('\x1bb')
+    expect(buildCharOutput({label: '→', output: '\x1b[C'}, {...off, control: 'oneShot'})).toBe('\x1bf')
+    expect(buildCharOutput({label: '←', output: '\x1b[D'}, {...off, command: 'oneShot'})).toBe('\x01')
+    expect(buildCharOutput({label: '→', output: '\x1b[C'}, {...off, command: 'oneShot'})).toBe('\x05')
+    expect(buildCharOutput({label: '↑', output: '\x1b[A'}, {...off, function: 'oneShot'})).toBe('\x1b[5~')
+    expect(buildCharOutput({label: '↓', output: '\x1b[B'}, {...off, function: 'oneShot'})).toBe('\x1b[6~')
+    expect(buildCharOutput({label: '←', output: '\x1b[D'}, {...off, function: 'oneShot'})).toBe('\x1b[H')
+    expect(buildCharOutput({label: '→', output: '\x1b[C'}, {...off, function: 'oneShot'})).toBe('\x1b[F')
+
+    // Backspace & Enter special outputs
+    expect(buildSpecialOutput('backspace', off)).toBe('\x7f')
+    expect(buildSpecialOutput('backspace', {...off, function: 'oneShot'})).toBe('\x1b[3~')
+    expect(buildSpecialOutput('backspace', {...off, command: 'oneShot'})).toBe('\x15')
+    expect(buildSpecialOutput('backspace', {...off, alternate: 'oneShot'})).toBe('\x1b\x7f')
+    expect(buildSpecialOutput('enter', off)).toBe('\r')
+    expect(buildSpecialOutput('enter', {...off, shift: 'oneShot'})).toBe('\x1b\r')
+    expect(buildSpecialOutput('enter', {...off, shift: 'oneShot'}, {kittyKeyboardFlags: 1})).toBe('\x1b[13;2u')
+
+    // DOM mount smoke test
+    const host = makeKbdEl('div')
+    const ctrl = create(host, {onData() {}, onAttachImage() {}, onSettings() {}, onDismiss() {}})
+    ctrl.setScale('compact')
+    expect(host.dataset.scale).toBe('compact')
+    // 1 callout layer + 5 rows
+    expect(host.children.length).toBe(6)
+    ctrl.destroy()
+    expect(host.children.length).toBe(0)
+  })
+
+  test('web/optimistic-echo.js predicts cleanly across shells, Claude Code TUIs, spaces, backspace, Enter, RTT probes, and safety gates', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'optimistic-echo.js'), 'utf8')
+    const ctx: any = {
+      console,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      RegExp,
+      performance: {now: () => 0},
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+    vm.runInNewContext(code, ctx, {filename: 'web/optimistic-echo.js'})
+
+    const {OptimisticEcho, findTypingAnchor, isSingleCellPrintable, constants} = ctx.ReflexOptimisticEcho
+
+    // Single-cell printable classifier
+    expect(isSingleCellPrintable('a')).toBe(true)
+    expect(isSingleCellPrintable(' ')).toBe(true)
+    expect(isSingleCellPrintable('é')).toBe(true)
+    expect(isSingleCellPrintable('ab')).toBe(false)
+    expect(isSingleCellPrintable('\r')).toBe(false)
+    expect(isSingleCellPrintable('\x1b[A')).toBe(false)
+    expect(isSingleCellPrintable('🔥')).toBe(false)
+    expect(isSingleCellPrintable('中')).toBe(false)
+
+    // Deterministic fake terminal grid + manual clock/timer scheduler
+    function makeGrid(cols = 80, rows = 24) {
+      const cells = Array.from({length: rows}, () =>
+        Array.from({length: cols}, () => ({ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null as string | null})),
+      )
+      const screen: any = {
+        cols,
+        rows,
+        themeBgHex: '#1a1b26',
+        isAlternate: false,
+        isScrolledUp: false,
+        cursorHidden: false,
+        cursorX: 0,
+        cursorY: 0,
+        getCell(r: number, c: number) {
+          if (r < 0 || r >= rows || c < 0 || c >= cols) {
+            return {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+          }
+          return cells[r]![c]!
+        },
+        getRowText(r: number) {
+          if (r < 0 || r >= rows) return ''
+          return cells[r]!.map((cell) => cell.ch).join('')
+        },
+        put(
+          r: number,
+          c: number,
+          text: string,
+          opts: {isInverse?: boolean; isDim?: boolean; isMuted?: boolean; bgHex?: string | null} = {},
+        ) {
+          const chars = Array.from(text)
+          for (let i = 0; i < chars.length && c + i < cols; i++) {
+            cells[r]![c + i] = {
+              ch: chars[i]!,
+              isInverse: !!opts.isInverse,
+              isDim: !!opts.isDim,
+              isMuted: !!(opts.isDim || opts.isMuted),
+              bgHex: opts.bgHex ?? null,
+            }
+          }
+        },
+        clearRow(r: number) {
+          for (let c = 0; c < cols; c++) {
+            cells[r]![c] = {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+          }
+        },
+      }
+      return screen
+    }
+
+    function makeHarness(opts: {isRemote?: boolean; enabled?: boolean} = {}) {
+      let nowMs = 1000
+      let nextTimerId = 1
+      const timers = new Map<number, {at: number; fn: () => void}>()
+      const screen = makeGrid(80, 24)
+      const renders: any[] = []
+      const echo = new OptimisticEcho({
+        enabled: opts.enabled ?? true,
+        isRemote: opts.isRemote ?? true,
+        readScreen: () => screen,
+        onRender: (s: any) => renders.push(s),
+        now: () => nowMs,
+        setTimer: (fn: () => void, ms: number) => {
+          const id = nextTimerId++
+          timers.set(id, {at: nowMs + ms, fn})
+          return id
+        },
+        clearTimer: (id: number) => {
+          timers.delete(id)
+        },
+      })
+      const advance = (ms: number) => {
+        nowMs += ms
+        let fired = true
+        while (fired) {
+          fired = false
+          for (const [id, t] of Array.from(timers.entries())) {
+            if (t.at <= nowMs) {
+              timers.delete(id)
+              t.fn()
+              fired = true
+            }
+          }
+        }
+      }
+      return {echo, screen, renders, advance, getNow: () => nowMs}
+    }
+
+    // 1. Remote shell: predicts on keystroke 1 and confirms progressively without flicker
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.put(5, 0, '$ ')
+      h.screen.cursorY = 5
+      h.screen.cursorX = 2
+
+      h.echo.onInput('h')
+      h.echo.onInput('e')
+      h.echo.onInput('l')
+      h.echo.onInput('l')
+      h.echo.onInput('o')
+      expect(h.echo.getOverlayState()).toEqual({row: 5, col: 2, text: 'hello', clearCols: 6, showCaret: true, bgHex: null})
+
+      // Partial echo arrives ("he") after 120ms
+      h.advance(120)
+      h.screen.put(5, 2, 'he')
+      h.screen.cursorX = 4
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toEqual({row: 5, col: 4, text: 'llo', clearCols: 4, showCaret: true, bgHex: null})
+      expect(h.echo.emaRttMs).toBe(120)
+
+      // Remaining "llo" arrives
+      h.advance(30)
+      h.screen.put(5, 4, 'llo')
+      h.screen.cursorX = 7
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+      expect(h.echo.hasPending()).toBe(false)
+    }
+
+    // 2. Space confirmation guard: pre-existing blanks must NOT falsely confirm an un-echoed space
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.put(5, 0, '$ ')
+      h.screen.cursorY = 5
+      h.screen.cursorX = 2
+
+      h.echo.onInput(' ')
+      h.echo.onInput('a')
+      expect(h.echo.getOverlayState()?.text).toBe(' a')
+
+      // Unrelated frame arrives before PTY echoes the space: cell (5,2) is already ' ', cursor still at 2
+      h.advance(40)
+      h.screen.put(0, 0, 'tick')
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toEqual({row: 5, col: 2, text: ' a', clearCols: 3, showCaret: true, bgHex: null})
+
+      // Now PTY moves cursor past space (to col 3) without 'a' yet -> space confirms!
+      h.advance(60)
+      h.screen.cursorX = 3
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toEqual({row: 5, col: 3, text: 'a', clearCols: 2, showCaret: true, bgHex: null})
+
+      // Now 'a' arrives -> clears completely
+      h.screen.put(5, 3, 'a')
+      h.screen.cursorX = 4
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+    }
+
+    // 3. Claude Code hidden hardware cursor + isolated inverse cell + dim placeholder + spinner + row shift
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.cursorHidden = true
+      h.screen.put(10, 0, '❯ ')
+      h.screen.put(10, 2, 'T', {isInverse: true, isDim: true})
+      h.screen.put(10, 3, 'ry "fix tests"', {isDim: true})
+      // Right-aligned status hint separated by >=2 spaces must NOT be covered by placeholderClearCols
+      h.screen.put(10, 50, 'shift+tab', {isDim: true})
+
+      const anchor = findTypingAnchor(h.screen)
+      expect(anchor).not.toBeNull()
+      expect(anchor.row).toBe(10)
+      expect(anchor.col).toBe(2)
+      expect(anchor.placeholderClearCols).toBe('Try "fix tests"'.length)
+
+      // Typing 'T' (collides with dim placeholder 'T') must NOT prematurely confirm on a spinner tick
+      h.echo.onInput('T')
+      h.echo.onInput('h')
+      expect(h.echo.getOverlayState()).toEqual({
+        row: 10,
+        col: 2,
+        text: 'Th',
+        clearCols: 'Try "fix tests"'.length,
+        showCaret: true,
+        bgHex: null,
+      })
+
+      // Spinner animates on row 8 -> head cell unchanged -> overlay stays rock steady!
+      h.advance(50)
+      h.screen.put(8, 0, '✻ Thinking…')
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()?.text).toBe('Th')
+
+      // Streaming output pushes prompt down 1 row (10 -> 11) and echoes 'T' (non-dim) with inverse cursor at col 3
+      h.advance(70)
+      h.screen.clearRow(10)
+      h.screen.put(11, 0, '❯ T')
+      h.screen.put(11, 3, ' ', {isInverse: true})
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()?.row).toBe(11)
+      expect(h.echo.getOverlayState()?.col).toBe(3)
+      expect(h.echo.getOverlayState()?.text).toBe('h')
+
+      // 'h' echoes at row 11, col 3
+      h.screen.put(11, 3, 'h')
+      h.screen.put(11, 4, ' ', {isInverse: true})
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+    }
+
+    // 4. Optimistic Backspace + transient echo suppression (abc⌫d)
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.put(4, 0, '$ ')
+      h.screen.cursorY = 4
+      h.screen.cursorX = 2
+
+      h.echo.onInput('a')
+      h.echo.onInput('b')
+      h.echo.onInput('c')
+      h.echo.onInput('\x7f')
+      expect(h.echo.getOverlayState()?.text).toBe('ab')
+      h.echo.onInput('d')
+      expect(h.echo.getOverlayState()?.text).toBe('abd')
+
+      // 'a' and 'b' confirm, leaving 'd' at col 4
+      h.advance(80)
+      h.screen.put(4, 2, 'ab')
+      h.screen.cursorX = 4
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toEqual({row: 4, col: 4, text: 'd', clearCols: 2, showCaret: true, bgHex: null})
+
+      // Pre-backspace 'c' briefly arrives at col 4 -> suppressed by recentlyPopped (no mismatch wipe!)
+      h.advance(20)
+      h.screen.put(4, 4, 'c')
+      h.screen.cursorX = 5
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()?.text).toBe('d')
+
+      // Backspace + 'd' settles at col 4 -> confirmed!
+      h.advance(20)
+      h.screen.put(4, 4, 'd')
+      h.screen.cursorX = 5
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+    }
+
+    // 5. Enter freezes pending overlay (without caret) until next PTY frame or FREEZE_MAX_MS
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.put(3, 0, '$ ')
+      h.screen.cursorY = 3
+      h.screen.cursorX = 2
+
+      h.echo.onInput('l')
+      h.echo.onInput('s')
+      h.echo.onInput('\r')
+      expect(h.echo.getOverlayState()).toEqual({row: 3, col: 2, text: 'ls', clearCols: 3, showCaret: false, bgHex: null})
+      h.advance(constants.FREEZE_MAX_MS + 10)
+      expect(h.echo.getOverlayState()).toBeNull()
+
+      // Also clears immediately when PTY frame arrives after Enter
+      h.advance(500)
+      h.echo.onInput('p')
+      h.echo.onInput('\r')
+      expect(h.echo.getOverlayState()?.showCaret).toBe(false)
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+    }
+
+    // 6. Safety gates: alt-screen, scrolled-up, password prompts, choice menus, mid-line text, box borders
+    {
+      const s = makeGrid(80, 24)
+      s.put(5, 0, '$ ')
+      s.cursorY = 5
+      s.cursorX = 2
+
+      s.isAlternate = true
+      expect(findTypingAnchor(s)).toBeNull()
+      s.isAlternate = false
+
+      s.isScrolledUp = true
+      expect(findTypingAnchor(s)).toBeNull()
+      s.isScrolledUp = false
+
+      // Password prompts (same line & previous line)
+      s.clearRow(5)
+      s.put(5, 0, 'Password: ')
+      s.cursorX = 10
+      expect(findTypingAnchor(s)).toBeNull()
+
+      s.clearRow(5)
+      s.put(4, 0, '[sudo] password for tom:')
+      s.cursorY = 5
+      s.cursorX = 0
+      expect(findTypingAnchor(s)).toBeNull()
+
+      s.clearRow(4)
+      s.put(5, 0, "Enter passphrase for key '/Users/tom/.ssh/id_ed25519': ")
+      s.cursorX = 55
+      expect(findTypingAnchor(s)).toBeNull()
+
+      s.clearRow(5)
+      s.put(5, 0, "Password for 'https://tom@github.com': ")
+      s.cursorX = 39
+      expect(findTypingAnchor(s)).toBeNull()
+
+      // Numbered choice menu & y/N prompt
+      s.clearRow(4)
+      s.clearRow(5)
+      s.put(5, 0, '❯ 1. Yes, allow ')
+      s.cursorY = 5
+      s.cursorX = 16
+      expect(findTypingAnchor(s)).toBeNull()
+
+      s.clearRow(5)
+      s.put(5, 0, 'Continue? [y/N] ')
+      s.cursorX = 16
+      expect(findTypingAnchor(s)).toBeNull()
+
+      // Mid-line real non-dim text
+      s.clearRow(5)
+      s.put(5, 0, '$ hello')
+      s.cursorX = 3 // sitting on 'e'
+      expect(findTypingAnchor(s)).toBeNull()
+
+      // Box border caps maxLen cleanly so overlay never stomps right border
+      s.clearRow(5)
+      s.put(5, 0, '│ >       │')
+      s.cursorX = 4
+      const bordered = findTypingAnchor(s)
+      expect(bordered).not.toBeNull()
+      expect(bordered.maxLen).toBe(5) // cols 4..8 + 1 caret col before border at col 10
+    }
+
+    // 7. Watchdog expiry + cooldown & consecutive true mismatches -> cooldown
+    {
+      const h = makeHarness({isRemote: true})
+      h.screen.put(5, 0, '$ ')
+      h.screen.cursorY = 5
+      h.screen.cursorX = 2
+
+      h.echo.onInput('x')
+      expect(h.echo.getOverlayState()?.text).toBe('x')
+      h.advance(constants.WATCHDOG_MS + 10)
+      expect(h.echo.getOverlayState()).toBeNull()
+
+      // During cooldown, new keystrokes stay silent
+      h.advance(500)
+      h.echo.onInput('y')
+      expect(h.echo.getOverlayState()).toBeNull()
+
+      // After cooldown expires, predictions resume
+      h.advance(constants.COOLDOWN_MS)
+      h.echo.onInput('z')
+      expect(h.echo.getOverlayState()?.text).toBe('z')
+
+      // 2 consecutive true mismatches trigger cooldown
+      h.screen.put(5, 2, 'Q')
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+
+      h.screen.clearRow(5)
+      h.screen.put(5, 0, '$ ')
+      h.screen.cursorX = 2
+      h.echo.onInput('a')
+      expect(h.echo.getOverlayState()?.text).toBe('a')
+      h.screen.put(5, 2, 'W')
+      h.echo.onOutputApplied()
+      expect(h.echo.getOverlayState()).toBeNull()
+
+      // Now in cooldown: next keystroke must not predict
+      h.screen.clearRow(5)
+      h.screen.put(5, 0, '$ ')
+      h.screen.cursorX = 2
+      h.echo.onInput('b')
+      expect(h.echo.getOverlayState()).toBeNull()
+    }
+
+    // 8. Local link silent RTT probe: stays silent on fast localhost, activates automatically if slow
+    {
+      const fast = makeHarness({isRemote: false})
+      fast.screen.put(5, 0, '$ ')
+      fast.screen.cursorY = 5
+      fast.screen.cursorX = 2
+
+      fast.echo.onInput('a')
+      expect(fast.echo.getOverlayState()).toBeNull()
+      expect(fast.renders.length).toBe(0)
+      fast.advance(8)
+      fast.screen.put(5, 2, 'a')
+      fast.screen.cursorX = 3
+      fast.echo.onOutputApplied()
+      expect(fast.echo.emaRttMs).toBe(8)
+      fast.echo.onInput('b')
+      expect(fast.echo.getOverlayState()).toBeNull()
+
+      const slow = makeHarness({isRemote: false})
+      slow.screen.put(5, 0, '$ ')
+      slow.screen.cursorY = 5
+      slow.screen.cursorX = 2
+
+      slow.echo.onInput('a')
+      expect(slow.echo.getOverlayState()).toBeNull() // probe is silent
+      slow.advance(95)
+      slow.screen.put(5, 2, 'a')
+      slow.screen.cursorX = 3
+      slow.echo.onOutputApplied()
+      expect(slow.echo.emaRttMs).toBe(95)
+
+      // Next keystroke predicts immediately because measured RTT > 45ms
+      slow.echo.onInput('b')
+      expect(slow.echo.getOverlayState()?.text).toBe('b')
+    }
+
+    // 9. Harness TUIs: pi (no prompt glyph between ──── rules), OpenCode (alt-screen + ┃ + card bg +
+    //    non-dim muted placeholder + bg block cursor), Claude Code fullscreen alt-screen, Codex alt-screen,
+    //    agy boxed input, while vim/less/htop alt-screen stay hard-blocked!
+    {
+      // pi: hidden cursor, inverse block at col 0 between horizontal rules, NO prompt glyph, row shift
+      const pi = makeHarness({isRemote: true})
+      pi.screen.isAlternate = true
+      pi.screen.cursorHidden = true
+      pi.screen.put(19, 0, '─'.repeat(60))
+      pi.screen.put(20, 0, ' ', {isInverse: true})
+      pi.screen.put(21, 0, '─'.repeat(60))
+      pi.screen.put(22, 0, '~/VCS/reflex (main)')
+
+      pi.echo.onInput('h')
+      pi.echo.onInput('i')
+      expect(pi.echo.getOverlayState()).toEqual({row: 20, col: 0, text: 'hi', clearCols: 3, showCaret: true, bgHex: null})
+
+      // Streaming shifts pi box down by 1 row (20 -> 21) and echoes 'h'
+      pi.screen.clearRow(19)
+      pi.screen.clearRow(20)
+      pi.screen.clearRow(21)
+      pi.screen.put(20, 0, '─'.repeat(60))
+      pi.screen.put(21, 0, 'h')
+      pi.screen.put(21, 1, ' ', {isInverse: true})
+      pi.screen.put(22, 0, '─'.repeat(60))
+      pi.echo.onOutputApplied()
+      expect(pi.echo.getOverlayState()).toEqual({row: 21, col: 1, text: 'i', clearCols: 2, showCaret: true, bgHex: null})
+
+      // OpenCode: alt-screen, ┃ left border, shaded card bg (#24283b), non-dim muted placeholder,
+      // bg-colored block cursor (#c0caf5), and card right edge stopping maxLen before col 42
+      const oc = makeHarness({isRemote: true})
+      oc.screen.isAlternate = true
+      oc.screen.cursorHidden = true
+      oc.screen.put(19, 0, ' '.repeat(42), {bgHex: '#24283b'})
+      oc.screen.put(19, 0, '┃ ', {bgHex: '#24283b'})
+      oc.screen.put(19, 2, 'A', {isMuted: true, bgHex: '#c0caf5'}) // bg block cursor over muted 'A'
+      oc.screen.put(19, 3, 'sk anything...', {isMuted: true, bgHex: '#24283b'})
+      oc.screen.put(20, 0, '╹' + '▀'.repeat(41))
+
+      const ocAnchor = findTypingAnchor(oc.screen)
+      expect(ocAnchor).not.toBeNull()
+      expect(ocAnchor.row).toBe(19)
+      expect(ocAnchor.col).toBe(2)
+      expect(ocAnchor.surfaceBg).toBe('#24283b')
+      expect(ocAnchor.maxLen).toBe(39) // card cols 2..41 minus 1 caret col
+      expect(ocAnchor.placeholderClearCols).toBe('Ask anything...'.length)
+
+      // Typing 'A' (matches muted placeholder 'A') must not falsely confirm on unrelated redraw
+      oc.echo.onInput('A')
+      oc.echo.onInput('d')
+      expect(oc.echo.getOverlayState()).toEqual({
+        row: 19,
+        col: 2,
+        text: 'Ad',
+        clearCols: 'Ask anything...'.length,
+        showCaret: true,
+        bgHex: '#24283b',
+      })
+      oc.screen.put(2, 0, 'streaming token')
+      oc.echo.onOutputApplied()
+      expect(oc.echo.getOverlayState()?.text).toBe('Ad')
+
+      // Real non-muted 'A' echoes + bg cursor moves to col 3
+      oc.screen.put(19, 2, 'A', {isMuted: false, bgHex: '#24283b'})
+      oc.screen.put(19, 3, ' ', {bgHex: '#c0caf5'})
+      oc.echo.onOutputApplied()
+      expect(oc.echo.getOverlayState()?.col).toBe(3)
+      expect(oc.echo.getOverlayState()?.text).toBe('d')
+
+      // Codex & agy in alt-screen with muted placeholders
+      const cx = makeGrid(80, 24)
+      cx.isAlternate = true
+      cx.put(20, 0, '› ')
+      cx.put(20, 2, 'Ask Codex to do anything', {isMuted: true})
+      cx.cursorY = 20
+      cx.cursorX = 2
+      expect(findTypingAnchor(cx)?.placeholderClearCols).toBe('Ask Codex to do anything'.length)
+
+      const agy = makeGrid(80, 24)
+      agy.isAlternate = true
+      agy.put(19, 0, '╭' + '─'.repeat(40) + '╮')
+      agy.put(20, 0, '│ > ')
+      agy.put(20, 4, 'Type a message...', {isMuted: true})
+      agy.put(20, 41, '│')
+      agy.put(21, 0, '╰' + '─'.repeat(40) + '╯')
+      agy.cursorY = 20
+      agy.cursorX = 4
+      const agyAnchor = findTypingAnchor(agy)
+      expect(agyAnchor?.maxLen).toBe(36)
+      expect(agyAnchor?.placeholderClearCols).toBe('Type a message...'.length)
+
+      // vim, less, and htop in alt-screen remain hard-blocked even if text has '>' or '#'
+      const vim = makeGrid(80, 24)
+      vim.isAlternate = true
+      vim.put(18, 0, '> markdown quote line')
+      vim.put(23, 0, '-- NORMAL --                                            18,2          Bot')
+      vim.cursorY = 18
+      vim.cursorX = 2
+      expect(findTypingAnchor(vim)).toBeNull()
+
+      const less = makeGrid(80, 24)
+      less.isAlternate = true
+      less.put(20, 0, '> line in pager')
+      less.put(23, 0, '(END)')
+      less.cursorY = 20
+      less.cursorX = 2
+      expect(findTypingAnchor(less)).toBeNull()
+
+      const htop = makeGrid(80, 24)
+      htop.isAlternate = true
+      htop.put(3, 0, '  PID USER      PRI  NI  VIRT   RES   SHR S CPU% MEM%')
+      htop.put(23, 0, 'F1Help  F2Setup F3Search F4Filter F5Tree F10Quit')
+      htop.cursorY = 20
+      htop.cursorX = 2
+      expect(findTypingAnchor(htop)).toBeNull()
+    }
+  })
+
+  test('web/term.js integrates ReflexOptimisticEcho for remote panes and daemon serves /optimistic-echo.js', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const echoCode = readFileSync(join(webDir, 'optimistic-echo.js'), 'utf8')
+    const termCode = readFileSync(join(webDir, 'term.js'), 'utf8')
+
+    // Script load order: optimistic-echo.js must precede term.js
+    const echoIdx = html.indexOf('<script src="/optimistic-echo.js"></script>')
+    const termIdx = html.indexOf('<script src="/term.js"></script>')
+    expect(echoIdx).toBeGreaterThan(-1)
+    expect(termIdx).toBeGreaterThan(echoIdx)
+
+    // Daemon serves /optimistic-echo.js as JS
+    const dataDir = makeTempDir('reflex-echo-asset-')
+    const daemon = new Daemon(makeCfg(dataDir, webDir))
+    activeDaemons.push(daemon)
+    const res = await (daemon as unknown as {handleBunFetch(req: Request, srv: unknown): Promise<Response>}).handleBunFetch(
+      new Request('http://127.0.0.1:4200/optimistic-echo.js'),
+      {},
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type') || '').toContain('javascript')
+
+    // Integration: ReflexTerminal + ReflexOptimisticEcho
+    const grid = Array.from({length: 24}, () => Array.from({length: 80}, () => ({ch: ' ', inv: false, dim: false})))
+    const putRow = (r: number, c: number, s: string) => {
+      for (let i = 0; i < s.length; i++) grid[r]![c + i] = {ch: s[i]!, inv: false, dim: false}
+    }
+    putRow(2, 0, '$ ')
+
+    const wsListeners: Record<string, Array<(ev: any) => void>> = {}
+    const sentMsgs: any[] = []
+    let csiHandlers: Array<{spec: any; fn: (params: number[]) => boolean}> = []
+
+    class FakeTerminal {
+      cols = 80
+      rows = 24
+      options: any
+      buffer = {
+        active: {
+          type: 'normal',
+          viewportY: 0,
+          baseY: 0,
+          length: 24,
+          cursorX: 2,
+          cursorY: 2,
+          getLine: (y: number) => ({
+            getCell: (x: number) => ({
+              getChars: () => grid[y]?.[x]?.ch ?? ' ',
+              isInverse: () => !!grid[y]?.[x]?.inv,
+              isDim: () => !!grid[y]?.[x]?.dim,
+            }),
+            translateToString: () => (grid[y] || []).map((c) => c.ch).join(''),
+          }),
+        },
+      }
+      modes = {mouseTrackingMode: 'none'}
+      unicode = {activeVersion: '6'}
+      parser = {
+        registerCsiHandler(spec: any, fn: (params: number[]) => boolean) {
+          csiHandlers.push({spec, fn})
+        },
+      }
+      _core = {
+        _charSizeService: {measure() {}},
+        _renderService: {dimensions: {css: {cell: {width: 8, height: 16}}}},
+      }
+      constructor(opts: any) {
+        this.options = {...opts}
+      }
+      loadAddon() {}
+      open() {}
+      onData() {}
+      onScroll() {}
+      reset() {}
+      resize(c: number, r: number) {
+        this.cols = c
+        this.rows = r
+      }
+      write(data: any, cb?: () => void) {
+        if (data instanceof Uint8Array && data.length > 0) {
+          const text = new TextDecoder().decode(data)
+          if (text === 'h') {
+            putRow(2, 2, 'h')
+            this.buffer.active.cursorX = 3
+          }
+        }
+        if (cb) cb()
+      }
+      clearTextureAtlas() {}
+      refresh() {}
+      dispose() {}
+    }
+
+    class FakeWebSocket {
+      static OPEN = 1
+      readyState = 1
+      binaryType = ''
+      addEventListener(type: string, fn: any) {
+        ;(wsListeners[type] ||= []).push(fn)
+      }
+      send(raw: string) {
+        sentMsgs.push(JSON.parse(raw))
+      }
+      close() {}
+    }
+
+    const makeEl = () => {
+      const children: any[] = []
+      return {
+        hidden: false,
+        className: '',
+        innerHTML: '',
+        children,
+        style: {} as Record<string, string>,
+        classList: {add() {}, remove() {}, toggle() {}},
+        appendChild(child: any) {
+          children.push(child)
+          return child
+        },
+        querySelector() {
+          return null
+        },
+        getBoundingClientRect: () => ({left: 0, top: 0, width: 640, height: 400}),
+        addEventListener() {},
+        removeEventListener() {},
+      }
+    }
+
+    const mountEl = makeEl()
+    const ctx: any = {
+      console,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      RegExp,
+      Promise,
+      Uint8Array,
+      ArrayBuffer,
+      TextDecoder,
+      URLSearchParams,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      performance: {now: () => 500},
+      location: {protocol: 'http:', host: '127.0.0.1:4200', hostname: '127.0.0.1'},
+      navigator: {},
+      ResizeObserver: class {
+        observe() {}
+        disconnect() {}
+      },
+      Terminal: FakeTerminal,
+      WebSocket: FakeWebSocket,
+      document: {
+        visibilityState: 'visible',
+        createElement: () => makeEl(),
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(echoCode, ctx, {filename: 'web/optimistic-echo.js'})
+    vm.runInNewContext(termCode, ctx, {filename: 'web/term.js'})
+
+    const ctrl = new ctx.ReflexTerminal({
+      stageEl: makeEl(),
+      mountEl,
+      touchEl: makeEl(),
+      getThemeTuple: () => ['#1a1b26', '#c0caf5', '#15161e '.repeat(16).trim()],
+    })
+
+    // Overlay element mounted inside mountEl and DECTCEM handlers installed
+    expect(mountEl.children.length).toBe(1)
+    const overlayEl = mountEl.children[0]!
+    expect(overlayEl.className).toBe('term-echo-overlay')
+    expect(overlayEl.hidden).toBe(true)
+    expect(csiHandlers.length).toBe(2)
+
+    // Open remote sandbox pane ("boat-1/t1"), simulate open + replay-end
+    ctrl.open('boat-1/t1')
+    for (const fn of wsListeners.open || []) fn({})
+    for (const fn of wsListeners.message || []) fn({data: JSON.stringify({type: 'replay-end'})})
+
+    // Typing 'h' shows optimistic overlay immediately before remote echo arrives
+    ctrl.sendInput('h')
+    expect(sentMsgs.some((m) => m.type === 'input' && m.data === 'h')).toBe(true)
+    expect(overlayEl.hidden).toBe(false)
+    expect(overlayEl.innerHTML).toContain('term-echo-ch')
+    expect(overlayEl.innerHTML).toContain('>h<')
+
+    // Remote echo arrives -> xterm writes 'h' -> callback reconciles and hides overlay
+    const echoBytes = new TextEncoder().encode('h')
+    for (const fn of wsListeners.message || []) fn({data: echoBytes.buffer})
+    expect(overlayEl.hidden).toBe(true)
+
+    // Disabling optimistic echo suppresses predictions immediately
+    ctrl.setOptimisticEcho(false)
+    ctrl.sendInput('i')
+    expect(overlayEl.hidden).toBe(true)
+
+    ctrl.destroy()
   })
 })

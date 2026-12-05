@@ -7,10 +7,10 @@
 import {machineOf, paneMachine, pathOn, place} from './folders.ts'
 import * as Js from './js.ts'
 import type {J, Res} from './js.ts'
-import type {Action, Agent, Folder, Opt, Status} from './model.ts'
+import type {Action, Agent, Folder, Opt} from './model.ts'
 import {actionJson, optJsons, showStatus, spec} from './model.ts'
 import type {Past} from './past.ts'
-import {add32, div32, drop, isEmpty, length, lines, mul32, orElse, showU32, sortBy, take, toLower, trim, trimEnd, trimStart} from './str.ts'
+import {add32, div32, drop, isEmpty, length, lines, mul32, orElse, showU32, sortBy, take, toLower, trim, trimEnd} from './str.ts'
 
 // An agent offered to Jev, with a little of what its pane shows.
 export type Seen = {agent: Agent; recent: string}
@@ -162,14 +162,12 @@ const TARGET =
   "Which live session is the user's request meant for? Match the project, files and topic the user mentions against each session's folder, title and recent output. Choose new when the request is about a different project or no session fits. If the request follows on from something the user just sent (also, that, there, again, the same, or the same topic), choose the session it went to. Where the user corrected an earlier pick for a similar request, choose what they chose."
 const FOLDER =
   'If a new session is started for this request, which folder is the request about? Prefer a folder the user names; otherwise the folder whose name, description or recent commits match the request. A folder that holds several repositories is their parent: choose it when the request spans more than one of the repositories it holds, or names the parent itself; choose the single repository when the request is about one. A collection of many repositories is chosen only when the user names it or the work is about the whole collection. When several fit about equally, or the request names no project, prefer the one worked on most recently. Where the user corrected an earlier pick for a similar request, choose what they chose.'
-const SIDE =
-  "Is this a quick side question about what an agent is doing or has done (like 'btw, why did you...?', 'what does X mean?'), to be answered without interrupting or redirecting the agent's work? Answer no for new instructions or tasks."
 const RESUME =
   'Does the user want to go back to one of these earlier conversations? Choose one only when the request clearly continues that specific earlier work — it says continue, resume, back to, finish, or names the same task and topic. A new task, even in the same project, is none. When unsure, choose none.'
 
 export function questions(home: string, seen: Seen[], folders: Folder[], pasts: Past[]): string[] {
   return [
-    ...(seen.length > 0 ? [question('target', 'choice', TARGET, agentChoices(seen, home)), question('side', 'noul', SIDE)] : []),
+    ...(seen.length > 0 ? [question('target', 'choice', TARGET, agentChoices(seen, home))] : []),
     ...(folders.length > 0 ? [question('folder', 'choice', FOLDER, folderChoices(folders, home))] : []),
     ...(pasts.length > 0 ? [question('resume', 'choice', RESUME, pastChoices(pasts, home))] : []),
   ]
@@ -245,8 +243,6 @@ export function pick(answers: J, name: string): Pick | undefined {
   return a === undefined ? undefined : pickOf(a)
 }
 
-export const noulBp = (answers: J): number => bpOf(Js.textOf(Js.path(['side', 'noul'], answers)))
-
 // The answers object of a serve response line, or the error it reports.
 function answersOf(v: J): Res<J> {
   const a = Js.path(['result', 'answers'], v)
@@ -288,32 +284,6 @@ export function harness(text: string, dflt: string): string {
   return dflt
 }
 
-export const forcedSide = (text: string): boolean => toLower(trim(text)).startsWith('btw') || trim(text).startsWith('/btw')
-
-// "btw, why x" -> "why x"; other text unchanged
-export function sideText(text: string): string {
-  const t = trim(text)
-  if (!forcedSide(text)) return t
-  const noSlash = t.startsWith('/') ? t.slice(1) : t
-  const rest = drop(noSlash, 3)
-  const noPunct = rest.startsWith(',') || rest.startsWith(':') ? rest.slice(1) : rest
-  return trimStart(noPunct)
-}
-
-// How a side question reaches an agent without interrupting it.
-//   claude: its native /btw (no tools, shares the prompt cache) while it can
-//           take input; when blocked on a dialog, a headless forked session
-//   pi:     a headless fork of its session (`pi --fork`), same cached prefix
-//   others: no safe side channel: ask the user instead
-export type Side = 'native' | 'forked' | 'none'
-
-export function sideForOf(claude: boolean, pi: boolean, blocked: boolean): Side {
-  if (claude) return blocked ? 'forked' : 'native'
-  return pi ? 'forked' : 'none'
-}
-
-export const sideFor = (kind: string, status: Status): Side => sideForOf(kind === 'claude', kind === 'pi', status === 'blocked')
-
 // The last path component: /a/b/herdr -> herdr
 export function leaf(path: string): string {
   let last = path
@@ -323,31 +293,7 @@ export function leaf(path: string): string {
 
 const labelAgent = (kind: string, cwd: string) => kind + ' · ' + leaf(cwd)
 
-function sideDecision(side: Side, a: Agent, text: string, dflt: string): Decision {
-  const who = spec(a.kind, a.profile)
-  if (side === 'native') return {d: 'go', action: {type: 'btw', pane: a.pane, text}, label: 'btw → ' + labelAgent(who, a.cwd), why: 'side question; native /btw'}
-  if (side === 'forked')
-    return {
-      d: 'go',
-      action: a.profile
-        ? {type: 'fork', pane: a.pane, kind: a.kind, cwd: a.cwd, session: a.session, text, profile: a.profile}
-        : {type: 'fork', pane: a.pane, kind: a.kind, cwd: a.cwd, session: a.session, text},
-      label: 'btw → fork of ' + labelAgent(who, a.cwd),
-      why: 'side question; forked session',
-    }
-  return {
-    d: 'choose',
-    title: 'No side channel for ' + who + ': how should this go?',
-    opts: [
-      {key: '1', label: 'send to ' + labelAgent(who, a.cwd) + ' as a prompt', action: {type: 'prompt', pane: a.pane, text}},
-      {key: '2', label: 'ask a new ' + dflt + ' session in ' + leaf(a.cwd), action: spawnOf(a.cwd, dflt, text)},
-    ],
-    why: 'side question for a harness without /btw or fork',
-  }
-}
-
-export function agentDecision(side: boolean, a: Agent, text: string, _home: string, dflt: string): Decision {
-  if (side) return sideDecision(sideFor(a.kind, a.status), a, sideText(text), dflt)
+export function agentDecision(a: Agent, text: string): Decision {
   return {d: 'go', action: {type: 'prompt', pane: a.pane, text}, label: '→ ' + labelAgent(spec(a.kind, a.profile), a.cwd), why: 'routed to a live session'}
 }
 
@@ -429,20 +375,18 @@ export function decideTarget(
   folders: Folder[],
   target: Pick | undefined,
   folder: Pick | undefined,
-  side: number,
 ): Decision {
-  if (sure && !isNew && agent) return agentDecision(side >= 5000 || forcedSide(text), agent, text, home, dflt)
+  if (sure && !isNew && agent) return agentDecision(agent, text)
   if (sure && isNew) return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder)
   return choose(target, folder, seen, folders, text, dflt, 'session choice below the confidence threshold')
 }
 
 // The decision for a request.
-//   side   - Jev's noul that this is a side question (bp), or forced by "btw"
 //   target - Jev's choice among live sessions (absent when there are none)
 //   folder - Jev's choice among folders (absent when there are none)
-export function decide(text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], target: Pick | undefined, folder: Pick | undefined, side: number): Decision {
+export function decide(text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], target: Pick | undefined, folder: Pick | undefined): Decision {
   if (target)
-    return decideTarget(confident(target.bp, threshold), target.key === 'new', nth(seen, target.key, 'a')?.agent, text, home, dflt, threshold, seen, folders, target, folder, side)
+    return decideTarget(confident(target.bp, threshold), target.key === 'new', nth(seen, target.key, 'a')?.agent, text, home, dflt, threshold, seen, folders, target, folder)
   return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder)
 }
 
@@ -479,7 +423,7 @@ export const resumeAction = (p: Past, text: string): Action =>
 export const resumeLabel = (p: Past): string => 'resume ' + spec(p.agent, p.profile) + ' · ' + clip(p.title, 48)
 
 // A decision that already sends to a live session.
-export const liveGo = (d: Decision): boolean => d.d === 'go' && (d.action.type === 'prompt' || d.action.type === 'btw' || d.action.type === 'fork')
+export const liveGo = (d: Decision): boolean => d.d === 'go' && d.action.type === 'prompt'
 
 export function promotePick(live: boolean, m: Past | undefined, d: Decision, text: string): Decision {
   if (live || !m) return d
@@ -502,9 +446,8 @@ export function decideWithPast(
   pasts: Past[],
   target: Pick | undefined,
   folder: Pick | undefined,
-  side: number,
 ): Decision {
-  return withPast(confident(resume ? resume.bp : 0, threshold), resume ? resume.key : 'none', pasts, decide(text, home, dflt, threshold, seen, folders, target, folder, side), text)
+  return withPast(confident(resume ? resume.bp : 0, threshold), resume ? resume.key : 'none', pasts, decide(text, home, dflt, threshold, seen, folders, target, folder), text)
 }
 
 // The decision for a raw `jev-fabric -- serve` output.
@@ -512,7 +455,7 @@ export function decideOutput(out: string, text: string, home: string, dflt: stri
   const r = response(out)
   if (!r.ok) return {d: 'broke', message: r.msg}
   const a = r.v
-  return decideWithPast(pick(a, 'resume'), text, home, dflt, threshold, seen, folders, pasts, pick(a, 'target'), pick(a, 'folder'), noulBp(a))
+  return decideWithPast(pick(a, 'resume'), text, home, dflt, threshold, seen, folders, pasts, pick(a, 'target'), pick(a, 'folder'))
 }
 
 // JSON of a decision, for the route response.
@@ -535,9 +478,9 @@ export const isGo = (d: Decision): boolean => d.d === 'go'
 
 // Live candidates, for a search list
 // ----------------------------------
-// Every session and folder Jev weighed, best first, with Jev's own decision
-// and its side-question score: the Ask bar shows these as you type and lets
-// you pick another row. Nothing is sent.
+// Every session and folder Jev weighed, best first, with Jev's own decision:
+// the Ask bar shows these as you type and lets you pick another row. Nothing
+// is sent.
 
 const rankedJson = (r: Ranked) => Js.obj([Js.kv('bp', Js.num(r.bp)), Js.kv('label', Js.str(r.label)), Js.kv('action', actionJson(r.action))])
 
@@ -558,14 +501,12 @@ export function candidatesOutput(out: string, text: string, home: string, dflt: 
   const target = pick(a, 'target')
   const folder = pick(a, 'folder')
   const resume = pick(a, 'resume')
-  const side = noulBp(a)
   return Js.obj([
     Js.kv('ok', 'true'),
     Js.kv('ms', Js.num(ms)),
-    Js.kv('side', Js.num(side)),
     Js.kv('threshold', Js.num(threshold)),
     Js.kv('harness', Js.str(splitSpec(dflt).kind)),
-    Js.kv('decision', decisionJson(decideWithPast(resume, text, home, dflt, threshold, seen, folders, pasts, target, folder, side))),
+    Js.kv('decision', decisionJson(decideWithPast(resume, text, home, dflt, threshold, seen, folders, pasts, target, folder))),
     Js.kv('ranked', Js.arr(rankedAll(target, folder, resume, seen, folders, pasts, text, dflt).map(rankedJson))),
   ])
 }

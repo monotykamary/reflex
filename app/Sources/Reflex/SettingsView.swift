@@ -76,7 +76,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "login startup dock cmd tab hotkey option double agent harness claude codex pi daemon reflexd restart log appearance light dark keep awake caffeinate sleep battery display"
         case .rail: return "edge tab rail hover delay rest questions surface visible sliver menu bar menubar status icon dock"
-        case .terminal: return "font geist mono size theme colour color tokyo night ghostty"
+        case .terminal: return "font geist mono size theme colour color tokyo night ghostty optimistic typing local echo latency remote sandbox"
         case .routing: return "jev provider api key keychain credential typesafe openrouter vercel subq test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
@@ -453,6 +453,7 @@ private struct RailPane: View {
 
 private struct TerminalPane: View {
     @ObservedObject var themes = Themes.shared
+    @ObservedObject var settings = Settings.shared
     @State private var query = ""
     @State private var slot: Themes.Slot = Themes.shared.activeSlot
     @State private var listAt: String?
@@ -520,6 +521,9 @@ private struct TerminalPane: View {
                     }
                 } label: {
                     RowLabel("Size")
+                }
+                Toggle(isOn: $settings.optimisticTyping) {
+                    RowLabel("Optimistic typing", "Show keystrokes immediately on remote Macs and sandboxes before the echo returns.")
                 }
             }
             Section {
@@ -2302,7 +2306,7 @@ private struct SetupPane: View {
 
     private var integrationsRow: some View {
         CheckRow(ok: o.integrations, title: "Agent integrations",
-                 detail: o.integrations ? "Exact session ids, so side questions can fork the right session."
+                 detail: o.integrations ? "Exact session ids and live agent status."
                      : "herdr can't see what \(o.unintegratedNames) is doing without it: no status, and its terminal window shows “no agent”.") {
             Button(o.working == "integrations" ? "Installing…" : "Install") {
                 o.run("integrations", o.integrationCommand)

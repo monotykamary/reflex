@@ -1,0 +1,519 @@
+import Foundation
+
+// Deterministic unit tests for OptimisticEchoEngine (app/Sources/Reflex/OptimisticEcho.swift).
+
+final class FakeScreen: EchoScreen {
+    let cols: Int
+    let rows: Int
+    var isAlternate = false
+    var isScrolledUp = false
+    var cursorHidden = false
+    var cursorX = 0
+    var cursorY = 0
+    private var grid: [[EchoCell]]
+
+    init(cols: Int = 80, rows: Int = 24) {
+        self.cols = cols
+        self.rows = rows
+        self.grid = Array(repeating: Array(repeating: .blank, count: cols), count: rows)
+    }
+
+    func cell(row: Int, col: Int) -> EchoCell {
+        guard row >= 0, row < rows, col >= 0, col < cols else { return .blank }
+        return grid[row][col]
+    }
+
+    func rowText(_ row: Int) -> String {
+        guard row >= 0, row < rows else { return "" }
+        return String(grid[row].map(\.ch))
+    }
+
+    func put(_ row: Int, _ col: Int, _ text: String, isInverse: Bool = false, isDim: Bool = false, isMuted: Bool = false, bgRGB: UInt32? = nil) {
+        for (i, ch) in text.enumerated() where col + i < cols {
+            grid[row][col + i] = EchoCell(ch: ch, isInverse: isInverse, isDim: isDim, isMuted: isMuted, bgRGB: bgRGB)
+        }
+    }
+
+    func clearRow(_ row: Int) {
+        guard row >= 0, row < rows else { return }
+        for c in 0..<cols { grid[row][c] = .blank }
+    }
+}
+
+final class FakeTimer: AnyObject {
+    let fireAt: Double
+    let block: () -> Void
+    var cancelled = false
+    init(fireAt: Double, block: @escaping () -> Void) {
+        self.fireAt = fireAt
+        self.block = block
+    }
+}
+
+final class Harness {
+    var now: Double = 1000
+    let screen = FakeScreen()
+    var renders: [EchoOverlayState?] = []
+    private var timers: [FakeTimer] = []
+    lazy var engine: OptimisticEchoEngine = {
+        OptimisticEchoEngine(
+            enabled: initialEnabled,
+            isRemote: initialRemote,
+            readScreen: { [weak self] in self?.screen },
+            onRender: { [weak self] s in self?.renders.append(s) },
+            nowMs: { [weak self] in self?.now ?? 0 },
+            scheduleTimer: { [weak self] ms, block in
+                guard let self else { return nil }
+                let t = FakeTimer(fireAt: self.now + ms, block: block)
+                self.timers.append(t)
+                return t
+            },
+            cancelTimer: { token in
+                (token as? FakeTimer)?.cancelled = true
+            }
+        )
+    }()
+
+    private let initialEnabled: Bool
+    private let initialRemote: Bool
+
+    init(isRemote: Bool = true, enabled: Bool = true) {
+        self.initialRemote = isRemote
+        self.initialEnabled = enabled
+        _ = engine
+    }
+
+    func advance(_ ms: Double) {
+        now += ms
+        var fired = true
+        while fired {
+            fired = false
+            for i in timers.indices {
+                let t = timers[i]
+                if !t.cancelled && t.fireAt <= now {
+                    t.cancelled = true
+                    t.block()
+                    fired = true
+                    break
+                }
+            }
+            timers.removeAll { $0.cancelled }
+        }
+    }
+}
+
+var fails = 0
+func check(_ ok: Bool, _ what: String) {
+    print((ok ? "PASS " : "FAIL ") + what)
+    if !ok { fails += 1 }
+}
+
+// 1. Printable classifier
+check(OptimisticEchoEngine.isSingleCellPrintable("a") == "a", "accepts ASCII char")
+check(OptimisticEchoEngine.isSingleCellPrintable(" ") == " ", "accepts space")
+check(OptimisticEchoEngine.isSingleCellPrintable("é") == "é", "accepts Latin-1 char")
+check(OptimisticEchoEngine.isSingleCellPrintable("ab") == nil, "rejects multi-char paste")
+check(OptimisticEchoEngine.isSingleCellPrintable("\r") == nil, "rejects control byte")
+check(OptimisticEchoEngine.isSingleCellPrintable("🔥") == nil, "rejects emoji")
+check(OptimisticEchoEngine.isSingleCellPrintable("中") == nil, "rejects CJK wide char")
+
+// 2. Remote shell progressive confirmation & RTT EMA
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+
+    h.engine.handleInput(ArraySlice("h".utf8))
+    h.engine.handleInput("e")
+    h.engine.handleInput("l")
+    h.engine.handleInput("l")
+    h.engine.handleInput("o")
+    check(h.engine.overlayState == EchoOverlayState(row: 5, col: 2, text: "hello", clearCols: 6, showCaret: true),
+          "remote shell predicts immediately on keystroke 1")
+
+    h.advance(110)
+    h.screen.put(5, 2, "he")
+    h.screen.cursorX = 4
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == EchoOverlayState(row: 5, col: 4, text: "llo", clearCols: 4, showCaret: true),
+          "partial confirmation trims confirmed prefix smoothly")
+    check(h.engine.emaRttMs == 110, "records EMA RTT sample on confirmation")
+
+    h.advance(25)
+    h.screen.put(5, 4, "llo")
+    h.screen.cursorX = 7
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil && !h.engine.hasPending, "full confirmation clears overlay")
+}
+
+// 3. Space confirmation guard against pre-existing blank cells
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+
+    h.engine.handleInput(" ")
+    h.engine.handleInput("x")
+    h.advance(40)
+    h.screen.put(0, 0, "status")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == EchoOverlayState(row: 5, col: 2, text: " x", clearCols: 3, showCaret: true),
+          "blank cell does not falsely confirm space before cursor advances")
+
+    h.advance(60)
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == EchoOverlayState(row: 5, col: 3, text: "x", clearCols: 2, showCaret: true),
+          "space confirms once live cursor moves past it")
+
+    h.screen.put(5, 3, "x")
+    h.screen.cursorX = 4
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "char after space confirms cleanly")
+}
+
+// 4. Claude Code hidden cursor + isolated inverse cell + dim placeholder + spinner + row shift
+do {
+    let h = Harness(isRemote: true)
+    h.screen.cursorHidden = true
+    h.screen.put(10, 0, "❯ ")
+    h.screen.put(10, 2, "T", isInverse: true, isDim: true)
+    h.screen.put(10, 3, "ry \"fix tests\"", isDim: true)
+    h.screen.put(10, 50, "shift+tab", isDim: true)
+
+    let anchor = OptimisticEchoEngine.findTypingAnchor(h.screen)
+    check(anchor?.row == 10 && anchor?.col == 2, "detects Claude Code isolated inverse cursor on prompt row")
+    check(anchor?.placeholderClearCols == "Try \"fix tests\"".count,
+          "masks contiguous dim placeholder without covering right-aligned hints")
+
+    h.engine.handleInput("T")
+    h.engine.handleInput("h")
+    check(h.engine.overlayState == EchoOverlayState(row: 10, col: 2, text: "Th", clearCols: "Try \"fix tests\"".count, showCaret: true),
+          "predicts over Claude Code placeholder cleanly")
+
+    // Spinner tick on another row
+    h.advance(50)
+    h.screen.put(8, 0, "✻ Thinking…")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.text == "Th", "spinner ticks on other rows keep overlay steady")
+
+    // Prompt shifts down 1 row and 'T' echoes non-dim with inverse cursor at col 3
+    h.advance(70)
+    h.screen.clearRow(10)
+    h.screen.put(11, 0, "❯ T")
+    h.screen.put(11, 3, " ", isInverse: true)
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.row == 11 && h.engine.overlayState?.col == 3 && h.engine.overlayState?.text == "h",
+          "tracks prompt row shift and confirms 'T' only when real non-dim text echoes")
+
+    h.screen.put(11, 3, "h")
+    h.screen.put(11, 4, " ", isInverse: true)
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "Claude Code prediction clears when fully confirmed")
+}
+
+// 5. Optimistic Backspace + recentlyPopped suppression (abc⌫d)
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(4, 0, "$ ")
+    h.screen.cursorY = 4
+    h.screen.cursorX = 2
+
+    h.engine.handleInput("a")
+    h.engine.handleInput("b")
+    h.engine.handleInput("c")
+    h.engine.handleInput("\u{7f}")
+    check(h.engine.overlayState?.text == "ab", "optimistic backspace pops immediately")
+    h.engine.handleInput("d")
+    check(h.engine.overlayState?.text == "abd", "typing after optimistic backspace continues smoothly")
+
+    h.advance(80)
+    h.screen.put(4, 2, "ab")
+    h.screen.cursorX = 4
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 4 && h.engine.overlayState?.text == "d", "ab confirms leaving d")
+
+    // Transient pre-backspace 'c' echoes briefly
+    h.advance(20)
+    h.screen.put(4, 4, "c")
+    h.screen.cursorX = 5
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.text == "d", "recentlyPopped absorbs transient pre-backspace echo")
+
+    h.advance(20)
+    h.screen.put(4, 4, "d")
+    h.screen.cursorX = 5
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "retyped char after backspace confirms cleanly")
+}
+
+// 6. Enter freeze & unfreeze
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(3, 0, "$ ")
+    h.screen.cursorY = 3
+    h.screen.cursorX = 2
+
+    h.engine.handleInput("l")
+    h.engine.handleInput("s")
+    h.engine.handleInput("\r")
+    check(h.engine.overlayState == EchoOverlayState(row: 3, col: 2, text: "ls", clearCols: 3, showCaret: false),
+          "Enter freezes overlay without caret")
+    h.advance(OptimisticEchoEngine.freezeMaxMs + 10)
+    check(h.engine.overlayState == nil, "frozen overlay expires at freezeMaxMs")
+
+    h.advance(500)
+    h.engine.handleInput("p")
+    h.engine.handleInput("\r")
+    check(h.engine.overlayState?.showCaret == false, "Enter freezes again")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "frozen overlay clears immediately on next PTY frame")
+}
+
+// 7. Safety gates: alt-screen, scrolled-up, passwords, choice menus, mid-line text, box borders
+do {
+    let s = FakeScreen()
+    s.put(5, 0, "$ ")
+    s.cursorY = 5
+    s.cursorX = 2
+
+    s.isAlternate = true
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks alternate screen")
+    s.isAlternate = false
+
+    s.isScrolledUp = true
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks scrolled-up view")
+    s.isScrolledUp = false
+
+    s.clearRow(5)
+    s.put(5, 0, "Password: ")
+    s.cursorX = 10
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks inline password prompt")
+
+    s.clearRow(5)
+    s.put(4, 0, "[sudo] password for tom:")
+    s.cursorY = 5
+    s.cursorX = 0
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks previous-line password prompt")
+
+    s.clearRow(4)
+    s.put(5, 0, "Enter passphrase for key '/Users/tom/.ssh/id_ed25519': ")
+    s.cursorX = 55
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks SSH key passphrase prompt")
+
+    s.clearRow(5)
+    s.put(5, 0, "Password for 'https://tom@github.com': ")
+    s.cursorX = 39
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks git HTTPS password prompt")
+
+    s.clearRow(4)
+    s.clearRow(5)
+    s.put(5, 0, "❯ 1. Yes ")
+    s.cursorY = 5
+    s.cursorX = 9
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks numbered choice menu")
+
+    s.clearRow(5)
+    s.put(5, 0, "Continue? [y/N] ")
+    s.cursorX = 16
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks [y/N] confirmation prompt")
+
+    s.clearRow(5)
+    s.put(5, 0, "$ hello")
+    s.cursorX = 3
+    check(OptimisticEchoEngine.findTypingAnchor(s) == nil, "blocks mid-line non-dim real text")
+
+    s.clearRow(5)
+    s.put(5, 0, "│ >       │")
+    s.cursorX = 4
+    let bordered = OptimisticEchoEngine.findTypingAnchor(s)
+    check(bordered?.maxLen == 5, "caps maxLen before right box border")
+}
+
+// 8. Watchdog + cooldown + 2 consecutive true mismatches
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+
+    h.engine.handleInput("x")
+    check(h.engine.overlayState?.text == "x", "predicts before watchdog")
+    h.advance(OptimisticEchoEngine.watchdogMs + 10)
+    check(h.engine.overlayState == nil, "watchdog clears unconfirmed prediction")
+
+    h.advance(500)
+    h.engine.handleInput("y")
+    check(h.engine.overlayState == nil, "cooldown suppresses predictions after watchdog")
+
+    h.advance(OptimisticEchoEngine.cooldownMs)
+    h.engine.handleInput("z")
+    check(h.engine.overlayState?.text == "z", "predictions resume after cooldown")
+
+    // Two consecutive mismatches -> cooldown
+    h.screen.put(5, 2, "Q")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "first true mismatch clears prediction")
+
+    h.screen.clearRow(5)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorX = 2
+    h.engine.handleInput("a")
+    h.screen.put(5, 2, "W")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "second true mismatch triggers cooldown")
+
+    h.screen.clearRow(5)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorX = 2
+    h.engine.handleInput("b")
+    check(h.engine.overlayState == nil, "predictions suppressed during post-mismatch cooldown")
+}
+
+// 9. Local silent RTT probe & disable toggle
+do {
+    let fast = Harness(isRemote: false)
+    fast.screen.put(5, 0, "$ ")
+    fast.screen.cursorY = 5
+    fast.screen.cursorX = 2
+    fast.engine.handleInput("a")
+    check(fast.engine.overlayState == nil && fast.renders.isEmpty, "local link probe renders nothing")
+    fast.advance(9)
+    fast.screen.put(5, 2, "a")
+    fast.screen.cursorX = 3
+    fast.engine.onOutputApplied()
+    check(fast.engine.emaRttMs == 9, "local silent probe measures fast RTT")
+    fast.engine.handleInput("b")
+    check(fast.engine.overlayState == nil, "fast local link stays completely silent")
+
+    let slow = Harness(isRemote: false)
+    slow.screen.put(5, 0, "$ ")
+    slow.screen.cursorY = 5
+    slow.screen.cursorX = 2
+    slow.engine.handleInput("a")
+    check(slow.engine.overlayState == nil, "slow local probe stays silent on first keystroke")
+    slow.advance(90)
+    slow.screen.put(5, 2, "a")
+    slow.screen.cursorX = 3
+    slow.engine.onOutputApplied()
+    check(slow.engine.emaRttMs == 90, "slow local probe measures high RTT")
+    slow.engine.handleInput("b")
+    check(slow.engine.overlayState?.text == "b", "slow local link activates optimistic echo automatically")
+
+    slow.engine.enabled = false
+    check(slow.engine.overlayState == nil, "disabling optimistic echo clears active overlay immediately")
+    slow.engine.handleInput("c")
+    check(slow.engine.overlayState == nil, "disabled engine ignores input")
+}
+
+// 10. Harness TUIs: pi, OpenCode, Codex, agy (alt-screen + shaded cards + muted placeholders + bg cursors)
+//     while vim / less / htop remain hard-blocked
+do {
+    // pi: hidden cursor, inverse block at col 0 between horizontal rules, NO prompt glyph, row shift
+    let pi = Harness(isRemote: true)
+    pi.screen.isAlternate = true
+    pi.screen.cursorHidden = true
+    pi.screen.put(19, 0, String(repeating: "─", count: 60))
+    pi.screen.put(20, 0, " ", isInverse: true)
+    pi.screen.put(21, 0, String(repeating: "─", count: 60))
+    pi.screen.put(22, 0, "~/VCS/reflex (main)")
+
+    pi.engine.handleInput("h")
+    pi.engine.handleInput("i")
+    check(pi.engine.overlayState == EchoOverlayState(row: 20, col: 0, text: "hi", clearCols: 3, showCaret: true),
+          "pi alt-screen rule-sandwiched input box predicts at col 0 without prompt glyph")
+
+    pi.screen.clearRow(19)
+    pi.screen.clearRow(20)
+    pi.screen.clearRow(21)
+    pi.screen.put(20, 0, String(repeating: "─", count: 60))
+    pi.screen.put(21, 0, "h")
+    pi.screen.put(21, 1, " ", isInverse: true)
+    pi.screen.put(22, 0, String(repeating: "─", count: 60))
+    pi.engine.onOutputApplied()
+    check(pi.engine.overlayState == EchoOverlayState(row: 21, col: 1, text: "i", clearCols: 2, showCaret: true),
+          "pi tracks row shift via horizontal rule above when col == 0")
+
+    // OpenCode: alt-screen, ┃ left border, shaded card bg (#24283b), non-dim muted placeholder, bg block cursor
+    let oc = Harness(isRemote: true)
+    oc.screen.isAlternate = true
+    oc.screen.cursorHidden = true
+    oc.screen.put(19, 0, String(repeating: " ", count: 42), bgRGB: 0x24283b)
+    oc.screen.put(19, 0, "┃ ", bgRGB: 0x24283b)
+    oc.screen.put(19, 2, "A", isMuted: true, bgRGB: 0xc0caf5)
+    oc.screen.put(19, 3, "sk anything...", isMuted: true, bgRGB: 0x24283b)
+    oc.screen.put(20, 0, "╹" + String(repeating: "▀", count: 41))
+
+    let ocAnchor = OptimisticEchoEngine.findTypingAnchor(oc.screen)
+    check(ocAnchor?.row == 19 && ocAnchor?.col == 2 && ocAnchor?.surfaceBg == 0x24283b,
+          "OpenCode alt-screen shaded card + bg block cursor detected with matching surface bg")
+    check(ocAnchor?.maxLen == 39 && ocAnchor?.placeholderClearCols == "Ask anything...".count,
+          "OpenCode card edge caps maxLen and masks non-dim muted placeholder")
+
+    oc.engine.handleInput("A")
+    oc.engine.handleInput("d")
+    check(oc.engine.overlayState == EchoOverlayState(row: 19, col: 2, text: "Ad", clearCols: "Ask anything...".count, showCaret: true, bgRGB: 0x24283b),
+          "OpenCode overlay carries shaded card bg and masks placeholder")
+    oc.screen.put(2, 0, "streaming")
+    oc.engine.onOutputApplied()
+    check(oc.engine.overlayState?.text == "Ad", "OpenCode typing 'A' over muted 'A' waits for real non-muted echo")
+
+    oc.screen.put(19, 2, "A", isMuted: false, bgRGB: 0x24283b)
+    oc.screen.put(19, 3, " ", bgRGB: 0xc0caf5)
+    oc.engine.onOutputApplied()
+    check(oc.engine.overlayState?.col == 3 && oc.engine.overlayState?.text == "d",
+          "OpenCode confirms 'A' once real non-muted char echoes")
+
+    // Codex & agy alt-screen inputs
+    let cx = FakeScreen()
+    cx.isAlternate = true
+    cx.put(20, 0, "› ")
+    cx.put(20, 2, "Ask Codex to do anything", isMuted: true)
+    cx.cursorY = 20
+    cx.cursorX = 2
+    check(OptimisticEchoEngine.findTypingAnchor(cx)?.placeholderClearCols == "Ask Codex to do anything".count,
+          "Codex alt-screen prompt + muted placeholder supported")
+
+    let agy = FakeScreen()
+    agy.isAlternate = true
+    agy.put(19, 0, "╭" + String(repeating: "─", count: 40) + "╮")
+    agy.put(20, 0, "│ > ")
+    agy.put(20, 4, "Type a message...", isMuted: true)
+    agy.put(20, 41, "│")
+    agy.put(21, 0, "╰" + String(repeating: "─", count: 40) + "╯")
+    agy.cursorY = 20
+    agy.cursorX = 4
+    let agyAnchor = OptimisticEchoEngine.findTypingAnchor(agy)
+    check(agyAnchor?.maxLen == 36 && agyAnchor?.placeholderClearCols == "Type a message...".count,
+          "agy boxed alt-screen input + muted placeholder supported")
+
+    // vim, less, htop remain hard-blocked in alt-screen
+    let vim = FakeScreen()
+    vim.isAlternate = true
+    vim.put(18, 0, "> markdown quote")
+    vim.put(23, 0, "-- NORMAL --                                            18,2          Bot")
+    vim.cursorY = 18
+    vim.cursorX = 2
+    check(OptimisticEchoEngine.findTypingAnchor(vim) == nil, "vim alt-screen stays blocked")
+
+    let less = FakeScreen()
+    less.isAlternate = true
+    less.put(20, 0, "> line in pager")
+    less.put(23, 0, "(END)")
+    less.cursorY = 20
+    less.cursorX = 2
+    check(OptimisticEchoEngine.findTypingAnchor(less) == nil, "less pager stays blocked")
+
+    let htop = FakeScreen()
+    htop.isAlternate = true
+    htop.put(3, 0, "  PID USER      PRI  NI  VIRT   RES   SHR S CPU% MEM%")
+    htop.put(23, 0, "F1Help  F2Setup F3Search F4Filter F5Tree F10Quit")
+    htop.cursorY = 20
+    htop.cursorX = 2
+    check(OptimisticEchoEngine.findTypingAnchor(htop) == nil, "htop stays blocked")
+}
+
+print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")
+exit(fails == 0 ? 0 : 1)

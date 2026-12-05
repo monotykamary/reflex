@@ -69,6 +69,16 @@
   </div>
 </div>
 
+<!-- Keyboard Settings Sheet -->
+<div class="sheet" id="kbdSheet" hidden>
+  <div class="card" role="dialog" aria-label="Keyboard settings">
+    <div class="grab"></div>
+    <h3 style="margin-top:2px">Keyboard Settings</h3>
+    <div id="kbdSheetBody"></div>
+    <button type="button" class="done" id="kbdSheetClose">Done</button>
+  </div>
+</div>
+
 <!-- Full-screen Live Terminal Session -->
 <section class="session" id="session" aria-hidden="true">
   <div class="bar">
@@ -126,6 +136,7 @@
   </div>
 
   <textarea class="ghost" id="ghost" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into terminal"></textarea>
+  <input type="file" id="oskFile" accept="image/*" hidden>
 </section>
 
 <!-- Full-screen Live Mac Desktop Viewer (Voxl) -->
@@ -161,6 +172,7 @@
 <script src="/xterm-addon-unicode11-0.9.0.js"></script>
 <script src="/xterm-addon-webgl-0.19.0.js"></script>
 <script src="/keyboard.js"></script>
+<script src="/optimistic-echo.js"></script>
 <script src="/term.js"></script>
 <script src="/app.js"></script>
 </body>

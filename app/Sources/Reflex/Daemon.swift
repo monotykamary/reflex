@@ -102,7 +102,6 @@ final class Daemon: ObservableObject {
         env["REFLEX_USAGE"] = Settings.supportDir.appendingPathComponent("usage.tsv").path
         env["REFLEX_WEB"] = r.appendingPathComponent("web").path
         env["REFLEX_SCAN"] = r.appendingPathComponent("scripts/reflex-scan.sh").path
-        env["REFLEX_FORK"] = r.appendingPathComponent("scripts/reflex-fork.sh").path
         if !s.herdrSession.isEmpty { env["HERDR_SESSION"] = s.herdrSession }
         // herdr-core: its socket worked out here as the core does (HC_SOCKET,
         // its config, the runtime dir), and where new sessions start.

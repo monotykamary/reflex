@@ -49,6 +49,41 @@
     return typeof data === 'string' && data.length > 1 && data.charCodeAt(0) === 0x1b && QUERY_REPLY_RE.test(data)
   }
 
+  function parseHexRgb(hex) {
+    if (typeof hex !== 'string' || hex.length < 7 || hex[0] !== '#') return null
+    const n = parseInt(hex.slice(1, 7), 16)
+    if (Number.isNaN(n)) return null
+    return {r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255}
+  }
+
+  function rgbToHex(r, g, b) {
+    const h = (v) => Math.max(0, Math.min(255, v | 0)).toString(16).padStart(2, '0')
+    return `#${h(r)}${h(g)}${h(b)}`
+  }
+
+  function ansi256ToRgb(code, pal) {
+    if (code >= 0 && code < 16) {
+      return parseHexRgb(pal[code]) || {r: 128, g: 128, b: 128}
+    }
+    if (code >= 16 && code <= 231) {
+      const idx = code - 16
+      const r = Math.floor(idx / 36)
+      const g = Math.floor((idx % 36) / 6)
+      const b = idx % 6
+      const map = (v) => (v === 0 ? 0 : 55 + v * 40)
+      return {r: map(r), g: map(g), b: map(b)}
+    }
+    if (code >= 232 && code <= 255) {
+      const v = 8 + (code - 232) * 10
+      return {r: v, g: v, b: v}
+    }
+    return null
+  }
+
+  function rgbLum(c) {
+    return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255
+  }
+
   function hexThemeToXterm(themeTuple) {
     const pal = themeTuple[2].split(' ')
     const isLight = (() => {
@@ -99,6 +134,15 @@
       this.fontSize = opts.fontSize || 12
       this.lineHeight = opts.lineHeight || 1.24
       this.scaleObserver = opts.scaleObserver !== false
+      this.optimisticEchoEnabled = opts.optimisticEcho !== false
+      this.isRemoteHost =
+        typeof opts.isRemoteHost === 'boolean'
+          ? opts.isRemoteHost
+          : typeof location !== 'undefined' && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost'
+      this._cursorHidden = false
+      this._hasOutput = false
+      this._echoEl = null
+      this._echo = null
 
       this.pane = ''
       this.ws = null
@@ -139,6 +183,7 @@
       this._onFontsDone = null
 
       this._initXterm()
+      this._installOptimisticEcho()
       this._installFontWatch()
       this._installTouch()
       this._installResizeObserver()
@@ -214,10 +259,172 @@
       })
 
       term.onScroll(() => {
+        if (this.isScrolledUp()) this._echo?.reset()
         this._emitScrollState()
       })
 
+      // Track DECTCEM cursor visibility (?25h/?25l) without consuming the sequence.
+      if (term.parser && typeof term.parser.registerCsiHandler === 'function') {
+        term.parser.registerCsiHandler({prefix: '?', final: 'l'}, (params) => {
+          for (let i = 0; i < params.length; i++) {
+            if (params[i] === 25) this._cursorHidden = true
+          }
+          return false
+        })
+        term.parser.registerCsiHandler({prefix: '?', final: 'h'}, (params) => {
+          for (let i = 0; i < params.length; i++) {
+            if (params[i] === 25) this._cursorHidden = false
+          }
+          return false
+        })
+      }
+
       this.term = term
+    }
+
+    _installOptimisticEcho() {
+      const api = typeof window !== 'undefined' ? window.ReflexOptimisticEcho : null
+      if (!api || typeof api.OptimisticEcho !== 'function') return
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof this.mountEl.appendChild === 'function') {
+        const el = document.createElement('div')
+        el.className = 'term-echo-overlay'
+        el.hidden = true
+        this.mountEl.appendChild(el)
+        this._echoEl = el
+      }
+      this._echo = new api.OptimisticEcho({
+        enabled: this.optimisticEchoEnabled,
+        isRemote: this.isRemoteHost,
+        readScreen: () => this._readEchoScreen(),
+        onRender: (state) => this._renderEchoOverlay(state),
+      })
+    }
+
+    _readEchoScreen() {
+      const term = this.term
+      const buf = term?.buffer?.active
+      if (!term || !buf) return null
+      const base = buf.viewportY || 0
+      const cols = term.cols || 0
+      const rows = term.rows || 0
+      const tuple = typeof this.getThemeTuple === 'function' ? this.getThemeTuple() : ['#1a1b26', '#c0caf5', '']
+      const themeBgHex = tuple[0] || '#1a1b26'
+      const themeBgRgb = parseHexRgb(themeBgHex) || {r: 26, g: 27, b: 38}
+      const themeFgRgb = parseHexRgb(tuple[1]) || {r: 192, g: 202, b: 245}
+      const pal = typeof tuple[2] === 'string' && tuple[2] ? tuple[2].split(' ') : []
+      const baseContrast = Math.abs(rgbLum(themeFgRgb) - rgbLum(themeBgRgb))
+
+      return {
+        cols,
+        rows,
+        themeBgHex,
+        isAlternate: buf.type === 'alternate',
+        isScrolledUp: buf.type !== 'alternate' && buf.viewportY < buf.baseY,
+        cursorHidden: this._cursorHidden,
+        cursorX: buf.cursorX || 0,
+        cursorY: buf.cursorY || 0,
+        getCell(row, col) {
+          const line = buf.getLine(base + row)
+          if (!line || typeof line.getCell !== 'function') {
+            return {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+          }
+          const cell = line.getCell(col)
+          if (!cell) return {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+          const ch = typeof cell.getChars === 'function' ? cell.getChars() || ' ' : ' '
+          const isInverse = typeof cell.isInverse === 'function' ? !!cell.isInverse() : false
+          const isDim = typeof cell.isDim === 'function' ? !!cell.isDim() : false
+
+          let bgRgb = null
+          let bgHex = null
+          if (typeof cell.isBgRGB === 'function' && cell.isBgRGB()) {
+            const v = cell.getBgColor()
+            bgRgb = {r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255}
+            bgHex = rgbToHex(bgRgb.r, bgRgb.g, bgRgb.b)
+          } else if (typeof cell.isBgPalette === 'function' && cell.isBgPalette()) {
+            bgRgb = ansi256ToRgb(cell.getBgColor(), pal)
+            if (bgRgb) bgHex = rgbToHex(bgRgb.r, bgRgb.g, bgRgb.b)
+          }
+
+          let isMuted = isDim
+          if (!isMuted && typeof cell.isFgDefault === 'function' && !cell.isFgDefault()) {
+            let fgRgb = null
+            if (typeof cell.isFgRGB === 'function' && cell.isFgRGB()) {
+              const v = cell.getFgColor()
+              fgRgb = {r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255}
+            } else if (typeof cell.isFgPalette === 'function' && cell.isFgPalette()) {
+              const code = cell.getFgColor()
+              if (code === 8) {
+                isMuted = true
+              } else {
+                fgRgb = ansi256ToRgb(code, pal)
+              }
+            }
+            if (!isMuted && fgRgb && baseContrast > 0.15) {
+              const chroma = Math.max(fgRgb.r, fgRgb.g, fgRgb.b) - Math.min(fgRgb.r, fgRgb.g, fgRgb.b)
+              const effBg = bgRgb || themeBgRgb
+              const contrast = Math.abs(rgbLum(fgRgb) - rgbLum(effBg))
+              if (chroma <= 72 && contrast < baseContrast * 0.58) {
+                isMuted = true
+              }
+            }
+          }
+
+          return {ch, isInverse, isDim, isMuted, bgHex}
+        },
+        getRowText(row) {
+          const line = buf.getLine(base + row)
+          return line && typeof line.translateToString === 'function' ? line.translateToString(false) : ''
+        },
+      }
+    }
+
+    _renderEchoOverlay(state) {
+      const el = this._echoEl
+      if (!el) return
+      if (!state || !state.text) {
+        el.hidden = true
+        el.innerHTML = ''
+        return
+      }
+      const cell = this.getCellSize()
+      const theme = this.term?.options?.theme || {}
+      const scale = this.currentScale || 1
+      let offX = 0
+      let offY = 0
+      const screenEl = typeof this.mountEl.querySelector === 'function' ? this.mountEl.querySelector('.xterm-screen') : null
+      if (screenEl && typeof screenEl.getBoundingClientRect === 'function' && typeof this.mountEl.getBoundingClientRect === 'function') {
+        const mr = this.mountEl.getBoundingClientRect()
+        const sr = screenEl.getBoundingClientRect()
+        offX = (sr.left - mr.left) / scale
+        offY = (sr.top - mr.top) / scale
+      }
+      el.style.left = `${(offX + state.col * cell.w).toFixed(2)}px`
+      el.style.top = `${(offY + state.row * cell.h).toFixed(2)}px`
+      el.style.width = `${(state.clearCols * cell.w).toFixed(2)}px`
+      el.style.height = `${cell.h.toFixed(2)}px`
+      el.style.fontFamily = TERM_FONT_FAMILY
+      el.style.fontSize = `${this.fontSize}px`
+      el.style.lineHeight = `${cell.h.toFixed(2)}px`
+      el.style.background = state.bgHex || theme.background || '#1a1b26'
+      el.style.color = theme.foreground || '#c0caf5'
+
+      const cw = `${cell.w.toFixed(2)}px`
+      let html = ''
+      for (let i = 0; i < state.text.length; i++) {
+        const ch = state.text[i]
+        const escCh = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === ' ' ? '&nbsp;' : ch
+        html += `<span class="term-echo-ch" style="width:${cw}">${escCh}</span>`
+      }
+      if (state.showCaret) {
+        html += `<span class="term-echo-caret" style="width:${cw};background:${theme.cursor || theme.foreground || '#c0caf5'}"></span>`
+      }
+      el.innerHTML = html
+      el.hidden = false
+    }
+
+    setOptimisticEcho(enabled) {
+      this.optimisticEchoEnabled = !!enabled
+      this._echo?.configure({enabled: this.optimisticEchoEnabled})
     }
 
     _installFontWatch() {
@@ -318,6 +525,13 @@
       this.panX = 0
       this.currentScale = 1
       this.reconnectDelay = 500
+      this._cursorHidden = false
+      this._hasOutput = false
+      this._echo?.configure({
+        enabled: this.optimisticEchoEnabled,
+        isRemote: pane.includes('/') || this.isRemoteHost,
+      })
+      this._echo?.reset()
       this.term.reset()
       this._applyLayout()
       this._connect()
@@ -328,6 +542,9 @@
       this.closed = true
       this.connected = false
       this.pane = ''
+      this._cursorHidden = false
+      this._hasOutput = false
+      this._echo?.reset()
       clearTimeout(this.reconnectTimer)
       clearTimeout(this.resizeTimer)
       clearInterval(this.pingTimer)
@@ -383,10 +600,17 @@
         if (this.ws !== ws || this.closed) return
         if (ev.data instanceof ArrayBuffer) {
           const bytes = new Uint8Array(ev.data)
+          this._hasOutput = true
           if (!this._nerdFontRequested && hasNerdPuaBytes(bytes)) {
             this._ensureNerdFontLoaded()
           }
-          this.term.write(bytes)
+          if (this._echo && !this.inReplay && this._echo.needsReconcile()) {
+            this.term.write(bytes, () => {
+              if (!this.closed && !this.inReplay) this._echo?.onOutputApplied()
+            })
+          } else {
+            this.term.write(bytes)
+          }
           return
         }
         if (typeof ev.data !== 'string') return
@@ -439,6 +663,8 @@
       if (msg.type === 'replay-start') {
         this.replaySeq++
         this.inReplay = true
+        this._cursorHidden = false
+        this._echo?.reset()
         const cols = msg.cols || this.ptyCols
         const rows = msg.rows || this.ptyRows
         this.ptyCols = cols
@@ -456,6 +682,7 @@
         this.term.write('', () => {
           if (this.replaySeq === seq) {
             this.inReplay = false
+            this._hasOutput = true
             this._emitScrollState()
           }
         })
@@ -482,7 +709,11 @@
 
     sendInput(data) {
       if (!data) return
+      if (this.connected && !this.inReplay && this._hasOutput) {
+        this._echo?.onInput(data)
+      }
       if (!this._send({type: 'input', data})) {
+        this._echo?.reset()
         this.onToast('Reconnecting terminal…', {bad: true})
       }
     }
@@ -519,6 +750,7 @@
     setTheme(themeTuple) {
       if (!this.term) return
       this.term.options.theme = hexThemeToXterm(themeTuple)
+      this._echo?.reset()
       if (this.connected) {
         this._send({type: 'display', bg: themeTuple[0], fg: themeTuple[1], cursor: themeTuple[1]})
       }
@@ -528,6 +760,7 @@
       const clamped = Math.max(9, Math.min(22, Math.round(size * 2) / 2))
       if (clamped === this.fontSize) return
       this.fontSize = clamped
+      this._echo?.reset()
       if (this.term) {
         this.term.options.fontSize = clamped
         this.refit()
@@ -538,6 +771,7 @@
     setLineHeight(lh) {
       const clamped = Math.max(1.05, Math.min(1.5, Number(lh) || 1.24))
       this.lineHeight = clamped
+      this._echo?.reset()
       if (this.term) {
         this.term.options.lineHeight = clamped
         this.refit()
@@ -549,6 +783,7 @@
       if (this.owner === 'phone') {
         const {cols, rows} = this.computeFittedGrid()
         if (this.term.cols !== cols || this.term.rows !== rows) {
+          this._echo?.reset()
           this.term.resize(cols, rows)
         }
         if (cols !== this.ptyCols || rows !== this.ptyRows) {
@@ -913,6 +1148,10 @@
 
     destroy() {
       this._destroyed = true
+      this._echo?.dispose()
+      this._echo = null
+      if (this._echoEl && typeof this._echoEl.remove === 'function') this._echoEl.remove()
+      this._echoEl = null
       clearTimeout(this._fontRefreshTimer)
       this._fontRefreshTimer = null
       if (this._onFontsDone && document.fonts && typeof document.fonts.removeEventListener === 'function') {

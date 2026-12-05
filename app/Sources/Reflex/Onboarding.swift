@@ -117,7 +117,7 @@ final class Onboarding: ObservableObject {
     }
 
     var integrationDetail: String {
-        unintegrated.isEmpty ? "exact sessions for side questions" : "herdr can't follow \(unintegratedNames) without it"
+        unintegrated.isEmpty ? "exact session ids and live agent status" : "herdr can't follow \(unintegratedNames) without it"
     }
 
     func begin(at step: Step = .welcome) {
@@ -1337,7 +1337,7 @@ struct OnboardingView: View {
             }
             return "Reflex sees and talks to agents through herdr, a terminal built for them. Run your agents in it; Reflex reads their state, answers their questions and opens their terminals."
         case .jev:
-            return "No chat model rewrites your words. Jev, a System 1 model, answers typed questions — which session, which folder, is it a side question — in about a second. Unsure, it asks you instead. Try one: nothing is sent."
+            return "No chat model rewrites your words. Jev, a System 1 model, answers typed questions — which session, which folder, or an earlier conversation — in about a second. Unsure, it asks you instead. Try one: nothing is sent."
         case .projects:
             return "Reflex indexes the repositories under these folders — names, descriptions, recent commits — so a request like “fix the flaky test in jev fabric” starts in the right place."
         case .machines:
@@ -1474,7 +1474,6 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 9) {
                 Cheat(keys: "⌥⌥", what: "Ask — Jev routes it")
                 Cheat(keys: "↑↓", what: "Pick another row than Jev's")
-                Cheat(keys: "btw", what: "Ask on the side, without interrupting")
                 Cheat(keys: "/pi", what: "Start new sessions with another agent")
                 Cheat(keys: "edge", what: "Rest on the right edge to see agents")
                 Cheat(keys: "J K 1–9", what: "Move and answer in the inbox")
@@ -1960,7 +1959,7 @@ private struct TryReflex: View {
     private var examples: [String] {
         var out = [model.trialSuggestion]
         if let f = model.folders.dropFirst().first { out.append("what changed in \(f.name) this week?") }
-        out.append("btw why is the build slow?")
+        out.append("why is the build slow?")
         return out
     }
 
@@ -2005,7 +2004,7 @@ private struct TryReflex: View {
     @ViewBuilder private var result: some View {
         switch model.trial {
         case .idle:
-            Text("Press Return. Jev decides where it would go — a session, a new one in a folder, or a side question. Nothing is sent.")
+            Text("Press Return. Jev decides where it would go — a live session, a new one in a folder, or an earlier conversation. Nothing is sent.")
                 .font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
         case .routing:
             Text(Store.shared.state.folders == 0 ? "Reading your projects, then asking Jev…" : "Asking Jev…")

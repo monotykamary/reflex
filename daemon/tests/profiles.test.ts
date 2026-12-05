@@ -47,8 +47,17 @@ test('a launch goes through the profile runner, labelled with its profile', () =
   expect(argv.slice(4)).toEqual(['sh', '-c', Hc.PROFILE_RUNNER, 'claude[tom]', '--session-id', 's1', 'hi'])
   expect(Js.textOf(Js.path(['labels', 'reflex.kind'], run))).toBe('claude')
   expect(Js.textOf(Js.path(['labels', 'reflex.profile'], run))).toBe('tom')
-  // A bare kind: the machine's default profile for it, if any; codex keeps its flag.
-  expect(Hc.profiled('codex', '', Hc.argv('codex', ['resume', 'x'], ''))).toEqual(['sh', '-c', Hc.PROFILE_RUNNER, 'codex', '--no-daemon', 'resume', 'x'])
+  // A bare kind: the machine's default profile for it, if any; codex keeps its flags.
+  expect(Hc.profiled('codex', '', Hc.argv('codex', ['resume', 'x'], ''))).toEqual([
+    'sh',
+    '-c',
+    Hc.PROFILE_RUNNER,
+    'codex',
+    '--no-daemon',
+    '--no-alt-screen',
+    'resume',
+    'x',
+  ])
   // agy takes its first prompt only after -i; a bare one is refused.
   expect(Hc.argv('agy', [], 'hi')).toEqual(['agy', '-i', 'hi'])
   expect(Hc.argv('agy', ['--conversation', 'c1'], 'hi')).toEqual(['agy', '--conversation', 'c1', '-i', 'hi'])
@@ -103,15 +112,15 @@ test("routing: a resume keeps its session's profile; a new session takes the def
   expect(R.resumeAction(p, 'go on')).toEqual({type: 'resume', cwd: '/a', kind: 'claude', session: 'i', mode: 'resume', text: 'go on', profile: 'tom'})
   expect(R.resumeLabel(p)).toBe('resume claude[tom] · earlier')
   const want: R.Pick = {key: 'f0', bp: 9000, all: [{key: 'f0', bp: 9000}]}
-  const d = R.decide('fix it', '/Users/me', 'claude[tom]', 6000, [], [folder], undefined, want, 0)
+  const d = R.decide('fix it', '/Users/me', 'claude[tom]', 6000, [], [folder], undefined, want)
   expect(d).toMatchObject({d: 'go', label: 'new claude[tom] in app', action: {type: 'spawn', kind: 'claude', profile: 'tom'}})
   // A harness named in the request is that harness, your own.
-  const named = R.decide('fix it with pi', '/Users/me', 'claude[tom]', 6000, [], [folder], undefined, want, 0)
+  const named = R.decide('fix it with pi', '/Users/me', 'claude[tom]', 6000, [], [folder], undefined, want)
   expect(named).toMatchObject({d: 'go', action: {type: 'spawn', kind: 'pi'}})
   expect((named as {action: {profile?: string}}).action.profile).toBeUndefined()
-  // A side question to a profiled pi forks in its profile.
-  const side = R.agentDecision(true, agent('t1', 'pi', 'ann'), 'btw why', '/Users/me', 'claude')
-  expect(side).toMatchObject({d: 'go', action: {type: 'fork', profile: 'ann'}, label: 'btw → fork of pi[ann] · app'})
+  // A prompt to a profiled pi keeps its profile label.
+  const live = R.agentDecision(agent('t1', 'pi', 'ann'), 'check tests')
+  expect(live).toMatchObject({d: 'go', action: {type: 'prompt', pane: 't1', text: 'check tests'}, label: '→ pi[ann] · app'})
 })
 
 test('resume arguments: opencode and amp by id; claude, pi, codex and agy as before', () => {
@@ -152,7 +161,6 @@ test('the API: spawn and resume take a profile; candidates keep to it', async ()
       data: dir,
       web: dir,
       scan: '/usr/bin/true',
-      fork: '/usr/bin/true',
       undo: 100000,
       shown: false,
     }

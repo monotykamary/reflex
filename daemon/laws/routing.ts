@@ -1,10 +1,9 @@
 // Routing: when Jev's answer may act (route.decideTarget, decideFolderPick),
-// when it may turn into a resume (withPast, promotePick), how a side question
-// reaches an agent (sideFor), and how many folders Jev is offered (the take
-// in folders.rankWords): gdp-wired decisions and a rule, held to the real
-// functions on every combination of what they read.
+// when it may turn into a resume (withPast, promotePick), and how many folders
+// Jev is offered (the take in folders.rankWords): gdp-wired decisions and a
+// rule, held to the real functions on every combination of what they read.
 
-import {bool, fun, nat, oneOf, rule, when} from 'gdp-wired'
+import {bool, fun, nat, rule, when} from 'gdp-wired'
 import * as Ix from '../src/folders.ts'
 import type {Agent, Folder} from '../src/model.ts'
 import type {Past} from '../src/past.ts'
@@ -12,44 +11,8 @@ import * as R from '../src/route.ts'
 import type {Entry} from './kit.ts'
 import {rand} from './kit.ts'
 
-const KINDS = ['claude', 'pi', 'other'] as const
-const kindName = (k: string) => (k === 'other' ? 'codex' : k)
-
-// The side channel for an agent's kind, blocked or not.
-const sideFun = (sloppy = false) =>
-  fun('side for')
-    .inputs({kind: oneOf(...KINDS), blocked: bool})
-    .returns(({kind, blocked}) => ({
-      native: kind.is('claude').and(sloppy ? blocked.or(blocked.not()) : blocked.not()),
-      forked: kind.is('claude').and(blocked).or(kind.is('pi')),
-    }))
-const side = sideFun()
-const noNativeBtw = side.law('blocked_agent_gets_no_native_btw: a side question never types into a blocked agent', ({blocked}) => [blocked], ({native}) => native.not())
-const sideHeld = () =>
-  side.compare(({kind, blocked}) => {
-    const s = R.sideFor(kindName(kind), blocked ? 'blocked' : 'idle')
-    return {native: s === 'native', forked: s === 'forked'}
-  })
-// Any kind of text: only "claude" and "pi" have a side channel.
-function sideAnyKind(): {checked: number; failure?: string} {
-  const r = rand(21)
-  const kinds = ['claude', 'pi', '', 'Claude', 'claude ', 'codex', 'amp', 'pi-fabric', 'é']
-  let n = 0
-  for (let t = 0; t < 3000; t++) {
-    const k = r(3) === 0 ? kinds[r(kinds.length)]! : Array.from({length: r(7)}, () => String.fromCharCode(97 + r(26))).join('')
-    for (const st of ['idle', 'working', 'blocked', 'finished', 'unknown'] as const) {
-      const want = R.sideFor(k === 'claude' ? 'claude' : k === 'pi' ? 'pi' : 'codex', st)
-      if (R.sideFor(k, st) !== want) return {checked: n, failure: `sideFor(${JSON.stringify(k)}, ${st})`}
-      n++
-    }
-  }
-  return {checked: n}
-}
-
 // decideTarget(sure, isNew, agent, ...): what Jev's session choice becomes.
 //   hasAgent    its key names a live session
-//   side        a side question (Jev's noul >= 50%, or "btw")
-//   kind, blocked   that session's harness and state
 //   folderPick  Jev chose a folder at all; folderSure, folderFound: sure of
 //               it, and it names one
 const targetFun = (sloppy = false) =>
@@ -58,20 +21,16 @@ const targetFun = (sloppy = false) =>
       sure: bool,
       isNew: bool,
       hasAgent: bool,
-      side: bool,
-      kind: oneOf(...KINDS),
-      blocked: bool,
       folderPick: bool,
       folderSure: bool,
       folderFound: bool,
     })
-    .returns(({sure, isNew, hasAgent, side, kind, folderPick, folderSure, folderFound}) => {
-      const agentGo = side.not().or(kind.is('other').not())
+    .returns(({sure, isNew, hasAgent, folderPick, folderSure, folderFound}) => {
       const folderGo = folderPick.and(folderSure).and(folderFound)
-      const toAgent = (sloppy ? isNew.not().and(hasAgent) : sure.and(isNew.not()).and(hasAgent))
+      const toAgent = sloppy ? isNew.not().and(hasAgent) : sure.and(isNew.not()).and(hasAgent)
       const toFolder = sure.and(isNew)
       return {
-        go: toAgent.and(agentGo).or(toAgent.not().and(toFolder).and(folderGo)),
+        go: toAgent.or(toAgent.not().and(toFolder).and(folderGo)),
         broke: toAgent.not().and(toFolder).and(folderPick.not()),
       }
     })
@@ -81,14 +40,14 @@ const brokenTarget = targetFun(true).law('unsure_target_never_acts: Jev never ac
 
 const HOME = '/Users/me'
 const FOLDER: Folder = {path: '/Users/me/VCS/app', name: 'app', desc: '', recent: '', branch: 'main', age: 3, uses: 1}
-const live = (kind: string, blocked: boolean): Agent => ({pane: 't1', name: 'a', kind, status: blocked ? 'blocked' : 'idle', cwd: '/Users/me/VCS/app', title: '', seq: 1, session: 's', screen: '', parent: '', profile: ''})
+const live = (): Agent => ({pane: 't1', name: 'a', kind: 'claude', status: 'idle', cwd: '/Users/me/VCS/app', title: '', seq: 1, session: 's', screen: '', parent: '', profile: ''})
 
 const targetHeld = () =>
-  target.compare(({sure, isNew, hasAgent, side, kind, blocked, folderPick, folderSure, folderFound}) => {
-    const a = live(kindName(kind), blocked)
+  target.compare(({sure, isNew, hasAgent, folderPick, folderSure, folderFound}) => {
+    const a = live()
     const folder: R.Pick | undefined = folderPick ? {key: folderFound ? 'f0' : 'f7', bp: folderSure ? 9100 : 1200, all: [{key: 'f0', bp: 5000}]} : undefined
     const tgt: R.Pick = {key: isNew ? 'new' : 'a0', bp: sure ? 8000 : 2000, all: [{key: 'a0', bp: 4000}, {key: 'new', bp: 3000}]}
-    const d = R.decideTarget(sure, isNew, hasAgent ? a : undefined, 'look at the logs', HOME, 'claude', 6000, [{agent: a, recent: ''}], [FOLDER], tgt, folder, side ? 9000 : 0)
+    const d = R.decideTarget(sure, isNew, hasAgent ? a : undefined, 'look at the logs', HOME, 'claude', 6000, [{agent: a, recent: ''}], [FOLDER], tgt, folder)
     return {go: d.d === 'go', broke: d.d === 'broke'}
   })
 
@@ -118,11 +77,7 @@ const brokenPast = pastFun(true).law('live_session_beats_resume: a request going
 const PAST: Past = {agent: 'claude', id: 'id0', cwd: '/Users/me/VCS/app', title: 'earlier', last: 'the thing', age: 2, state: 'past', profile: ''}
 const decisions = (live: boolean): R.Decision[] =>
   live
-    ? [
-        {d: 'go', action: {type: 'prompt', pane: 't1', text: 'x'}, label: 'l', why: 'w'},
-        {d: 'go', action: {type: 'btw', pane: 't1', text: 'x'}, label: 'l', why: 'w'},
-        {d: 'go', action: {type: 'fork', pane: 't1', kind: 'pi', cwd: '/w', session: 's', text: 'x'}, label: 'l', why: 'w'},
-      ]
+    ? [{d: 'go', action: {type: 'prompt', pane: 't1', text: 'x'}, label: 'l', why: 'w'}]
     : [
         {d: 'go', action: {type: 'spawn', cwd: '/w', kind: 'claude', text: 'x'}, label: 'l', why: 'w'},
         {d: 'choose', title: 't', opts: [], why: 'w'},
@@ -209,15 +164,6 @@ export const entries: Entry[] = [
     held: [
       {against: 'R.withPast on every kind of decision (fun.compare)', run: pastHeld},
       {against: 'R.promotePick(true, ...) on every kind of decision', run: promoteHeld},
-    ],
-  },
-  {
-    area: 'routing',
-    decisions: [noNativeBtw],
-    broken: [{what: 'claude always takes /btw, blocked or not', decision: sideFun(true).law('blocked_agent_gets_no_native_btw: a side question never types into a blocked agent', ({blocked}) => [blocked], ({native}) => native.not())}],
-    held: [
-      {against: 'R.sideFor (fun.compare, every combination)', run: sideHeld, exhaustive: true},
-      {against: 'R.sideFor on any kind of text', run: sideAnyKind},
     ],
   },
   {

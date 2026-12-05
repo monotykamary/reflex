@@ -80,7 +80,7 @@ def main():
         daemon = subprocess.Popen([reflexd], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env={
             **core_env, "REFLEX_TOKEN": TOKEN, "REFLEX_PORT": str(port), "REFLEX_BIND": "127.0.0.1",
             "REFLEX_DATA": f"{work}/data", "REFLEX_WEB": str(ROOT / "web"), "REFLEX_SCAN": str(ROOT / "scripts/reflex-scan.sh"),
-            "REFLEX_FORK": str(ROOT / "scripts/reflex-fork.sh"), "REFLEX_ROOTS": f"{work}/roots",
+            "REFLEX_ROOTS": f"{work}/roots",
             "REFLEX_CORE_SOCKET": sock, "REFLEX_HERDR_SOCKET": f"{work}/no-herdr.sock", "REFLEX_BACKEND": "core",
             "SHELL": "/bin/zsh"})
         until("reflexd", lambda: _try(lambda: api(port, "/api/health")))

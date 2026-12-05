@@ -1041,7 +1041,6 @@ private struct ProbeResultCard: View {
     private var threshold: Int { response.threshold ?? 6000 }
     private var ranked: [RankedInfo] { response.ranked ?? [] }
     private var isUnsure: Bool { response.decision?.decision == "choose" }
-    private var isSide: Bool { (response.side ?? 0) >= 6000 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1051,9 +1050,6 @@ private struct ProbeResultCard: View {
                     symbol: isUnsure ? "questionmark.circle.fill" : "arrow.turn.down.right",
                     tone: isUnsure ? Tone.blocked : Tone.done
                 )
-                if isSide {
-                    StatusPill(text: "Side question", symbol: "arrow.branch", tone: Tone.route)
-                }
                 Spacer(minLength: 4)
                 if let ms = response.ms {
                     Text("\(ms) ms")

@@ -96,6 +96,8 @@ final class Settings: ObservableObject {
     @Published var gateUndoMs: Int { didSet { d.set(gateUndoMs, forKey: "gateUndoMs") } }
     /// Shadow mode: evaluate and log Jev's verdict without approving or denying.
     @Published var gateShadow: Bool { didSet { d.set(gateShadow, forKey: "gateShadow") } }
+    /// Non-destructive optimistic local echo for remote Macs and cloud sandboxes.
+    @Published var optimisticTyping: Bool { didSet { d.set(optimisticTyping, forKey: "optimisticTyping") } }
 
     private init() {
         roots = d.string(forKey: "roots") ?? (NSHomeDirectory() + "/VCS")
@@ -137,6 +139,7 @@ final class Settings: ObservableObject {
         gateAway = d.string(forKey: "gateAway") ?? "auto"
         gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")
+        optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
         Settings.writeFolders(extraFolders)
     }
 
