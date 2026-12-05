@@ -1,207 +1,206 @@
-# Reflex
+<p align="center">
+  <a href="https://reflex.farm/">
+    <img src="docs/assets/hero.svg" alt="Reflex — Say what. Reflex finds where." width="100%" />
+  </a>
+</p>
 
-One place to see, answer and talk to every coding agent you run in
-[herdr-core](https://herdr.dev/core/) (or [herdr](https://herdr.dev)) — routed
-by a **System 1** model instead of a chat agent.
+<p align="center">
+  <a href="https://github.com/monotykamary/reflex/releases/latest"><strong>Download for Mac</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://reflex.farm/">Website</a>
+  &nbsp;·&nbsp;
+  <a href="https://reflex.farm/docs/">Docs</a>
+  &nbsp;·&nbsp;
+  <a href="docs/design.md">Design: Meniscus</a>
+  &nbsp;·&nbsp;
+  <a href="docs/profiles.md">Profiles</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">MIT License</a>
+</p>
 
-Reflex is a Mac menu-bar app in the spirit of [One](https://getone.one), with
-two deliberate differences:
+---
 
-- **Terminal-native, subscription-native.** Your agents (Claude Code, Codex, pi,
-  Grok, …) keep running in their own TUIs inside herdr-core's terminals, on
-  the plans you already pay for. Reflex never wraps them in an SDK, ACP or a chat API.
-- **System 1 routing.** No LLM sits at the helm rewriting your words. A request
-  goes to [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-  (via [jev-fabric](https://github.com/fabric-runtime/jev-fabric)) as typed
-  questions over candidates Reflex built itself — *which live session? which
-  folder? does it continue an earlier conversation?* —
-  and comes back as keys and probabilities in about a second. Your text is
-  delivered verbatim. Reflex decides *where* and *when*; your agents decide
-  *what*.
+**Reflex** is one place to see, answer, and talk to every coding agent you run — on **this Mac**, your **other Macs**, **cloud sandboxes**, and your **phone** — routed by a fast **System 1** model instead of a chat wrapper.
 
-The routing and dispatch daemon is written in TypeScript and ships as one
-native binary built by [Bun](https://bun.sh). Its safety rules are stated as
-laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired)
-(`daemon/laws/`).
+Inspired by [One](https://getone.one), built with three deliberate principles:
 
-```text
- Reflex.app (Swift)                          phone (web page)
- edge tab · rail · ⌥⌥ bar · inbox · terminals  paired once by QR, over Tailscale
-          │  HTTP + bearer token                  │
-          └──────────────┬────────────────────────┘
-            reflexd (TypeScript, one native binary)
-     actor ── core.step(State, Msg) → (State, dispatches)   ← pure, proven
-       │ ticker · poller · indexer · http · exec
-       ├── herdr-core socket (terminals, status, prompts, keys, machines)
-       ├── herdr socket (agents still running there, while you move over)
-       ├── the app's link.sock (herdr-core screens for the phone)
-       ├── jev-fabric serve (one typed Jev call per request)
-       └── reflex-scan.sh (folder facts)
-```
+- **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
+- **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev) (or OpenRouter, Vercel, or [SubQ Snap](https://docs.subq.ai/) via [jev-fabric](https://github.com/fabric-runtime/jev-fabric)) over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
+- **Formally proven core.** The daemon (`reflexd`) is written in TypeScript, compiled into a single native [Bun](https://bun.sh) binary, and its core safety rules are stated as laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired).
 
-## What it does
+---
 
-| | |
-|---|---|
-| **Edge tab & rail** | While agents work, a small tab at the right screen edge shows a spinning ring per working agent, amber for one waiting on you, green for done. Hover it (or rest on an empty edge for half a second) for the rail: inbox, your agents, Ask, Settings, ⋯. A question waiting on you sits beside it — answer with 1, 2, 3. Click the dots for every agent (grouped only when a project has several, its sub-folders with it; counts per state past 8 agents) in one scrolling list, narrowed by its state chips or by typing (⌫ edits, esc clears), with one click to its terminal. Prefer the menu bar? Settings → Edge & Rail → *Menu bar*: no edge, and no Dock icon except while a terminal window is open (so ⌘Tab finds it); Reflex's icon counts questions (amber) and working agents (blue), a click opens the question or every agent under it, a right-click the menu. |
-| **⌥⌥ Ask bar** | Double-tap Option and type. A few words search your sessions, most recently used first (⏎ opens that terminal), then earlier sessions and your folders that match (⏎ on a folder starts a new session there and opens it). A sentence or question becomes a request: a Raycast-style list of where it could go — live sessions, folders to start one in, earlier conversations to resume — with Jev's pick on top and a weight per row (pick a row yourself before Jev answers and the list stays as it was). ⏎ sends (the terminal stays closed); ⌘⏎ sends and opens it. ⇧⏎ or ⌥⏎ starts a new line; in a request of several lines ↑↓ move through the text and choose a row from its first or last line, while Tab and ⌃N / ⌃P always choose. `/claude`, `/pi`, `/codex`… pick the agent for new sessions, `/new` starts in a new folder, `/folder` picks any folder, `/resume` lists earlier sessions (once you type, an open session that matches comes first). `@work` keeps everything on another Mac: the search, the request, Jev's candidates and any session it starts (typing `@` lists your Macs). Paste or drop images: Jev routes on your words, the agent gets the image. A request you haven't sent stays in the bar when you click away (to copy the next image) or press ⌥⌥; Esc clears it. |
-| **It remembers** | Where your recent requests went, so “also add tests for that” lands in the same session; and where you overrode Jev, so a similar request goes where you sent it. Kept on your Mac; Settings → Routing shows it and forgets it. |
-| **Unsure? It asks.** | When Jev isn't sure, nothing is sent on its own: its best guess is highlighted for you to confirm. Without Jev at all (no key, not installed) the bar still works — you choose. |
-| **Questions** | Every question an agent stops on — numbered options, Claude's `AskUserQuestion` (several questions, multi-select with a Next step, the review), arrow menus like the folder-trust prompt — becomes a card you can answer from the rail, the inbox or your phone. For Claude the rail's card reads the question from its session file: the whole question, each choice's description, which of several questions it is, and for a permission prompt what the command is for, with the command itself a click away. Choices with a preview say so; the preview stays in the terminal. |
-| **Inbox** | Questions first, then updates: what each session said last (read from Claude's and pi's own session files, on the Mac it runs on, otherwise its screen, cleaned of terminal noise; a pi started outside Reflex is found by its folder and session name). Opening a session clears its notifications. |
-| **Resume** | Earlier Claude, pi and Codex sessions (from their own session files) and Claude background sessions (`claude agents`) come back into herdr: ⏎ resumes or attaches, ⌘⏎ forks. Jev may offer one when a request clearly continues it — only when sure, and never over a live session (both proved). A background session nobody is watching notifies you when it finishes. Agents herdr-core lost — to a restart, a lost holder or a crash, not ones you quit or closed — stay in the rail under **Stopped**: **Resume** brings the session back in a new terminal (one started outside Reflex: its folder's latest), × forgets it. |
-| **Terminals** | A real terminal on any agent (SwiftTerm, attached through herdr): full colour, keys and resizing go straight to its TUI. ⌘⌫ clears the line, ⌘← / ⌘→ go to its start and end, ⇧⏎ starts a new line in Claude Code and ⌃⏎ steers it, and ⌥ with an arrow, Home, End or ⌦ reaches the agent (pi's ⌥↑ brings back a queued message), as in Ghostty. ⌘-click opens a link, written out or OSC 8. ⌘V with an image (a screenshot, a file copied in Finder) pastes its path, which the agent reads as an image. One window per session. herdr gives a terminal to one attached client at a time: while another window or another Mac has it, the window shares it — shown live, and what you type goes in too (through herdr's API), while the other sets the size. **Take Over** makes this one the attached one; taken from, it goes back to sharing; the button in its header hands it over. A herdr-core agent's terminal is the core's stream straight into the window, with no client process in between: any number of windows, Macs and the phone see it and type into it at once, and the one you last typed in, resized or focused sets its size (no Take Over needed); if the core restarts for an update, the window reattaches by itself. Ghostty themes with light and dark slots, Geist Mono when installed. |
-| **Phone** | ⋯ on the rail → *Take Reflex with You*: a QR code that works once and expires in ten minutes. On the phone: your agents, their questions with big answer buttons, updates, and a live terminal you can type into (keys for esc, tab, arrows, ⏎, ^C, ctrl). The terminal takes the phone's size, so the agent lays out for it instead of wrapping, and is drawn cell by cell (box drawing, wide characters and symbols line up); swipe to scroll Claude's or pi's own screen, or a shell's scrollback. While your Mac's window has the terminal it keeps the Mac's size, and **Fit to phone** takes it. Light, dark or system. |
-| **Other Macs** | Agents on your other Macs show up with this Mac's, in the rail, the inbox, the Ask bar and terminals, tagged with the machine (`work: ~/project`). Add a Mac in Settings → Machines (or the optional onboarding step): type its SSH host, **Test** says what's in the way — Remote Login off or limited to some users, no key yet, a host key never seen, asleep or off the tailnet, herdr missing — and **Add** saves it with `herdr machine add`, the same saved machines herdr's own sidebar uses; Reflex keeps an SSH tunnel to each enabled one through your own `~/.ssh/config`, keys and agent (Tailscale works: `ProxyCommand tailscale nc %h %p`) and reconnects when it drops. They wear the machine's name in lists and a badge on their dots, dimmed while its tunnel reconnects; Settings → Machines lists herdr's machines and how each is connected. **Remove…** on either backend's row asks before forgetting its saved connection; the agents and terminals keep running on that Mac, and it can be added again later. You can send them requests, answer their questions and open their terminals. Images in a request, or pasted into one of their terminals, are copied to that Mac first (over the same SSH, into its temporary folder), since its agent can only read its own files. Their folders and earlier Claude, pi and Codex sessions join the search and `/resume`, wearing the machine's name: Reflex reads them over the same SSH (its folder scan runs there under the same roots, relative to that Mac's home; session files are read at their start and end, only when they change; nothing is installed there). ⏎ on one starts or resumes it in that Mac's herdr. A request goes to this Mac's folders unless you start it with `@work`, which keeps it — and Jev's candidates — on that Mac. Machines herdr-core added (`hc machine add`, or Settings → Machines while new sessions start in herdr-core) need no tunnel of Reflex's: the core dials them over your ssh, their terminals join its list (`work/t7`), and Reflex reads their folders and sessions and puts images there through the core. |
-| **Sandboxes** | With the [instabox](https://instabox.sh) CLI signed in, the box button in a terminal's header moves its claude, pi or codex session to a new instabox box (or any machine herdr-core reaches), keeping the conversation. The agent brings what its work stands on — this project, other repositories and their worktrees, a document from Downloads, notes and scratch folders, each at the same `~` path there — with the bundled `reflex` skill, then asks to move; your click was the OK. Reflex copies the conversation while the agent is still here, closes it between turns, sends the last lines, resumes it there and turns its window into the new one: the window says what it's doing throughout. The box starts from your **template**, a private snapshot in your own instabox account that your agent builds once from this Mac's setup (each local pi package becomes its published one; mcporter's commands and supercomputer get installed; no keys go in), and Reflex tells you when a file it was built from changes; Settings → Machines sets its size (2 to 32 vCPUs). A box stays up while its agents work or you type in its terminal: Reflex keeps renewing its time, and pauses it after 15 idle minutes (10 minutes for lanes) — even if an agent is waiting on your answer or an idle window is open — with its memory and programs kept. Waiting prompts stay in the inbox and rail; answering one or opening its terminal automatically resumes the box right where it left off. An agent can also ask on its own (`reflex move self --to NAME`): you approve it in its window, or let Settings → Machines approve them. `@instabox` in the Ask bar starts a session on a new box, and *Start new sessions on* makes it the default. |
-| **Lanes and pausing** | An agent that wants work kept apart (several agents at once, a heavy loop) can give it a lane, an instabox box of its own: `reflex lane new NAME --repo DIR`. Made from an instabox box, a lane is a fork of it, with every repository, dependency and build already there, in seconds; from a Mac it's a new box with the repository copied. It's the agent's call, and a lane is a machine like any other, so the agent can start a few agents there (`hc run --on lane-NAME`), each in its own worktree. They show up in the rail, the inbox and Settings → Machines. `reflex lane fetch NAME` brings every branch the lane made back into the repository it came from, and `reflex lane rm NAME` refuses while anything there isn't fetched, pushed or committed. An agent on a box with no instabox login asks the Reflex that moved it, which makes the lane with its own. Any sandbox card in Settings → Machines can **Pause** (an instabox box: its programs kept, only its disk costs) or **Turn Off**, and **Pause All** does every one; each stays down until you Resume it. |
-| **Between machines** | Any session moves between any two machines Reflex reaches — this Mac, your other Macs, an instabox box — through the Mac doing the move, which only needs to reach both: the box button offers *Move to This Mac* for a session elsewhere, and Settings → Machines → *Move every session* moves a whole Mac's work (retiring one: from the Mac you keep, move everything off the old one). The agent says what its work needs besides its project (`reflex move self --to NAME PATH...`: other repositories, worktrees, files from Downloads) and Reflex copies it from wherever it is, each to the same `~` path. A moved session keeps a line home over herdr-core's ssh link — from a sandbox behind NAT too: `reflex home fetch PATH` copies a file it finds missing from the Mac that moved it (you allow it in its window, or Settings does), `reflex home ls` looks, `reflex home machines` lists where it can go. Open In reaches another machine's folder too: a shell there in Ghostty, Terminal, iTerm or Warp, or VS Code, Cursor or Windsurf over ssh. |
-| **Keep awake** | While agents work (or always), the Mac doesn't idle-sleep; on battery below 20% (adjustable) it lets go. |
+## Quick Start
 
-## Requirements
+**Option 1 — Download the signed Mac app**
 
-- An Apple Silicon Mac on **macOS 26** or later.
-- [herdr-core](https://herdr.dev/core/) 0.1.14+ (`hc`): new sessions start
-  there by default. Agents report their own status to it (OSC 7501, the
-  Program Status Protocol): Claude Code and pi do; Codex doesn't yet, so it
-  shows without a status (working, done, its questions) until it does — the
-  core never guesses from the screen. (Claude Code 2.1.321 first asks the
-  terminal whether it listens, and after `claude --resume` that goes
-  unanswered, so it says nothing through 7501 and turns a glyph in its
-  window title instead; Reflex reads working and idle off that glyph.) Reflex starts Claude and pi with a
-  session id it chose (`--session-id`), so their question cards and earlier
-  sessions line up from the first moment; a Claude you start yourself is
-  matched through `~/.claude/sessions/<pid>.json` once it has a session.
-- [herdr](https://herdr.dev) 0.9+ is optional: agents running there stay
-  listed, and you can still answer, open and close them, while you move over.
-  Settings → Setup → *Move from herdr* moves them: between turns, each ends in
-  herdr and resumes the same conversation in herdr-core, in the same folder and
-  on the same Mac (an agent still working moves once its turn ends). Settings →
-  Projects → *New sessions start in* picks herdr again. It needs
-  its agent integrations (`herdr integration install claude && herdr
-  integration install pi`). Reflex does not ship herdr-core, herdr or
-  jev-fabric: its setup has an Install button for each, which runs that
-  tool's own installer (it verifies its download and puts one binary in
-  `~/.local/bin`).
-- At least one agent: [Claude Code](https://claude.com/claude-code), Codex, pi, …
-- For routing: jev-fabric and a System One provider key (TypeSafe's Jev by
-  default, stored in your Keychain). Settings → Routing also
-  offers OpenRouter, Vercel and [SubQ Snap](https://docs.subq.ai/), which needs
-  jev-fabric 0.7 or later; each provider keeps its own key. Setup shows the
-  jev-fabric version you have and offers **Update** when a newer release is
-  out or the provider needs one. Without them everything else works and you
-  pick where requests go.
-- Updates: once at launch and then daily, Reflex checks for newer herdr-core,
-  herdr and jev-fabric releases (their `latest.json`, GitHub's latest
-  jev-fabric) next to its own. One that's out shows like a Reflex update: a
-  dot on the menu bar icon, a row in the menu bar panel, a button on the rail,
-  and **Update** in Settings → Setup. herdr-core updates with `hc update`,
-  which restarts the core in place: its terminals, and your agents, keep
-  running. herdr updates with `herdr update`, but its running server
-  keeps the old version until it restarts, and restarting stops every agent
-  (herdr resumes the ones it can). So Reflex offers **Restart herdr…** and asks
-  first; it never restarts herdr by itself.
-- For the phone: [Tailscale](https://tailscale.com) on the Mac and the phone
-  (the Mac app, Homebrew or a headless `tailscaled` all work).
+Grab the latest notarized DMG from [GitHub Releases](https://github.com/monotykamary/reflex/releases/latest) (or [reflex.farm](https://reflex.farm/)), open it, and drag **Reflex** to Applications.
 
-## Build and run
+**Option 2 — Build from source**
 
-Building also needs [Bun](https://bun.sh) 1.4 (`curl -fsSL https://bun.sh/install | bash`)
-and Xcode / Swift 6 with its Metal Toolchain (SwiftTerm compiles a shader:
-`xcodebuild -downloadComponent MetalToolchain`).
+Requires an **Apple Silicon Mac on macOS 26+**, [Bun](https://bun.sh) 1.4+, and Xcode / Swift 6 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 
 ```sh
-scripts/build-app.sh          # reflexd + Reflex.app → build/Reflex.app
+scripts/build-app.sh          # builds reflexd, reflex-keys & Reflex.app → build/Reflex.app
 open build/Reflex.app
 ```
 
-The first run walks you through it: herdr and its integrations, connecting
-Jev (and trying a request without sending anything), the folders to index,
-⌥⌥ and the edge. Every check also lives in Settings → Setup.
+On first launch, onboarding walks you through installing `herdr-core`, connecting a System 1 provider (optional), picking project roots, and setting up `⌥⌥` and the edge rail. Everything can be revisited anytime in **Settings → Setup**.
 
-### A release
+---
+
+## Say What. Reflex Finds Where.
+
+<p align="center">
+  <img src="docs/assets/routing.svg" alt="System 1 routing pipeline: Ask bar to candidates to Jev to herdr-core terminal" width="100%" />
+</p>
+
+Double-tap **`⌥` (Option)** anywhere and start typing:
+
+- **Short keywords** instantly search live sessions (most recently used first), earlier conversations, and git repos. Press **`⏎`** to jump straight into a terminal or start a new session in a folder.
+- **A sentence or task** becomes a routed request: Reflex ranks live sessions, nested repos, multi-repo parent folders, and earlier conversations, then asks System 1 to score them.
+- **Unsure? It asks.** Below the confidence threshold (60%), nothing is sent on its own — Reflex highlights its best guess for you to confirm, and remembers your corrections locally.
+
+| Shortcut / Prefix | What it does |
+|---|---|
+| `⌥⌥` | Open or hide the Ask bar (unsent drafts stay put until `Esc`) |
+| `⏎` / `⌘⏎` | Send in the background / send and open the terminal window |
+| `⇧⏎` or `⌥⏎` | Insert a newline in multi-line requests (`Tab` / `⌃N` / `⌃P` pick rows) |
+| `/claude`, `/codex`, `/pi`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
+| `@work`, `@mini`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
+| Paste or drop images | Jev routes on your text; images are copied over SSH when needed and delivered directly to the agent |
+
+---
+
+## What It Does
+
+### Meniscus Edge Tab, Rail & Menu Bar
+- **Live agent beads** sit on a slim liquid-glass tab at your right screen edge: spinning blue rings for working agents, pulsing amber for questions waiting on you, green for done.
+- **Peek cards** bud out next to waiting agents — answer numbered prompts, Claude's multi-select `AskUserQuestion`, and folder-trust menus with **`1` `2` `3`** right from the edge or your phone.
+- **Inbox & Stopped recovery** collect questions first, then clean updates from each agent's session files. Agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
+- **Prefer a clean edge?** Switch to **Menu Bar mode** in *Settings → Edge & Rail* for live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.
+- **Keep awake** prevents idle sleep while agents are working (releasing automatically on low battery).
+
+### Terminal-Native `herdr-core` Windows
+- Real **SwiftTerm** terminals streaming directly from `herdr-core` — full 24-bit color, Ghostty light/dark themes, Geist Mono, `⌘`-click OSC 8 and wrapped file links, `⌘V` image path pasting, and familiar Ghostty shortcuts (`⌘⌫`, `⇧⏎`, `⌃⏎`, `⌥↑/↓`).
+- **Zero-contention multi-viewer sizing**: open the same live terminal on multiple Macs and your phone simultaneously; whichever surface you focus, resize, or type in cleanly owns the size, with zero resize flicker.
+- **Seamless updates**: `hc update` restarts `herdr-core` in place without dropping your running agents or windows.
+
+### Permission Guard (Thin-Wall Intent Policy)
+Stop babysitting routine `bun test` and read-only prompts while staying completely in control:
+- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi**, and **opencode** (plus a TUI watcher for **Codex**).
+- **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
+- **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex gate log`.
+
+### Other Macs, Cloud Sandboxes & Parallel Lanes
+- **Other Macs**: add any Mac over SSH in *Settings → Machines* (`hc machine add`). Remote agents, folders, and past sessions merge into your rail, Ask bar, and `/resume`, tagged with the machine name (`@mini`, `@studio`).
+- **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, or Codex session between Macs or to an [Instabox](https://instabox.sh) / Boat cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
+- **Smart auto-pause**: sandboxes build from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes). Waiting questions stay in your rail — answering one wakes the box right where it left off.
+- **Parallel lanes & `reflex home`**: agents can fork an isolated box in seconds (`reflex lane new`), bring branches back (`reflex lane fetch`), and pull missing files from your Mac over `reflex home fetch`.
+
+### Phone, Remote Desktops & Hardware Passthrough
+
+<p align="center">
+  <img src="docs/assets/remote-voxl.svg" alt="Phone and voxl remote desktop streaming with camera and microphone passthrough over Tailscale HTTPS" width="100%" />
+</p>
+
+Scan a one-time 10-minute QR code (*⋯ → Take Reflex with You*) over private **Tailscale Serve HTTPS** — no App Store install, no third-party relay:
+
+- **Mobile agent control**: answer questions with large tap buttons, manage sessions (including two-step **Close session** from both the Agents list and session menu), and type into an **xterm.js 6.0 WebGL** terminal with **Code Keys** (5-row programmer keyboard) and **Optimistic Echo** for snappy typing over high-latency links.
+- **Direct-tab 60 fps desktops (`voxl`)**: stream any of your Macs or Instabox Linux desktops straight from each Mac's own Tailscale HTTPS origin using single-use 60-second bootstrap grants (zero hub hairpinning, survives the hub Mac sleeping). Tuned out of the box to x264 High Profile (`CRF 18`, still paint-over `CRF 12`).
+- **Two-way mic & camera passthrough**: **Reflex Camera** ships as a native macOS `CMIOExtension` (`NV12 720p30`) and **BlackHole 2ch** handles audio loopback without rebooting — letting you pass your phone's mic and camera straight into macOS Google Meet, Zoom, or FaceTime.
+- **Built for Android & MagicOS Desktop Mode**: compact portrait bottom dock, non-overflowing Mac `⌘`/`⌃` keyboard toggle, Hold Keys bar (Homerow, modifiers, arrows), and **Pointer Lock cursor capture** so MagicOS/Android screen edges stop stealing macOS's menu bar and Dock.
+
+### Harness Profiles & Live Usage (`reflex-keys`)
+Keep work and personal subscriptions cleanly separated as named profiles (`claude[work]`, `codex[personal]`, `agy[tom]`) while sharing your repos, SSH, and git config:
+- **`reflex-keys`** elects a single lease holder per profile (proven with `gdp-wired`) to refresh rotating OAuth tokens proactively and push fresh access tokens to your other Macs and sandboxes — no more cross-machine logouts.
+- Live read-only **5-hour and weekly usage bars** in *Settings → Profiles*. See [docs/profiles.md](docs/profiles.md) for details.
+
+---
+
+## Architecture & Formal Proofs
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Reflex architecture: Swift app and mobile web UI over reflexd pure proven core and backend adapters" width="100%" />
+</p>
+
+Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `size-policy.ts`, `voxl-policy.ts`) import **no IO**. Every state transition passes through one actor (`core.step(State, Msg) → (State, dispatches)`), and core safety invariants are checked in `daemon/laws/` with `gdp-wired` (`cd daemon && bun run laws` → `ALL LAWS PROVEN`):
+
+<details>
+<summary><strong>Proven invariants (gdp-wired)</strong></summary>
+
+- **Scheduling (`core.ts`)**: `fired_are_ripe`, `kept_are_unripe`, `fire_partitions`, `cancel_removes`, `tick_runs_ripe`, `tick_keeps_unripe`, `enqueue_runs_nothing`, `answer_runs_nothing` — scheduled dispatches run once when due, never after cancellation, and only the clock fires them.
+- **Inbox (`core.ts`)**: `new_blocked_agent_asks`, `finished_turn_reports`, `answered_question_clears`.
+- **Routing safety (`route.ts`, `folders.ts`)**: `unsure_target_never_acts`, `unsure_folder_never_acts`, `unsure_resume_changes_nothing`, `live_session_beats_resume`, `rank_is_bounded` — when Jev is unsure Reflex always asks; old sessions never supersede a live fit; candidate lists stay bounded.
+- **Multi-viewer terminal size ownership (`size-policy.ts`)**: read-only repaints and sub-cell layout jitter never steal size ownership from an active viewer.
+- **Desktop sidecar & reverse-proxy access (`voxl-policy.ts`)**: enforces auth, same-origin CSRF, valid machine IDs, per-launch secrets, loopback upstreams, and bounded crash backoff.
+- **Single-holder OAuth leases (`keys/`)**: prevents concurrent refresh-token collisions across machines.
+
+*Trust boundary*: the laws cover `reflexd`'s pure policy and `reflex-keys`; `herdr-core`, Jev, harnesses, Bun, and the IO shell (`main.ts`) are runtime assumptions verified by integration tests.
+
+</details>
+
+---
+
+## Security & Privacy
+
+- **Authenticated everywhere**: every `/api/*` and WebSocket call requires a bearer token or `HttpOnly; SameSite=Lax` session cookie. The Mac app generates a fresh token per launch; phones pair via a 10-minute one-time QR code (never embedding permanent tokens in URLs), and remote direct-tab launches use 60-second single-use `?g=` grants atomically unlinked on first read.
+- **Private by default**: phone and desktop remotes bind over your private **Tailscale** WireGuard tailnet with automatic Tailscale Serve HTTPS. Local Wi-Fi is opt-in only with an explicit warning.
+- **Zero telemetry, local data**: routing memory (`memory.json`), session index (`sessions.tsv`), and pasted images stay on your Mac.
+- **Transparent model context**: System 1 routing sends only your text and a short candidate summary (never images). Run `POST /api/explain` to inspect the exact payload.
+
+---
+
+## Requirements
+
+| Requirement | Notes |
+|---|---|
+| **Mac** | Apple Silicon Mac running **macOS 26** or later |
+| **Terminal backend** | [herdr-core](https://herdr.dev/core/) 0.1.14+ (`hc`, one-click Install & auto-update checks in *Settings → Setup*). Legacy [herdr](https://herdr.dev) 0.9+ stays supported with one-click *Move from herdr* migration. |
+| **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, agy, opencode, amp, or Grok |
+| **System 1 routing** *(optional)* | `jev-fabric` + a key for TypeSafe Jev, OpenRouter, Vercel, or SubQ Snap (stored in Keychain). Without it, everything else works and you pick targets manually. |
+| **Phone & remote desktops** *(optional)* | [Tailscale](https://tailscale.com) on Mac and phone; `voxl-server` (`brew install x264 opus pkgconf esbuild && cargo install voxl-server`) and BlackHole 2ch for desktop + mic streaming. |
+
+---
+
+## Developer Reference
+
+<details>
+<summary><strong>Testing</strong></summary>
 
 ```sh
-scripts/release.sh            # ad-hoc signed DMG: runs on this Mac; checks the
-                              # app under the hardened runtime
-DEVELOPER_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=reflex \
-  scripts/release.sh          # signed, notarized and stapled build/Reflex-<version>.dmg
+cd daemon && bun run check        # TypeScript typecheck + gdp-wired laws + all unit/integration tests
 ```
 
-`NOTARY_PROFILE` is a notarytool keychain profile
-(`xcrun notarytool store-credentials reflex --apple-id … --team-id …`).
+Additional targeted harnesses in `scripts/`:
+- `scripts/test-terminal-links.sh` — macOS SwiftTerm link-padding & OSC 8 regression tests (run `scripts/prepare-swiftterm.sh` before invoking `swift build` / `swift test` directly).
+- `python3 scripts/test-agent-status.py` — `herdr` status adapter against a disposable socket.
+- `python3 scripts/test-core.py` & `python3 scripts/test-core-daemon.py` — `herdr-core` adapter & live `reflexd` end-to-end tests against a disposable core.
+- `scripts/test-corelink.sh`, `scripts/test-resize.sh`, `scripts/test-phone-open.sh`, `scripts/test-size-ownership.sh`, `scripts/test-machine-removal.sh` — streaming, resize, concurrent phone viewer, and machine lifecycle regressions.
+- `scripts/test-gate-hooks.sh`, `scripts/test-instabox.sh`, `scripts/test-optimistic-echo.sh`, `scripts/test-profiles-choices.sh` — Permission Guard hooks, Instabox sandboxes, optimistic typing, and harness profiles.
+- `REFLEX_PROFILE=<dir> build/Reflex.app/Contents/MacOS/Reflex` — launch an isolated clean-slate profile (`REFLEX_PATH=/usr/bin:/bin` simulates a fresh machine).
 
-### Testing
+</details>
 
-- `scripts/test-terminal-links.sh` — macOS regression tests for padded and
-  wrapped file paths, URLs, OSC 8 links, and native ⌘-hover underlines. The build
-  and test scripts apply `scripts/patches/swiftterm-link-padding.patch` to the
-  pinned SwiftTerm 1.20.0 checkout: its implicit path matcher otherwise includes
-  Pi's end-of-row spaces in the link. Use `scripts/prepare-swiftterm.sh` before
-  invoking `swift build` or `swift test` directly; preparation is idempotent
-  and stops if the patch no longer matches the dependency.
+<details>
+<summary><strong>Building a Signed Release</strong></summary>
 
-- `cd daemon && bun run check` — types, then `bun test tests`: every law
-  proven (`ALL LAWS PROVEN`; `bun run laws` prints the table), and the tests
-  below. `scripts/build-app.sh` runs it before every daemon build.
-- `daemon/tests/screens.test.ts` — the answers read off captured Claude Code
-  screens (numbered, multi-select, review, arrow menu, idle); whether a sent
-  prompt sits typed but unsent in the agent's input box, or never arrived
-  (both are put right after sending); which herdr an agent on another Mac is
-  reached through, its agents kept while the tunnel reconnects, and places
-  there (`work:/Users/you/VCS/app`): their machine, path, how Jev reads them
-  and which a request scoped to one machine may start in; earlier sessions by
-  harness. Held to what the Bend daemon printed for the same cases
-  (`daemon/tests/golden`).
-- `python3 scripts/test-agent-status.py` — the real status adapter
-  (`daemon/src/herdr.ts`) against a disposable socket (needs Bun, not herdr or
-  a live agent).
-  Checks `agent.get {target}` and its response shape: unlike `pane.get`, this
-  advances background launches to readiness without opening a terminal.
-- `python3 scripts/test-core.py` — the herdr-core adapter (`daemon/src/hc.ts`,
-  `daemon/src/term.ts`) against a real, disposable core (its own `HC_SESSION`
-  and state, never yours) with fake agents that report OSC 7501: which
-  terminals are agents and what they are, status words, sessions from labels
-  and from Claude's session file, a prompt refused while starting or blocked,
-  keys, reads, a start and a close, and which backend each pane id goes to;
-  then the core is stopped and started: which agents it lost are stopped
-  (a kept terminal given a new shell, a finished one), and which aren't (an
-  agent you quit, an exit, a kill, one brought back by name or session).
-- `python3 scripts/test-core-daemon.py` — the real reflexd on a disposable
-  core with no herdr anywhere: its API lists the core's agents, a prompt is
-  answered, pi starts with the session id Reflex chose (no request: nothing
-  reaches a model), closing it ends it, and its session resumes in the core
-  (what moving an agent from herdr does once herdr has closed it); then the
-  core loses it in a stop and start, `/api/stopped` lists it, and resuming it
-  and closing the lost one brings it back.
-- `scripts/test-corelink.sh` — the app's stream client (`CoreLink.swift`) on a
-  disposable core: framed calls, the first paint, typing, resizing, flow
-  control past the first 256 KiB, a reattach; then the phone's viewer
-  (`PhoneLink.swift`) asked as reflexd asks it. Needs the app built once.
-- `scripts/test-machine-removal.sh` — portable regression for removing saved
-  herdr and herdr-core machines: exact profile IDs, disconnected/disabled machines,
-  failure recovery, tunnel cleanup and stale list responses. Uses disposable fake
-  CLIs; never connects to a real machine or changes your saved profiles.
-- `scripts/test-phone-open.sh` — macOS regression for concurrent phone-terminal
-  opens: shared attachment, active-viewer upgrade, failure recovery and reopen.
-  Uses the real opening code with a controlled core; no live agents or app build.
-  A watchdog off the main thread catches a completed-task loop freezing the UI.
-- `scripts/test-size-ownership.sh` — portable regression for two machines viewing
-  one terminal: only typing, focus, or resizing transfers control. Read-only
-  repaints cannot take it back; screen refreshes coalesce during resize bursts
-  and stale async paints are discarded. Runs the real session lifecycle against
-  a controlled core.
-- `scripts/test-resize.sh [command]` — a window's view of a full-screen
-  program (pi by default) on a disposable core, drawn into SwiftTerm as the
-  app draws it: after resizes, a reattach over an older frame, another
-  window taking the size (this one follows at it, then takes it back) and
-  that window leaving, the view must match the core's screen row for row.
-  These four take `REFLEX_TEST_HC=/path/to/herdr-core` when `hc` isn't on PATH.
-- `REFLEX_PROFILE=<folder> build/Reflex.app/Contents/MacOS/Reflex` — Reflex as
-  a new user meets it: its own settings, support folder, Keychain entry and
-  port. Add `REFLEX_PATH=/usr/bin:/bin` to see it with nothing installed.
+```sh
+# Ad-hoc local DMG (hardened runtime check on this Mac)
+scripts/release.sh
 
-### Daemon only
+# Signed, notarized, stapled DMG + signed Sparkle appcast (site/appcast.xml)
+DEVELOPER_ID="Developer ID Application: Name (TEAMID)" \
+  NOTARY_PROFILE=reflex \
+  scripts/release.sh
+```
+
+Store `NOTARY_PROFILE` once with `xcrun notarytool store-credentials reflex --apple-id … --team-id …`. Set `PUBLISH=1` (or run `gh release create`) to publish the DMG to GitHub Releases, then push `site/appcast.xml` so Reflex clients receive the Sparkle update.
+
+</details>
+
+<details>
+<summary><strong>Daemon-Only Mode & Environment Variables</strong></summary>
 
 ```sh
 scripts/build-app.sh --daemon
@@ -210,137 +209,47 @@ REFLEX_TOKEN=dev REFLEX_SCAN=$PWD/scripts/reflex-scan.sh \
 curl -H 'authorization: Bearer dev' localhost:47823/api/state
 ```
 
-| Variable | Default | |
+| Variable | Default | Purpose |
 |---|---|---|
-| `REFLEX_PORT` / `REFLEX_BIND` | `47823` / `127.0.0.1` | the app picks the bind for the phone remote |
-| `REFLEX_TOKEN` | generated (printed once) | bearer token for every `/api/*` call |
-| `REFLEX_CORE_SOCKET` / `HC_SESSION` | `~/.local/state/herdr-core/default/default.sock` | herdr-core (the app works it out as the core does: `HC_SOCKET`, its config, `XDG_RUNTIME_DIR`) |
-| `REFLEX_BACKEND` | `core` | where new sessions start: `core` or `herdr` |
-| `REFLEX_HERDR_SOCKET` / `HERDR_SESSION` | default herdr session | herdr, for agents still running there |
-| `REFLEX_HARNESS` | `claude` | agent for new sessions |
-| `REFLEX_THRESHOLD` | `6000` | how sure Jev must be to act alone (basis points; the app fixes it at 60%) |
-| `REFLEX_ROOTS` / `REFLEX_SCAN_DEPTH` | `~/VCS` / `6` | where the folder index looks for git repos, and how deep |
-| `REFLEX_FOLDERS_FILE` | — | extra folders to index, one per line |
-| `REFLEX_JEV` | `jev-fabric` | the jev-fabric binary |
-| `REFLEX_DATA` | `~/Library/Application Support/Reflex` | usage history, earlier sessions, pairing |
+| `REFLEX_PORT` / `REFLEX_BIND` | `47823` / `127.0.0.1` | Listen port and bind address |
+| `REFLEX_TOKEN` | generated (printed once) | Bearer token for `/api/*` and WebSockets |
+| `REFLEX_CORE_SOCKET` / `HC_SESSION` | `~/.local/state/herdr-core/default/default.sock` | `herdr-core` control socket |
+| `REFLEX_BACKEND` | `core` | Backend for new sessions (`core` or `herdr`) |
+| `REFLEX_HERDR_SOCKET` / `HERDR_SESSION` | default herdr session | Legacy `herdr` socket |
+| `REFLEX_HARNESS` | `claude` | Default harness for new sessions |
+| `REFLEX_THRESHOLD` | `6000` | Auto-route confidence threshold in basis points (60%) |
+| `REFLEX_ROOTS` / `REFLEX_SCAN_DEPTH` | `~/VCS` / `6` | Folder index roots and scan depth |
+| `REFLEX_FOLDERS_FILE` | — | Extra folder paths to index (one per line) |
+| `REFLEX_JEV` | `jev-fabric` | Path to `jev-fabric` binary |
+| `REFLEX_DATA` | `~/Library/Application Support/Reflex` | Memory, session index, grants, and pairing state |
 
-### API
+</details>
 
-`GET /api/state` · `POST /api/route {text, dry?, memory?, harness?, profile?}` · `POST /api/candidates {text, harness?, profile?, memory?, machine?}` ·
-`POST /api/explain {text}` · `POST /api/send {pane, text}` ·
-`POST /api/spawn {cwd, kind?, profile?, text}` · `POST /api/resume {cwd, kind, profile?, session, mode, text}` (mode `resume`, `fork`, `attach` or `continue`: the folder's latest) ·
-`POST /api/answer {item, key}` · `POST /api/dismiss {item}` · `POST /api/note {pane, agent, title, body}` ·
-`GET /api/pane?id=&lines=&format=ansi` · `POST /api/keys {pane, key}` · `POST /api/text {pane, text}` ·
-`POST /api/focus {pane}` · `POST /api/close {pane}` · `GET /api/stopped` · `GET /api/folders?q=&machine=` · `GET /api/sessions` ·
-`POST /api/reindex {machines?}` · `POST /api/cancel {id}` · `GET /api/jev/ping` · `GET /api/health` · `POST /api/pair {code}`.
-A folder or earlier session on another Mac has the path `<machine>:<path>`
-(`work:/Users/you/VCS/app`): `spawn` and `resume` start it on that Mac, through
-herdr-core when the core has added it (else that Mac's herdr).
-`machine` scopes routing to one Mac (`""`, the default: every live session, and
-this Mac's folders and earlier sessions); `/api/folders` takes `.` for this Mac
-only, and every Mac's without it.
-`profile` is a harness profile's name (`reflex profile`: `tom` for
-`claude[tom]`; none for your own): a session started or resumed in herdr-core
-runs through `reflex profile run` (a bare harness gets that machine's default
-profile) and is labelled `reflex.profile`; agents, stopped agents and earlier
-sessions carry `profile` when they have one, and `/api/candidates` with a
-profile offers only that profile's sessions.
-Every call except health and pair needs the token.
+<details>
+<summary><strong>HTTP & WebSocket API</strong></summary>
 
-## How routing works
+All endpoints except `/api/health` and `/api/pair` require bearer or session-cookie auth:
 
-1. **Candidates are built deterministically.** Live agents come from herdr
-   (kind, folder, state, title, last lines of output). Folders come from the
-   index (`scripts/reflex-scan.sh`: every git repo under your roots with its
-   description, recent commit subjects, branch, activity age and how often you
-   started sessions there; and their parents: a plain folder holding two or
-   more repos, like `~/VCS/work/acme`, described by what it holds, for work that
-   spans them; past twelve it is a collection, offered only when named or
-   matched), ranked by `daemon/src/folders.ts`: folders you name
-   (or the start of whose name you write) are pinned first, the best match on
-   top, then lexical matches, then recent activity. A joined word is one name:
-   `pi-fabric` names pi-fabric, not every `pi-*` folder. Earlier conversations are ranked the same
-   way. At most 8 folders, 12 agents and 5 earlier conversations are offered.
-2. **What you did before.** The app adds a few lines: where your last requests
-   went, and your corrections for similar requests.
-3. **One Jev call, typed questions:** `target` (which live session, or new),
-   `folder`, `resume` (does it continue an earlier conversation).
-4. **Typed answer → decision** (`daemon/src/route.ts`): every key maps back to a
-   candidate, or the request waits for you. The harness for a new session is
-   the one you name in the text, otherwise your default.
+- **State & routing**: `GET /api/state` · `WS /ws/state` · `POST /api/route {text, dry?, memory?, harness?, profile?}` · `POST /api/candidates {text, harness?, profile?, memory?, machine?}` · `POST /api/explain {text}` · `POST /api/cancel {id}` · `GET /api/jev/ping`
+- **Sessions & terminals**: `POST /api/send {pane, text}` · `POST /api/spawn {cwd, kind?, profile?, text}` · `POST /api/resume {cwd, kind, profile?, session, mode, text}` · `POST /api/answer {item, key}` · `POST /api/dismiss {item}` · `POST /api/note {pane, agent, title, body}` · `GET /api/pane?id=&lines=&format=ansi` · `WS /ws/term?pane=&cols=&rows=` · `POST /api/keys {pane, key}` · `POST /api/text {pane, text}` · `POST /api/term` · `POST /api/focus {pane}` · `POST /api/close {pane}` · `GET /api/stopped` · `GET /api/folders?q=&machine=` · `GET /api/sessions` · `POST /api/reindex {machines?}`
+- **Desktops, camera & auth**: `GET /api/desktops` · `POST /api/desktops/launch {machine}` · `POST /api/desktops/start {machine, readOnly?}` · `POST /api/desktops/stop {machine}` · `GET /api/desktops/stats?machine=` · `GET|POST /api/desktops/settings` · `WS /ws/cam?role=source|sink` · `/desktop/<machine>/*` · `POST /api/upload` · `POST /api/auth/grant` · `POST /api/pair {code}` · `GET /api/health`
 
-Try it without sending anything: `POST /api/route {"text": "...", "dry": true}`
-returns the decision; `POST /api/explain` returns the exact Jev request.
+Remote paths use `<machine>:<path>` (e.g. `studio:/Users/you/VCS/app`). `profile` selects a harness profile (`claude[work]` → `profile: "work"`).
 
-## Laws
+</details>
 
-`cd daemon && bun run laws` proves every law in `daemon/laws/` with gdp-wired
-and prints `ALL LAWS PROVEN` only when each one is proven and checked by its
-kernel, each law's broken variant (the bug it rules out) is refused, and each
-rule agrees with the code it describes (`fun.compare` over every combination
-of what a decision reads, `rule.compare`, or the rule run beside `core.step`
-on random messages). The rules are the pure functions in `daemon/src`
-(`core.ts`, `route.ts`, `folders.ts`) as gdp-wired states them; laws about
-pending dispatches are proven from every state, not only those a run reaches.
-`daemon/tests/laws.test.ts` also checks each law as first stated, on the real
-functions over random inputs:
+<details>
+<summary><strong>Development Notes</strong></summary>
 
-- `fired_are_ripe`, `kept_are_unripe`, `fire_partitions`, `cancel_removes` —
-  scheduled dispatches run exactly when due, once, and a cancelled one never.
-- `tick_runs_ripe`, `tick_keeps_unripe`, `enqueue_runs_nothing`,
-  `answer_runs_nothing` — only the clock runs anything.
-- `new_blocked_agent_asks`, `finished_turn_reports`, `answered_question_clears`
-  — inbox transitions.
-- `unsure_target_never_acts`, `unsure_folder_never_acts`,
-  `unsure_resume_changes_nothing` — when Jev is unsure, Reflex asks; it never acts.
-- `live_session_beats_resume` — a request never resumes an old conversation
-  over a live session that fits.
-- `rank_is_bounded` — Jev is offered at most k folders.
+- Pure logic (`model`, `core`, `route`, `folders`, `past`, `js`, `http`, `str`, `size-policy`, `voxl-policy` in `daemon/src/`) performs zero IO; IO lives in `main.ts`, `hc.ts`, `herdr.ts`, `term.ts`, `term-ws.ts`, `voxl.ts`, `link.ts`, and `host.ts`.
+- `cd daemon && bun run build:linux` builds a standalone `linux-x64` `reflexd` binary.
+- `docs/design.md` documents the **Meniscus** visual language and motion tokens (`app/Sources/Reflex/Design.swift`).
+- Dev hooks (`REFLEX_SHOW=bar|inbox|rail|agents|settings|onboarding|pairing|…`) open any surface directly at launch for screenshots and testing.
 
-The laws cover reflexd's policy. herdr, Jev, the harnesses, Bun and the
-IO shell (`main.ts`) are assumptions. A rule is the decision the code makes,
-written again in gdp-wired's terms; that the code makes it is a test (it
-agrees with the rule on every combination, or on thousands of random runs),
-not a proof.
+</details>
 
-## Security and privacy
-
-- reflexd can type into your agents, so every API call needs a bearer token.
-  The Mac app uses its own token, made fresh each launch.
-- The phone gets its token by trading a one-time code (the QR) that expires in
-  ten minutes; the QR never carries the token. The phone token works only while
-  the phone remote is on; *Sign Out Phones* in Settings replaces it.
-- The phone remote prefers Tailscale (WireGuard-encrypted, and private to your
-  devices). With `tailscaled` in userspace mode reflexd stays on localhost and
-  is reachable from your tailnet only. Without Tailscale it uses your Wi-Fi only
-  when you allow it, with a warning: that traffic is unencrypted.
-- Everything stays on your Mac: routing memory (`memory.json`), the index of
-  earlier sessions (`sessions.tsv`), pasted images (a temporary folder). No
-  telemetry. From your other Macs, Reflex reads their folders and the start
-  and end of their session files over your own SSH, into the same files here
-  (`machines/<machine>.folders`, `sessions.tsv`).
-- Routing sends Jev's provider your request with the short context Jev chooses
-  from: your live sessions' titles and last few screen lines, candidate
-  folders' names, descriptions and recent commit subjects, earlier
-  conversations' titles and last prompts, and where your recent requests went.
-  `POST /api/explain` shows exactly what would be sent. Images never are.
-
-## Development notes
-
-- The pure modules (`model`, `core`, `route`, `folders`, `past`, `js`,
-  `http`, `str` in `daemon/src`) import nothing that does IO; IO lives in
-  `main.ts`, `hc.ts`, `herdr.ts`, `term.ts`, `link.ts` and `host.ts`. One
-  actor owns the state: every change is `core.step`, one message at a time.
-- Text is read as reflexd always read it: by Unicode scalar (lengths, take and
-  drop), with ASCII whitespace and ASCII lower case, and counters wrap at 32
-  bits (`daemon/src/str.ts`).
-- `bun run build:linux` builds a linux-x64 reflexd; `docs/design.md` is the
-  design language.
-- Dev hooks (`REFLEX_SHOW=bar|inbox|rail|agents|settings|onboarding|pairing|…`)
-  open a surface at launch for screenshots and tests.
+---
 
 ## License
 
-[MIT](LICENSE). The JSON reader in `daemon/src/js.ts` is a port of the
-strict-json reader, Apache-2.0 (see `daemon/vendor/strict-json`'s `LICENSE`
-and `PROVENANCE.md`).
+[MIT](LICENSE). The JSON reader in `daemon/src/js.ts` is a port of the strict-json reader, Apache-2.0 (see `daemon/vendor/strict-json`'s `LICENSE` and `PROVENANCE.md`).
