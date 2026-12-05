@@ -1,8 +1,7 @@
 // Reflex Web & Mobile PWA Controller
 // - Cookie + Bearer auth with seamless zero-re-pair upgrade (/api/auth/cookie)
 // - Live /ws/state push + resilient fallback polling
-// - Real-time /ws/term xterm.js 6.0 controller (zero Mac-vs-Phone resize flicker)
-// - 3-mode terminal dock: Agent Composer (with image upload) + Code Keys OSK + Native Keyboard
+// - Real-time /ws/term xterm.js 6.0 controller with optimistic typing & Code Keys OSK
 // - First-class Voxl Mac Desktop Streaming tab & Fullscreen Keyboard Lock viewer
 
 (() => {
@@ -168,7 +167,7 @@
   }
 
   let openPane = ''
-  let inputMode = store.get('reflex.imode', 'compose') // 'compose' | 'osk' | 'sys'
+  let oskOpen = true
   let termCtrl = null
   let oskCtrl = null
   let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
@@ -1619,36 +1618,6 @@
     $('sStatus').textContent = statusParts.join(' · ')
     $('sConnDot').className = 'conn-dot ' + (termConn.live ? 'live' : termConn.label === 'reconnecting' ? 'reconnecting' : '')
     $('sFontLabel').textContent = String(fontSize)
-    renderKeybar()
-  }
-
-  function renderKeybar() {
-    const q = state?.inbox.find((i) => i.pane === openPane && asks(i))
-    const qBtns = q
-      ? q.options
-          .map(
-            (o) =>
-              `<button type="button" class="k num" data-item="${q.id}" data-key="${esc(o.key)}" data-pane="${esc(q.pane)}">${esc(o.key)} ${esc(o.label.slice(0, 14))}</button>`,
-          )
-          .join('') + `<span class="k sep"></span>`
-      : ''
-    const keys = [
-      ['Esc', '\x1b'],
-      ['Tab', '\t'],
-      ['⇧Tab', '\x1b[Z'],
-      ['^C', '\x03'],
-      ['^D', '\x04'],
-      ['^O', '\x0f'],
-      ['^Z', '\x1a'],
-      ['↑', '\x1b[A'],
-      ['↓', '\x1b[B'],
-      ['←', '\x1b[D'],
-      ['→', '\x1b[C'],
-      ['Home', '\x1b[H'],
-      ['End', '\x1b[F'],
-    ]
-    $('keybar').innerHTML =
-      qBtns + keys.map(([lbl, seq]) => `<button type="button" class="k" data-raw="${esc(seq)}">${esc(lbl)}</button>`).join('')
   }
 
   function renderSwitcher() {
@@ -1671,110 +1640,44 @@
   }
 
   function renderSessionDock() {
-    for (const btn of $('inputModeSeg').querySelectorAll('button[data-imode]')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.imode === inputMode))
-    }
+    const dock = $('sdock')
     const body = $('sdockBody')
+    const showBtn = $('kbdShow')
+    const menuBtn = $('sKbdToggle')
     oskCtrl?.destroy()
     oskCtrl = null
 
-    if (inputMode === 'osk') {
-      const host = document.createElement('div')
+    if (!oskOpen) {
       body.innerHTML = ''
-      body.appendChild(host)
-      oskCtrl = window.ReflexKeyboard.create(host, {
-        onData: (seq) => termCtrl?.sendInput(seq),
-        getHaptics: () => kbdHaptics,
-        getPreview: () => kbdPreview,
-        getRepeat: () => kbdRepeat,
-        onAttachImage: () => $('oskFile').click(),
-        onSettings: () => openKbdSheet(),
-        onDismiss: () => setInputMode('compose'),
-      })
-      oskCtrl.setScale(kbdScale)
+      dock.hidden = true
+      showBtn.hidden = false
+      if (menuBtn) menuBtn.textContent = 'Show Code Keys'
       setTimeout(() => termCtrl?.refit(), 60)
       return
     }
 
-    if (inputMode === 'sys') {
-      body.innerHTML = `<div class="live-sys">
-        <span>System keyboard active — type or dictate directly</span>
-        <button type="button" id="sysFocusBtn">Focus</button>
-        <button type="button" id="sysDoneBtn">Hide</button>
-      </div>`
-      $('sysFocusBtn').onclick = () => $('ghost').focus({preventScroll: true})
-      $('sysDoneBtn').onclick = () => {
-        $('ghost').blur()
-        setInputMode('compose')
-      }
-      $('ghost').focus({preventScroll: true})
-      setTimeout(() => termCtrl?.refit(), 120)
-      return
-    }
-
-    // Composer mode (message + image attach)
-    body.innerHTML = `<form class="compose" id="sForm">
-      <input type="file" id="sFile" accept="image/*" hidden>
-      <button type="button" class="attach-btn" id="sAttach" aria-label="Attach image" title="Attach image">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-      </button>
-      <textarea id="sInput" rows="1" placeholder="Message agent…" enterkeyhint="send" autocomplete="off"></textarea>
-      <button type="submit" class="send" id="sSend" aria-label="Send" disabled>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-    </form>`
-
-    const inp = $('sInput')
-    const sendBtn = $('sSend')
-    const autosize = () => {
-      inp.style.height = 'auto'
-      inp.style.height = Math.min(inp.scrollHeight, 120) + 'px'
-    }
-    inp.addEventListener('input', () => {
-      autosize()
-      sendBtn.disabled = !inp.value.trim()
+    dock.hidden = false
+    showBtn.hidden = true
+    if (menuBtn) menuBtn.textContent = 'Hide Code Keys'
+    const host = document.createElement('div')
+    body.innerHTML = ''
+    body.appendChild(host)
+    oskCtrl = window.ReflexKeyboard.create(host, {
+      onData: (seq) => termCtrl?.sendInput(seq),
+      getHaptics: () => kbdHaptics,
+      getPreview: () => kbdPreview,
+      getRepeat: () => kbdRepeat,
+      onAttachImage: () => $('oskFile').click(),
+      onSettings: () => openKbdSheet(),
+      onDismiss: () => setOskOpen(false),
     })
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault()
-        $('sForm').requestSubmit()
-      }
-    })
-    $('sAttach').onclick = () => $('sFile').click()
-    $('sFile').onchange = async (e) => {
-      const file = e.target.files?.[0]
-      e.target.value = ''
-      if (!file) return
-      showTermToast('Uploading image…')
-      try {
-        const path = await uploadImageFile(file)
-        if (path) {
-          inp.value = (inp.value ? inp.value.trimEnd() + ' ' : '') + path + ' '
-          autosize()
-          sendBtn.disabled = !inp.value.trim()
-          inp.focus()
-          showTermToast('Attached ' + leaf(path))
-        }
-      } catch (err) {
-        showTermToast(err.message || 'Upload failed', {bad: true})
-      }
-    }
-    $('sForm').onsubmit = async (e) => {
-      e.preventDefault()
-      const text = inp.value.trim()
-      if (!text || !openPane) return
-      inp.value = ''
-      autosize()
-      sendBtn.disabled = true
-      const a = state?.agents.find((x) => x.pane === openPane)
-      try {
-        await api('/api/send', {pane: openPane, text, label: a ? a.title || leaf(a.cwd) : openPane})
-        showTermToast('Sent')
-      } catch {
-        showTermToast('Failed to send', {bad: true})
-      }
-    }
+    oskCtrl.setScale(kbdScale)
     setTimeout(() => termCtrl?.refit(), 60)
+  }
+
+  function setOskOpen(open) {
+    oskOpen = !!open
+    renderSessionDock()
   }
 
   function renderKbdSheet() {
@@ -1842,15 +1745,9 @@
     }
   }
 
-  function setInputMode(mode) {
-    inputMode = mode
-    store.set('reflex.imode', mode)
-    if (mode !== 'sys') $('ghost').blur()
-    renderSessionDock()
-  }
-
   function openSession(pane) {
     openPane = pane
+    oskOpen = lastPosture !== 'desktop'
     $('sMenu').hidden = true
     $('sSwitcher').hidden = true
     $('session').classList.add('on')
@@ -1867,49 +1764,18 @@
   function closeSession() {
     if (!openPane) return
     openPane = ''
-    $('ghost').blur()
+    oskCtrl?.destroy()
+    oskCtrl = null
     $('sMenu').hidden = true
     $('sSwitcher').hidden = true
     $('kbdSheet').hidden = true
+    $('kbdShow').hidden = true
     $('session').classList.remove('on')
     $('session').setAttribute('aria-hidden', 'true')
     termCtrl?.close()
     syncNavChrome()
     setThemeColor()
   }
-
-  // Native system keyboard ghost textarea piping (proper IME/composition support)
-  let composing = false
-  const ghost = $('ghost')
-  ghost.addEventListener('compositionstart', () => (composing = true))
-  ghost.addEventListener('compositionend', (e) => {
-    composing = false
-    if (e.data) termCtrl?.sendInput(e.data)
-    ghost.value = ''
-  })
-  ghost.addEventListener('input', () => {
-    if (composing || !ghost.value) return
-    termCtrl?.sendInput(ghost.value.replace(/\n/g, '\r'))
-    ghost.value = ''
-  })
-  ghost.addEventListener('keydown', (e) => {
-    if (composing) return
-    const map = {
-      Backspace: '\x7f',
-      Enter: e.shiftKey ? '\x1b\r' : '\r',
-      Tab: e.shiftKey ? '\x1b[Z' : '\t',
-      Escape: '\x1b',
-      ArrowUp: '\x1b[A',
-      ArrowDown: '\x1b[B',
-      ArrowLeft: '\x1b[D',
-      ArrowRight: '\x1b[C',
-      Delete: '\x1b[3~',
-    }
-    if (map[e.key]) {
-      e.preventDefault()
-      termCtrl?.sendInput(map[e.key])
-    }
-  })
 
   // ---------- New Session & Resume Sheet ----------
   async function openNewSheet(tab = 'spawn') {
@@ -2325,6 +2191,11 @@
     if (termState.owner === 'phone' && termState.macOpen) termCtrl?.releaseSize()
     else termCtrl?.takeSize()
   }
+  $('sKbdToggle').onclick = () => {
+    $('sMenu').hidden = true
+    setOskOpen(!oskOpen)
+  }
+  $('kbdShow').onclick = () => setOskOpen(true)
   $('sCopyScreen').onclick = () => {
     $('sMenu').hidden = true
     const text = termCtrl?.copyVisibleText() || ''
@@ -2374,13 +2245,6 @@
       return
     }
 
-    // Input mode switching
-    const imodeBtn = target.closest('[data-imode]')
-    if (imodeBtn) {
-      setInputMode(imodeBtn.dataset.imode)
-      return
-    }
-
     // Terminal size-pill actions
     if (target.closest('[data-term-take]')) {
       termCtrl?.takeSize()
@@ -2394,13 +2258,6 @@
       scaleObserver = !scaleObserver
       store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
       termCtrl?.setScaleObserver(scaleObserver)
-      return
-    }
-
-    // Quick TUI raw keybar
-    const rawKey = target.closest('[data-raw]')
-    if (rawKey) {
-      termCtrl?.sendInput(rawKey.dataset.raw)
       return
     }
 
