@@ -271,7 +271,9 @@
   }
 
   function setThemeColor() {
-    $('themeColor').content = activeDesktop ? '#000000' : openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
+    const color = activeDesktop ? '#000000' : openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
+    $('themeColor').content = color
+    $('themeColorLight').content = color
   }
 
   function applyTheme() {
