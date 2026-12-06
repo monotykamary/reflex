@@ -1798,6 +1798,19 @@ private struct StreamQualitySection: View {
                 RowLabel("System Audio", "Stream this Mac's audio to viewers (Opus \(m.settings.audioBitrate / 1000) kbps).")
             }
 
+            if m.settings.audioEnabled {
+                Picker(selection: Binding(
+                    get: { m.settings.audioBuffer },
+                    set: { v in m.settings.audioBuffer = v; m.applyPatch(["audioBuffer": v, "restart": false]) }
+                )) {
+                    Text("Adaptive (Recommended)").tag("adaptive")
+                    Text("Low Latency (50 ms)").tag("low")
+                    Text("Smooth (140 ms+)").tag("smooth")
+                } label: {
+                    RowLabel("Audio Buffer", "Absorbs video bursts and Tailscale jitter with drift smoothing and zero-click fades. Reload open stream tabs to apply.")
+                }
+            }
+
             Toggle(isOn: Binding(
                 get: { m.settings.enableResize },
                 set: { v in m.settings.enableResize = v; m.applyPatch(["enableResize": v]) }
@@ -1874,7 +1887,7 @@ private struct StreamQualitySection: View {
                         m.applyPatch(["minKbps": v, "maxKbps": m.settings.maxKbps], immediate: false)
                     }
                 ), in: 500...25000, step: 500) {
-                    RowLabel("Min Bitrate Floor (\(String(format: "%.1f", Double(m.settings.minKbps) / 1000.0)) Mbps)", "Prevents jitter from collapsing Retina streams down to blurry low bitrates.")
+                    RowLabel("Min Bitrate Floor (\(String(format: "%.1f", Double(m.settings.minKbps) / 1000.0)) Mbps)", "Keep at 1.5–2.0 Mbps so voxl can back off under jitter without choking audio on the shared WebSocket.")
                 }
 
                 Stepper(value: Binding(

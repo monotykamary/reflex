@@ -1148,7 +1148,8 @@
         items
           .map(([val, label]) => `<option value="${esc(String(val))}"${String(cur) === String(val) ? ' selected' : ''}>${esc(label)}</option>`)
           .join('')
-      const summaryLine = `${s.preset} · CRF ${s.crf} (still ${s.paintoverCrf}) · ${Math.round(s.minKbps / 1000)}–${Math.round(s.maxKbps / 1000)} Mbps · ${s.framerate} fps`
+      const fmtMbps = (kbps) => (kbps % 1000 === 0 ? String(kbps / 1000) : (kbps / 1000).toFixed(1))
+      const summaryLine = `${s.preset} · CRF ${s.crf} (still ${s.paintoverCrf}) · ${fmtMbps(s.minKbps)}–${fmtMbps(s.maxKbps)} Mbps · ${s.framerate} fps`
       h += `<div class="section" data-desk-settings>
         <div class="label">Stream Quality <span class="n">${esc(prof === 'custom' ? 'Custom' : prof)}</span></div>
         <div class="group ds-card">
@@ -1169,6 +1170,21 @@
             <div><b>System Audio</b><span>Stream desktop audio (Opus ${Math.round((s.audioBitrate || 128000) / 1000)} kbps).</span></div>
             <button type="button" class="btn sm${s.audioEnabled ? ' primary' : ''}" data-ds-toggle="audioEnabled">${s.audioEnabled ? 'On' : 'Off'}</button>
           </div>
+          ${
+            s.audioEnabled
+              ? `<div class="pref-row">
+            <div><b>Audio Buffer</b><span>Smooths video bursts &amp; Tailscale jitter without clicks. Reload stream tab to apply.</span></div>
+            <select class="ds-select" data-ds-field="audioBuffer">${optList(
+              [
+                ['adaptive', 'Adaptive'],
+                ['low', 'Low Latency (50 ms)'],
+                ['smooth', 'Smooth (140 ms+)'],
+              ],
+              s.audioBuffer || 'adaptive',
+            )}</select>
+          </div>`
+              : ''
+          }
           <div class="pref-row">
             <div><b>Match Viewer Resolution</b><span>Dynamically resize this Mac's display to match the viewer window.</span></div>
             <button type="button" class="btn sm${s.enableResize ? ' primary' : ''}" data-ds-toggle="enableResize">${s.enableResize ? 'On' : 'Off'}</button>
