@@ -232,6 +232,11 @@ final class ProfilesModel: ObservableObject {
             for await p in group { if let p { put(p) } }
         }
         ViewCache.save("profile-places", places)
+        Settings.writeDaemonSettings(
+            harness: Settings.shared.harness,
+            defaultMachine: Settings.shared.defaultMachine,
+            choices: Profiles.choices(signedIn: signedIn)
+        )
         loaded = true
     }
 

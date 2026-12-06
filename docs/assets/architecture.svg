@@ -191,7 +191,7 @@
         <text x="243" y="14" text-anchor="middle" class="mono" font-size="10" fill="#b4b8c6">Direct Tab voxl</text>
 
         <rect x="308" y="0" width="102" height="21" rx="6.5" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.08"/>
-        <text x="359" y="14" text-anchor="middle" class="mono" font-size="10" fill="#b4b8c6">Pointer Lock</text>
+        <text x="359" y="14" text-anchor="middle" class="mono" font-size="10" fill="#b4b8c6">Touchpad</text>
       </g>
     </g>
 

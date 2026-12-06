@@ -27,15 +27,15 @@
   const isAndroid = /Android|HarmonyOS/i.test(ua) || isLinuxTouch
   const isMobileOS = isAndroid || /iPhone|iPad|iPod/i.test(ua)
   const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
-  const anyFineMq = window.matchMedia('(any-pointer: fine)')
   const coarseMq = window.matchMedia('(pointer: coarse)')
   let lastPointerType = ''
   function isDesktopPosture(pointerType) {
     const pt = pointerType || lastPointerType
-    return (fineMq.matches || anyFineMq.matches || pt === 'mouse') && window.innerWidth >= 760
+    if (pt === 'touch') return false
+    return (fineMq.matches || pt === 'mouse') && window.innerWidth >= 760
   }
   function isTouchPosture() {
-    return coarseMq.matches && !isDesktopPosture()
+    return (coarseMq.matches || lastPointerType === 'touch') && !isDesktopPosture()
   }
 
   // Always prefer trackpad mode when entering fullscreen on touch screens.
@@ -138,29 +138,8 @@
       display: inline-grid !important;
     }
     #tools.read-only .rx-ib-swap,
-    #tools.read-only .rx-ib-plock,
     #tools.read-only .rx-ib-hold {
       display: none !important;
-    }
-    /* Show voxl's live remote macOS cursor bitmap while Pointer Lock hides the OS cursor */
-    #surface.reflex-pointer-lock #pointer {
-      display: block;
-    }
-    #surface.reflex-pointer-lock #pointer.none {
-      display: none;
-    }
-    #surface.reflex-pointer-lock #pointer:not([style*="background-image"]) {
-      width: 12px;
-      height: 12px;
-      margin: -6px 0 0 -6px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.92);
-      border: 1.5px solid rgba(0, 0, 0, 0.85);
-    }
-    /* Keep corner toolbar out of the way while cursor is captured */
-    body.reflex-pointer-locked #tools:not(.menu-open) {
-      opacity: 0 !important;
-      pointer-events: none !important;
     }
     #tools [hidden] {
       display: none !important;
@@ -270,8 +249,6 @@
         font-size: 7px;
       }
     }
-    #tools .rx-ib-plock.on,
-    #tools .rx-ib-plock.on:hover,
     #tools .rx-ib-hold.on,
     #tools .rx-ib-hold.on:hover,
     #tools .rx-ib-stats.on,
@@ -419,41 +396,69 @@
   let manualSoftKbd = false
   let cursorIsText = false
   let lastPhysicalKeyAt = 0
+  let pendingTextTapUntil = 0
+  let pendingKbdCloseTimer = 0
+  let vvBaselineH = typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight || 0) : 0
+  let sawSoftKbdShrink = false
   let swapCmdCtrl = false
   try {
     swapCmdCtrl = localStorage.getItem('reflex-swap-cmd-ctrl') === '1'
   } catch {}
   const cursorTextCache = new Map() // dataUrl -> boolean
 
+  function isReadOnlyDesk() {
+    return Boolean(document.getElementById('tools')?.classList.contains('read-only'))
+  }
+
+  function hasRecentPhysicalKey() {
+    return lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
+  }
+
+  function applyCursorIsText(isText) {
+    cursorIsText = Boolean(isText)
+    if (cursorIsText && pendingTextTapUntil >= performance.now()) {
+      pendingTextTapUntil = 0
+      clearTimeout(pendingKbdCloseTimer)
+      pendingKbdCloseTimer = 0
+      if (!manualSoftKbd && !isReadOnlyDesk() && !hasRecentPhysicalKey()) {
+        setTouchSoftKeyboard(true, false)
+      }
+    }
+  }
+
   // Detect macOS I-beam text cursor from voxl's live cursor bitmap.
   // Only I-beam has a tall narrow bbox (aspect <= 0.62), thin center stem
   // (midW <= 0.55 * bw), and wider top & bottom serifs (>= 1.4 * midW).
   function analyzeCursorUrl(dataUrl) {
     if (!dataUrl || !dataUrl.startsWith('data:image/')) {
-      cursorIsText = false
+      applyCursorIsText(false)
       return
     }
     if (cursorTextCache.has(dataUrl)) {
-      cursorIsText = cursorTextCache.get(dataUrl)
+      applyCursorIsText(cursorTextCache.get(dataUrl))
       return
     }
     if (typeof Image === 'undefined') return
     const img = new Image()
     img.onload = () => {
       try {
-        const w = img.naturalWidth || img.width
-        const h = img.naturalHeight || img.height
-        if (!w || !h || w > 256 || h > 256) {
+        const rawW = img.naturalWidth || img.width
+        const rawH = img.naturalHeight || img.height
+        if (!rawW || !rawH || rawW > 2048 || rawH > 2048) {
           cursorTextCache.set(dataUrl, false)
-          cursorIsText = false
+          applyCursorIsText(false)
           return
         }
+        // Downscale high-DPR / pinch-zoomed cursor bitmaps cleanly so 3x+ screens work at any zoom.
+        const scale = Math.min(1, 128 / Math.max(rawW, rawH))
+        const w = Math.max(1, Math.round(rawW * scale))
+        const h = Math.max(1, Math.round(rawH * scale))
         const cv = document.createElement('canvas')
         cv.width = w
         cv.height = h
         const ctx = cv.getContext('2d', {willReadFrequently: true})
         if (!ctx) return
-        ctx.drawImage(img, 0, 0)
+        ctx.drawImage(img, 0, 0, w, h)
         const d = ctx.getImageData(0, 0, w, h).data
         let minX = w, maxX = -1, minY = h, maxY = -1
         const rowW = new Uint16Array(h)
@@ -474,7 +479,7 @@
         const bh = maxY >= minY ? maxY - minY + 1 : 0
         if (bw === 0 || bh < 10) {
           cursorTextCache.set(dataUrl, false)
-          cursorIsText = false
+          applyCursorIsText(false)
           return
         }
         const midStart = minY + Math.floor(bh * 0.35)
@@ -492,28 +497,36 @@
         const isIBeam = bw / bh <= 0.62 && midW > 0 && midW <= bw * 0.55 && topW >= midW * 1.4 && botW >= midW * 1.4
         if (cursorTextCache.size > 64) cursorTextCache.clear()
         cursorTextCache.set(dataUrl, isIBeam)
-        cursorIsText = isIBeam
+        applyCursorIsText(isIBeam)
       } catch {
-        cursorIsText = false
+        applyCursorIsText(false)
       }
     }
     img.src = dataUrl
   }
 
+  function extractCursorDataUrl(str) {
+    if (!str) return ''
+    const m = String(str).match(/url\(["']?(data:image\/[^"')]+)["']?\)/)
+    return m ? m[1] : ''
+  }
+
   function syncCursorWatcher() {
     // voxl renders the remote cursor bitmap onto #pointer (and #surface.style.cursor).
     const cur = document.getElementById('pointer') || document.getElementById('cursor')
-    if (!cur || typeof MutationObserver === 'undefined') return
-    let lastBg = ''
+    const surface = document.getElementById('surface')
+    if ((!cur && !surface) || typeof MutationObserver === 'undefined') return
+    let lastUrl = ''
     const check = () => {
-      const bg = cur.style.backgroundImage || ''
-      if (bg === lastBg) return
-      lastBg = bg
-      const m = bg.match(/url\(["']?(data:image\/[^"')]+)["']?\)/)
-      analyzeCursorUrl(m ? m[1] : '')
+      const url = extractCursorDataUrl(cur?.style?.backgroundImage) || extractCursorDataUrl(surface?.style?.cursor)
+      if (url === lastUrl) return
+      lastUrl = url
+      analyzeCursorUrl(url)
     }
     check()
-    new MutationObserver(check).observe(cur, {attributes: true, attributeFilter: ['style']})
+    const obs = new MutationObserver(check)
+    if (cur) obs.observe(cur, {attributes: true, attributeFilter: ['style', 'class']})
+    if (surface) obs.observe(surface, {attributes: true, attributeFilter: ['style']})
   }
 
   let origKbdFocus = null
@@ -534,9 +547,14 @@
   function setTouchSoftKeyboard(open, manual = false) {
     const kbd = document.getElementById('kbd')
     if (!kbd) return
+    clearTimeout(pendingKbdCloseTimer)
+    pendingKbdCloseTimer = 0
     softKbdWanted = Boolean(open)
     manualSoftKbd = softKbdWanted ? Boolean(manual || manualSoftKbd) : false
     if (softKbdWanted) {
+      const curH = window.visualViewport?.height || window.innerHeight || 0
+      if (curH > vvBaselineH) vvBaselineH = curH
+      sawSoftKbdShrink = false
       kbd.disabled = false
       kbd.readOnly = false
       kbd.removeAttribute('aria-hidden')
@@ -545,8 +563,12 @@
       try {
         if (origKbdFocus) origKbdFocus({preventScroll: true})
         else kbd.focus({preventScroll: true})
+        if (typeof navigator !== 'undefined' && typeof navigator.virtualKeyboard?.show === 'function') {
+          navigator.virtualKeyboard.show()
+        }
       } catch {}
     } else {
+      sawSoftKbdShrink = false
       delete kbd.dataset.soft
       if (isMobileOS || isTouchPosture()) {
         lockMobileKbd(kbd)
@@ -597,11 +619,29 @@
       if (isMobileOS || isTouchPosture()) {
         softKbdWanted = false
         manualSoftKbd = false
+        sawSoftKbdShrink = false
         delete kbd.dataset.soft
         lockMobileKbd(kbd)
         document.getElementById('kb-btn')?.classList.remove('on')
       }
     })
+    // Detect Android Back / system hide dismissing the soft keyboard while #kbd stays activeElement.
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', () => {
+        if (!isMobileOS && !isTouchPosture()) return
+        const h = window.visualViewport.height || 0
+        if (!h) return
+        if (!softKbdWanted) {
+          if (h > vvBaselineH || Math.abs(h - (window.innerHeight || h)) < 40) vvBaselineH = h
+          return
+        }
+        if (vvBaselineH > 0 && h < vvBaselineH - 100) {
+          sawSoftKbdShrink = true
+        } else if (sawSoftKbdShrink && vvBaselineH > 0 && h >= vvBaselineH - 40) {
+          setTouchSoftKeyboard(false, false)
+        }
+      })
+    }
     const kbBtn = document.getElementById('kb-btn')
     if (kbBtn) {
       kbBtn.addEventListener(
@@ -726,8 +766,16 @@
         if (target.closest && (target.closest('#files') || target.closest('#display-menu'))) return
       }
 
-      // Track recent physical keyboard usage (Android/iOS soft keyboards emit empty code)
-      if (e.code && e.key !== 'Process') {
+      // Track recent physical keyboard usage ONLY outside soft-keyboard input
+      // (mobile virtual keyboards emit Enter/Backspace with non-empty e.code on #kbd).
+      if (
+        target !== kbd &&
+        !softKbdWanted &&
+        e.isTrusted !== false &&
+        e.code &&
+        e.key !== 'Process' &&
+        e.key !== 'Unidentified'
+      ) {
         lastPhysicalKeyAt = performance.now()
       }
 
@@ -845,6 +893,7 @@
       altKey: heldKeys.has('alt') || latchedMods.has('alt'),
       shiftKey: heldKeys.has('shift') || latchedMods.has('shift'),
     })
+    forwardedKeyEvents.add(ev)
     surface.dispatchEvent(ev)
   }
 
@@ -995,380 +1044,8 @@
     camSelect: null,
     camFlipBtn: null,
     swapBtn: null,
-    plockBtn: null,
     holdBtn: null,
     statsBtn: null,
-  }
-
-  // ---------- Pointer Lock Cursor Capture (Android Chromium / MagicOS Desktop Mode) ----------
-  // Captures the OS cursor via Element.requestPointerLock() so Honor MagicOS / Android Desktop
-  // Mode stops stealing screen-edge gestures (top titlebar, bottom dock, edge back) and translates
-  // relative movementX/movementY + clicks + 2-finger wheel scrolls onto voxl's #surface while
-  // rendering voxl's live macOS #pointer cursor bitmap.
-  let pointerLocked = false
-  let pointerLockPending = false
-  let pointerLockShowErrors = false
-  let pointerLockLockedAt = 0
-  let pointerLockFirstMove = false
-  let pointerLockArmNextClick = false
-  let plNx = 0.5
-  let plNy = 0.5
-  let lastLockedPointerMoveTs = -1
-  let lastLockedDownTs = -1
-  let lastLockedUpTs = -1
-  const synthesizedPointerEvents = new WeakSet()
-
-  const clamp01 = (v) => Math.max(0, Math.min(1, v))
-
-  function isPointerLockSupported() {
-    const surface = document.getElementById('surface')
-    return Boolean(
-      (surface && typeof surface.requestPointerLock === 'function') ||
-        (typeof Element !== 'undefined' && typeof Element.prototype?.requestPointerLock === 'function'),
-    )
-  }
-
-  function isPointerLocked() {
-    return Boolean(document.pointerLockElement)
-  }
-
-  function shouldAutoLockInFullscreen() {
-    return isAndroid && (isDesktopPosture() || anyFineMq.matches || window.innerWidth >= 760) && isPointerLockSupported()
-  }
-
-  function getSurfaceRect() {
-    const surface = document.getElementById('surface')
-    if (!surface || typeof surface.getBoundingClientRect !== 'function') return null
-    const r = surface.getBoundingClientRect()
-    return r && r.width > 0 && r.height > 0 ? r : null
-  }
-
-  function virtualClientPoint(rect) {
-    return {
-      clientX: rect.left + plNx * rect.width,
-      clientY: rect.top + plNy * rect.height,
-    }
-  }
-
-  function syncVirtualPointerEl() {
-    const ptr = document.getElementById('pointer')
-    if (!ptr) return
-    ptr.style.left = `${(plNx * 100).toFixed(4)}%`
-    ptr.style.top = `${(plNy * 100).toFixed(4)}%`
-  }
-
-  function dispatchSyntheticPointer(type, src, clientX, clientY) {
-    const surface = document.getElementById('surface')
-    if (!surface) return
-    const Ctor =
-      typeof PointerEvent === 'function'
-        ? PointerEvent
-        : typeof MouseEvent === 'function'
-          ? MouseEvent
-          : null
-    if (!Ctor) return
-    const ev = new Ctor(type, {
-      bubbles: true,
-      cancelable: true,
-      clientX,
-      clientY,
-      screenX: clientX,
-      screenY: clientY,
-      button: src?.button ?? 0,
-      buttons: src?.buttons ?? 0,
-      ctrlKey: Boolean(src?.ctrlKey),
-      shiftKey: Boolean(src?.shiftKey),
-      altKey: Boolean(src?.altKey),
-      metaKey: Boolean(src?.metaKey),
-      pointerId: src?.pointerId ?? 1,
-      pointerType: 'mouse',
-      isPrimary: true,
-    })
-    synthesizedPointerEvents.add(ev)
-    surface.dispatchEvent(ev)
-  }
-
-  function dispatchSyntheticWheel(src, clientX, clientY) {
-    const surface = document.getElementById('surface')
-    if (!surface) return
-    const Ctor =
-      typeof WheelEvent === 'function'
-        ? WheelEvent
-        : typeof Event === 'function'
-          ? Event
-          : null
-    if (!Ctor) return
-    const ev = new Ctor('wheel', {
-      bubbles: true,
-      cancelable: true,
-      clientX,
-      clientY,
-      deltaX: src?.deltaX ?? 0,
-      deltaY: src?.deltaY ?? 0,
-      deltaZ: src?.deltaZ ?? 0,
-      deltaMode: src?.deltaMode ?? 0,
-      ctrlKey: Boolean(src?.ctrlKey),
-      shiftKey: Boolean(src?.shiftKey),
-      altKey: Boolean(src?.altKey),
-      metaKey: Boolean(src?.metaKey),
-    })
-    if (!('clientX' in ev)) {
-      ev.clientX = clientX
-      ev.clientY = clientY
-      ev.deltaX = src?.deltaX ?? 0
-      ev.deltaY = src?.deltaY ?? 0
-      ev.deltaZ = src?.deltaZ ?? 0
-      ev.deltaMode = src?.deltaMode ?? 0
-    }
-    synthesizedPointerEvents.add(ev)
-    surface.dispatchEvent(ev)
-  }
-
-  function applyLockedDelta(dx, dy, src) {
-    if (!dx && !dy) return
-    if (pointerLockFirstMove) {
-      pointerLockFirstMove = false
-      if (Math.hypot(dx, dy) > 300 && performance.now() - pointerLockLockedAt < 80) return
-    }
-    const rect = getSurfaceRect()
-    if (!rect) return
-    plNx = clamp01(plNx + dx / rect.width)
-    plNy = clamp01(plNy + dy / rect.height)
-    syncVirtualPointerEl()
-    const pt = virtualClientPoint(rect)
-    dispatchSyntheticPointer('pointermove', src, pt.clientX, pt.clientY)
-  }
-
-  function requestSurfacePointerLock(showErrToast = false) {
-    const surface = document.getElementById('surface')
-    if (!surface || typeof surface.requestPointerLock !== 'function') {
-      if (showErrToast) showCamToast('Pointer Lock unavailable in this browser', 2600)
-      return false
-    }
-    if (document.pointerLockElement) return true
-    if (document.getElementById('tools')?.classList.contains('read-only')) return false
-    try {
-      pointerLockPending = true
-      pointerLockShowErrors = Boolean(showErrToast)
-      const res = surface.requestPointerLock()
-      if (res && typeof res.catch === 'function') {
-        res.catch((err) => {
-          pointerLockPending = false
-          if (isFullscreen && shouldAutoLockInFullscreen()) {
-            pointerLockArmNextClick = true
-          }
-          if (showErrToast) {
-            const name = err?.name || 'Error'
-            const detail =
-              name === 'NotSupportedError'
-                ? 'Pointer Lock unsupported here (needs mouse/trackpad in Chrome 144+)'
-                : err?.message
-                  ? `Pointer Lock failed (${name}): ${err.message}`
-                  : `Could not capture cursor (${name})`
-            showCamToast(detail, 3200)
-          }
-          syncTopBarState()
-        })
-      }
-      return true
-    } catch (err) {
-      pointerLockPending = false
-      if (showErrToast) showCamToast(`Could not capture cursor (${err?.name || 'error'})`, 2800)
-      return false
-    }
-  }
-
-  function exitSurfacePointerLock() {
-    pointerLockPending = false
-    pointerLockArmNextClick = false
-    if (isPointerLocked() && typeof document.exitPointerLock === 'function') {
-      try {
-        document.exitPointerLock()
-      } catch {}
-    }
-  }
-
-  function togglePointerLock() {
-    if (isPointerLocked()) exitSurfacePointerLock()
-    else requestSurfacePointerLock(true)
-  }
-
-  function installPointerLockBridge() {
-    window.addEventListener(
-      'pointermove',
-      (e) => {
-        if (synthesizedPointerEvents.has(e)) return
-        if (!isPointerLocked()) {
-          if (e.pointerType === 'mouse' && lastPointerType !== 'mouse') {
-            syncPostureTools('mouse')
-          }
-          if (e.pointerType !== 'touch') {
-            const rect = getSurfaceRect()
-            if (rect && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-              if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
-                plNx = clamp01((e.clientX - rect.left) / rect.width)
-                plNy = clamp01((e.clientY - rect.top) / rect.height)
-              }
-            }
-          }
-          return
-        }
-        if (e.pointerType === 'touch') return
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        const dx = e.movementX || 0
-        const dy = e.movementY || 0
-        if (dx || dy) {
-          lastLockedPointerMoveTs = e.timeStamp || performance.now()
-          applyLockedDelta(dx, dy, e)
-        }
-      },
-      true,
-    )
-
-    // Fallback for Android Chromium Beta builds delivering relative deltas on mousemove
-    // (or when pointermove fires with zero delta right before mousemove carries the real delta).
-    window.addEventListener(
-      'mousemove',
-      (e) => {
-        if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
-        const ts = e.timeStamp || performance.now()
-        if (Math.abs(ts - lastLockedPointerMoveTs) <= 4) return
-        const dx = e.movementX || 0
-        const dy = e.movementY || 0
-        if (!dx && !dy) return
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        applyLockedDelta(dx, dy, e)
-      },
-      true,
-    )
-
-    const onLockedButton = (e) => {
-      if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
-      if (e.pointerType === 'touch') return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      const ts = e.timeStamp || performance.now()
-      if (e.type === 'pointerdown') {
-        lastLockedDownTs = ts
-        focusVoxlInput()
-      } else {
-        lastLockedUpTs = ts
-      }
-      const rect = getSurfaceRect()
-      if (!rect) return
-      const pt = virtualClientPoint(rect)
-      dispatchSyntheticPointer(e.type, e, pt.clientX, pt.clientY)
-    }
-    window.addEventListener('pointerdown', onLockedButton, true)
-    window.addEventListener('pointerup', onLockedButton, true)
-
-    // Fallback for Android Chromium Beta builds that emit mousedown/mouseup without pointerdown/pointerup under lock.
-    const onLockedMouseFallback = (e) => {
-      if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
-      const ts = e.timeStamp || performance.now()
-      const mappedType = e.type === 'mousedown' ? 'pointerdown' : 'pointerup'
-      const prevTs = mappedType === 'pointerdown' ? lastLockedDownTs : lastLockedUpTs
-      if (Math.abs(ts - prevTs) <= 4) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      if (mappedType === 'pointerdown') focusVoxlInput()
-      const rect = getSurfaceRect()
-      if (!rect) return
-      const pt = virtualClientPoint(rect)
-      dispatchSyntheticPointer(mappedType, e, pt.clientX, pt.clientY)
-    }
-    window.addEventListener('mousedown', onLockedMouseFallback, true)
-    window.addEventListener('mouseup', onLockedMouseFallback, true)
-
-    // First-click Pointer Lock fallback in Android Desktop Mode fullscreen:
-    // uses `click` (never `pointerdown`) so it never collides with voxl's setPointerCapture
-    // and always runs inside a clean W3C transient user activation.
-    window.addEventListener(
-      'click',
-      (e) => {
-        if (!pointerLockArmNextClick || isPointerLocked()) return
-        if (!isFullscreen || !shouldAutoLockInFullscreen()) {
-          pointerLockArmNextClick = false
-          return
-        }
-        const surface = document.getElementById('surface')
-        const onDesk =
-          e.target === surface ||
-          Boolean(e.target?.closest?.('#surface')) ||
-          e.target === document.body ||
-          e.target?.id === 'pad'
-        if (onDesk) {
-          pointerLockArmNextClick = false
-          requestSurfacePointerLock(true)
-        }
-      },
-      true,
-    )
-
-    window.addEventListener(
-      'wheel',
-      (e) => {
-        if (synthesizedPointerEvents.has(e) || !isPointerLocked()) return
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        const rect = getSurfaceRect()
-        if (!rect) return
-        const pt = virtualClientPoint(rect)
-        dispatchSyntheticWheel(e, pt.clientX, pt.clientY)
-      },
-      {capture: true, passive: false},
-    )
-
-    window.addEventListener(
-      'contextmenu',
-      (e) => {
-        if (isPointerLocked()) e.preventDefault()
-      },
-      true,
-    )
-
-    document.addEventListener('pointerlockchange', () => {
-      const locked = isPointerLocked()
-      const surface = document.getElementById('surface')
-      const tools = document.getElementById('tools')
-      pointerLocked = locked
-      pointerLockPending = false
-      pointerLockShowErrors = false
-      if (surface) surface.classList.toggle('reflex-pointer-lock', locked)
-      document.body.classList.toggle('reflex-pointer-locked', locked)
-      if (locked) {
-        pointerLockArmNextClick = false
-        pointerLockLockedAt = performance.now()
-        pointerLockFirstMove = true
-        if (tools && !tools.classList.contains('menu-open')) tools.classList.remove('show')
-        syncVirtualPointerEl()
-        const rect = getSurfaceRect()
-        if (rect) {
-          const pt = virtualClientPoint(rect)
-          dispatchSyntheticPointer('pointermove', {}, pt.clientX, pt.clientY)
-        }
-        focusVoxlInput()
-        showCamToast(isFullscreen ? 'Cursor captured — hold Esc to exit' : 'Cursor captured — press Esc to release', 2200)
-      } else {
-        pointerLockArmNextClick = false
-      }
-      syncTopBarState()
-    })
-
-    document.addEventListener('pointerlockerror', () => {
-      const showErr = pointerLockShowErrors
-      pointerLockPending = false
-      pointerLockShowErrors = false
-      if (isFullscreen && shouldAutoLockInFullscreen()) {
-        pointerLockArmNextClick = true
-      }
-      if (showErr) {
-        showCamToast('Pointer Lock blocked — ensure a mouse/trackpad is active and allow pointer lock', 3200)
-      }
-      syncTopBarState()
-    })
   }
 
   const STATS_STORE_KEY = 'reflex-show-stats'
@@ -1481,17 +1158,6 @@
         ? 'Mac keyboard mode ON (⌘ stays ⌘, ⌃ stays ⌃) — click for PC mode'
         : 'Swap ⌘/⌃ for Mac-mode Bluetooth keyboard (click to keep ⌘ as ⌘)'
     }
-    if (toolEls.plockBtn) {
-      const showPlock =
-        isPointerLockSupported() && (!isTouchPosture() || anyFineMq.matches || lastPointerType === 'mouse' || window.innerWidth >= 760)
-      const locked = isPointerLocked()
-      toolEls.plockBtn.hidden = !showPlock
-      toolEls.plockBtn.classList.toggle('on', locked)
-      toolEls.plockBtn.setAttribute('aria-pressed', String(locked))
-      toolEls.plockBtn.title = locked
-        ? 'Cursor captured (Pointer Lock) — press Esc to release'
-        : 'Capture cursor (Pointer Lock) — keeps MagicOS/OS edges from stealing the mouse'
-    }
     if (toolEls.holdBtn) {
       toolEls.holdBtn.classList.toggle('on', holdBarOpen)
       toolEls.holdBtn.setAttribute('aria-pressed', String(holdBarOpen))
@@ -1529,16 +1195,8 @@
             keysLocked = false
           })
       }
-      // On Android / MagicOS Desktop Mode, auto-capture the cursor via Pointer Lock so OS
-      // top-bar / taskbar / edge gestures don't hijack macOS edges; fall back to first canvas click
-      // if Android's fullscreen window-focus transition rejects the immediate request.
-      if (shouldAutoLockInFullscreen() && !isPointerLocked()) {
-        pointerLockArmNextClick = true
-        requestSurfacePointerLock(false)
-      }
     } else if (!isFullscreen) {
       setUiOpen(false)
-      exitSurfacePointerLock()
       try {
         navigator.keyboard?.unlock?.()
       } catch {}
@@ -2184,22 +1842,6 @@
     insertTool(swapBtn)
     toolEls.swapBtn = swapBtn
 
-    const plockBtn = document.createElement('button')
-    plockBtn.id = 'rx-plock-btn'
-    plockBtn.type = 'button'
-    plockBtn.className = 'ib rx-ib-plock'
-    plockBtn.dataset.rx = 'plock'
-    plockBtn.hidden = true
-    plockBtn.setAttribute('aria-label', 'Capture cursor')
-    plockBtn.title = 'Capture cursor (Pointer Lock) — keeps MagicOS/OS edges from stealing the mouse'
-    plockBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M4 8V6C4 4.89543 4.89543 4 6 4H8M16 4H18C19.1046 4 20 4.89543 20 6V8M20 16V18C20 19.1046 19.1046 20 18 20H16M8 20H6C4.89543 20 4 19.1046 4 18V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 8.5L16.5 12L13 13.2L11.8 16.5L9.5 8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`
-    plockBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      togglePointerLock()
-    })
-    insertTool(plockBtn)
-    toolEls.plockBtn = plockBtn
-
     const holdBtn = document.createElement('button')
     holdBtn.id = 'rx-hold-btn'
     holdBtn.type = 'button'
@@ -2298,17 +1940,6 @@
       {capture: true, passive: true},
     )
 
-    if (fsBtn && typeof fsBtn.addEventListener === 'function') {
-      // Request Pointer Lock synchronously inside the #fs-btn click gesture (after voxl's
-      // requestFullscreen handler) so Chromium's transient user activation is guaranteed intact.
-      fsBtn.addEventListener('click', () => {
-        if (!document.fullscreenElement && shouldAutoLockInFullscreen()) {
-          pointerLockArmNextClick = true
-          requestSurfacePointerLock(false)
-        }
-      })
-    }
-
     syncTopBarState()
     if (!isFullscreen && !tools.classList.contains('touch')) {
       showCornerTools(2800)
@@ -2390,8 +2021,45 @@
     setInterval(notifyParentCapabilities, 1500)
   }
 
-  // Mobile touch tap helper: open soft keyboard ONLY when tapping an I-beam cursor
-  // in handheld mode with no recent physical keyboard (and never interfere with Back/edge gestures).
+  // Mobile touch tap helper: open soft keyboard when tapping a text field (on #surface OR #pad
+  // in trackpad mode) whenever no recent physical keyboard is active. Opens synchronously when
+  // the remote cursor is already an I-beam, and also catches I-beam cursors arriving shortly
+  // after a direct tap once macOS moves the cursor into the field.
+  function isDeskTarget(target) {
+    if (!target) return false
+    if (target.closest?.('#tools, #rx-holdbar, #files, #display-menu')) return false
+    return target.id === 'pad' || target.id === 'surface' || target.id === 'screen' || Boolean(target.closest?.('#surface'))
+  }
+
+  let lastTouchTapHandledAt = -1000
+  function handleDeskTouchTap(now) {
+    if (now - lastTouchTapHandledAt < 50) return
+    lastTouchTapHandledAt = now
+    if (manualSoftKbd || isReadOnlyDesk()) return
+    const recentPhysical = hasRecentPhysicalKey()
+    if (recentPhysical) {
+      pendingTextTapUntil = 0
+      setTouchSoftKeyboard(false, false)
+      return
+    }
+    if (cursorIsText) {
+      pendingTextTapUntil = 0
+      setTouchSoftKeyboard(true, false)
+      return
+    }
+    // Wait briefly for macOS to move the cursor and report an I-beam bitmap after the click.
+    pendingTextTapUntil = now + 750
+    if (softKbdWanted) {
+      clearTimeout(pendingKbdCloseTimer)
+      pendingKbdCloseTimer = setTimeout(() => {
+        pendingKbdCloseTimer = 0
+        if (!cursorIsText && !manualSoftKbd && softKbdWanted) {
+          setTouchSoftKeyboard(false, false)
+        }
+      }, 180)
+    }
+  }
+
   let tapStart = null
   const activeTouches = new Set()
   window.addEventListener(
@@ -2399,8 +2067,7 @@
     (e) => {
       if (e.pointerType !== 'touch') return
       activeTouches.add(e.pointerId)
-      const onSurface = e.target?.id === 'surface' || Boolean(e.target?.closest?.('#surface'))
-      if (activeTouches.size === 1 && onSurface) {
+      if (activeTouches.size === 1 && isDeskTarget(e.target)) {
         tapStart = {id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now()}
       } else {
         tapStart = null
@@ -2412,7 +2079,7 @@
     'pointermove',
     (e) => {
       if (tapStart && e.pointerId === tapStart.id) {
-        if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 12) tapStart = null
+        if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 16) tapStart = null
       }
     },
     {capture: true, passive: true},
@@ -2421,13 +2088,13 @@
     'pointerup',
     (e) => {
       if (e.pointerType !== 'touch') return
-      if (tapStart && e.pointerId === tapStart.id && activeTouches.size === 1 && isTouchPosture()) {
-        const dt = performance.now() - tapStart.at
+      if (tapStart && e.pointerId === tapStart.id && activeTouches.size === 1) {
+        const now = performance.now()
+        const dt = now - tapStart.at
         const dist = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y)
         tapStart = null
-        if (dt < 300 && dist <= 12 && !manualSoftKbd) {
-          const recentPhysical = lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
-          setTouchSoftKeyboard(cursorIsText && !recentPhysical, false)
+        if (dt < 400 && dist <= 16) {
+          handleDeskTouchTap(now)
         }
       } else if (tapStart && e.pointerId === tapStart.id) {
         tapStart = null
@@ -2445,6 +2112,60 @@
     {capture: true, passive: true},
   )
 
+  // Mirror clean single-finger taps on touchend for iOS Safari, where focus() inside
+  // touchend reliably opens the virtual keyboard when pointerdown called preventDefault().
+  let touchTapStart = null
+  window.addEventListener(
+    'touchstart',
+    (e) => {
+      const t = e.touches?.length === 1 ? e.touches[0] : null
+      if (t && isDeskTarget(e.target)) {
+        touchTapStart = {x: t.clientX, y: t.clientY, at: performance.now()}
+      } else {
+        touchTapStart = null
+      }
+    },
+    {capture: true, passive: true},
+  )
+  window.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!touchTapStart) return
+      const t = e.touches?.length === 1 ? e.touches[0] : null
+      if (!t || Math.hypot(t.clientX - touchTapStart.x, t.clientY - touchTapStart.y) > 16) {
+        touchTapStart = null
+      }
+    },
+    {capture: true, passive: true},
+  )
+  window.addEventListener(
+    'touchend',
+    (e) => {
+      if (!touchTapStart || (e.touches && e.touches.length > 0)) {
+        touchTapStart = null
+        return
+      }
+      const t = e.changedTouches?.[0]
+      const start = touchTapStart
+      touchTapStart = null
+      if (!t) return
+      const now = performance.now()
+      const dt = now - start.at
+      const dist = Math.hypot(t.clientX - start.x, t.clientY - start.y)
+      if (dt < 400 && dist <= 16) {
+        handleDeskTouchTap(now)
+      }
+    },
+    {capture: true, passive: true},
+  )
+  window.addEventListener(
+    'touchcancel',
+    () => {
+      touchTapStart = null
+    },
+    {capture: true, passive: true},
+  )
+
   // ---------- Dynamic Honor Magic / Android Desktop Mode Adaptation ----------
   function syncPostureTools(pointerType) {
     if (pointerType === 'mouse' || pointerType === 'touch') lastPointerType = pointerType
@@ -2455,7 +2176,7 @@
     if (tools) {
       if (desktopLike) {
         tools.classList.remove('touch')
-      } else if (coarseMq.matches) {
+      } else if (coarseMq.matches || lastPointerType === 'touch') {
         tools.classList.add('touch')
         if (isFullscreen) ensureTrackpadOn()
       }
@@ -2476,12 +2197,19 @@
     syncTopBarState()
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
-  anyFineMq.addEventListener?.('change', () => syncPostureTools())
   window.addEventListener('resize', () => syncPostureTools())
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType === 'mouse' && lastPointerType !== 'mouse') {
+        syncPostureTools('mouse')
+      }
+    },
+    {capture: true, passive: true},
+  )
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (synthesizedPointerEvents.has(e)) return
       if (e.pointerType === 'mouse' || e.pointerType === 'touch') syncPostureTools(e.pointerType)
       // On mobile OSes (including Android Desktop Mode), voxl's pointerdown calls
       // e.preventDefault() + app.kbd.focus() (which we suppress to stop virtual keyboard popups).
@@ -2507,7 +2235,6 @@
   // Initial sync once voxl finishes setting up #tools, #pointer, and #kbd
   installMobileKeyboardGuard()
   installExternalKeyboardBridge()
-  installPointerLockBridge()
   syncCursorWatcher()
   syncPostureClasses()
   setTimeout(() => {
