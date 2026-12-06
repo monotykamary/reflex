@@ -4229,7 +4229,7 @@ describe('web client runtime boot smoke tests', () => {
     ctrl.destroy()
   })
 
-  test('web/voxl-audio.js adapts to jitter underruns, ignores long silence, smooths bursts via drift rate, and fades without clicks', () => {
+  test('web/voxl-audio.js keeps bit-exact 1.0x pitch, adapts to jitter underruns, ignores long silence, trims quiet gaps, and fades without clicks', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const code = readFileSync(join(webDir, 'voxl-audio.js'), 'utf8')
 
@@ -4275,39 +4275,71 @@ describe('web client runtime boot smoke tests', () => {
         }
         mediaPort.emit({l, r})
       }
+      const pushSine = (startIdx: number, samples = 480, freq = 440, amp = 0.5) => {
+        const l = new Float32Array(samples)
+        const r = new Float32Array(samples)
+        for (let i = 0; i < samples; i++) {
+          const v = Math.sin((2 * Math.PI * freq * (startIdx + i)) / 48000) * amp
+          l[i] = v
+          r[i] = v
+        }
+        mediaPort.emit({l, r})
+      }
       const pull = (n = 128) => {
         const outL = new Float32Array(n)
         const outR = new Float32Array(n)
         proc.process([], [[outL, outR]])
         return {outL, outR}
       }
-      return {proc, mediaPort, pushTone, pull}
+      return {proc, mediaPort, pushTone, pushSine, pull}
     }
 
-    // 1. Mode targets match low (50ms), adaptive (75ms), smooth (140ms)
+    // 1. Mode targets match low (50ms), adaptive (80ms), smooth (150ms)
     expect(makeWorklet('low').proc.target).toBe(2400)
-    expect(makeWorklet('adaptive').proc.target).toBe(3600)
-    expect(makeWorklet('smooth').proc.target).toBe(6720)
+    expect(makeWorklet('adaptive').proc.target).toBe(3840)
+    expect(makeWorklet('smooth').proc.target).toBe(7200)
 
-    // 2. Adaptive mode primes cleanly with click-free fade-in (sample 0 == 0, ramps to full amplitude)
+    // 2. Adaptive mode primes cleanly with cosine fade-in (sample 0 == 0, ramps to full amplitude)
     const w = makeWorklet('adaptive')
-    for (let i = 0; i < 7; i++) w.pushTone(480, 0.5) // 3360 < 3600 -> still priming
+    for (let i = 0; i < 7; i++) w.pushTone(480, 0.5) // 3360 < 3840 -> still priming
     expect(w.pull().outL[0]).toBe(0)
     expect(w.proc.priming).toBe(true)
 
-    w.pushTone(480, 0.5) // 3840 >= 3600 -> exits priming
+    w.pushTone(480, 0.5) // 3840 >= 3840 -> exits priming
     const firstBlock = w.pull()
     expect(w.proc.priming).toBe(false)
-    expect(firstBlock.outL[0]).toBe(0) // smooth fade-in starts at 0
+    expect(firstBlock.outL[0]).toBe(0)
     expect(firstBlock.outL[127]!).toBeGreaterThan(0.25)
     const secondBlock = w.pull()
     expect(secondBlock.outL[127]!).toBeCloseTo(0.5, 4)
 
-    // 3. Mid-stream jitter underrun decays smoothly without hard drop and expands adaptive target
+    // 3. Bit-exact 1.0x pitch fidelity: 440 Hz sine wave is reproduced sample-for-sample with ZERO pitch shift
+    //    even when a +60 ms TCP burst pushes fill well above target
+    const wPitch = makeWorklet('adaptive')
+    let idx = 0
+    for (let i = 0; i < 14; i++) {
+      wPitch.pushSine(idx, 480) // 6720 samples = 140 ms (+60 ms burst above 80 ms target)
+      idx += 480
+    }
+    // Pull past the 4 ms fade-in (192 samples = 2 blocks), then verify bit-exact samples for 20 blocks
+    wPitch.pull()
+    wPitch.pull()
+    let readIdx = 256
+    for (let b = 0; b < 20; b++) {
+      const {outL} = wPitch.pull()
+      for (let i = 0; i < 128; i++) {
+        const expected = Math.sin((2 * Math.PI * 440 * (readIdx + i)) / 48000) * 0.5
+        expect(outL[i]!).toBeCloseTo(expected, 5)
+      }
+      readIdx += 128
+    }
+    expect(wPitch.proc.skips).toBe(0)
+
+    // 4. Mid-stream jitter underrun decays smoothly without hard drop and expands adaptive target
     const targetBefore = w.proc.target
     let lastNonZeroBeforeDry = 0
     let dryBlock: Float32Array | null = null
-    for (let b = 0; b < 40; b++) {
+    for (let b = 0; b < 45; b++) {
       const {outL} = w.pull()
       if (w.proc.priming) {
         dryBlock = outL
@@ -4317,15 +4349,13 @@ describe('web client runtime boot smoke tests', () => {
     }
     expect(lastNonZeroBeforeDry).toBeGreaterThan(0.4)
     expect(dryBlock).not.toBeNull()
-    // Should decay exponentially rather than snapping immediately from 0.5 to 0.0
     expect(dryBlock!.some((v) => v > 0.01 && v < 0.48)).toBe(true)
-    // Pull 30 ms of stall (~11 blocks), then resume audio -> detected as jitter underrun (+25 ms target)
-    for (let b = 0; b < 11; b++) w.pull()
+    for (let b = 0; b < 11; b++) w.pull() // ~30 ms stall
     w.pushTone(480, 0.5)
     expect(w.proc.underruns).toBe(1)
     expect(w.proc.target).toBe(targetBefore + 1200)
 
-    // 4. Genuine long silence (> 500 ms) does NOT falsely inflate target
+    // 5. Genuine long silence (> 500 ms) does NOT falsely inflate target
     const wSil = makeWorklet('adaptive')
     for (let i = 0; i < 8; i++) wSil.pushTone(480, 0.5)
     for (let b = 0; b < 45; b++) wSil.pull() // drain to dry
@@ -4336,24 +4366,14 @@ describe('web client runtime boot smoke tests', () => {
     expect(wSil.proc.underruns).toBe(0)
     expect(wSil.proc.target).toBe(tBeforeSil)
 
-    // 5. Moderate TCP burst (+70 ms over target) drains smoothly via micro-resampling with zero skips
-    const wBurst = makeWorklet('adaptive')
-    for (let i = 0; i < 15; i++) wBurst.pushTone(480, 0.4) // 7200 samples (~150 ms, +75 ms over 75 ms target)
-    expect(wBurst.proc.skips).toBe(0)
-    // Steady stream of 10 ms packets over ~4.8 s while worklet micro-speeds up (~1-2%)
-    let sampleAcc = 0
-    for (let b = 0; b < 1800; b++) {
-      wBurst.pull()
-      sampleAcc += 128
-      while (sampleAcc >= 480) {
-        wBurst.pushTone(480, 0.4)
-        sampleAcc -= 480
-      }
-    }
-    expect(wBurst.proc.skips).toBe(0)
-    expect(wBurst.proc.avail).toBeLessThan(4800) // smoothly drained back close to 3600 target
+    // 6. Quiet-gap excess trim sheds burst buildup invisibly during silence without pitch warp
+    const wQuiet = makeWorklet('adaptive')
+    for (let i = 0; i < 18; i++) wQuiet.pushTone(480, 0.0) // 8640 samples (180 ms) of quiet audio (> 80+80 ms)
+    wQuiet.pull() // exits priming and trims excess cleanly during quiet passage
+    expect(wQuiet.proc.quietTrims).toBe(1)
+    expect(wQuiet.proc.avail).toBeLessThanOrEqual(wQuiet.proc.target)
 
-    // 6. Extreme burst (+400 ms stall catch-up) performs bounded crossfade skip cleanly
+    // 7. Extreme burst (+400 ms stall catch-up) performs bounded Hann-crossfade skip cleanly
     const wExtreme = makeWorklet('adaptive')
     for (let i = 0; i < 40; i++) wExtreme.pushTone(480, 0.3) // 19200 samples (400 ms)
     expect(wExtreme.proc.skips).toBeGreaterThan(0)
@@ -4362,7 +4382,6 @@ describe('web client runtime boot smoke tests', () => {
     for (let i = 0; i < outAfterSkip.length; i++) {
       expect(Number.isFinite(outAfterSkip[i]!)).toBe(true)
     }
-    // Single giant stall dump snaps cleanly back to target via overlap-add crossfade
     wExtreme.pushTone(16000, 0.25)
     expect(wExtreme.proc.avail).toBe(wExtreme.proc.target)
   })

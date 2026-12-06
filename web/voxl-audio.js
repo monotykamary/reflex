@@ -2,12 +2,12 @@
 //
 // Replaces voxl's fixed 50 ms hard-repriming / hard-dropping worklet with:
 // 1. Configurable jitter buffer modes ("adaptive", "low", "smooth") injected by reflexd.
-// 2. Smart jitter-underrun vs true-silence detection (voxl skips all-zero 10 ms frames),
+// 2. Strictly bit-exact 1.0x playback (ZERO pitch/rate warping — never resamples audio).
+// 3. Smart jitter-underrun vs true-silence detection (voxl skips all-zero 10 ms frames),
 //    expanding the target buffer on mid-stream network stalls and relaxing back once clean.
-// 3. Smooth ±1.5–2.5% fractional linear-interpolation rate control to absorb TCP bursts
-//    and host/client clock drift without hard sample cuts.
-// 4. Zero-click exponential fade-out on underrun, 4 ms fade-in on recovery, and 5 ms
-//    overlap-add crossfade if an extreme stall forces a catch-up skip.
+// 4. Silent-gap excess trimming (inaudible catch-up during quiet passages) and a 10 ms
+//    cosine/Hann overlap-add crossfade if an extreme burst exceeds hard headroom.
+// 5. Zero-click exponential decay tail on underrun and 4 ms cosine fade-in on recovery.
 //
 // Compatible with voxl's AudioWorkletNode('pcm-player') + MessageChannel protocol.
 
@@ -21,40 +21,37 @@
         mode: 'low',
         minTarget: ms(50),
         initTarget: ms(50),
-        maxTarget: ms(90),
+        maxTarget: ms(80),
         adaptStep: 0,
         relaxAfter: sr * 8,
         relaxPerBlock: 0,
-        maxSpeedUp: 0.02,
-        maxSlowDown: 0.012,
-        hardCapOffset: ms(150),
+        softTrimOffset: ms(70),
+        hardCapOffset: ms(160),
       }
     }
     if (mode === 'smooth') {
       return {
         mode: 'smooth',
-        minTarget: ms(130),
-        initTarget: ms(140),
-        maxTarget: ms(280),
+        minTarget: ms(140),
+        initTarget: ms(150),
+        maxTarget: ms(300),
         adaptStep: ms(30),
         relaxAfter: sr * 10,
         relaxPerBlock: 0.0015 * 128,
-        maxSpeedUp: 0.025,
-        maxSlowDown: 0.015,
-        hardCapOffset: ms(220),
+        softTrimOffset: ms(90),
+        hardCapOffset: ms(200),
       }
     }
     // Default: "adaptive"
     return {
       mode: 'adaptive',
-      minTarget: ms(60),
-      initTarget: ms(75),
+      minTarget: ms(65),
+      initTarget: ms(80),
       maxTarget: ms(220),
       adaptStep: ms(25),
-      relaxAfter: sr * 6,
+      relaxAfter: sr * 8,
       relaxPerBlock: 0.002 * 128,
-      maxSpeedUp: 0.025,
-      maxSlowDown: 0.015,
+      softTrimOffset: ms(80),
       hardCapOffset: ms(180),
     }
   }
@@ -72,17 +69,14 @@
       this.rd = 0
       this.wr = 0
       this.avail = 0
-      this.frac = 0
 
-      this.fadeLen = Math.max(64, Math.round((sr * 4) / 1000)) // 4 ms ramp
-      this.xfadeLen = Math.max(96, Math.round((sr * 5) / 1000)) // 5 ms skip crossfade
-      this.deadband = Math.max(128, Math.round((sr * 12) / 1000)) // ±12 ms bit-exact zone
+      this.fadeLen = Math.max(64, Math.round((sr * 4) / 1000)) // 4 ms cosine fade-in
+      this.xfadeLen = Math.max(128, Math.round((sr * 10) / 1000)) // 10 ms Hann splice on hard cap
       this.jitterGapMax = Math.round((sr * 450) / 1000) // <= 450 ms gap after active audio = jitter underrun
 
       this.applyMode(CFG.mode || 'adaptive')
 
       this.priming = true
-      this.rate = 1.0
       this.fadeInPos = 0
       this.lastL = 0
       this.lastR = 0
@@ -92,6 +86,7 @@
       this.cleanSamples = 0
       this.underruns = 0
       this.skips = 0
+      this.quietTrims = 0
 
       this.port.addEventListener('message', (e) => {
         const d = e && e.data
@@ -114,9 +109,32 @@
       this.adaptStep = p.adaptStep
       this.relaxAfter = p.relaxAfter
       this.relaxPerBlock = p.relaxPerBlock
-      this.maxSpeedUp = p.maxSpeedUp
-      this.maxSlowDown = p.maxSlowDown
+      this.softTrimOffset = p.softTrimOffset
       this.hardCapOffset = p.hardCapOffset
+    }
+
+    crossfadeTrimTo(wantSamples) {
+      const want = Math.max(this.xfadeLen + 1, Math.round(wantSamples))
+      const drop = this.avail - want
+      if (drop <= 0) return false
+      const mask = this.mask
+      const xf = Math.min(this.xfadeLen, drop, want)
+      const oldRd = this.rd
+      const newRd = (this.rd + drop) & mask
+      const ringL = this.l
+      const ringR = this.r
+      for (let k = 0; k < xf; k++) {
+        // Equal-amplitude raised-cosine (Hann) crossfade for click-free splice
+        const a = 0.5 * (1 - Math.cos((Math.PI * k) / xf))
+        const b = 1 - a
+        const oi = (oldRd + k) & mask
+        const ni = (newRd + k) & mask
+        ringL[ni] = ringL[oi] * b + ringL[ni] * a
+        ringR[ni] = ringR[oi] * b + ringR[ni] * a
+      }
+      this.rd = newRd
+      this.avail -= drop
+      return true
     }
 
     push(chunk) {
@@ -133,7 +151,6 @@
         this.rd = 0
         this.wr = 0
         this.avail = 0
-        this.frac = 0
         for (let i = 0; i < keep; i++) {
           this.l[this.wr] = l[off + i]
           this.r[this.wr] = r[off + i]
@@ -146,7 +163,6 @@
           const drop = this.avail + len - maxSafe
           this.rd = (this.rd + drop) & mask
           this.avail -= drop
-          this.frac = 0
         }
         let w = this.wr
         const ringL = this.l
@@ -172,29 +188,11 @@
         this.wasActiveBeforeDry = false
       }
 
-      // Extreme burst safety cap (e.g., tab wake / multi-second TCP stall): crossfade-skip excess
-      // smoothly down to target so latency stays bounded with zero click.
+      // Extreme burst safety cap (e.g., tab wake / large TCP stall): crossfade-skip excess
+      // smoothly down to target with zero pitch shift and zero click.
       const hardCap = Math.max(this.target, this.minTarget) + this.hardCapOffset
       if (this.avail > hardCap) {
-        const want = Math.max(this.xfadeLen + 2, Math.round(this.target))
-        const drop = this.avail - want
-        if (drop > 0) {
-          const xf = Math.min(this.xfadeLen, drop, want)
-          const oldRd = this.rd
-          const newRd = (this.rd + drop) & mask
-          const ringL = this.l
-          const ringR = this.r
-          for (let k = 0; k < xf; k++) {
-            const a = k / xf
-            const b = 1 - a
-            const oi = (oldRd + k) & mask
-            const ni = (newRd + k) & mask
-            ringL[ni] = ringL[oi] * b + ringL[ni] * a
-            ringR[ni] = ringR[oi] * b + ringR[ni] * a
-          }
-          this.rd = newRd
-          this.avail -= drop
-          this.frac = 0
+        if (this.crossfadeTrimTo(this.target)) {
           this.skips++
         }
       }
@@ -214,8 +212,8 @@
           let lv = this.lastL
           let rv = this.lastR
           for (let i = 0; i < n; i++) {
-            lv *= 0.94
-            rv *= 0.94
+            lv *= 0.92
+            rv *= 0.92
             outL[i] = lv
             if (outR) outR[i] = rv
           }
@@ -226,42 +224,39 @@
         if (this.avail < this.target) return true
         this.priming = false
         this.fadeInPos = 0
-        this.frac = 0
-        this.rate = 1.0
       }
 
-      // Compute gentle playback-rate adjustment once per render quantum (~2.67 ms).
-      const level = this.avail - this.frac
-      const err = level - this.target
-      let wantRate = 1.0
-      if (err > this.deadband) {
-        const over = err - this.deadband
-        wantRate = 1.0 + Math.min(this.maxSpeedUp, over / (this.sr * 1.5))
-      } else if (err < -this.deadband && this.avail > this.fadeLen * 2) {
-        const under = -err - this.deadband
-        wantRate = 1.0 - Math.min(this.maxSlowDown, under / (this.sr * 2.5))
+      // If excess audio accumulated from a prior burst or clock drift, trim invisibly
+      // during a quiet/silent passage (zero pitch warp, zero audible splice).
+      if (this.signalEnv < 0.003 && this.avail > this.target + this.softTrimOffset) {
+        if (this.crossfadeTrimTo(this.target)) {
+          this.quietTrims++
+        }
       }
-      this.rate = this.rate * 0.9 + wantRate * 0.1
-      const step = Math.abs(this.rate - 1.0) < 0.0005 ? 1.0 : this.rate
 
+      // Bit-exact 1:1 sample playback (never warps pitch or tone).
       const ringL = this.l
       const ringR = this.r
       const mask = this.mask
       const fadeLen = this.fadeLen
+      let rd = this.rd
+      let avail = this.avail
       let env = this.signalEnv
       let lastL = this.lastL
       let lastR = this.lastR
 
       for (let i = 0; i < n; i++) {
-        if (this.avail < 2) {
+        if (avail === 0) {
           // Underrun: decay smoothly to zero over remaining samples in this block and re-prime.
+          this.rd = rd
+          this.avail = 0
           this.priming = true
           this.wasActiveBeforeDry = env > 0.0015
           this.dryGapSamples = n - i
           this.cleanSamples = 0
           for (let j = i; j < n; j++) {
-            lastL *= 0.94
-            lastR *= 0.94
+            lastL *= 0.92
+            lastR *= 0.92
             outL[j] = lastL
             if (outR) outR[j] = lastR
           }
@@ -271,17 +266,16 @@
           return true
         }
 
-        const i0 = this.rd
-        const i1 = (i0 + 1) & mask
-        const f = this.frac
-        let sl = f === 0 ? ringL[i0] : ringL[i0] + (ringL[i1] - ringL[i0]) * f
-        let sr = f === 0 ? ringR[i0] : ringR[i0] + (ringR[i1] - ringR[i0]) * f
+        let sl = ringL[rd]
+        let sr = ringR[rd]
+        rd = (rd + 1) & mask
+        avail--
 
         const peak = Math.max(Math.abs(sl), Math.abs(sr))
         env = peak > env ? peak : env * 0.9985
 
         if (this.fadeInPos < fadeLen) {
-          const g = this.fadeInPos / fadeLen
+          const g = 0.5 * (1 - Math.cos((Math.PI * this.fadeInPos) / fadeLen))
           sl *= g
           sr *= g
           this.fadeInPos++
@@ -291,19 +285,10 @@
         if (outR) outR[i] = sr
         lastL = sl
         lastR = sr
-
-        const nextPos = f + step
-        let whole = nextPos | 0
-        if (whole >= this.avail) {
-          whole = this.avail
-          this.frac = 0
-        } else {
-          this.frac = nextPos - whole
-        }
-        this.rd = (i0 + whole) & mask
-        this.avail -= whole
       }
 
+      this.rd = rd
+      this.avail = avail
       this.lastL = lastL
       this.lastR = lastR
       this.signalEnv = env
