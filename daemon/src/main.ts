@@ -9,7 +9,7 @@
 
 import type {ServerWebSocket} from 'bun'
 import {randomBytes} from 'node:crypto'
-import {mkdirSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
@@ -51,6 +51,7 @@ export type Cfg = {
   token: string
   jev: string
   harness: string
+  defaultMachine?: string
   threshold: number
   home: string
   data: string
@@ -83,6 +84,7 @@ export function load(): Cfg {
     token: isEmpty(given) ? 'rx' + showU32(Host.randomU32()) + showU32(Host.randomU32()) : given,
     jev: env('REFLEX_JEV', 'jev-fabric'),
     harness: env('REFLEX_HARNESS', 'claude'),
+    defaultMachine: env('REFLEX_DEFAULT_MACHINE', ''),
     threshold: u32Env('REFLEX_THRESHOLD', 6000),
     home,
     data,
@@ -97,6 +99,118 @@ export function load(): Cfg {
 // Where the app forwards other machines' herdr sockets, and `list` there
 // names the machines it keeps a tunnel to.
 const machinesDir = (c: Cfg) => c.data + '/machines'
+
+// Local harness profiles & defaults (mirrors app/Sources/Reflex/Profiles.swift).
+const BARE_ALLOWED = ['pi', 'opencode'] as const
+
+export function parseProfileDefaults(text: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const raw of text.split('\n')) {
+    const parts = trim(raw).split(/\s+/)
+    if (parts.length >= 2 && parts[0] && parts[1] && R.HARNESSES.includes(parts[0])) {
+      out[parts[0]] = parts[1]
+    }
+  }
+  return out
+}
+
+export function readLocalProfiles(home: string): string[] {
+  if (isEmpty(home)) return []
+  const root = join(home, '.reflex', 'profiles')
+  if (!existsSync(root)) return []
+  const out: string[] = []
+  for (const h of R.HARNESSES) {
+    const dir = join(root, h)
+    let names: string[] = []
+    try {
+      names = readdirSync(dir).sort()
+    } catch {
+      continue
+    }
+    for (const n of names) {
+      if (!n || n.startsWith('.')) continue
+      try {
+        if (statSync(join(dir, n)).isDirectory()) out.push(spec(h, n))
+      } catch {}
+    }
+  }
+  return out
+}
+
+export function readProfileDefaults(home: string): Record<string, string> {
+  if (isEmpty(home)) return {}
+  const file = join(home, '.reflex', 'profiles', 'defaults')
+  if (!existsSync(file)) return {}
+  try {
+    return parseProfileDefaults(readFileSync(file, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+export function computeProfileChoices(profiles: readonly string[]): string[] {
+  if (profiles.length === 0) return [...R.HARNESSES]
+  const rank = (x: string) => {
+    const idx = R.HARNESSES.indexOf(R.splitSpec(x).kind)
+    return idx < 0 ? R.HARNESSES.length : idx
+  }
+  const hasKind = new Set(profiles.map((p) => R.splitSpec(p).kind))
+  const bare = BARE_ALLOWED.filter((h) => !hasKind.has(h))
+  return [...new Set([...profiles, ...bare])].sort((a, b) => {
+    const d = rank(a) - rank(b)
+    return d !== 0 ? d : a.localeCompare(b)
+  })
+}
+
+export function resolveHarnessSpec(stored: string, choices: readonly string[], defaults: Readonly<Record<string, string>>): string {
+  const s = trim(stored)
+  if (!s) return choices[0] ?? 'claude'
+  if (choices.includes(s)) return s
+  const ofKind = (kind: string): string | undefined => {
+    const mine = choices.filter((c) => R.splitSpec(c).kind === kind)
+    const def = defaults[kind]
+    if (def && mine.includes(spec(kind, def))) return spec(kind, def)
+    return mine[0]
+  }
+  return ofKind(R.splitSpec(s).kind) ?? ofKind('claude') ?? choices[0] ?? s
+}
+
+export type DaemonSettingsFile = {
+  harness?: string
+  defaultMachine?: string
+  choices?: string[]
+}
+
+export function readDaemonSettings(dataDir: string): DaemonSettingsFile {
+  if (isEmpty(dataDir)) return {}
+  const file = join(dataDir, 'settings.json')
+  if (!existsSync(file)) return {}
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out: DaemonSettingsFile = {}
+    if (typeof raw.harness === 'string' && trim(raw.harness)) out.harness = trim(raw.harness)
+    if (typeof raw.defaultMachine === 'string') out.defaultMachine = trim(raw.defaultMachine)
+    if (Array.isArray(raw.choices)) {
+      const valid = raw.choices
+        .filter((x): x is string => typeof x === 'string' && !isEmpty(trim(x)))
+        .map((x) => trim(x))
+        .filter((x) => R.HARNESSES.includes(R.splitSpec(x).kind))
+      if (valid.length > 0) out.choices = [...new Set(valid)]
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export type ClientConfig = {
+  harness: string
+  defaultMachine: string
+  choices: string[]
+  defaults: Record<string, string>
+  machines: string[]
+}
 
 // The socket a pane lives behind: herdr-core's, or a herdr's (see term.ts).
 const at = (c: Cfg, pane: string) => Term.at(c.sock, c.core, machinesDir(c), pane)
@@ -935,10 +1049,31 @@ export class Daemon {
     return r.r === 'context' ? r : undefined
   }
 
+  getClientConfig(): ClientConfig {
+    const saved = readDaemonSettings(this.cfg.data)
+    const localProfiles = readLocalProfiles(this.cfg.home)
+    const defaults = readProfileDefaults(this.cfg.home)
+    const baseChoices = saved.choices?.length ? saved.choices : computeProfileChoices(localProfiles)
+    const rawHarness = saved.harness || this.cfg.harness || 'claude'
+    const harness =
+      localProfiles.length > 0 || (saved.choices && saved.choices.length > 0)
+        ? resolveHarnessSpec(rawHarness, baseChoices, defaults)
+        : rawHarness
+    const choices = baseChoices.includes(harness) ? [...baseChoices] : [harness, ...baseChoices]
+    const defaultMachine = saved.defaultMachine !== undefined ? saved.defaultMachine : (this.cfg.defaultMachine || '')
+    return {
+      harness,
+      defaultMachine,
+      choices,
+      defaults,
+      machines: [...this.knownMachineNames],
+    }
+  }
+
   // What a request may go to. No machine named: every live session, and this
   // Mac's folders and earlier sessions (new work starts here). "@work" in the
   // bar: only work's sessions, folders and earlier sessions.
-  async route(dry: boolean, text: string, harness: string, memory: string, machine: string): Promise<string> {
+  async route(dry: boolean, text: string, harness: string, memory: string, machine: string, defaults?: Readonly<Record<string, string>>): Promise<string> {
     const ctx = this.context()
     if (!ctx) return '{"ok":false,"error":"no context"}'
     const c = this.cfg
@@ -946,11 +1081,11 @@ export class Daemon {
     const cands = Ix.rank(text, Ix.on(machine, ctx.folders), 8)
     const pasts = P.rank(text, P.on(machine, await this.readPasts()), 5)
     const line = R.request(text, c.home, seen, cands, pasts, memory)
-    let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts)
+    let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
     // Jev's transport failed (network, interruption): worth one retry.
     if (R.transient(d)) {
       await Host.sleep(300)
-      d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts)
+      d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
     }
     return this.act(dry, text, d)
   }
@@ -962,15 +1097,20 @@ export class Daemon {
     const ctx = this.context()
     if (!ctx) return '{"ok":false,"error":"no context"}'
     const c = this.cfg
-    const mine = (a: Agent) => isEmpty(harness) || (harness === a.kind && (isEmpty(profile) || profile === a.profile))
+    const clientCfg = this.getClientConfig()
+    const reqSpec = R.splitSpec(harness)
+    const hKind = reqSpec.kind
+    const hProf = orElse(profile, reqSpec.profile)
+    const mine = (a: Agent) => isEmpty(hKind) || (hKind === a.kind && (isEmpty(hProf) || hProf === a.profile))
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).filter(mine).slice(0, 12))
     const cands = Ix.rank(text, Ix.on(machine, ctx.folders), 8)
-    const pasts = P.rank(text, P.harness(harness, P.on(machine, await this.readPasts()), profile), 5)
+    const pasts = P.rank(text, P.harness(hKind, P.on(machine, await this.readPasts()), hProf), 5)
     const line = R.request(text, c.home, seen, cands, pasts, memory)
     const t0 = Host.nowMs()
     const out = await this.jev(line, 4194304, 65000)
     const t1 = Host.nowMs()
-    return R.candidatesOutput(out, text, c.home, spec(orElse(harness, c.harness), profile), c.threshold, seen, cands, pasts, (t1 - t0) >>> 0)
+    const dflt = isEmpty(hKind) ? clientCfg.harness : spec(hKind, hProf)
+    return R.candidatesOutput(out, text, c.home, dflt, c.threshold, seen, cands, pasts, (t1 - t0) >>> 0, clientCfg.defaults)
   }
 
   // The JSON request for the candidates routing would show Jev (for a UI or a
@@ -1140,8 +1280,14 @@ export class Daemon {
     switch (ep) {
       case '/api/state':
         return ok(this.askText({m: 'query'}))
-      case '/api/route':
-        return ok(await this.route(isTrue(t('dry')), t('text'), spec(orElse(t('harness'), c.harness), t('profile')), t('memory'), t('machine')))
+      case '/api/config':
+        return ok(JSON.stringify({ok: true, ...this.getClientConfig()}))
+      case '/api/route': {
+        const clientCfg = this.getClientConfig()
+        const reqSpec = R.splitSpec(t('harness'))
+        const h = isEmpty(reqSpec.kind) ? clientCfg.harness : spec(reqSpec.kind, orElse(t('profile'), reqSpec.profile))
+        return ok(await this.route(isTrue(t('dry')), t('text'), h, t('memory'), t('machine'), clientCfg.defaults))
+      }
       case '/api/candidates':
         return ok(await this.candidates(t('text'), t('harness'), t('memory'), t('machine'), t('profile')))
       case '/api/explain':
@@ -1154,9 +1300,11 @@ export class Daemon {
       // or the machine's default for that harness).
       case '/api/spawn': {
         // No kind: the default, a spec ("agy[tom]") taken apart.
-        const dflt = R.splitSpec(c.harness)
-        const kind = orElse(t('kind'), dflt.kind)
-        const profile = isEmpty(t('kind')) ? orElse(t('profile'), dflt.profile) : t('profile')
+        const clientCfg = this.getClientConfig()
+        const dflt = R.splitSpec(clientCfg.harness)
+        const reqSpec = R.splitSpec(t('kind'))
+        const kind = orElse(reqSpec.kind, dflt.kind)
+        const profile = isEmpty(reqSpec.kind) ? orElse(t('profile'), dflt.profile) : orElse(t('profile'), reqSpec.profile)
         const action: Action = profile ? {type: 'spawn', cwd: t('cwd'), kind, text: t('text'), profile} : {type: 'spawn', cwd: t('cwd'), kind, text: t('text')}
         return ok(this.askText({m: 'enqueue', action, label: 'new ' + spec(kind, profile) + ' in ' + R.leaf(t('cwd')), item: 0}))
       }
@@ -1749,6 +1897,7 @@ function contentLength(head: string): number {
 
 const ENDPOINTS = new Set([
   '/api/state',
+  '/api/config',
   '/api/route',
   '/api/candidates',
   '/api/explain',

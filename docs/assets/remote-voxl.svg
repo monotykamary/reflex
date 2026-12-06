@@ -67,7 +67,7 @@
       <rect x="16" y="66" width="202" height="74" rx="10" fill="#0b0d12" stroke="#ffffff" stroke-opacity="0.08"/>
       <text x="26" y="85" class="mono" font-size="10" fill="#5ad3e4">voxl · 60 fps · High Profile</text>
       <text x="26" y="102" class="mono" font-size="10" fill="#a8aab4">xterm.js 6.0 · Code Keys</text>
-      <text x="26" y="119" class="mono" font-size="10" fill="#a8aab4">Android Pointer Lock · ⌘/⌃</text>
+      <text x="26" y="119" class="mono" font-size="10" fill="#a8aab4">Touchpad Mode · ⌘/⌃ · Hold</text>
 
       <!-- Compact touch dock pill -->
       <rect x="16" y="150" width="202" height="36" rx="11" fill="#1a1d26" stroke="#ffffff" stroke-opacity="0.10"/>
@@ -80,9 +80,9 @@
       <!-- Swap badge -->
       <rect x="92" y="156" width="38" height="24" rx="7" fill="#ffffff" fill-opacity="0.90"/>
       <text x="111" y="172" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#0e0e10">⌘⌃</text>
-      <!-- Pointer lock -->
+      <!-- Touchpad -->
       <rect x="136" y="156" width="34" height="24" rx="7" fill="#5c8cff" fill-opacity="0.22"/>
-      <text x="153" y="172" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#92b3ff">LOCK</text>
+      <text x="153" y="172" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#92b3ff">PAD</text>
       <!-- FS -->
       <rect x="176" y="156" width="34" height="24" rx="7" fill="#ffffff" fill-opacity="0.08"/>
       <text x="193" y="172" text-anchor="middle" class="mono" font-size="9.5" fill="#c8cad2">FS</text>

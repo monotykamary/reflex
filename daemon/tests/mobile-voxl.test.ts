@@ -2150,423 +2150,610 @@ describe('web client runtime boot smoke tests', () => {
       'rx-cam-flip',
       'files-btn',
       'rx-swap-btn',
-      'rx-plock-btn',
       'rx-hold-btn',
       'rx-stats-btn',
       'fs-btn',
     ])
-    // On handheld portrait touch, Pointer Lock button stays hidden so it never crowds the bottom bar
-    const plockBtn = ordered.find((el) => el.id === 'rx-plock-btn')
-    expect(plockBtn.hidden).toBe(true)
+    // Cursor capture / Pointer Lock is completely removed; touchpad (#tp-btn / voxl-trackpad) stays intact
+    expect(ordered.find((el) => el.id === 'rx-plock-btn')).toBeUndefined()
+    expect(code).not.toContain('rx-plock-btn')
+    expect(code).not.toContain('requestPointerLock')
+    expect(code).not.toContain('exitPointerLock')
+    expect(code).not.toContain('pointerLockElement')
+    expect(code).not.toContain('reflex-pointer-lock')
+    expect(code).toContain('ensureTrackpadOn')
+    expect(code).toContain('voxl-trackpad')
   })
 
-  test('web/voxl-overlay.js captures cursor via Pointer Lock in Android/MagicOS Desktop Mode and translates relative motion, clicks, and wheel scrolls', () => {
+  test('web/voxl-overlay.js auto-opens virtual keyboard on text-field taps in direct tab (#pad trackpad, #surface, wide touchscreens, iOS touchend, 3x DPR cursors, and Android Back reset)', () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
 
-    const headEl = makeStubEl('head', 'head')
-    const bodyEl = makeStubEl('body', 'body')
-    const toolsEl = makeStubEl('tools', 'div')
-    const createdById: Record<string, any> = {}
-    const trackAppend = (parent: any) => {
-      const orig = parent.appendChild
-      parent.appendChild = (child: any) => {
-        if (child?.id) createdById[child.id] = child
-        return orig(child)
+    // Helper to synthesize RGBA pixels for an I-beam vs an arrow cursor bitmap at any resolution
+    const renderCursorPixels = (kind: 'ibeam' | 'arrow', w: number, h: number) => {
+      const data = new Uint8ClampedArray(w * h * 4)
+      const setPx = (x: number, y: number) => {
+        if (x < 0 || y < 0 || x >= w || y >= h) return
+        data[(y * w + x) * 4 + 3] = 255
       }
-    }
-    trackAppend(bodyEl)
-    trackAppend(toolsEl)
-
-    const kbdEl = makeStubEl('kbd', 'textarea')
-    const pointerEl = makeStubEl('pointer', 'div')
-    const surfaceEl = makeStubEl('surface', 'div')
-    surfaceEl.getBoundingClientRect = () => ({left: 100, top: 50, width: 1000, height: 500, right: 1100, bottom: 550})
-    const dispatched: any[] = []
-    surfaceEl.dispatchEvent = (ev: any) => {
-      dispatched.push(ev)
-      return true
-    }
-
-    let lockRequests = 0
-    let exitRequests = 0
-    let nowMs = 1000
-    const docListeners: Record<string, Array<(e: any) => void>> = {}
-    const winListeners: Record<string, Array<(e: any) => void>> = {}
-
-    const docStub: any = {
-      head: headEl,
-      body: bodyEl,
-      documentElement: makeStubEl('html', 'html'),
-      activeElement: null,
-      fullscreenElement: null,
-      pointerLockElement: null,
-      exitPointerLock() {
-        exitRequests++
-        docStub.pointerLockElement = null
-        for (const fn of docListeners.pointerlockchange ?? []) fn({})
-      },
-      createElement: (tag: string) => {
-        const el = makeStubEl('', tag)
-        const listeners: Record<string, Array<(e: any) => void>> = {}
-        el._listeners = listeners
-        el.addEventListener = (type: string, fn: (e: any) => void) => {
-          ;(listeners[type] ||= []).push(fn)
+      if (kind === 'ibeam') {
+        // Vertical stem in center (~22% width) + serifs at top & bottom (~42% width)
+        const x0 = Math.floor(w * 0.29)
+        const x1 = Math.floor(w * 0.71)
+        const sx0 = Math.floor(w * 0.44)
+        const sx1 = Math.floor(w * 0.56)
+        const y0 = Math.floor(h * 0.08)
+        const y1 = Math.floor(h * 0.92)
+        const capH = Math.max(2, Math.floor((y1 - y0) * 0.14))
+        for (let y = y0; y <= y1; y++) {
+          const isCap = y < y0 + capH || y > y1 - capH
+          for (let x = isCap ? x0 : sx0; x <= (isCap ? x1 : sx1); x++) setPx(x, y)
         }
-        return el
-      },
-      getElementById: (id: string) =>
-        ({tools: toolsEl, kbd: kbdEl, pointer: pointerEl, surface: surfaceEl}[id] ?? createdById[id] ?? null),
-      addEventListener(type: string, fn: (e: any) => void) {
-        ;(docListeners[type] ||= []).push(fn)
-      },
-    }
-
-    surfaceEl.requestPointerLock = () => {
-      lockRequests++
-      docStub.pointerLockElement = surfaceEl
-      for (const fn of docListeners.pointerlockchange ?? []) fn({})
-      return Promise.resolve()
-    }
-
-    class FakeEvent {
-      type: string
-      constructor(type: string, init: any = {}) {
-        this.type = type
-        Object.assign(this, init)
+      } else {
+        // Diagonal arrow: narrow top, wide middle & bottom
+        const y0 = Math.floor(h * 0.1)
+        const y1 = Math.floor(h * 0.88)
+        for (let y = y0; y <= y1; y++) {
+          const t = (y - y0) / Math.max(1, y1 - y0)
+          const rowSpan = Math.max(2, Math.floor(w * (0.1 + 0.68 * t)))
+          for (let x = Math.floor(w * 0.15); x < Math.floor(w * 0.15) + rowSpan; x++) setPx(x, y)
+        }
       }
+      return data
     }
 
-    const ctx: any = {
-      console,
-      Map,
-      Set,
-      WeakSet,
-      Promise,
-      URL,
-      Uint8Array,
-      Uint16Array,
-      Math,
-      JSON,
-      Date,
-      performance: {now: () => nowMs},
-      setTimeout: () => 1,
-      clearTimeout() {},
-      setInterval: () => 1,
-      clearInterval() {},
-      Event: FakeEvent,
-      MouseEvent: FakeEvent,
-      PointerEvent: FakeEvent,
-      WheelEvent: FakeEvent,
-      KeyboardEvent: FakeEvent,
-      navigator: {
-        platform: 'Linux armv81',
-        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36',
-        maxTouchPoints: 5,
-      },
-      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
-      localStorage: {getItem: () => null, setItem() {}},
-      matchMedia: (q: string) => ({
-        matches: q.includes('pointer: fine') || q.includes('hover: hover'),
-        addEventListener() {},
-      }),
-      innerWidth: 1920,
-      innerHeight: 1080,
-      document: docStub,
-      addEventListener(type: string, fn: (e: any) => void) {
-        ;(winListeners[type] ||= []).push(fn)
-      },
-      removeEventListener() {},
-    }
-    ctx.window = ctx
-    ctx.top = ctx
-    ctx.parent = ctx
-    ctx.self = ctx
-    ctx.globalThis = ctx
+    const IBEAM_URL = 'data:image/png;base64,IBEAM3X'
+    const ARROW_URL = 'data:image/png;base64,ARROW3X'
 
-    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+    const runScenario = (opts: {ua: string; platform: string; width: number; height: number; anyFine: boolean}) => {
+      const headEl = makeStubEl('head', 'head')
+      const bodyEl = makeStubEl('body', 'body')
+      const toolsEl = makeStubEl('tools', 'div')
+      const tpBtn = makeStubEl('tp-btn', 'button')
+      let tpClicks = 0
+      tpBtn.click = () => {
+        tpClicks++
+        tpBtn.classList.add('on')
+      }
+      const kbBtn = makeStubEl('kb-btn', 'button')
+      const kbdEl = makeStubEl('kbd', 'textarea')
+      let nativeFocusCalls = 0
+      let blurCalls = 0
+      const kbdListeners: Record<string, Array<(e: any) => void>> = {}
+      kbdEl.addEventListener = (type: string, fn: (e: any) => void) => {
+        ;(kbdListeners[type] ||= []).push(fn)
+      }
+      kbdEl.focus = () => {
+        nativeFocusCalls++
+        docStub.activeElement = kbdEl
+      }
+      kbdEl.blur = () => {
+        blurCalls++
+        if (docStub.activeElement === kbdEl) docStub.activeElement = bodyEl
+      }
+      const pointerEl = makeStubEl('pointer', 'div')
+      const surfaceEl = makeStubEl('surface', 'div')
+      surfaceEl.dispatchEvent = () => true
+      const padEl = makeStubEl('pad', 'div')
+      const byId: Record<string, any> = {
+        tools: toolsEl,
+        'tp-btn': tpBtn,
+        'kb-btn': kbBtn,
+        kbd: kbdEl,
+        pointer: pointerEl,
+        surface: surfaceEl,
+        pad: padEl,
+      }
 
-    // Pointer Lock button is visible in Android/MagicOS Desktop Mode
-    const plockBtn = createdById['rx-plock-btn']
-    expect(plockBtn).toBeDefined()
-    expect(plockBtn.hidden).toBe(false)
+      let nowMs = 5000
+      let vkShowCalls = 0
+      const winListeners: Record<string, Array<(e: any) => void>> = {}
+      const vvListeners: Record<string, Array<(e: any) => void>> = {}
+      const timers: Array<{id: number; fn: () => void; ms: number; cleared: boolean}> = []
+      const observers: Array<() => void> = []
 
-    // Pre-lock hover seeds virtual cursor position (600, 300) => normalized (0.5, 0.5)
-    for (const fn of winListeners.pointermove ?? []) {
-      fn({pointerType: 'mouse', clientX: 600, clientY: 300, preventDefault() {}, stopImmediatePropagation() {}})
-    }
+      class FakeMutationObserver {
+        cb: () => void
+        constructor(cb: () => void) {
+          this.cb = cb
+          observers.push(cb)
+        }
+        observe() {}
+        disconnect() {}
+      }
 
-    // Clicking Pointer Lock button captures cursor on #surface and shows remote #pointer cursor
-    for (const fn of plockBtn._listeners.click ?? []) {
-      fn({stopPropagation() {}})
-    }
-    expect(lockRequests).toBe(1)
-    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(true)
-    expect(bodyEl.classList.contains('reflex-pointer-locked')).toBe(true)
-    expect(plockBtn.classList.contains('on')).toBe(true)
-    expect(pointerEl.style.left).toBe('50.0000%')
-    expect(pointerEl.style.top).toBe('50.0000%')
+      class FakeImage {
+        naturalWidth = 0
+        naturalHeight = 0
+        _kind: 'ibeam' | 'arrow' = 'arrow'
+        onload: (() => void) | null = null
+        set src(url: string) {
+          // Simulate 3x DPR zoomed macOS cursor bitmap (> 256px) that previously failed size gate
+          this.naturalWidth = 384
+          this.naturalHeight = 366
+          this._kind = url === IBEAM_URL ? 'ibeam' : 'arrow'
+          if (this.onload) this.onload()
+        }
+      }
 
-    // First-frame huge Chromium jump spike (<80ms, >300px) is ignored
-    nowMs = 1020
-    const beforeSpike = dispatched.length
-    for (const fn of winListeners.pointermove ?? []) {
-      fn({
-        pointerType: 'mouse',
-        clientX: 0,
-        clientY: 0,
-        movementX: 500,
-        movementY: 500,
-        timeStamp: nowMs,
-        preventDefault() {},
-        stopImmediatePropagation() {},
-      })
-    }
-    expect(dispatched.length).toBe(beforeSpike)
-
-    // Relative movement updates virtual cursor (50% + 100/1000 = 60%, 50% - 50/500 = 40%) -> client (700, 250)
-    nowMs = 1100
-    let stopped = false
-    for (const fn of winListeners.pointermove ?? []) {
-      fn({
-        pointerType: 'mouse',
-        clientX: 0,
-        clientY: 0,
-        movementX: 100,
-        movementY: -50,
-        timeStamp: nowMs,
-        preventDefault() {},
-        stopImmediatePropagation() {
-          stopped = true
+      const visualViewport = {
+        height: opts.height,
+        offsetTop: 0,
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(vvListeners[type] ||= []).push(fn)
         },
-      })
+      }
+
+      const docStub: any = {
+        head: headEl,
+        body: bodyEl,
+        documentElement: makeStubEl('html', 'html'),
+        activeElement: null,
+        fullscreenElement: null,
+        createElement: (tag: string) => {
+          const el = makeStubEl('', tag)
+          if (tag === 'canvas') {
+            el.width = 0
+            el.height = 0
+            let drawnKind: 'ibeam' | 'arrow' = 'arrow'
+            el.getContext = () => ({
+              drawImage(img: FakeImage) {
+                drawnKind = img._kind
+              },
+              getImageData(_x: number, _y: number, w: number, h: number) {
+                return {data: renderCursorPixels(drawnKind, w, h)}
+              },
+            })
+          }
+          return el
+        },
+        getElementById: (id: string) => byId[id] ?? null,
+        addEventListener() {},
+      }
+
+      const ctx: any = {
+        console,
+        Map,
+        Set,
+        WeakSet,
+        Promise,
+        URL,
+        Uint8Array,
+        Uint16Array,
+        Uint8ClampedArray,
+        Math,
+        JSON,
+        Date,
+        Image: FakeImage,
+        MutationObserver: FakeMutationObserver,
+        performance: {now: () => nowMs},
+        setTimeout: (fn: () => void, ms = 0) => {
+          const id = timers.length + 1
+          timers.push({id, fn, ms, cleared: false})
+          return id
+        },
+        clearTimeout: (id: number) => {
+          const t = timers.find((x) => x.id === id)
+          if (t) t.cleared = true
+        },
+        setInterval: () => 1,
+        clearInterval() {},
+        KeyboardEvent: class {
+          type: string
+          constructor(type: string, init: any = {}) {
+            this.type = type
+            Object.assign(this, init)
+          }
+        },
+        navigator: {
+          platform: opts.platform,
+          userAgent: opts.ua,
+          maxTouchPoints: 5,
+          virtualKeyboard: {
+            show() {
+              vkShowCalls++
+            },
+          },
+        },
+        location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
+        localStorage: {getItem: () => null, setItem() {}},
+        matchMedia: (q: string) => ({
+          matches: q.includes('pointer: coarse') || (opts.anyFine && q.includes('any-pointer: fine')),
+          addEventListener() {},
+        }),
+        innerWidth: opts.width,
+        innerHeight: opts.height,
+        visualViewport,
+        document: docStub,
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(winListeners[type] ||= []).push(fn)
+        },
+        removeEventListener() {},
+      }
+      ctx.window = ctx
+      ctx.top = ctx
+      ctx.parent = ctx
+      ctx.self = ctx
+      ctx.globalThis = ctx
+
+      vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+
+      const setCursor = (url: string, onSurface = false) => {
+        if (onSurface) {
+          pointerEl.style.backgroundImage = ''
+          surfaceEl.style.cursor = `url("${url}") 12 12, auto`
+        } else {
+          pointerEl.style.backgroundImage = `url("${url}")`
+        }
+        for (const cb of observers) cb()
+      }
+      const emitWin = (type: string, ev: any) => {
+        for (const fn of winListeners[type] ?? []) fn(ev)
+      }
+      const flushTimers = () => {
+        for (const t of [...timers]) {
+          if (!t.cleared) {
+            t.cleared = true
+            t.fn()
+          }
+        }
+      }
+      const touchTap = (target: any, x = 200, y = 400) => {
+        emitWin('pointerdown', {pointerType: 'touch', pointerId: 1, target, clientX: x, clientY: y})
+        nowMs += 40
+        emitWin('pointerup', {pointerType: 'touch', pointerId: 1, target, clientX: x, clientY: y})
+      }
+
+      return {
+        kbdEl,
+        surfaceEl,
+        padEl,
+        tpBtn,
+        kbBtn,
+        visualViewport,
+        vvListeners,
+        setCursor,
+        emitWin,
+        touchTap,
+        flushTimers,
+        getNow: () => nowMs,
+        advanceNow: (dt: number) => {
+          nowMs += dt
+        },
+        getFocusCalls: () => nativeFocusCalls,
+        getBlurCalls: () => blurCalls,
+        getVkShowCalls: () => vkShowCalls,
+        getTpClicks: () => tpClicks,
+      }
     }
-    expect(stopped).toBe(true)
-    expect(pointerEl.style.left).toBe('60.0000%')
-    expect(pointerEl.style.top).toBe('40.0000%')
-    const moveEv = dispatched[dispatched.length - 1]
-    expect(moveEv.type).toBe('pointermove')
-    expect(moveEv.clientX).toBe(700)
-    expect(moveEv.clientY).toBe(250)
 
-    // Locked right-click (2-finger tap) and 2-finger wheel scroll fire at virtual cursor (700, 250), NOT frozen (0, 0)
-    for (const fn of winListeners.pointerdown ?? []) {
-      fn({
-        type: 'pointerdown',
-        pointerType: 'mouse',
-        clientX: 0,
-        clientY: 0,
-        button: 2,
-        buttons: 2,
-        preventDefault() {},
-        stopImmediatePropagation() {},
-      })
-    }
-    const downEv = dispatched[dispatched.length - 1]
-    expect(downEv.type).toBe('pointerdown')
-    expect(downEv.button).toBe(2)
-    expect(downEv.clientX).toBe(700)
-    expect(downEv.clientY).toBe(250)
+    // 1. Android phone/foldable in wide landscape (1024px) with coarse + any-pointer: fine (trackpad mode on #pad)
+    const android = runScenario({
+      ua: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36',
+      platform: 'Linux armv8l',
+      width: 1024,
+      height: 800,
+      anyFine: true,
+    })
 
-    for (const fn of winListeners.wheel ?? []) {
-      fn({
-        type: 'wheel',
-        clientX: 0,
-        clientY: 0,
-        deltaX: 12,
-        deltaY: -48,
-        deltaMode: 0,
-        preventDefault() {},
-        stopImmediatePropagation() {},
-      })
-    }
-    const wheelEv = dispatched[dispatched.length - 1]
-    expect(wheelEv.type).toBe('wheel')
-    expect(wheelEv.clientX).toBe(700)
-    expect(wheelEv.clientY).toBe(250)
-    expect(wheelEv.deltaX).toBe(12)
-    expect(wheelEv.deltaY).toBe(-48)
+    // Boot timer auto-enables trackpad (#tp-btn) on coarse touch device
+    android.flushTimers()
+    expect(android.getTpClicks()).toBe(1)
 
-    // Entering fullscreen in Android Desktop Mode auto-requests Pointer Lock, and exiting fullscreen unlocks
-    docStub.exitPointerLock()
-    expect(exitRequests).toBe(1)
-    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(false)
+    // Remote cursor is 3x DPR zoomed I-beam (384x366) -> tapping #pad opens soft keyboard immediately!
+    android.setCursor(IBEAM_URL)
+    android.touchTap(android.padEl)
+    expect(android.kbdEl.disabled).toBe(false)
+    expect(android.kbdEl.readOnly).toBe(false)
+    expect(android.kbdEl.getAttribute('inputmode')).toBe('text')
+    expect(android.kbBtn.classList.contains('on')).toBe(true)
+    expect(android.getFocusCalls()).toBe(1)
+    expect(android.getVkShowCalls()).toBe(1)
 
-    docStub.fullscreenElement = docStub.documentElement
-    for (const fn of docListeners.fullscreenchange ?? []) fn({})
-    expect(lockRequests).toBe(2)
-    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(true)
+    // Pressing Enter / Backspace on the virtual keyboard (#kbd) must NOT poison lastPhysicalKeyAt!
+    android.emitWin('keydown', {
+      type: 'keydown',
+      target: android.kbdEl,
+      key: 'Enter',
+      code: 'Enter',
+      isTrusted: true,
+      isComposing: false,
+      preventDefault() {},
+      stopImmediatePropagation() {},
+    })
+    // Android Back dismisses IME (visualViewport shrinks then restores to baseline) -> cleanly resets state
+    android.visualViewport.height = 420
+    for (const fn of android.vvListeners.resize ?? []) fn({})
+    expect(android.kbdEl.disabled).toBe(false)
+    android.visualViewport.height = 800
+    for (const fn of android.vvListeners.resize ?? []) fn({})
+    expect(android.kbdEl.disabled).toBe(true)
+    expect(android.kbBtn.classList.contains('on')).toBe(false)
 
-    docStub.fullscreenElement = null
-    for (const fn of docListeners.fullscreenchange ?? []) fn({})
-    expect(exitRequests).toBe(2)
-    expect(surfaceEl.classList.contains('reflex-pointer-lock')).toBe(false)
+    // Next tap on a text field opens the soft keyboard again (Enter on #kbd did not suppress auto-keyboard!)
+    android.advanceNow(100)
+    android.touchTap(android.padEl)
+    expect(android.kbdEl.disabled).toBe(false)
+    expect(android.getFocusCalls()).toBe(2)
+
+    // 2. Direct tap on #surface while cursor is still an arrow: I-beam arriving asynchronously 120ms later
+    //    via #surface.style.cursor still opens the soft keyboard within the 750ms window!
+    android.visualViewport.height = 420
+    for (const fn of android.vvListeners.resize ?? []) fn({})
+    android.visualViewport.height = 800
+    for (const fn of android.vvListeners.resize ?? []) fn({})
+    expect(android.kbdEl.disabled).toBe(true)
+
+    android.setCursor(ARROW_URL, true)
+    android.advanceNow(100)
+    android.touchTap(android.surfaceEl)
+    expect(android.kbdEl.disabled).toBe(true) // arrow cursor: waiting for macOS cursor update
+    android.advanceNow(120)
+    android.setCursor(IBEAM_URL, true)
+    expect(android.kbdEl.disabled).toBe(false)
+    expect(android.getFocusCalls()).toBe(3)
+
+    // 3. iOS Safari: clean touchstart -> touchend tap on #pad opens soft keyboard (and dedupes concurrent pointerup)
+    const ios = runScenario({
+      ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Version/18.3 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      width: 393,
+      height: 852,
+      anyFine: false,
+    })
+    ios.setCursor(IBEAM_URL)
+    ios.emitWin('touchstart', {target: ios.padEl, touches: [{clientX: 180, clientY: 320}]})
+    ios.advanceNow(35)
+    ios.emitWin('touchend', {target: ios.padEl, touches: [], changedTouches: [{clientX: 180, clientY: 320}]})
+    // Concurrent pointerup within 50ms is deduplicated
+    ios.emitWin('pointerup', {pointerType: 'touch', pointerId: 1, target: ios.padEl, clientX: 180, clientY: 320})
+    expect(ios.kbdEl.disabled).toBe(false)
+    expect(ios.getFocusCalls()).toBe(1)
   })
 
-  test('web/voxl-overlay.js detects MagicOS Desktop Mode (coarse + any-pointer: fine), requests lock on #fs-btn click, and preserves mousemove when pointermove has zero delta', () => {
+  test('web/app.js inherits default harness/profile, signed-in choices, and default machine from /api/config across Ask search and + New / Resume', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
-    const code = readFileSync(join(webDir, 'voxl-overlay.js'), 'utf8')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
 
-    const headEl = makeStubEl('head', 'head')
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      const el = makeStubEl(m[1]!)
+      const listeners: Record<string, Array<(e: any) => void>> = {}
+      el._listeners = listeners
+      el.addEventListener = (type: string, fn: (e: any) => void) => {
+        ;(listeners[type] ||= []).push(fn)
+      }
+      el.requestSubmit = () => {
+        for (const fn of listeners.submit ?? []) fn({preventDefault() {}})
+      }
+      els.set(m[1]!, el)
+    }
+    const nsStartBtn = makeStubEl('nsStartBtn', 'button')
+    const nsPrompt = makeStubEl('nsPrompt', 'textarea')
+    const nsFolderQuery = makeStubEl('nsFolderQuery', 'input')
+    const newSheetBody = els.get('newSheetBody')!
+    newSheetBody.querySelector = (sel: string) => {
+      if (sel === '#nsStartBtn') return nsStartBtn
+      if (sel === '#nsPrompt') return nsPrompt
+      if (sel === '#nsFolderQuery') return nsFolderQuery
+      return null
+    }
+
+    const docEl = makeStubEl('html', 'html')
     const bodyEl = makeStubEl('body', 'body')
-    const toolsEl = makeStubEl('tools', 'div')
-    const createdById: Record<string, any> = {}
-    const origAppend = toolsEl.appendChild
-    toolsEl.appendChild = (child: any) => {
-      if (child?.id) createdById[child.id] = child
-      return origAppend(child)
-    }
-    const fsBtn = makeStubEl('fs-btn', 'button')
-    const fsListeners: Record<string, Array<(e: any) => void>> = {}
-    fsBtn.addEventListener = (type: string, fn: (e: any) => void) => {
-      ;(fsListeners[type] ||= []).push(fn)
-    }
-    const kbdEl = makeStubEl('kbd', 'textarea')
-    const pointerEl = makeStubEl('pointer', 'div')
-    const surfaceEl = makeStubEl('surface', 'div')
-    surfaceEl.getBoundingClientRect = () => ({left: 0, top: 0, width: 1000, height: 500, right: 1000, bottom: 500})
-    const dispatched: any[] = []
-    surfaceEl.dispatchEvent = (ev: any) => {
-      dispatched.push(ev)
-      return true
-    }
-
-    let lockAttempts = 0
-    let shouldRejectNext = true
-    let nowMs = 2000
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-cfg-123']])
     const docListeners: Record<string, Array<(e: any) => void>> = {}
-    const winListeners: Record<string, Array<(e: any) => void>> = {}
-    const docStub: any = {
-      head: headEl,
-      body: bodyEl,
-      documentElement: makeStubEl('html', 'html'),
-      activeElement: null,
-      fullscreenElement: null,
-      pointerLockElement: null,
-      exitPointerLock() {
-        docStub.pointerLockElement = null
-        for (const fn of docListeners.pointerlockchange ?? []) fn({})
-      },
-      createElement: (tag: string) => {
-        const el = makeStubEl('', tag)
-        const listeners: Record<string, Array<(e: any) => void>> = {}
-        el._listeners = listeners
-        el.addEventListener = (type: string, fn: (e: any) => void) => {
-          ;(listeners[type] ||= []).push(fn)
-        }
-        return el
-      },
-      getElementById: (id: string) =>
-        ({tools: toolsEl, 'fs-btn': fsBtn, kbd: kbdEl, pointer: pointerEl, surface: surfaceEl}[id] ?? createdById[id] ?? null),
-      addEventListener(type: string, fn: (e: any) => void) {
-        ;(docListeners[type] ||= []).push(fn)
-      },
-    }
-    surfaceEl.requestPointerLock = () => {
-      lockAttempts++
-      if (shouldRejectNext) {
-        for (const fn of docListeners.pointerlockerror ?? []) fn({})
-        return Promise.reject(Object.assign(new Error('focus transition'), {name: 'SecurityError'}))
-      }
-      docStub.pointerLockElement = surfaceEl
-      for (const fn of docListeners.pointerlockchange ?? []) fn({})
-      return Promise.resolve()
-    }
-    class FakeEvent {
-      type: string
-      constructor(type: string, init: any = {}) {
-        this.type = type
-        Object.assign(this, init)
-      }
-    }
+    const fetched: Array<{path: string; method: string; body?: any}> = []
+
     const ctx: any = {
       console,
-      Map,
-      Set,
-      WeakSet,
-      Promise,
+      URLSearchParams,
       URL,
-      Uint8Array,
-      Uint16Array,
+      Set,
+      Map,
+      Promise,
+      Date,
       Math,
       JSON,
-      Date,
-      performance: {now: () => nowMs},
-      setTimeout: () => 1,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout: (fn: () => void, ms = 0) => {
+        if (ms <= 250) queueMicrotask(fn)
+        return 1
+      },
       clearTimeout() {},
       setInterval: () => 1,
       clearInterval() {},
-      Event: FakeEvent,
-      MouseEvent: FakeEvent,
-      PointerEvent: FakeEvent,
-      WheelEvent: FakeEvent,
-      KeyboardEvent: FakeEvent,
-      navigator: {
-        platform: 'Linux armv81',
-        userAgent: 'Mozilla/5.0 (Linux; Android 15; Honor Magic) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36',
-        maxTouchPoints: 5,
+      requestAnimationFrame: () => 1,
+      performance: {now: () => 0},
+      location: {protocol: 'https:', hostname: 'mac.ts.net', origin: 'https://mac.ts.net', pathname: '/', search: '', hash: '', href: 'https://mac.ts.net/'},
+      history: {replaceState() {}, pushState() {}},
+      navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Android)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, String(v)),
+        removeItem: (k: string) => storage.delete(k),
       },
-      location: {origin: 'https://mac.tail.ts.net', href: 'https://mac.tail.ts.net/desktop/this-mac/', protocol: 'https:'},
-      localStorage: {getItem: () => null, setItem() {}},
-      // Exact Honor MagicOS Desktop Mode MQ profile: primary pointer is coarse, secondary mouse/touchpad is any-pointer: fine
-      matchMedia: (q: string) => ({
-        matches: q.includes('pointer: coarse') || q.includes('any-pointer: fine'),
-        addEventListener() {},
-      }),
-      innerWidth: 1920,
-      innerHeight: 1080,
-      document: docStub,
-      addEventListener(type: string, fn: (e: any) => void) {
-        ;(winListeners[type] ||= []).push(fn)
+      matchMedia: (q: string) => ({matches: q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {}}),
+      fetch: async (path: string, init?: any) => {
+        const method = init?.method || 'GET'
+        const body = init?.body ? JSON.parse(init.body) : undefined
+        fetched.push({path, method, body})
+        if (path === '/api/config') {
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              harness: 'agy[tom]',
+              defaultMachine: 'mini',
+              choices: ['claude[tom]', 'agy[tom]', 'pi', 'opencode'],
+              defaults: {claude: 'tom', agy: 'tom'},
+              machines: ['mini'],
+            }),
+          }
+        }
+        if (path.startsWith('/api/folders')) {
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              folders: [{path: 'mini:/Users/me/VCS/reflex', name: 'reflex', short: 'mini:VCS/reflex', branch: 'main'}],
+            }),
+          }
+        }
+        if (path === '/api/sessions') {
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              sessions: [{kind: 'agy', profile: 'tom', session: 'conv-42', cwd: '/Users/me/VCS/reflex', title: 'Fix voxl', short: 'VCS/reflex'}],
+            }),
+          }
+        }
+        if (path === '/api/candidates') {
+          const kind = body?.harness || 'agy'
+          const profile = body?.profile || (kind === 'agy' ? 'tom' : '')
+          const label = `new ${profile ? `${kind}[${profile}]` : kind} in reflex`
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              ms: 18,
+              harness: kind,
+              profile,
+              decision: {decision: 'go', label, action: {type: 'spawn', cwd: 'mini:/Users/me/VCS/reflex', kind, profile, text: body?.text || ''}},
+              ranked: [{label, bp: 9200, action: {type: 'spawn', cwd: 'mini:/Users/me/VCS/reflex', kind, profile, text: body?.text || ''}}],
+            }),
+          }
+        }
+        if (path === '/api/spawn' || path === '/api/resume') {
+          return {status: 200, ok: true, json: async () => ({ok: true, id: 1})}
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () =>
+            path.startsWith('/api/desktops')
+              ? {ok: true, desktops: []}
+              : {ok: true, herdr: true, agents: [], inbox: [], pending: [], receipts: []},
+        }
       },
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById: (id: string) => els.get(id) ?? null,
+        querySelector: (sel: string) => (sel.includes('theme-color') ? metaTheme : null),
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(docListeners[type] ||= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {height: 800, offsetTop: 0, addEventListener() {}},
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener() {},
       removeEventListener() {},
+      open: () => null,
     }
     ctx.window = ctx
-    ctx.top = ctx
-    ctx.parent = ctx
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/voxl-overlay.js'})
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 30))
 
-    // Even with (pointer: coarse) true and (pointer: fine) false, any-pointer: fine surfaces #rx-plock-btn immediately
-    const plockBtn = createdById['rx-plock-btn']
-    expect(plockBtn.hidden).toBe(false)
+    // Boot fetched /api/config
+    expect(fetched.some((f) => f.path === '/api/config')).toBe(true)
 
-    // Clicking #fs-btn synchronously attempts Pointer Lock inside the user gesture
-    for (const fn of fsListeners.click ?? []) fn({})
-    expect(lockAttempts).toBe(1)
+    // 1. Opening + New inherits agy[tom] default, signed-in profile choices, and defaultMachine=mini
+    const newBtn = makeStubEl('', 'button')
+    newBtn.closest = (sel: string) => (sel === '[data-new-session]' ? newBtn : null)
+    for (const fn of docListeners.click ?? []) fn({target: newBtn, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
 
-    // After fullscreen transition settles, first click on #surface re-acquires Pointer Lock cleanly
-    docStub.fullscreenElement = docStub.documentElement
-    for (const fn of docListeners.fullscreenchange ?? []) fn({})
-    shouldRejectNext = false
-    for (const fn of winListeners.click ?? []) {
-      fn({target: surfaceEl, preventDefault() {}, stopImmediatePropagation() {}})
-    }
-    expect(docStub.pointerLockElement).toBe(surfaceEl)
+    expect(fetched.some((f) => f.path === '/api/folders?q=&machine=mini')).toBe(true)
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="agy[tom]" aria-pressed="true"')
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="claude[tom]"')
+    expect(newSheetBody.innerHTML).toContain('Start agy[tom] session')
+    expect(newSheetBody.innerHTML).not.toContain('cursor')
 
-    // Zero-delta pointermove followed immediately by mousemove carrying real movementX/Y must NOT drop mousemove
-    nowMs = 2200
-    for (const fn of winListeners.pointermove ?? []) {
-      fn({pointerType: 'mouse', clientX: 0, clientY: 0, movementX: 0, movementY: 0, timeStamp: nowMs, preventDefault() {}, stopImmediatePropagation() {}})
-    }
-    for (const fn of winListeners.mousemove ?? []) {
-      fn({clientX: 0, clientY: 0, movementX: 80, movementY: 25, timeStamp: nowMs + 0.5, preventDefault() {}, stopImmediatePropagation() {}})
-    }
-    const lastMove = dispatched[dispatched.length - 1]
-    expect(lastMove.type).toBe('pointermove')
-    expect(lastMove.clientX).toBe(580)
-    expect(lastMove.clientY).toBe(275)
+    // Clicking Start sends {cwd, kind: 'agy', profile: 'tom', text} to /api/spawn
+    nsPrompt.value = 'Fix the keyboard'
+    await nsStartBtn.onclick()
+    const spawnCall = fetched.find((f) => f.path === '/api/spawn')
+    expect(spawnCall?.body).toEqual({
+      cwd: 'mini:/Users/me/VCS/reflex',
+      kind: 'agy',
+      profile: 'tom',
+      text: 'Fix the keyboard',
+    })
 
-    // mousedown fallback fires pointerdown at virtual cursor if pointerdown didn't fire
-    for (const fn of winListeners.mousedown ?? []) {
-      fn({type: 'mousedown', clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: nowMs + 20, preventDefault() {}, stopImmediatePropagation() {}})
-    }
-    const lastDown = dispatched[dispatched.length - 1]
-    expect(lastDown.type).toBe('pointerdown')
-    expect(lastDown.clientX).toBe(580)
-    expect(lastDown.clientY).toBe(275)
+    // 2. Resume Recent preserves s.profile on /api/resume
+    const resumeTabBtn = makeStubEl('', 'button')
+    resumeTabBtn.dataset.newtab = 'resume'
+    resumeTabBtn.closest = (sel: string) => (sel === '[data-newtab]' ? resumeTabBtn : null)
+    for (const fn of docListeners.click ?? []) fn({target: resumeTabBtn, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    const resumeRow = makeStubEl('', 'button')
+    resumeRow.dataset.resumeIdx = '0'
+    resumeRow.closest = (sel: string) => (sel === '[data-resume-idx]' ? resumeRow : null)
+    for (const fn of docListeners.click ?? []) fn({target: resumeRow, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 20))
+    const resumeCall = fetched.find((f) => f.path === '/api/resume')
+    expect(resumeCall?.body).toMatchObject({kind: 'agy', profile: 'tom', session: 'conv-42'})
+
+    // 3. Ask bar inherits defaultMachine='mini', does NOT treat "cursor" as a harness, and renders agy[tom]
+    const askText = els.get('askText')!
+    const askLive = els.get('askLive')!
+    askText.value = 'Help me remove the cursor capture logic from reflex'
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+
+    const candCall = fetched.filter((f) => f.path === '/api/candidates')[0]
+    expect(candCall?.body).toEqual({
+      text: 'Help me remove the cursor capture logic from reflex',
+      machine: 'mini',
+    })
+    expect(askLive.innerHTML).toContain('new agy[tom] in reflex')
+    expect(askLive.innerHTML).toContain('New session · agy[tom] · reflex')
+    expect(askLive.innerHTML).toContain('mini')
+
+    // 4. Explicit /claude @other directives in Ask bar resolve claude's default profile ('tom') & override machine
+    askText.value = '/claude @other fix bug'
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    const dirCand = fetched.filter((f) => f.path === '/api/candidates')[1]
+    expect(dirCand?.body).toEqual({
+      text: 'fix bug',
+      harness: 'claude',
+      profile: 'tom',
+      machine: 'other',
+    })
   })
 
   test('web mobile UI supports two-step Close Session from both Agents list and open session menu', async () => {

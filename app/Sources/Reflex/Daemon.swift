@@ -92,6 +92,7 @@ final class Daemon: ObservableObject {
         // tailnet only. Otherwise listen on the network.
         env["REFLEX_BIND"] = Daemon.bind(remote: s.remote, lan: s.remoteLAN, tailnet: s.remote ? Tailnet.detect() : nil)
         env["REFLEX_HARNESS"] = s.harness
+        env["REFLEX_DEFAULT_MACHINE"] = s.defaultMachine
         // How sure Jev must be to act alone: Reflex's own calibration, not a
         // dial — below it, the bar shows its best guess for you to confirm.
         env["REFLEX_THRESHOLD"] = "6000"

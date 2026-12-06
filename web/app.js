@@ -249,11 +249,48 @@
   let startingMachines = new Set()
   let desktopListTimer = null
 
+  // Main Reflex computer config (default harness/profile, signed-in choices, default machine)
+  const DEFAULT_HARNESS_CHOICES = ['claude', 'codex', 'agy', 'pi', 'opencode', 'amp', 'grok']
+  let serverConfig = {
+    harness: '',
+    defaultMachine: '',
+    choices: [],
+    defaults: {},
+    machines: [],
+  }
+
+  function splitHarnessSpec(specStr) {
+    const s = String(specStr || '').trim()
+    const open = s.indexOf('[')
+    if (open > 0 && s.endsWith(']')) return {kind: s.slice(0, open), profile: s.slice(open + 1, -1)}
+    return {kind: s, profile: ''}
+  }
+
+  function formatHarnessSpec(kind, profile) {
+    return profile && kind && !String(kind).includes('[') ? `${kind}[${profile}]` : kind || ''
+  }
+
+  function effectiveDefaultHarness() {
+    return serverConfig.harness || 'claude'
+  }
+
+  function effectiveHarnessChoices() {
+    const base = serverConfig.choices.length ? serverConfig.choices : DEFAULT_HARNESS_CHOICES
+    const dflt = effectiveDefaultHarness()
+    return base.includes(dflt) ? base : [dflt, ...base]
+  }
+
+  function effectiveDefaultMachineScope() {
+    const m = serverConfig.defaultMachine || ''
+    return m && m !== 'boat' && m !== 'instabox' ? m : ''
+  }
+
   // New Session / Resume sheet state
   let newSheetTab = 'spawn'
   let foldersCache = []
   let selectedFolder = ''
-  let selectedHarness = 'claude'
+  let selectedHarness = ''
+  let selectedHarnessManual = false
   let recentSessions = []
   let stoppedSessions = []
 
@@ -518,6 +555,26 @@
     }
     render()
     if (openPane) renderSessionChrome()
+  }
+
+  async function refreshConfig() {
+    if (!authed) return
+    try {
+      const res = await api('/api/config')
+      if (res && res.ok) {
+        serverConfig = {
+          harness: typeof res.harness === 'string' && res.harness.trim() ? res.harness.trim() : serverConfig.harness,
+          defaultMachine: typeof res.defaultMachine === 'string' ? res.defaultMachine.trim() : '',
+          choices: Array.isArray(res.choices) && res.choices.length ? res.choices : serverConfig.choices,
+          defaults: res.defaults && typeof res.defaults === 'object' ? res.defaults : {},
+          machines: Array.isArray(res.machines) ? res.machines : [],
+        }
+        if (!selectedHarnessManual || !effectiveHarnessChoices().includes(selectedHarness)) {
+          selectedHarness = effectiveDefaultHarness()
+        }
+        if (!$('newSheet').hidden) renderNewSheet()
+      }
+    } catch {}
   }
 
   // ---------- Desktops (Voxl) API ----------
@@ -1740,13 +1797,22 @@
   // ---------- New Session & Resume Sheet ----------
   async function openNewSheet(tab = 'spawn') {
     newSheetTab = tab
+    if (tab === 'spawn') {
+      selectedHarnessManual = false
+      selectedHarness = effectiveDefaultHarness()
+    }
     $('newSheet').hidden = false
     renderNewSheet()
     if (tab === 'spawn') {
       try {
-        const res = await api('/api/folders?q=')
+        await refreshConfig()
+        const mScope = effectiveDefaultMachineScope()
+        const mParam = mScope ? `&machine=${encodeURIComponent(mScope)}` : ''
+        const res = await api(`/api/folders?q=${mParam}`)
         foldersCache = res.folders || []
-        if (!selectedFolder && foldersCache[0]) selectedFolder = foldersCache[0].path
+        if ((!selectedFolder || !foldersCache.some((f) => f.path === selectedFolder)) && foldersCache[0]) {
+          selectedFolder = foldersCache[0].path
+        }
         renderNewSheet()
       } catch {}
     } else {
@@ -1765,35 +1831,51 @@
     }
     const body = $('newSheetBody')
     if (newSheetTab === 'spawn') {
+      const prevFolderQuery = body.querySelector?.('#nsFolderQuery')?.value || ''
+      const prevPrompt = body.querySelector?.('#nsPrompt')?.value || ''
+      const choices = effectiveHarnessChoices()
+      if (!selectedHarness || !choices.includes(selectedHarness)) {
+        selectedHarness = effectiveDefaultHarness()
+      }
+      const mScope = effectiveDefaultMachineScope()
       body.innerHTML = `
-        <h3>Project folder</h3>
-        <input class="field" id="nsFolderQuery" placeholder="Search folders…" autocomplete="off">
+        <h3>Project folder${mScope ? ` · @${esc(mScope)}` : ''}</h3>
+        <input class="field" id="nsFolderQuery" placeholder="Search folders…" value="${esc(prevFolderQuery)}" autocomplete="off">
         <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache)}</div>
         <h3>Agent</h3>
-        <div class="filters" id="nsHarnesses">${['claude', 'agy', 'pi', 'codex', 'opencode', 'amp']
-          .map((k) => `<button type="button" class="pill" data-pick-harness="${k}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${k}</button>`)
+        <div class="filters" id="nsHarnesses">${choices
+          .map((k) => `<button type="button" class="pill" data-pick-harness="${esc(k)}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${esc(k)}</button>`)
           .join('')}</div>
         <h3>Initial prompt (optional)</h3>
-        <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?"></textarea>
+        <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?">${esc(prevPrompt)}</textarea>
         <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session</button>`
 
-      $('nsFolderQuery').addEventListener('input', async (e) => {
+      const folderQueryEl = body.querySelector?.('#nsFolderQuery') || $('nsFolderQuery')
+      const startBtnEl = body.querySelector?.('#nsStartBtn') || $('nsStartBtn')
+      folderQueryEl?.addEventListener('input', async (e) => {
         try {
-          const res = await api(`/api/folders?q=${encodeURIComponent(e.target.value)}`)
+          const mParam = mScope ? `&machine=${encodeURIComponent(mScope)}` : ''
+          const res = await api(`/api/folders?q=${encodeURIComponent(e.target.value)}${mParam}`)
           foldersCache = res.folders || []
-          $('nsFolders').innerHTML = renderFolderItems(foldersCache)
+          const foldersEl = body.querySelector?.('#nsFolders') || $('nsFolders')
+          if (foldersEl) foldersEl.innerHTML = renderFolderItems(foldersCache)
         } catch {}
       })
-      $('nsStartBtn').onclick = async () => {
-        if (!selectedFolder) return
-        const text = $('nsPrompt').value.trim()
-        $('newSheet').hidden = true
-        toast(`Starting ${selectedHarness} in ${leaf(selectedFolder)}…`)
-        try {
-          await api('/api/spawn', {cwd: selectedFolder, kind: selectedHarness, text})
-          await refreshState()
-        } catch {
-          toast('Could not start session', {bad: true})
+      if (startBtnEl) {
+        startBtnEl.onclick = async () => {
+          if (!selectedFolder) return
+          const promptEl = body.querySelector?.('#nsPrompt') || $('nsPrompt')
+          const text = (promptEl?.value || '').trim()
+          const specStr = selectedHarness || effectiveDefaultHarness()
+          const {kind, profile} = splitHarnessSpec(specStr)
+          $('newSheet').hidden = true
+          toast(`Starting ${specStr} in ${leaf(selectedFolder)}…`)
+          try {
+            await api('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text})
+            await refreshState()
+          } catch {
+            toast('Could not start session', {bad: true})
+          }
         }
       }
       return
@@ -1830,8 +1912,9 @@
            <div class="folder-list" id="nsResumeList" style="max-height:340px">${renderResumeItems('')}</div>`
         : `<div class="empty"><b>No recent sessions</b>Finished Claude, Agy, Pi, and Codex sessions appear here to resume in one tap.</div>`
     }`
-    $('nsResumeQuery')?.addEventListener('input', (e) => {
-      const listEl = $('nsResumeList')
+    const resumeQueryEl = body.querySelector?.('#nsResumeQuery') || $('nsResumeQuery')
+    resumeQueryEl?.addEventListener('input', (e) => {
+      const listEl = body.querySelector?.('#nsResumeList') || $('nsResumeList')
       if (listEl) listEl.innerHTML = renderResumeItems(e.target.value)
     })
   }
@@ -1878,11 +1961,42 @@
     askLive.innerHTML = ''
   }
 
+  function parseAskDirectives(raw) {
+    let rest = String(raw || '').trim()
+    let harness = ''
+    let profile = ''
+    let machine = ''
+    for (let i = 0; i < 2; i++) {
+      const m = /^(\/[a-z0-9_-]+(?:\[[^\]]+\])?|@[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(rest)
+      if (!m) break
+      const tok = m[1]
+      if (tok.startsWith('/') && !harness) {
+        const sp = splitHarnessSpec(tok.slice(1).toLowerCase())
+        if (DEFAULT_HARNESS_CHOICES.includes(sp.kind)) {
+          harness = sp.kind
+          profile = sp.profile
+          rest = (m[2] || '').trim()
+          continue
+        }
+      } else if (tok.startsWith('@') && !machine) {
+        machine = tok.slice(1)
+        rest = (m[2] || '').trim()
+        continue
+      }
+      break
+    }
+    return {text: rest, harness, profile, machine}
+  }
+
   function candMeta(c) {
     const a = c.action || {}
     const liveAg = a.pane && state ? state.agents.find((x) => x.pane === a.pane) : null
-    const kind = a.kind || liveAg?.kind || ''
-    const machine = a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : ''
+    const rawKind = a.kind || liveAg?.kind || ''
+    const profile = a.profile || liveAg?.profile || ''
+    const kind = formatHarnessSpec(rawKind, profile)
+    const machine =
+      (a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : '') ||
+      (a.cwd && a.cwd.includes(':') && !a.cwd.startsWith('/') ? a.cwd.split(':')[0] : '')
     const verb =
       a.type === 'prompt'
         ? 'Send'
@@ -1942,13 +2056,29 @@
     askLive.hidden = false
   }
 
-  async function fetchAskCandidates(text, seq) {
+  async function fetchAskCandidates(rawText, seq) {
+    const parsed = parseAskDirectives(rawText)
+    const text = parsed.text
+    const dflt = splitHarnessSpec(effectiveDefaultHarness())
+    const harness = parsed.harness
+    let profile = parsed.profile
+    if (harness && !profile) {
+      if (harness === dflt.kind && dflt.profile) profile = dflt.profile
+      else if (serverConfig.defaults[harness]) profile = serverConfig.defaults[harness]
+    }
+    const machine = parsed.machine || effectiveDefaultMachineScope()
+    const payload = {text}
+    if (harness) {
+      payload.harness = harness
+      if (profile) payload.profile = profile
+    }
+    if (machine) payload.machine = machine
     try {
-      const res = await api('/api/candidates', {text})
+      const res = await api('/api/candidates', payload)
       if (seq !== askCandSeq) return null
       askCandLoading = false
       askCandData = res
-      askCandQuery = text
+      askCandQuery = rawText
       askCandIdx = 0
       askCandManualPick = false
       renderAskCandidates()
@@ -1964,7 +2094,8 @@
 
   function scheduleAskCandidates() {
     clearTimeout(askCandTimer)
-    const text = askText.value.trim()
+    const rawText = askText.value.trim()
+    const {text} = parseAskDirectives(rawText)
     if (text.length < 3) {
       clearAskCandidates()
       return
@@ -1973,7 +2104,7 @@
     askCandLoading = true
     renderAskCandidates()
     askCandTimer = setTimeout(() => {
-      void fetchAskCandidates(text, seq)
+      void fetchAskCandidates(rawText, seq)
     }, 220)
   }
 
@@ -1989,13 +2120,17 @@
         await api('/api/send', {pane: action.pane, text: action.text || '', label: clean || action.pane})
         toast(clean ? `Sent to ${clean}` : 'Sent', {pane: action.pane})
       } else if (action.type === 'spawn' && action.cwd) {
+        const dflt = splitHarnessSpec(effectiveDefaultHarness())
+        const sp = splitHarnessSpec(action.kind || '')
+        const kind = sp.kind || dflt.kind
+        const profile = action.profile || sp.profile || (!sp.kind ? dflt.profile : '')
         await api('/api/spawn', {
           cwd: action.cwd,
-          kind: action.kind || '',
-          profile: action.profile || '',
+          kind,
+          ...(profile ? {profile} : {}),
           text: action.text || '',
         })
-        toast(clean ? `Starting ${clean}` : `Starting in ${leaf(action.cwd)}`)
+        toast(clean ? `Starting ${clean}` : `Starting ${formatHarnessSpec(kind, profile)} in ${leaf(action.cwd)}`)
       } else if (action.type === 'resume' && action.cwd) {
         await api('/api/resume', {
           cwd: action.cwd,
@@ -2088,7 +2223,7 @@
   $('ask').addEventListener('submit', async (e) => {
     e.preventDefault()
     const text = askText.value.trim()
-    if (!text) return
+    if (!parseAskDirectives(text).text) return
 
     if (askCandData && askCandQuery === text) {
       const ranked = (askCandData.ranked || []).slice(0, 5)
@@ -2317,6 +2452,7 @@
     const ph = target.closest('[data-pick-harness]')
     if (ph) {
       selectedHarness = ph.dataset.pickHarness
+      selectedHarnessManual = true
       renderNewSheet()
       return
     }
@@ -2326,7 +2462,13 @@
       if (s) {
         $('newSheet').hidden = true
         toast(`Resuming ${s.title || leaf(s.cwd)}…`)
-        await api('/api/resume', {cwd: s.cwd, kind: s.kind, session: s.session, label: s.title || leaf(s.cwd)}).catch(() => {})
+        await api('/api/resume', {
+          cwd: s.cwd,
+          kind: s.kind,
+          profile: s.profile || '',
+          session: s.session,
+          label: s.title || leaf(s.cwd),
+        }).catch(() => {})
         void refreshState()
       }
       return
@@ -2526,6 +2668,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && authed) {
       void refreshState()
+      void refreshConfig()
       connectStateWs()
       if (activeTab === 'desktops') void refreshDesktops(true)
     }
@@ -2553,6 +2696,7 @@
     await refreshState()
     if (authed) {
       connectStateWs()
+      void refreshConfig()
       void refreshDesktops(true)
       handleHash()
     }

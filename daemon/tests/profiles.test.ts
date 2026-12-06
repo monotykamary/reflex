@@ -3,7 +3,7 @@
 // started in one through the profile runner, and the profile's own files.
 
 import {expect, test} from 'bun:test'
-import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import * as Hc from '../src/hc.ts'
@@ -194,6 +194,119 @@ test('the API: spawn and resume take a profile; candidates keep to it', async ()
     const tomCand = await call('/api/candidates', {text: 'look', harness: 'claude', profile: 'tom'})
     expect(Js.textOf(Js.path(['decision', 'action', 'profile'], tomCand))).toBe('tom')
     expect(Js.textAt(tomCand, 'harness')).toBe('claude')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('routing harness selection ignores prose words like cursor/agy/amp/pi and preserves default profile', () => {
+  expect(R.HARNESSES).not.toContain('cursor')
+  expect(R.HARNESSES).toEqual(['claude', 'codex', 'agy', 'pi', 'opencode', 'amp', 'grok'])
+
+  const defaults = {agy: 'tom', claude: 'work'}
+  // Prose containing "cursor", "agy", "amp", "pi" must keep the user's default profile intact
+  expect(R.harness('Help me remove the cursor capture logic from reflex', 'agy[tom]', defaults)).toBe('agy[tom]')
+  expect(R.harness('Why does it not pick my default profile agy?', 'agy[tom]', defaults)).toBe('agy[tom]')
+  expect(R.harness('tune the amp gain and compute pi', 'agy[tom]', defaults)).toBe('agy[tom]')
+
+  // Explicit slash directives & directive phrases override intentionally and inherit machine defaults
+  expect(R.harness('/agy[mono] fix bug', 'agy[tom]', defaults)).toBe('agy[mono]')
+  expect(R.harness('/claude fix bug', 'agy[tom]', defaults)).toBe('claude[work]')
+  expect(R.harness('/pi fix bug', 'agy[tom]', defaults)).toBe('pi')
+  expect(R.harness('fix it with claude', 'agy[tom]', defaults)).toBe('claude[work]')
+  expect(R.harness('fix it with agy', 'agy[tom]', defaults)).toBe('agy[tom]')
+  expect(R.harness('use pi for this', 'agy[tom]', defaults)).toBe('pi')
+
+  const want: R.Pick = {key: 'f0', bp: 9000, all: [{key: 'f0', bp: 9000}]}
+  const d = R.decide('Help me remove the cursor capture logic', '/Users/me', 'agy[tom]', 6000, [], [folder], undefined, want, defaults)
+  expect(d).toMatchObject({d: 'go', label: 'new agy[tom] in app', action: {type: 'spawn', kind: 'agy', profile: 'tom'}})
+})
+
+test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.json + ~/.reflex/profiles defaults', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-cfg-'))
+  try {
+    const home = join(dir, 'home')
+    const data = join(dir, 'data')
+    mkdirSync(join(home, '.reflex', 'profiles', 'agy', 'tom'), {recursive: true})
+    mkdirSync(join(home, '.reflex', 'profiles', 'claude', 'tom'), {recursive: true})
+    mkdirSync(data, {recursive: true})
+    writeFileSync(join(home, '.reflex', 'profiles', 'defaults'), 'agy tom\nclaude tom\n')
+    writeFileSync(
+      join(data, 'settings.json'),
+      JSON.stringify({
+        harness: 'agy[tom]',
+        defaultMachine: 'mini',
+        choices: ['claude[tom]', 'agy[tom]', 'pi', 'opencode'],
+      }),
+    )
+
+    const jev = join(dir, 'jev')
+    writeFileSync(jev, `#!/bin/sh\ncat > /dev/null\necho banner\necho '{"ok":true,"result":{"answers":{"folder":{"choice":"f0","probabilities":{"f0":1.0}}}}}'\n`)
+    chmodSync(jev, 0o755)
+
+    const cfg: Cfg = {
+      sock: join(dir, 'h.sock'),
+      core: join(dir, 'c.sock'),
+      shell: '/bin/zsh',
+      backend: 'core',
+      link: join(dir, 'l.sock'),
+      bind: '127.0.0.1',
+      port: 0,
+      token: 't',
+      jev,
+      harness: 'claude',
+      threshold: 6000,
+      home,
+      data,
+      web: dir,
+      scan: '/usr/bin/true',
+      undo: 100000,
+      shown: false,
+    }
+    const d = new Daemon(cfg)
+    d.post({m: 'indexed', folders: [folder]})
+
+    const get = async (path: string) => {
+      const raw = String(await d.endpoint(path, {method: 'GET', path, query: [], headers: [], body: ''}, Js.NULL))
+      return JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))
+    }
+    const post = async (path: string, o: object) => {
+      const raw = String(await d.endpoint(path, {method: 'POST', path, query: [], headers: [], body: ''}, json(JSON.stringify(o))))
+      return JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))
+    }
+
+    // /api/config reflects live settings.json (overriding startup cfg.harness='claude')
+    const c1 = await get('/api/config')
+    expect(c1).toMatchObject({
+      ok: true,
+      harness: 'agy[tom]',
+      defaultMachine: 'mini',
+      choices: ['claude[tom]', 'agy[tom]', 'pi', 'opencode'],
+      defaults: {agy: 'tom', claude: 'tom'},
+    })
+
+    // /api/candidates with "cursor" in prompt inherits agy[tom] (never picks cursor!)
+    const cand = await post('/api/candidates', {text: 'Help me remove the cursor capture logic'})
+    expect(cand.harness).toBe('agy')
+    expect(cand.profile).toBe('tom')
+    expect(cand.decision.label).toBe('new agy[tom] in app')
+    expect(cand.decision.action).toMatchObject({type: 'spawn', kind: 'agy', profile: 'tom'})
+
+    // /api/spawn with empty kind inherits agy[tom]; spec string 'agy[tom]' also splits cleanly
+    const spDefault = await post('/api/spawn', {cwd: '/Users/me/VCS/app', text: ''})
+    expect(spDefault.label).toBe('new agy[tom] in app')
+    expect(spDefault.action).toMatchObject({type: 'spawn', kind: 'agy', profile: 'tom'})
+
+    const spSpec = await post('/api/spawn', {cwd: '/Users/me/VCS/app', kind: 'agy[tom]', text: 'hi'})
+    expect(spSpec.label).toBe('new agy[tom] in app')
+    expect(spSpec.action).toMatchObject({type: 'spawn', kind: 'agy', profile: 'tom'})
+
+    // Updating settings.json to bare 'agy' resolves to 'agy[tom]' live via ~/.reflex/profiles/defaults
+    writeFileSync(join(data, 'settings.json'), JSON.stringify({harness: 'agy', defaultMachine: ''}))
+    const c2 = await get('/api/config')
+    expect(c2.harness).toBe('agy[tom]')
+    expect(c2.defaultMachine).toBe('')
+    expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'opencode'])
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }

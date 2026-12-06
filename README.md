@@ -109,7 +109,7 @@ Scan a one-time 10-minute QR code (*⋯ → Take Reflex with You*) over private 
 - **Mobile agent control**: answer questions with large tap buttons, manage sessions (including two-step **Close session** from both the Agents list and session menu), and type into an **xterm.js 6.0 WebGL** terminal with **Code Keys** (5-row programmer keyboard) and **Optimistic Echo** for snappy typing over high-latency links.
 - **Direct-tab 60 fps desktops (`voxl`)**: stream any of your Macs or Instabox Linux desktops straight from each Mac's own Tailscale HTTPS origin using single-use 60-second bootstrap grants (zero hub hairpinning, survives the hub Mac sleeping). Tuned out of the box to x264 High Profile (`CRF 18`, still paint-over `CRF 12`).
 - **Two-way mic & camera passthrough**: **Reflex Camera** ships as a native macOS `CMIOExtension` (`NV12 720p30`) and **BlackHole 2ch** handles audio loopback without rebooting — letting you pass your phone's mic and camera straight into macOS Google Meet, Zoom, or FaceTime.
-- **Built for Android & MagicOS Desktop Mode**: compact portrait bottom dock, non-overflowing Mac `⌘`/`⌃` keyboard toggle, Hold Keys bar (Homerow, modifiers, arrows), and **Pointer Lock cursor capture** so MagicOS/Android screen edges stop stealing macOS's menu bar and Dock.
+- **Built for mobile & Android Desktop Mode**: compact portrait bottom dock, built-in touchpad mode with automatic text-field virtual keyboard, non-overflowing Mac `⌘`/`⌃` keyboard toggle, and Hold Keys bar (Homerow, modifiers, arrows).
 
 ### Harness Profiles & Live Usage (`reflex-keys`)
 Keep work and personal subscriptions cleanly separated as named profiles (`claude[work]`, `codex[personal]`, `agy[tom]`) while sharing your repos, SSH, and git config:

@@ -16,7 +16,7 @@ final class Settings: ObservableObject {
     private let d = Settings.profileKey.flatMap { UserDefaults(suiteName: "dev.reflex." + $0) } ?? .standard
 
     @Published var roots: String { didSet { d.set(roots, forKey: "roots") } }
-    @Published var harness: String { didSet { d.set(harness, forKey: "harness") } }
+    @Published var harness: String { didSet { d.set(harness, forKey: "harness"); Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine) } }
     /// Saying this asks for a new project folder (rare by design; see the Ask bar).
     @Published var newKeyword: String { didSet { d.set(newKeyword, forKey: "newKeyword") } }
     /// Where new project folders are made. Empty: the first project root.
@@ -87,7 +87,7 @@ final class Settings: ObservableObject {
     @Published var instaboxSize: String { didSet { d.set(instaboxSize, forKey: "instaboxSize") } }
     /// Where the ⌥⌥ bar starts new sessions: "" this Mac, a machine's name,
     /// or "boat" / "instabox" (a new machine from your template each time).
-    @Published var defaultMachine: String { didSet { d.set(defaultMachine, forKey: "defaultMachine") } }
+    @Published var defaultMachine: String { didSet { d.set(defaultMachine, forKey: "defaultMachine"); Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine) } }
     /// Opt-in Jev permission guard: "off" (default), "harmless", or "intent".
     @Published var gateMode: String { didSet { d.set(gateMode, forKey: "gateMode") } }
     /// Presence mode for Guided Defer: "auto" (idle >= 10m), "on" (Overnight/Away), or "off" (Always active).
@@ -141,6 +141,7 @@ final class Settings: ObservableObject {
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
         Settings.writeFolders(extraFolders)
+        Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine)
     }
 
     /// Light, dark, or whatever macOS is using. (Agent terminals keep their
@@ -179,6 +180,24 @@ final class Settings: ObservableObject {
 
     static func writeFolders(_ fs: [String]) {
         try? (fs.joined(separator: "\n") + "\n").write(to: foldersFile, atomically: true, encoding: .utf8)
+    }
+
+    static var daemonSettingsFile: URL { supportDir.appendingPathComponent("settings.json") }
+
+    /// Persists the Mac's default harness/profile, target machine, and signed-in
+    /// harness choices for reflexd and the remote web UI.
+    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil) {
+        var payload: [String: Any] = [:]
+        if let existing = try? Data(contentsOf: daemonSettingsFile),
+           let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
+            payload = obj
+        }
+        payload["harness"] = harness
+        payload["defaultMachine"] = defaultMachine
+        if let choices { payload["choices"] = choices }
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+            try? data.write(to: daemonSettingsFile, options: .atomic)
+        }
     }
 
     static var supportDir: URL {
