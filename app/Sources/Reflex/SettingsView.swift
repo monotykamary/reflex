@@ -1807,7 +1807,7 @@ private struct StreamQualitySection: View {
                     Text("Low Latency (50 ms)").tag("low")
                     Text("Smooth (140 ms+)").tag("smooth")
                 } label: {
-                    RowLabel("Audio Buffer", "Absorbs video bursts and Tailscale jitter with drift smoothing and zero-click fades. Reload open stream tabs to apply.")
+                    RowLabel("Audio Buffer", "Absorbs video bursts and Tailscale jitter at bit-exact pitch with zero-click fades. Reload open stream tabs to apply.")
                 }
             }
 
