@@ -204,7 +204,7 @@ struct Client {
         var profile: String = "sharp"
         var preset: String = "superfast"
         var crf: Int = 18
-        var minKbps: Int = 6000
+        var minKbps: Int = 2000
         var maxKbps: Int = 45000
         var framerate: Int = 60
         var encoderThreads: Int = 4
@@ -216,6 +216,7 @@ struct Client {
         var maxCapturePixels: Int = 4096000
         var audioEnabled: Bool = true
         var audioBitrate: Int = 128000
+        var audioBuffer: String = "adaptive"
         var enableClipboard: String = "true"
         var enableResize: Bool = false
         var resizeScale: Double = 0
@@ -225,6 +226,38 @@ struct Client {
         var convertThreads: Int = 4
         var coalesceUs: Int = 0
         var showStats: Bool = false
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = VoxlStreamSettings()
+            profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? d.profile
+            preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? d.preset
+            crf = try c.decodeIfPresent(Int.self, forKey: .crf) ?? d.crf
+            minKbps = try c.decodeIfPresent(Int.self, forKey: .minKbps) ?? d.minKbps
+            maxKbps = try c.decodeIfPresent(Int.self, forKey: .maxKbps) ?? d.maxKbps
+            framerate = try c.decodeIfPresent(Int.self, forKey: .framerate) ?? d.framerate
+            encoderThreads = try c.decodeIfPresent(Int.self, forKey: .encoderThreads) ?? d.encoderThreads
+            adaptiveThreads = try c.decodeIfPresent(Bool.self, forKey: .adaptiveThreads) ?? d.adaptiveThreads
+            paintoverCrf = try c.decodeIfPresent(Int.self, forKey: .paintoverCrf) ?? d.paintoverCrf
+            paintoverBurst = try c.decodeIfPresent(Int.self, forKey: .paintoverBurst) ?? d.paintoverBurst
+            paintoverDelayMs = try c.decodeIfPresent(Int.self, forKey: .paintoverDelayMs) ?? d.paintoverDelayMs
+            captureScale = try c.decodeIfPresent(Double.self, forKey: .captureScale) ?? d.captureScale
+            maxCapturePixels = try c.decodeIfPresent(Int.self, forKey: .maxCapturePixels) ?? d.maxCapturePixels
+            audioEnabled = try c.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? d.audioEnabled
+            audioBitrate = try c.decodeIfPresent(Int.self, forKey: .audioBitrate) ?? d.audioBitrate
+            audioBuffer = try c.decodeIfPresent(String.self, forKey: .audioBuffer) ?? d.audioBuffer
+            enableClipboard = try c.decodeIfPresent(String.self, forKey: .enableClipboard) ?? d.enableClipboard
+            enableResize = try c.decodeIfPresent(Bool.self, forKey: .enableResize) ?? d.enableResize
+            resizeScale = try c.decodeIfPresent(Double.self, forKey: .resizeScale) ?? d.resizeScale
+            showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? d.showCursor
+            scrollPxPerNotch = try c.decodeIfPresent(Int.self, forKey: .scrollPxPerNotch) ?? d.scrollPxPerNotch
+            stripes = try c.decodeIfPresent(Int.self, forKey: .stripes) ?? d.stripes
+            convertThreads = try c.decodeIfPresent(Int.self, forKey: .convertThreads) ?? d.convertThreads
+            coalesceUs = try c.decodeIfPresent(Int.self, forKey: .coalesceUs) ?? d.coalesceUs
+            showStats = try c.decodeIfPresent(Bool.self, forKey: .showStats) ?? d.showStats
+        }
     }
 
     struct VoxlSettingsResponse: Decodable {

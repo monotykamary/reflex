@@ -328,6 +328,7 @@ describe('live HTTP + WebSocket + mock voxl sidecar integration', () => {
     const webDir = makeTempDir('reflex-web-')
     writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Reflex</title>')
     writeFileSync(join(webDir, 'voxl-overlay.js'), '// overlay')
+    writeFileSync(join(webDir, 'voxl-audio.js'), readFileSync(resolve(import.meta.dir, '../../web/voxl-audio.js'), 'utf8'))
     writeFileSync(join(webDir, 'icon-192.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
     mkdirSync(join(webDir, 'logos'), {recursive: true})
     writeFileSync(join(webDir, 'logos', 'claude.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
@@ -530,6 +531,27 @@ process.on('SIGTERM', () => {
       const jsRes = await fetch(`${base}/desktop/this-mac/client.js`, {headers: {cookie: cookieHeader}})
       expect(jsRes.status).toBe(200)
       expect(await jsRes.text()).toContain('mock-voxl-client')
+
+      // /desktop/this-mac/audio.js serves Reflex's adaptive AudioWorklet with injected audioBuffer mode
+      const audioJsRes = await fetch(`${base}/desktop/this-mac/audio.js`, {headers: {cookie: cookieHeader}})
+      expect(audioJsRes.status).toBe(200)
+      expect(audioJsRes.headers.get('content-type') || '').toContain('javascript')
+      const audioJsBody = await audioJsRes.text()
+      expect(audioJsBody).toContain('globalThis.__REFLEX_AUDIO_CFG={"mode":"adaptive"};')
+      expect(audioJsBody).toContain("registerProcessor('pcm-player'")
+
+      // Updating audioBuffer updates /audio.js immediately without restarting the running sidecar
+      const audioBufPatch = await fetch(`${base}/api/desktops/settings`, {
+        method: 'POST',
+        headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+        body: JSON.stringify({audioBuffer: 'smooth'}),
+      })
+      const audioBufJson = (await audioBufPatch.json()) as {ok: boolean; restarted: boolean; settings?: {audioBuffer: string}}
+      expect(audioBufJson.ok).toBe(true)
+      expect(audioBufJson.restarted).toBe(false)
+      expect(audioBufJson.settings?.audioBuffer).toBe('smooth')
+      const smoothAudioJs = await (await fetch(`${base}/desktop/this-mac/audio.js`, {headers: {cookie: cookieHeader}})).text()
+      expect(smoothAudioJs).toContain('globalThis.__REFLEX_AUDIO_CFG={"mode":"smooth"};')
 
       // 8. /api/desktops/stats returns upstream telemetry
       const statsRes = await fetch(`${base}/api/desktops/stats?machine=this-mac`, {
@@ -2750,42 +2772,52 @@ describe('web client runtime boot smoke tests', () => {
     expect(appJs).toContain('openDesktopTab(tabWin, `/desktop/${encodeURIComponent(id)}/`)')
   })
 
-  test('VoxlStreamSettings defaults to sharp High Profile, validates/clamps overrides, builds CLI flags, and persists to disk', () => {
-    // Sharp default upgrades x264 from ultrafast Baseline to superfast High Profile with crisp CRF and 6-45 Mbps floor/ceiling
+  test('VoxlStreamSettings defaults to sharp High Profile with audio-friendly 2 Mbps floor, validates/clamps overrides, builds CLI flags, and persists to disk', () => {
+    // Sharp default upgrades x264 from ultrafast Baseline to superfast High Profile with crisp CRF,
+    // 2-45 Mbps floor/ceiling (letting RateCtl back off under jitter so audio doesn't choke), and adaptive audio buffer
     expect(DEFAULT_VOXL_SETTINGS.profile).toBe('sharp')
     expect(DEFAULT_VOXL_SETTINGS.preset).toBe('superfast')
     expect(DEFAULT_VOXL_SETTINGS.crf).toBe(18)
     expect(DEFAULT_VOXL_SETTINGS.paintoverCrf).toBe(12)
-    expect(DEFAULT_VOXL_SETTINGS.minKbps).toBe(6000)
+    expect(DEFAULT_VOXL_SETTINGS.minKbps).toBe(2000)
     expect(DEFAULT_VOXL_SETTINGS.maxKbps).toBe(45000)
     expect(DEFAULT_VOXL_SETTINGS.encoderThreads).toBe(4)
+    expect(DEFAULT_VOXL_SETTINGS.audioBuffer).toBe('adaptive')
+    expect(VOXL_PRESETS.balanced.minKbps).toBe(1500)
+    expect(VOXL_PRESETS['low-bandwidth'].minKbps).toBe(1000)
+    expect(VOXL_PRESETS['low-bandwidth'].audioBuffer).toBe('smooth')
+    expect(VOXL_PRESETS.stock.audioBuffer).toBe('low')
 
     // Preset switching applies full preset while preserving showStats unless overridden
-    const withStats = normalizeVoxlSettings({showStats: true}, DEFAULT_VOXL_SETTINGS)
+    const withStats = normalizeVoxlSettings({showStats: true, audioBuffer: 'smooth'}, DEFAULT_VOXL_SETTINGS)
     expect(withStats.showStats).toBe(true)
+    expect(withStats.audioBuffer).toBe('smooth')
     expect(withStats.profile).toBe('sharp')
     const lowBw = normalizeVoxlSettings({profile: 'low-bandwidth'}, withStats)
     expect(lowBw.profile).toBe('low-bandwidth')
     expect(lowBw.framerate).toBe(30)
+    expect(lowBw.minKbps).toBe(1000)
     expect(lowBw.maxKbps).toBe(12000)
     expect(lowBw.adaptiveThreads).toBe(true)
+    expect(lowBw.audioBuffer).toBe('smooth')
     expect(lowBw.showStats).toBe(true)
 
     // Tweaking an individual knob flips profile to custom and clamps out-of-range inputs safely
-    const custom = normalizeVoxlSettings({crf: 3, minKbps: 20000, maxKbps: 1000, stripes: 3, preset: 'bogus'}, DEFAULT_VOXL_SETTINGS)
+    const custom = normalizeVoxlSettings({crf: 3, minKbps: 20000, maxKbps: 1000, stripes: 3, preset: 'bogus', audioBuffer: 'bogus'}, DEFAULT_VOXL_SETTINGS)
     expect(custom.profile).toBe('custom')
     expect(custom.crf).toBe(10)
     expect(custom.minKbps).toBe(20000)
     expect(custom.maxKbps).toBe(20000)
     expect(custom.stripes).toBe(1)
     expect(custom.preset).toBe('superfast')
+    expect(custom.audioBuffer).toBe('adaptive')
 
     // CLI args include macOS capture options on macOS and exclude macOS-only flags on Linux
     const macArgs = voxlSettingsToArgs({...DEFAULT_VOXL_SETTINGS, enableResize: true, captureScale: 1.5, showCursor: true}, {platform: 'macos', readOnly: false})
     expect(macArgs).toContain('--preset=superfast')
     expect(macArgs).toContain('--crf=18')
     expect(macArgs).toContain('--paintover-crf=12')
-    expect(macArgs).toContain('--min-kbps=6000')
+    expect(macArgs).toContain('--min-kbps=2000')
     expect(macArgs).toContain('--max-kbps=45000')
     expect(macArgs).toContain('--encoder-threads=4')
     expect(macArgs).toContain('--capture-scale=1.5')
@@ -2804,9 +2836,10 @@ describe('web client runtime boot smoke tests', () => {
     const m1 = new VoxlManager({home: dataDir, coreSock: join(dataDir, 'c.sock'), data: dataDir})
     try {
       expect(m1.getSettings().profile).toBe('sharp')
-      const updated = m1.updateSettings({preset: 'veryfast', crf: 16, minKbps: 8000, showStats: true})
+      const updated = m1.updateSettings({preset: 'veryfast', crf: 16, minKbps: 8000, showStats: true, audioBuffer: 'smooth'})
       expect(updated.settings.profile).toBe('custom')
       expect(updated.settings.preset).toBe('veryfast')
+      expect(updated.settings.audioBuffer).toBe('smooth')
       expect(updated.args).toContain('--preset=veryfast')
       expect(updated.args).toContain('--crf=16')
     } finally {
@@ -2818,6 +2851,7 @@ describe('web client runtime boot smoke tests', () => {
       expect(m2.getSettings().crf).toBe(16)
       expect(m2.getSettings().minKbps).toBe(8000)
       expect(m2.getSettings().showStats).toBe(true)
+      expect(m2.getSettings().audioBuffer).toBe('smooth')
     } finally {
       m2.close()
     }
@@ -4193,5 +4227,143 @@ describe('web client runtime boot smoke tests', () => {
     expect(overlayEl.hidden).toBe(true)
 
     ctrl.destroy()
+  })
+
+  test('web/voxl-audio.js adapts to jitter underruns, ignores long silence, smooths bursts via drift rate, and fades without clicks', () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const code = readFileSync(join(webDir, 'voxl-audio.js'), 'utf8')
+
+    function makeWorklet(mode: 'adaptive' | 'low' | 'smooth') {
+      let ProcessorCtor: any = null
+      const makePort = () => {
+        const listeners: Array<(e: {data: any}) => void> = []
+        return {
+          addEventListener(type: string, fn: (e: {data: any}) => void) {
+            if (type === 'message') listeners.push(fn)
+          },
+          start() {},
+          emit(data: any) {
+            for (const fn of listeners) fn({data})
+          },
+        }
+      }
+      class BaseProcessor {
+        port = makePort()
+      }
+      const ctx: any = {
+        Float32Array,
+        Math,
+        AudioWorkletProcessor: BaseProcessor,
+        sampleRate: 48000,
+        __REFLEX_AUDIO_CFG: {mode},
+        registerProcessor(name: string, ctor: any) {
+          if (name === 'pcm-player') ProcessorCtor = ctor
+        },
+      }
+      ctx.globalThis = ctx
+      vm.runInNewContext(code, ctx, {filename: 'web/voxl-audio.js'})
+      expect(ProcessorCtor).toBeTruthy()
+      const proc = new ProcessorCtor()
+      const mediaPort = makePort()
+      proc.port.emit({port: mediaPort})
+      const pushTone = (samples = 480, amp = 0.5) => {
+        const l = new Float32Array(samples)
+        const r = new Float32Array(samples)
+        for (let i = 0; i < samples; i++) {
+          l[i] = amp
+          r[i] = -amp
+        }
+        mediaPort.emit({l, r})
+      }
+      const pull = (n = 128) => {
+        const outL = new Float32Array(n)
+        const outR = new Float32Array(n)
+        proc.process([], [[outL, outR]])
+        return {outL, outR}
+      }
+      return {proc, mediaPort, pushTone, pull}
+    }
+
+    // 1. Mode targets match low (50ms), adaptive (75ms), smooth (140ms)
+    expect(makeWorklet('low').proc.target).toBe(2400)
+    expect(makeWorklet('adaptive').proc.target).toBe(3600)
+    expect(makeWorklet('smooth').proc.target).toBe(6720)
+
+    // 2. Adaptive mode primes cleanly with click-free fade-in (sample 0 == 0, ramps to full amplitude)
+    const w = makeWorklet('adaptive')
+    for (let i = 0; i < 7; i++) w.pushTone(480, 0.5) // 3360 < 3600 -> still priming
+    expect(w.pull().outL[0]).toBe(0)
+    expect(w.proc.priming).toBe(true)
+
+    w.pushTone(480, 0.5) // 3840 >= 3600 -> exits priming
+    const firstBlock = w.pull()
+    expect(w.proc.priming).toBe(false)
+    expect(firstBlock.outL[0]).toBe(0) // smooth fade-in starts at 0
+    expect(firstBlock.outL[127]!).toBeGreaterThan(0.25)
+    const secondBlock = w.pull()
+    expect(secondBlock.outL[127]!).toBeCloseTo(0.5, 4)
+
+    // 3. Mid-stream jitter underrun decays smoothly without hard drop and expands adaptive target
+    const targetBefore = w.proc.target
+    let lastNonZeroBeforeDry = 0
+    let dryBlock: Float32Array | null = null
+    for (let b = 0; b < 40; b++) {
+      const {outL} = w.pull()
+      if (w.proc.priming) {
+        dryBlock = outL
+        break
+      }
+      lastNonZeroBeforeDry = outL[127]!
+    }
+    expect(lastNonZeroBeforeDry).toBeGreaterThan(0.4)
+    expect(dryBlock).not.toBeNull()
+    // Should decay exponentially rather than snapping immediately from 0.5 to 0.0
+    expect(dryBlock!.some((v) => v > 0.01 && v < 0.48)).toBe(true)
+    // Pull 30 ms of stall (~11 blocks), then resume audio -> detected as jitter underrun (+25 ms target)
+    for (let b = 0; b < 11; b++) w.pull()
+    w.pushTone(480, 0.5)
+    expect(w.proc.underruns).toBe(1)
+    expect(w.proc.target).toBe(targetBefore + 1200)
+
+    // 4. Genuine long silence (> 500 ms) does NOT falsely inflate target
+    const wSil = makeWorklet('adaptive')
+    for (let i = 0; i < 8; i++) wSil.pushTone(480, 0.5)
+    for (let b = 0; b < 45; b++) wSil.pull() // drain to dry
+    expect(wSil.proc.priming).toBe(true)
+    const tBeforeSil = wSil.proc.target
+    for (let b = 0; b < 220; b++) wSil.pull() // ~586 ms of true silence
+    wSil.pushTone(480, 0.5)
+    expect(wSil.proc.underruns).toBe(0)
+    expect(wSil.proc.target).toBe(tBeforeSil)
+
+    // 5. Moderate TCP burst (+70 ms over target) drains smoothly via micro-resampling with zero skips
+    const wBurst = makeWorklet('adaptive')
+    for (let i = 0; i < 15; i++) wBurst.pushTone(480, 0.4) // 7200 samples (~150 ms, +75 ms over 75 ms target)
+    expect(wBurst.proc.skips).toBe(0)
+    // Steady stream of 10 ms packets over ~4.8 s while worklet micro-speeds up (~1-2%)
+    let sampleAcc = 0
+    for (let b = 0; b < 1800; b++) {
+      wBurst.pull()
+      sampleAcc += 128
+      while (sampleAcc >= 480) {
+        wBurst.pushTone(480, 0.4)
+        sampleAcc -= 480
+      }
+    }
+    expect(wBurst.proc.skips).toBe(0)
+    expect(wBurst.proc.avail).toBeLessThan(4800) // smoothly drained back close to 3600 target
+
+    // 6. Extreme burst (+400 ms stall catch-up) performs bounded crossfade skip cleanly
+    const wExtreme = makeWorklet('adaptive')
+    for (let i = 0; i < 40; i++) wExtreme.pushTone(480, 0.3) // 19200 samples (400 ms)
+    expect(wExtreme.proc.skips).toBeGreaterThan(0)
+    expect(wExtreme.proc.avail).toBeLessThanOrEqual(wExtreme.proc.target + wExtreme.proc.hardCapOffset)
+    const outAfterSkip = wExtreme.pull().outL
+    for (let i = 0; i < outAfterSkip.length; i++) {
+      expect(Number.isFinite(outAfterSkip[i]!)).toBe(true)
+    }
+    // Single giant stall dump snaps cleanly back to target via overlap-add crossfade
+    wExtreme.pushTone(16000, 0.25)
+    expect(wExtreme.proc.avail).toBe(wExtreme.proc.target)
   })
 })

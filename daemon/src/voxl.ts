@@ -36,6 +36,7 @@ const MACHINE_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/
 export type VoxlQualityProfile = 'sharp' | 'balanced' | 'low-bandwidth' | 'stock' | 'custom'
 export type VoxlX264Preset = 'ultrafast' | 'superfast' | 'veryfast' | 'faster' | 'fast'
 export type VoxlClipboardMode = 'true' | 'in' | 'out' | 'false'
+export type VoxlAudioBufferMode = 'adaptive' | 'low' | 'smooth'
 
 export type VoxlStreamSettings = {
   profile: VoxlQualityProfile
@@ -53,6 +54,7 @@ export type VoxlStreamSettings = {
   maxCapturePixels: number
   audioEnabled: boolean
   audioBitrate: number
+  audioBuffer: VoxlAudioBufferMode
   enableClipboard: VoxlClipboardMode
   enableResize: boolean
   resizeScale: number
@@ -66,14 +68,17 @@ export type VoxlStreamSettings = {
 
 const VALID_X264_PRESETS = new Set<VoxlX264Preset>(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast'])
 const VALID_CLIPBOARD_MODES = new Set<VoxlClipboardMode>(['true', 'in', 'out', 'false'])
+const VALID_AUDIO_BUFFER_MODES = new Set<VoxlAudioBufferMode>(['adaptive', 'low', 'smooth'])
 const VALID_STRIPES = new Set([1, 2, 4])
 
 const BASE_DEFAULTS: Omit<VoxlStreamSettings, 'profile'> = {
   // superfast unlocks H.264 High Profile (avc1.640033): in-loop deblocking + CABAC + 8x8 DCT,
   // eliminating ultrafast's harsh 16x16 macroblock edges while staying fast on Apple Silicon.
+  // Keep minKbps at 2000 so voxl's RateCtl can back off under Wi-Fi/WAN jitter without
+  // starving Opus audio on the shared WebSocket (clean links still slow-start up to 45 Mbps).
   preset: 'superfast',
   crf: 18,
-  minKbps: 6000,
+  minKbps: 2000,
   maxKbps: 45000,
   framerate: 60,
   encoderThreads: 4,
@@ -85,6 +90,7 @@ const BASE_DEFAULTS: Omit<VoxlStreamSettings, 'profile'> = {
   maxCapturePixels: 4096000,
   audioEnabled: true,
   audioBitrate: 128000,
+  audioBuffer: 'adaptive',
   enableClipboard: 'true',
   enableResize: false,
   resizeScale: 0,
@@ -103,20 +109,21 @@ export const VOXL_PRESETS: Record<Exclude<VoxlQualityProfile, 'custom'>, VoxlStr
     ...BASE_DEFAULTS,
     preset: 'superfast',
     crf: 21,
-    minKbps: 4000,
+    minKbps: 1500,
     maxKbps: 30000,
     framerate: 60,
     encoderThreads: 4,
     paintoverCrf: 14,
     paintoverBurst: 3,
     paintoverDelayMs: 150,
+    audioBuffer: 'adaptive',
   },
   'low-bandwidth': {
     profile: 'low-bandwidth',
     ...BASE_DEFAULTS,
     preset: 'superfast',
     crf: 26,
-    minKbps: 1500,
+    minKbps: 1000,
     maxKbps: 12000,
     framerate: 30,
     encoderThreads: 2,
@@ -126,6 +133,7 @@ export const VOXL_PRESETS: Record<Exclude<VoxlQualityProfile, 'custom'>, VoxlStr
     paintoverDelayMs: 200,
     maxCapturePixels: 2073600,
     audioBitrate: 96000,
+    audioBuffer: 'smooth',
   },
   stock: {
     profile: 'stock',
@@ -140,6 +148,7 @@ export const VOXL_PRESETS: Record<Exclude<VoxlQualityProfile, 'custom'>, VoxlStr
     paintoverCrf: 16,
     paintoverBurst: 3,
     paintoverDelayMs: 150,
+    audioBuffer: 'low',
   },
 }
 
@@ -213,6 +222,10 @@ export function normalizeVoxlSettings(raw: unknown, base: VoxlStreamSettings = D
   const enableClipboard: VoxlClipboardMode = VALID_CLIPBOARD_MODES.has(clipRaw as VoxlClipboardMode)
     ? (clipRaw as VoxlClipboardMode)
     : seed.enableClipboard
+  const audioBufRaw = typeof obj.audioBuffer === 'string' ? obj.audioBuffer.trim().toLowerCase() : ''
+  const audioBuffer: VoxlAudioBufferMode = VALID_AUDIO_BUFFER_MODES.has(audioBufRaw as VoxlAudioBufferMode)
+    ? (audioBufRaw as VoxlAudioBufferMode)
+    : seed.audioBuffer
   const minKbps = clampInt(obj.minKbps, 500, 25000, seed.minKbps)
   const maxKbps = Math.max(minKbps, clampInt(obj.maxKbps, 2000, 100000, seed.maxKbps))
   const rawStripes = clampInt(obj.stripes, 1, 4, seed.stripes)
@@ -234,6 +247,7 @@ export function normalizeVoxlSettings(raw: unknown, base: VoxlStreamSettings = D
     maxCapturePixels: clampInt(obj.maxCapturePixels, 921600, 8294400, seed.maxCapturePixels),
     audioEnabled: asBool(obj.audioEnabled, seed.audioEnabled),
     audioBitrate: clampInt(obj.audioBitrate, 32000, 320000, seed.audioBitrate),
+    audioBuffer,
     enableClipboard,
     enableResize: asBool(obj.enableResize, seed.enableResize),
     resizeScale: clampFloat(obj.resizeScale, 0.5, 2.0, seed.resizeScale),
@@ -1472,6 +1486,26 @@ export class VoxlManager {
 
     const entry = this.entries.get(id)
     if (entry) entry.lastActivityAt = Date.now()
+
+    // Serve Reflex's adaptive, click-free, drift-smoothed AudioWorklet for voxl's
+    // /audio.js so downlink Opus playback absorbs video bursts and Tailscale jitter
+    // without voxl's fixed 50 ms hard re-priming or snap-drops.
+    if (req.method === 'GET' && subpath === '/audio.js' && this.cfg.web) {
+      const audioWorkletPath = join(this.cfg.web, 'voxl-audio.js')
+      if (existsSync(audioWorkletPath)) {
+        try {
+          const src = readFileSync(audioWorkletPath, 'utf8')
+          const cfgHeader = `globalThis.__REFLEX_AUDIO_CFG=${JSON.stringify({mode: this.settings.audioBuffer})};\n`
+          return new Response(cfgHeader + src, {
+            status: 200,
+            headers: {
+              'content-type': 'text/javascript; charset=utf-8',
+              'cache-control': 'no-store',
+            },
+          })
+        } catch {}
+      }
+    }
 
     const url = new URL(req.url)
     // Strip Reflex's own ?t= / ?g= if present, never leaking credentials to voxl.
