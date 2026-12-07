@@ -632,7 +632,12 @@ private struct LoginCard: View {
                 Spacer(minLength: 0)
             }
             ForEach(login.warnings ?? [], id: \.self) { w in
-                Label(w, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Tone.blocked).lineLimit(1)
+                Label(w, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Tone.blocked)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(w)
             }
             UsageBars(usage: usage, harness: login.harness)
             Spacer(minLength: 0)
@@ -650,12 +655,17 @@ private struct LoginCard: View {
         // (Who keeps it is in the status line: these are where it is current.)
         var xs: [Chip] = []
         xs += login.current.map { Chip(text: $0, symbol: "checkmark", tint: Tone.done) }
-        // "anh-1 (gen 18)": the machine on the chip, which copy it has in its tooltip, so a
-        // refresh still on its way to every machine keeps to one line.
+        // "anh-1 (gen 18)" or "anh-1 (Keychain inaccessible)": the machine on the chip, its
+        // reason in the tooltip, so a refresh or Keychain error keeps to one line.
         xs += login.behind.map { b in
             let name = ProfileLogin.machineName(b)
-            return Chip(text: name, symbol: "arrow.triangle.2.circlepath", tint: Tone.blocked,
-                        help: "\(name) has an older copy\(name == b ? "" : " " + b.dropFirst(name.count + 1)); the newest is on its way")
+            let detail = name == b ? "" : String(b.dropFirst(name.count + 1))
+            let isOlderCopy = detail.isEmpty || detail.hasPrefix("(gen ")
+            let help = isOlderCopy
+                ? "\(name) has an older copy\(detail.isEmpty ? "" : " " + detail); the newest is on its way"
+                : "\(name): \(detail.trimmingCharacters(in: CharacterSet(charactersIn: "()")))"
+            return Chip(text: name, symbol: isOlderCopy ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle.fill",
+                        tint: Tone.blocked, help: help)
         }
         return xs
     }

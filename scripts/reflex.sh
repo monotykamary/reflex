@@ -1952,8 +1952,15 @@ prof_keychain() { # prof_keychain HOMEDIR: its own default Keychain, made once, 
     HOME=$_h security list-keychains -d user -s "$_k"
     HOME=$_h security default-keychain -d user -s "$_k"
   fi
-  _pw=$(security find-generic-password -s "$PROFILE_KEYCHAIN" -a "$_a" -w 2>/dev/null) ||
+  _rc=0
+  _pw=$(security find-generic-password -s "$PROFILE_KEYCHAIN" -a "$_a" -w 2>/dev/null) || _rc=$?
+  if [ "$_rc" -ne 0 ]; then
+    if [ "$_rc" -eq 36 ]; then
+      _sess=$(launchctl managername 2>/dev/null || echo "non-GUI")
+      die "profile: can't read ${PH}[$PN]'s Keychain password (security exit 36 in $_sess session — run 'hc server restart' and reopen this terminal)"
+    fi
     die "profile: ${PH}[$PN]'s Keychain password isn't in your Keychain"
+  fi
   HOME=$_h security unlock-keychain -p "$_pw" "$_k" || die "profile: couldn't unlock ${PH}[$PN]'s Keychain"
 }
 
@@ -1980,7 +1987,14 @@ prof_make() { # prof_make: the profile's folder, made or brought up to date; set
   _own=$(prof_own "$PH")
   # shellcheck disable=SC2046
   case $PH in
-    claude) prof_link "$_own" "$P/claude" $(prof_shared claude); prof_claude_json "$P/claude/.claude.json"; PENV="$PENV CLAUDE_CONFIG_DIR=$P/claude" ;;
+    claude)
+      prof_link "$_own" "$P/claude" $(prof_shared claude); prof_claude_json "$P/claude/.claude.json"
+      if [ "$(uname)" = Darwin ] && [ -t 2 ]; then
+        _sess=$(launchctl managername 2>/dev/null || true)
+        [ -n "$_sess" ] && [ "$_sess" != Aqua ] &&
+          say "profile: warning: running in macOS $_sess session — Claude can't read synced Keychain logins here (run 'hc server restart' and reopen this terminal)"
+      fi
+      PENV="$PENV CLAUDE_CONFIG_DIR=$P/claude" ;;
     codex) prof_link "$_own" "$P/codex" $(prof_shared codex); PENV="$PENV CODEX_HOME=$P/codex" ;;
     pi|pi-fabric) prof_link "$_own" "$P/$PH" $(prof_shared "$PH"); PENV="$PENV PI_CODING_AGENT_DIR=$P/$PH" ;;
     *)

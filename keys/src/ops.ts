@@ -2,14 +2,18 @@
 // this file reads and writes stores and records, and talks to the other machines.
 import {mkdirSync} from 'node:fs'
 import {join} from 'node:path'
+import * as kc from './keychain'
 import * as L from './lease'
 import {callJson, listMachines, type Meta} from './net'
-import {parse, os, type Profile} from './profile'
+import {parse, os, type Harness, type Profile} from './profile'
 import {clearOutbox, known, load, myId, outbox, peers, save, savePeers, setOutbox, withProfile, type Outbox, type Peer, type PState} from './state'
 import {storeFor, type Store} from './stores'
 import {ago, fail, now, say} from './util'
 
 export const VERSION = '0.1.0'
+
+// Harnesses whose macOS store reads/writes login.keychain-db (blocked in a Background session).
+const usesMacKeychain = (h: Harness) => h === 'claude' || h === 'agy'
 
 export type Payload = {v: 1; kind: 'copy' | 'handover'; spec: string; from: string; stamp: L.Stamp; content: unknown}
 export type Result = {kind: L.Receipt['kind']; why?: string; lease: L.Lease}
@@ -19,7 +23,14 @@ export type Result = {kind: L.Receipt['kind']; why?: string; lease: L.Lease}
 export function meta(): Meta {
   const profiles: Meta['profiles'] = {}
   for (const k of known()) { const st = load(k); profiles[k] = {...st.lease, ...(outbox(k) ? {pending: true} : {})} }
-  return {id: myId(), os: os(), version: VERSION, profiles}
+  const session = kc.launchdSession() ?? undefined
+  const keychainError = kc.accessProblem() ?? undefined
+  return {
+    id: myId(), os: os(), version: VERSION,
+    ...(session ? {session} : {}),
+    ...(keychainError ? {keychainError} : {}),
+    profiles,
+  }
 }
 
 // Every machine herdr-core reaches, with what it knows (those without reflex-keys left out).
@@ -34,7 +45,11 @@ export async function survey(): Promise<Map<string, Meta>> {
       const name = names[i], id = g.value.id
       metas.set(name, g.value)
       for (const [oldName, pr] of Object.entries(seen)) if (oldName !== name && pr.id === id) delete seen[oldName]
-      seen[name] = {id, os: g.value.os, at: now()}
+      seen[name] = {
+        id, os: g.value.os, at: now(),
+        ...(g.value.session ? {session: g.value.session} : {}),
+        ...(g.value.keychainError ? {keychainError: g.value.keychainError} : {}),
+      }
     }
   })
   if (list !== null) await pruneGone(new Set(list.map(m => m.name)), metas, seen)
@@ -153,7 +168,10 @@ async function push(p: Profile, store: Store, metas: Map<string, Meta>, lines: s
       const res = await callJson<Result>(name, ['receive'], JSON.stringify(pl))
       await ack(p.key, m.id, name, res.lease)
       lines.push(`${p.key}: ${name} ${res.kind === 'apply' ? 'took' : res.kind === 'conflict' ? 'REFUSED' : 'kept its own'} gen ${st.lease.gen}${res.why ? ` (${res.why})` : ''}`)
-    } catch (e: any) { lines.push(`${p.key}: couldn't push to ${name}: ${e.message}`) }
+    } catch (e: any) {
+      await ackError(p.key, m.id, name, their, e.message)
+      lines.push(`${p.key}: couldn't push to ${name}: ${e.message}`)
+    }
   }
 }
 
@@ -162,6 +180,16 @@ async function ack(key: string, id: string, name: string, l: L.Lease) {
     const st = load(key)
     for (const [otherId, a] of Object.entries(st.acked)) if (otherId !== id && a.name === name) delete st.acked[otherId]
     st.acked[id] = {name, epoch: l.epoch, gen: l.gen, at: now()}
+    save(key, st)
+  })
+}
+
+async function ackError(key: string, id: string, name: string, l: L.Lease, error: string) {
+  await withProfile(key, async () => {
+    const st = load(key)
+    for (const [otherId, a] of Object.entries(st.acked)) if (otherId !== id && a.name === name) delete st.acked[otherId]
+    const prev = st.acked[id]
+    st.acked[id] = {name, epoch: l.epoch || prev?.epoch || 0, gen: l.gen || prev?.gen || 0, at: now(), error, errorAt: now()}
     save(key, st)
   })
 }
@@ -401,17 +429,37 @@ export async function status(): Promise<Status[]> {
     const expires = c ? store.expiry(c) : null, loginEnds = c ? store.loginEnd(c) : null
     if (loginEnds && loginEnds - now() < 5 * 86_400_000) warnings.push(`the login ends ${ago(loginEnds)}: sign in again on the holder before then`)
     if (expires && expires < now()) warnings.push('the access token here has expired')
+    if (login === 'unreadable') {
+      const prob = kc.accessProblem()
+      warnings.push(prob ? `Keychain inaccessible here (${prob}) — run \`hc server restart\` from a GUI session` : `login store is unreadable (${store.where})`)
+    }
     if (st.lease.holder === me && store.rotates && login !== 'usable') warnings.push('this is the holder but its store has no usable login')
     if (st.lease.holder !== me && store.rotates && login === 'usable') warnings.push('a usable refresh token on a machine that is not the holder')
     const o = outbox(key)
     const acks = Object.entries(st.acked)
       .filter(([id, a]) => id !== me && (live === null || live.has(a.name)) && (!seen[a.name] || seen[a.name].id === id))
       .map(([, a]) => a)
+    const current: string[] = [], behind: string[] = []
+    for (const a of acks) {
+      const pr = seen[a.name]
+      const kcErr = st.lease.holder === me && usesMacKeychain(p.harness) && pr?.os === 'darwin' ? pr.keychainError : undefined
+      if (kcErr) {
+        behind.push(`${a.name} (Keychain inaccessible)`)
+        warnings.push(`${a.name}: Keychain inaccessible in herdr-core (${kcErr}) — run \`hc server restart\` on ${a.name}`)
+      } else if (st.lease.holder === me && a.error) {
+        behind.push(`${a.name} (push failed)`)
+        warnings.push(`${a.name}: push failed (${a.error})`)
+      } else if (a.epoch === st.lease.epoch && a.gen === st.lease.gen) {
+        current.push(a.name)
+      } else {
+        behind.push(`${a.name} (gen ${a.gen})`)
+      }
+    }
+    current.sort(); behind.sort()
     out.push({
       profile: key, holder: shown(st.lease.holder), holderId: st.lease.holder, here: st.lease.holder === me ? 'holder' : 'receiver',
       epoch: st.lease.epoch, gen: st.lease.gen, login, where: store.where, expires, loginEnds, refreshed: st.refreshed ?? null,
-      current: acks.filter(a => a.epoch === st.lease.epoch && a.gen === st.lease.gen).map(a => a.name).sort(),
-      behind: acks.filter(a => a.epoch !== st.lease.epoch || a.gen !== st.lease.gen).map(a => `${a.name} (gen ${a.gen})`).sort(),
+      current, behind,
       pendingHandover: o ? shown(o.to) : null, error: st.error ?? null, warnings,
     })
   }

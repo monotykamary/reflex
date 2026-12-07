@@ -2,9 +2,11 @@
 // and come out on stdout, never in argv.
 import {spawnSync} from 'node:child_process'
 import {userInfo} from 'node:os'
+import {keychainStore, os} from './profile'
 import {fail} from './util'
 
 const SECURITY = '/usr/bin/security'
+const LAUNCHCTL = '/bin/launchctl'
 const env = (home?: string) => (home ? {...process.env, HOME: home} : process.env)
 const q = (s: string) => {
   if (/["\n\\]/.test(s)) fail(`a Keychain name can't hold quotes, backslashes or newlines: ${s}`)
@@ -15,6 +17,29 @@ export type Item = {service: string; account: string; keychain?: string; home?: 
 
 // Your default Keychain, or the one REFLEX_KEYS_KEYCHAIN names (tests: a temp Keychain).
 export const defaultKeychain = () => process.env.REFLEX_KEYS_KEYCHAIN || undefined
+
+// macOS launchd session name ("Aqua", "Background", ...), or null off macOS.
+export function launchdSession(): string | null {
+  if (process.env.REFLEX_KEYS_SESSION !== undefined) return process.env.REFLEX_KEYS_SESSION || null
+  if (os() !== 'darwin') return null
+  try {
+    const r = spawnSync(LAUNCHCTL, ['managername'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000})
+    return r.status === 0 ? (r.stdout ?? '').trim() || null : null
+  } catch { return null }
+}
+
+// Whether macOS's default Keychain is inaccessible in this process's session (e.g. a
+// herdr-core running in the Background launchd session instead of Aqua). Never prompts.
+export function accessProblem(): string | null {
+  if (process.env.REFLEX_KEYS_KEYCHAIN_PROBLEM !== undefined) return process.env.REFLEX_KEYS_KEYCHAIN_PROBLEM || null
+  if (!keychainStore() || defaultKeychain()) return null
+  const sess = launchdSession()
+  const r = spawnSync(SECURITY, ['show-keychain-info'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000})
+  if (r.status === 0) return null
+  const why = (r.stderr ?? '').trim()
+  if (sess && sess !== 'Aqua') return `running in ${sess} session (Keychain inaccessible, exit ${r.status})`
+  return `Keychain inaccessible (security exit ${r.status}${why ? `: ${why}` : ''})`
+}
 
 // `security` finds the default Keychain from $HOME: a write with no Keychain named under a
 // HOME that has none asks about a missing Keychain in a dialog (and one under a profile's
@@ -31,7 +56,10 @@ export function read(it: Item): string | null {
   const args = ['find-generic-password', '-a', it.account, '-s', it.service, '-w', ...(it.keychain ? [it.keychain] : [])]
   const r = spawnSync(SECURITY, args, {env: env(it.home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000})
   if (r.status === 44) return null   // errSecItemNotFound
-  if (r.status !== 0) fail(`reading the Keychain item "${it.service}" failed (security exit ${r.status}): ${(r.stderr ?? '').trim()}`)
+  if (r.status !== 0) {
+    const detail = (r.stderr ?? '').trim() || (r.status === 36 ? `User interaction is not allowed (Keychain locked or ${launchdSession() ?? 'non-GUI'} session)` : '')
+    fail(`reading the Keychain item "${it.service}" failed (security exit ${r.status})${detail ? `: ${detail}` : ''}`)
+  }
   return r.stdout.replace(/\n$/, '')
 }
 

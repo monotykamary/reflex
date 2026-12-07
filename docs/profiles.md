@@ -138,8 +138,12 @@ Holder triggers, read from each harness's source on 2026-11-24:
 `watch` runs these pieces:
 - **Change check, every ~15 s.** It reads the stores of the profiles this Mac holds. A change is
   a new generation, pushed straight away.
-- **Full tick, every ~10 min,** also at start and after a sleep. Codex and pi are refreshed when
-  due, newer copies are taken, and machines that are behind are brought up to date.
+- **Full tick, every ~10 min,** also at start and after a sleep. On a Mac, `watch` (running in `Aqua`)
+  first checks whether local `herdr-core` is stuck in a non-`Aqua` launchd session (e.g. `Background`,
+  where macOS rejects Keychain access with `security` exit `36`) and runs `hc server restart` to move it
+  into `Aqua` without killing running terminals. Then Codex and pi are refreshed when due, newer copies
+  are taken, and machines that are behind are brought up to date. `meta` also reports Keychain
+  inaccessibility on macOS peers so `status` and Settings › Profiles flag it instead of showing green.
 - **Claude daemons.** One `claude daemon run` runs per Claude profile held here.
   - None is started if `claude daemon status` says one already runs for that config.
   - It is restarted with backoff (5 s doubling to 10 min) when it exits.
