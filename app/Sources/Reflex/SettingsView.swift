@@ -74,13 +74,13 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// Words the sidebar search matches besides the title.
     var keywords: String {
         switch self {
-        case .general: return "login startup dock cmd tab hotkey option double agent harness claude codex pi daemon reflexd restart log appearance light dark keep awake caffeinate sleep battery display"
+        case .general: return "login startup dock cmd tab hotkey option double agent harness claude codex pi pi-fabric daemon reflexd restart log appearance light dark keep awake caffeinate sleep battery display"
         case .rail: return "edge tab rail hover delay rest questions surface visible sliver menu bar menubar status icon dock"
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty optimistic typing local echo latency remote sandbox"
         case .routing: return "jev provider api key keychain credential typesafe openrouter vercel subq test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
-        case .profiles: return "profile account login sign in work personal gig claude codex agy pi opencode amp grok default holder refresh keys token keychain"
+        case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp grok default holder refresh keys token keychain"
         case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
         case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream instabox boat sandbox cli update"
         case .about: return "version"
@@ -1255,7 +1255,7 @@ private struct SessionsSection: View {
             } label: {
                 Label("Move every session", systemImage: "arrow.left.arrow.right.circle")
             }
-            .help("claude, pi and codex sessions on one machine to another, each with its project and conversation, copied through this Mac. A busy one goes when its turn ends. Retiring a Mac: from the one you keep, move everything off it.")
+            .help("claude, pi, pi-fabric and codex sessions on one machine to another, each with its project and conversation, copied through this Mac. A busy one goes when its turn ends. Retiring a Mac: from the one you keep, move everything off it.")
         } header: {
             Text("Sessions")
         }
@@ -2329,9 +2329,9 @@ private struct SetupPane: View {
     }
 
     @ViewBuilder private var piShellsRow: some View {
-        if o.installed.contains("pi") {
+        if o.installed.contains("pi") || o.installed.contains("pi-fabric") {
             CheckRow(ok: o.piShells, title: "pi background shells",
-                     detail: "While pi-fabric shells still run after a turn, the session counts as working — no early “finished”, and the Mac stays awake. New pi sessions pick it up.") {
+                     detail: "While pi-fabric shells still run after a turn, the session counts as working — no early “finished”, and the Mac stays awake. New pi and pi-fabric sessions pick it up.") {
                 Button("Install") { o.installPiShells() }
             }
         }

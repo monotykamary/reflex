@@ -46,6 +46,10 @@ test('profileEnv persists local harness profile dirs into herdr-core restart_env
     ['PI_CODING_AGENT_DIR', '/Users/me/.reflex/profiles/pi/work/pi'],
     ['REFLEX_HARNESS_PROFILE', 'pi[work]'],
   ])
+  expect(Hc.profileEnv('/Users/me', '', 'pi-fabric', 'work')).toEqual([
+    ['PI_CODING_AGENT_DIR', '/Users/me/.reflex/profiles/pi-fabric/work/pi-fabric'],
+    ['REFLEX_HARNESS_PROFILE', 'pi-fabric[work]'],
+  ])
   expect(Hc.profileEnv('/Users/me', '', 'codex', 'alt')).toEqual([
     ['CODEX_HOME', '/Users/me/.reflex/profiles/codex/alt/codex'],
     ['REFLEX_HARNESS_PROFILE', 'codex[alt]'],

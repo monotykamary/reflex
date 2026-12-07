@@ -14,7 +14,7 @@ export function world(machines: Record<string, 'darwin' | 'linux'>) {
   const bin = join(root, 'bin')
   mkdirSync(bin, {recursive: true})
   const sh = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755) }
-  for (const t of ['claude', 'codex', 'pi']) sh(t, `exec "${BUN}" "${KEYS}/test/fakes/harness.ts" ${t} "$@"`)
+  for (const t of ['claude', 'codex', 'pi', 'pi-fabric']) sh(t, `exec "${BUN}" "${KEYS}/test/fakes/harness.ts" ${t} "$@"`)
   // herdr-core, as far as reflex-keys uses it
   sh('hc', `
 case "$1" in

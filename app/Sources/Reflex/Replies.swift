@@ -24,15 +24,15 @@ final class Replies: ObservableObject {
     private var read: [Int: String] = [:]
     private var busy: Set<Int> = []
 
-    static let kinds: Set<String> = ["claude", "pi"]
+    static let kinds: Set<String> = ["claude", "pi", "pi-fabric"]
 
     /// The session behind an inbox item, when its reply can be read: one with
-    /// a session, or a pi in herdr-core, found by its folder and name.
+    /// a session, or a pi / pi-fabric in herdr-core, found by its folder and name.
     static func session(of item: ItemInfo, in agents: [AgentInfo]) -> AgentInfo? {
         guard item.kind == "ready", let a = agents.first(where: { $0.pane == item.pane }),
               kinds.contains(a.kind) else { return nil }
         guard a.session.isEmpty else { return a }
-        return a.kind == "pi" && HerdrCore.isCore(a.pane) && !a.cwd.isEmpty ? a : nil
+        return (a.kind == "pi" || a.kind == "pi-fabric") && HerdrCore.isCore(a.pane) && !a.cwd.isEmpty ? a : nil
     }
 
     /// Read (again, when the file changed) the replies these items need. The
@@ -48,7 +48,7 @@ final class Replies: ObservableObject {
             let want = Want(kind: a.kind, id: a.session, cwd: a.cwd, pane: a.pane, known: paths[a.pane] ?? "",
                             since: read[item.id] ?? "", profile: a.profile ?? "",
                             // Unnamed, it is the newest file in its folder: only when no other pi works there.
-                            alone: !agents.contains { $0.pane != a.pane && $0.kind == "pi" && $0.machine == a.machine && $0.cwd == a.cwd })
+                            alone: !agents.contains { $0.pane != a.pane && ($0.kind == "pi" || $0.kind == "pi-fabric") && $0.machine == a.machine && $0.cwd == a.cwd })
             let key = item.id, machine = a.machine
             busy.insert(key)
             Task {
@@ -88,7 +88,7 @@ final class Replies: ObservableObject {
         if !w.known.isEmpty, fm.fileExists(atPath: w.known) { url = URL(fileURLWithPath: w.known) }
         else if w.id.hasPrefix("/"), fm.fileExists(atPath: w.id) { url = URL(fileURLWithPath: w.id) }
         else if !w.id.isEmpty { url = locate(kind: w.kind, id: w.id, profile: w.profile) }
-        else if let name = name(of: w) { url = piFile(cwd: w.cwd, needle: name, profile: w.profile) }
+        else if let name = name(of: w) { url = piFile(kind: w.kind, cwd: w.cwd, needle: name, profile: w.profile) }
         guard let url else { return nil }
         guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
         let modified = String(Int(date.timeIntervalSince1970))
@@ -98,10 +98,10 @@ final class Replies: ObservableObject {
 
     /// The newest session file in pi's folder for `cwd` holding `needle`
     /// (its name's `session_info`), or the newest one when there is no needle.
-    nonisolated static func piFile(cwd: String, needle: String, profile: String = "") -> URL? {
+    nonisolated static func piFile(kind: String = "pi", cwd: String, needle: String, profile: String = "") -> URL? {
         let base = profile.isEmpty
             ? NSHomeDirectory() + "/.pi/agent/sessions/"
-            : NSHomeDirectory() + "/.reflex/profiles/pi/\(profile)/pi/sessions/"
+            : NSHomeDirectory() + "/.reflex/profiles/\(kind)/\(profile)/\(kind)/sessions/"
         let dir = URL(fileURLWithPath: base + piFolder(cwd))
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return nil }
@@ -126,7 +126,7 @@ final class Replies: ObservableObject {
     /// its file records it (`"name":"…"`), "" for the newest file (only
     /// when it is alone in its folder), nil when it can't be told apart.
     nonisolated static func name(of w: Want) -> String? {
-        guard w.kind == "pi", w.id.isEmpty else { return nil }
+        guard w.kind == "pi" || w.kind == "pi-fabric", w.id.isEmpty else { return nil }
         let t = try? HerdrCore.callSync("terminal.get", ["terminal": w.pane])
         let msg = ((t?["status"] as? [String: Any])?["msg"] as? String) ?? ""
         if msg.isEmpty { return w.alone ? "" : nil }
@@ -161,7 +161,7 @@ final class Replies: ObservableObject {
     nonisolated private static let findScript = #"""
     kind=$1 id=$2 needle=$4 known=$5 since=$6 profile=${8:-}
     if [ -n "$profile" ]; then
-      dir="$HOME/.reflex/profiles/pi/$profile/pi/sessions/$7"
+      dir="$HOME/.reflex/profiles/$kind/$profile/$kind/sessions/$7"
     else
       dir="$HOME/.pi/agent/sessions/$7"
     fi
@@ -180,16 +180,16 @@ final class Replies: ObservableObject {
         fi
       else
         if [ -n "$profile" ]; then
-          set -- "$HOME/.reflex/profiles/pi/$profile/pi/sessions"/*/*_"$id".jsonl
+          set -- "$HOME/.reflex/profiles/$kind/$profile/$kind/sessions"/*/*_"$id".jsonl
           [ -f "$1" ] && f=$1
         fi
         if [ -z "$f" ]; then
-          set -- "$HOME"/.pi/agent/sessions/*/*_"$id".jsonl "$HOME"/.reflex/profiles/pi/*/pi/sessions/*/*_"$id".jsonl
+          set -- "$HOME"/.pi/agent/sessions/*/*_"$id".jsonl "$HOME"/.reflex/profiles/"$kind"/*/"$kind"/sessions/*/*_"$id".jsonl
           for cand in "$@"; do [ -f "$cand" ] && { f=$cand; break; }; done
         fi
       fi
     fi
-    if [ -z "$f" ] && [ -z "$id" ] && [ "$kind" = pi ] && [ -d "$dir" ]; then
+    if [ -z "$f" ] && [ -z "$id" ] && { [ "$kind" = pi ] || [ "$kind" = pi-fabric ]; } && [ -d "$dir" ]; then
       f=$(ls -t "$dir" | grep '\.jsonl$' | head -20 | while IFS= read -r n; do
         if [ -z "$needle" ] || grep -qF -- "$needle" "$dir/$n"; then echo "$dir/$n"; break; fi
       done)

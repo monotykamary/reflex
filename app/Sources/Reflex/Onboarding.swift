@@ -95,7 +95,7 @@ final class Onboarding: ObservableObject {
     private(set) var isOpen = false
     private var poll: Timer?
 
-    nonisolated static let harnesses = ["claude", "codex", "pi", "grok", "opencode", "amp", "agy"]
+    nonisolated static let harnesses = ["claude", "codex", "pi", "pi-fabric", "grok", "opencode", "amp", "agy"]
 
     /// Where `herdr integration install <agent>` puts each agent's hook.
     static let integrationFiles = [
@@ -964,9 +964,9 @@ final class Onboarding: ObservableObject {
     /// The backend new sessions start in answers (herdr-core by default).
     /// Which agents say what they're doing to herdr-core (it never guesses).
     var statusDetail: String {
-        let quiet = installed.filter { !["claude", "pi"].contains($0) }.sorted()
-        if quiet.isEmpty { return "Claude Code and pi report working, done and questions themselves." }
-        return "Claude Code and pi report it themselves; \(quiet.joined(separator: ", ")) \(quiet.count == 1 ? "doesn't" : "don't") yet, so \(quiet.count == 1 ? "it shows" : "they show") without a status."
+        let quiet = installed.filter { !["claude", "pi", "pi-fabric"].contains($0) }.sorted()
+        if quiet.isEmpty { return "Claude Code, pi and pi-fabric report working, done and questions themselves." }
+        return "Claude Code, pi and pi-fabric report it themselves; \(quiet.joined(separator: ", ")) \(quiet.count == 1 ? "doesn't" : "don't") yet, so \(quiet.count == 1 ? "it shows" : "they show") without a status."
     }
 
     /// Your agents can be reached (herdr-core, or herdr meanwhile).

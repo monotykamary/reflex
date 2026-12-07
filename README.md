@@ -24,7 +24,7 @@
 
 Inspired by [One](https://getone.one), built with three deliberate principles:
 
-- **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
+- **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **pi-fabric**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
 - **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev) (or OpenRouter, Vercel, or [SubQ Snap](https://docs.subq.ai/) via [jev-fabric](https://github.com/fabric-runtime/jev-fabric)) over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
 - **Formally proven core.** The daemon (`reflexd`) is written in TypeScript, compiled into a single native [Bun](https://bun.sh) binary, and its core safety rules are stated as laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired).
 
@@ -66,7 +66,7 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 | `⌥⌥` | Open or hide the Ask bar (unsent drafts stay put until `Esc`) |
 | `⏎` / `⌘⏎` | Send in the background / send and open the terminal window |
 | `⇧⏎` or `⌥⏎` | Insert a newline in multi-line requests (`Tab` / `⌃N` / `⌃P` pick rows) |
-| `/claude`, `/codex`, `/pi`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
+| `/claude`, `/codex`, `/pi`, `/pi-fabric`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
 | `@work`, `@mini`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
 | Paste or drop images | Jev routes on your text; images are copied over SSH when needed and delivered directly to the agent |
 
@@ -88,13 +88,13 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 
 ### Permission Guard (Thin-Wall Intent Policy)
 Stop babysitting routine `bun test` and read-only prompts while staying completely in control:
-- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi**, and **opencode** (plus a TUI watcher for **Codex**).
+- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, and **opencode** (plus a TUI watcher for **Codex**).
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
 - **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex gate log`.
 
 ### Other Macs, Cloud Sandboxes & Parallel Lanes
 - **Other Macs**: add any Mac over SSH in *Settings → Machines* (`hc machine add`). Remote agents, folders, and past sessions merge into your rail, Ask bar, and `/resume`, tagged with the machine name (`@mini`, `@studio`).
-- **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, or Codex session between Macs or to an [Instabox](https://instabox.sh) / Boat cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
+- **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, pi-fabric, or Codex session between Macs or to an [Instabox](https://instabox.sh) / Boat cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
 - **Smart auto-pause**: sandboxes build from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes). Waiting questions stay in your rail — answering one wakes the box right where it left off.
 - **Parallel lanes & `reflex home`**: agents can fork an isolated box in seconds (`reflex lane new`), bring branches back (`reflex lane fetch`), and pull missing files from your Mac over `reflex home fetch`.
 
@@ -157,7 +157,7 @@ Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `size-policy.ts`, `v
 |---|---|
 | **Mac** | Apple Silicon Mac running **macOS 26** or later |
 | **Terminal backend** | [herdr-core](https://herdr.dev/core/) 0.1.14+ (`hc`, one-click Install & auto-update checks in *Settings → Setup*). Legacy [herdr](https://herdr.dev) 0.9+ stays supported with one-click *Move from herdr* migration. |
-| **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, agy, opencode, amp, or Grok |
+| **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, pi-fabric, agy, opencode, amp, or Grok |
 | **System 1 routing** *(optional)* | `jev-fabric` + a key for TypeSafe Jev, OpenRouter, Vercel, or SubQ Snap (stored in Keychain). Without it, everything else works and you pick targets manually. |
 | **Phone & remote desktops** *(optional)* | [Tailscale](https://tailscale.com) on Mac and phone; `voxl-server` (`brew install x264 opus pkgconf esbuild && cargo install voxl-server`) and BlackHole 2ch for desktop + mic streaming. |
 

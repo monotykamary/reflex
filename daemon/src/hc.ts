@@ -56,12 +56,12 @@ export const argv0 = (v: J | undefined): string => {
   return base(xs.length === 0 ? '' : Js.textOf(xs[0]))
 }
 
-const KNOWN = ['claude', 'pi', 'codex', 'grok', 'opencode', 'agy', 'amp', 'droid', 'cursor-agent', 'copilot', 'qwen', 'aider', 'goose', 'crush', 'kimi']
+const KNOWN = ['claude', 'pi', 'pi-fabric', 'codex', 'grok', 'opencode', 'agy', 'amp', 'droid', 'cursor-agent', 'copilot', 'qwen', 'aider', 'goose', 'crush', 'kimi']
 
 // A coding agent Reflex knows by its command.
-export const known = (name: string): boolean => KNOWN.includes(name)
+export const known = (name: string): boolean => KNOWN.includes(name) || name.startsWith('pi-fabric-tty-')
 
-const ifKnown = (name: string) => (known(name) ? name : '')
+const ifKnown = (name: string) => (name.startsWith('pi-fabric-tty-') ? 'pi-fabric' : known(name) ? name : '')
 
 // The word an agent's 7501 report names itself by, as Reflex's kinds have it.
 // (Antigravity's CLI, agy, reports itself as "antigravity".)
@@ -150,10 +150,10 @@ const downOf = (xs: J[]) => xs.filter((x) => Js.textAt(x, 'state') !== 'connecte
 const fgPid = (t: J) => Js.textOf(Js.path(['foreground', 'pid'], t))
 
 // A harness's own folder: yours, or a profile's (`reflex profile`: Claude's
-// CLAUDE_CONFIG_DIR, pi's PI_CODING_AGENT_DIR, Codex's CODEX_HOME).
-export function harnessDir(home: string, kind: 'claude' | 'pi' | 'codex', profile: string): string {
+// CLAUDE_CONFIG_DIR, pi/pi-fabric's PI_CODING_AGENT_DIR, Codex's CODEX_HOME).
+export function harnessDir(home: string, kind: 'claude' | 'pi' | 'pi-fabric' | 'codex', profile: string): string {
   if (profile) return home + '/.reflex/profiles/' + kind + '/' + profile + '/' + kind
-  return kind === 'claude' ? home + '/.claude' : kind === 'pi' ? home + '/.pi/agent' : home + '/.codex'
+  return kind === 'claude' ? home + '/.claude' : kind === 'pi' || kind === 'pi-fabric' ? home + '/.pi/agent' : home + '/.codex'
 }
 
 // Parse `~/.reflex/profiles/defaults` (`<harness> <profile>` per line).
@@ -176,10 +176,10 @@ export function profileEnv(home: string, m: string, kind: string, profile: strin
       ['REFLEX_HARNESS_PROFILE', 'claude[' + profile + ']'],
     ]
   }
-  if (kind === 'pi') {
+  if (kind === 'pi' || kind === 'pi-fabric') {
     return [
-      ['PI_CODING_AGENT_DIR', harnessDir(home, 'pi', profile)],
-      ['REFLEX_HARNESS_PROFILE', 'pi[' + profile + ']'],
+      ['PI_CODING_AGENT_DIR', harnessDir(home, kind, profile)],
+      ['REFLEX_HARNESS_PROFILE', kind + '[' + profile + ']'],
     ]
   }
   if (kind === 'codex') {
@@ -328,7 +328,7 @@ export async function paneStatus(sock: string, pane: string): Promise<string> {
   return r.ok ? statusWord(Js.textOf(Js.path(['status', 'state'], r.v))) : ''
 }
 
-const reports = (kind: string) => kind === 'claude' || kind === 'pi'
+const reports = (kind: string) => kind === 'claude' || kind === 'pi' || kind === 'pi-fabric'
 
 // A prompt: pasted, then Enter, once nobody has typed for a moment. The core
 // refuses one while the agent waits on you (kind "blocked"); an agent that
@@ -452,6 +452,9 @@ export function pRun(
     Js.kv('TERM', Js.str('xterm-256color')),
     Js.kv('COLORTERM', Js.str('truecolor')),
     Js.kv('PI_CLIPBOARD_OSC52', Js.str('1')),
+    // pi-fabric's shared UI host scopes per-window env variables from PI_FABRIC_WINDOW_ENV
+    // so extensions and tools see this terminal's HC/HERDR/REFLEX identity and clipboard flag.
+    ...(kind === 'pi-fabric' ? [Js.kv('PI_FABRIC_WINDOW_ENV', Js.str('HC_*,HERDR_*,REFLEX_*,PI_CLIPBOARD_OSC52'))] : []),
     ...profileEnv(home, m, kind, envProfile).map(([k, v]) => Js.kv(k, Js.str(v))),
   ]
   return Js.obj([
@@ -469,7 +472,7 @@ export function pRun(
 async function effectiveLocalProfile(home: string, m: string, kind: string, profile: string, pinned: boolean): Promise<string> {
   if (!isEmpty(m) || isEmpty(home)) return ''
   if (!isEmpty(profile)) return profile
-  if (pinned || (kind !== 'claude' && kind !== 'pi' && kind !== 'codex')) return ''
+  if (pinned || (kind !== 'claude' && kind !== 'pi' && kind !== 'pi-fabric' && kind !== 'codex')) return ''
   const r = await readText(home + '/.reflex/profiles/defaults', 65536)
   if (!r.ok) return ''
   const def = defaultProfileFromText(r.v, kind)

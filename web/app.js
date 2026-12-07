@@ -139,7 +139,8 @@
   let searchQuery = ''
 
   // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
-  const KNOWN_LOGOS = new Set(['claude', 'codex', 'agy', 'pi', 'amp', 'grok', 'opencode'])
+  const KNOWN_LOGOS = new Set(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'amp', 'grok', 'opencode'])
+  const LOGO_FILES = {'pi-fabric': 'pi'}
   const MONO_LOGOS = new Set(['grok', 'opencode'])
   function baseHarness(kind) {
     return String(kind || '')
@@ -150,14 +151,16 @@
   function harnessLogoTile(kind, small = false) {
     const k = baseHarness(kind)
     if (!KNOWN_LOGOS.has(k)) return ''
+    const file = LOGO_FILES[k] || k
     const mono = MONO_LOGOS.has(k) ? ' mono' : ''
-    return `<span class="hlogo${small ? ' sm' : ''}"><img class="${mono.trim()}" src="/logos/${k}.png" alt="${esc(k)}" loading="lazy"></span>`
+    return `<span class="hlogo${small ? ' sm' : ''}"><img class="${mono.trim()}" src="/logos/${file}.png" alt="${esc(k)}" loading="lazy"></span>`
   }
   function harnessPillImg(kind) {
     const k = baseHarness(kind)
     if (!KNOWN_LOGOS.has(k)) return ''
+    const file = LOGO_FILES[k] || k
     const mono = MONO_LOGOS.has(k) ? ' mono' : ''
-    return `<img class="plogo${mono}" src="/logos/${k}.png" alt="">`
+    return `<img class="plogo${mono}" src="/logos/${file}.png" alt="">`
   }
   function macHardwareSvg(d) {
     const hay = `${d.name || ''} ${d.host || ''} ${d.model || ''}`.toLowerCase()
@@ -250,7 +253,7 @@
   let desktopListTimer = null
 
   // Main Reflex computer config (default harness/profile, signed-in choices, default machine)
-  const DEFAULT_HARNESS_CHOICES = ['claude', 'codex', 'agy', 'pi', 'opencode', 'amp', 'grok']
+  const DEFAULT_HARNESS_CHOICES = ['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp', 'grok']
   let serverConfig = {
     harness: '',
     defaultMachine: '',

@@ -71,8 +71,8 @@ if (tool === 'claude' && args[0] === 'daemon') {
     }
   })
   process.stdin.on('end', () => process.exit(0))
-} else if (tool === 'pi') {
-  if (args[0] !== 'auth' || args[1] !== 'print-bearer-token') die('fake pi: only auth print-bearer-token')
+} else if (tool === 'pi' || tool === 'pi-fabric') {
+  if (args[0] !== 'auth' || args[1] !== 'print-bearer-token') die(`fake ${tool}: only auth print-bearer-token`)
   const provider = args[args.indexOf('--provider') + 1]
   const min = Number(args[args.indexOf('--min-expiry') + 1].replace(/m$/, '')) * 60_000
   const f = join(process.env.PI_CODING_AGENT_DIR ?? join(home, '.pi', 'agent'), 'auth.json')
@@ -82,7 +82,7 @@ if (tool === 'claude' && args[0] === 'daemon') {
     const got = refresh(e.refresh) ?? die('Token refresh failed: run /login')
     a[provider] = {...e, refresh: got!.refresh, access: got!.access, expires: Date.now() + 8 * 3_600_000}
     writeJ(f, a)
-    log(`pi refreshed ${provider}`)
+    log(`${tool} refreshed ${provider}`)
   }
   process.stdout.write(a[provider].access + '\n')
 } else die(`fake: no ${tool}`)

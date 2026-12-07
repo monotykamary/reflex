@@ -41,7 +41,7 @@ export const DEFAULT_GATE_CONFIG: GateConfig = {
   overnightDesign: false,
 }
 
-export const SUPPORTED_GATE_HARNESSES = new Set(['claude', 'codex', 'agy', 'pi', 'opencode'])
+export const SUPPORTED_GATE_HARNESSES = new Set(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode'])
 
 // ---------------------------------------------------------------------------
 // 1. Deterministic hard-never guardrails (code always beats Jev)

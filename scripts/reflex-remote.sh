@@ -45,8 +45,17 @@ list() {
   # (An adopting profile's folder links to your own: listed there already.)
   for d in "$HOME"/.reflex/profiles/claude/*/claude/projects; do [ -L "$d" ] || list "$d" 2 claude; done
   for d in "$HOME"/.reflex/profiles/pi/*/pi/sessions; do [ -L "$d" ] || list "$d" 2 pi; done
+  for d in "$HOME"/.reflex/profiles/pi-fabric/*/pi-fabric/sessions; do [ -L "$d" ] || list "$d" 2 pi-fabric; done
   for d in "$HOME"/.reflex/profiles/codex/*/codex/sessions; do [ -L "$d" ] || list "$d" 4 codex; done
 } | while IFS="$tab" read -r agent m p; do
+  if [ "$agent" = pi ]; then
+    case $p in
+      "$HOME/.pi/agent/sessions/"*)
+        sid=${p##*/}; sid=${sid%.jsonl}; sid=${sid##*_}
+        [ -n "$sid" ] && [ -f "$HOME/.pi/agent/durable-sessions/$sid/session.sqlite" ] && agent=pi-fabric
+        ;;
+    esac
+  fi
   if grep -qxF "$m$tab$p" "$known"; then
     printf 'F\t%s\t%s\t%s\t\t\n' "$agent" "$m" "$p"
     continue

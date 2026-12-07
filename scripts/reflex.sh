@@ -70,12 +70,12 @@
 #   reflex keys ARGS...             reflex-keys itself (seed SPEC, hold SPEC --on M, status)
 #   reflex profile new|login|run|exec|ls|default|shell|adopt|rm ...
 #                                   another account for one harness: claude[NAME],
-#                                   codex[NAME], agy[NAME], pi[NAME], opencode,
-#                                   amp, grok (bare claude:
+#                                   codex[NAME], agy[NAME], pi[NAME], pi-fabric[NAME],
+#                                   opencode, amp, grok (bare claude:
 #                                   your own). Its own login and sessions, your
 #                                   settings, skills and everything else shared
 #     new SPEC                      made (login, run and exec make it too)
-#     login SPEC [PROVIDER]         sign it in (pi: which provider)
+#     login SPEC [PROVIDER]         sign it in (pi / pi-fabric: which provider)
 #     run SPEC [ARG...]             the harness in it;  exec SPEC COMMAND...
 #     ls                            rm SPEC --yes (its sessions and login go)
 #     default SPEC                  what a bare harness starts as on this machine
@@ -436,10 +436,10 @@ function found(p) { if (p in got) return; got[p] = 1; count++; if (count <= 3) s
 END {
   helper = "mcp|language-server|tsserver|lsp|cua-driver|reflex-keys"
   base = "herdr-core|sshd|systemd|dbus|ibus|at-spi|pulseaudio|pipewire|wireplumber|sunshine|ascii|ssh-agent|gpg-agent|bus listen|reflex-keys|instabox"
-  harnesses = "^(pi|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)$"
+  harnesses = "^(pi|pi-fabric|pi-fabric-tty(-[a-z0-9-]+)?|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)$"
   for (p in args) {
     split(args[p], w, " "); c = w[1]; sub(/.*\//, "", c)
-    if (c ~ harnesses || ((c == "node" || c == "bun") && args[p] ~ /\/(pi|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)( |$)/)) agent[p] = 1
+    if (c ~ harnesses || ((c == "node" || c == "bun") && args[p] ~ /\/(pi|pi-fabric|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)( |$)/)) agent[p] = 1
   }
   for (p in agent) walk(p, age[p])
   for (p in args) if (ppid[p] == 1 && user[p] == me && up - age[p] > 600 && args[p] !~ base) found(p)
@@ -523,14 +523,15 @@ for p in os.listdir("/proc"):
         if os.stat("/proc/" + p).st_uid != me or "/dev/pts/" not in os.readlink("/proc/%s/fd/0" % p): continue
         a = argv(p); c = os.path.basename(a[0]) if a else ""
         if c == "node" and len(a) > 1: c = os.path.basename(a[1])
-        if c not in ("pi", "claude", "codex"): continue
+        if c.startswith("pi-fabric-tty-"): c = "pi-fabric"
+        if c not in ("pi", "pi-fabric", "claude", "codex"): continue
         # (One an agent started, a helper of it, is not a session of its own.)
         q, helper = p, False
         for _ in range(4):
             q = open("/proc/%s/stat" % q).read().rsplit(")", 1)[1].split()[1]
             b = argv(q); n = os.path.basename(b[0]) if b else ""
             if n == "node" and len(b) > 1: n = os.path.basename(b[1])
-            if n in ("pi", "claude", "codex"): helper = True; break
+            if n in ("pi", "pi-fabric", "claude", "codex") or n.startswith("pi-fabric-tty-"): helper = True; break
             if n in ("herdr-core", "systemd", "init") or q in ("0", "1"): break
         if helper: continue
         cwd = where(p, os.readlink("/proc/%s/cwd" % p)); start = os.stat("/proc/" + p).st_mtime
@@ -538,21 +539,27 @@ for p in os.listdir("/proc"):
     except (OSError, IndexError): continue
     # The harness profile it runs in ("claude[tom]": tom; none for your own).
     spec = getenv(p, "REFLEX_HARNESS_PROFILE"); prof = spec[spec.find("[") + 1:-1] if spec.endswith("]") and "[" in spec else ""
+    if c == "pi":
+        try: exe_base = os.path.basename(os.readlink("/proc/%s/exe" % p))
+        except OSError: exe_base = ""
+        if spec.startswith("pi-fabric[") or exe_base.startswith("pi-fabric-tty-"): c = "pi-fabric"
     if c == "claude":
         try: hint = json.load(open("%s/sessions/%s.json" % (getenv(p, "CLAUDE_CONFIG_DIR") or home + "/.claude", p))).get("sessionId") or hint
         except (OSError, ValueError): pass
         if hint: found.append({"kind": c, "cwd": cwd, "session": hint, "profile": prof})
-    elif c == "pi": pis.setdefault(cwd, []).append((start, hint))
+    elif c in ("pi", "pi-fabric"):
+        adir = getenv(p, "PI_CODING_AGENT_DIR") or (home + "/.pi/agent")
+        pis.setdefault((c, prof, adir, cwd), []).append((start, hint))
     elif hint: found.append({"kind": c, "cwd": cwd, "session": hint, "profile": prof})
-for cwd, ps in pis.items():
-    d = "%s/.pi/agent/sessions/--%s--" % (home, cwd.strip("/").replace("/", "-"))
+for (kind, prof, adir, cwd), ps in pis.items():
+    d = "%s/sessions/--%s--" % (adir, cwd.strip("/").replace("/", "-"))
     since = min(s for s, _ in ps) - 5
     files = sorted((f for f in glob.glob(d + "/*.jsonl") if os.path.getmtime(f) >= since), key=os.path.getmtime, reverse=True)
     ids = [re.sub(r"^.*?_", "", os.path.basename(f))[:-6] for f in files[:len(ps)]]
     for _, h in ps:
         if len(ids) >= len(ps): break
         if h and h not in ids and not any(h.endswith(i) or i.endswith(h) for i in ids): ids.append(h)
-    found += [{"kind": "pi", "cwd": cwd, "session": i} for i in ids]
+    found += [{"kind": kind, "cwd": cwd, "session": i, **({"profile": prof} if prof else {})} for i in ids]
 print(json.dumps({"up": int(float(open("/proc/uptime").read().split()[0])), "agents": found}))'
 machine_sessions() { # machine_sessions NAME: the agent sessions running there, as JSON
   rsh "$1" "python3 -I -c $(q "$SESSIONS_PROBE")"
@@ -1206,7 +1213,7 @@ creds() {
   pushed=""
   for rel in .pi/agent/auth.json .codex/auth.json .mcporter/credentials.json $(printf '%s\n' "$extra" | sed -n 's#^~/##p'); do
     case $rel in
-      .pi/agent/auth.json) held pi && { pushed="$pushed pi"; continue; } ;;
+      .pi/agent/auth.json) if held pi || held pi-fabric; then held pi && pushed="$pushed pi"; held pi-fabric && pushed="$pushed pi-fabric"; continue; fi ;;
       .codex/auth.json) held codex && { pushed="$pushed codex"; continue; } ;;
     esac
     if [ -f "$HOME/$rel" ]; then
@@ -1386,7 +1393,7 @@ session() {
   # The harness's folder, under the home on both sides: yours, or the
   # profile's (`reflex profile`), which keeps the session in the same one there.
   case $kind:$sprof in
-    claude:) hb=.claude ;; codex:) hb=.codex ;; pi:) hb=.pi/agent ;;
+    claude:) hb=.claude ;; codex:) hb=.codex ;; pi:|pi-fabric:) hb=.pi/agent ;;
     *) hb=".reflex/profiles/$kind/$sprof/$kind" ;;
   esac
   rcwd=$(where "$m" "$cwd")
@@ -1414,12 +1421,12 @@ session() {
         fs.writeFileSync(p, JSON.stringify(j, null, 2));' $(q "$rcwd") || true" >/dev/null
       out=$id
       ;;
-    pi)
+    pi|pi-fabric)
       case $id in
         /*) f=$id ;;
         *) f=$(rsh "$SRC" "ls -t $(q "$S_HOME/$hb/sessions/$(pi_dir "$cwd")")/*$(q "$id")*.jsonl 2>/dev/null | head -n 1") || f="" ;;
       esac
-      [ -n "$f" ] && rsh "$SRC" "[ -f $(q "$f") ]" >/dev/null 2>&1 || die "no pi session $id for $cwd on $SRC"
+      [ -n "$f" ] && rsh "$SRC" "[ -f $(q "$f") ]" >/dev/null 2>&1 || die "no $kind session $id for $cwd on $SRC"
       rel="$hb/sessions/$(pi_dir "$rcwd")/$(basename "$f")"
       send_log "$m" "$f" "$rel"
       # A path names the file there; an id is the same id.
@@ -1432,7 +1439,7 @@ session() {
       send_log "$m" "$f" "$rel"
       out=$id
       ;;
-    *) die "Reflex can't move a $kind session (claude, pi and codex only)" ;;
+    *) die "Reflex can't move a $kind session (claude, pi, pi-fabric and codex only)" ;;
   esac
   [ "$m" = . ] || mark_home "$m"
   printf '%s\t%s\n' "$rcwd" "$out"
@@ -1864,7 +1871,7 @@ prof_parse() { # prof_parse SPEC: PH the harness, PN the name ("" for your own),
     # Bare: this machine's default profile for it, if it has one (claude[]: your own).
     *) PH=$1; PN=$(prof_default "$1") ;;
   esac
-  case $PH in claude|codex|pi|agy|opencode|amp|grok) ;; *) die "profile: no harness $PH (claude, codex, agy, pi, opencode, amp or grok)" ;; esac
+  case $PH in claude|codex|pi|pi-fabric|agy|opencode|amp|grok) ;; *) die "profile: no harness $PH (claude, codex, agy, pi, pi-fabric, opencode, amp or grok)" ;; esac
   # Your own, once a profile adopted your home folder's sessions (profile
   # adopt): that profile. Your own login is then never used.
   [ -n "$PN" ] || PN=$(prof_adopted "$PH")
@@ -1889,14 +1896,14 @@ prof_private() {
 }
 
 prof_own() { # where the harness keeps its files in your own home
-  case $1 in claude) echo "$HOME/.claude" ;; codex) echo "$HOME/.codex" ;; pi) echo "$HOME/.pi/agent" ;; agy) echo "$HOME/.gemini" ;; esac
+  case $1 in claude) echo "$HOME/.claude" ;; codex) echo "$HOME/.codex" ;; pi|pi-fabric) echo "$HOME/.pi/agent" ;; agy) echo "$HOME/.gemini" ;; esac
 }
 
 prof_shared() { # what a profile shares with your own: settings and what extends the harness
   case $1 in
     claude) echo "settings.json settings.local.json CLAUDE.md agents commands hooks skills plugins output-styles keybindings.json" ;;
     codex) echo "config.toml AGENTS.md instructions.md hooks.json herdr-agent-state.sh rules skills plugins prompts" ;;
-    pi) echo "settings.json models.json AGENTS.md SYSTEM.md APPEND_SYSTEM.md mcp.json keybindings.json extensions skills prompts themes agents bin git npm" ;;
+    pi|pi-fabric) echo "settings.json fabric.json models.json AGENTS.md SYSTEM.md APPEND_SYSTEM.md mcp.json keybindings.json extensions skills prompts themes agents bin git npm" ;;
     agy) echo "settings.json GEMINI.md skills config bin trustedFolders.json" ;;
   esac
 }
@@ -1975,7 +1982,7 @@ prof_make() { # prof_make: the profile's folder, made or brought up to date; set
   case $PH in
     claude) prof_link "$_own" "$P/claude" $(prof_shared claude); prof_claude_json "$P/claude/.claude.json"; PENV="$PENV CLAUDE_CONFIG_DIR=$P/claude" ;;
     codex) prof_link "$_own" "$P/codex" $(prof_shared codex); PENV="$PENV CODEX_HOME=$P/codex" ;;
-    pi) prof_link "$_own" "$P/pi" $(prof_shared pi); PENV="$PENV PI_CODING_AGENT_DIR=$P/pi" ;;
+    pi|pi-fabric) prof_link "$_own" "$P/$PH" $(prof_shared "$PH"); PENV="$PENV PI_CODING_AGENT_DIR=$P/$PH" ;;
     *)
       if [ "$(uname)" = Darwin ]; then
         prof_farm "$HOME" "$P/home" "" $(prof_private "$PH") .reflex Library/Keychains Library/Preferences/com.apple.security.plist
@@ -2018,7 +2025,7 @@ prof_login() { # what signs the harness in
   case $PH in
     claude) set -- claude auth login ;;
     codex) if [ -n "${SSH_CONNECTION:-}" ] || [ "$(uname)" != Darwin ]; then set -- codex login --device-auth; else set -- codex login; fi ;;
-    pi) [ -n "${1:-}" ] || die "profile login pi[$PN] PROVIDER (anthropic, openai-codex, github-copilot...)"; set -- pi auth login "$1" ;;
+    pi|pi-fabric) [ -n "${1:-}" ] || die "profile login ${PH}[$PN] PROVIDER (anthropic, openai-codex, github-copilot...)"; set -- "$PH" auth login "$1" ;;
     opencode) set -- opencode auth login ;;
     # The others ask you to sign in when they start.
     *) say "$PH asks you to sign in when it starts; quit it once you have."; set -- "$PH" ;;

@@ -597,11 +597,13 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
   }
 
   try {
-    // 1. While Present: pi, opencode, and Claude awayOnly PreToolUse make ZERO Jev calls.
+    // 1. While Present: pi, pi-fabric, opencode, and Claude awayOnly PreToolUse make ZERO Jev calls.
     const rPi = await hook({harness: 'pi', pane: 't1', command: 'git push origin main', cwd: dir})
+    const rPf = await hook({harness: 'pi-fabric', pane: 't1b', command: 'git push origin main', cwd: dir})
     const rOc = await hook({harness: 'opencode', pane: 't2', command: 'git push origin main', cwd: dir, lastUserInput: 'Deploy release'})
     const rClPre = await hook({harness: 'claude', hookEvent: 'PreToolUse', awayOnly: true, pane: 't3', command: 'git status', cwd: dir})
     expect(rPi.decision).toBe('ask')
+    expect(rPf.decision).toBe('ask')
     expect(rOc.decision).toBe('ask')
     expect(rClPre.decision).toBe('ask')
     expect(jevCalls).toBe(0)
@@ -628,9 +630,17 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     expect(rPiHard.decision).toBe('deny')
     expect(jevCalls).toBe(1) // hard-never is 0ms, 0 Jev calls
 
+    const rPfHard = await hook({harness: 'pi-fabric', pane: 't1b', command: 'rm -rf /', cwd: dir})
+    expect(rPfHard.decision).toBe('deny')
+    expect(jevCalls).toBe(1)
+
     const rPiRoutine = await hook({harness: 'pi', pane: 't1', command: 'git push origin main', cwd: dir})
     expect(rPiRoutine.decision).toBe('ask')
     expect(jevCalls).toBe(1) // 0 Jev calls, never defers!
+
+    const rPfRoutine = await hook({harness: 'pi-fabric', pane: 't1b', command: 'git push origin main', cwd: dir})
+    expect(rPfRoutine.decision).toBe('ask')
+    expect(jevCalls).toBe(1)
 
     const rClAwayPre = await hook({
       harness: 'claude',

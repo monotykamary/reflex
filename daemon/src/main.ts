@@ -101,7 +101,7 @@ export function load(): Cfg {
 const machinesDir = (c: Cfg) => c.data + '/machines'
 
 // Local harness profiles & defaults (mirrors app/Sources/Reflex/Profiles.swift).
-const BARE_ALLOWED = ['pi', 'opencode'] as const
+const BARE_ALLOWED = ['pi', 'pi-fabric', 'opencode'] as const
 
 export function parseProfileDefaults(text: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -1949,9 +1949,11 @@ const routeJson = (d: string, extra: string) => '{"ok":true,"route":' + d + extr
 const PING = '{"id":1,"op":"jev","request":{"state":"Reflex setup check.","questions":{"ready":{"type":"noul","instructions":"Is this a setup check?"}}}}\n'
 
 // Profiles' too (`reflex profile`: ~/.reflex/profiles/claude/<name>/claude is
-// a profile's CLAUDE_CONFIG_DIR, …/pi/<name>/pi its pi agent folder).
+// a profile's CLAUDE_CONFIG_DIR, …/pi/<name>/pi and …/pi-fabric/<name>/pi-fabric
+// are pi agent folders). Filenames may be `<pid>.json` or `<pid>-<window>.json`
+// (for pi-fabric's shared UI host, where windows share one host PID).
 const BUSY =
-  'for f in "$HOME"/.claude/sessions/*.json "$HOME"/.pi/agent/reflex/sessions/*.json "$HOME"/.reflex/profiles/claude/*/claude/sessions/*.json "$HOME"/.reflex/profiles/pi/*/pi/reflex/sessions/*.json; do [ -f "$f" ] || continue; p=${f##*/}; p=${p%.json}; kill -0 "$p" 2>/dev/null && { cat "$f"; echo; }; done'
+  'for f in "$HOME"/.claude/sessions/*.json "$HOME"/.pi/agent/reflex/sessions/*.json "$HOME"/.reflex/profiles/claude/*/claude/sessions/*.json "$HOME"/.reflex/profiles/pi/*/pi/reflex/sessions/*.json "$HOME"/.reflex/profiles/pi-fabric/*/pi-fabric/reflex/sessions/*.json; do [ -f "$f" ] || continue; p=${f##*/}; p=${p%.json}; p=${p%%-*}; kill -0 "$p" 2>/dev/null && { cat "$f"; echo; }; done'
 
 // herdr's refusals, and herdr-core's: "blocked: …" (waiting on you),
 // "unavailable: …" (starting, or a lost terminal waiting for its new shell).
@@ -1969,7 +1971,7 @@ const agentName = (id: number, r: number) => 'rx' + showU32(id) + '-' + showU32(
 // earlier sessions it stops being one of).
 function freshSession(kind: string): string {
   const [a, b, c, d] = [Host.randomU32(), Host.randomU32(), Host.randomU32(), Host.randomU32()]
-  return kind === 'claude' || kind === 'pi' ? Hc.uuid(a, b, c, d) : ''
+  return kind === 'claude' || kind === 'pi' || kind === 'pi-fabric' ? Hc.uuid(a, b, c, d) : ''
 }
 
 // "busy" during a turn; "shell" after it, while a background shell runs. A
@@ -1991,7 +1993,7 @@ const sameSession = (session: string, id: string) => session === id || session.e
 // Done or idle, but its shell still runs: still working.
 const marks = (xs: Agent[], busy: string[]): Agent[] =>
   xs.map((a) =>
-    (a.kind === 'claude' || a.kind === 'pi') && !isEmpty(a.session) && busy.some((h) => sameSession(a.session, h)) && (a.status === 'finished' || a.status === 'idle')
+    (a.kind === 'claude' || a.kind === 'pi' || a.kind === 'pi-fabric') && !isEmpty(a.session) && busy.some((h) => sameSession(a.session, h)) && (a.status === 'finished' || a.status === 'idle')
       ? {...a, status: 'working'}
       : a,
   )

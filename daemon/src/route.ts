@@ -263,7 +263,7 @@ export function response(out: string): Res<J> {
 // --------
 
 // Reflex's supported coding-agent harnesses (matching macOS Onboarding & Profiles).
-export const HARNESSES = ['claude', 'codex', 'agy', 'pi', 'opencode', 'amp', 'grok']
+export const HARNESSES = ['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp', 'grok']
 
 const HARNESS_PREFIX_WORDS = new Set(['with', 'using', 'via', 'use'])
 
@@ -436,7 +436,7 @@ export function resumeArgs(kind: string, mode: string, id: string): string[] {
   // agy names a conversation to resume with --conversation (it has no fork).
   if (kind === 'agy') return ['--conversation', id]
   if (kind === 'claude') return mode === 'attach' ? ['attach', id] : mode === 'fork' ? ['--resume', id, '--fork-session'] : ['--resume', id]
-  if (kind === 'pi') return mode === 'fork' ? ['--fork', id] : ['--session', id]
+  if (kind === 'pi' || kind === 'pi-fabric') return mode === 'fork' ? ['--fork', id] : ['--session', id]
   if (kind === 'codex') return ['resume', id]
   if (kind === 'opencode') return ['--session', id]
   // amp's own CLI (`amp threads continue`), not tried here against a real amp.

@@ -22,7 +22,7 @@
 //   release SPEC --to ID                  (on the holder) stop and hand over to machine ID
 //   takeover SPEC                         (on the next holder) the forced takeover
 //
-// SPEC: claude, claude[NAME], codex[NAME], pi[NAME], agy[NAME], opencode[NAME], amp[NAME], grok[NAME].
+// SPEC: claude, claude[NAME], codex[NAME], pi[NAME], pi-fabric[NAME], agy[NAME], opencode[NAME], amp[NAME], grok[NAME].
 import {exportCopy, hold, meta, receive, release, seed, status, statusText, takeover, tick, VERSION} from './ops'
 import {myId} from './state'
 import {watch} from './watch'
