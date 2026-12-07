@@ -22,7 +22,7 @@ export function myId(): string {
   return id
 }
 
-export type Ack = {name: string; epoch: number; gen: number; at: number}
+export type Ack = {name: string; epoch: number; gen: number; at: number; error?: string; errorAt?: number}
 export type PState = {
   lease: Lease
   fp?: string               // the store's fingerprint when gen was last set
@@ -58,6 +58,6 @@ export const clearOutbox = (key: string) => rmSync(outFile(key), {force: true})
 export const withProfile = <T>(key: string, fn: () => Promise<T>) =>
   dirLock(join(keysDir(), 'locks', `${key}.lock`), fn, {stale: 10 * 60_000, wait: 180_000, what: `reflex-keys' record of ${key}`})
 
-export type Peer = {id: string; os: string; at: number}
+export type Peer = {id: string; os: string; at: number; session?: string; keychainError?: string}
 export const peers = (): Record<string, Peer> => readJson(join(keysDir(), 'peers.json')) ?? {}
 export const savePeers = (p: Record<string, Peer>) => writeJson(join(keysDir(), 'peers.json'), p)

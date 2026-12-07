@@ -25,11 +25,35 @@ case "$1" in
       st=connected; [ -f "$WORLD/down/$n" ] && st=disconnected
       printf '%s{"name":"%s","state":"%s","temporary":false}' "$sep" "$n" "$st"; sep=,; done
     printf ']}\\n' ;;
+  server)
+    shift
+    case "$1" in
+      restart)
+        echo restart >> "$WORLD/hc-restarts-$SELF"
+        [ -f "$WORLD/hc-restart-fail" ] && { echo "restart refused" >&2; exit 1; }
+        mkdir -p "$WORLD/hc-session"
+        if [ ! -f "$WORLD/hc-stay-bg" ]; then printf 'Aqua\\n' > "$WORLD/hc-session/$SELF"; fi
+        printf '{"restarted":true}\\n' ;;
+      *) echo "fake hc server: $*" >&2; exit 2 ;;
+    esac ;;
   exec) shift; on=
     while [ $# -gt 0 ]; do case $1 in --on) on=$2; shift 2 ;; -i) shift ;; --timeout) shift 2 ;; --) shift; break ;; *) break ;; esac; done
+    if [ -z "$on" ]; then
+      if [ "$1" = /bin/launchctl ] && [ "$2" = managername ]; then
+        if [ -f "$WORLD/hc-session/$SELF" ]; then cat "$WORLD/hc-session/$SELF"; else printf 'Aqua\\n'; fi
+        exit 0
+      fi
+      on="$SELF"
+    fi
     [ -f "$WORLD/down/$on" ] && { echo "$on isn't connected" >&2; exit 255; }
     d="$WORLD/m/$on"; [ -d "$d" ] || { echo "no machine $on" >&2; exit 255; }
-    cd "$d" && exec env HOME="$d" SELF="$on" REFLEX_KEYS_OS="$(cat "$d/.os")" "$@" ;;
+    if [ -f "$WORLD/receive-fail/$on" ] && printf '%s\\n' "$@" | grep -qx receive; then
+      printf '{"error":"%s"}\\n' "$(cat "$WORLD/receive-fail/$on")"
+      exit 1
+    fi
+    kp=""; sess=""
+    [ -f "$WORLD/kc-problem/$on" ] && kp="$(cat "$WORLD/kc-problem/$on")" && sess="Background"
+    cd "$d" && exec env HOME="$d" SELF="$on" REFLEX_KEYS_OS="$(cat "$d/.os")" \${kp:+REFLEX_KEYS_KEYCHAIN_PROBLEM="$kp"} \${sess:+REFLEX_KEYS_SESSION="$sess"} "$@" ;;
   *) echo "fake hc: $*" >&2; exit 2 ;;
 esac`)
   for (const [name, os] of Object.entries(machines)) {
@@ -70,6 +94,24 @@ esac`)
     },
     rename: (from: string, to: string) => { renameSync(join(root, 'm', from), join(root, 'm', to)) },
     failHc: (on: boolean) => { if (on) writeFileSync(join(root, 'hc-fail'), ''); else rmSync(join(root, 'hc-fail'), {force: true}) },
+    setKeychainProblem: (name: string, problem: string | null) => {
+      const f = join(root, 'kc-problem', name)
+      if (problem) { mkdirSync(join(root, 'kc-problem'), {recursive: true}); writeFileSync(f, problem) }
+      else rmSync(f, {force: true})
+    },
+    setReceiveError: (name: string, err: string | null) => {
+      const f = join(root, 'receive-fail', name)
+      if (err) { mkdirSync(join(root, 'receive-fail'), {recursive: true}); writeFileSync(f, err) }
+      else rmSync(f, {force: true})
+    },
+    setLocalCoreSession: (name: string, session: string | null) => {
+      const f = join(root, 'hc-session', name)
+      if (session) { mkdirSync(join(root, 'hc-session'), {recursive: true}); writeFileSync(f, session + '\n') }
+      else rmSync(f, {force: true})
+    },
+    failCoreRestart: (on: boolean) => { if (on) writeFileSync(join(root, 'hc-restart-fail'), ''); else rmSync(join(root, 'hc-restart-fail'), {force: true}) },
+    stayBgAfterRestart: (on: boolean) => { if (on) writeFileSync(join(root, 'hc-stay-bg'), ''); else rmSync(join(root, 'hc-stay-bg'), {force: true}) },
+    restarts: (name: string) => { try { return readFileSync(join(root, `hc-restarts-${name}`), 'utf8').trim().split('\n').filter(Boolean).length } catch { return 0 } },
     transcript: () => transcript.join('\n'),
     log: () => { try { return readFileSync(join(root, 'fake.log'), 'utf8') } catch { return '' } },
     done: () => rmSync(root, {recursive: true, force: true}),

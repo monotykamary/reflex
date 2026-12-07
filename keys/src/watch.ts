@@ -11,6 +11,8 @@
 // after a SIGKILL; watch stops its guards on SIGTERM, SIGINT and SIGHUP.
 import {appendFileSync, mkdirSync, renameSync, statSync} from 'node:fs'
 import {join} from 'node:path'
+import * as kc from './keychain'
+import {localCoreSession, restartLocalCore} from './net'
 import {heldHere, noticeChange, tick} from './ops'
 import {harnessPath, parse} from './profile'
 import {keysDir} from './state'
@@ -103,6 +105,32 @@ export async function watch(opts: {quiet: boolean}) {
 
   log(`watch: started (pid ${process.pid}), polling every ${poll / 1000} s, a full tick every ${every / 1000} s`)
   let lastTick = 0, lastLoop = Date.now()
+  let healBackoff = ms('REFLEX_KEYS_HEAL_BACKOFF_MS', 60_000), nextHeal = 0
+  const healLocalCore = async (lines: string[]) => {
+    if (kc.launchdSession() !== 'Aqua' || kc.accessProblem()) return
+    if (Date.now() < nextHeal) return
+    const sess = await localCoreSession()
+    if (!sess || sess === 'Aqua') { healBackoff = ms('REFLEX_KEYS_HEAL_BACKOFF_MS', 60_000); nextHeal = 0; return }
+    lines.push(`watch: local herdr-core is in ${sess} (Keychain inaccessible); restarting it into Aqua`)
+    const r = await restartLocalCore()
+    if (!r.ok) {
+      lines.push(`watch: couldn't restart local herdr-core (${r.err || 'failed'}); retrying in ${Math.round(healBackoff / 1000)} s`)
+      nextHeal = Date.now() + healBackoff
+      healBackoff = Math.min(healBackoff * 2, 3_600_000)
+      return
+    }
+    const settle = ms('REFLEX_KEYS_HEAL_SETTLE_MS', 2_000)
+    if (settle > 0) await sleep(settle)
+    const after = await localCoreSession()
+    if (after === 'Aqua') {
+      lines.push('watch: local herdr-core is now in Aqua')
+      healBackoff = ms('REFLEX_KEYS_HEAL_BACKOFF_MS', 60_000); nextHeal = 0
+    } else {
+      lines.push(`watch: local herdr-core is still in ${after ?? 'unknown'} after restart; retrying in ${Math.round(healBackoff / 1000)} s`)
+      nextHeal = Date.now() + healBackoff
+      healBackoff = Math.min(healBackoff * 2, 3_600_000)
+    }
+  }
   while (!stopping) {
     const woke = Date.now() - lastLoop > poll + 60_000   // a sleep (the Mac's, or a stall)
     lastLoop = Date.now()
@@ -110,6 +138,7 @@ export async function watch(opts: {quiet: boolean}) {
     try {
       if (!lastTick || woke || Date.now() - lastTick >= every) {
         if (woke) lines.push('watch: awake again')
+        await healLocalCore(lines)
         lines.push(...(await tick()))
         lastTick = Date.now()
       } else {

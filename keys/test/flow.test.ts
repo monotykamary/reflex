@@ -215,6 +215,56 @@ describe('claude[work]', () => {
     ok(w.run('studio', ['tick']))
     expect(readJ(w.path('studio', '.reflex', 'keys', 'peers.json')).work).toBeUndefined()
   })
+
+  test('macOS peer with Background herdr-core (Keychain inaccessible) is flagged even when its Aqua pull keeps gen current, and recovers once healed', () => {
+    const w = setup()
+    signInClaude(w, 'work', 'kcb')
+    const codexF = (m: string) => w.path(m, '.reflex', 'profiles', 'codex', 'w', 'codex', 'auth.json')
+    writeJ(codexF('work'), {auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: {id_token: 'x', access_token: jwt(Date.now() + 3 * 24 * H), refresh_token: signIn('kcb-c'), account_id: 'acct-1'}, last_refresh: new Date().toISOString()})
+    ok(w.run('work', ['seed', 'claude[work]']))
+    ok(w.run('work', ['seed', 'codex[w]']))
+    const byProf = (m: string, p: string) => status(w, m).find(s => s.profile === p)
+    expect(byProf('work', 'claude[work]')).toMatchObject({current: ['box', 'studio'], behind: [], warnings: []})
+
+    // studio's herdr-core ends up in Background: pushes via hc exec fail with security exit 36
+    // and meta reports keychainError.
+    w.setKeychainProblem('studio', 'running in Background session (Keychain inaccessible, exit 36)')
+    w.setReceiveError('studio', 'reading the Keychain item failed (security exit 36)')
+    daemonRefresh(w, 'work')
+    ok(w.run('work', ['tick']))
+    expect(byProf('work', 'claude[work]')).toMatchObject({current: ['box'], behind: ['studio (Keychain inaccessible)']})
+    expect(byProf('work', 'claude[work]').warnings.join(' ')).toContain('studio: Keychain inaccessible in herdr-core')
+
+    // Even after studio's own Aqua watch pulls gen 2, holder status still flags studio for claude
+    // while keeping non-Keychain codex current.
+    ok(w.run('studio', ['tick']))
+    expect(readJ(claudeFile(w, 'studio')).claudeAiOauth.accessToken).toBe(readJ(claudeFile(w, 'work')).claudeAiOauth.accessToken)
+    ok(w.run('work', ['tick']))
+    expect(byProf('work', 'claude[work]')).toMatchObject({gen: 2, current: ['box'], behind: ['studio (Keychain inaccessible)']})
+    expect(byProf('work', 'claude[work]').warnings.join(' ')).toContain('hc server restart')
+    expect(byProf('work', 'codex[w]')).toMatchObject({current: ['box', 'studio'], behind: [], warnings: []})
+
+    // Once studio's herdr-core restarts in Aqua, next tick clears the warning and restores current.
+    w.setKeychainProblem('studio', null)
+    w.setReceiveError('studio', null)
+    ok(w.run('work', ['tick']))
+    expect(byProf('work', 'claude[work]')).toMatchObject({gen: 2, current: ['box', 'studio'], behind: [], warnings: []})
+  })
+
+  test('non-Keychain push error is surfaced in status and cleared when resolved', () => {
+    const w = setup()
+    signInClaude(w, 'work', 'pe')
+    ok(w.run('work', ['seed', 'claude[work]']))
+    w.setReceiveError('box', 'disk full')
+    daemonRefresh(w, 'work')
+    ok(w.run('work', ['tick']))
+    expect(status(w, 'work')[0]).toMatchObject({current: ['studio'], behind: ['box (push failed)']})
+    expect(status(w, 'work')[0].warnings.join(' ')).toContain('box: push failed')
+
+    w.setReceiveError('box', null)
+    ok(w.run('work', ['tick']))
+    expect(status(w, 'work')[0]).toMatchObject({current: ['box', 'studio'], behind: [], warnings: []})
+  })
 })
 
 describe('codex[w] and pi[w]', () => {

@@ -107,4 +107,28 @@ describe('watch', () => {
     watcher.kill('SIGKILL'); await watcher.exited
     await until('the daemon gone', () => !alive(d), 10_000)
   }, 60_000)
+
+  test('restarts local herdr-core when watch (in Aqua) finds it stuck in Background', async () => {
+    const w = setup()
+    w.setLocalCoreSession('work', 'Background')
+    const watcher = startWatch(w, 'work', {REFLEX_KEYS_SESSION: 'Aqua', REFLEX_KEYS_HEAL_SETTLE_MS: '0'})
+    await until('local herdr-core restarted into Aqua', () => watchLog(w, 'work').includes('local herdr-core is now in Aqua'))
+    expect(watchLog(w, 'work')).toContain('local herdr-core is in Background (Keychain inaccessible); restarting it into Aqua')
+    expect(w.restarts('work')).toBe(1)
+    watcher.kill('SIGTERM'); await watcher.exited
+  }, 60_000)
+
+  test('backs off when local herdr-core restart fails instead of looping', async () => {
+    const w = setup()
+    w.setLocalCoreSession('work', 'Background')
+    w.failCoreRestart(true)
+    const watcher = startWatch(w, 'work', {
+      REFLEX_KEYS_SESSION: 'Aqua', REFLEX_KEYS_TICK_MS: '200', REFLEX_KEYS_POLL_MS: '100',
+      REFLEX_KEYS_HEAL_SETTLE_MS: '0', REFLEX_KEYS_HEAL_BACKOFF_MS: '60000',
+    })
+    await until('restart failure logged', () => watchLog(w, 'work').includes("couldn't restart local herdr-core"))
+    await Bun.sleep(800)
+    expect(w.restarts('work')).toBe(1)
+    watcher.kill('SIGTERM'); await watcher.exited
+  }, 60_000)
 })

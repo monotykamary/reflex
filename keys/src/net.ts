@@ -2,10 +2,14 @@
 // runs reflex-keys there with a payload on stdin (never in argv). A box gets the binary at
 // ~/.local/bin/reflex-keys.
 import type {Lease} from './lease'
-import {harnessPath} from './profile'
+import {harnessPath, os} from './profile'
 import {redact} from './util'
 
-export type Meta = {id: string; os: string; version: string; profiles: Record<string, Lease & {pending?: boolean}>}
+export type Meta = {
+  id: string; os: string; version: string
+  session?: string; keychainError?: string
+  profiles: Record<string, Lease & {pending?: boolean}>
+}
 export type Reply = {code: number; out: string; err: string}
 export type ListedMachine = {name: string; state: string; temporary?: boolean}
 
@@ -50,4 +54,28 @@ export async function callJson<T = any>(machine: string, args: string[], input?:
     throw new Error(`${machine}: ${redact(why)}`)
   }
   return j
+}
+
+// On macOS, which launchd session local herdr-core runs children in ("Aqua", "Background", ...).
+export async function localCoreSession(): Promise<string | null> {
+  if (os() !== 'darwin') return null
+  try {
+    const p = Bun.spawn([HC(), 'exec', '--timeout', '10', '--', '/bin/launchctl', 'managername'], {
+      env: hcEnv(), stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 15_000,
+    })
+    const out = (await new Response(p.stdout).text()).trim()
+    return (await p.exited) === 0 && out ? out : null
+  } catch { return null }
+}
+
+// Restart local herdr-core in place (its terminals keep running). Run from Aqua so macOS
+// bootstraps the replacement core into gui/<uid> when the previous core was stuck in Background.
+export async function restartLocalCore(): Promise<{ok: boolean; err: string}> {
+  try {
+    const p = Bun.spawn([HC(), 'server', 'restart', '--json'], {
+      env: hcEnv(), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout: 30_000,
+    })
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
+    return {ok: (await p.exited) === 0, err: redact((err.trim() || out.trim()).split('\n').slice(-1)[0] ?? '')}
+  } catch (e: any) { return {ok: false, err: redact(e?.message ?? String(e))} }
 }
