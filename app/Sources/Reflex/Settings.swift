@@ -56,8 +56,11 @@ final class Settings: ObservableObject {
     @Published var awakeMode: String { didSet { d.set(awakeMode, forKey: "awakeMode") } }
     /// Keep the display on too, not only the Mac.
     @Published var awakeDisplay: Bool { didSet { d.set(awakeDisplay, forKey: "awakeDisplay") } }
-    /// Where "Open in" goes first: "herdr", "finder" or an app's bundle id.
+    /// Where "Open in" goes first: "herdr", "dev.herdr.app", "finder" or an app's bundle id.
     @Published var openIn: String { didSet { d.set(openIn, forKey: "openIn") } }
+    /// Route `herdr-core` terminal opens/clicks to a running `herdr-app` window
+    /// instead of Reflex's own SwiftTerm popout window (falls back if not running).
+    @Published var openCoreInHerdrApp: Bool { didSet { d.set(openCoreInHerdrApp, forKey: "openCoreInHerdrApp") } }
     /// On battery at or below this percentage, let the Mac sleep (0: never).
     @Published var awakeBattery: Int { didSet { d.set(awakeBattery, forKey: "awakeBattery") } }
     @Published var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
@@ -124,6 +127,7 @@ final class Settings: ObservableObject {
         awakeMode = d.string(forKey: "awakeMode") ?? "agents"
         awakeDisplay = d.object(forKey: "awakeDisplay") as? Bool ?? false
         openIn = d.string(forKey: "openIn") ?? "herdr"
+        openCoreInHerdrApp = d.bool(forKey: "openCoreInHerdrApp")
         awakeBattery = d.object(forKey: "awakeBattery") as? Int ?? 20
         onboarded = d.bool(forKey: "onboarded")
         showInDock = d.object(forKey: "showInDock") as? Bool ?? true

@@ -6,8 +6,8 @@ import SwiftUI
 // you chose; its menu lists every one and remembers the choice.
 
 struct OpenTarget: Identifiable, Hashable {
-    enum Kind { case herdr, finder, terminal, editor }
-    /// "herdr", "finder", or the app's bundle id.
+    enum Kind { case herdr, herdrApp, finder, terminal, editor }
+    /// "herdr", "dev.herdr.app", "finder", or the app's bundle id.
     let id: String
     let name: String
     let kind: Kind
@@ -28,6 +28,7 @@ enum OpenIn {
     ]
 
     static let herdr = OpenTarget(id: "herdr", name: "herdr", kind: .herdr, app: nil)
+    static let herdrApp = OpenTarget(id: HerdrApp.bundleID, name: "herdr-app", kind: .herdrApp, app: HerdrApp.appURL())
     static let finder = OpenTarget(id: "finder", name: "Finder", kind: .finder,
                                    app: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder"))
 
@@ -39,7 +40,8 @@ enum OpenIn {
                 NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { OpenTarget(id: id, name: name, kind: kind, app: $0) }
             }
         }
-        return [herdr, finder] + found(terminals, .terminal) + found(editors, .editor)
+        let ha = HerdrApp.isAvailable() ? [herdrApp] : []
+        return [herdr] + ha + [finder] + found(terminals, .terminal) + found(editors, .editor)
     }()
 
     /// The one the button opens: the last choice, if it's still installed.
@@ -48,26 +50,38 @@ enum OpenIn {
     }
 
     static func icon(_ t: OpenTarget) -> NSImage {
+        let fallback = t.kind == .herdrApp ? "macwindow" : "arrow.up.forward.app"
         let image = t.app.map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: nil)!
+            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)!
         image.size = NSSize(width: 16, height: 16)
         return image
     }
 
     static func open(_ t: OpenTarget, agent: AgentInfo?, pane: String, remember: Bool = false) {
         if remember { Settings.shared.openIn = t.id }
+        if t.kind == .herdrApp {
+            if HerdrCore.isCore(pane) {
+                Task { @MainActor in
+                    if await HerdrApp.openAsync(terminal: pane, folder: agent?.cwd, launch: true) { return }
+                    HerdrWindow.reveal(pane: pane, forceLocal: true)
+                }
+            } else {
+                HerdrWindow.reveal(pane: pane)
+            }
+            return
+        }
         // Another machine's folder: a shell there in a terminal here, or an
         // editor over ssh.
         if t.kind != .herdr, let a = agent, a.remote, !a.cwd.isEmpty {
             return openRemote(t, a)
         }
         guard t.kind != .herdr, let cwd = agent?.cwd, !cwd.isEmpty else {
-            HerdrWindow.reveal(pane: pane)
+            HerdrWindow.reveal(pane: pane, forceLocal: t.kind == .herdr)
             return
         }
         let folder = URL(fileURLWithPath: cwd, isDirectory: true)
         switch t.kind {
-        case .herdr:
+        case .herdr, .herdrApp:
             break
         case .finder:
             NSWorkspace.shared.open(folder)
@@ -159,7 +173,12 @@ struct OpenInItems: View {
 
     var body: some View {
         Button { OpenIn.open(OpenIn.herdr, agent: agent, pane: pane, remember: true) } label: {
-            Label { Text(HerdrCore.isCore(pane) ? "Open Terminal" : "Show in herdr") } icon: { Image(systemName: "arrow.up.forward.app") }
+            Label { Text(HerdrCore.isCore(pane) ? "Open Terminal in Reflex" : "Show in herdr") } icon: { Image(systemName: "arrow.up.forward.app") }
+        }
+        if HerdrCore.isCore(pane), HerdrApp.isAvailable() {
+            Button { OpenIn.open(OpenIn.herdrApp, agent: agent, pane: pane, remember: true) } label: {
+                Label { Text("Open in herdr-app") } icon: { Image(nsImage: OpenIn.icon(OpenIn.herdrApp)) }
+            }
         }
         if let a = agent, a.remote, !a.cwd.isEmpty {
             Section("Open \(a.folder) on \(a.machine) in") {
@@ -171,7 +190,7 @@ struct OpenInItems: View {
             }
         } else if agent?.cwd.isEmpty == false {
             Section(agent.map { "Open \($0.folder) in" } ?? "Open in") {
-                ForEach(OpenIn.installed.filter { $0.kind != .herdr }) { t in
+                ForEach(OpenIn.installed.filter { $0.kind != .herdr && $0.kind != .herdrApp }) { t in
                     Button { OpenIn.open(t, agent: agent, pane: pane, remember: true) } label: {
                         Label { Text(t.name) } icon: { Image(nsImage: OpenIn.icon(t)) }
                     }
@@ -189,12 +208,23 @@ struct OpenInButton: View {
     @ObservedObject private var settings = Settings.shared
 
     var body: some View {
-        // (On another machine: the preferred one when it can open there.)
-        let t = agent.map { a in a.remote && !OpenIn.remoteTargets(a.machine).contains(OpenIn.preferred) ? OpenIn.herdr : OpenIn.preferred } ?? OpenIn.preferred
+        // (On another machine: herdr-app works for remote core sessions too.)
+        let pref = OpenIn.preferred
+        let t: OpenTarget = {
+            if pref.kind == .herdrApp { return HerdrCore.isCore(pane) ? pref : OpenIn.herdr }
+            if let a = agent, a.remote, !OpenIn.remoteTargets(a.machine).contains(pref) { return OpenIn.herdr }
+            return pref
+        }()
         Menu {
             OpenInItems(agent: agent, pane: pane)
         } label: {
-            if t.kind == .herdr { Image(systemName: "arrow.up.forward.app") } else { Image(nsImage: OpenIn.icon(t)) }
+            if t.kind == .herdr {
+                Image(systemName: "arrow.up.forward.app")
+            } else if t.kind == .herdrApp && t.app == nil {
+                Image(systemName: "macwindow")
+            } else {
+                Image(nsImage: OpenIn.icon(t))
+            }
         } primaryAction: {
             OpenIn.open(t, agent: agent, pane: pane)
         }
@@ -203,7 +233,9 @@ struct OpenInButton: View {
         .fixedSize()
         .tint(tint)
         .foregroundStyle(tint)
-        .help(t.kind == .herdr ? (HerdrCore.isCore(pane) ? "Open its terminal — the arrow lists more" : "Show in herdr — the arrow lists more") : "Open \(agent?.folder ?? "the folder") in \(t.name) — the arrow lists more")
+        .help(t.kind == .herdr
+            ? (HerdrCore.isCore(pane) ? "Open its terminal — the arrow lists more" : "Show in herdr — the arrow lists more")
+            : (t.kind == .herdrApp ? "Open in herdr-app — the arrow lists more" : "Open \(agent?.folder ?? "the folder") in \(t.name) — the arrow lists more"))
         .id(settings.openIn)
     }
 }
