@@ -663,7 +663,7 @@ struct RoutingPane: View {
     }
 
     private func hookChip(_ harness: String, hooked: Bool) -> some View {
-        let installedOnMac = onboarding.installed.contains(harness)
+        let installedOnMac = onboarding.installed.contains(harness) || (harness == "pi" && onboarding.installed.contains("pi-fabric"))
         return GateHookChip(
             harness: harness,
             installed: hooked,

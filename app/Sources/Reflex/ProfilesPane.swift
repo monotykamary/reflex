@@ -173,7 +173,7 @@ final class ProfilesModel: ObservableObject {
     }
 
     /// The harnesses in the order Reflex shows them (most used first).
-    nonisolated static let harnesses = ["claude", "codex", "agy", "pi", "opencode", "amp", "grok"]
+    nonisolated static let harnesses = ["claude", "codex", "agy", "pi", "pi-fabric", "opencode", "amp", "grok"]
 
     /// Usage, read again when it is a few minutes old (the services are asked, not a file).
     func loadUsage(force: Bool = false) async {
@@ -358,6 +358,7 @@ enum HarnessLook {
         case "codex": return "chevron.left.forwardslash.chevron.right"
         case "agy": return "atom"
         case "pi": return "p.circle.fill"
+        case "pi-fabric": return "square.grid.2x2.fill"
         case "opencode": return "curlybraces"
         case "amp": return "bolt.fill"
         case "grok": return "xmark"
@@ -370,6 +371,7 @@ enum HarnessLook {
         case "codex": return Color(red: 0.42, green: 0.45, blue: 0.98)
         case "agy": return Color(red: 0.26, green: 0.52, blue: 0.96)
         case "pi": return Color(red: 0.55, green: 0.36, blue: 0.96)
+        case "pi-fabric": return Color(red: 0.24, green: 0.56, blue: 0.73)
         case "opencode": return Color(red: 0.93, green: 0.62, blue: 0.16)
         case "amp": return Color(red: 0.95, green: 0.33, blue: 0.24)
         case "grok": return Color(white: 0.55)
@@ -395,7 +397,7 @@ struct HarnessLogo: View {
         let root = ProcessInfo.processInfo.environment["REFLEX_DEV_ROOT"].map { $0 + "/app/Resources" } ?? (Bundle.main.resourcePath ?? ".")
         let dir = root + "/logos"
         let templateNames: Set<String> = ["grok", "opencode", "typesafe", "openrouter", "vercel"]
-        for h in ["claude", "codex", "agy", "pi", "amp", "grok", "opencode", "typesafe", "openrouter", "vercel", "subq"] {
+        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "amp", "grok", "opencode", "typesafe", "openrouter", "vercel", "subq"] {
             guard let im = NSImage(contentsOfFile: "\(dir)/\(h).png") else { continue }
             im.isTemplate = templateNames.contains(h)
             out[h] = im
@@ -415,7 +417,7 @@ struct HarnessLogo: View {
     var body: some View {
         let kind = Profiles.split(harness).kind
         let mark = Group {
-            if let im = Self.images[kind] {
+            if let im = Self.images[kind] ?? (kind == "pi-fabric" ? Self.images["pi"] : nil) {
                 Image(nsImage: im).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .foregroundStyle(templateColor ?? .primary)
             } else {
@@ -517,7 +519,7 @@ struct ProfilesPane: View {
         } header: {
             Text("New sessions start as")
         } footer: {
-            Text("When Jev or the ⌥⌥ bar starts a session in a folder. Only profiles signed in here (plus pi and opencode when they have no profile) are offered; /agy[mono] or /pi in the bar picks another for one session.")
+            Text("When Jev or the ⌥⌥ bar starts a session in a folder. Only profiles signed in here (plus pi, pi-fabric and opencode when they have no profile) are offered; /agy[mono] or /pi-fabric in the bar picks another for one session.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }

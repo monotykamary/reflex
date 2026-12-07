@@ -31,7 +31,7 @@ enum Profiles {
         let root = home + "/.reflex/profiles"
         let fm = FileManager.default
         var out: [String] = []
-        for h in ["claude", "codex", "agy", "pi", "opencode", "amp", "grok"] {  // (reflex profile's)
+        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "opencode", "amp", "grok"] {  // (reflex profile's)
             let names = (try? fm.contentsOfDirectory(atPath: "\(root)/\(h)")) ?? []
             for n in names.sorted() where !n.hasPrefix(".") {
                 var dir: ObjCBool = false
@@ -42,9 +42,9 @@ enum Profiles {
     }
 
     /// Harnesses that don't require a Reflex profile: still offered bare
-    /// ("pi", "opencode") even when other harnesses have profiles, unless they
+    /// ("pi", "pi-fabric", "opencode") even when other harnesses have profiles, unless they
     /// have signed-in profiles of their own.
-    static let bareAllowed = ["pi", "opencode"]
+    static let bareAllowed = ["pi", "pi-fabric", "opencode"]
 
     /// What new sessions can start with: this Mac's profiles, in Reflex's
     /// harness order, only those signed in where that is known (`signedIn`).

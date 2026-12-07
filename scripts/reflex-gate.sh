@@ -56,7 +56,7 @@ def usage():
         "  --mine               Filter to current Reflex terminal ($HC_TERMINAL_ID)\n"
         "  --session ID         Filter by agent session id\n"
         "  --cwd PATH           Filter by working directory prefix/substring\n"
-        "  --harness NAME       Filter by harness (claude, agy, codex, pi, opencode)\n"
+        "  --harness NAME       Filter by harness (claude, agy, codex, pi, pi-fabric, opencode)\n"
         "  --since DUR|MS       Only entries since duration (30m, 2h, 7d) or epoch ms\n"
         "  --active             Only entries belonging to currently running sessions\n"
         "  --limit N | --all    Max entries to return (default 50; --all returns all)\n"
@@ -382,11 +382,12 @@ def claude_settings_files():
 
 def pi_ext_files():
     xs = [os.path.join(home, ".pi", "agent", "extensions", "reflex-gate.ts")]
-    for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", "pi", "*", "pi"))):
-        if os.path.isdir(d):
-            ext_dir = os.path.join(d, "extensions")
-            if not os.path.islink(ext_dir):
-                xs.append(os.path.join(ext_dir, "reflex-gate.ts"))
+    for kind in ("pi", "pi-fabric"):
+        for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", kind, "*", kind))):
+            if os.path.isdir(d):
+                ext_dir = os.path.join(d, "extensions")
+                if not os.path.islink(ext_dir):
+                    xs.append(os.path.join(ext_dir, "reflex-gate.ts"))
     return dedupe_paths(xs)
 
 def opencode_plugin_files():
@@ -519,7 +520,7 @@ if sub == "install":
                 hooks[ev_name] = cur
             write_json(p, d)
 
-    if "pi" in targets:
+    if "pi" in targets or "pi-fabric" in targets:
         src = find_integration(os.path.join("pi", "reflex-gate.ts"))
         if src:
             for p in pi_ext_files():
@@ -570,7 +571,7 @@ if sub == "uninstall":
                     d.pop("hooks", None)
                 write_json(p, d)
 
-    if "pi" in targets:
+    if "pi" in targets or "pi-fabric" in targets:
         for p in pi_ext_files():
             if os.path.isfile(p) or os.path.islink(p):
                 os.unlink(p)

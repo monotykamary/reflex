@@ -2,29 +2,39 @@
 // Tells Reflex when pi-fabric's background shells still run after a turn has
 // ended, so the session keeps counting as working (pi wakes when they finish)
 // instead of looking done. While any run, this writes
-//   ~/.pi/agent/reflex/sessions/<pid>.json  {pid, sessionId, status: "shell", running}
-// and removes it when none do, or when pi exits. It only listens to
-// pi-fabric's public "pi-fabric:shell:timing:v1" event (no command, output or
-// path is in it) and changes nothing in pi. Delete this file to turn it off.
+//   <agentDir>/reflex/sessions/<pid>-<window>.json  {pid, sessionId, status: "shell", running}
+// and removes it when none do, or when the session/process exits. It only
+// listens to pi-fabric's public "pi-fabric:shell:timing:v1" event (no command,
+// output or path is in it) and changes nothing in pi. Delete this file to turn
+// it off.
 // @ts-nocheck
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const EVENT = "pi-fabric:shell:timing:v1";
-const dir = path.join(os.homedir(), ".pi", "agent", "reflex", "sessions");
-const file = path.join(dir, `${process.pid}.json`);
+let nextWindow = 1;
 
 export default function reflexShells(pi) {
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+  const dir = path.join(agentDir, "reflex", "sessions");
+  const windowTag = nextWindow++;
+  const file = path.join(dir, `${process.pid}-${windowTag}.json`);
   let sessionId;
   const running = new Map(); // taskId → owning session
+
+  function remove() {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {}
+  }
 
   function write() {
     try {
       const owner = sessionId ?? [...running.values()][0];
       const mine = [...running.values()].filter((s) => s === owner).length;
       if (mine === 0) {
-        fs.rmSync(file, { force: true });
+        remove();
         return;
       }
       fs.mkdirSync(dir, { recursive: true });
@@ -49,6 +59,10 @@ export default function reflexShells(pi) {
     write();
   });
   pi.on("agent_start", (_event, ctx) => remember(ctx));
+  pi.on("session_shutdown", () => {
+    running.clear();
+    remove();
+  });
 
   pi.events.on(EVENT, (e) => {
     if (!e || e.version !== 1 || typeof e.taskId !== "string") return;
@@ -57,9 +71,5 @@ export default function reflexShells(pi) {
     write();
   });
 
-  process.once("exit", () => {
-    try {
-      fs.rmSync(file, { force: true });
-    } catch {}
-  });
+  process.once("exit", remove);
 }

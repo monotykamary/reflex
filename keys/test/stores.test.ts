@@ -86,6 +86,27 @@ describe('stores', () => {
     await s.write({rows: [{...rows[0], value: {...rows[0].value, access: 'a2'}}]}, true)
     expect((await s.read()).rows.find((r: any) => r.id === 'cred_oa').value).toMatchObject({access: 'a2', refresh: 'r1'})
   })
+
+  test('pi-fabric: parses bare and profiled specs and uses PI_CODING_AGENT_DIR auth.json like pi', async () => {
+    const bare = parse('pi-fabric')
+    expect(bare.harness).toBe('pi-fabric')
+    expect(bare.name).toBe('')
+    expect(bare.key).toBe('pi-fabric')
+
+    const p = parse('pi-fabric[w]'), s = storeFor(p), f = join(p.dir!, 'pi-fabric', 'auth.json')
+    expect(p.env.PI_CODING_AGENT_DIR).toBe(join(p.dir!, 'pi-fabric'))
+    expect(s.where).toBe(f)
+    const login = {
+      anthropic: {type: 'oauth', refresh: 'rt-1', access: 'at-1', expires: Date.now() + 3_600_000},
+      'github-copilot': {type: 'oauth', refresh: 'gho-1', access: 'gho-1', expires: Date.now() + 3_600_000},
+    }
+    expect(s.usable(login)).toBe(true)
+    await s.write(login, false)
+    const got = readJ(f)
+    expect(got.anthropic.refresh).toBe('reflex-keys:not-the-holder')
+    expect(got['github-copilot'].refresh).toBe('gho-1')
+    expect(s.usable(got)).toBe(false)
+  })
 })
 
 describe('locks and writes', () => {

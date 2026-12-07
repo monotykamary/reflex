@@ -60,7 +60,7 @@ enum SlashCommand: Equatable, Hashable {
             return h == Settings.shared.harness ? "Start new sessions with \(h) (your default)" : "Start new sessions with \(h) instead of \(Settings.shared.harness)"
         case .newFolder: return "Start in a new project folder"
         case .folder: return "Choose any folder to start in"
-        case .resume: return "Bring back an earlier session — Claude, pi or Codex"
+        case .resume: return "Bring back an earlier session — Claude, pi, pi-fabric or Codex"
         case .machine(let m):
             if let p = Sandbox(rawValue: m) { return "New sessions start on a new \(p.noun) from your template, with this Mac's project" }
             return "Only \(m)'s sessions, folders and earlier sessions; new sessions start there"

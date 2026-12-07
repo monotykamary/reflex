@@ -46,7 +46,7 @@ export function piStore(p: Profile): Store {
     async refresh(c: Content) {
       const due = rotating(c).filter(([, e]) => typeof e.expires === 'number' && e.expires - now() < left).map(([k]) => k)
       for (const k of due)
-        await run(p, ['pi', 'auth', 'print-bearer-token', '--provider', k, '--min-expiry', `${Math.ceil(left / 60_000)}m`], {}, {timeout: 120_000})
+        await run(p, [p.harness, 'auth', 'print-bearer-token', '--provider', k, '--min-expiry', `${Math.ceil(left / 60_000)}m`], {}, {timeout: 120_000})
       return due.length ? `refreshed ${due.join(', ')}` : 'nothing due'
     },
   }

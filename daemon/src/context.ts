@@ -1073,10 +1073,10 @@ function piFolder(cwd: string): string {
   return '--' + trimmed.replace(/[/\\:]/g, '-') + '--'
 }
 
-async function findPiTranscript(home: string, profile: string, session: string, cwd: string): Promise<string | null> {
+async function findPiTranscript(home: string, profile: string, session: string, cwd: string, kind: 'pi' | 'pi-fabric' = 'pi'): Promise<string | null> {
   if (session && isAbsolute(session)) return session
   if (!cwd) return null
-  const roots = await harnessRoots(home, 'pi', profile, join(home, '.pi', 'agent', 'sessions'), ['pi', 'sessions'])
+  const roots = await harnessRoots(home, kind, profile, join(home, '.pi', 'agent', 'sessions'), [kind, 'sessions'])
   const folder = piFolder(cwd)
   const cutoff = Date.now() - 10 * 60 * 1000
   const candidates: {path: string; mtime: number}[] = []
@@ -1114,9 +1114,10 @@ function piUserText(row: Record<string, unknown>): string | null {
 const PI_ASK_TOOL_RE = /^(?:ask_user|ask_question|questionnaire|askuserquestion|request_user_input)$/i
 
 async function readPiContext(q: ContextQuery): Promise<RawSessionContext> {
+  const piKind = q.kind === 'pi-fabric' ? 'pi-fabric' : 'pi'
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
-    (await findPiTranscript(q.home, q.profile, q.session, q.cwd)) ||
+    (await findPiTranscript(q.home, q.profile, q.session, q.cwd, piKind)) ||
     ''
   if (!path) return {userMessages: [], verified: false}
   const tailRead = await readTailWithOffset(path)
@@ -1270,9 +1271,10 @@ export async function readUserGlobalRules(home: string, kind: string, profile: s
       groups.push([join(c, 'AGENTS.md'), join(c, 'instructions.md')])
       break
     }
-    case 'pi': {
+    case 'pi':
+    case 'pi-fabric': {
       if (p) {
-        const d = join(home, '.reflex', 'profiles', 'pi', p, 'pi')
+        const d = join(home, '.reflex', 'profiles', kind, p, kind)
         groups.push([join(d, 'AGENTS.md'), join(d, 'APPEND_SYSTEM.md'), join(d, 'SYSTEM.md')])
       }
       const d = join(home, '.pi', 'agent')
@@ -1325,6 +1327,7 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
       ctx = await readCodexContext(normQ)
       break
     case 'pi':
+    case 'pi-fabric':
       ctx = await readPiContext(normQ)
       break
     default:

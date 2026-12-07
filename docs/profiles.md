@@ -54,7 +54,7 @@ runs in the profile, which refreshes and saves it (Google's tokens don't rotate)
   before starting an agent.
 
 Harness homes: Claude `CLAUDE_CONFIG_DIR` (its Keychain item becomes `Claude Code-credentials-<8 hex of
-sha256(dir)>`), Codex `CODEX_HOME`, pi `PI_CODING_AGENT_DIR`, agy only `$HOME` (`~/.gemini`).
+sha256(dir)>`), Codex `CODEX_HOME`, pi / pi-fabric `PI_CODING_AGENT_DIR`, agy only `$HOME` (`~/.gemini`).
 
 ## The credential holder
 

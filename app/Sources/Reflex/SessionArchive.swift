@@ -204,7 +204,7 @@ final class SessionArchive: ObservableObject {
         collect("codex", home + "/.codex/sessions", depth: 4)
         // Each profile's (reflex profile), read the same way.
         let profiles = home + "/.reflex/profiles"
-        for (agent, sub, depth) in [("claude", "claude/projects", 2), ("pi", "pi/sessions", 2), ("codex", "codex/sessions", 4)] {
+        for (agent, sub, depth) in [("claude", "claude/projects", 2), ("pi", "pi/sessions", 2), ("pi-fabric", "pi-fabric/sessions", 2), ("codex", "codex/sessions", 4)] {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: "\(profiles)/\(agent)")) ?? []
             for n in names where !n.hasPrefix(".") {
                 let dir = "\(profiles)/\(agent)/\(n)/\(sub)"
@@ -439,7 +439,17 @@ final class SessionArchive: ObservableObject {
             try? h.seek(toOffset: from)
             tail = (try? h.readToEnd()) ?? Data()
         }
-        return read(agent: agent, url: url, head: head, tail: tail, modified: modified)
+        var s = read(agent: agent, url: url, head: head, tail: tail, modified: modified)
+        // Bare pi-fabric shares ~/.pi/agent/sessions with pi but records a
+        // durable-sessions/<id>/session.sqlite journal: classify those as
+        // pi-fabric so /resume brings them back in pi-fabric.
+        if s?.agent == "pi",
+           let id = s?.id,
+           url.path.hasPrefix(NSHomeDirectory() + "/.pi/agent/sessions/"),
+           FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.pi/agent/durable-sessions/\(id)/session.sqlite") {
+            s?.agent = "pi-fabric"
+        }
+        return s
     }
 
     /// A session file's start and end (`tail` empty when the start is all
@@ -450,7 +460,7 @@ final class SessionArchive: ObservableObject {
         var s: PastSession?
         switch agent {
         case "claude": s = claude(url: url, head: headLines, tail: tailLines, modified: modified)
-        case "pi": s = pi(head: headLines, tail: tailLines, modified: modified)
+        case "pi", "pi-fabric": s = pi(agent: agent, head: headLines, tail: tailLines, modified: modified)
         default: s = codex(head: headLines, tail: tailLines, modified: modified)
         }
         s?.profile = PastSession.profile(of: url.path)
@@ -498,7 +508,7 @@ final class SessionArchive: ObservableObject {
         return PastSession(agent: "claude", id: id, cwd: cwd, title: String(name.prefix(120)), last: last ?? "", modified: modified, state: .past)
     }
 
-    nonisolated static func pi(head: [[String: Any]], tail: [[String: Any]], modified: Date) -> PastSession? {
+    nonisolated static func pi(agent: String = "pi", head: [[String: Any]], tail: [[String: Any]], modified: Date) -> PastSession? {
         guard let meta = head.first(where: { ($0["type"] as? String) == "session" }),
               let id = meta["id"] as? String, let cwd = meta["cwd"] as? String else { return nil }
         func userText(_ l: [String: Any]) -> String? {
@@ -508,7 +518,7 @@ final class SessionArchive: ObservableObject {
         let name = head.first { ($0["type"] as? String) == "session_info" }.flatMap { $0["name"] as? String }
         guard let first = head.lazy.compactMap(userText).first else { return nil }
         let last = tail.reversed().lazy.compactMap(userText).first ?? first
-        return PastSession(agent: "pi", id: id, cwd: cwd, title: String((name ?? first).prefix(120)), last: last, modified: modified, state: .past)
+        return PastSession(agent: agent, id: id, cwd: cwd, title: String((name ?? first).prefix(120)), last: last, modified: modified, state: .past)
     }
 
     nonisolated static func codex(head: [[String: Any]], tail: [[String: Any]], modified: Date) -> PastSession? {

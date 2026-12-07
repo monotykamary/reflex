@@ -69,13 +69,18 @@ export default function reflexGate(pi) {
 
     const sessionId = ctx?.sessionManager?.getSessionId?.() || "";
     const sessionFile = ctx?.sessionManager?.getSessionFile?.() || "";
+    const rawProfile = process.env.REFLEX_HARNESS_PROFILE || "";
+    const isPiFabric =
+      rawProfile.startsWith("pi-fabric[") ||
+      (typeof process.argv?.[1] === "string" && /(?:^|[/\\])pi-fabric(?:[/\\]|$)/.test(process.argv[1]));
+    const cwd = ctx?.sessionManager?.getCwd?.() || ctx?.cwd || process.cwd();
     const resp = await queryGate(sock, {
-      harness: "pi",
+      harness: isPiFabric ? "pi-fabric" : "pi",
       pane,
-      profile: normalizeProfile(process.env.REFLEX_HARNESS_PROFILE || ""),
+      profile: normalizeProfile(rawProfile),
       session: typeof sessionId === "string" ? sessionId : "",
       transcriptPath: typeof sessionFile === "string" ? sessionFile : "",
-      cwd: process.cwd(),
+      cwd,
       tool: "bash",
       command: cmd,
       reason: "",

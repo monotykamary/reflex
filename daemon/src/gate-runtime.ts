@@ -1031,9 +1031,9 @@ export class GateRuntime {
       return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
     }
 
-    // 3. Deny-only harnesses (pi, opencode): 0-Jev pass-through unless a deterministic
+    // 3. Deny-only harnesses (pi, pi-fabric, opencode): 0-Jev pass-through unless a deterministic
     //    hard-never catastrophe occurs while away (never defer normal overnight work).
-    if ((harness === 'pi' || harness === 'opencode') && (!away || !hardNever)) {
+    if ((harness === 'pi' || harness === 'pi-fabric' || harness === 'opencode') && (!away || !hardNever)) {
       return Js.obj([
         Js.kv('ok', 'true'),
         Js.kv('decision', Js.str('ask')),

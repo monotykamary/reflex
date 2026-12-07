@@ -5,7 +5,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {fail, sha256} from './util'
 
-export const HARNESSES = ['claude', 'codex', 'pi', 'agy', 'opencode', 'amp', 'grok'] as const
+export const HARNESSES = ['claude', 'codex', 'pi', 'pi-fabric', 'agy', 'opencode', 'amp', 'grok'] as const
 export type Harness = (typeof HARNESSES)[number]
 
 export type Profile = {
@@ -24,7 +24,7 @@ export const os = (): 'darwin' | 'linux' => (process.env.REFLEX_KEYS_OS as any) 
 export const keychainStore = () => (process.env.REFLEX_KEYS_STORE ? process.env.REFLEX_KEYS_STORE === 'keychain' : os() === 'darwin')
 
 export function parse(spec: string): Profile {
-  const m = /^([a-z]+)(?:\[([^\]]*)\])?$/.exec(spec) ?? fail(`not a profile: ${spec} (claude, claude[NAME], codex[NAME], ...)`)
+  const m = /^([a-z][a-z0-9-]*)(?:\[([^\]]*)\])?$/.exec(spec) ?? fail(`not a profile: ${spec} (claude, claude[NAME], codex[NAME], ...)`)
   const harness = m[1] as Harness, name = m[2] ?? ''
   if (!HARNESSES.includes(harness)) fail(`no harness ${harness} (${HARNESSES.join(', ')})`)
   if (m[2] !== undefined && (!/^[a-z0-9._-]+$/.test(name) || name.startsWith('.'))) fail("a profile name is lowercase letters, digits, '.', '_' or '-'")
@@ -35,7 +35,7 @@ export function parse(spec: string): Profile {
   if (dir) {
     if (harness === 'claude') env.CLAUDE_CONFIG_DIR = join(dir, 'claude')
     else if (harness === 'codex') env.CODEX_HOME = join(dir, 'codex')
-    else if (harness === 'pi') env.PI_CODING_AGENT_DIR = join(dir, 'pi')
+    else if (harness === 'pi' || harness === 'pi-fabric') env.PI_CODING_AGENT_DIR = join(dir, harness)
     else { hhome = join(dir, 'home'); env.HOME = hhome }
   }
   return {harness, name, key: name ? `${harness}[${name}]` : harness, dir, home: h, hhome, env}

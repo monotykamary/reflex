@@ -11,7 +11,8 @@ export function storeFor(p: Profile): Store {
   switch (p.harness) {
     case 'claude': return claudeStore(p)
     case 'codex': return codexStore(p)
-    case 'pi': return piStore(p)
+    case 'pi':
+    case 'pi-fabric': return piStore(p)
     case 'agy': return agyStore(p)
     case 'amp': return ampStore(p)
     case 'grok': return grokStore(p)

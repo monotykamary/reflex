@@ -622,6 +622,11 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
     expect(piCtx.userMessages).toEqual(['Run unit tests'])
     expect(piCtx.pendingCommand).toBe('bun test')
 
+    const pfCtx = await readSessionContext({home: dir, kind: 'pi-fabric', profile: '', session: '', cwd: repo})
+    expect(pfCtx.verified).toBe(true)
+    expect(pfCtx.userMessages).toEqual(['Run unit tests'])
+    expect(pfCtx.pendingCommand).toBe('bun test')
+
     // 5. Script sniffer handles env/cd chains and extracts function or case-branch subcommands from >4 KB scripts.
     const bigScript = join(repo, 'scripts', 'big.sh')
     writeFileSync(bigScript, '#!/bin/sh\n' + '# padding line\n'.repeat(400) + '\nskill() {\n  echo "syncing skill"\n}\n')
@@ -965,6 +970,10 @@ test('interactive question-tool answers and bounded user-global rules across har
     expect(piCtx.userMessages.join('\n')).not.toContain('SPOOFED PI BASH')
     expect(piCtx.userMessages.join('\n')).not.toContain('CANCELED')
     expect(piCtx.userGlobalRules).toContain('Run heavy tests on supercomputer.')
+
+    const pfCtx = await readSessionContext({home: dir, kind: 'pi-fabric', profile: '', session: 'ask', cwd: repo})
+    expect(pfCtx.userMessages.join('\n')).toContain('Q: Push to origin/main? -> A: Yes, push it')
+    expect(pfCtx.userGlobalRules).toContain('Run heavy tests on supercomputer.')
 
     // 5. Hard cap: massive global rules file is strictly capped to <= MAX_GLOBAL_RULES_CHARS (no context overflow).
     const bigHome = join(dir, 'big-home')

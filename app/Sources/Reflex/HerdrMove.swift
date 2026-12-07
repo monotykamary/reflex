@@ -46,7 +46,7 @@ final class HerdrMove: ObservableObject {
     }
 
     /// The agents Reflex resumes by id (daemon/src/route.ts's resumeArgs).
-    static let kinds: Set = ["claude", "pi", "codex"]
+    static let kinds: Set = ["claude", "pi", "pi-fabric", "codex"]
 
     static func inHerdr(_ a: AgentInfo) -> Bool { !HerdrCore.isCore(a.pane) }
 

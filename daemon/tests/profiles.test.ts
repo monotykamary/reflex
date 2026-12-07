@@ -102,6 +102,13 @@ test("a profiled agent's own files are its profile's", () => {
   expect(Hc.sessionFile('/Users/me', '42')).toBe('/Users/me/.claude/sessions/42.json')
   expect(Hc.sessionFile('/Users/me', '42', 'tom')).toBe('/Users/me/.reflex/profiles/claude/tom/claude/sessions/42.json')
   expect(Hc.harnessDir('/Users/me', 'pi', 'ann')).toBe('/Users/me/.reflex/profiles/pi/ann/pi')
+  expect(Hc.harnessDir('/Users/me', 'pi-fabric', '')).toBe('/Users/me/.pi/agent')
+  expect(Hc.harnessDir('/Users/me', 'pi-fabric', 'ann')).toBe('/Users/me/.reflex/profiles/pi-fabric/ann/pi-fabric')
+  expect(Hc.known('pi-fabric')).toBe(true)
+  expect(Hc.known('pi-fabric-tty-darwin-arm64')).toBe(true)
+  const pfRun = json(Hc.pRun('/bin/zsh', 'n', '', '/w', 'pi-fabric', 's-pf', ['pi-fabric'], ''))
+  expect(Js.textOf(Js.path(['env', 'PI_FABRIC_WINDOW_ENV'], pfRun))).toBe('HC_*,HERDR_*,REFLEX_*,PI_CLIPBOARD_OSC52')
+  expect(Js.textOf(Js.path(['labels', 'reflex.kind'], pfRun))).toBe('pi-fabric')
 })
 
 const agent = (pane: string, kind: string, profile: string): Agent => ({pane, name: pane, kind, status: 'idle', cwd: '/Users/me/VCS/app', title: '', seq: 1, session: 's', screen: '', parent: '', profile})
@@ -131,6 +138,9 @@ test('resume arguments: opencode and amp by id; claude, pi, codex and agy as bef
   expect(R.resumeArgs('claude', 'attach', 'x')).toEqual(['attach', 'x'])
   expect(R.resumeArgs('pi', 'fork', 'x')).toEqual(['--fork', 'x'])
   expect(R.resumeArgs('pi', 'resume', 'x')).toEqual(['--session', 'x'])
+  expect(R.resumeArgs('pi-fabric', 'fork', 'x')).toEqual(['--fork', 'x'])
+  expect(R.resumeArgs('pi-fabric', 'resume', 'x')).toEqual(['--session', 'x'])
+  expect(R.resumeArgs('pi-fabric', 'continue', '')).toEqual(['--continue'])
   expect(R.resumeArgs('codex', 'resume', 'x')).toEqual(['resume', 'x'])
   expect(R.resumeArgs('codex', 'continue', '')).toEqual(['resume', '--last'])
   expect(R.resumeArgs('agy', 'fork', 'x')).toEqual(['--conversation', 'x'])
@@ -201,21 +211,25 @@ test('the API: spawn and resume take a profile; candidates keep to it', async ()
 
 test('routing harness selection ignores prose words like cursor/agy/amp/pi and preserves default profile', () => {
   expect(R.HARNESSES).not.toContain('cursor')
-  expect(R.HARNESSES).toEqual(['claude', 'codex', 'agy', 'pi', 'opencode', 'amp', 'grok'])
+  expect(R.HARNESSES).toEqual(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp', 'grok'])
 
   const defaults = {agy: 'tom', claude: 'work'}
-  // Prose containing "cursor", "agy", "amp", "pi" must keep the user's default profile intact
+  // Prose containing "cursor", "agy", "amp", "pi", "pi-fabric" must keep the user's default profile intact
   expect(R.harness('Help me remove the cursor capture logic from reflex', 'agy[tom]', defaults)).toBe('agy[tom]')
   expect(R.harness('Why does it not pick my default profile agy?', 'agy[tom]', defaults)).toBe('agy[tom]')
   expect(R.harness('tune the amp gain and compute pi', 'agy[tom]', defaults)).toBe('agy[tom]')
+  expect(R.harness('fix the issues listed for pi-fabric after #237', 'agy[tom]', defaults)).toBe('agy[tom]')
 
   // Explicit slash directives & directive phrases override intentionally and inherit machine defaults
   expect(R.harness('/agy[mono] fix bug', 'agy[tom]', defaults)).toBe('agy[mono]')
   expect(R.harness('/claude fix bug', 'agy[tom]', defaults)).toBe('claude[work]')
   expect(R.harness('/pi fix bug', 'agy[tom]', defaults)).toBe('pi')
+  expect(R.harness('/pi-fabric fix bug', 'agy[tom]', defaults)).toBe('pi-fabric')
+  expect(R.harness('/pi-fabric[work] fix bug', 'agy[tom]', defaults)).toBe('pi-fabric[work]')
   expect(R.harness('fix it with claude', 'agy[tom]', defaults)).toBe('claude[work]')
   expect(R.harness('fix it with agy', 'agy[tom]', defaults)).toBe('agy[tom]')
   expect(R.harness('use pi for this', 'agy[tom]', defaults)).toBe('pi')
+  expect(R.harness('use pi-fabric for this', 'agy[tom]', defaults)).toBe('pi-fabric')
 
   const want: R.Pick = {key: 'f0', bp: 9000, all: [{key: 'f0', bp: 9000}]}
   const d = R.decide('Help me remove the cursor capture logic', '/Users/me', 'agy[tom]', 6000, [], [folder], undefined, want, defaults)
@@ -306,7 +320,15 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
     const c2 = await get('/api/config')
     expect(c2.harness).toBe('agy[tom]')
     expect(c2.defaultMachine).toBe('')
-    expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'opencode'])
+    expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'pi-fabric', 'opencode'])
+
+    // pi-fabric spawns cleanly both bare and profiled
+    const spPf = await post('/api/spawn', {cwd: '/Users/me/VCS/app', kind: 'pi-fabric', text: 'hi'})
+    expect(spPf.label).toBe('new pi-fabric in app')
+    expect(spPf.action).toMatchObject({type: 'spawn', kind: 'pi-fabric', text: 'hi'})
+    const spPfProf = await post('/api/spawn', {cwd: '/Users/me/VCS/app', kind: 'pi-fabric[work]', text: ''})
+    expect(spPfProf.label).toBe('new pi-fabric[work] in app')
+    expect(spPfProf.action).toMatchObject({type: 'spawn', kind: 'pi-fabric', profile: 'work'})
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }

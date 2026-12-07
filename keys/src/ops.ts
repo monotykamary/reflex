@@ -86,7 +86,7 @@ const shown = (id: string) => {
 
 function ensureDir(p: Profile) {
   if (!p.dir) return
-  const sub = {claude: 'claude', codex: 'codex', pi: 'pi'}[p.harness as string] ?? 'home'
+  const sub = {claude: 'claude', codex: 'codex', pi: 'pi', 'pi-fabric': 'pi-fabric'}[p.harness as string] ?? 'home'
   mkdirSync(join(p.dir, sub), {recursive: true, mode: 0o700})
 }
 

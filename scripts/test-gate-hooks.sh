@@ -12,6 +12,7 @@ mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
 mkdir -p "$HOME/.reflex/profiles/agy/custom/home/.gemini/config"
 mkdir -p "$HOME/.reflex/profiles/claude/work/claude"
 mkdir -p "$HOME/.reflex/profiles/opencode/work/home/.config/opencode/plugins"
+mkdir -p "$HOME/.reflex/profiles/pi-fabric/work/pi-fabric/extensions"
 ln -s "$HOME/.gemini/config" "$HOME/.reflex/profiles/agy/work/home/.gemini/config"
 
 # Pre-existing user configs that must be preserved verbatim across install & uninstall.
@@ -90,6 +91,7 @@ assert len(perm) == 1 and "reflex-gate claude" in perm[0]["hooks"][0]["command"]
 assert len(denied) == 1 and "reflex-gate claude" in denied[0]["hooks"][0]["command"] and "--pre" not in denied[0]["hooks"][0]["command"], denied
 
 assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
+assert os.path.isfile(os.path.join(home, ".reflex/profiles/pi-fabric/work/pi-fabric/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".reflex/profiles/opencode/work/home/.config/opencode/plugins/reflex-gate.ts"))
 assert os.path.islink(os.path.join(home, ".local/bin/reflex-gate"))
