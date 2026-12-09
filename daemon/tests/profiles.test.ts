@@ -333,3 +333,146 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('GET /api/config refreshes machines from herdr-core, machines/list, agents, and folders, and /api/candidates scopes "." to local', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-machines-'))
+  try {
+    const home = join(dir, 'home')
+    const data = join(dir, 'data')
+    mkdirSync(join(data, 'machines'), {recursive: true})
+    mkdirSync(home, {recursive: true})
+    writeFileSync(join(data, 'machines', 'list'), 'tunnel-mac\n')
+
+    const jev = join(dir, 'jev')
+    const jevLog = join(dir, 'jev.log')
+    writeFileSync(
+      jev,
+      `#!/bin/sh\ncat > "${jevLog}"\necho '{"ok":true,"result":{"answers":{"folder":{"choice":"f0","probabilities":{"f0":1.0}}}}}'\n`,
+    )
+    chmodSync(jev, 0o755)
+
+    const coreSock = join(dir, 'core.sock')
+    let coreServer: ReturnType<typeof Bun.listen> | null = null
+    try {
+      coreServer = Bun.listen({
+        unix: coreSock,
+        socket: {
+          data(socket, chunk) {
+            const req = JSON.parse(Buffer.from(chunk).toString('utf8').trim())
+            if (req.method === 'machine.list') {
+              socket.write(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    machines: [
+                      {name: 'mini', state: 'connected'},
+                      {name: 'workbench', state: 'disconnected'},
+                    ],
+                  },
+                }) + '\n',
+              )
+              socket.end()
+              return
+            }
+            socket.write(JSON.stringify({jsonrpc: '2.0', id: req.id, result: {}}) + '\n')
+            socket.end()
+          },
+        },
+      })
+    } catch {
+      coreServer = null
+    }
+
+    const cfg: Cfg = {
+      sock: join(dir, 'h.sock'),
+      core: coreSock,
+      shell: '/bin/zsh',
+      backend: 'core',
+      link: join(dir, 'l.sock'),
+      bind: '127.0.0.1',
+      port: 0,
+      token: 't',
+      jev,
+      harness: 'claude',
+      threshold: 6000,
+      home,
+      data,
+      web: dir,
+      scan: '/usr/bin/true',
+      undo: 100000,
+      shown: false,
+    }
+    const d = new Daemon(cfg)
+    const localFolder: Folder = {path: '/Users/me/VCS/local-app', name: 'local-app', desc: 'local repo', recent: '', branch: 'main', age: 1, uses: 1}
+    const remoteFolder: Folder = {path: 'studio:/Users/me/VCS/remote-app', name: 'remote-app', desc: 'remote repo', recent: '', branch: 'main', age: 1, uses: 1}
+    d.post({m: 'indexed', folders: [localFolder, remoteFolder]})
+    d.post({
+      m: 'polled',
+      ok: true,
+      agents: [
+        {pane: 't1', name: 'a1', kind: 'claude', status: 'idle', cwd: '/Users/me/VCS/local-app', title: 'Local', seq: 1, session: '', screen: '', parent: '', profile: ''},
+        {pane: 'studio/t2', name: 'a2', kind: 'claude', status: 'idle', cwd: '/Users/me/VCS/remote-app', title: 'Remote', seq: 1, session: '', screen: '', parent: '', profile: ''},
+      ],
+    })
+
+    const get = async (path: string) => {
+      const raw = String(await d.endpoint(path, {method: 'GET', path, query: [], headers: [], body: ''}, Js.NULL))
+      return JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))
+    }
+    const post = async (path: string, o: object) => {
+      const raw = String(await d.endpoint(path, {method: 'POST', path, query: [], headers: [], body: ''}, json(JSON.stringify(o))))
+      return JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))
+    }
+
+    try {
+      // Unit-test herdr-core machine.list parsing directly (works inside Seatbelt sandboxes too)
+      const parsedStatuses = Hc.parseMachineStatuses(
+        Js.done(
+          json(
+            JSON.stringify({
+              machines: [
+                {name: 'mini', state: 'connected'},
+                {name: 'workbench', state: 'disconnected'},
+              ],
+            }),
+          ),
+        ),
+      )
+      expect(parsedStatuses).toEqual({
+        ok: true,
+        v: [
+          {name: 'mini', state: 'connected'},
+          {name: 'workbench', state: 'disconnected'},
+        ],
+      })
+
+      const c = await get('/api/config')
+      expect(c.ok).toBe(true)
+      expect(c.machines).toContain('tunnel-mac')
+      expect(c.machines).toContain('studio')
+      const liveProbe = coreServer ? await Hc.listMachineStatuses(coreSock) : Js.fail(1, 'no server')
+      if (liveProbe.ok) {
+        expect(c.machines).toContain('mini')
+        expect(c.machines).toContain('workbench')
+        expect(c.machineStates).toMatchObject({mini: 'connected', workbench: 'disconnected'})
+      }
+
+      // Explicit machine='.' scopes strictly to This Mac's local agents and folders
+      await post('/api/candidates', {text: 'check status', machine: '.'})
+      const localReq = readFileSync(jevLog, 'utf8')
+      expect(localReq).toContain('local-app')
+      expect(localReq).not.toContain('remote-app')
+
+      // Explicit machine='studio' scopes strictly to studio's agents and folders
+      await post('/api/candidates', {text: 'check status', machine: 'studio'})
+      const studioReq = readFileSync(jevLog, 'utf8')
+      expect(studioReq).toContain('remote-app')
+      expect(studioReq).not.toContain('local-app')
+    } finally {
+      coreServer?.stop(true)
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

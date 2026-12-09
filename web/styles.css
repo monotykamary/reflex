@@ -1071,8 +1071,147 @@ button:disabled {
 }
 
 .ask-live-list {
-  max-height: 248px;
+  max-height: min(248px, 42dvh);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.ask-ac-ico {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #46b6b0 14%, transparent);
+  color: #46b6b0;
+  font: 700 13px/1 var(--sans);
+  display: grid;
+  place-items: center;
+}
+
+.ask-ac-ico.local {
+  background: var(--raise);
+  color: var(--ink2);
+  border: 1px solid var(--hair);
+}
+
+.ask-ac-ico.local svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ask-ac-ico .mdot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--surface);
+}
+
+.ask-ac-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+
+.mdot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--grey);
+}
+
+.mdot.online {
+  background: var(--green);
+}
+
+.mdot.offline {
+  background: var(--amber);
+}
+
+.ask-tokens {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 2px 7px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ask-tokens::-webkit-scrollbar {
+  display: none;
+}
+
+.ask-tokens[hidden] {
+  display: none;
+}
+
+.ask-token {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  border: 1px solid transparent;
+}
+
+.ask-token.machine {
+  color: #46b6b0;
+  background: color-mix(in srgb, #46b6b0 15%, var(--surface));
+  border-color: color-mix(in srgb, #46b6b0 35%, transparent);
+}
+
+.ask-token.harness {
+  color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 15%, var(--surface));
+  border-color: color-mix(in srgb, var(--violet) 35%, transparent);
+}
+
+.ask-token-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 6px 0 10px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.ask-token-pick .plogo {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+
+.ask-token-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 100%;
+  padding-right: 3px;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ask-token-x:active,
+.ask-token-pick:active {
+  background: rgba(127, 127, 127, 0.14);
 }
 
 .ask-cand {
@@ -1189,6 +1328,19 @@ button:disabled {
 .attach-btn.active {
   background: color-mix(in srgb, var(--violet) 20%, transparent);
   color: var(--violet);
+}
+
+.attach-btn.machine-btn {
+  font: 700 16px/1 var(--sans);
+}
+
+.attach-btn.machine-btn[hidden] {
+  display: none;
+}
+
+.attach-btn.machine-btn.active {
+  background: color-mix(in srgb, #46b6b0 18%, transparent);
+  color: #46b6b0;
 }
 
 .send {
@@ -2461,7 +2613,27 @@ button:disabled {
   font-size: 14px;
 }
 
-.folder-item span {
+.folder-item .folder-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-item .folder-title > span:first-child {
+  font-size: inherit;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-item .mchip {
+  font-size: 10.5px;
+  color: #46b6b0;
+}
+
+.folder-item > span {
   font-size: 12px;
   color: var(--ink2);
   overflow: hidden;

@@ -210,6 +210,7 @@ export type ClientConfig = {
   choices: string[]
   defaults: Record<string, string>
   machines: string[]
+  machineStates: Record<string, string>
 }
 
 // The socket a pane lives behind: herdr-core's, or a herdr's (see term.ts).
@@ -381,6 +382,7 @@ export class Daemon {
   private pollWakeTimer: ReturnType<typeof setTimeout> | null = null
   private rawAgents: Agent[] = []
   private knownMachineNames: string[] = []
+  private machineStates: Record<string, string> = {}
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
   private blipHoldSince = new Map<string, number>()
@@ -915,10 +917,25 @@ export class Daemon {
         const h = await Herdr.listAgents(this.cfg.sock)
         const ms = await this.readMachines()
         hasLegacyHerdr = ms.length > 0 || (h.ok && h.v.length > 0)
-        if (ms.length > 0 || (c.ok && c.v.down.length > 0)) {
+        if (ms.length > 0 || c.ok) {
           const seen = new Set(this.knownMachineNames)
           for (const m of ms) seen.add(m)
-          if (c.ok) for (const m of c.v.down) seen.add(m)
+          if (c.ok) {
+            const nextStates: Record<string, string> = {}
+            for (const m of c.v.machines) {
+              seen.add(m.name)
+              if (m.state) nextStates[m.name] = m.state
+            }
+            for (const m of c.v.down) {
+              seen.add(m)
+              if (!nextStates[m]) nextStates[m] = 'disconnected'
+            }
+            for (const a of c.v.agents) {
+              const am = Herdr.machine(a.pane)
+              if (am) seen.add(am)
+            }
+            this.machineStates = nextStates
+          }
           this.knownMachineNames = [...seen]
         }
         const remote: Agent[] = []
@@ -981,7 +998,15 @@ export class Daemon {
   // changing re-reads them without scanning this Mac again.
   async merge(here: string) {
     const hs = await this.readMachines()
-    const cs = await Hc.machines(this.cfg.core, false)
+    const csRes = await Hc.listMachineStatuses(this.cfg.core)
+    const cs = csRes.ok ? csRes.v.map((m) => m.name) : []
+    if (csRes.ok) {
+      const nextStates: Record<string, string> = {}
+      for (const m of csRes.v) {
+        if (m.state) nextStates[m.name] = m.state
+      }
+      this.machineStates = nextStates
+    }
     let there = ''
     const ms = [...new Set([...hs, ...cs])]
     this.knownMachineNames = ms
@@ -1049,6 +1074,32 @@ export class Daemon {
     return r.r === 'context' ? r : undefined
   }
 
+  async refreshConfigMachines(): Promise<void> {
+    const [coreRes, hs] = await Promise.all([Hc.listMachineStatuses(this.cfg.core), this.readMachines()])
+    const ctx = this.context()
+    const seen = new Set<string>(coreRes.ok ? [] : this.knownMachineNames)
+    for (const m of hs) seen.add(m)
+    if (coreRes.ok) {
+      const nextStates: Record<string, string> = {}
+      for (const m of coreRes.v) {
+        seen.add(m.name)
+        if (m.state) nextStates[m.name] = m.state
+      }
+      this.machineStates = nextStates
+    }
+    if (ctx) {
+      for (const a of ctx.agents) {
+        const am = Herdr.machine(a.pane)
+        if (am) seen.add(am)
+      }
+      for (const f of ctx.folders) {
+        const fm = Ix.machineOf(f.path)
+        if (fm) seen.add(fm)
+      }
+    }
+    this.knownMachineNames = [...seen]
+  }
+
   getClientConfig(): ClientConfig {
     const saved = readDaemonSettings(this.cfg.data)
     const localProfiles = readLocalProfiles(this.cfg.home)
@@ -1061,12 +1112,29 @@ export class Daemon {
         : rawHarness
     const choices = baseChoices.includes(harness) ? [...baseChoices] : [harness, ...baseChoices]
     const defaultMachine = saved.defaultMachine !== undefined ? saved.defaultMachine : (this.cfg.defaultMachine || '')
+    const machines = new Set<string>(this.knownMachineNames)
+    const ctx = this.context()
+    if (ctx) {
+      for (const a of ctx.agents) {
+        const am = Herdr.machine(a.pane)
+        if (am) machines.add(am)
+      }
+      for (const f of ctx.folders) {
+        const fm = Ix.machineOf(f.path)
+        if (fm) machines.add(fm)
+      }
+    }
+    const machineStates: Record<string, string> = {...this.machineStates}
+    for (const m of this.lastDownMachines) {
+      if (!machineStates[m]) machineStates[m] = 'disconnected'
+    }
     return {
       harness,
       defaultMachine,
       choices,
       defaults,
-      machines: [...this.knownMachineNames],
+      machines: [...machines],
+      machineStates,
     }
   }
 
@@ -1078,8 +1146,8 @@ export class Daemon {
     if (!ctx) return '{"ok":false,"error":"no context"}'
     const c = this.cfg
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).slice(0, 12))
-    const cands = Ix.rank(text, Ix.on(machine, ctx.folders), 8)
-    const pasts = P.rank(text, P.on(machine, await this.readPasts()), 5)
+    const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
+    const pasts = P.rank(text, scopePasts(machine, await this.readPasts()), 5)
     const line = R.request(text, c.home, seen, cands, pasts, memory)
     let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
     // Jev's transport failed (network, interruption): worth one retry.
@@ -1103,8 +1171,8 @@ export class Daemon {
     const hProf = orElse(profile, reqSpec.profile)
     const mine = (a: Agent) => isEmpty(hKind) || (hKind === a.kind && (isEmpty(hProf) || hProf === a.profile))
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).filter(mine).slice(0, 12))
-    const cands = Ix.rank(text, Ix.on(machine, ctx.folders), 8)
-    const pasts = P.rank(text, P.harness(hKind, P.on(machine, await this.readPasts()), hProf), 5)
+    const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
+    const pasts = P.rank(text, P.harness(hKind, scopePasts(machine, await this.readPasts()), hProf), 5)
     const line = R.request(text, c.home, seen, cands, pasts, memory)
     const t0 = Host.nowMs()
     const out = await this.jev(line, 4194304, 65000)
@@ -1122,7 +1190,7 @@ export class Daemon {
     const all = await this.readPasts()
     return (
       '{"ok":true,"jev":' +
-      trim(R.request(text, this.cfg.home, seen, Ix.rank(text, Ix.on(machine, ctx.folders), 8), P.rank(text, P.on(machine, all), 5), memory)) +
+      trim(R.request(text, this.cfg.home, seen, Ix.rank(text, scopeFolders(machine, ctx.folders), 8), P.rank(text, scopePasts(machine, all), 5), memory)) +
       '}'
     )
   }
@@ -1281,6 +1349,7 @@ export class Daemon {
       case '/api/state':
         return ok(this.askText({m: 'query'}))
       case '/api/config':
+        await this.refreshConfigMachines()
         return ok(JSON.stringify({ok: true, ...this.getClientConfig()}))
       case '/api/route': {
         const clientCfg = this.getClientConfig()
@@ -2084,7 +2153,11 @@ function wantsScreen(prev: Agent | undefined, a: Agent): boolean {
   return (prev.seq !== a.seq || showStatus(prev.status) !== showStatus(a.status)) && Core.isReady(a.status)
 }
 
-const scopeAgents = (m: string, xs: Agent[]) => (isEmpty(m) ? xs : Herdr.on(m, xs))
+const scopeAgents = (m: string, xs: Agent[]) => (isEmpty(m) ? xs : m === '.' ? Herdr.on('', xs) : Herdr.on(m, xs))
+
+const scopeFolders = (m: string, fs: Folder[]) => (isEmpty(m) || m === '.' ? Ix.on('', fs) : Ix.on(m, fs))
+
+const scopePasts = (m: string, ps: P.Past[]) => (isEmpty(m) || m === '.' ? P.on('', ps) : P.on(m, ps))
 
 // The Ask bar's folders: every Mac's (no machine), this Mac's ("."), or one
 // machine's.

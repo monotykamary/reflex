@@ -2756,6 +2756,362 @@ describe('web client runtime boot smoke tests', () => {
     })
   })
 
+  test('web mobile UI supports selecting and autocompleting machines across Ask bar, + New Session, and Resume Recent', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+
+    expect(html).toContain('id="askTokens"')
+    expect(html).toContain('id="askMachineBtn"')
+    expect(css).toContain('.ask-tokens')
+    expect(css).toContain('.machine-btn')
+    expect(css).toContain('.ask-ac-ico')
+
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      const el = makeStubEl(m[1]!)
+      const listeners: Record<string, Array<(e: any) => void>> = {}
+      el._listeners = listeners
+      el.addEventListener = (type: string, fn: (e: any) => void) => {
+        ;(listeners[type] ||= []).push(fn)
+      }
+      el.requestSubmit = () => {
+        for (const fn of listeners.submit ?? []) fn({preventDefault() {}})
+      }
+      el.focus = () => {
+        el._focused = (el._focused || 0) + 1
+      }
+      el.setSelectionRange = (s: number) => {
+        el.selectionStart = s
+      }
+      els.set(m[1]!, el)
+    }
+    const nsStartBtn = makeStubEl('nsStartBtn', 'button')
+    const nsPrompt = makeStubEl('nsPrompt', 'textarea')
+    const nsFolderQuery = makeStubEl('nsFolderQuery', 'input')
+    const nsFolders = makeStubEl('nsFolders', 'div')
+    const newSheetBody = els.get('newSheetBody')!
+    newSheetBody.querySelector = (sel: string) => {
+      if (sel === '#nsStartBtn') return nsStartBtn
+      if (sel === '#nsPrompt') return nsPrompt
+      if (sel === '#nsFolderQuery') return nsFolderQuery
+      if (sel === '#nsFolders') return nsFolders
+      return null
+    }
+
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-mach-123']])
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const fetched: Array<{path: string; method: string; body?: any}> = []
+
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout: (fn: () => void, ms = 0) => {
+        if (ms <= 250) queueMicrotask(fn)
+        return 1
+      },
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      requestAnimationFrame: () => 1,
+      performance: {now: () => 0},
+      location: {protocol: 'https:', hostname: 'mac.ts.net', origin: 'https://mac.ts.net', pathname: '/', search: '', hash: '', href: 'https://mac.ts.net/'},
+      history: {replaceState() {}, pushState() {}},
+      navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Android)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, String(v)),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      matchMedia: (q: string) => ({matches: q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {}}),
+      fetch: async (path: string, init?: any) => {
+        const method = init?.method || 'GET'
+        const body = init?.body ? JSON.parse(init.body) : undefined
+        fetched.push({path, method, body})
+        if (path === '/api/config') {
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              harness: 'agy[tom]',
+              defaultMachine: 'mini',
+              choices: ['claude[tom]', 'agy[tom]', 'pi', 'opencode'],
+              defaults: {claude: 'tom', agy: 'tom'},
+              machines: ['mini', 'work'],
+              machineStates: {mini: 'connected', work: 'disconnected'},
+            }),
+          }
+        }
+        if (path.startsWith('/api/folders')) {
+          const url = new URL('https://mac.ts.net' + path)
+          const m = url.searchParams.get('machine') || ''
+          const folders =
+            m === 'work'
+              ? [{path: 'work:/Users/me/VCS/api', name: 'api', short: 'work:~/VCS/api', branch: 'main'}]
+              : m === '.'
+                ? [{path: '/Users/me/VCS/local-repo', name: 'local-repo', short: '~/VCS/local-repo', branch: 'main'}]
+                : [{path: 'mini:/Users/me/VCS/reflex', name: 'reflex', short: 'mini:~/VCS/reflex', branch: 'main'}]
+          return {status: 200, ok: true, json: async () => ({ok: true, folders})}
+        }
+        if (path === '/api/sessions') {
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              sessions: [
+                {agent: 'claude', id: 'sess-local', cwd: '/Users/me/VCS/local-repo', title: 'Local task', ageHours: 2, state: 'past', profile: 'tom'},
+                {agent: 'agy', id: 'sess-work', cwd: 'work:/Users/me/VCS/api', title: 'Remote task', ageHours: 5, state: 'past', profile: 'tom'},
+              ],
+            }),
+          }
+        }
+        if (path === '/api/candidates') {
+          const m = body?.machine || ''
+          const cwd = m === 'work' ? 'work:/Users/me/VCS/api' : m === 'mini' ? 'mini:/Users/me/VCS/reflex' : '/Users/me/VCS/local-repo'
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({
+              ok: true,
+              ms: 12,
+              decision: {decision: 'go', label: `new agy[tom] in ${cwd.split('/').pop()}`, action: {type: 'spawn', cwd, kind: body?.harness || 'agy', profile: body?.profile || 'tom', text: body?.text || ''}},
+              ranked: [{label: `new agy[tom] in ${cwd.split('/').pop()}`, bp: 9100, action: {type: 'spawn', cwd, kind: body?.harness || 'agy', profile: body?.profile || 'tom', text: body?.text || ''}}],
+            }),
+          }
+        }
+        if (path === '/api/spawn' || path === '/api/resume') {
+          return {status: 200, ok: true, json: async () => ({ok: true, id: 1})}
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () =>
+            path.startsWith('/api/desktops')
+              ? {ok: true, desktops: [{id: 'this-mac', local: true, online: true}, {id: 'studio', local: false, online: true}]}
+              : {
+                  ok: true,
+                  herdr: true,
+                  agents: [
+                    {pane: 't1', kind: 'claude', title: 'Local agent', cwd: '/Users/me/VCS/local-repo', status: 'idle'},
+                    {pane: 'mini/t2', kind: 'agy', title: 'Mini agent', cwd: '/Users/me/VCS/reflex', status: 'working'},
+                  ],
+                  inbox: [],
+                  pending: [],
+                  receipts: [],
+                },
+        }
+      },
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById: (id: string) => els.get(id) ?? null,
+        querySelector: (sel: string) => (sel.includes('theme-color') ? metaTheme : null),
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(type: string, fn: (e: any) => void) {
+          ;(docListeners[type] ||= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {height: 800, offsetTop: 0, addEventListener() {}},
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener() {},
+      removeEventListener() {},
+      open: () => null,
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 30))
+
+    const askText = els.get('askText')!
+    const askLive = els.get('askLive')!
+    const askTokens = els.get('askTokens')!
+    const askMachineBtn = els.get('askMachineBtn')!
+
+    // Boot shows @ button and defaultMachine chip (@mini)
+    expect(askMachineBtn.hidden).toBe(false)
+    expect(askTokens.hidden).toBe(false)
+    expect(askTokens.innerHTML).toContain('@mini')
+    expect(askText.placeholder).toContain('@mini')
+
+    // 1. Typing "@" opens machine autocomplete with all machines (config + desktops) and This Mac
+    askText.value = '@'
+    askText.selectionStart = 1
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askLive.hidden).toBe(false)
+    expect(askLive.innerHTML).toContain('@mini')
+    expect(askLive.innerHTML).toContain('@work')
+    expect(askLive.innerHTML).toContain('@studio')
+    expect(askLive.innerHTML).toContain('This Mac')
+
+    // 2. Typing "@W" (mobile auto-cap) filters case-insensitively to @work and tapping selects it
+    askText.value = '@W'
+    askText.selectionStart = 2
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askLive.innerHTML).toContain('@work')
+    expect(askLive.innerHTML).not.toContain('@mini')
+
+    const acRow = makeStubEl('', 'button')
+    acRow.dataset.askAc = '0'
+    acRow.closest = (sel: string) => (sel === '[data-ask-ac]' ? acRow : null)
+    for (const fn of askLive._listeners.click ?? []) fn({target: acRow})
+    expect(askText.value).toBe('')
+    expect(askTokens.innerHTML).toContain('@work')
+    expect(askText.placeholder).toContain('@work')
+
+    // 3. Typing a prompt routes on @work
+    askText.value = 'fix auth endpoint'
+    askText.selectionStart = askText.value.length
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    const workCand = fetched.filter((f) => f.path === '/api/candidates').at(-1)
+    expect(workCand?.body).toEqual({text: 'fix auth endpoint', machine: 'work'})
+
+    // 4. Inline "@st" at end of prompt autocompletes @studio while keeping prompt text and re-routing
+    askText.value = 'fix auth endpoint @st'
+    askText.selectionStart = askText.value.length
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askLive.hidden).toBe(false)
+    expect(askLive.innerHTML).toContain('@studio')
+    const enterEv = {key: 'Enter', shiftKey: false, isComposing: false, preventDefault() {}}
+    for (const fn of askText._listeners.keydown ?? []) fn(enterEv)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(askText.value.trim()).toBe('fix auth endpoint')
+    expect(askTokens.innerHTML).toContain('@studio')
+    const studioCand = fetched.filter((f) => f.path === '/api/candidates').at(-1)
+    expect(studioCand?.body).toEqual({text: 'fix auth endpoint', machine: 'studio'})
+
+    // 5. Email addresses never trigger @ machine autocomplete
+    askText.value = 'email tom@work'
+    askText.selectionStart = askText.value.length
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askLive.innerHTML).not.toContain('data-ask-ac')
+
+    // 6. Trailing space after unique prefix "@w " promotes to @work chip; "/cl" autocompletes harness
+    askText.value = '@w '
+    askText.selectionStart = 3
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askText.value).toBe('')
+    expect(askTokens.innerHTML).toContain('@work')
+
+    askText.value = '/cl'
+    askText.selectionStart = 3
+    for (const fn of askText._listeners.input ?? []) fn({})
+    expect(askLive.innerHTML).toContain('/claude[tom]')
+    const tabEv = {key: 'Tab', shiftKey: false, isComposing: false, preventDefault() {}}
+    for (const fn of askText._listeners.keydown ?? []) fn(tabEv)
+    expect(askText.value).toBe('')
+    expect(askTokens.innerHTML).toContain('/claude[tom]')
+
+    // 7. Clearing @work chip via × overrides defaultMachine='mini' back to This Mac
+    const clearMach = makeStubEl('', 'button')
+    clearMach.closest = (sel: string) => (sel === '[data-ask-clear-machine]' ? clearMach : null)
+    for (const fn of askTokens._listeners.click ?? []) fn({target: clearMach, stopPropagation() {}})
+    expect(askTokens.innerHTML).not.toContain('@work')
+    expect(askTokens.innerHTML).not.toContain('@mini')
+
+    askText.value = 'check local logs'
+    askText.selectionStart = askText.value.length
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    const localCand = fetched.filter((f) => f.path === '/api/candidates').at(-1)
+    expect(localCand?.body).toEqual({text: 'check local logs', harness: 'claude', profile: 'tom'})
+
+    // 8. Tapping @ button opens picker directly without typing @
+    for (const fn of askMachineBtn._listeners.click ?? []) fn({stopPropagation() {}})
+    expect(askLive.hidden).toBe(false)
+    expect(askLive.innerHTML).toContain('Select machine')
+    expect(askLive.innerHTML).toContain('This Mac')
+    expect(askLive.innerHTML).toContain('@mini')
+    expect(askLive.innerHTML).toContain('@work')
+
+    // 9. + New Session sheet shows Machine picker, switches to @work and This Mac, and spawns remotely
+    const newBtn = makeStubEl('', 'button')
+    newBtn.closest = (sel: string) => (sel === '[data-new-session]' ? newBtn : null)
+    for (const fn of docListeners.click ?? []) fn({target: newBtn, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(newSheetBody.innerHTML).toContain('id="nsMachines"')
+    expect(newSheetBody.innerHTML).toContain('data-pick-machine="."')
+    expect(newSheetBody.innerHTML).toContain('data-pick-machine="mini" aria-pressed="true"')
+    expect(newSheetBody.innerHTML).toContain('data-pick-machine="work"')
+
+    const pickWork = makeStubEl('', 'button')
+    pickWork.dataset.pickMachine = 'work'
+    pickWork.closest = (sel: string) => (sel === '[data-pick-machine]' ? pickWork : null)
+    for (const fn of docListeners.click ?? []) fn({target: pickWork, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(fetched.some((f) => f.path === '/api/folders?q=&machine=work')).toBe(true)
+    expect(newSheetBody.innerHTML).toContain('data-pick-machine="work" aria-pressed="true"')
+    expect(newSheetBody.innerHTML).toContain('work:/Users/me/VCS/api')
+    expect(newSheetBody.innerHTML).toContain('Start agy[tom] session on @work')
+
+    await nsStartBtn.onclick()
+    const spawnWork = fetched.filter((f) => f.path === '/api/spawn').at(-1)
+    expect(spawnWork?.body).toMatchObject({cwd: 'work:/Users/me/VCS/api', kind: 'agy', profile: 'tom'})
+
+    // Switching to This Mac fetches machine=.
+    const pickLocal = makeStubEl('', 'button')
+    pickLocal.dataset.pickMachine = '.'
+    pickLocal.closest = (sel: string) => (sel === '[data-pick-machine]' ? pickLocal : null)
+    for (const fn of docListeners.click ?? []) fn({target: pickLocal, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(fetched.some((f) => f.path === '/api/folders?q=&machine=.')).toBe(true)
+
+    // 10. Resume Recent normalizes daemon pastJson (agent/id/ageHours) & filters by machine
+    const resumeTabBtn = makeStubEl('', 'button')
+    resumeTabBtn.dataset.newtab = 'resume'
+    resumeTabBtn.closest = (sel: string) => (sel === '[data-newtab]' ? resumeTabBtn : null)
+    for (const fn of docListeners.click ?? []) fn({target: resumeTabBtn, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(newSheetBody.innerHTML).toContain('data-resume-machine="work"')
+    expect(newSheetBody.innerHTML).toContain('Remote task')
+    expect(newSheetBody.innerHTML).toContain('@work')
+
+    const resumeRow = makeStubEl('', 'button')
+    resumeRow.dataset.resumeIdx = '1'
+    resumeRow.closest = (sel: string) => (sel === '[data-resume-idx]' ? resumeRow : null)
+    for (const fn of docListeners.click ?? []) fn({target: resumeRow, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 20))
+    const resumeCall = fetched.filter((f) => f.path === '/api/resume').at(-1)
+    expect(resumeCall?.body).toMatchObject({cwd: 'work:/Users/me/VCS/api', kind: 'agy', profile: 'tom', session: 'sess-work'})
+  })
+
   test('web mobile UI supports two-step Close Session from both Agents list and open session menu', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')
