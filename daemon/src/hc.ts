@@ -135,9 +135,16 @@ export function agentOf(t: J): Agent {
   }
 }
 
-// What the core listed: its agents, and the machines whose line is down right
-// now (their terminals are left out, not gone: keep them a while).
-export type Listed = {agents: Agent[]; down: string[]}
+// What the core listed: its agents, the machines whose line is down right
+// now (their terminals are left out, not gone: keep them a while), and every
+// machine configured on the core with its connection state.
+export type MachineStatus = {name: string; state: string}
+export type Listed = {agents: Agent[]; down: string[]; machines: MachineStatus[]}
+
+const machinesOf = (xs: J[]): MachineStatus[] =>
+  xs
+    .map((x) => ({name: Js.textAt(x, 'name'), state: Js.textAt(x, 'state')}))
+    .filter((x) => !isEmpty(x.name))
 
 const downOf = (xs: J[]) => xs.filter((x) => Js.textAt(x, 'state') !== 'connected').map((x) => Js.textAt(x, 'name'))
 
@@ -251,7 +258,8 @@ export async function listAgents(sock: string, home: string): Promise<Res<Listed
   const r = await call(sock, 'terminal.list', '{}', 8000)
   if (!r.ok) return r
   const agents = await fillSessions(Js.asList(Js.get(r.v, 'terminals')), sock, home)
-  return Js.done({agents, down: downOf(Js.asList(Js.get(r.v, 'machines')))})
+  const rawMachines = Js.asList(Js.get(r.v, 'machines'))
+  return Js.done({agents, down: downOf(rawMachines), machines: machinesOf(rawMachines)})
 }
 
 const LOST = ['stopped_by_restart', 'server_stop', 'holder_lost', 'host_shutdown', 'signaled']
@@ -504,14 +512,20 @@ export async function run(
 // Machines
 // --------
 
+export const parseMachineStatuses = (r: Res<J>): Res<MachineStatus[]> =>
+  r.ok ? Js.done(machinesOf(Js.asList(Js.get(r.v, 'machines')))) : r
+
+// Every machine this core has added, with its live connection state.
+export async function listMachineStatuses(sock: string): Promise<Res<MachineStatus[]>> {
+  return parseMachineStatuses(await call(sock, 'machine.list', '{}', 2000))
+}
+
 // The machines this core has added, by name (only those it reaches now, when
 // `connected`).
 export async function machines(sock: string, connected: boolean): Promise<string[]> {
-  const r = await call(sock, 'machine.list', '{}', 3000)
+  const r = await listMachineStatuses(sock)
   if (!r.ok) return []
-  return Js.asList(Js.get(r.v, 'machines'))
-    .filter((x) => !connected || Js.textAt(x, 'state') === 'connected')
-    .map((x) => Js.textAt(x, 'name'))
+  return r.v.filter((x) => !connected || x.state === 'connected').map((x) => x.name)
 }
 
 // Whether the core answers at all.

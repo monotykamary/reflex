@@ -260,7 +260,9 @@
     choices: [],
     defaults: {},
     machines: [],
+    machineStates: {},
   }
+  let lastConfigRefreshAt = 0
 
   function splitHarnessSpec(specStr) {
     const s = String(specStr || '').trim()
@@ -288,14 +290,40 @@
     return m && m !== 'boat' && m !== 'instabox' ? m : ''
   }
 
+  function pathMachine(p) {
+    const s = String(p || '')
+    return s && !s.startsWith('/') && s.includes(':') ? s.split(':')[0] : ''
+  }
+
+  function pathOnMachine(p) {
+    const s = String(p || '')
+    const m = pathMachine(s)
+    return m ? s.slice(m.length + 1) : s
+  }
+
   // New Session / Resume sheet state
   let newSheetTab = 'spawn'
   let foldersCache = []
   let selectedFolder = ''
+  let selectedNewMachine = ''
+  let selectedNewMachineManual = false
+  let nsFoldersSeq = 0
+  let nsFoldersLoading = false
   let selectedHarness = ''
   let selectedHarnessManual = false
   let recentSessions = []
+  let selectedResumeMachine = 'all'
   let stoppedSessions = []
+
+  // Global Ask composer machine/harness token & autocomplete state
+  let askMachine = ''
+  let askMachineManual = false
+  let askHarness = ''
+  let askPickerMode = ''
+  let askAcItems = []
+  let askAcIdx = 0
+  let askAcTrigger = null
+  let askAcDismissedKey = ''
 
   // Two-step close session state (matches desktop CloseSessionButton)
   let armedClosePane = ''
@@ -306,7 +334,10 @@
 
   const seen = new Set()
   const fresh = (k) => (seen.has(k) ? '' : (seen.add(k), ' new'))
-  const leaf = (p) => (p || '').split('/').filter(Boolean).pop() || p || ''
+  const leaf = (p) => {
+    const raw = pathOnMachine(p)
+    return raw.split('/').filter(Boolean).pop() || raw || String(p || '')
+  }
   const word = {working: 'Working', blocked: 'Needs you', done: 'Done', idle: 'Idle'}
   const norm = (s) => (word[s] ? s : 'idle')
   const asks = (i) => i.options && i.options.length > 0
@@ -318,6 +349,79 @@
   const chev = `<svg class="chev" viewBox="0 0 8 13" fill="none"><path d="m1.5 1.5 5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
   const xIcon = `<svg width="11" height="11" viewBox="0 0 11 11"><path d="m1.5 1.5 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`
   const machineOf = (a) => a.machine || (a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : '')
+
+  function machineOnlineState(m) {
+    if (!m) return ''
+    const st = serverConfig.machineStates?.[m]
+    if (st === 'connected') return 'online'
+    if (st) return 'offline'
+    const d = (desktops || []).find((x) => x && !x.local && x.id === m)
+    if (d) return d.online ? 'online' : 'offline'
+    return ''
+  }
+
+  function knownMachines() {
+    const seenM = new Set()
+    const rest = []
+    const dflt = effectiveDefaultMachineScope()
+    const add = (raw) => {
+      const m = String(raw || '').trim()
+      if (!m || m === '.' || m === 'this-mac' || m === 'local' || m === 'boat' || m === 'instabox') return
+      if (seenM.has(m)) return
+      seenM.add(m)
+      if (m !== dflt) rest.push(m)
+    }
+    if (dflt) add(dflt)
+    for (const m of serverConfig.machines || []) add(m)
+    for (const d of desktops || []) {
+      if (d && !d.local) add(d.id)
+    }
+    for (const a of state?.agents || []) add(machineOf(a))
+    for (const s of recentSessions || []) add(s.machine || pathMachine(s.cwd))
+    for (const f of foldersCache || []) add(pathMachine(f.path))
+    rest.sort((a, b) => {
+      const ao = machineOnlineState(a) === 'online' ? 0 : 1
+      const bo = machineOnlineState(b) === 'online' ? 0 : 1
+      return ao !== bo ? ao - bo : a.localeCompare(b)
+    })
+    return dflt && seenM.has(dflt) ? [dflt, ...rest] : rest
+  }
+
+  function resolveKnownMachine(word) {
+    const w = String(word || '').trim().toLowerCase()
+    if (!w) return ''
+    const ms = knownMachines()
+    const exact = ms.find((m) => m.toLowerCase() === w)
+    if (exact) return exact
+    const prefs = ms.filter((m) => m.toLowerCase().startsWith(w))
+    return prefs.length === 1 ? prefs[0] : ''
+  }
+
+  function resolveDirectiveMachine(word) {
+    const raw = String(word || '').trim()
+    const w = raw.toLowerCase()
+    if (!w) return ''
+    if (w === 'this-mac' || w === 'local' || w === '.') return '.'
+    return resolveKnownMachine(raw) || raw
+  }
+
+  function normSession(s) {
+    const kind = s.kind || s.agent || ''
+    const session = s.session || s.id || ''
+    const cwd = s.cwd || ''
+    const machine = s.machine || pathMachine(cwd)
+    const short = s.short || (machine ? `${machine}:${leaf(cwd)}` : leaf(cwd))
+    const age =
+      s.age ||
+      (typeof s.ageHours === 'number'
+        ? s.ageHours < 1
+          ? '<1h'
+          : s.ageHours < 48
+            ? `${Math.round(s.ageHours)}h`
+            : `${Math.round(s.ageHours / 24)}d`
+        : '')
+    return {...s, kind, session, cwd, machine, short, age}
+  }
 
   function gist(body) {
     const out = []
@@ -565,19 +669,39 @@
     try {
       const res = await api('/api/config')
       if (res && res.ok) {
+        lastConfigRefreshAt = Date.now()
         serverConfig = {
           harness: typeof res.harness === 'string' && res.harness.trim() ? res.harness.trim() : serverConfig.harness,
           defaultMachine: typeof res.defaultMachine === 'string' ? res.defaultMachine.trim() : '',
           choices: Array.isArray(res.choices) && res.choices.length ? res.choices : serverConfig.choices,
           defaults: res.defaults && typeof res.defaults === 'object' ? res.defaults : {},
           machines: Array.isArray(res.machines) ? res.machines : [],
+          machineStates: res.machineStates && typeof res.machineStates === 'object' ? res.machineStates : {},
         }
         if (!selectedHarnessManual || !effectiveHarnessChoices().includes(selectedHarness)) {
           selectedHarness = effectiveDefaultHarness()
         }
-        if (!$('newSheet').hidden) renderNewSheet()
+        if (!askMachineManual) {
+          askMachine = effectiveDefaultMachineScope()
+        }
+        if (!selectedNewMachineManual) {
+          const dfltM = effectiveDefaultMachineScope()
+          selectedNewMachine = dfltM || (knownMachines().length > 0 ? '.' : '')
+        }
+        renderAskControls()
+        if (askPickerMode || askAcItems.length > 0) renderAskAutocomplete()
+        const activeEl = document.activeElement
+        const typingInNewSheet =
+          activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest?.('#newSheet')
+        if (!$('newSheet').hidden && !typingInNewSheet) renderNewSheet()
       }
     } catch {}
+  }
+
+  function ensureFreshConfigForMachines() {
+    if (Date.now() - lastConfigRefreshAt > 10_000) {
+      void refreshConfig()
+    }
   }
 
   // ---------- Desktops (Voxl) API ----------
@@ -613,6 +737,8 @@
       }
     } catch {}
     desktopsLoading = false
+    renderAskControls()
+    if (askPickerMode === 'machine' || (askAcTrigger && askAcTrigger.type === 'machine')) renderAskAutocomplete()
     if (activeTab === 'desktops') render()
   }
 
@@ -865,7 +991,7 @@
       if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
       if (filterStatus !== 'all' && norm(a.status) !== filterStatus) return false
       if (qLower) {
-        const hay = `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m}`.toLowerCase()
+        const hay = `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m} ${m ? '@' + m : ''}`.toLowerCase()
         if (!hay.includes(qLower)) return false
       }
       return true
@@ -1496,6 +1622,7 @@
       }</div></div>`
       return
     }
+    renderAskControls()
     if (activeTab === 'agents') {
       renderAgentsInto(shell)
       return
@@ -1798,30 +1925,62 @@
   })
 
   // ---------- New Session & Resume Sheet ----------
+  async function loadNewSheetFolders(query = '') {
+    const seq = ++nsFoldersSeq
+    const mScope = selectedNewMachine
+    const mParam = mScope ? `&machine=${encodeURIComponent(mScope)}` : ''
+    nsFoldersLoading = true
+    if (!$('newSheet').hidden && newSheetTab === 'spawn') {
+      const body = $('newSheetBody')
+      const foldersEl = body.querySelector?.('#nsFolders')
+      if (foldersEl && foldersCache.length === 0) {
+        foldersEl.innerHTML = renderFolderItems([], query, mScope)
+      }
+    }
+    try {
+      const res = await api(`/api/folders?q=${encodeURIComponent(query)}${mParam}`)
+      if (seq !== nsFoldersSeq) return
+      nsFoldersLoading = false
+      foldersCache = res.folders || []
+      if (!foldersCache.some((f) => f.path === selectedFolder)) {
+        selectedFolder = foldersCache[0]?.path || ''
+      }
+      if (!$('newSheet').hidden && newSheetTab === 'spawn') {
+        renderNewSheet()
+      }
+    } catch {
+      if (seq !== nsFoldersSeq) return
+      nsFoldersLoading = false
+      if (!$('newSheet').hidden && newSheetTab === 'spawn') renderNewSheet()
+    }
+  }
+
   async function openNewSheet(tab = 'spawn') {
     newSheetTab = tab
     if (tab === 'spawn') {
       selectedHarnessManual = false
       selectedHarness = effectiveDefaultHarness()
+      selectedNewMachineManual = false
+      const dfltM = effectiveDefaultMachineScope()
+      selectedNewMachine = dfltM || (knownMachines().length > 0 ? '.' : '')
+    } else {
+      selectedResumeMachine = 'all'
     }
     $('newSheet').hidden = false
     renderNewSheet()
     if (tab === 'spawn') {
       try {
         await refreshConfig()
-        const mScope = effectiveDefaultMachineScope()
-        const mParam = mScope ? `&machine=${encodeURIComponent(mScope)}` : ''
-        const res = await api(`/api/folders?q=${mParam}`)
-        foldersCache = res.folders || []
-        if ((!selectedFolder || !foldersCache.some((f) => f.path === selectedFolder)) && foldersCache[0]) {
-          selectedFolder = foldersCache[0].path
+        if (!selectedNewMachineManual) {
+          const dfltM = effectiveDefaultMachineScope()
+          selectedNewMachine = dfltM || (knownMachines().length > 0 ? '.' : '')
         }
-        renderNewSheet()
+        await loadNewSheetFolders('')
       } catch {}
     } else {
       try {
         const [sess, stop] = await Promise.all([api('/api/sessions').catch(() => ({})), api('/api/stopped').catch(() => ({}))])
-        recentSessions = sess.sessions || []
+        recentSessions = (sess.sessions || []).map(normSession)
         stoppedSessions = stop.stopped || stop.terminals || []
         renderNewSheet()
       } catch {}
@@ -1840,39 +1999,65 @@
       if (!selectedHarness || !choices.includes(selectedHarness)) {
         selectedHarness = effectiveDefaultHarness()
       }
-      const mScope = effectiveDefaultMachineScope()
-      body.innerHTML = `
-        <h3>Project folder${mScope ? ` · @${esc(mScope)}` : ''}</h3>
-        <input class="field" id="nsFolderQuery" placeholder="Search folders…" value="${esc(prevFolderQuery)}" autocomplete="off">
-        <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache)}</div>
+      const machines = knownMachines()
+      const showMachines = machines.length > 0
+      if (showMachines && !selectedNewMachine) {
+        selectedNewMachine = effectiveDefaultMachineScope() || '.'
+      } else if (!showMachines && selectedNewMachine === '.') {
+        selectedNewMachine = ''
+      }
+      const mScope = selectedNewMachine
+      const machinePickerHtml = showMachines
+        ? `<h3>Machine</h3>
+        <div class="filters" id="nsMachines">
+          <button type="button" class="pill" data-pick-machine="." aria-pressed="${mScope === '.' || !mScope}">This Mac</button>
+          ${machines
+            .map((m) => {
+              const st = machineOnlineState(m)
+              const dot = st ? `<span class="mdot ${st}"></span>` : ''
+              return `<button type="button" class="pill" data-pick-machine="${esc(m)}" aria-pressed="${mScope === m}">${dot}@${esc(m)}</button>`
+            })
+            .join('')}
+        </div>`
+        : ''
+      const folderHeadingSuffix = mScope && mScope !== '.' ? ` · @${esc(mScope)}` : showMachines ? ' · This Mac' : ''
+      body.innerHTML = `${machinePickerHtml}
+        <h3>Project folder${folderHeadingSuffix}</h3>
+        <input class="field" id="nsFolderQuery" placeholder="Search folders${mScope && mScope !== '.' ? ` on @${esc(mScope)}` : ''}…" value="${esc(prevFolderQuery)}" autocomplete="off">
+        <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache, prevFolderQuery, mScope)}</div>
         <h3>Agent</h3>
         <div class="filters" id="nsHarnesses">${choices
           .map((k) => `<button type="button" class="pill" data-pick-harness="${esc(k)}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${esc(k)}</button>`)
           .join('')}</div>
         <h3>Initial prompt (optional)</h3>
         <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?">${esc(prevPrompt)}</textarea>
-        <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session</button>`
+        <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session${mScope && mScope !== '.' ? ` on @${esc(mScope)}` : ''}</button>`
 
-      const folderQueryEl = body.querySelector?.('#nsFolderQuery') || $('nsFolderQuery')
-      const startBtnEl = body.querySelector?.('#nsStartBtn') || $('nsStartBtn')
+      const folderQueryEl = body.querySelector?.('#nsFolderQuery')
+      const startBtnEl = body.querySelector?.('#nsStartBtn')
       folderQueryEl?.addEventListener('input', async (e) => {
+        const seq = ++nsFoldersSeq
+        const q = e.target.value
         try {
-          const mParam = mScope ? `&machine=${encodeURIComponent(mScope)}` : ''
-          const res = await api(`/api/folders?q=${encodeURIComponent(e.target.value)}${mParam}`)
+          const curScope = selectedNewMachine
+          const mParam = curScope ? `&machine=${encodeURIComponent(curScope)}` : ''
+          const res = await api(`/api/folders?q=${encodeURIComponent(q)}${mParam}`)
+          if (seq !== nsFoldersSeq) return
           foldersCache = res.folders || []
-          const foldersEl = body.querySelector?.('#nsFolders') || $('nsFolders')
-          if (foldersEl) foldersEl.innerHTML = renderFolderItems(foldersCache)
+          const foldersEl = body.querySelector?.('#nsFolders')
+          if (foldersEl) foldersEl.innerHTML = renderFolderItems(foldersCache, q, curScope)
         } catch {}
       })
       if (startBtnEl) {
         startBtnEl.onclick = async () => {
           if (!selectedFolder) return
-          const promptEl = body.querySelector?.('#nsPrompt') || $('nsPrompt')
+          const promptEl = body.querySelector?.('#nsPrompt')
           const text = (promptEl?.value || '').trim()
           const specStr = selectedHarness || effectiveDefaultHarness()
           const {kind, profile} = splitHarnessSpec(specStr)
+          const fm = pathMachine(selectedFolder)
           $('newSheet').hidden = true
-          toast(`Starting ${specStr} in ${leaf(selectedFolder)}…`)
+          toast(`Starting ${specStr} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
           try {
             await api('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text})
             await refreshState()
@@ -1885,13 +2070,22 @@
     }
 
     // Resume Recent tab
+    const prevResumeQuery = body.querySelector?.('#nsResumeQuery')?.value || ''
+    const resumeMachines = [...new Set(recentSessions.map((s) => s.machine || pathMachine(s.cwd)).filter(Boolean))].sort()
+    if (selectedResumeMachine !== 'all' && selectedResumeMachine !== 'local' && !resumeMachines.includes(selectedResumeMachine)) {
+      selectedResumeMachine = 'all'
+    }
     const renderResumeItems = (q) => {
       const needle = (q || '').trim().toLowerCase()
       const filtered = recentSessions
-        .map((s, idx) => ({s, idx}))
+        .map((raw, idx) => ({s: normSession(raw), idx}))
         .filter(({s}) => {
+          if (selectedResumeMachine === 'local' && s.machine) return false
+          if (selectedResumeMachine !== 'all' && selectedResumeMachine !== 'local' && s.machine !== selectedResumeMachine) return false
           if (!needle) return true
-          return `${s.title || ''} ${s.kind || ''} ${s.profile || ''} ${s.cwd || ''} ${s.short || ''}`.toLowerCase().includes(needle)
+          return `${s.title || ''} ${s.kind || ''} ${s.profile || ''} ${s.cwd || ''} ${s.short || ''} ${s.machine || ''} ${s.machine ? '@' + s.machine : ''}`
+            .toLowerCase()
+            .includes(needle)
         })
         .slice(0, 30)
       if (!filtered.length) {
@@ -1902,43 +2096,71 @@
           ({s, idx}) => `<button type="button" class="folder-item" data-resume-idx="${idx}" style="flex-direction:row;align-items:center;gap:10px">
             ${harnessLogoTile(s.kind, true)}
             <span style="min-width:0;flex:1;display:flex;flex-direction:column;gap:1px">
-              <b style="color:var(--ink)">${esc(s.title || leaf(s.cwd) || s.kind)}</b>
-              <span>${esc(s.kind)}${s.profile ? ` · ${esc(s.profile)}` : ''} · ${esc(s.short || leaf(s.cwd))}${s.age ? ` · ${esc(s.age)}` : ''}</span>
+              <b class="folder-title" style="color:var(--ink)"><span>${esc(s.title || leaf(s.cwd) || s.kind)}</span>${s.machine ? `<span class="mchip">@${esc(s.machine)}</span>` : ''}</b>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.kind)}${s.profile ? ` · ${esc(s.profile)}` : ''} · ${esc(s.short || leaf(s.cwd))}${s.age ? ` · ${esc(s.age)}` : ''}</span>
             </span>
           </button>`,
         )
         .join('')
     }
+    const resumeFilterHtml =
+      resumeMachines.length > 0
+        ? `<div class="filters" id="nsResumeMachines" style="margin-bottom:6px">
+            <button type="button" class="pill" data-resume-machine="all" aria-pressed="${selectedResumeMachine === 'all'}">All</button>
+            <button type="button" class="pill" data-resume-machine="local" aria-pressed="${selectedResumeMachine === 'local'}">This Mac</button>
+            ${resumeMachines
+              .map((m) => `<button type="button" class="pill" data-resume-machine="${esc(m)}" aria-pressed="${selectedResumeMachine === m}">@${esc(m)}</button>`)
+              .join('')}
+          </div>`
+        : ''
     body.innerHTML = `<h3>Recent sessions</h3>${
       recentSessions.length
-        ? `<input class="field" id="nsResumeQuery" placeholder="Search recent sessions, harnesses, or folders…" autocomplete="off" style="margin-bottom:8px">
-           <div class="folder-list" id="nsResumeList" style="max-height:340px">${renderResumeItems('')}</div>`
+        ? `${resumeFilterHtml}<input class="field" id="nsResumeQuery" placeholder="Search recent sessions, harnesses, folders, or @machine…" value="${esc(prevResumeQuery)}" autocomplete="off" style="margin-bottom:8px">
+           <div class="folder-list" id="nsResumeList" style="max-height:340px">${renderResumeItems(prevResumeQuery)}</div>`
         : `<div class="empty"><b>No recent sessions</b>Finished Claude, Agy, Pi, and Codex sessions appear here to resume in one tap.</div>`
     }`
-    const resumeQueryEl = body.querySelector?.('#nsResumeQuery') || $('nsResumeQuery')
+    const resumeQueryEl = body.querySelector?.('#nsResumeQuery')
     resumeQueryEl?.addEventListener('input', (e) => {
-      const listEl = body.querySelector?.('#nsResumeList') || $('nsResumeList')
+      const listEl = body.querySelector?.('#nsResumeList')
       if (listEl) listEl.innerHTML = renderResumeItems(e.target.value)
     })
   }
 
-  function renderFolderItems(list) {
-    if (!list.length) return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">No matching folders</div>`
+  function renderFolderItems(list, query = '', mScope = selectedNewMachine) {
+    const q = String(query || '').trim()
+    if (!list.length) {
+      if (nsFoldersLoading) {
+        return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">Loading folders${mScope && mScope !== '.' ? ` on @${esc(mScope)}` : ''}…</div>`
+      }
+      if (q.startsWith('/')) {
+        const customPath = mScope && mScope !== '.' ? `${mScope}:${q}` : q
+        return `<button type="button" class="folder-item" data-pick-folder="${esc(customPath)}" aria-selected="${customPath === selectedFolder}">
+          <b class="folder-title"><span>Use ${esc(leaf(q))}</span>${mScope && mScope !== '.' ? `<span class="mchip">@${esc(mScope)}</span>` : ''}</b>
+          <span>${esc(q)}</span>
+        </button>`
+      }
+      return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">${
+        mScope && mScope !== '.' && !q ? `No indexed folders on @${esc(mScope)} yet — type a path like /Users/…` : 'No matching folders'
+      }</div>`
+    }
     return list
       .slice(0, 24)
-      .map(
-        (f) => `<button type="button" class="folder-item" data-pick-folder="${esc(f.path)}" aria-selected="${f.path === selectedFolder}">
-          <b>${esc(f.name || leaf(f.path))}</b>
+      .map((f) => {
+        const fm = pathMachine(f.path)
+        return `<button type="button" class="folder-item" data-pick-folder="${esc(f.path)}" aria-selected="${f.path === selectedFolder}">
+          <b class="folder-title"><span>${esc(f.name || leaf(f.path))}</span>${fm ? `<span class="mchip">@${esc(fm)}</span>` : ''}</b>
           <span>${esc(f.short || f.path)}${f.branch ? ` · ${esc(f.branch)}` : ''}</span>
-        </button>`,
-      )
+        </button>`
+      })
       .join('')
   }
 
-  // ---------- Global Ask Composer (with realtime Jev routing candidates) ----------
+  // ---------- Global Ask Composer (with @machine / /harness autocomplete & realtime Jev candidates) ----------
   const askText = $('askText')
   const askSend = $('askSend')
   const askLive = $('askLive')
+  const askTokens = $('askTokens')
+  const askMachineBtn = $('askMachineBtn')
   let askCandTimer = 0
   let askCandSeq = 0
   let askCandQuery = ''
@@ -1952,6 +2174,37 @@
     askText.style.height = Math.min(askText.scrollHeight, 132) + 'px'
   }
 
+  function renderAskControls() {
+    const machines = knownMachines()
+    const hasMachines = machines.length > 0 || Boolean(askMachine)
+    if (askMachineBtn) {
+      askMachineBtn.hidden = !hasMachines
+      const active = Boolean(askMachine) || askPickerMode === 'machine'
+      askMachineBtn.classList.toggle('active', active)
+      askMachineBtn.setAttribute('aria-pressed', String(active))
+      askMachineBtn.setAttribute('aria-label', askMachine ? `Machine @${askMachine} — tap to change` : 'Select machine')
+    }
+    if (askTokens) {
+      let html = ''
+      if (askMachine) {
+        const st = machineOnlineState(askMachine)
+        const dot = st ? `<span class="mdot ${st}"></span>` : ''
+        html += `<span class="ask-token machine"><button type="button" class="ask-token-pick" data-ask-pick-machine aria-label="Change machine @${esc(askMachine)}">${dot}@${esc(askMachine)}</button><button type="button" class="ask-token-x" data-ask-clear-machine aria-label="Clear machine">×</button></span>`
+      }
+      if (askHarness) {
+        html += `<span class="ask-token harness"><button type="button" class="ask-token-pick" data-ask-pick-harness aria-label="Change agent /${esc(askHarness)}">${harnessPillImg(askHarness)}/${esc(askHarness)}</button><button type="button" class="ask-token-x" data-ask-clear-harness aria-label="Clear agent">×</button></span>`
+      }
+      askTokens.innerHTML = html
+      askTokens.hidden = !html
+    }
+    if (askText) {
+      if (askHarness && askMachine) askText.placeholder = `Ask /${askHarness} on @${askMachine}…`
+      else if (askMachine) askText.placeholder = `Ask on @${askMachine}…`
+      else if (askHarness) askText.placeholder = `Ask /${askHarness}…`
+      else askText.placeholder = 'Ask your agents…'
+    }
+  }
+
   function clearAskCandidates() {
     clearTimeout(askCandTimer)
     askCandSeq++
@@ -1960,8 +2213,23 @@
     askCandLoading = false
     askCandIdx = 0
     askCandManualPick = false
-    askLive.hidden = true
-    askLive.innerHTML = ''
+    if (!askPickerMode && askAcItems.length === 0) {
+      askLive.hidden = true
+      askLive.innerHTML = ''
+    }
+  }
+
+  function closeAskAutocomplete(dismissInline = false) {
+    if (dismissInline && askAcTrigger) askAcDismissedKey = askText.value
+    askPickerMode = ''
+    askAcItems = []
+    askAcIdx = 0
+    askAcTrigger = null
+    if (!askCandLoading && !askCandData) {
+      askLive.hidden = true
+      askLive.innerHTML = ''
+    }
+    renderAskControls()
   }
 
   function parseAskDirectives(raw) {
@@ -1970,13 +2238,14 @@
     let profile = ''
     let machine = ''
     for (let i = 0; i < 2; i++) {
-      const m = /^(\/[a-z0-9_-]+(?:\[[^\]]+\])?|@[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(rest)
+      const m = /^(\/[a-zA-Z0-9_-]+(?:\[[^\]]+\])?|@[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(rest)
       if (!m) break
       const tok = m[1]
       if (tok.startsWith('/') && !harness) {
-        const sp = splitHarnessSpec(tok.slice(1).toLowerCase())
-        if (DEFAULT_HARNESS_CHOICES.includes(sp.kind)) {
-          harness = sp.kind
+        const sp = splitHarnessSpec(tok.slice(1))
+        const kindLower = sp.kind.toLowerCase()
+        if (DEFAULT_HARNESS_CHOICES.includes(kindLower)) {
+          harness = kindLower
           profile = sp.profile
           rest = (m[2] || '').trim()
           continue
@@ -1989,6 +2258,272 @@
       break
     }
     return {text: rest, harness, profile, machine}
+  }
+
+  function resolveAskPayload(rawText) {
+    const parsed = parseAskDirectives(rawText)
+    const text = parsed.text
+    const dflt = splitHarnessSpec(effectiveDefaultHarness())
+    let harness = parsed.harness
+    let profile = parsed.profile
+    if (!harness && askHarness) {
+      const sp = splitHarnessSpec(askHarness)
+      harness = sp.kind.toLowerCase()
+      profile = sp.profile
+    }
+    if (harness && !profile) {
+      if (harness === dflt.kind && dflt.profile) profile = dflt.profile
+      else if (serverConfig.defaults[harness]) profile = serverConfig.defaults[harness]
+    }
+    const machine = parsed.machine ? resolveDirectiveMachine(parsed.machine) : askMachine
+    const payload = {text}
+    if (harness) {
+      payload.harness = harness
+      if (profile) payload.profile = profile
+    }
+    if (machine) payload.machine = machine
+    return {text, harness, profile, machine, payload}
+  }
+
+  function askCacheKey(rawText) {
+    return `${askMachine}\0${askHarness}\0${rawText}`
+  }
+
+  function detectAskTrigger(raw, cursor) {
+    const val = String(raw || '')
+    const pos = typeof cursor === 'number' && cursor >= 0 && cursor <= val.length ? cursor : val.length
+    if (pos < val.length && !/\s/.test(val[pos])) return null
+    const before = val.slice(0, pos)
+    const atM = /(^|\s)(@([a-zA-Z0-9._-]*))$/.exec(before)
+    if (atM) {
+      const tok = atM[2]
+      return {type: 'machine', query: atM[3] || '', start: pos - tok.length, end: pos}
+    }
+    const slM = /^(?:@[a-zA-Z0-9._-]+\s+)?(\/([a-zA-Z0-9_.\[\]-]*))$/.exec(before)
+    if (slM) {
+      const tok = slM[1]
+      return {type: 'harness', query: slM[2] || '', start: pos - tok.length, end: pos}
+    }
+    return null
+  }
+
+  function buildMachineAcItems(query, pickerFirstLocal = false) {
+    const q = String(query || '').trim().toLowerCase()
+    const dflt = effectiveDefaultMachineScope()
+    const machines = knownMachines()
+    const localItem = {
+      type: 'machine',
+      value: '',
+      label: 'This Mac',
+      active: !askMachine,
+      status: 'online',
+      isLocal: true,
+      sub: 'All live sessions · this Mac’s folders',
+    }
+    const remoteItems = machines.map((m) => {
+      const st = machineOnlineState(m)
+      const subParts = [
+        m === dflt ? 'Default' : null,
+        st === 'online' ? 'Online' : st === 'offline' ? 'Offline · wakes on send' : null,
+        `Only ${m}’s sessions & folders`,
+      ].filter(Boolean)
+      return {
+        type: 'machine',
+        value: m,
+        label: '@' + m,
+        active: askMachine === m,
+        status: st,
+        isLocal: false,
+        sub: subParts.join(' · '),
+      }
+    })
+    if (!q) {
+      return pickerFirstLocal ? [localItem, ...remoteItems] : [...remoteItems, localItem]
+    }
+    const prefix = []
+    const substr = []
+    for (const item of remoteItems) {
+      const ml = item.value.toLowerCase()
+      if (ml.startsWith(q)) prefix.push(item)
+      else if (ml.includes(q)) substr.push(item)
+    }
+    const localAliases = ['this-mac', 'this', 'local', 'mac']
+    const localMatch = localAliases.some((a) => a.startsWith(q))
+    if (localMatch) {
+      if (pickerFirstLocal) prefix.unshift(localItem)
+      else substr.push(localItem)
+    }
+    return [...prefix, ...substr]
+  }
+
+  function buildHarnessAcItems(query) {
+    const q = String(query || '').trim().toLowerCase()
+    const dflt = effectiveDefaultHarness()
+    const choices = effectiveHarnessChoices()
+    const prefix = []
+    const substr = []
+    for (const c of choices) {
+      const cl = c.toLowerCase()
+      const item = {
+        type: 'harness',
+        value: c,
+        label: '/' + c,
+        active: askHarness === c,
+        sub: c === dflt ? 'Your default agent' : `Use ${c} for new sessions`,
+      }
+      if (!q || cl.startsWith(q)) prefix.push(item)
+      else if (cl.includes(q)) substr.push(item)
+    }
+    return [...prefix, ...substr]
+  }
+
+  function renderAskAutocomplete() {
+    let mode = askPickerMode
+    let query = ''
+    let trigger = null
+    if (!mode) {
+      if (askAcDismissedKey && askText.value === askAcDismissedKey) {
+        askAcItems = []
+        askAcTrigger = null
+        return false
+      }
+      trigger = detectAskTrigger(askText.value, askText.selectionStart)
+      if (!trigger) {
+        askAcItems = []
+        askAcTrigger = null
+        return false
+      }
+      mode = trigger.type
+      query = trigger.query
+    }
+    askAcTrigger = trigger
+    if (mode === 'machine') ensureFreshConfigForMachines()
+    const items = mode === 'machine' ? buildMachineAcItems(query, Boolean(askPickerMode)) : buildHarnessAcItems(query)
+    askAcItems = items
+    if (askAcIdx >= items.length) askAcIdx = 0
+
+    const headText =
+      mode === 'machine'
+        ? askPickerMode
+          ? 'Select machine'
+          : query
+            ? `Machines matching @${query}`
+            : 'Select machine'
+        : query
+          ? `Agents matching /${query}`
+          : 'Select agent'
+
+    let body = ''
+    if (items.length) {
+      body = `<div class="ask-live-list">${items
+        .map((item, idx) => {
+          const ico =
+            item.type === 'machine'
+              ? item.isLocal
+                ? `<span class="ask-ac-ico local">${macHardwareSvg({name: 'macbook'})}</span>`
+                : `<span class="ask-ac-ico">@${item.status ? `<span class="mdot ${item.status}"></span>` : ''}</span>`
+              : harnessLogoTile(item.value, true) || `<span class="ask-ac-ico">/</span>`
+          return `<button type="button" class="ask-cand ask-ac" data-ask-ac="${idx}" aria-selected="${idx === askAcIdx}">
+            ${ico}
+            <span class="ask-cand-body">
+              <span class="ask-cand-title"><span>${esc(item.label)}</span>${item.active ? `<span class="ask-ac-tag">Selected</span>` : ''}</span>
+              <span class="ask-cand-sub">${esc(item.sub)}</span>
+            </span>
+          </button>`
+        })
+        .join('')}</div>`
+    } else {
+      body = `<div class="ask-live-empty">${
+        mode === 'machine'
+          ? 'No matching machines — check Reflex → Settings → Machines on your Mac.'
+          : 'No matching agents.'
+      }</div>`
+    }
+
+    askLive.innerHTML = `<div class="ask-live-head"><span>${esc(headText)}</span><button type="button" class="ask-live-close" data-ask-close aria-label="Dismiss suggestions">×</button></div>${body}`
+    askLive.hidden = false
+    renderAskControls()
+    return true
+  }
+
+  function applyAskAutocomplete(item, {keepFocus = true} = {}) {
+    if (!item) return
+    if (item.type === 'machine') {
+      askMachine = item.value
+      askMachineManual = true
+    } else if (item.type === 'harness') {
+      askHarness = item.value
+    }
+    if (askAcTrigger) {
+      const val = String(askText.value || '')
+      const before = val.slice(0, askAcTrigger.start)
+      const after = val.slice(askAcTrigger.end)
+      let next = ''
+      let nextPos = 0
+      if (!before.trim()) {
+        next = after.replace(/^\s+/, '')
+        nextPos = 0
+      } else if (!after.trim()) {
+        next = before.replace(/\s+$/, '') + ' '
+        nextPos = next.length
+      } else {
+        const left = before.replace(/\s+$/, '')
+        const right = after.replace(/^\s+/, '')
+        next = left + ' ' + right
+        nextPos = left.length + 1
+      }
+      askText.value = next
+      askText.setSelectionRange?.(nextPos, nextPos)
+    }
+    askPickerMode = ''
+    askAcItems = []
+    askAcIdx = 0
+    askAcTrigger = null
+    askAcDismissedKey = ''
+    askCandQuery = ''
+    askCandData = null
+    renderAskControls()
+    autosizeAsk()
+    askSend.disabled = !resolveAskPayload(askText.value).text
+    if (keepFocus) askText.focus?.()
+    scheduleAskCandidates()
+  }
+
+  function tryPromoteTrailingDirective() {
+    const val = String(askText.value || '')
+    const atM = /^@([a-zA-Z0-9._-]+)\s$/.exec(val)
+    if (atM) {
+      const word = atM[1]
+      const wl = word.toLowerCase()
+      if (wl === 'this-mac' || wl === 'local' || wl === '.') {
+        askMachine = ''
+        askMachineManual = true
+        askText.value = ''
+        return true
+      }
+      const matched = resolveKnownMachine(word)
+      if (matched) {
+        askMachine = matched
+        askMachineManual = true
+        askText.value = ''
+        return true
+      }
+    }
+    const slM = /^\/([a-zA-Z0-9_.\[\]-]+)\s$/.exec(val)
+    if (slM) {
+      const word = slM[1]
+      const wl = word.toLowerCase()
+      const choices = effectiveHarnessChoices()
+      const exact = choices.find((c) => c.toLowerCase() === wl)
+      const prefs = choices.filter((c) => c.toLowerCase().startsWith(wl))
+      const matched = exact || (prefs.length === 1 ? prefs[0] : '') || (DEFAULT_HARNESS_CHOICES.includes(wl) ? wl : '')
+      if (matched) {
+        askHarness = matched
+        askText.value = ''
+        return true
+      }
+    }
+    return false
   }
 
   function candMeta(c) {
@@ -2014,6 +2549,7 @@
   }
 
   function renderAskCandidates() {
+    if (askPickerMode || askAcItems.length > 0) return
     const text = askText.value.trim()
     if (!text || (!askCandLoading && !askCandData)) {
       askLive.hidden = true
@@ -2060,28 +2596,14 @@
   }
 
   async function fetchAskCandidates(rawText, seq) {
-    const parsed = parseAskDirectives(rawText)
-    const text = parsed.text
-    const dflt = splitHarnessSpec(effectiveDefaultHarness())
-    const harness = parsed.harness
-    let profile = parsed.profile
-    if (harness && !profile) {
-      if (harness === dflt.kind && dflt.profile) profile = dflt.profile
-      else if (serverConfig.defaults[harness]) profile = serverConfig.defaults[harness]
-    }
-    const machine = parsed.machine || effectiveDefaultMachineScope()
-    const payload = {text}
-    if (harness) {
-      payload.harness = harness
-      if (profile) payload.profile = profile
-    }
-    if (machine) payload.machine = machine
+    const {payload} = resolveAskPayload(rawText)
+    const cacheKey = askCacheKey(rawText)
     try {
       const res = await api('/api/candidates', payload)
       if (seq !== askCandSeq) return null
       askCandLoading = false
       askCandData = res
-      askCandQuery = rawText
+      askCandQuery = cacheKey
       askCandIdx = 0
       askCandManualPick = false
       renderAskCandidates()
@@ -2097,8 +2619,9 @@
 
   function scheduleAskCandidates() {
     clearTimeout(askCandTimer)
+    if (askPickerMode || askAcItems.length > 0) return
     const rawText = askText.value.trim()
-    const {text} = parseAskDirectives(rawText)
+    const {text} = resolveAskPayload(rawText)
     if (text.length < 3) {
       clearAskCandidates()
       return
@@ -2115,6 +2638,14 @@
     if (!action || !action.type) return false
     const clean = String(label || '').replace(/^→\s*/, '')
     askText.value = ''
+    askHarness = ''
+    askMachine = effectiveDefaultMachineScope()
+    askMachineManual = false
+    askPickerMode = ''
+    askAcItems = []
+    askAcTrigger = null
+    askAcDismissedKey = ''
+    renderAskControls()
     autosizeAsk()
     askSend.disabled = true
     clearAskCandidates()
@@ -2156,9 +2687,99 @@
     }
   }
 
+  // Keep #askText focused on mobile taps inside #askLive / #askTokens / #askMachineBtn
+  askLive.addEventListener('mousedown', (e) => {
+    if (e.target.closest?.('button')) e.preventDefault()
+  })
+  askTokens?.addEventListener('mousedown', (e) => {
+    if (e.target.closest?.('button')) e.preventDefault()
+  })
+  askMachineBtn?.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+  })
+
+  askMachineBtn?.addEventListener('click', (e) => {
+    e.stopPropagation?.()
+    if (askPickerMode === 'machine') {
+      closeAskAutocomplete(false)
+      scheduleAskCandidates()
+      return
+    }
+    clearTimeout(askCandTimer)
+    askCandSeq++
+    askPickerMode = 'machine'
+    askAcIdx = 0
+    renderAskAutocomplete()
+  })
+
+  askTokens?.addEventListener('click', (e) => {
+    if (e.target.closest?.('[data-ask-clear-machine]')) {
+      e.stopPropagation?.()
+      askMachine = ''
+      askMachineManual = true
+      askCandQuery = ''
+      askCandData = null
+      if (askPickerMode === 'machine') closeAskAutocomplete(false)
+      renderAskControls()
+      askSend.disabled = !resolveAskPayload(askText.value).text
+      scheduleAskCandidates()
+      return
+    }
+    if (e.target.closest?.('[data-ask-pick-machine]')) {
+      e.stopPropagation?.()
+      if (askPickerMode === 'machine') {
+        closeAskAutocomplete(false)
+        scheduleAskCandidates()
+      } else {
+        clearTimeout(askCandTimer)
+        askCandSeq++
+        askPickerMode = 'machine'
+        askAcIdx = 0
+        renderAskAutocomplete()
+      }
+      return
+    }
+    if (e.target.closest?.('[data-ask-clear-harness]')) {
+      e.stopPropagation?.()
+      askHarness = ''
+      askCandQuery = ''
+      askCandData = null
+      if (askPickerMode === 'harness') closeAskAutocomplete(false)
+      renderAskControls()
+      askSend.disabled = !resolveAskPayload(askText.value).text
+      scheduleAskCandidates()
+      return
+    }
+    if (e.target.closest?.('[data-ask-pick-harness]')) {
+      e.stopPropagation?.()
+      if (askPickerMode === 'harness') {
+        closeAskAutocomplete(false)
+        scheduleAskCandidates()
+      } else {
+        clearTimeout(askCandTimer)
+        askCandSeq++
+        askPickerMode = 'harness'
+        askAcIdx = 0
+        renderAskAutocomplete()
+      }
+    }
+  })
+
   askLive.addEventListener('click', (e) => {
     if (e.target.closest('[data-ask-close]')) {
-      clearAskCandidates()
+      if (askPickerMode || askAcItems.length > 0) {
+        closeAskAutocomplete(true)
+        scheduleAskCandidates()
+      } else {
+        clearAskCandidates()
+      }
+      return
+    }
+    const acRow = e.target.closest('[data-ask-ac]')
+    if (acRow) {
+      const idx = Number(acRow.dataset.askAc)
+      const item = askAcItems[idx]
+      if (item) applyAskAutocomplete(item, {keepFocus: true})
       return
     }
     const row = e.target.closest('[data-ask-cand]')
@@ -2171,11 +2792,59 @@
   })
 
   askText.addEventListener('input', () => {
+    if (askText.value !== askAcDismissedKey) askAcDismissedKey = ''
+    askPickerMode = ''
+    if (tryPromoteTrailingDirective()) {
+      renderAskControls()
+    }
     autosizeAsk()
-    askSend.disabled = !askText.value.trim()
+    askSend.disabled = !resolveAskPayload(askText.value).text
+    if (renderAskAutocomplete()) {
+      clearTimeout(askCandTimer)
+      askCandSeq++
+      askCandLoading = false
+      return
+    }
     scheduleAskCandidates()
   })
   askText.addEventListener('keydown', (e) => {
+    if (!askLive.hidden && askAcItems.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        askAcIdx = (askAcIdx + 1) % askAcItems.length
+        renderAskAutocomplete()
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        askAcIdx = (askAcIdx - 1 + askAcItems.length) % askAcItems.length
+        renderAskAutocomplete()
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing)) {
+        e.preventDefault()
+        applyAskAutocomplete(askAcItems[askAcIdx] || askAcItems[0], {keepFocus: true})
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closeAskAutocomplete(true)
+        return
+      }
+    }
+    if (e.key === 'Backspace' && !askText.value && (askHarness || askMachine)) {
+      e.preventDefault()
+      if (askHarness) {
+        askHarness = ''
+      } else {
+        askMachine = ''
+        askMachineManual = true
+      }
+      askCandQuery = ''
+      askCandData = null
+      renderAskControls()
+      return
+    }
     const ranked = (askCandData?.ranked || []).slice(0, 5)
     if (!askLive.hidden && ranked.length) {
       if (e.key === 'ArrowDown') {
@@ -2214,8 +2883,8 @@
       if (path) {
         askText.value = (askText.value ? askText.value.trimEnd() + ' ' : '') + path + ' '
         autosizeAsk()
-        askSend.disabled = !askText.value.trim()
-        askText.focus()
+        askSend.disabled = !resolveAskPayload(askText.value).text
+        askText.focus?.()
         scheduleAskCandidates()
         toast('Attached ' + leaf(path))
       }
@@ -2225,10 +2894,15 @@
   }
   $('ask').addEventListener('submit', async (e) => {
     e.preventDefault()
+    if (!askLive.hidden && askAcItems.length && askAcTrigger) {
+      applyAskAutocomplete(askAcItems[askAcIdx] || askAcItems[0], {keepFocus: true})
+      return
+    }
     const text = askText.value.trim()
-    if (!parseAskDirectives(text).text) return
+    if (!resolveAskPayload(text).text) return
+    const cacheKey = askCacheKey(text)
 
-    if (askCandData && askCandQuery === text) {
+    if (askCandData && askCandQuery === cacheKey) {
       const ranked = (askCandData.ranked || []).slice(0, 5)
       if (askCandManualPick && ranked[askCandIdx]?.action) {
         await executeCandidateAction(ranked[askCandIdx].action, ranked[askCandIdx].label)
@@ -2367,6 +3041,10 @@
       disarmMenuClose()
     }
     if (!target.closest('#sSwitcher') && !target.closest('#sTitleBtn')) $('sSwitcher').hidden = true
+    if ((askPickerMode || askAcItems.length > 0) && !target.closest('#askLive') && !target.closest('#askMachineBtn') && !target.closest('#askTokens') && !target.closest('#ask')) {
+      closeAskAutocomplete(true)
+      scheduleAskCandidates()
+    }
 
     const closeBtn = target.closest('[data-close-pane]')
     if (closeBtn) {
@@ -2425,7 +3103,7 @@
     }
     const fm = target.closest('[data-fmachine]')
     if (fm) {
-      filterMachine = fm.dataset.fmachine
+      filterMachine = filterMachine === fm.dataset.fmachine && fm.dataset.fmachine !== 'all' ? 'all' : fm.dataset.fmachine
       render()
       return
     }
@@ -2446,6 +3124,23 @@
       void openNewSheet(nt.dataset.newtab)
       return
     }
+    const pm = target.closest('[data-pick-machine]')
+    if (pm) {
+      selectedNewMachine = pm.dataset.pickMachine
+      selectedNewMachineManual = true
+      selectedFolder = ''
+      foldersCache = []
+      const prevQ = $('newSheetBody').querySelector?.('#nsFolderQuery')?.value || ''
+      renderNewSheet()
+      void loadNewSheetFolders(prevQ)
+      return
+    }
+    const rm = target.closest('[data-resume-machine]')
+    if (rm) {
+      selectedResumeMachine = rm.dataset.resumeMachine
+      renderNewSheet()
+      return
+    }
     const pf = target.closest('[data-pick-folder]')
     if (pf) {
       selectedFolder = pf.dataset.pickFolder
@@ -2461,10 +3156,11 @@
     }
     const ri = target.closest('[data-resume-idx]')
     if (ri) {
-      const s = recentSessions[Number(ri.dataset.resumeIdx)]
+      const raw = recentSessions[Number(ri.dataset.resumeIdx)]
+      const s = raw ? normSession(raw) : null
       if (s) {
         $('newSheet').hidden = true
-        toast(`Resuming ${s.title || leaf(s.cwd)}…`)
+        toast(`Resuming ${s.title || leaf(s.cwd)}${s.machine ? ` on @${s.machine}` : ''}…`)
         await api('/api/resume', {
           cwd: s.cwd,
           kind: s.kind,
