@@ -443,7 +443,7 @@ export function scorePostHeuristic(post: FeedPostView, sub: FeedSubscriberProfil
       return {tier: 'urgent', scoreBp: 17500, reason: post.kind, source: 'heuristic'}
     }
     if (post.kind === 'review' || post.kind === 'blocker') {
-      const hasVisual = post.media.some((m) => m.kind === 'image' || m.kind === 'video')
+      const hasVisual = post.media.some((m) => m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')
       return {
         tier: post.kind === 'blocker' || hasVisual ? 'urgent' : 'queue',
         scoreBp: post.kind === 'blocker' ? 16500 : hasVisual ? 15000 : 11500,
@@ -451,7 +451,7 @@ export function scorePostHeuristic(post: FeedPostView, sub: FeedSubscriberProfil
         source: 'heuristic',
       }
     }
-    if (post.media.some((m) => m.kind === 'image' || m.kind === 'video')) {
+    if (post.media.some((m) => m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')) {
       return {tier: 'queue', scoreBp: 10500, reason: 'media preview', source: 'heuristic'}
     }
     if (USER_ASK_RE.test(postText)) {
@@ -511,9 +511,9 @@ export function passiveHeuristicJudgments(turnText: string, media: readonly Feed
   if (trimmed.length < 24 && media.length === 0) {
     return {pDecision: 0, pReview: 0, pSignal: 0, pCovered: alreadyCovered ? 9000 : 0}
   }
-  const hasVisual = media.some((m) => m.kind === 'image' || m.kind === 'video')
+  const hasVisual = media.some((m) => m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')
   const asksUser = USER_ASK_RE.test(trimmed) || (trimmed.includes('?') && /\b(?:should|would|which|prefer|want|ok|okay|accept|fix|ship)\b/i.test(trimmed))
-  const reviewCue = hasVisual && /\b(?:judge|review|look|check|compare|side-by-side|preview|watch|inspect|for you|for tom|v2|render|crop)\b/i.test(trimmed)
+  const reviewCue = hasVisual && /\b(?:judge|review|look|check|compare|side-by-side|preview|watch|listen|hear|inspect|for you|for tom|v2|render|crop|audio|voice|track|mix)\b/i.test(trimmed)
   const signalCue = CROSS_AGENT_RE.test(trimmed)
   return {
     pDecision: asksUser ? 8200 : 1500,
@@ -523,16 +523,22 @@ export function passiveHeuristicJudgments(turnText: string, media: readonly Feed
   }
 }
 
+const TITLE_NOISE_RE =
+  /^(?:[⎿❯›⏵✻✽✶✳✢]|Allowed by auto mode|\[exited with code|\[reflex feed:|Bash\(|Read\(|Edit\(|Write\(|Running in the background|Worked for \d|Baked for \d)/i
+
 export function summarizeTurnTitle(turnText: string, project: string, kind: FeedKind, media: readonly FeedMedia[]): string {
-  const lines = turnText
+  const rawLines = turnText
     .split('\n')
     .map((l) => l.replace(/^[•⏺●*\-#>\s]+/, '').trim())
-    .filter((l) => l.length >= 6 && !/^[-─━═_│┃┌┐└┘├┤┬┴┼]+$/.test(l))
-  for (const l of lines) {
+    .filter((l) => l.length >= 6 && !/^[-─━═_│┃┌┐└┘├┤┬┴┼]+$/.test(l) && !TITLE_NOISE_RE.test(l))
+  // Skip a leading truncated mid-sentence tail fragment (e.g. "end-to-end." or "d")
+  const lines = rawLines.filter((l, idx) => !(idx === 0 && rawLines.length > 1 && (/^[a-z]/.test(l) || l.length < 18)))
+  const candidates = lines.length > 0 ? lines : rawLines
+  for (const l of candidates) {
     if (kind === 'decision' && (l.includes('?') || USER_ASK_RE.test(l))) return clip(l, 96)
     if (kind === 'review' && (l.includes('.') || /video|image|preview|shot|compare|crop/i.test(l))) return clip(l, 96)
   }
-  if (lines[0]) return clip(lines[0], 96)
+  if (candidates[0]) return clip(candidates[0], 96)
   if (media[0]) return `${project ? project + ': ' : ''}Review ${media[0].displayPath}`
   return `${project || 'Agent'} ${kind}`
 }

@@ -227,6 +227,160 @@ const deliveryHeld = () =>
 const brokenUnbounded = deliveryRule('unbounded_nudges')
 const brokenPopKeeps = deliveryRule('pop_keeps_unread')
 
+// -----------------------------------------------------------------------------
+// 4. Cross-Mac CRDT feed sync merge (clock-skew-safe monotonic status join)
+// -----------------------------------------------------------------------------
+
+const TIME_ORDERS = ['older', 'equal', 'newer'] as const
+
+function syncMergeFun(bug?: 'resurrect_closed' | 'ignore_remote_close' | 'churn_equal') {
+  return fun('feed sync merge')
+    .inputs({
+      localStatus: oneOf(...STATUSES),
+      remoteStatus: oneOf(...STATUSES),
+      timeOrder: oneOf(...TIME_ORDERS),
+    })
+    .returns(({localStatus, remoteStatus, timeOrder}) => {
+      const same = localStatus.is('open').and(remoteStatus.is('open'))
+        .or(localStatus.is('dismissed').and(remoteStatus.is('dismissed')))
+        .or(localStatus.is('resolved').and(remoteStatus.is('resolved')))
+        .or(localStatus.is('superseded').and(remoteStatus.is('superseded')))
+      const localTerm = localStatus.is('dismissed').or(localStatus.is('resolved')).or(localStatus.is('superseded'))
+      const remoteTerm = remoteStatus.is('dismissed').or(remoteStatus.is('resolved')).or(remoteStatus.is('superseded'))
+      const remoteHigherRank = remoteStatus
+        .is('superseded')
+        .and(localStatus.is('superseded').not())
+        .or(remoteStatus.is('resolved').and(localStatus.is('open').or(localStatus.is('dismissed'))))
+        .or(remoteStatus.is('dismissed').and(localStatus.is('open')))
+
+      const alwaysTrue = timeOrder.is('older').or(timeOrder.is('older').not())
+      const alwaysFalse = alwaysTrue.not()
+
+      const takeRemote =
+        bug === 'churn_equal'
+          ? alwaysTrue
+          : bug === 'resurrect_closed'
+            ? timeOrder.is('newer')
+            : bug === 'ignore_remote_close'
+              ? alwaysFalse
+              : same.and(timeOrder.is('newer'))
+                  .or(same.not().and(remoteTerm).and(localTerm.not()))
+                  .or(
+                    same.not()
+                      .and(localTerm.and(remoteTerm).or(localTerm.not().and(remoteTerm.not())))
+                      .and(timeOrder.is('newer').or(timeOrder.is('equal').and(remoteHigherRank))),
+                  )
+
+      const mergedOpen = takeRemote.and(remoteStatus.is('open')).or(takeRemote.not().and(localStatus.is('open')))
+      const mergedDismissed = takeRemote.and(remoteStatus.is('dismissed')).or(takeRemote.not().and(localStatus.is('dismissed')))
+      const mergedResolved = takeRemote.and(remoteStatus.is('resolved')).or(takeRemote.not().and(localStatus.is('resolved')))
+      const mergedSuperseded = takeRemote.and(remoteStatus.is('superseded')).or(takeRemote.not().and(localStatus.is('superseded')))
+      const mergedTerminal = mergedDismissed.or(mergedResolved).or(mergedSuperseded)
+      return {takeRemote, mergedOpen, mergedDismissed, mergedResolved, mergedSuperseded, mergedTerminal}
+    })
+}
+
+const syncMerge = syncMergeFun()
+
+const closedNeverReopens = syncMerge.law(
+  'sync_closed_never_reopens: terminal statuses (resolved/dismissed/superseded) are never resurrected back to open',
+  ({localStatus, remoteStatus}) => [
+    localStatus.is('dismissed').or(localStatus.is('resolved')).or(localStatus.is('superseded'))
+      .or(remoteStatus.is('dismissed').or(remoteStatus.is('resolved')).or(remoteStatus.is('superseded'))),
+  ],
+  ({mergedTerminal, mergedOpen}) => mergedTerminal.and(mergedOpen.not()),
+)
+
+const remoteCloseWins = syncMerge.law(
+  'sync_remote_close_closes_open: a remote resolved/dismissed/superseded status always closes a local open post',
+  ({localStatus, remoteStatus}) => [
+    localStatus.is('open'),
+    remoteStatus.is('dismissed').or(remoteStatus.is('resolved')).or(remoteStatus.is('superseded')),
+  ],
+  ({takeRemote, mergedTerminal}) => takeRemote.and(mergedTerminal),
+)
+
+const equalSameNoChurn = syncMerge.law(
+  'sync_equal_same_idempotent: syncing identical status and timestamp causes zero churn (prevents sync loops)',
+  ({localStatus, remoteStatus, timeOrder}) => [
+    localStatus.is('open').and(remoteStatus.is('open'))
+      .or(localStatus.is('dismissed').and(remoteStatus.is('dismissed')))
+      .or(localStatus.is('resolved').and(remoteStatus.is('resolved')))
+      .or(localStatus.is('superseded').and(remoteStatus.is('superseded'))),
+    timeOrder.is('equal'),
+  ],
+  ({takeRemote}) => takeRemote.not(),
+)
+
+const syncMergeHeld = () =>
+  syncMerge.compare(({localStatus, remoteStatus, timeOrder}) => {
+    const r = FP.decideFeedSyncMerge({
+      localStatus: localStatus as FP.FeedPostStatus,
+      remoteStatus: remoteStatus as FP.FeedPostStatus,
+      timeOrder: timeOrder as FP.SyncTimeOrder,
+    })
+    return {
+      takeRemote: r.takeRemote,
+      mergedOpen: r.status === 'open',
+      mergedDismissed: r.status === 'dismissed',
+      mergedResolved: r.status === 'resolved',
+      mergedSuperseded: r.status === 'superseded',
+      mergedTerminal: FP.isTerminalFeedStatus(r.status),
+    }
+  })
+
+// -----------------------------------------------------------------------------
+// 5. Distributed multi-Mac nudge ownership gate
+// -----------------------------------------------------------------------------
+
+function distributedNudgeFun(bug?: 'nudge_remote_mac' | 'nudge_closed' | 'nudge_passive' | 'repeat_nudge') {
+  return fun('distributed nudge gate')
+    .inputs({
+      ownsPane: bool,
+      isOpen: bool,
+      isExplicitPost: bool,
+      isAlreadyNudged: bool,
+      isActionableUrgent: bool,
+    })
+    .returns(({ownsPane, isOpen, isExplicitPost, isAlreadyNudged, isActionableUrgent}) => {
+      const alwaysTrue = ownsPane.or(ownsPane.not())
+      const okOwner = bug === 'nudge_remote_mac' ? alwaysTrue : ownsPane
+      const okOpen = bug === 'nudge_closed' ? alwaysTrue : isOpen
+      const okExplicit = bug === 'nudge_passive' ? alwaysTrue : isExplicitPost
+      const okFresh = bug === 'repeat_nudge' ? alwaysTrue : isAlreadyNudged.not()
+      return {shouldNudge: okOwner.and(okOpen).and(okExplicit).and(okFresh).and(isActionableUrgent)}
+    })
+}
+
+const distributedNudge = distributedNudgeFun()
+
+const remoteMacNeverNudges = distributedNudge.law(
+  'remote_mac_never_nudges: a Mac never sends an idle PTY nudge to a pane owned by another Mac',
+  ({ownsPane}) => [ownsPane.not()],
+  ({shouldNudge}) => shouldNudge.not(),
+)
+
+const closedPostNeverNudges = distributedNudge.law(
+  'closed_post_never_nudges: resolved, dismissed, or superseded posts never nudge an idle agent',
+  ({isOpen}) => [isOpen.not()],
+  ({shouldNudge}) => shouldNudge.not(),
+)
+
+const passivePostNeverNudges = distributedNudge.law(
+  'passive_post_never_nudges: passively extracted posts never send unsolicited PTY nudges',
+  ({isExplicitPost}) => [isExplicitPost.not()],
+  ({shouldNudge}) => shouldNudge.not(),
+)
+
+const nudgeNeverRepeats = distributedNudge.law(
+  'nudge_never_repeats: the same post never nudges the same agent twice',
+  ({isAlreadyNudged}) => [isAlreadyNudged],
+  ({shouldNudge}) => shouldNudge.not(),
+)
+
+const distributedNudgeHeld = () =>
+  distributedNudge.compare((inp) => ({shouldNudge: FP.decideDistributedNudge(inp as FP.DistributedNudgeInput)}))
+
 void max
 
 export const entries: Entry[] = [
@@ -281,5 +435,59 @@ export const entries: Entry[] = [
       },
     ],
     held: [{against: 'FP.stepAgentDelivery (rule.compare)', run: deliveryHeld}],
+  },
+  {
+    area: 'for you cross-mac sync',
+    decisions: [closedNeverReopens, remoteCloseWins, equalSameNoChurn],
+    broken: [
+      {
+        what: 'resurrecting a resolved post when peer clock is slightly ahead',
+        decision: syncMergeFun('resurrect_closed').law(
+          closedNeverReopens.name,
+          ({localStatus, remoteStatus}) => [
+            localStatus.is('dismissed').or(localStatus.is('resolved')).or(localStatus.is('superseded'))
+              .or(remoteStatus.is('dismissed').or(remoteStatus.is('resolved')).or(remoteStatus.is('superseded'))),
+          ],
+          ({mergedTerminal, mergedOpen}) => mergedTerminal.and(mergedOpen.not()),
+        ),
+      },
+      {
+        what: 'ignoring a remote resolved/dismissed status',
+        decision: syncMergeFun('ignore_remote_close').law(
+          remoteCloseWins.name,
+          ({localStatus, remoteStatus}) => [
+            localStatus.is('open'),
+            remoteStatus.is('dismissed').or(remoteStatus.is('resolved')).or(remoteStatus.is('superseded')),
+          ],
+          ({takeRemote, mergedTerminal}) => takeRemote.and(mergedTerminal),
+        ),
+      },
+      {
+        what: 'churning on equal identical sync states (sync loop)',
+        decision: syncMergeFun('churn_equal').law(
+          equalSameNoChurn.name,
+          ({localStatus, remoteStatus, timeOrder}) => [
+            localStatus.is('open').and(remoteStatus.is('open'))
+              .or(localStatus.is('dismissed').and(remoteStatus.is('dismissed')))
+              .or(localStatus.is('resolved').and(remoteStatus.is('resolved')))
+              .or(localStatus.is('superseded').and(remoteStatus.is('superseded'))),
+            timeOrder.is('equal'),
+          ],
+          ({takeRemote}) => takeRemote.not(),
+        ),
+      },
+    ],
+    held: [{against: 'FP.decideFeedSyncMerge (fun.compare, every combination)', run: syncMergeHeld, exhaustive: true}],
+  },
+  {
+    area: 'for you distributed nudge gate',
+    decisions: [remoteMacNeverNudges, closedPostNeverNudges, passivePostNeverNudges, nudgeNeverRepeats],
+    broken: [
+      {what: 'peer Mac nudging a remote Mac pane', decision: distributedNudgeFun('nudge_remote_mac').law(remoteMacNeverNudges.name, ({ownsPane}) => [ownsPane.not()], ({shouldNudge}) => shouldNudge.not())},
+      {what: 'nudging an agent about a resolved post', decision: distributedNudgeFun('nudge_closed').law(closedPostNeverNudges.name, ({isOpen}) => [isOpen.not()], ({shouldNudge}) => shouldNudge.not())},
+      {what: 'sending unsolicited PTY nudges for passive posts', decision: distributedNudgeFun('nudge_passive').law(passivePostNeverNudges.name, ({isExplicitPost}) => [isExplicitPost.not()], ({shouldNudge}) => shouldNudge.not())},
+      {what: 'nudging the same agent twice for the same post', decision: distributedNudgeFun('repeat_nudge').law(nudgeNeverRepeats.name, ({isAlreadyNudged}) => [isAlreadyNudged], ({shouldNudge}) => shouldNudge.not())},
+    ],
+    held: [{against: 'FP.decideDistributedNudge (fun.compare, every combination)', run: distributedNudgeHeld, exhaustive: true}],
   },
 ]

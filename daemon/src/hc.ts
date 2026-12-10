@@ -138,12 +138,21 @@ export function agentOf(t: J): Agent {
 // What the core listed: its agents, the machines whose line is down right
 // now (their terminals are left out, not gone: keep them a while), and every
 // machine configured on the core with its connection state.
-export type MachineStatus = {name: string; state: string}
+export type MachineStatus = {name: string; state: string; host?: string; temporary?: boolean}
 export type Listed = {agents: Agent[]; down: string[]; machines: MachineStatus[]}
 
 const machinesOf = (xs: J[]): MachineStatus[] =>
   xs
-    .map((x) => ({name: Js.textAt(x, 'name'), state: Js.textAt(x, 'state')}))
+    .map((x) => {
+      const host = Js.textAt(x, 'host')
+      const temporary = Js.asBool(Js.get(x, 'temporary'))
+      return {
+        name: Js.textAt(x, 'name'),
+        state: Js.textAt(x, 'state'),
+        ...(host ? {host} : {}),
+        ...(temporary ? {temporary: true} : {}),
+      }
+    })
     .filter((x) => !isEmpty(x.name))
 
 const downOf = (xs: J[]) => xs.filter((x) => Js.textAt(x, 'state') !== 'connected').map((x) => Js.textAt(x, 'name'))

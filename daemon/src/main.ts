@@ -14,6 +14,7 @@ import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
+import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
@@ -388,6 +389,7 @@ export class Daemon {
   private pollWakeTimer: ReturnType<typeof setTimeout> | null = null
   private rawAgents: Agent[] = []
   private knownMachineNames: string[] = []
+  private coreMachines: Hc.MachineStatus[] = []
   private machineStates: Record<string, string> = {}
   private lastPollOk = false
   private recentActionAt = new Map<string, number>()
@@ -432,6 +434,8 @@ export class Daemon {
       home: cfg.home,
       data: cfg.data,
       agents: () => this.rawAgents,
+      peers: () => this.coreMachines,
+      syncPeer: (peerName, payloadJson) => this.syncFeedWithPeer(peerName, payloadJson),
       callDecision: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       decisionOpts: () => decisionOpts(this.cfg),
       prompt: async (pane, text) => {
@@ -962,6 +966,7 @@ export class Daemon {
               const am = Herdr.machine(a.pane)
               if (am) seen.add(am)
             }
+            this.coreMachines = c.v.machines
             this.machineStates = nextStates
           }
           this.knownMachineNames = [...seen]
@@ -1030,11 +1035,13 @@ export class Daemon {
     const csRes = await Hc.listMachineStatuses(this.cfg.core)
     const cs = csRes.ok ? csRes.v.map((m) => m.name) : []
     if (csRes.ok) {
+      this.coreMachines = csRes.v
       const nextStates: Record<string, string> = {}
       for (const m of csRes.v) {
         if (m.state) nextStates[m.name] = m.state
       }
       this.machineStates = nextStates
+      this.feed.schedulePeerSync()
     }
     let there = ''
     const ms = [...new Set([...hs, ...cs])]
@@ -1109,6 +1116,7 @@ export class Daemon {
     const seen = new Set<string>(coreRes.ok ? [] : this.knownMachineNames)
     for (const m of hs) seen.add(m)
     if (coreRes.ok) {
+      this.coreMachines = coreRes.v
       const nextStates: Record<string, string> = {}
       for (const m of coreRes.v) {
         seen.add(m.name)
@@ -1323,6 +1331,38 @@ export class Daemon {
     // The phone's terminal (xterm.js) is vendored with its version in each
     // file's name, so the phone keeps it; the page itself is always fresh.
     return Http.responseWith(200, Http.contentType(name), name.startsWith('xterm-') ? 'public, max-age=31536000, immutable' : 'no-store', r.v)
+  }
+
+  private async syncFeedWithPeer(peerName: string, payloadJson: string): Promise<string> {
+    if (!peerName || this.closed) return ''
+    const gzB64 = gzipSync(Buffer.from(payloadJson, 'utf8')).toString('base64')
+    const py = [
+      'import base64,gzip,os,socket,sys',
+      'p=os.path.join(os.path.expanduser("~"),"Library","Application Support","Reflex","feed.sock")',
+      'if not os.path.exists(p): sys.exit(2)',
+      'd=gzip.decompress(base64.b64decode(sys.argv[1]))',
+      's=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.settimeout(8);s.connect(p)',
+      's.sendall(d+b"\\n");s.shutdown(socket.SHUT_WR)',
+      'chunks=[]',
+      'while True:',
+      '  b=s.recv(65536)',
+      '  if not b: break',
+      '  chunks.append(b)',
+      's.close()',
+      'sys.stdout.buffer.write(gzip.compress(b"".join(chunks)))',
+    ].join('\n')
+    const pyB64 = Buffer.from(py, 'utf8').toString('base64')
+    const line = `python3 -c 'import base64;exec(base64.b64decode("${pyB64}"))' '${gzB64}'`
+    const params = Js.obj([Js.kv('on', Js.str(peerName)), Js.kv('line', Js.str(line)), Js.kv('timeout', '10')])
+    const res = await Hc.call(this.cfg.core, 'machine.exec', params, 12_000)
+    if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return ''
+    const outB64 = Js.textAt(res.v, 'stdout')
+    if (!outB64) return ''
+    try {
+      return gunzipSync(Buffer.from(outB64, 'base64')).toString('utf8').trim()
+    } catch {
+      return ''
+    }
   }
 
   private async resolveMediaFile(filePath: string, machine: string): Promise<string | null> {
@@ -1579,8 +1619,8 @@ export class Daemon {
         } catch {}
         const res = await this.feed.replyToPost(String(parsed.id ?? ''), {
           author: typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim() : 'user',
-          body: typeof parsed.body === 'string' ? parsed.body : '',
-          choiceKey: typeof parsed.choiceKey === 'string' ? parsed.choiceKey : undefined,
+          body: typeof parsed.body === 'string' ? parsed.body : typeof parsed.text === 'string' ? parsed.text : '',
+          choiceKey: typeof parsed.choiceKey === 'string' ? parsed.choiceKey : typeof parsed.choice === 'string' ? parsed.choice : undefined,
           resolve: parsed.resolve === undefined ? true : Boolean(parsed.resolve),
           via: 'ui',
         })

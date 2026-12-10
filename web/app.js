@@ -247,10 +247,15 @@
   let feedLoading = false
   let lastFeedRev = -1
   let feedSubTab = 'forYou' // 'forYou' | 'all' | 'resolved'
-  let feedProject = ''
   let feedDrafts = {}
   let feedSending = new Set()
   let feedExpanded = new Set()
+  let feedRepliesOpen = new Set()
+  let feedCarouselIdx = new Map() // postId -> active horizontal slide index
+  let feedMounted = false
+  let feedMuted = true
+  let feedActiveReelId = ''
+  let feedObserver = null
 
   // Desktops (Voxl) state
   let desktops = []
@@ -469,7 +474,7 @@
   }
 
   function setThemeColor() {
-    const color = openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
+    const color = openPane ? termTheme()[0] : activeTab === 'feed' && authed ? '#060609' : isDark() ? '#0b0b0d' : '#f4f4f6'
     $('themeColor').content = color
     $('themeColorLight').content = color
   }
@@ -748,7 +753,7 @@
     }
     try {
       const res = await api('/api/feed?scope=user&limit=80')
-      if (res && res.ok && Array.isArray(res.posts)) {
+      if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.all) || Array.isArray(res.posts))) {
         feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
@@ -758,14 +763,43 @@
     if (activeTab === 'feed') render()
   }
 
-  function applyLocalPostStatus(postId, status) {
-    if (!feedData || !Array.isArray(feedData.posts)) return
-    const p = feedData.posts.find((x) => x.id === postId)
-    if (p) {
-      p.status = status
-      p.updatedAt = Date.now()
+  function feedLists() {
+    if (!feedData) return {forYou: [], all: [], resolved: []}
+    if (Array.isArray(feedData.forYou) || Array.isArray(feedData.all)) {
+      return {
+        forYou: Array.isArray(feedData.forYou) ? feedData.forYou : [],
+        all: Array.isArray(feedData.all) ? feedData.all : [],
+        resolved: Array.isArray(feedData.resolved) ? feedData.resolved : [],
+      }
     }
-    feedData.open = feedData.posts.filter((x) => x.status === 'open').length
+    const posts = Array.isArray(feedData.posts) ? feedData.posts : []
+    const open = posts.filter((p) => p.status === 'open')
+    return {
+      forYou: open.filter((p) => (p.userUrgency || p.userTier) !== 'ignore'),
+      all: open,
+      resolved: posts.filter((p) => p.status !== 'open'),
+    }
+  }
+
+  function applyLocalPostStatus(postId, status) {
+    if (!feedData) return
+    let moved = null
+    for (const key of ['forYou', 'all', 'posts']) {
+      if (!Array.isArray(feedData[key])) continue
+      const idx = feedData[key].findIndex((x) => x.id === postId)
+      if (idx >= 0) {
+        const p = feedData[key][idx]
+        p.status = status
+        p.updatedAt = Date.now()
+        moved = p
+        if (key !== 'posts') feedData[key].splice(idx, 1)
+      }
+    }
+    if (moved && Array.isArray(feedData.resolved) && !feedData.resolved.some((x) => x.id === postId)) {
+      feedData.resolved.unshift(moved)
+    }
+    const lists = feedLists()
+    feedData.open = lists.forYou.length
   }
 
   async function replyToFeedPost(postId, text, choiceKey = '') {
@@ -777,8 +811,8 @@
     try {
       const res = await api('/api/feed/reply', {
         id: postId,
-        text: body,
-        choice: choiceKey || undefined,
+        body,
+        choiceKey: choiceKey || undefined,
         author: 'user',
         resolve: true,
       })
@@ -986,6 +1020,10 @@
     $('tabbar').hidden = !authed
     $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane
     $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
+    const inFeed = Boolean(authed && activeTab === 'feed' && !openPane)
+    document.documentElement.classList.toggle('feed-snap', inFeed)
+    document.documentElement.classList.toggle('feed-mode', inFeed)
+    setThemeColor()
     const qsCount = state ? state.inbox.filter(asks).length : 0
     const badge = $('tabNeedsBadge')
     badge.hidden = qsCount === 0
@@ -1775,14 +1813,67 @@
     return h
   }
 
+  function renderInlineMd(raw) {
+    // Escape HTML first, then protect inline code spans before applying emphasis/links.
+    const codes = []
+    let s = esc(raw).replace(/`([^`\n]+)`/g, (_, code) => {
+      const idx = codes.push(`<code class="md-code">${code}</code>`) - 1
+      return `\u0000C${idx}\u0000`
+    })
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, '$1<em>$2</em>')
+    return s.replace(/\u0000C(\d+)\u0000/g, (_, i) => codes[Number(i)] || '')
+  }
+
+  function renderFeedMd(raw) {
+    const lines = String(raw || '').split('\n')
+    const out = []
+    let inFence = false
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('```')) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence) {
+        out.push(`<span class="md-fence">${esc(line)}</span>`)
+        continue
+      }
+      const hm = /^#{1,6}\s+(.+)$/.exec(trimmed)
+      if (hm) {
+        out.push(`<strong class="md-h">${renderInlineMd(hm[1])}</strong>`)
+        continue
+      }
+      if (trimmed.startsWith('> ')) {
+        out.push(`<span class="md-quote">${renderInlineMd(trimmed.slice(2))}</span>`)
+        continue
+      }
+      const bm = /^([ \t]*)[-*]\s+(.+)$/.exec(line)
+      if (bm) {
+        out.push(`${esc(bm[1])}• ${renderInlineMd(bm[2])}`)
+        continue
+      }
+      out.push(renderInlineMd(line))
+    }
+    return out.join('\n')
+  }
+
   function feedKindMeta(kind) {
     switch (kind) {
       case 'decision':
         return {label: 'Decision', cls: 'decision'}
+      case 'question':
+        return {label: 'Question', cls: 'decision'}
+      case 'review':
       case 'artifact':
         return {label: 'Review', cls: 'artifact'}
       case 'blocker':
-        return {label: 'Blocked', cls: 'blocker'}
+        return {label: 'Blocker', cls: 'blocker'}
+      case 'discovery':
+        return {label: 'Discovery', cls: 'handoff'}
       case 'handoff':
         return {label: 'Handoff', cls: 'handoff'}
       default:
@@ -1790,196 +1881,756 @@
     }
   }
 
-  function renderFeedCard(post) {
-    const km = feedKindMeta(post.kind)
-    const urgent = post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+  const REEL_ICONS = {
+    open: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>`,
+    reply: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
+    check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+    clock: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`,
+    thumbsDown: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>`,
+    dismiss: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+    soundOn: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+    soundOff: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
+    expand: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+    send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    play: `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14z"/></svg>`,
+    pause: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`,
+    chevL: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
+    chevR: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
+    chevUp: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
+    chevDown: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+  }
+
+  const isRichMedia = (m) => m && (m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')
+
+  function fmtMediaTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '--:--'
+    const s = Math.floor(sec)
+    const m = Math.floor(s / 60)
+    const r = s % 60
+    return `${m}:${r < 10 ? '0' : ''}${r}`
+  }
+
+  function postMediaSig(post) {
     const media = Array.isArray(post.media) ? post.media : []
-    const visuals = media.filter((m) => m.kind === 'image' || m.kind === 'video')
+    const visuals = media.filter(isRichMedia)
+    const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+    return JSON.stringify(visuals.map((m) => [m.kind, m.path, m.machine || mach]))
+  }
+
+  function postMetaSig(post) {
+    const media = Array.isArray(post.media) ? post.media : []
     const files = media.filter((m) => m.kind === 'file')
+    const visuals = media.filter(isRichMedia)
+    const replies = Array.isArray(post.replies) ? post.replies : []
+    const options = Array.isArray(post.options) ? post.options : []
+    return JSON.stringify({
+      status: post.status,
+      title: post.title,
+      body: post.body,
+      kind: post.kind,
+      authorName: post.authorName || post.author,
+      authorKind: post.authorKind,
+      authorPane: post.authorPane,
+      project: post.project,
+      machine: post.machine,
+      userUrgency: post.userUrgency || post.urgency || post.userTier,
+      userReason: post.userReason,
+      source: post.source,
+      resolvedBy: post.resolvedBy,
+      expanded: feedExpanded.has(post.id),
+      repliesOpen: feedRepliesOpen.has(post.id),
+      sending: feedSending.has(post.id),
+      muted: feedMuted,
+      visualCount: visuals.length,
+      hasPlayable: visuals.some((m) => m.kind === 'video' || m.kind === 'audio'),
+      files: files.map((f) => f.path),
+      options: options.map((o) => [o.key, o.label]),
+      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text]),
+    })
+  }
+
+  function renderReelMediaHtml(post) {
+    const km = feedKindMeta(post.kind)
+    const media = Array.isArray(post.media) ? post.media : []
+    const visuals = media.filter(isRichMedia)
+    const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+    if (!visuals.length) {
+      return `<div class="reel-backdrop kind-${km.cls}" aria-hidden="true"></div>`
+    }
+    const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), visuals.length - 1)
+    const activeItem = visuals[savedIdx]
+    const activeLabel = activeItem.displayPath || activeItem.label || leaf(activeItem.path) || activeItem.path
+    const slidesHtml = visuals
+      .map((m, idx) => {
+        const url = feedMediaUrl(m, mach)
+        const label = m.displayPath || m.label || leaf(m.path) || m.path
+        const ext = (String(m.path || '').split('.').pop() || 'AUDIO').toUpperCase().slice(0, 6)
+        let inner = ''
+        if (m.kind === 'video') {
+          inner = `<video class="feed-video" playsinline webkit-playsinline loop ${feedMuted ? 'muted' : ''} preload="metadata" src="${esc(url)}"></video>
+             <div class="reel-play-badge" aria-hidden="true">${REEL_ICONS.play}</div>`
+        } else if (m.kind === 'audio') {
+          const bars = [32, 58, 86, 46, 94, 68, 42, 98, 76, 52, 88, 60, 44, 78, 54, 34]
+            .map((h, i) => `<i style="--bh:${h}%;--bd:${(i % 6) * 0.11}s"></i>`)
+            .join('')
+          inner = `<div class="reel-audio-stage">
+              <div class="reel-audio-badge">${esc(ext)} · Audio</div>
+              <div class="reel-eq" aria-hidden="true">${bars}</div>
+              <button type="button" class="reel-audio-play" data-audio-toggle aria-label="Play or pause audio">
+                <span class="ico-play">${REEL_ICONS.play}</span>
+                <span class="ico-pause">${REEL_ICONS.pause}</span>
+              </button>
+              <div class="reel-audio-name">${esc(leaf(m.path) || label)}</div>
+              <div class="reel-audio-time" data-audio-time>0:00 / --:--</div>
+              <audio class="feed-audio" preload="metadata" src="${esc(url)}"></audio>
+            </div>`
+        } else {
+          inner = `<img class="feed-img" loading="lazy" decoding="async" src="${esc(url)}" alt="${esc(label)}" data-lightbox-src="${esc(url)}" data-lightbox-cap="${esc(m.displayPath || m.path || label)}">`
+        }
+        return `<div class="feed-slide" data-slide-idx="${idx}" data-slide-kind="${esc(m.kind)}" data-slide-label="${esc(label)}" data-slide-src="${esc(url)}">${inner}</div>`
+      })
+      .join('')
+    const navHtml =
+      visuals.length > 1
+        ? `<button type="button" class="reel-cnav prev" data-reel-cstep="-1" aria-label="Previous slide" ${savedIdx === 0 ? 'hidden' : ''}>${REEL_ICONS.chevL}</button>
+           <button type="button" class="reel-cnav next" data-reel-cstep="1" aria-label="Next slide" ${savedIdx >= visuals.length - 1 ? 'hidden' : ''}>${REEL_ICONS.chevR}</button>`
+        : ''
+    const pillHtml = `<div class="reel-media-pill" data-reel-pill="${esc(post.id)}"><span class="reel-media-name" data-reel-mname>${esc(activeLabel)}</span>${
+      visuals.length > 1 ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
+    }</div>`
+    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${navHtml}${pillHtml}`
+  }
+
+  function renderReelChromeHtml(post) {
+    const km = feedKindMeta(post.kind)
+    const urgent = post.userUrgency === 'urgent' || post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+    const media = Array.isArray(post.media) ? post.media : []
+    const visuals = media.filter(isRichMedia)
+    const files = media.filter((m) => m.kind === 'file')
+    const hasVisuals = visuals.length > 0
+    const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), Math.max(0, visuals.length - 1))
+    const activeSlide = visuals[savedIdx] || null
+    const activePlayable = activeSlide?.kind === 'video' || activeSlide?.kind === 'audio'
+    const activeExpandable = activeSlide?.kind === 'image' || activeSlide?.kind === 'video'
     const replies = Array.isArray(post.replies) ? post.replies : []
     const options = Array.isArray(post.options) ? post.options : []
     const isOpen = post.status === 'open'
     const isSending = feedSending.has(post.id)
     const bodyText = String(post.body || '').trim()
-    const isLong = bodyText.length > 260 || bodyText.split('\n').length > 5
+    const isLong = bodyText.length > (hasVisuals ? 140 : 420) || bodyText.split('\n').length > (hasVisuals ? 3 : 10)
     const expanded = feedExpanded.has(post.id)
-    const authorLogo = harnessLogoTile(post.authorKind || post.author, true)
+    const repliesOpen = feedRepliesOpen.has(post.id)
+    const authorName = post.authorName || post.author || 'Agent'
+    const authorLogo = harnessLogoTile(post.authorKind || authorName, true)
     const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+    const ts = post.updatedAt || post.at || post.createdAt || Date.now()
 
-    let mediaHtml = ''
-    if (visuals.length) {
-      mediaHtml = `<div class="feed-carousel" aria-label="Media previews">${visuals
-        .map((m, idx) => {
-          const url = feedMediaUrl(m, mach)
-          const label = m.label || leaf(m.path) || m.path
-          const slideMach = m.machine || mach
-          const counter = visuals.length > 1 ? `<span class="feed-counter">${idx + 1}/${visuals.length}</span>` : ''
-          const inner =
-            m.kind === 'video'
-              ? `<video class="feed-video" controls playsinline preload="metadata" src="${esc(url)}"></video>`
-              : `<img class="feed-img" loading="lazy" src="${esc(url)}" alt="${esc(label)}" data-lightbox-src="${esc(url)}" data-lightbox-cap="${esc(m.path || label)}">`
-          return `<div class="feed-slide">
-            <div class="feed-stage">${inner}${counter}</div>
-            <div class="feed-cap"><span class="feed-cap-path">${esc(label)}</span>${slideMach ? `<span class="mchip">${esc(slideMach)}</span>` : ''}</div>
-          </div>`
-        })
-        .join('')}</div>`
+    const railBtns = []
+    if (post.authorPane) {
+      railBtns.push(`<button type="button" class="reel-rbtn avatar" data-open="${esc(post.authorPane)}" title="Open terminal" aria-label="Open terminal">
+        <span class="reel-ricon">${authorLogo || `<span class="reel-av-char">${esc(authorName.slice(0, 1).toUpperCase())}</span>`}<span class="reel-open-pip">${REEL_ICONS.open}</span></span>
+        <span class="reel-rlabel">Open</span>
+      </button>`)
+    }
+    if (visuals.some((m) => m.kind === 'video' || m.kind === 'audio')) {
+      railBtns.push(`<button type="button" class="reel-rbtn" data-reel-mute="${esc(post.id)}" data-playable-only${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute' : 'Mute'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">
+        <span class="reel-ricon">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</span>
+        <span class="reel-rlabel">${feedMuted ? 'Muted' : 'Sound'}</span>
+      </button>`)
+    }
+    if (visuals.some((m) => m.kind === 'image' || m.kind === 'video')) {
+      railBtns.push(`<button type="button" class="reel-rbtn" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media" aria-label="Fullscreen media">
+        <span class="reel-ricon">${REEL_ICONS.expand}</span>
+        <span class="reel-rlabel">Full</span>
+      </button>`)
+    }
+    if (isOpen || replies.length > 0) {
+      railBtns.push(`<button type="button" class="reel-rbtn${repliesOpen ? ' active' : ''}" data-reel-thread="${esc(post.id)}" title="${replies.length ? 'View replies' : 'Reply'}" aria-label="Reply">
+        <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
+        <span class="reel-rlabel">${replies.length ? String(replies.length) : 'Reply'}</span>
+      </button>`)
+    }
+    if (isOpen) {
+      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-resolve="${esc(post.id)}" title="Mark resolved" aria-label="Mark resolved">
+        <span class="reel-ricon">${REEL_ICONS.check}</span>
+        <span class="reel-rlabel">Done</span>
+      </button>`)
+      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-snooze="${esc(post.id)}" title="Snooze 1 hour" aria-label="Snooze 1 hour">
+        <span class="reel-ricon">${REEL_ICONS.clock}</span>
+        <span class="reel-rlabel">Snooze</span>
+      </button>`)
+      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-less="${esc(post.id)}" title="Less like this" aria-label="Less like this">
+        <span class="reel-ricon">${REEL_ICONS.thumbsDown}</span>
+        <span class="reel-rlabel">Less</span>
+      </button>`)
+      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-dismiss="${esc(post.id)}" title="Dismiss" aria-label="Dismiss">
+        <span class="reel-ricon">${REEL_ICONS.dismiss}</span>
+        <span class="reel-rlabel">Skip</span>
+      </button>`)
     }
 
+    const dotsHtml =
+      visuals.length > 1
+        ? `<div class="feed-dots" data-feed-dots="${esc(post.id)}" aria-hidden="true">${visuals
+            .map((_, idx) => `<span class="feed-dot${idx === savedIdx ? ' active' : ''}" data-dot-idx="${idx}"></span>`)
+            .join('')}</div>`
+        : ''
+
+    const vbarHtml = visuals.some((m) => m.kind === 'video' || m.kind === 'audio')
+      ? `<div class="reel-vbar" data-reel-vbar="${esc(post.id)}"${activePlayable ? '' : ' hidden'}><input type="range" class="reel-seek" min="0" max="1000" value="0" aria-label="Seek media"></div>`
+      : ''
+
     const filesHtml = files.length
-      ? `<div class="feed-files">${files
-          .map((f) => `<span class="feed-file-chip" title="${esc(f.path)}">${esc(f.label || leaf(f.path) || f.path)}</span>`)
+      ? `<div class="reel-files">${files
+          .map((f) => `<span class="reel-file-chip" title="${esc(f.path)}">${esc(f.displayPath || f.label || leaf(f.path) || f.path)}</span>`)
           .join('')}</div>`
       : ''
 
     const optsHtml =
       isOpen && options.length
-        ? `<div class="feed-opts">${options
+        ? `<div class="reel-opts">${options
             .map(
               (o) =>
-                `<button type="button" class="feed-opt" data-feed-choice="${esc(post.id)}" data-choice-key="${esc(o.key)}" data-choice-label="${esc(o.label)}"${isSending ? ' disabled' : ''}><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
+                `<button type="button" class="reel-opt" data-feed-choice="${esc(post.id)}" data-choice-key="${esc(o.key)}" data-choice-label="${esc(o.label)}"${isSending ? ' disabled' : ''}><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
             )
             .join('')}</div>`
         : ''
 
-    const repliesHtml = replies.length
-      ? `<div class="feed-replies">${replies
-          .map(
-            (r) => `<div class="feed-reply">
-              <div class="feed-reply-head"><b>${esc(r.author === 'user' ? 'You' : r.author)}</b><span>${ago(r.at)}</span></div>
-              <div class="feed-reply-text">${esc(r.text)}</div>
-            </div>`,
-          )
-          .join('')}</div>`
-      : ''
+    const threadHtml =
+      repliesOpen && replies.length
+        ? `<div class="reel-thread">
+            <div class="reel-thread-head"><span>Replies (${replies.length})</span><button type="button" data-reel-thread="${esc(post.id)}" aria-label="Close replies">×</button></div>
+            <div class="reel-thread-list">${replies
+              .map(
+                (r) => `<div class="feed-reply">
+                  <div class="feed-reply-head"><b>${esc(r.authorLabel || (r.author === 'user' ? 'You' : r.author))}</b><span>${ago(r.at)}</span></div>
+                  <div class="feed-reply-text">${renderInlineMd(r.body || r.text || '')}</div>
+                </div>`,
+              )
+              .join('')}</div>
+          </div>`
+        : ''
 
     const composerHtml = isOpen
-      ? `<form class="feed-reply-form" data-feed-reply-form="${esc(post.id)}">
-          <input type="text" class="feed-reply-input" data-feed-draft="${esc(post.id)}" value="${esc(feedDrafts[post.id] || '')}" placeholder="Reply to ${esc(post.author || 'agent')}…" autocomplete="off"${isSending ? ' disabled' : ''}>
-          <button type="submit" class="feed-reply-send"${isSending ? ' disabled' : ''}>${isSending ? '…' : 'Send'}</button>
+      ? `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
+          <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" value="${esc(feedDrafts[post.id] || '')}" placeholder="Reply to ${esc(authorName)}…" autocomplete="off"${isSending ? ' disabled' : ''}>
+          <button type="submit" class="reel-reply-send" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
-      : ''
+      : `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
 
-    const actionsHtml = isOpen
-      ? `<div class="feed-actions">
-          <button type="button" class="feed-act" data-feed-resolve="${esc(post.id)}">Resolve</button>
-          <button type="button" class="feed-act" data-feed-snooze="${esc(post.id)}">Snooze 1h</button>
-          <button type="button" class="feed-act muted" data-feed-less="${esc(post.id)}">Less like this</button>
-          <button type="button" class="feed-act muted" data-feed-dismiss="${esc(post.id)}">Dismiss</button>
-        </div>`
-      : `<div class="feed-actions"><span class="feed-status-note">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</span></div>`
+    const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
 
-    return `<article class="feed-card${urgent && isOpen ? ' urgent' : ''}" data-post-id="${esc(post.id)}">
-      <div class="feed-head">
-        ${authorLogo || `<span class="feed-avatar">${esc((post.author || 'A').slice(0, 1).toUpperCase())}</span>`}
-        <div class="feed-author">
-          <div class="feed-author-row">
-            <b>${esc(post.author || 'Agent')}</b>
+    return `<div class="reel-rail" aria-label="Post actions">${railBtns.join('')}</div>
+      <div class="reel-overlay${expanded ? ' expanded' : ''}">
+        ${dotsHtml}
+        ${vbarHtml}
+        <div class="reel-copy">
+          <div class="reel-author-line">
+            <span class="reel-handle">@${esc(authorName)}</span>
             <span class="feed-kind ${km.cls}">${esc(km.label)}</span>
             ${urgent && isOpen ? '<span class="feed-urgent-dot" title="Urgent"></span>' : ''}
-            ${post.source === 'passive' ? '<span class="feed-src-chip">Auto</span>' : ''}
+            <span class="reel-age" data-ts="${ts}">${ago(ts)}</span>
           </div>
-          <div class="feed-meta">${[post.project || null, mach || null, ago(post.createdAt)].filter(Boolean).map(esc).join(' · ')}</div>
+          ${metaBits ? `<div class="reel-submeta">${metaBits}</div>` : ''}
+          <h3 class="reel-title">${renderInlineMd(post.title || authorName)}</h3>
+          ${
+            bodyText
+              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" data-feed-expand="${esc(post.id)}">${renderFeedMd(bodyText)}</div>`
+              : ''
+          }
+          ${
+            isLong && hasVisuals
+              ? `<button type="button" class="reel-more" data-feed-expand="${esc(post.id)}">${expanded ? 'Less' : 'More'}</button>`
+              : ''
+          }
+          ${filesHtml}
         </div>
-        ${post.authorPane ? `<button type="button" class="open" data-open="${esc(post.authorPane)}">Open</button>` : ''}
-      </div>
-      ${mediaHtml}
-      <div class="feed-body-wrap">
-        <h3 class="feed-title">${esc(post.title || post.author)}</h3>
-        ${bodyText ? `<div class="feed-body${isLong && !expanded ? ' clamped' : ''}">${esc(bodyText)}</div>` : ''}
-        ${isLong ? `<button type="button" class="feed-more" data-feed-expand="${esc(post.id)}">${expanded ? 'Show less' : 'Show more'}</button>` : ''}
-        ${filesHtml}
-      </div>
-      ${optsHtml}
-      ${repliesHtml}
-      ${composerHtml}
-      ${actionsHtml}
+        ${optsHtml}
+        ${threadHtml}
+        ${composerHtml}
+      </div>`
+  }
+
+  function renderPostReelElHtml(post) {
+    const km = feedKindMeta(post.kind)
+    const urgent = post.userUrgency === 'urgent' || post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+    const media = Array.isArray(post.media) ? post.media : []
+    const hasVisuals = media.some(isRichMedia)
+    const isOpen = post.status === 'open'
+    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
+      <div class="reel-media">${renderReelMediaHtml(post)}</div>
+      <div class="reel-chrome">${renderReelChromeHtml(post)}</div>
     </article>`
   }
 
-  function renderFeedTab() {
-    const s = state
-    const qs = s ? s.inbox.filter(asks) : []
-    const allPosts = Array.isArray(feedData?.posts) ? feedData.posts : []
-    const openPosts = allPosts.filter((p) => p.status === 'open')
-    const forYouPosts = openPosts.filter((p) => p.userTier !== 'ignore')
-    const resolvedPosts = allPosts.filter((p) => p.status !== 'open')
-
-    const projects = [...new Set(allPosts.map((p) => p.project).filter(Boolean))].sort()
-    if (feedProject && !projects.includes(feedProject)) feedProject = ''
-
-    const baseList = feedSubTab === 'forYou' ? forYouPosts : feedSubTab === 'all' ? openPosts : resolvedPosts
-    const visible = feedProject ? baseList.filter((p) => p.project === feedProject) : baseList
-
-    let h = renderTopBar()
-    h += `<div class="feed-bar">
-      <div class="seg feed-seg">
-        <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${forYouPosts.length ? ` (${forYouPosts.length})` : ''}</button>
-        <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${openPosts.length ? ` (${openPosts.length})` : ''}</button>
-        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${resolvedPosts.length ? ` (${resolvedPosts.length})` : ''}</button>
-      </div>
-    </div>`
-
-    if (projects.length > 1) {
-      h += `<div class="filters feed-proj-filters">
-        <button type="button" class="pill" data-feed-project="" aria-pressed="${!feedProject}">All projects</button>
-        ${projects.map((pr) => `<button type="button" class="pill" data-feed-project="${esc(pr)}" aria-pressed="${feedProject === pr}">${esc(pr)}</button>`).join('')}
-      </div>`
-    }
-
-    if (feedSubTab === 'forYou' && qs.length) {
-      h += `<div class="section"><div class="label">Live prompts <span class="n">${qs.length}</span></div>`
-      h += qs
-        .map((i) => {
-          const pend = s.pending.find((p) => p.item === i.id)
-          const g = gist(i.body)
-          const ag = s.agents.find((a) => a.pane === i.pane)
-          const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((i.agent || '').split(' · ')[0], true)
-          return `<div class="q${i.kind === 'route' ? ' route' : ''}">
-            <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}${hLogo}
-              <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
-              ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
-              <button type="button" class="x" data-dismiss="${i.id}" aria-label="Dismiss">${xIcon}</button>
+  function renderLivePromptReelHtml(item, s) {
+    const pend = s.pending.find((p) => p.item === item.id)
+    const g = gist(item.body)
+    const ag = s.agents.find((a) => a.pane === item.pane)
+    const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((item.agent || '').split(' · ')[0], true)
+    const cls = item.kind === 'route' ? 'handoff' : 'decision'
+    const sig = JSON.stringify({id: item.id, title: item.title, body: g, pend: pend?.label || '', opts: item.options})
+    return `<article class="reel text-only reel-live kind-${cls} urgent" data-reel-id="live_${item.id}" data-media-sig="live" data-meta-sig="${esc(sig)}">
+      <div class="reel-media"><div class="reel-backdrop kind-${cls}" aria-hidden="true"></div></div>
+      <div class="reel-chrome">
+        <div class="reel-rail" aria-label="Prompt actions">
+          ${
+            item.pane
+              ? `<button type="button" class="reel-rbtn avatar" data-open="${esc(item.pane)}" title="Open terminal" aria-label="Open terminal">
+                  <span class="reel-ricon">${hLogo}<span class="reel-open-pip">${REEL_ICONS.open}</span></span>
+                  <span class="reel-rlabel">Open</span>
+                </button>`
+              : ''
+          }
+          <button type="button" class="reel-rbtn" data-dismiss="${item.id}" title="Dismiss prompt" aria-label="Dismiss">
+            <span class="reel-ricon">${REEL_ICONS.dismiss}</span>
+            <span class="reel-rlabel">Skip</span>
+          </button>
+        </div>
+        <div class="reel-overlay">
+          <div class="reel-copy">
+            <div class="reel-author-line">
+              <span class="reel-handle">${esc(item.agent || 'Agent')}</span>
+              <span class="feed-kind ${cls}">Needs you</span>
+              <span class="feed-urgent-dot" title="Live prompt"></span>
             </div>
-            ${g ? `<div class="gist">${esc(g)}</div>` : ''}
-            ${
-              pend
-                ? `<div class="sent">${glyph('working')} ${esc(pend.label.replace(/^→ /, ''))}</div>`
-                : `<div class="opts">${i.options
-                    .map(
-                      (o) =>
-                        `<button type="button" class="opt" data-item="${i.id}" data-key="${esc(o.key)}" data-pane="${esc(i.pane || '')}"><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
-                    )
-                    .join('')}</div>`
-            }
-          </div>`
-        })
-        .join('')
-      h += `</div>`
-    }
+            <h3 class="reel-title">${esc(item.title || item.agent || 'Waiting on you')}</h3>
+            ${g ? `<div class="reel-desc">${esc(g)}</div>` : ''}
+          </div>
+          ${
+            pend
+              ? `<div class="reel-closed-pill">${glyph('working')} ${esc(pend.label.replace(/^→ /, ''))}</div>`
+              : `<div class="reel-opts">${item.options
+                  .map(
+                    (o) =>
+                      `<button type="button" class="reel-opt" data-item="${item.id}" data-key="${esc(o.key)}" data-pane="${esc(item.pane || '')}"><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
+                  )
+                  .join('')}</div>`
+          }
+        </div>
+      </div>
+    </article>`
+  }
 
+  function buildFeedItems() {
+    const s = state
+    const qs = s && feedSubTab === 'forYou' ? s.inbox.filter(asks) : []
+    const {forYou: forYouPosts, all: openPosts, resolved: resolvedPosts} = feedLists()
+    const visible = feedSubTab === 'forYou' ? forYouPosts : feedSubTab === 'all' ? openPosts : resolvedPosts
+    const items = []
+    for (const qItem of qs) items.push({type: 'live', id: `live_${qItem.id}`, item: qItem})
+    for (const post of visible) items.push({type: 'post', id: post.id, post})
+    return {items, counts: {forYou: forYouPosts.length + (s ? s.inbox.filter(asks).length : 0), all: openPosts.length, resolved: resolvedPosts.length}}
+  }
+
+  function renderFeedHeaderHtml(counts, totalReels) {
+    return `<div class="reel-tabs" role="tablist">
+      <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
+      <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${counts.all ? ` <span class="cnt">${counts.all}</span>` : ''}</button>
+      <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
+    </div>
+    <div class="reel-top-actions">
+      ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">1/${totalReels}</span>` : ''}
+      <button type="button" class="reel-top-btn" data-refresh-feed aria-label="Refresh feed" title="Refresh feed"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    </div>`
+  }
+
+  function renderFeedEmptyHtml() {
     if (feedLoading && !feedData) {
-      h += `<div class="section"><div class="group"><div class="empty"><b>Loading your feed…</b>Fetching decisions, reviews, and media from your agents.</div></div></div>`
-      return h
+      return `<div class="reel-empty"><b>Loading your feed…</b><span>Fetching decisions, reviews, and media from your agents.</span></div>`
+    }
+    const emptyTitle = feedSubTab === 'resolved' ? 'No resolved items yet' : 'All caught up'
+    const emptySub =
+      feedSubTab === 'resolved'
+        ? 'Answered decisions and completed reviews show up here.'
+        : 'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.'
+    return `<div class="reel-empty"><b>${esc(emptyTitle)}</b><span>${esc(emptySub)}</span></div>`
+  }
+
+  function syncReelActiveSlideUi(reel, idx) {
+    if (!reel) return
+    const postId = reel.dataset.postId || ''
+    const slides = reel.querySelectorAll?.('.feed-slide') || []
+    if (!slides.length) return
+    const clamped = Math.max(0, Math.min(slides.length - 1, idx))
+    if (postId) feedCarouselIdx.set(postId, clamped)
+    const active = slides[clamped]
+    const kind = active?.dataset?.slideKind || 'image'
+    const label = active?.dataset?.slideLabel || ''
+
+    const counter = reel.querySelector?.('[data-reel-counter]')
+    if (counter) counter.textContent = `${clamped + 1}/${slides.length}`
+    const mname = reel.querySelector?.('[data-reel-mname]')
+    if (mname && label) mname.textContent = label
+    const prevBtn = reel.querySelector?.('.reel-cnav.prev')
+    const nextBtn = reel.querySelector?.('.reel-cnav.next')
+    if (prevBtn) prevBtn.hidden = clamped === 0
+    if (nextBtn) nextBtn.hidden = clamped >= slides.length - 1
+    for (const dot of reel.querySelectorAll?.('.feed-dot') || []) {
+      dot.classList.toggle('active', Number(dot.dataset.dotIdx) === clamped)
+    }
+    const isPlayable = kind === 'video' || kind === 'audio'
+    const muteBtn = reel.querySelector?.('[data-reel-mute]')
+    if (muteBtn) muteBtn.hidden = !isPlayable
+    const expBtn = reel.querySelector?.('[data-reel-expand-media]')
+    if (expBtn) expBtn.hidden = kind === 'audio'
+    const vbar = reel.querySelector?.('[data-reel-vbar]')
+    if (vbar) vbar.hidden = !isPlayable
+
+    // Pause non-active slide videos/audio; play active video if this reel is active
+    const isReelActive = !feedActiveReelId || feedActiveReelId === reel.dataset.reelId
+    slides.forEach((s, i) => {
+      const vid = s.querySelector?.('video')
+      if (vid) {
+        vid.muted = feedMuted
+        if (i === clamped && isReelActive) vid.play?.()?.catch?.(() => {})
+        else vid.pause?.()
+      }
+      const aud = s.querySelector?.('audio')
+      if (aud) {
+        if (i !== clamped || !isReelActive) aud.pause?.()
+        else aud.muted = feedMuted
+      }
+    })
+    // Sync seek bar to active slide's current progress
+    const seek = reel.querySelector?.('.reel-seek')
+    const activeMedia = active?.querySelector?.('video, audio')
+    if (seek && activeMedia && activeMedia.duration && Number.isFinite(activeMedia.duration)) {
+      seek.value = String(Math.round((activeMedia.currentTime / activeMedia.duration) * 1000))
+    } else if (seek) {
+      seek.value = '0'
+    }
+  }
+
+  function bindReelInteractions(reel) {
+    if (!reel || typeof reel.querySelectorAll !== 'function') return
+    const carousel = reel.querySelector('[data-feed-carousel]')
+    if (carousel && !carousel._boundCarousel) {
+      carousel._boundCarousel = true
+      const postId = carousel.dataset.feedCarousel || ''
+      const saved = feedCarouselIdx.get(postId) || 0
+      if (saved > 0) {
+        const restore = () => {
+          const w = carousel.clientWidth || 0
+          if (w > 0) carousel.scrollLeft = saved * w
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore)
+        else restore()
+      }
+      carousel.addEventListener(
+        'scroll',
+        () => {
+          const w = carousel.clientWidth || 1
+          const idx = Math.max(0, Math.round((carousel.scrollLeft || 0) / w))
+          syncReelActiveSlideUi(reel, idx)
+        },
+        {passive: true},
+      )
+    }
+    for (const vid of reel.querySelectorAll('video.feed-video')) {
+      if (vid._boundVid) continue
+      vid._boundVid = true
+      vid.muted = feedMuted
+      const slide = vid.closest?.('.feed-slide')
+      const syncPlayBadge = () => {
+        if (slide) slide.classList.toggle('paused', Boolean(vid.paused))
+      }
+      vid.addEventListener('play', syncPlayBadge)
+      vid.addEventListener('pause', syncPlayBadge)
+      vid.addEventListener('timeupdate', () => {
+        const seek = reel.querySelector?.('.reel-seek')
+        if (!seek || seek._scrubbing || !vid.duration || !Number.isFinite(vid.duration)) return
+        seek.value = String(Math.round((vid.currentTime / vid.duration) * 1000))
+      })
+      vid.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (vid.paused) vid.play?.()?.catch?.(() => {})
+        else vid.pause?.()
+      })
+      syncPlayBadge()
+    }
+    for (const aud of reel.querySelectorAll('audio.feed-audio')) {
+      if (aud._boundAud) continue
+      aud._boundAud = true
+      const slide = aud.closest?.('.feed-slide')
+      const timeEl = slide?.querySelector?.('[data-audio-time]')
+      const syncAudioUi = () => {
+        if (slide) slide.classList.toggle('playing', !aud.paused)
+        if (timeEl) timeEl.textContent = `${fmtMediaTime(aud.currentTime || 0)} / ${fmtMediaTime(aud.duration)}`
+      }
+      aud.addEventListener('loadedmetadata', syncAudioUi)
+      aud.addEventListener('play', syncAudioUi)
+      aud.addEventListener('pause', syncAudioUi)
+      aud.addEventListener('ended', syncAudioUi)
+      aud.addEventListener('timeupdate', () => {
+        syncAudioUi()
+        const seek = reel.querySelector?.('.reel-seek')
+        if (!seek || seek._scrubbing || !aud.duration || !Number.isFinite(aud.duration)) return
+        seek.value = String(Math.round((aud.currentTime / aud.duration) * 1000))
+      })
+      syncAudioUi()
+    }
+    const seek = reel.querySelector('.reel-seek')
+    if (seek && !seek._boundSeek) {
+      seek._boundSeek = true
+      const getActiveMedia = () => {
+        const postId = reel.dataset.postId || ''
+        const idx = feedCarouselIdx.get(postId) || 0
+        return reel.querySelectorAll('.feed-slide')[idx]?.querySelector('video, audio') || reel.querySelector('video, audio')
+      }
+      seek.addEventListener('pointerdown', () => {
+        seek._scrubbing = true
+      })
+      seek.addEventListener('pointerup', () => {
+        seek._scrubbing = false
+      })
+      seek.addEventListener('input', () => {
+        const med = getActiveMedia()
+        if (med && med.duration && Number.isFinite(med.duration)) {
+          med.currentTime = (Number(seek.value) / 1000) * med.duration
+        }
+      })
+    }
+  }
+
+  function updateFeedPlayback(track) {
+    if (!track || typeof track.querySelectorAll !== 'function') return
+    const reels = Array.from(track.querySelectorAll('.reel'))
+    if (!reels.length) return
+    if (!feedActiveReelId || !reels.some((r) => r.dataset.reelId === feedActiveReelId)) {
+      feedActiveReelId = reels[0].dataset.reelId || ''
+    }
+    const posEl = track.parentElement?.querySelector?.('#feedPos')
+    const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+    if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+
+    for (const r of reels) {
+      const active = r.dataset.reelId === feedActiveReelId
+      const postId = r.dataset.postId || ''
+      const slideIdx = feedCarouselIdx.get(postId) || 0
+      const slides = r.querySelectorAll?.('.feed-slide') || []
+      slides.forEach((s, i) => {
+        const vid = s.querySelector?.('video')
+        if (vid) {
+          vid.muted = feedMuted
+          if (active && i === slideIdx) vid.play?.()?.catch?.(() => {})
+          else vid.pause?.()
+        }
+        const aud = s.querySelector?.('audio')
+        if (aud) {
+          if (!active || i !== slideIdx) aud.pause?.()
+          else aud.muted = feedMuted
+        }
+      })
+    }
+  }
+
+  function setupFeedObserver(track) {
+    if (feedObserver) {
+      feedObserver.disconnect()
+      feedObserver = null
+    }
+    if (!track || typeof IntersectionObserver !== 'function') return
+    feedObserver = new IntersectionObserver(
+      (entries) => {
+        let best = null
+        for (const e of entries) {
+          if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) {
+            best = e
+          }
+        }
+        if (best?.target?.dataset?.reelId && best.target.dataset.reelId !== feedActiveReelId) {
+          feedActiveReelId = best.target.dataset.reelId
+          updateFeedPlayback(track)
+        }
+      },
+      {root: track, threshold: [0.55, 0.75]},
+    )
+    for (const r of track.querySelectorAll('.reel')) {
+      feedObserver.observe(r)
+    }
+  }
+
+  function teardownFeed() {
+    feedMounted = false
+    if (feedObserver) {
+      feedObserver.disconnect()
+      feedObserver = null
+    }
+    const shell = $('shell')
+    if (shell && typeof shell.querySelectorAll === 'function') {
+      for (const m of shell.querySelectorAll('video.feed-video, audio.feed-audio')) {
+        m.pause?.()
+      }
+    }
+  }
+
+  function stepReel(delta) {
+    const track = $('shell')?.querySelector?.('#feedTrack')
+    if (!track) return
+    const reels = Array.from(track.querySelectorAll('.reel'))
+    if (reels.length < 2) return
+    const curIdx = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+    const nextIdx = Math.max(0, Math.min(reels.length - 1, curIdx + delta))
+    const target = reels[nextIdx]
+    if (target) {
+      feedActiveReelId = target.dataset.reelId || ''
+      target.scrollIntoView?.({behavior: 'smooth', block: 'start'})
+      updateFeedPlayback(track)
+    }
+  }
+
+  function renderFeedInto(shell, force = false) {
+    const {items, counts} = buildFeedItems()
+    const topHtml = renderTopBar()
+    const headerHtml = renderFeedHeaderHtml(counts, items.length)
+    const emptyHtml = items.length ? '' : renderFeedEmptyHtml()
+
+    // Full structural signature (excludes volatile relative timestamps so background
+    // /ws/state ticks NEVER rebuild DOM even in non-DOM test environments).
+    const fullSig = JSON.stringify({
+      subTab: feedSubTab,
+      loading: feedLoading && !feedData,
+      counts,
+      items: items.map((x) =>
+        x.type === 'live'
+          ? [x.id, x.item.title, gist(x.item.body), state?.pending?.find((p) => p.item === x.item.id)?.label || '']
+          : [x.id, postMediaSig(x.post), postMetaSig(x.post)],
+      ),
+    })
+
+    const track = feedMounted ? shell.querySelector?.('#feedTrack') : null
+    if (!feedMounted || !track) {
+      if (!force && feedMounted && shell.dataset.feedSig === fullSig) return
+      const trackBody = items.length
+        ? items.map((x) => (x.type === 'live' ? renderLivePromptReelHtml(x.item, state) : renderPostReelElHtml(x.post))).join('')
+        : emptyHtml
+      shell.innerHTML = `<div id="feedTop">${topHtml}</div>
+        <div class="feed-desk-wrap" id="feedDeskWrap">
+          <div class="feed-stage" id="feedStage">
+            <div class="reel-header" id="feedHeader">${headerHtml}</div>
+            <div class="reel-feed" id="feedTrack">${trackBody}</div>
+          </div>
+          <div class="feed-desk-nav" aria-label="Scroll feed">
+            <button type="button" class="feed-nav-btn" data-reel-step="-1" title="Previous (↑)" aria-label="Previous">${REEL_ICONS.chevUp}</button>
+            <button type="button" class="feed-nav-btn" data-reel-step="1" title="Next (↓)" aria-label="Next">${REEL_ICONS.chevDown}</button>
+          </div>
+        </div>`
+      feedMounted = true
+      shell.dataset.feedSig = fullSig
+      const topEl = shell.querySelector?.('#feedTop')
+      if (topEl) topEl.dataset.sig = topHtml
+      const headEl = shell.querySelector?.('#feedHeader')
+      if (headEl) headEl.dataset.sig = headerHtml
+      const liveTrack = shell.querySelector?.('#feedTrack')
+      if (liveTrack) {
+        liveTrack.dataset.emptySig = emptyHtml
+        for (const r of liveTrack.querySelectorAll?.('.reel') || []) bindReelInteractions(r)
+        setupFeedObserver(liveTrack)
+        updateFeedPlayback(liveTrack)
+      }
+      return
     }
 
-    if (!visible.length) {
-      const emptyTitle =
-        feedSubTab === 'resolved'
-          ? 'No resolved items yet'
-          : feedProject
-            ? `Nothing open in ${feedProject}`
-            : 'All caught up'
-      const emptySub =
-        feedSubTab === 'resolved'
-          ? 'Answered decisions and completed reviews show up here.'
-          : 'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.'
-      h += `<div class="section"><div class="group"><div class="empty"><b>${esc(emptyTitle)}</b>${esc(emptySub)}</div></div></div>`
-      return h
+    // Live browser incremental reconciliation — NEVER tears down unchanged media/carousels!
+    setHtmlIfChanged(shell.querySelector?.('#feedTop'), topHtml)
+    setHtmlIfChanged(shell.querySelector?.('#feedHeader'), headerHtml)
+    shell.dataset.feedSig = fullSig
+
+    if (!items.length) {
+      if (track.dataset.emptySig !== emptyHtml) {
+        for (const vid of track.querySelectorAll?.('video.feed-video') || []) vid.pause?.()
+        track.innerHTML = emptyHtml
+        track.dataset.emptySig = emptyHtml
+      }
+      return
+    }
+    if (track.dataset.emptySig) {
+      track.innerHTML = ''
+      track.dataset.emptySig = ''
     }
 
-    h += `<div class="feed-list">${visible.map(renderFeedCard).join('')}</div>`
-    return h
+    const existing = new Map()
+    for (const child of Array.from(track.children || [])) {
+      const rid = child.dataset?.reelId
+      if (rid) existing.set(rid, child)
+    }
+
+    const wantedIds = new Set(items.map((x) => x.id))
+    for (const [rid, el] of existing.entries()) {
+      if (!wantedIds.has(rid)) {
+        for (const vid of el.querySelectorAll?.('video') || []) vid.pause?.()
+        el.remove()
+        existing.delete(rid)
+      }
+    }
+
+    let topologyChanged = false
+    const focusedForm = document.activeElement?.closest?.('[data-feed-reply-form]')
+    const focusedPostId = focusedForm?.dataset?.feedReplyForm || ''
+
+    items.forEach((entry, idx) => {
+      let el = existing.get(entry.id)
+      if (entry.type === 'live') {
+        const html = renderLivePromptReelHtml(entry.item, state)
+        const tmp = document.createElement('div')
+        tmp.innerHTML = html
+        const freshEl = tmp.firstElementChild
+        if (!el) {
+          el = freshEl
+          topologyChanged = true
+        } else if (el.dataset.metaSig !== freshEl.dataset.metaSig) {
+          el.dataset.metaSig = freshEl.dataset.metaSig
+          const chrome = el.querySelector('.reel-chrome')
+          const nextChrome = freshEl.querySelector('.reel-chrome')
+          if (chrome && nextChrome) chrome.innerHTML = nextChrome.innerHTML
+        }
+      } else {
+        const post = entry.post
+        const mSig = postMediaSig(post)
+        const metaSig = postMetaSig(post)
+        if (!el || el.dataset.mediaSig !== mSig) {
+          const tmp = document.createElement('div')
+          tmp.innerHTML = renderPostReelElHtml(post)
+          const freshEl = tmp.firstElementChild
+          if (el) {
+            for (const vid of el.querySelectorAll?.('video') || []) vid.pause?.()
+            el.replaceWith(freshEl)
+          }
+          el = freshEl
+          bindReelInteractions(el)
+          topologyChanged = true
+        } else {
+          // Media is untouched! Only patch .reel-chrome if metadata changed and user isn't typing in this post.
+          if (el.dataset.metaSig !== metaSig && (force || focusedPostId !== post.id)) {
+            el.dataset.metaSig = metaSig
+            const chrome = el.querySelector('.reel-chrome')
+            if (chrome) {
+              chrome.innerHTML = renderReelChromeHtml(post)
+              bindReelInteractions(el)
+              syncReelActiveSlideUi(el, feedCarouselIdx.get(post.id) || 0)
+            }
+          }
+          // Update relative timestamp cleanly in place without touching media or carousel
+          const ageEl = el.querySelector('.reel-age')
+          if (ageEl && ageEl.dataset.ts) {
+            const nextAge = ago(Number(ageEl.dataset.ts))
+            if (ageEl.textContent !== nextAge) ageEl.textContent = nextAge
+          }
+        }
+      }
+
+      const currentAtIdx = track.children[idx]
+      if (currentAtIdx !== el) {
+        track.insertBefore(el, currentAtIdx || null)
+        topologyChanged = true
+      }
+    })
+
+    if (topologyChanged) {
+      setupFeedObserver(track)
+      updateFeedPlayback(track)
+    }
   }
 
   function render(force = false) {
@@ -1987,6 +2638,7 @@
     const shell = $('shell')
     if (!authed) {
       agentsMounted = false
+      teardownFeed()
       shell.innerHTML = `<div class="lock"><div><b>${pairError ? 'This code has been used' : 'Pair with your Mac'}</b>${
         pairError
           ? 'Each code works once, for ten minutes. Make a new one on your Mac: open Desktops on the rail → Pair QR.'
@@ -1996,18 +2648,22 @@
     }
     renderAskControls()
     if (activeTab === 'agents') {
+      teardownFeed()
       renderAgentsInto(shell)
       return
     }
     agentsMounted = false
     if (activeTab === 'feed') {
-      if (!force && document.activeElement?.closest?.('[data-feed-reply-form]')) return
-      shell.innerHTML = renderFeedTab()
+      renderFeedInto(shell, force)
     } else if (activeTab === 'desktops') {
+      teardownFeed()
       // Never blow away focused stream-settings inputs/selects during background polls
       if (!force && document.activeElement?.closest?.('[data-desk-settings]')) return
       shell.innerHTML = renderDesktopsTab()
-    } else shell.innerHTML = renderSettingsTab()
+    } else {
+      teardownFeed()
+      shell.innerHTML = renderSettingsTab()
+    }
   }
 
   window.addEventListener('resize', () => {
@@ -2238,6 +2894,7 @@
   }
 
   function openSession(pane) {
+    for (const m of $('shell')?.querySelectorAll?.('video.feed-video, audio.feed-audio') || []) m.pause?.()
     openPane = pane
     oskOpen = false
     $('sMenu').hidden = true
@@ -2271,6 +2928,10 @@
     termCtrl?.close()
     syncNavChrome()
     setThemeColor()
+    if (activeTab === 'feed') {
+      const track = $('shell')?.querySelector?.('#feedTrack')
+      if (track) updateFeedPlayback(track)
+    }
     if (!opts.fromPop) syncNavHistory()
   }
 
@@ -3421,8 +4082,58 @@
       closeMediaLightbox()
       return
     }
-    if (e.key !== 'Enter' && e.key !== ' ') return
     const target = e.target
+    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    if (authed && activeTab === 'feed' && !openPane && !typing) {
+      if (e.key === 'ArrowDown' || e.key === 'j') {
+        e.preventDefault()
+        stepReel(1)
+        return
+      }
+      if (e.key === 'ArrowUp' || e.key === 'k') {
+        e.preventDefault()
+        stepReel(-1)
+        return
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const car = activeReel?.querySelector?.('[data-feed-carousel]')
+        if (car && car.clientWidth > 0) {
+          e.preventDefault()
+          const dir = e.key === 'ArrowRight' ? 1 : -1
+          const cur = Math.round((car.scrollLeft || 0) / car.clientWidth)
+          car.scrollTo?.({left: Math.max(0, cur + dir) * car.clientWidth, behavior: 'smooth'})
+          return
+        }
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        feedMuted = !feedMuted
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        if (track) updateFeedPlayback(track)
+        render(true)
+        return
+      }
+      if (e.key === ' ') {
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const postId = activeReel?.dataset?.postId || ''
+        const idx = feedCarouselIdx.get(postId) || 0
+        const med = activeReel?.querySelectorAll?.('.feed-slide')?.[idx]?.querySelector?.('video, audio')
+        if (med) {
+          e.preventDefault()
+          if (med.paused) {
+            if (med.tagName === 'AUDIO') {
+              feedMuted = false
+              med.muted = false
+            }
+            med.play?.()?.catch?.(() => {})
+          } else med.pause?.()
+          return
+        }
+      }
+    }
+    if (e.key !== 'Enter' && e.key !== ' ') return
     if (!target || target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
     const row = target.closest?.('.row[data-open]')
     if (row && row === target) {
@@ -3469,17 +4180,86 @@
     const fSub = target.closest('[data-feed-subtab]')
     if (fSub) {
       feedSubTab = fSub.dataset.feedSubtab
+      feedActiveReelId = ''
+      render(true)
+      const track = $('shell')?.querySelector?.('#feedTrack')
+      if (track) track.scrollTop = 0
+      return
+    }
+    const fStep = target.closest('[data-reel-step]')
+    if (fStep) {
+      stepReel(Number(fStep.dataset.reelStep) || 1)
+      return
+    }
+    const fCstep = target.closest('[data-reel-cstep]')
+    if (fCstep) {
+      const reel = fCstep.closest?.('.reel')
+      const car = reel?.querySelector?.('[data-feed-carousel]')
+      if (car && car.clientWidth > 0) {
+        const cur = Math.round((car.scrollLeft || 0) / car.clientWidth)
+        const next = Math.max(0, cur + (Number(fCstep.dataset.reelCstep) || 0))
+        car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
+      }
+      return
+    }
+    const fAud = target.closest('[data-audio-toggle]')
+    if (fAud) {
+      const slide = fAud.closest?.('.feed-slide')
+      const aud = slide?.querySelector?.('audio.feed-audio')
+      if (aud) {
+        if (aud.paused) {
+          feedMuted = false
+          aud.muted = false
+          aud.play?.()?.catch?.(() => {})
+          render(true)
+        } else {
+          aud.pause?.()
+        }
+      }
+      return
+    }
+    const fMute = target.closest('[data-reel-mute]')
+    if (fMute) {
+      feedMuted = !feedMuted
+      const track = $('shell')?.querySelector?.('#feedTrack')
+      if (track) updateFeedPlayback(track)
       render(true)
       return
     }
-    const fProj = target.closest('[data-feed-project]')
-    if (fProj) {
-      feedProject = fProj.dataset.feedProject || ''
-      render(true)
+    const fExpandMedia = target.closest('[data-reel-expand-media]')
+    if (fExpandMedia) {
+      const reel = fExpandMedia.closest?.('.reel')
+      const postId = fExpandMedia.dataset.reelExpandMedia || ''
+      const idx = feedCarouselIdx.get(postId) || 0
+      const slide = reel?.querySelectorAll?.('.feed-slide')?.[idx]
+      const vid = slide?.querySelector?.('video')
+      if (vid) {
+        if (typeof vid.requestFullscreen === 'function') vid.requestFullscreen().catch(() => {})
+        else if (typeof vid.webkitEnterFullscreen === 'function') vid.webkitEnterFullscreen()
+      } else if (slide?.dataset?.slideSrc) {
+        openMediaLightbox(slide.dataset.slideSrc, slide.dataset.slideLabel || '')
+      }
+      return
+    }
+    const fThread = target.closest('[data-reel-thread]')
+    if (fThread) {
+      const id = fThread.dataset.reelThread
+      const reel = fThread.closest?.('.reel')
+      const {items} = buildFeedItems()
+      const found = items.find((x) => x.id === id)?.post
+      if (found && Array.isArray(found.replies) && found.replies.length > 0) {
+        if (feedRepliesOpen.has(id)) feedRepliesOpen.delete(id)
+        else feedRepliesOpen.add(id)
+        render(true)
+      } else {
+        reel?.querySelector?.('[data-feed-draft]')?.focus?.()
+      }
       return
     }
     const fExp = target.closest('[data-feed-expand]')
     if (fExp) {
+      // Allow clicking links inside expanded Markdown without collapsing
+      if (target.closest?.('a.md-link')) return
       const id = fExp.dataset.feedExpand
       if (feedExpanded.has(id)) feedExpanded.delete(id)
       else feedExpanded.add(id)
