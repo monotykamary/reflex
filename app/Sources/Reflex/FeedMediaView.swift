@@ -245,6 +245,7 @@ final class ReelMediaController: ObservableObject {
     private(set) var loadedURL: URL?
     private(set) var loadedKind: String = ""
     var onEnded: (() -> Void)?
+    var holdCurrentStory: Bool = false
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -337,9 +338,13 @@ final class ReelMediaController: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, let pl = self.player else { return }
                     pl.seek(to: .zero)
-                    if shouldLoop {
+                    if shouldLoop || (self.holdCurrentStory && self.loadedKind == "video") {
                         pl.play()
                         self.isPlaying = true
+                    } else if self.holdCurrentStory {
+                        pl.pause()
+                        self.isPlaying = false
+                        self.currentTime = 0
                     } else {
                         pl.pause()
                         self.isPlaying = false
@@ -436,6 +441,7 @@ struct FeedReelMediaStage: View {
     @Binding var slideIndex: Int
     let isActive: Bool
     let paused: Bool
+    var onDismissFocus: (() -> Void)? = nil
     var repliedSlides: Set<Int> = []
     @ObservedObject var controller: ReelMediaController
     @ObservedObject var inbox = InboxModel.shared
@@ -474,7 +480,7 @@ struct FeedReelMediaStage: View {
                 Group {
                     switch item.kind {
                     case "video":
-                        ReelVideoCanvas(media: item, controller: controller, isActive: isActive)
+                        ReelVideoCanvas(media: item, controller: controller, isActive: isActive, onDismissFocus: onDismissFocus)
                     case "audio":
                         ReelAudioCanvas(media: item, controller: controller)
                     default:
@@ -521,6 +527,7 @@ struct FeedReelMediaStage: View {
             syncPlayback()
         }
         .onChange(of: isActive) { _, _ in syncPlayback() }
+        .onChange(of: paused, initial: true) { _, p in controller.holdCurrentStory = p }
         .onChange(of: inbox.shown) { _, _ in syncPlayback() }
         .onChange(of: inbox.videoFullScreen) { _, _ in syncPlayback() }
         .onChange(of: inbox.muted) { _, m in controller.setMuted(m) }
@@ -553,7 +560,7 @@ struct FeedReelMediaStage: View {
     }
 
     private func advanceStory() {
-        guard media.count > 1 else { return }
+        guard media.count > 1, !paused else { return }
         withAnimation(Motion.micro) {
             slideIndex = (slideIndex + 1) % media.count
         }
@@ -564,6 +571,7 @@ struct FeedReelMediaStage: View {
             controller.teardown()
             return
         }
+        controller.holdCurrentStory = paused
         controller.onEnded = media.count > 1 ? { advanceStory() } : nil
         if item.kind == "video" || item.kind == "audio" {
             let shouldAutoPlay = isActive && inbox.shown && !inbox.videoFullScreen && item.kind == "video"
@@ -696,6 +704,7 @@ private struct ReelVideoCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: ReelMediaController
     let isActive: Bool
+    var onDismissFocus: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -703,7 +712,13 @@ private struct ReelVideoCanvas: View {
                 PassthroughPlayerLayerView(player: player, fill: controller.isPortraitVideo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onTapGesture { controller.togglePlay() }
+                    .onTapGesture {
+                        if let dismiss = onDismissFocus {
+                            dismiss()
+                        } else {
+                            controller.togglePlay()
+                        }
+                    }
 
                 if !controller.isPlaying {
                     Image(systemName: "play.fill")

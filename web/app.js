@@ -3186,8 +3186,18 @@
     })
   }
 
+  function isStoryAutoplayPaused(reel) {
+    if (document.hidden || !authed || activeTab !== 'feed' || openPane) return true
+    if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
+    if (docReaderOpen || ($('docReader') && !$('docReader').hidden)) return true
+    const postId = reel?.dataset?.postId || ''
+    if (postId && (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId))) return true
+    if (document.activeElement?.closest?.('[data-feed-reply-form]')) return true
+    return false
+  }
+
   function advanceStoryOnReel(reel) {
-    if (!reel) return
+    if (!reel || isStoryAutoplayPaused(reel)) return
     const car = reel.querySelector?.('[data-feed-carousel]')
     const slides = reel.querySelectorAll?.('.feed-slide') || []
     if (!car || slides.length < 2) return
@@ -3219,11 +3229,7 @@
     let elapsed = 0
     updateStoryBar(activeReel, idx, 0)
     feedStoryTimer = setInterval(() => {
-      if (document.hidden || !authed || activeTab !== 'feed' || openPane) return
-      if (document.activeElement?.closest?.('[data-feed-reply-form]')) return
-      if (feedExpanded.has(postId) || feedRepliesOpen.has(postId)) return
-      if ($('mediaLightbox') && !$('mediaLightbox').hidden) return
-      if ($('docReader') && !$('docReader').hidden) return
+      if (isStoryAutoplayPaused(activeReel)) return
       elapsed += 50
       if (elapsed >= durationMs) {
         clearInterval(feedStoryTimer)
@@ -3468,12 +3474,21 @@
       vid.addEventListener('pause', syncPlayBadge)
       vid.addEventListener('ended', () => {
         if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
+          if (isStoryAutoplayPaused(reel)) {
+            vid.currentTime = 0
+            vid.play?.()?.catch?.(() => {})
+            return
+          }
           advanceStoryOnReel(reel)
         }
       })
       vid.addEventListener('timeupdate', () => updateScrubUi(vid))
       vid.addEventListener('click', (e) => {
         e.stopPropagation()
+        if (document.activeElement?.closest?.('[data-feed-reply-form]')) {
+          document.activeElement.blur?.()
+          return
+        }
         if (vid.paused) vid.play?.()?.catch?.(() => {})
         else vid.pause?.()
       })
@@ -3498,6 +3513,7 @@
       aud.addEventListener('ended', () => {
         syncAudioUi()
         if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
+          if (isStoryAutoplayPaused(reel)) return
           advanceStoryOnReel(reel)
         }
       })
@@ -5370,6 +5386,7 @@
     const inp = form.querySelector?.('[data-feed-draft]')
     const sidx = feedCarouselIdx.get(postId) || 0
     const text = inp ? inp.value : feedDrafts[feedDraftKey(postId, sidx)] || feedDrafts[postId] || ''
+    if (inp && !form.classList?.contains('sheet-form')) inp.blur?.()
     void replyToFeedPost(postId, text)
   })
 
@@ -5495,6 +5512,13 @@
 
   document.addEventListener('click', async (e) => {
     const target = e.target
+    if (
+      activeTab === 'feed' &&
+      document.activeElement?.closest?.('[data-feed-reply-form]') &&
+      !target?.closest?.('[data-feed-reply-form]')
+    ) {
+      document.activeElement.blur?.()
+    }
     if (!target.closest('#sMenu') && !target.closest('#sMore')) {
       $('sMenu').hidden = true
       disarmMenuClose()
