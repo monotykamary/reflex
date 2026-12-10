@@ -816,5 +816,23 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(prompts[prompts.length - 1]!.text).toContain('slide="3/3"')
     expect(prompts[prompts.length - 1]!.text).toContain(`[image: ${refImg}]`)
     expect(rt.isMediaPathAllowed(refImg, '').ok).toBe(true)
+
+    // 4. Follow-up reply AFTER post is resolved: keeps status === 'resolved' while still queueing/delivering to busy agent!
+    rt.resolvePost(post.id, 'user')
+    expect(rt.findPost(post.id)?.status).toBe('resolved')
+    agentStatus = 'working'
+    const r4 = await rt.replyToPost(post.id, {
+      author: 'user',
+      body: 'One more note after closing: also trim 0.2s from the outro',
+      resolve: false,
+      via: 'ui',
+    })
+    expect(r4.ok).toBe(true)
+    expect(rt.findPost(post.id)?.status).toBe('resolved')
+    expect(rt.findPost(post.id)?.replies.length).toBe(4)
+    // Follow-up reply on closed post is NOT pruned from agent queue before the agent reads it!
+    const afterClosePop = rt.popAgentFeed('t145', {peek: true})
+    expect(afterClosePop.items.length).toBe(1)
+    expect(afterClosePop.items[0]!.replies.length).toBe(4)
   })
 })

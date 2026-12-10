@@ -1265,7 +1265,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  close: { [weak self] in self?.hideInbox() })
             let p = Panels.floating(view, size: NSSize(width: InboxView.width, height: 320), key: true)
             p.onEscape = { [weak self] in
-                if InboxModel.shared.hudHidden {
+                if InboxModel.shared.commentsOpenPostId != nil {
+                    InboxModel.shared.commentsOpenPostId = nil
+                } else if InboxModel.shared.hudHidden {
                     InboxModel.shared.hudHidden = false
                 } else {
                     self?.hideInbox()

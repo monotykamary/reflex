@@ -111,6 +111,8 @@ export type AgentQueueEntry = {
   enqueuedAt: number
   /** Only true for directly actionable explicit items (direct @mention, user reply, or model-confirmed explicit urgent). */
   nudgeable: boolean
+  /** True when queued for a user follow-up reply added after the post was already closed/resolved. */
+  followUpReply?: boolean
 }
 
 type AgentFeedRecord = {
@@ -920,7 +922,7 @@ export class FeedRuntime {
       const queueReason = reply.mediaDisplayPath
         ? `user reply on ${reply.mediaIndex && reply.mediaCount ? `${reply.mediaIndex}/${reply.mediaCount} ` : ''}${reply.mediaDisplayPath}`
         : 'user reply'
-      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true)
+      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
       if (target && Core.isReady(target.status)) {
         delivered = await this.host.prompt(post.authorPane, msg).catch(() => false)
         if (delivered) {
@@ -1265,9 +1267,9 @@ export class FeedRuntime {
 
   private pruneClosedQueueEntries(rec: AgentFeedRecord) {
     let removed = false
-    for (const [postId] of rec.queue) {
+    for (const [postId, entry] of rec.queue) {
       const p = this.findPost(postId)
-      if (!p || p.status !== 'open') {
+      if (!p || (p.status !== 'open' && !entry.followUpReply)) {
         rec.queue.delete(postId)
         removed = true
       }
@@ -1291,6 +1293,7 @@ export class FeedRuntime {
     urgency: FeedUrgency,
     reason: string,
     nudgeable = false,
+    followUpReply = false,
   ) {
     if (!pane || urgency === 'ignore') return
     const rec = this.ensureAgentFeed(pane)
@@ -1304,6 +1307,7 @@ export class FeedRuntime {
       reason,
       enqueuedAt: prev?.enqueuedAt ?? this.now(),
       nudgeable: Boolean(prev?.nudgeable || nudgeable),
+      ...(prev?.followUpReply || followUpReply ? {followUpReply: true} : {}),
     }
     rec.queue.set(post.id, entry)
     if (rec.queue.size > FP.MAX_AGENT_QUEUE) {
@@ -1337,7 +1341,7 @@ export class FeedRuntime {
     const popped: Array<{entry: AgentQueueEntry; post: FeedPost}> = []
     for (const e of entries) {
       const p = this.findPost(e.postId)
-      if (!p || p.status !== 'open') {
+      if (!p || (p.status !== 'open' && !e.followUpReply)) {
         rec.queue.delete(e.postId)
         continue
       }
@@ -1390,10 +1394,10 @@ export class FeedRuntime {
   consumeHookHint(pane: string): {hint: string; unread: number; urgent: number} {
     const rec = this.agentFeeds.get(pane)
     if (!rec || rec.queue.size === 0) return {hint: '', unread: 0, urgent: 0}
-    // Prune any resolved/superseded entries from queue first.
-    for (const [postId] of rec.queue) {
+    // Prune any resolved/superseded entries from queue first (except pending user follow-up replies).
+    for (const [postId, entry] of rec.queue) {
       const p = this.findPost(postId)
-      if (!p || p.status !== 'open') rec.queue.delete(postId)
+      if (!p || (p.status !== 'open' && !entry.followUpReply)) rec.queue.delete(postId)
     }
     const unread = rec.queue.size
     const urgent = [...rec.queue.values()].filter((e) => e.urgency === 'urgent').length
@@ -1506,16 +1510,17 @@ export class FeedRuntime {
         const p = this.findPost(e.postId)
         return FP.decideDistributedNudge({
           ownsPane: owns,
-          isOpen: p?.status === 'open',
-          isExplicitPost: p?.source === 'explicit',
+          isOpen: p?.status === 'open' || Boolean(e.followUpReply),
+          isExplicitPost: p?.source === 'explicit' || Boolean(e.followUpReply),
           isAlreadyNudged: rec.nudged.has(e.postId),
           isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
         })
       })
       .sort((x, y) => y.scoreBp - x.scoreBp)
     if (urgentEntries.length === 0) return
-    const topPost = this.findPost(urgentEntries[0]!.postId)
-    if (!topPost || topPost.status !== 'open') return
+    const topEntry = urgentEntries[0]!
+    const topPost = this.findPost(topEntry.postId)
+    if (!topPost || (topPost.status !== 'open' && !topEntry.followUpReply)) return
     rec.delivery = FP.stepAgentDelivery(rec.delivery, 'idle_nudge')
     rec.lastNudgeAt = this.now()
     for (const e of urgentEntries) rec.nudged.add(e.postId)

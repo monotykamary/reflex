@@ -825,7 +825,7 @@
 
   function appendLocalPostReply(postId, reply) {
     if (!feedData) return
-    for (const key of ['forYou', 'all', 'posts']) {
+    for (const key of ['forYou', 'all', 'posts', 'resolved']) {
       if (!Array.isArray(feedData[key])) continue
       const p = feedData[key].find((x) => x.id === postId)
       if (p) {
@@ -877,7 +877,9 @@
       opts.mediaDisplayPath !== undefined ? opts.mediaDisplayPath : activeSlide ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) : undefined
     const mediaIndex = opts.mediaIndex !== undefined ? opts.mediaIndex : activeSlide ? slideIdx + 1 : undefined
     const mediaCount = opts.mediaCount !== undefined ? opts.mediaCount : activeSlide ? visuals.length : undefined
-    const shouldResolve = opts.resolve !== undefined ? Boolean(opts.resolve) : Boolean(choiceKey) || visuals.length === 0
+    const inSheet = feedRepliesOpen.has(postId)
+    const isPostOpen = !post || post.status === 'open'
+    const shouldResolve = opts.resolve !== undefined ? Boolean(opts.resolve) : Boolean(choiceKey) || (isPostOpen && visuals.length === 0 && !inSheet)
 
     feedSending.add(postId)
     delete feedDrafts[dKey]
@@ -2388,12 +2390,10 @@
         <span class="reel-rlabel">Open</span>
       </button>`)
     }
-    if (isOpen || replies.length > 0) {
-      railBtns.push(`<button type="button" class="reel-rbtn${repliesOpen ? ' active' : ''}" data-reel-thread="${esc(post.id)}" title="${replies.length ? 'View replies' : 'Reply'}" aria-label="Reply">
-        <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
-        <span class="reel-rlabel">${replies.length ? String(replies.length) : 'Reply'}</span>
-      </button>`)
-    }
+    railBtns.push(`<button type="button" class="reel-rbtn${repliesOpen ? ' active' : ''}" data-reel-thread="${esc(post.id)}" title="${replies.length ? `Comments (${replies.length}) · C` : 'Comments (C)'}" aria-label="Comments">
+      <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
+      <span class="reel-rlabel">${replies.length ? String(replies.length) : 'Reply'}</span>
+    </button>`)
     if (isOpen) {
       railBtns.push(`<button type="button" class="reel-rbtn" data-feed-resolve="${esc(post.id)}" title="Mark resolved" aria-label="Mark resolved">
         <span class="reel-ricon">${REEL_ICONS.check}</span>
@@ -2465,61 +2465,103 @@
             .join('')}</div>`
         : ''
 
-    const threadHtml =
-      repliesOpen && replies.length
-        ? `<div class="reel-thread">
-            <div class="reel-thread-head"><span>Replies (${replies.length})</span><button type="button" data-reel-thread="${esc(post.id)}" aria-label="Close replies">×</button></div>
-            <div class="reel-thread-list">${replies
-              .map((r) => {
-                const refLbl = formatReplyStoryRef(r)
-                const refIdx = r.mediaIndex && r.mediaIndex >= 1 ? r.mediaIndex - 1 : -1
-                const rImgs = Array.isArray(r.images) ? r.images : []
-                const rImgsHtml = rImgs.length
-                  ? `<div class="feed-reply-imgs">${rImgs
-                      .map((imgPath) => {
-                        const iUrl = feedMediaUrl({path: imgPath}, mach)
-                        return `<img class="feed-reply-img" loading="lazy" src="${esc(iUrl)}" alt="${esc(leaf(imgPath))}" data-lightbox-src="${esc(iUrl)}" data-lightbox-cap="${esc(leaf(imgPath))}">`
-                      })
-                      .join('')}</div>`
-                  : ''
-                return `<div class="feed-reply">
-                  <div class="feed-reply-head">
-                    <span class="feed-reply-who"><b>${esc(r.authorLabel || (r.author === 'user' ? 'You' : r.author))}</b>${
-                      refLbl
-                        ? `<button type="button" class="feed-reply-ref"${refIdx >= 0 ? ` data-jump-slide="${refIdx}"` : ''} title="${esc(r.mediaPath || refLbl)}">${esc(refLbl)}</button>`
-                        : ''
-                    }</span>
-                    <span>${ago(r.at)}</span>
-                  </div>
-                  ${r.body || r.text ? `<div class="feed-reply-text">${renderInlineMd(r.body || r.text || '')}</div>` : ''}
-                  ${rImgsHtml}
-                </div>`
-              })
-              .join('')}</div>
-          </div>`
-        : ''
-
     const dKey = feedDraftKey(post.id, savedIdx)
     const draftVal = feedDrafts[dKey] ?? feedDrafts[post.id] ?? ''
     const attached = Array.isArray(feedAttachments[dKey]) ? feedAttachments[dKey] : []
-    const attachTrayHtml =
-      isOpen && attached.length
-        ? `<div class="reel-attach-tray" data-reel-attach-tray="${esc(post.id)}">${attached
-            .map(
-              (a, i) =>
-                `<div class="reel-attach-item"><img src="${esc(a.url)}" alt="${esc(a.name)}"><button type="button" class="reel-attach-rm" data-feed-rm-attach="${esc(post.id)}" data-attach-idx="${i}" aria-label="Remove image">×</button></div>`,
-            )
-            .join('')}</div>`
-        : ''
+    const attachTrayHtml = attached.length
+      ? `<div class="reel-attach-tray" data-reel-attach-tray="${esc(post.id)}">${attached
+          .map(
+            (a, i) =>
+              `<div class="reel-attach-item"><img src="${esc(a.url)}" alt="${esc(a.name)}"><button type="button" class="reel-attach-rm" data-feed-rm-attach="${esc(post.id)}" data-attach-idx="${i}" aria-label="Remove image">×</button></div>`,
+          )
+          .join('')}</div>`
+      : ''
     const placeholder = storyPlaceholderForSlide(authorName, activeSlide, savedIdx, visuals.length)
-    const composerHtml = isOpen
-      ? `${attachTrayHtml}<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
+    const sheetPlaceholder = activeSlide
+      ? `Add a comment on ${visuals.length > 1 ? `${savedIdx + 1}/${visuals.length} · ` : ''}${leaf(activeSlide.displayPath || activeSlide.label || activeSlide.path)}…`
+      : `Add a comment for ${authorName}…`
+    const closedPillHtml = !isOpen
+      ? `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
+      : ''
+    const composerHtml = `${closedPillHtml}${attachTrayHtml}<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
           <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
           <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
           <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
-          <button type="submit" class="reel-reply-send" title="${hasVisuals ? 'Send note on this slide (keeps open)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
+          <button type="submit" class="reel-reply-send" title="${!isOpen || hasVisuals ? 'Send comment (keeps status unchanged)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
-      : `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
+
+    const commentsSheetHtml = repliesOpen
+      ? `<div class="reel-comments-backdrop" data-close-comments="${esc(post.id)}" aria-label="Close comments"></div>
+        ${
+          activePlayable
+            ? `<button type="button" class="reel-sheet-mute${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}" title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`
+            : ''
+        }
+        <section class="reel-comments-sheet" role="dialog" aria-label="Comments">
+          <div class="reel-sheet-top">
+            <div class="reel-sheet-handle" data-close-comments="${esc(post.id)}" aria-hidden="true"></div>
+            <div class="reel-sheet-head">
+              ${!isOpen ? `<span class="reel-sheet-status">${esc(post.status)}</span>` : '<span class="reel-sheet-spacer"></span>'}
+              <span class="reel-sheet-title">Comments${replies.length ? ` <em>${replies.length}</em>` : ''}</span>
+              <button type="button" class="reel-sheet-close" data-close-comments="${esc(post.id)}" aria-label="Close comments">×</button>
+            </div>
+          </div>
+          <div class="reel-comments-list">${
+            replies.length
+              ? replies
+                  .map((r) => {
+                    const isUser = r.author === 'user'
+                    const isAuthor = !isUser && post.authorPane && r.author === post.authorPane
+                    const refLbl = formatReplyStoryRef(r)
+                    const refIdx = r.mediaIndex && r.mediaIndex >= 1 ? r.mediaIndex - 1 : -1
+                    const rImgs = Array.isArray(r.images) ? r.images : []
+                    const rImgsHtml = rImgs.length
+                      ? `<div class="feed-reply-imgs">${rImgs
+                          .map((imgPath) => {
+                            const iUrl = feedMediaUrl({path: imgPath}, mach)
+                            return `<img class="feed-reply-img" loading="lazy" src="${esc(iUrl)}" alt="${esc(leaf(imgPath))}" data-lightbox-src="${esc(iUrl)}" data-lightbox-cap="${esc(leaf(imgPath))}">`
+                          })
+                          .join('')}</div>`
+                      : ''
+                    const avHtml = isUser
+                      ? `<span class="ig-av user">Y</span>`
+                      : `<span class="ig-av agent">${authorLogo || esc((r.authorLabel || 'A').slice(0, 1).toUpperCase())}</span>`
+                    return `<div class="ig-comment">
+                      ${avHtml}
+                      <div class="ig-comment-body">
+                        <div class="ig-comment-head">
+                          <b>${esc(r.authorLabel || (isUser ? 'You' : r.author))}</b>
+                          <span class="ig-comment-age">${ago(r.at)}</span>
+                          ${isAuthor ? '<span class="ig-comment-badge">Author</span>' : ''}
+                          ${
+                            refLbl
+                              ? `<button type="button" class="feed-reply-ref"${refIdx >= 0 ? ` data-jump-slide="${refIdx}"` : ''} title="${esc(r.mediaPath || refLbl)}">${esc(refLbl)}</button>`
+                              : ''
+                          }
+                        </div>
+                        ${r.body || r.text ? `<div class="ig-comment-text">${renderInlineMd(r.body || r.text || '')}</div>` : ''}
+                        ${rImgsHtml}
+                        <button type="button" class="ig-comment-reply" data-focus-sheet-reply="${esc(post.id)}">Reply</button>
+                      </div>
+                    </div>`
+                  })
+                  .join('')
+              : `<div class="reel-comments-empty"><b>No comments yet</b><span>Add a follow-up note or attach an image below.</span></div>`
+          }</div>
+          <div class="reel-sheet-dock">
+            ${attachTrayHtml}
+            <div class="reel-sheet-bar">
+              <span class="ig-av user">Y</span>
+              <form class="reel-reply-form sheet-form" data-feed-reply-form="${esc(post.id)}">
+                <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
+                <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(sheetPlaceholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
+                <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
+                <button type="submit" class="reel-reply-send" title="Send comment" aria-label="Send comment"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
+              </form>
+            </div>
+          </div>
+        </section>`
+      : ''
 
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
 
@@ -2547,10 +2589,10 @@
           ${filesHtml}
         </div>
         ${optsHtml}
-        ${threadHtml}
         ${composerHtml}
       </div>
-      ${vbarHtml}`
+      ${vbarHtml}
+      ${commentsSheetHtml}`
   }
 
   function renderPostReelElHtml(post) {
@@ -2563,7 +2605,8 @@
     const activeKind = visuals[savedIdx]?.kind || ''
     const isCinema = activeKind === 'image' || activeKind === 'video'
     const isOpen = post.status === 'open'
-    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
+    const commentsOpen = feedRepliesOpen.has(post.id)
+    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''}${commentsOpen ? ' comments-open' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
       <div class="reel-media">${renderReelMediaHtml(post)}</div>
       <div class="reel-chrome">${renderReelChromeHtml(post)}</div>
     </article>`
@@ -2648,7 +2691,10 @@
 
   function syncFeedHudClass() {
     const stage = $('shell')?.querySelector?.('#feedStage')
-    if (stage) stage.classList?.toggle('hud-hidden', Boolean(feedHudHidden))
+    if (stage) {
+      stage.classList?.toggle('hud-hidden', Boolean(feedHudHidden))
+      stage.classList?.toggle('comments-open', feedRepliesOpen.size > 0)
+    }
     const btn = $('shell')?.querySelector?.('[data-toggle-hud]')
     if (btn) {
       btn.setAttribute('aria-pressed', String(Boolean(feedHudHidden)))
@@ -3061,6 +3107,7 @@
   function teardownFeed() {
     feedMounted = false
     feedHudHidden = false
+    feedRepliesOpen.clear()
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
     if (feedObserver) {
@@ -3117,7 +3164,7 @@
         : emptyHtml
       shell.innerHTML = `<div id="feedTop">${topHtml}</div>
         <div class="feed-desk-wrap" id="feedDeskWrap">
-          <div class="feed-stage${feedHudHidden && items.length ? ' hud-hidden' : ''}" id="feedStage">
+          <div class="feed-stage${feedHudHidden && items.length ? ' hud-hidden' : ''}${feedRepliesOpen.size > 0 ? ' comments-open' : ''}" id="feedStage">
             <div class="reel-header" id="feedHeader">${headerHtml}</div>
             <div class="reel-feed" id="feedTrack">${trackBody}</div>
           </div>
@@ -3216,6 +3263,7 @@
           if (el.dataset.metaSig !== metaSig && (force || focusedPostId !== post.id)) {
             el.dataset.metaSig = metaSig
             const chrome = el.querySelector('.reel-chrome')
+            el.classList?.toggle('comments-open', feedRepliesOpen.has(post.id))
             if (chrome) {
               chrome.innerHTML = renderReelChromeHtml(post)
               bindReelInteractions(el)
@@ -4784,11 +4832,32 @@
     const target = e.target
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     if (authed && activeTab === 'feed' && !openPane && !typing) {
+      if (e.key === 'Escape' && feedRepliesOpen.size > 0) {
+        e.preventDefault()
+        feedRepliesOpen.clear()
+        render(true)
+        return
+      }
       if (e.key === 'Escape' && feedHudHidden) {
         e.preventDefault()
         feedHudHidden = false
         syncFeedHudClass()
         return
+      }
+      if (e.key === 'c' || e.key === 'C') {
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const pid = activeReel?.dataset?.postId
+        if (pid) {
+          e.preventDefault()
+          if (feedRepliesOpen.has(pid)) feedRepliesOpen.delete(pid)
+          else {
+            feedRepliesOpen.clear()
+            feedRepliesOpen.add(pid)
+          }
+          render(true)
+          return
+        }
       }
       if (e.key === 'h' || e.key === 'H') {
         e.preventDefault()
@@ -5005,19 +5074,28 @@
       }
       return
     }
+    const fCloseComments = target.closest('[data-close-comments]')
+    if (fCloseComments) {
+      feedRepliesOpen.clear()
+      render(true)
+      return
+    }
+    const fFocusSheetReply = target.closest('[data-focus-sheet-reply]')
+    if (fFocusSheetReply) {
+      const sheet = fFocusSheetReply.closest?.('.reel-comments-sheet')
+      sheet?.querySelector?.('[data-feed-draft]')?.focus?.()
+      return
+    }
     const fThread = target.closest('[data-reel-thread]')
     if (fThread) {
       const id = fThread.dataset.reelThread
-      const reel = fThread.closest?.('.reel')
-      const {items} = buildFeedItems()
-      const found = items.find((x) => x.id === id)?.post
-      if (found && Array.isArray(found.replies) && found.replies.length > 0) {
-        if (feedRepliesOpen.has(id)) feedRepliesOpen.delete(id)
-        else feedRepliesOpen.add(id)
-        render(true)
+      if (feedRepliesOpen.has(id)) {
+        feedRepliesOpen.delete(id)
       } else {
-        reel?.querySelector?.('[data-feed-draft]')?.focus?.()
+        feedRepliesOpen.clear()
+        feedRepliesOpen.add(id)
       }
+      render(true)
       return
     }
     const fExp = target.closest('[data-feed-expand]')
