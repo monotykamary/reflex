@@ -254,6 +254,7 @@
   let feedCarouselIdx = new Map() // postId -> active horizontal slide index
   let feedMounted = false
   let feedMuted = true
+  let feedHudHidden = false
   let feedActiveReelId = ''
   let feedObserver = null
   let feedStoryTimer = null
@@ -803,10 +804,48 @@
     feedData.open = lists.forYou.length
   }
 
-  async function replyToFeedPost(postId, text, choiceKey = '') {
+  function findFeedPostById(postId) {
+    if (!feedData || !postId) return null
+    for (const key of ['forYou', 'all', 'posts', 'resolved']) {
+      if (!Array.isArray(feedData[key])) continue
+      const hit = feedData[key].find((x) => x.id === postId)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  function feedDraftKey(postId, slideIdx = 0) {
+    return `${postId}::${slideIdx}`
+  }
+
+  function appendLocalPostReply(postId, reply) {
+    if (!feedData) return
+    for (const key of ['forYou', 'all', 'posts']) {
+      if (!Array.isArray(feedData[key])) continue
+      const p = feedData[key].find((x) => x.id === postId)
+      if (p) {
+        if (!Array.isArray(p.replies)) p.replies = []
+        if (!p.replies.some((r) => r.id === reply.id)) p.replies.push(reply)
+      }
+    }
+  }
+
+  async function replyToFeedPost(postId, text, choiceKey = '', opts = {}) {
     const body = String(text || '').trim()
     if (!postId || !body || feedSending.has(postId)) return
+    const post = findFeedPostById(postId)
+    const visuals = Array.isArray(post?.media) ? post.media.filter(isRichMedia) : []
+    const slideIdx = Math.min(Math.max(0, feedCarouselIdx.get(postId) || 0), Math.max(0, visuals.length - 1))
+    const activeSlide = !choiceKey && visuals.length > 0 ? visuals[slideIdx] : null
+    const mediaPath = opts.mediaPath !== undefined ? opts.mediaPath : activeSlide?.path
+    const mediaDisplayPath =
+      opts.mediaDisplayPath !== undefined ? opts.mediaDisplayPath : activeSlide ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) : undefined
+    const mediaIndex = opts.mediaIndex !== undefined ? opts.mediaIndex : activeSlide ? slideIdx + 1 : undefined
+    const mediaCount = opts.mediaCount !== undefined ? opts.mediaCount : activeSlide ? visuals.length : undefined
+    const shouldResolve = opts.resolve !== undefined ? Boolean(opts.resolve) : Boolean(choiceKey) || visuals.length === 0
+
     feedSending.add(postId)
+    delete feedDrafts[feedDraftKey(postId, slideIdx)]
     delete feedDrafts[postId]
     render(true)
     try {
@@ -814,15 +853,36 @@
         id: postId,
         body,
         choiceKey: choiceKey || undefined,
+        mediaPath: mediaPath || undefined,
+        mediaDisplayPath: mediaDisplayPath || undefined,
+        mediaIndex: mediaIndex || undefined,
+        mediaCount: mediaCount || undefined,
         author: 'user',
-        resolve: true,
+        resolve: shouldResolve,
       })
       feedSending.delete(postId)
       if (!res?.ok) {
         toast(res?.error || 'Could not send reply', {bad: true})
-      } else {
+      } else if (shouldResolve) {
         applyLocalPostStatus(postId, 'resolved')
         toast(res.delivered ? 'Reply sent to agent' : 'Reply saved')
+      } else {
+        appendLocalPostReply(postId, {
+          id: `r_local_${Date.now()}`,
+          at: Date.now(),
+          author: 'user',
+          authorLabel: 'You',
+          body,
+          ...(mediaPath ? {mediaPath} : {}),
+          ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
+          ...(mediaIndex ? {mediaIndex} : {}),
+          ...(mediaCount ? {mediaCount} : {}),
+          via: 'ui',
+        })
+        const slideLbl = mediaDisplayPath
+          ? `${mediaCount && mediaCount > 1 && mediaIndex ? `${mediaIndex}/${mediaCount} · ` : ''}${leaf(mediaDisplayPath)}`
+          : ''
+        toast(slideLbl ? `Sent on ${slideLbl}` : res.delivered ? 'Reply sent to agent' : 'Reply saved')
       }
       await refreshFeed(true)
       render(true)
@@ -2100,6 +2160,11 @@
     soundOn: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
     soundOff: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
     expand: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+    eye: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+    eyeOff: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
+    film: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>`,
+    photo: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-11 9"/></svg>`,
+    audio: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8v8M16 7v10M4 11v2M20 10v4"/></svg>`,
     send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     play: `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14z"/></svg>`,
     pause: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`,
@@ -2154,8 +2219,49 @@
       hasPlayable: visuals.some((m) => m.kind === 'video' || m.kind === 'audio'),
       files: files.map((f) => f.path),
       options: options.map((o) => [o.key, o.label]),
-      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text]),
+      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text, r.mediaIndex || 0, r.mediaDisplayPath || '']),
     })
+  }
+
+  function repliedSlideIndicesForPost(post, visuals) {
+    const set = new Set()
+    const replies = Array.isArray(post?.replies) ? post.replies : []
+    for (const r of replies) {
+      if (r.mediaIndex && r.mediaIndex >= 1 && r.mediaIndex <= visuals.length) {
+        set.add(r.mediaIndex - 1)
+      } else if (r.mediaPath) {
+        const i = visuals.findIndex((m) => m.path === r.mediaPath || m.displayPath === r.mediaPath)
+        if (i >= 0) set.add(i)
+      } else if (r.mediaDisplayPath) {
+        const i = visuals.findIndex((m) => m.displayPath === r.mediaDisplayPath)
+        if (i >= 0) set.add(i)
+      }
+    }
+    return set
+  }
+
+  function replyCountForSlide(post, slide, idx) {
+    const replies = Array.isArray(post?.replies) ? post.replies : []
+    if (!slide) return 0
+    return replies.filter((r) => {
+      if (r.mediaIndex && r.mediaIndex === idx + 1) return true
+      if (r.mediaPath && r.mediaPath === slide.path) return true
+      if (r.mediaDisplayPath && r.mediaDisplayPath === (slide.displayPath || slide.label || leaf(slide.path))) return true
+      return false
+    }).length
+  }
+
+  function formatReplyStoryRef(r) {
+    const bits = []
+    if (r.mediaIndex) bits.push(r.mediaCount ? `${r.mediaIndex}/${r.mediaCount}` : `#${r.mediaIndex}`)
+    if (r.mediaDisplayPath) bits.push(leaf(r.mediaDisplayPath))
+    return bits.join(' · ')
+  }
+
+  function storyPlaceholderForSlide(authorName, slide, idx, total) {
+    if (!slide) return `Reply to ${authorName}…`
+    const name = leaf(slide.displayPath || slide.label || slide.path)
+    return total > 1 ? `Reply on ${idx + 1}/${total} · ${name}…` : `Reply on ${name}…`
   }
 
   function renderReelMediaHtml(post) {
@@ -2167,9 +2273,8 @@
       return `<div class="reel-backdrop kind-${km.cls}" aria-hidden="true"></div>`
     }
     const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), visuals.length - 1)
-    const activeItem = visuals[savedIdx]
-    const activeLabel = activeItem.displayPath || activeItem.label || leaf(activeItem.path) || activeItem.path
     const multiSlide = visuals.length > 1
+    const notedSlides = repliedSlideIndicesForPost(post, visuals)
     const slidesHtml = visuals
       .map((m, idx) => {
         const url = feedMediaUrl(m, mach)
@@ -2197,21 +2302,18 @@
         } else {
           inner = `<img class="feed-img" loading="lazy" decoding="async" src="${esc(url)}" alt="${esc(label)}" data-lightbox-src="${esc(url)}" data-lightbox-cap="${esc(m.displayPath || m.path || label)}">`
         }
-        return `<div class="feed-slide" data-slide-idx="${idx}" data-slide-kind="${esc(m.kind)}" data-slide-label="${esc(label)}" data-slide-src="${esc(url)}">${inner}</div>`
+        return `<div class="feed-slide" data-slide-idx="${idx}" data-slide-kind="${esc(m.kind)}" data-slide-label="${esc(label)}" data-slide-path="${esc(m.path || '')}" data-slide-src="${esc(url)}">${inner}</div>`
       })
       .join('')
     const storiesHtml = multiSlide
       ? `<div class="reel-stories" data-reel-stories="${esc(post.id)}" aria-label="Media slides">${visuals
           .map(
             (_, idx) =>
-              `<button type="button" class="reel-story-seg" data-story-idx="${idx}" aria-label="Slide ${idx + 1}"><span class="reel-story-fill" style="width:${idx < savedIdx ? '100%' : '0%'}"></span></button>`,
+              `<button type="button" class="reel-story-seg${notedSlides.has(idx) ? ' has-note' : ''}" data-story-idx="${idx}" aria-label="Slide ${idx + 1}"><span class="reel-story-fill" style="width:${idx < savedIdx ? '100%' : '0%'}"></span></button>`,
           )
           .join('')}</div>`
       : ''
-    const pillHtml = `<div class="reel-media-pill" data-reel-pill="${esc(post.id)}"><span class="reel-media-name" data-reel-mname>${esc(activeLabel)}</span>${
-      multiSlide ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
-    }</div>`
-    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${storiesHtml}${pillHtml}`
+    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${storiesHtml}`
   }
 
   function renderReelChromeHtml(post) {
@@ -2275,9 +2377,11 @@
       mediaTools.push(`<button type="button" class="reel-mtool${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}"${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`)
     }
     if (visuals.some((m) => m.kind === 'image' || m.kind === 'video')) {
-      mediaTools.push(`<button type="button" class="reel-mtool" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media" aria-label="Fullscreen media">${REEL_ICONS.expand}</button>`)
+      mediaTools.push(`<button type="button" class="reel-mtool" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media (F)" aria-label="Fullscreen media">${REEL_ICONS.expand}</button>`)
     }
-    const mediaToolsHtml = mediaTools.length ? `<div class="reel-media-tools">${mediaTools.join('')}</div>` : ''
+    const mediaCapsuleHtml = mediaTools.length
+      ? `<div class="reel-mtools-cap" data-reel-mtools${activePlayable || activeExpandable ? '' : ' hidden'}>${mediaTools.join('')}</div>`
+      : ''
 
     const vbarHtml = visuals.some((m) => m.kind === 'video' || m.kind === 'audio')
       ? `<div class="reel-vbar" data-reel-vbar="${esc(post.id)}"${activePlayable ? '' : ' hidden'}>
@@ -2287,11 +2391,28 @@
         </div>`
       : ''
 
-    const filesHtml = files.length
-      ? `<div class="reel-files">${files
-          .map((f) => `<span class="reel-file-chip" title="${esc(f.path)}">${esc(f.displayPath || f.label || leaf(f.path) || f.path)}</span>`)
-          .join('')}</div>`
+    const activeLabel = activeSlide ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) || activeSlide.path : ''
+    const activeKindIcon = activeSlide?.kind === 'video' ? REEL_ICONS.film : activeSlide?.kind === 'audio' ? REEL_ICONS.audio : REEL_ICONS.photo
+    const slideNotes = activeSlide ? replyCountForSlide(post, activeSlide, savedIdx) : 0
+    const mediaChipHtml = activeSlide
+      ? `<button type="button" class="reel-file-chip reel-media-chip" data-reel-expand-media="${esc(post.id)}" title="${esc(activeSlide.path || activeLabel)}">
+          <span class="reel-media-ico" data-reel-mico>${activeKindIcon}</span>
+          <span class="reel-media-name" data-reel-mname>${esc(activeLabel)}</span>${
+            visuals.length > 1 ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
+          }
+        </button>${
+          slideNotes > 0
+            ? `<button type="button" class="reel-slide-notes" data-reel-thread="${esc(post.id)}" data-reel-slide-notes title="Notes on this slide">${slideNotes} ${slideNotes === 1 ? 'note' : 'notes'}</button>`
+            : `<button type="button" class="reel-slide-notes" data-reel-thread="${esc(post.id)}" data-reel-slide-notes hidden></button>`
+        }`
       : ''
+
+    const filesHtml =
+      mediaChipHtml || files.length
+        ? `<div class="reel-files">${mediaChipHtml}${files
+            .map((f) => `<span class="reel-file-chip" title="${esc(f.path)}">${esc(f.displayPath || f.label || leaf(f.path) || f.path)}</span>`)
+            .join('')}</div>`
+        : ''
 
     const optsHtml =
       isOpen && options.length
@@ -2308,27 +2429,37 @@
         ? `<div class="reel-thread">
             <div class="reel-thread-head"><span>Replies (${replies.length})</span><button type="button" data-reel-thread="${esc(post.id)}" aria-label="Close replies">×</button></div>
             <div class="reel-thread-list">${replies
-              .map(
-                (r) => `<div class="feed-reply">
-                  <div class="feed-reply-head"><b>${esc(r.authorLabel || (r.author === 'user' ? 'You' : r.author))}</b><span>${ago(r.at)}</span></div>
+              .map((r) => {
+                const refLbl = formatReplyStoryRef(r)
+                const refIdx = r.mediaIndex && r.mediaIndex >= 1 ? r.mediaIndex - 1 : -1
+                return `<div class="feed-reply">
+                  <div class="feed-reply-head">
+                    <span class="feed-reply-who"><b>${esc(r.authorLabel || (r.author === 'user' ? 'You' : r.author))}</b>${
+                      refLbl
+                        ? `<button type="button" class="feed-reply-ref"${refIdx >= 0 ? ` data-jump-slide="${refIdx}"` : ''} title="${esc(r.mediaPath || refLbl)}">${esc(refLbl)}</button>`
+                        : ''
+                    }</span>
+                    <span>${ago(r.at)}</span>
+                  </div>
                   <div class="feed-reply-text">${renderInlineMd(r.body || r.text || '')}</div>
-                </div>`,
-              )
+                </div>`
+              })
               .join('')}</div>
           </div>`
         : ''
 
+    const draftVal = feedDrafts[feedDraftKey(post.id, savedIdx)] ?? feedDrafts[post.id] ?? ''
+    const placeholder = storyPlaceholderForSlide(authorName, activeSlide, savedIdx, visuals.length)
     const composerHtml = isOpen
       ? `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
-          <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" value="${esc(feedDrafts[post.id] || '')}" placeholder="Reply to ${esc(authorName)}…" autocomplete="off"${isSending ? ' disabled' : ''}>
-          <button type="submit" class="reel-reply-send" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
+          <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
+          <button type="submit" class="reel-reply-send" title="${hasVisuals ? 'Send note on this slide (keeps open)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
       : `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
 
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
 
-    return `${mediaToolsHtml}
-      <div class="reel-rail" aria-label="Post actions">${railBtns.join('')}</div>
+    return `<div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
       <div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
         <div class="reel-copy">
           <div class="reel-author-line">
@@ -2442,8 +2573,25 @@
     </div>
     <div class="reel-top-actions">
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">1/${totalReels}</span>` : ''}
+      ${
+        totalReels > 0
+          ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
+          : ''
+      }
       <button type="button" class="reel-top-btn" data-refresh-feed aria-label="Refresh feed" title="Refresh feed"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
     </div>`
+  }
+
+  function syncFeedHudClass() {
+    const stage = $('shell')?.querySelector?.('#feedStage')
+    if (stage) stage.classList?.toggle('hud-hidden', Boolean(feedHudHidden))
+    const btn = $('shell')?.querySelector?.('[data-toggle-hud]')
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(Boolean(feedHudHidden)))
+      btn.setAttribute('aria-label', feedHudHidden ? 'Show HUD' : 'Hide HUD')
+      btn.setAttribute('title', feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)')
+      btn.innerHTML = feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff
+    }
   }
 
   function renderFeedEmptyHtml() {
@@ -2536,13 +2684,39 @@
     if (counter) counter.textContent = `${clamped + 1}/${slides.length}`
     const mname = reel.querySelector?.('[data-reel-mname]')
     if (mname && label) mname.textContent = label
+    const mico = reel.querySelector?.('[data-reel-mico]')
+    if (mico) mico.innerHTML = kind === 'video' ? REEL_ICONS.film : kind === 'audio' ? REEL_ICONS.audio : REEL_ICONS.photo
+    const postObj = findFeedPostById(postId)
+    const visuals = Array.isArray(postObj?.media) ? postObj.media.filter(isRichMedia) : []
+    const noted = postObj ? repliedSlideIndicesForPost(postObj, visuals) : new Set()
+    reel.querySelectorAll?.('.reel-story-seg')?.forEach?.((seg, i) => {
+      seg.classList?.toggle('has-note', noted.has(i))
+    })
+    const notesBtn = reel.querySelector?.('[data-reel-slide-notes]')
+    if (notesBtn && postObj) {
+      const cnt = replyCountForSlide(postObj, visuals[clamped], clamped)
+      notesBtn.hidden = cnt <= 0
+      if (cnt > 0) notesBtn.textContent = `${cnt} ${cnt === 1 ? 'note' : 'notes'}`
+    }
+    const draftInp = reel.querySelector?.('[data-feed-draft]')
+    if (draftInp) {
+      const authorName = draftInp.dataset?.authorName || postObj?.authorName || 'Agent'
+      const slideObj = visuals[clamped] || {path: active?.dataset?.slidePath || label, displayPath: label}
+      draftInp.placeholder = storyPlaceholderForSlide(authorName, slideObj, clamped, slides.length)
+      if (document.activeElement !== draftInp) {
+        draftInp.value = feedDrafts[feedDraftKey(postId, clamped)] ?? ''
+      }
+    }
     updateStoryBar(reel, clamped, 0)
 
     const isPlayable = kind === 'video' || kind === 'audio'
+    const isExpandable = kind === 'image' || kind === 'video'
+    const mtools = reel.querySelector?.('[data-reel-mtools]')
+    if (mtools) mtools.hidden = !isPlayable && !isExpandable
     const muteBtn = reel.querySelector?.('[data-reel-mute]')
     if (muteBtn) muteBtn.hidden = !isPlayable
     const expBtn = reel.querySelector?.('[data-reel-expand-media]')
-    if (expBtn) expBtn.hidden = kind === 'audio'
+    if (expBtn) expBtn.hidden = !isExpandable
     const vbar = reel.querySelector?.('[data-reel-vbar]')
     if (vbar) vbar.hidden = !isPlayable
     const overlay = reel.querySelector?.('.reel-overlay')
@@ -2815,6 +2989,7 @@
 
   function teardownFeed() {
     feedMounted = false
+    feedHudHidden = false
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
     if (feedObserver) {
@@ -2871,7 +3046,7 @@
         : emptyHtml
       shell.innerHTML = `<div id="feedTop">${topHtml}</div>
         <div class="feed-desk-wrap" id="feedDeskWrap">
-          <div class="feed-stage" id="feedStage">
+          <div class="feed-stage${feedHudHidden && items.length ? ' hud-hidden' : ''}" id="feedStage">
             <div class="reel-header" id="feedHeader">${headerHtml}</div>
             <div class="reel-feed" id="feedTrack">${trackBody}</div>
           </div>
@@ -2899,6 +3074,7 @@
     // Live browser incremental reconciliation — NEVER tears down unchanged media/carousels!
     setHtmlIfChanged(shell.querySelector?.('#feedTop'), topHtml)
     setHtmlIfChanged(shell.querySelector?.('#feedHeader'), headerHtml)
+    syncFeedHudClass()
     shell.dataset.feedSig = fullSig
 
     if (!items.length) {
@@ -4471,7 +4647,9 @@
       searchQuery = e.target.value
       render()
     } else if (e.target?.dataset?.feedDraft) {
-      feedDrafts[e.target.dataset.feedDraft] = e.target.value
+      const pid = e.target.dataset.feedDraft
+      const sidx = feedCarouselIdx.get(pid) || 0
+      feedDrafts[feedDraftKey(pid, sidx)] = e.target.value
     }
   })
 
@@ -4481,7 +4659,8 @@
     e.preventDefault()
     const postId = form.dataset.feedReplyForm
     const inp = form.querySelector?.('[data-feed-draft]')
-    const text = inp ? inp.value : feedDrafts[postId] || ''
+    const sidx = feedCarouselIdx.get(postId) || 0
+    const text = inp ? inp.value : feedDrafts[feedDraftKey(postId, sidx)] || feedDrafts[postId] || ''
     void replyToFeedPost(postId, text)
   })
 
@@ -4493,6 +4672,37 @@
     const target = e.target
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     if (authed && activeTab === 'feed' && !openPane && !typing) {
+      if (e.key === 'Escape' && feedHudHidden) {
+        e.preventDefault()
+        feedHudHidden = false
+        syncFeedHudClass()
+        return
+      }
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault()
+        feedHudHidden = !feedHudHidden
+        syncFeedHudClass()
+        return
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const postId = activeReel?.dataset?.postId || ''
+        const idx = feedCarouselIdx.get(postId) || 0
+        const slide = activeReel?.querySelectorAll?.('.feed-slide')?.[idx]
+        const vid = slide?.querySelector?.('video')
+        if (vid) {
+          e.preventDefault()
+          if (typeof vid.requestFullscreen === 'function') vid.requestFullscreen().catch(() => {})
+          else if (typeof vid.webkitEnterFullscreen === 'function') vid.webkitEnterFullscreen()
+          return
+        }
+        if (slide?.dataset?.slideSrc && slide?.dataset?.slideKind === 'image') {
+          e.preventDefault()
+          openMediaLightbox(slide.dataset.slideSrc, slide.dataset.slideLabel || '')
+          return
+        }
+      }
       if (e.key === 'ArrowDown' || e.key === 'j') {
         e.preventDefault()
         stepReel(1)
@@ -4581,8 +4791,24 @@
     }
 
     // For You Feed actions
+    if (target.closest('[data-toggle-hud]')) {
+      feedHudHidden = !feedHudHidden
+      syncFeedHudClass()
+      return
+    }
     if (target.closest('[data-refresh-feed]')) {
       void refreshFeed()
+      return
+    }
+    const fJump = target.closest('[data-jump-slide]')
+    if (fJump) {
+      const reel = fJump.closest?.('.reel')
+      const car = reel?.querySelector?.('[data-feed-carousel]')
+      const next = Number(fJump.dataset.jumpSlide) || 0
+      if (car && car.clientWidth > 0) {
+        car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
+      }
+      if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
     const fSub = target.closest('[data-feed-subtab]')

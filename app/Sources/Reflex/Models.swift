@@ -210,6 +210,10 @@ struct FeedReplyInfo: Codable, Hashable, Identifiable {
     var authorLabel: String
     var body: String
     var choiceKey: String?
+    var mediaPath: String?
+    var mediaDisplayPath: String?
+    var mediaIndex: Int?
+    var mediaCount: Int?
     var via: String
 }
 
