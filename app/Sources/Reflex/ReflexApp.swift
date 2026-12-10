@@ -1264,7 +1264,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let view = InboxView(openPane: { [weak self] p in self?.showPane(p) },
                                  close: { [weak self] in self?.hideInbox() })
             let p = Panels.floating(view, size: NSSize(width: InboxView.width, height: 320), key: true)
-            p.onEscape = { [weak self] in self?.hideInbox() }
+            p.onEscape = { [weak self] in
+                if InboxModel.shared.hudHidden {
+                    InboxModel.shared.hudHidden = false
+                } else {
+                    self?.hideInbox()
+                }
+            }
+            p.onPaste = {
+                let imgs = Attachments.read(.general)
+                guard !imgs.isEmpty else { return false }
+                InboxModel.shared.pendingPasteImages = imgs
+                InboxModel.shared.pasteImagesTick += 1
+                return true
+            }
             inbox = p
         }
         if InboxModel.shared.shown { hideInbox(); return }

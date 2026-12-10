@@ -1196,6 +1196,8 @@ describe('web client runtime boot smoke tests', () => {
     expect(shellHtml).toContain('class="reel-mtools-cap"')
     expect(shellHtml).toContain('class="reel-file-chip reel-media-chip"')
     expect(shellHtml).toContain('data-toggle-hud')
+    expect(shellHtml).toContain('data-feed-attach="p_media1"')
+    expect(shellHtml).toContain('data-feed-file="p_media1"')
     expect(shellHtml).toContain('placeholder="Reply on 1/3 · hero.png…"')
     expect(shellHtml).not.toContain('class="reel-media-pill"')
     expect(shellHtml).not.toContain('class="reel-media-tools"')

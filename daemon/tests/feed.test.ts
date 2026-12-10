@@ -794,5 +794,27 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(popped.items.length).toBe(1)
     expect(popped.items[0]!.replies.length).toBe(2)
     expect(popped.items[0]!.reason).toContain('2/3 out/animatic_p2.mp4')
+
+    // 3. Image-only reply (empty text + attached reference screenshot) succeeds, delivers [image: ...], and allows preview serving!
+    agentStatus = 'idle'
+    const refImg = '/Users/tom/Desktop/reference_crop.png'
+    const r3 = await rt.replyToPost(post.id, {
+      author: 'user',
+      body: '',
+      images: [refImg],
+      mediaIndex: 3,
+      resolve: false,
+      via: 'ui',
+    })
+    expect(r3.ok).toBe(true)
+    expect(rt.findPost(post.id)?.replies[2]).toMatchObject({
+      body: '',
+      images: [refImg],
+      mediaIndex: 3,
+      mediaCount: 3,
+    })
+    expect(prompts[prompts.length - 1]!.text).toContain('slide="3/3"')
+    expect(prompts[prompts.length - 1]!.text).toContain(`[image: ${refImg}]`)
+    expect(rt.isMediaPathAllowed(refImg, '').ok).toBe(true)
   })
 })

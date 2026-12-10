@@ -107,6 +107,8 @@ struct Client {
         id: String,
         body: String,
         choiceKey: String? = nil,
+        images: [String] = [],
+        imagesOnTarget: Bool = false,
         resolve: Bool = true,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
@@ -115,6 +117,10 @@ struct Client {
     ) async -> Bool {
         var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
         if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
+        if !images.isEmpty {
+            payload["images"] = images
+            if imagesOnTarget { payload["imagesOnTarget"] = true }
+        }
         if let mediaPath, !mediaPath.isEmpty { payload["mediaPath"] = mediaPath }
         if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
         if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
@@ -659,6 +665,8 @@ final class Store: ObservableObject {
         post: FeedPostInfo,
         text: String,
         choiceKey: String? = nil,
+        images: [String] = [],
+        imagesOnTarget: Bool = false,
         resolve: Bool = true,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
@@ -677,6 +685,7 @@ final class Store: ObservableObject {
                 authorLabel: "You",
                 body: text,
                 choiceKey: choiceKey,
+                images: images.isEmpty ? nil : images,
                 mediaPath: mediaPath,
                 mediaDisplayPath: mediaDisplayPath,
                 mediaIndex: mediaIndex,
@@ -695,6 +704,8 @@ final class Store: ObservableObject {
                 id: post.id,
                 body: text,
                 choiceKey: choiceKey,
+                images: images,
+                imagesOnTarget: imagesOnTarget,
                 resolve: resolve,
                 mediaPath: mediaPath,
                 mediaDisplayPath: mediaDisplayPath,

@@ -165,7 +165,9 @@ def print_post(p, full=False):
             if r.get("mediaDisplayPath"):
                 ref_bits.append(r["mediaDisplayPath"])
             ref_tag = f" [{' · '.join(ref_bits)}]" if ref_bits else ""
-            print(f"  ↳ {r.get('authorLabel', r.get('author', ''))}{ref_tag}: {r.get('body', '')}")
+            imgs = r.get("images") or []
+            img_suffix = (" " + " ".join(f"[image: {x}]" for x in imgs)) if imgs else ""
+            print(f"  ↳ {r.get('authorLabel', r.get('author', ''))}{ref_tag}: {r.get('body', '')}{img_suffix}")
 
 def parse_profile_kind(raw):
     if "[" in raw and raw.endswith("]"):
@@ -301,6 +303,7 @@ if sub == "reply":
     media_path = ""
     media_index = None
     media_count = None
+    images = []
     pane = env_pane
     pos = []
     i = 0
@@ -312,7 +315,7 @@ if sub == "reply":
             resolve = False
         elif a == "--resolve":
             resolve = True
-        elif a in ("--choice", "-c", "--pane", "--media", "-m", "--slide"):
+        elif a in ("--choice", "-c", "--pane", "--media", "-m", "--slide", "--image", "-i"):
             if i + 1 >= len(rest):
                 raise SystemExit(f"reflex feed reply: {a} requires a value")
             val = rest[i + 1]
@@ -321,6 +324,8 @@ if sub == "reply":
                 choice_key = val.strip()
             elif a in ("--media", "-m"):
                 media_path = val.strip()
+            elif a in ("--image", "-i"):
+                images.append(os.path.abspath(os.path.expanduser(val.strip())))
             elif a == "--slide":
                 parts = val.strip().split("/", 1)
                 if parts[0].isdigit():
@@ -335,12 +340,14 @@ if sub == "reply":
             pos.append(a)
         i += 1
     if not pos:
-        raise SystemExit("reflex feed reply <id> <text> [--choice KEY] [--media PATH] [--slide N/M] [--keep-open]")
+        raise SystemExit("reflex feed reply <id> <text> [--choice KEY] [--image PATH] [--media PATH] [--slide N/M] [--keep-open]")
     post_id = pos[0]
     text = " ".join(pos[1:]).strip()
     req = {"op": "reply", "id": post_id, "body": text, "pane": pane}
     if choice_key:
         req["choiceKey"] = choice_key
+    if images:
+        req["images"] = images
     if media_path:
         req["mediaPath"] = media_path
     if media_index is not None:
