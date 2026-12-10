@@ -212,12 +212,14 @@ final class ReelMediaController: ObservableObject {
     @Published var isPlaying = false
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
+    @Published var isPortraitVideo = false
     @Published var failed = false
     @Published var isLoading = false
 
     private(set) var loadedMediaId: String?
     private(set) var loadedURL: URL?
     private(set) var loadedKind: String = ""
+    var onEnded: (() -> Void)?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -237,7 +239,7 @@ final class ReelMediaController: ObservableObject {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 
-    func prepare(media: FeedMediaInfo, autoPlay: Bool, muted: Bool) {
+    func prepare(media: FeedMediaInfo, autoPlay: Bool, muted: Bool, loopOnEnd: Bool = true) {
         if loadedMediaId == media.id, let p = player {
             p.isMuted = muted
             if autoPlay && media.kind == "video" {
@@ -273,10 +275,21 @@ final class ReelMediaController: ObservableObject {
                 let s = dur.seconds
                 if s.isFinite && s > 0 { self.duration = s }
             }
+            if media.kind == "video",
+               let track = try? await item.asset.loadTracks(withMediaType: .video).first,
+               let natural = try? await track.load(.naturalSize),
+               let tx = try? await track.load(.preferredTransform) {
+                let transformed = natural.applying(tx)
+                let w = abs(transformed.width)
+                let h = abs(transformed.height)
+                if w > 0 && h > 0 {
+                    self.isPortraitVideo = h > w * 1.05
+                }
+            }
             guard !Task.isCancelled, self.player === p else { return }
 
             self.timeObserver = p.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 0.12, preferredTimescale: 600),
+                forInterval: CMTime(seconds: 0.08, preferredTimescale: 600),
                 queue: .main
             ) { [weak self] t in
                 Task { @MainActor [weak self] in
@@ -290,7 +303,7 @@ final class ReelMediaController: ObservableObject {
                 }
             }
 
-            let shouldLoop = media.kind == "video"
+            let shouldLoop = media.kind == "video" && loopOnEnd
             self.endObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime,
                 object: item,
@@ -306,6 +319,7 @@ final class ReelMediaController: ObservableObject {
                         pl.pause()
                         self.isPlaying = false
                         self.currentTime = 0
+                        self.onEnded?()
                     }
                 }
             }
@@ -374,6 +388,7 @@ final class ReelMediaController: ObservableObject {
         isPlaying = false
         currentTime = 0
         duration = 0
+        isPortraitVideo = false
         loadedMediaId = nil
         loadedURL = nil
         loadedKind = ""
@@ -395,17 +410,40 @@ struct FeedReelMediaStage: View {
     let media: [FeedMediaInfo]
     @Binding var slideIndex: Int
     let isActive: Bool
+    let paused: Bool
     @ObservedObject var controller: ReelMediaController
     @ObservedObject var inbox = InboxModel.shared
+    var onExpand: (() -> Void)? = nil
+
+    @State private var imageProgress: Double = 0
+    private static let imageStorySeconds: Double = 5.5
 
     private var current: FeedMediaInfo? {
         guard !media.isEmpty else { return nil }
         return media[max(0, min(slideIndex, media.count - 1))]
     }
 
+    private var activeSegmentProgress: Double {
+        guard let item = current else { return 0 }
+        return item.kind == "image" ? imageProgress : controller.progress
+    }
+
+    private var storyTaskKey: String {
+        "\(slideIndex)-\(media.count)-\(isActive)-\(paused)-\(inbox.shown)-\(inbox.videoFullScreen)"
+    }
+
+    private var isCinemaSlide: Bool {
+        guard let item = current else { return false }
+        return item.kind == "image" || item.kind == "video"
+    }
+
     var body: some View {
         ZStack {
-            Color(red: 0.025, green: 0.025, blue: 0.038)
+            if isCinemaSlide {
+                Color(red: 0.025, green: 0.025, blue: 0.038)
+            } else {
+                Color.clear
+            }
 
             if let item = current {
                 Group {
@@ -420,58 +458,127 @@ struct FeedReelMediaStage: View {
                 }
                 .id(item.id)
 
-                // Top-left filename + slide counter frosted pill (sits cleanly below floating top tabs)
+                // Instagram Stories segmented progress bar along the very top edge
+                if media.count > 1 {
+                    VStack {
+                        StoryProgressBar(
+                            count: media.count,
+                            activeIndex: slideIndex,
+                            activeProgress: activeSegmentProgress,
+                            onDark: isCinemaSlide
+                        ) { tapped in
+                            imageProgress = 0
+                            withAnimation(Motion.micro) { slideIndex = tapped }
+                        }
+                        .padding(.top, 7)
+                        .padding(.horizontal, 14)
+                        Spacer()
+                    }
+                    .zIndex(8)
+                }
+
+                // Top media HUD row (sits cleanly below floating top tabs):
+                // left = filename + slide counter, right = Mute/Sound + Fullscreen pills.
                 VStack {
-                    HStack {
+                    HStack(spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: item.kind == "video" ? "film" : item.kind == "audio" ? "waveform" : "photo")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(isCinemaSlide ? Color.white.opacity(0.85) : Color.secondary)
                             Text(item.displayPath)
                                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(isCinemaSlide ? Color.white.opacity(0.92) : Color.primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             if media.count > 1 {
                                 Text("\(slideIndex + 1)/\(media.count)")
                                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                     .monospacedDigit()
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(isCinemaSlide ? Color.white : Color.primary)
                                     .padding(.leading, 5)
                                     .overlay(alignment: .leading) {
-                                        Rectangle().fill(.white.opacity(0.24)).frame(width: 1, height: 10)
+                                        Rectangle()
+                                            .fill(isCinemaSlide ? Color.white.opacity(0.28) : Color.primary.opacity(0.18))
+                                            .frame(width: 1, height: 10)
                                     }
                             }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.54), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+                        .background {
+                            if isCinemaSlide {
+                                Capsule().fill(Color.black.opacity(0.64))
+                            } else {
+                                Capsule().fill(.regularMaterial)
+                            }
+                        }
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCinemaSlide ? Color.white.opacity(0.18) : Color.primary.opacity(0.12),
+                                lineWidth: 0.6
+                            )
+                        )
+                        .shadow(color: .black.opacity(isCinemaSlide ? 0.32 : 0.08), radius: 6, y: 2)
                         .onTapGesture { openExternal(item) }
-                        Spacer(minLength: 16)
-                    }
-                    .padding(.top, 52)
-                    .padding(.horizontal, 12)
-                    Spacer()
-                }
 
-                // Multi-slide left / right carousel chevrons
-                if media.count > 1 {
-                    HStack {
-                        navButton("chevron.left", enabled: slideIndex > 0) {
-                            withAnimation(Motion.micro) { slideIndex = max(0, slideIndex - 1) }
+                        Spacer(minLength: 8)
+
+                        if item.kind == "video" || item.kind == "audio" {
+                            Button {
+                                inbox.muted.toggle()
+                                controller.setMuted(inbox.muted)
+                            } label: {
+                                Image(systemName: inbox.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(inbox.muted ? (isCinemaSlide ? Color.white : Color.primary) : Color.white)
+                                    .frame(width: 28, height: 28)
+                                    .background {
+                                        if !inbox.muted {
+                                            Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.9))
+                                        } else if isCinemaSlide {
+                                            Circle().fill(Color.black.opacity(0.64))
+                                        } else {
+                                            Circle().fill(.regularMaterial)
+                                        }
+                                    }
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            isCinemaSlide ? Color.white.opacity(0.22) : Color.primary.opacity(0.12),
+                                            lineWidth: 0.7
+                                        )
+                                    )
+                                    .shadow(color: .black.opacity(isCinemaSlide ? 0.32 : 0.08), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .help(inbox.muted ? "Unmute (M)" : "Mute (M)")
                         }
-                        Spacer()
-                        navButton("chevron.right", enabled: slideIndex < media.count - 1) {
-                            withAnimation(Motion.micro) { slideIndex = min(media.count - 1, slideIndex + 1) }
+
+                        if item.kind == "image" || item.kind == "video" {
+                            Button {
+                                if let onExpand { onExpand() } else { openExternal(item) }
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 28, height: 28)
+                                    .background(.black.opacity(0.64), in: Circle())
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 0.7))
+                                    .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .help(item.kind == "video" ? "Fullscreen video" : "Open in Preview")
                         }
                     }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 62)
+                    .padding(.top, media.count > 1 ? 58 : 54)
+                    .padding(.horizontal, 16)
+                    Spacer()
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: slideIndex, initial: true) { _, _ in syncPlayback() }
+        .onChange(of: slideIndex, initial: true) { _, _ in
+            imageProgress = 0
+            syncPlayback()
+        }
         .onChange(of: isActive) { _, _ in syncPlayback() }
         .onChange(of: inbox.shown) { _, _ in syncPlayback() }
         .onChange(of: inbox.videoFullScreen) { _, _ in syncPlayback() }
@@ -479,7 +586,36 @@ struct FeedReelMediaStage: View {
         .onChange(of: media.count) { _, count in
             if slideIndex >= count { slideIndex = max(0, count - 1) }
         }
+        .task(id: storyTaskKey) {
+            guard media.count > 1,
+                  isActive,
+                  !paused,
+                  inbox.shown,
+                  !inbox.videoFullScreen,
+                  current?.kind == "image"
+            else { return }
+            let tickMs: UInt64 = 50
+            let step = (Double(tickMs) / 1000.0) / Self.imageStorySeconds
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(Int(tickMs)))
+                guard !Task.isCancelled else { return }
+                let next = imageProgress + step
+                if next >= 1.0 {
+                    imageProgress = 0
+                    advanceStory()
+                    return
+                }
+                imageProgress = next
+            }
+        }
         .onDisappear { controller.teardown() }
+    }
+
+    private func advanceStory() {
+        guard media.count > 1 else { return }
+        withAnimation(Motion.micro) {
+            slideIndex = (slideIndex + 1) % media.count
+        }
     }
 
     private func syncPlayback() {
@@ -487,9 +623,15 @@ struct FeedReelMediaStage: View {
             controller.teardown()
             return
         }
+        controller.onEnded = media.count > 1 ? { advanceStory() } : nil
         if item.kind == "video" || item.kind == "audio" {
             let shouldAutoPlay = isActive && inbox.shown && !inbox.videoFullScreen && item.kind == "video"
-            controller.prepare(media: item, autoPlay: shouldAutoPlay, muted: inbox.muted)
+            controller.prepare(
+                media: item,
+                autoPlay: shouldAutoPlay,
+                muted: inbox.muted,
+                loopOnEnd: media.count <= 1
+            )
             if !isActive || !inbox.shown || inbox.videoFullScreen {
                 controller.pause()
             }
@@ -498,24 +640,40 @@ struct FeedReelMediaStage: View {
         }
     }
 
-    private func navButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(.black.opacity(0.55), in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.75))
-        }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 0.9 : 0)
-        .disabled(!enabled)
-    }
-
     private func openExternal(_ media: FeedMediaInfo) {
         Task {
             guard let url = await MediaCache.shared.resolvePlayableURL(media) else { return }
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct StoryProgressBar: View {
+    let count: Int
+    let activeIndex: Int
+    let activeProgress: Double
+    let onDark: Bool
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<count, id: \.self) { i in
+                let fill: Double = i < activeIndex ? 1.0 : (i == activeIndex ? max(0, min(1, activeProgress)) : 0.0)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(onDark ? Color.white.opacity(0.28) : Color.primary.opacity(0.16))
+                        Capsule()
+                            .fill(onDark ? Color.white : Color.primary)
+                            .frame(width: geo.size.width * CGFloat(fill))
+                    }
+                    .shadow(color: .black.opacity(onDark ? 0.45 : 0), radius: 2, y: 1)
+                }
+                .frame(height: 2.5)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onTapGesture { onSelect(i) }
+            }
         }
     }
 }
@@ -528,18 +686,28 @@ private struct ReelImageCanvas: View {
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        Task {
-                            if let url = await MediaCache.shared.resolvePlayableURL(media) {
-                                NSWorkspace.shared.open(url)
-                            }
+                let isPortrait = image.size.width > 0 && image.size.height > image.size.width * 1.15
+                Group {
+                    if isPortrait {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    Task {
+                        if let url = await MediaCache.shared.resolvePlayableURL(media) {
+                            NSWorkspace.shared.open(url)
                         }
                     }
+                }
             } else if failed {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark")
@@ -575,7 +743,7 @@ private struct ReelVideoCanvas: View {
     var body: some View {
         ZStack {
             if let player = controller.player {
-                PassthroughPlayerLayerView(player: player)
+                PassthroughPlayerLayerView(player: player, fill: controller.isPortraitVideo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture { controller.togglePlay() }
@@ -613,6 +781,7 @@ private struct ReelVideoCanvas: View {
 private struct ReelAudioCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: ReelMediaController
+    @Environment(\.colorScheme) private var scheme
 
     private static let baseHeights: [CGFloat] = [18, 30, 44, 24, 50, 36, 22, 52, 40, 28, 46, 32, 22, 42, 28, 18]
 
@@ -627,29 +796,21 @@ private struct ReelAudioCanvas: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.08, green: 0.10, blue: 0.17),
-                    Color(red: 0.04, green: 0.04, blue: 0.07),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
             RadialGradient(
-                colors: [Color(red: 0.43, green: 0.58, blue: 1.0).opacity(0.26), .clear],
+                colors: [Color(red: 0.36, green: 0.54, blue: 1.0).opacity(scheme == .dark ? 0.22 : 0.12), .clear],
                 center: UnitPoint(x: 0.45, y: 0.36),
                 startRadius: 10,
-                endRadius: 230
+                endRadius: 240
             )
 
             VStack(spacing: 16) {
                 Text(extLabel)
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .tracking(0.8)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.white.opacity(0.1), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
 
                 TimelineView(.animation(minimumInterval: 0.08, paused: !controller.isPlaying)) { ctx in
                     let t = ctx.date.timeIntervalSinceReferenceDate
@@ -662,7 +823,7 @@ private struct ReelAudioCanvas: View {
                             Capsule()
                                 .fill(
                                     LinearGradient(
-                                        colors: [Color(red: 0.43, green: 0.58, blue: 1.0), Color(red: 0.77, green: 0.71, blue: 0.99)],
+                                        colors: [Color(red: 0.25, green: 0.45, blue: 0.98), Color(red: 0.56, green: 0.42, blue: 0.96)],
                                         startPoint: .bottom,
                                         endPoint: .top
                                     )
@@ -677,19 +838,19 @@ private struct ReelAudioCanvas: View {
                 Button(action: { controller.togglePlay() }) {
                     ZStack {
                         Circle()
-                            .fill(.white.opacity(0.16))
+                            .fill(.regularMaterial)
                             .frame(width: 66, height: 66)
-                            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1.25))
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
                         if controller.isLoading {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 24))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                                 .padding(.leading, controller.isPlaying ? 0 : 3)
                         }
                     }
-                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 12, y: 5)
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.failed)
@@ -697,13 +858,13 @@ private struct ReelAudioCanvas: View {
                 VStack(spacing: 4) {
                     Text(fileName)
                         .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(controller.failed ? "Audio unavailable" : controller.timeLabel)
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.leading, 24)
@@ -718,14 +879,20 @@ private struct ReelAudioCanvas: View {
 /// enclosing SwiftUI vertical paging ScrollView so doomscrolling never stalls on video.
 private struct PassthroughPlayerLayerView: NSViewRepresentable {
     let player: AVPlayer
+    let fill: Bool
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
         let v = PlayerLayerHostView()
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         v.playerLayer.player = player
         return v
     }
 
     func updateNSView(_ v: PlayerLayerHostView, context: Context) {
+        let want: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if v.playerLayer.videoGravity != want {
+            v.playerLayer.videoGravity = want
+        }
         if v.playerLayer.player !== player {
             v.playerLayer.player = player
         }
@@ -737,6 +904,7 @@ private struct PassthroughPlayerLayerView: NSViewRepresentable {
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             wantsLayer = true
+            layer?.masksToBounds = true
             layer?.backgroundColor = NSColor(red: 0.025, green: 0.025, blue: 0.038, alpha: 1).cgColor
             playerLayer.videoGravity = .resizeAspect
             layer?.addSublayer(playerLayer)
@@ -758,48 +926,78 @@ private struct PassthroughPlayerLayerView: NSViewRepresentable {
     }
 }
 
+/// TikTok / Instagram / Facebook Reels-style bottom-edge hairline scrubber:
+/// unobtrusive 2.5pt progress line flush along the bottom edge while playing;
+/// expands smoothly with a glowing thumb + timecode pill on hover or drag.
 struct ReelScrubBar: View {
     @ObservedObject var controller: ReelMediaController
+    var onDark: Bool = true
+    @State private var hovering = false
+    @State private var dragging = false
+
+    private var active: Bool { hovering || dragging }
 
     var body: some View {
-        HStack(spacing: 8) {
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                let fill = w * CGFloat(controller.progress)
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(.white.opacity(0.24))
-                        .frame(height: 3.5)
-                    Capsule()
-                        .fill(.white)
-                        .frame(width: max(0, fill), height: 3.5)
-                    Circle()
-                        .fill(.white)
-                        .frame(width: 10, height: 10)
-                        .offset(x: max(0, min(w - 10, fill - 5)))
-                }
-                .frame(height: 16)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            controller.seek(toFraction: Double(value.location.x / w))
-                        }
-                )
-            }
-            .frame(height: 16)
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let fill = w * CGFloat(controller.progress)
+            let barH: CGFloat = active ? 5 : 2.5
 
-            Text(controller.timeLabel)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.76))
-                .fixedSize()
+            ZStack(alignment: .bottomLeading) {
+                Capsule()
+                    .fill(onDark ? Color.white.opacity(active ? 0.30 : 0.20) : Color.primary.opacity(active ? 0.22 : 0.14))
+                    .frame(height: barH)
+                Capsule()
+                    .fill(onDark ? Color.white.opacity(active ? 1.0 : 0.88) : Color.primary.opacity(active ? 0.95 : 0.78))
+                    .frame(width: max(0, fill), height: barH)
+                if active {
+                    Circle()
+                        .fill(onDark ? Color.white : Color.primary)
+                        .frame(width: 11, height: 11)
+                        .shadow(color: .black.opacity(onDark ? 0.6 : 0.18), radius: 3, y: 1)
+                        .offset(x: max(0, min(w - 11, fill - 5.5)), y: 3)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .overlay(alignment: .top) {
+                if active {
+                    Text(controller.timeLabel)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(onDark ? Color.white : Color.primary)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background {
+                            if onDark { Capsule().fill(Color.black.opacity(0.82)) }
+                            else { Capsule().fill(.regularMaterial) }
+                        }
+                        .overlay(Capsule().strokeBorder(onDark ? Color.white.opacity(0.2) : Color.primary.opacity(0.14), lineWidth: 0.6))
+                        .shadow(color: .black.opacity(onDark ? 0.4 : 0.12), radius: 6, y: 2)
+                        .offset(y: -24)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { h in withAnimation(Motion.micro) { hovering = h } }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !dragging { withAnimation(Motion.micro) { dragging = true } }
+                        controller.seek(toFraction: Double(value.location.x / w))
+                    }
+                    .onEnded { _ in
+                        withAnimation(Motion.micro) { dragging = false }
+                    }
+            )
         }
+        .frame(height: 16)
+        .animation(Motion.micro, value: active)
     }
 }
 
 struct FeedFileChips: View {
     let files: [FeedMediaInfo]
+    var onDark: Bool = true
 
     var body: some View {
         if !files.isEmpty {
@@ -818,10 +1016,10 @@ struct FeedFileChips: View {
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(.white.opacity(0.86))
+                            .foregroundStyle(onDark ? Color.white.opacity(0.88) : Color.secondary)
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.white.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.6))
+                            .background(onDark ? Color.white.opacity(0.12) : Color.primary.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(onDark ? Color.white.opacity(0.15) : Color.primary.opacity(0.1), lineWidth: 0.6))
                         }
                         .buttonStyle(.plain)
                         .help("Open \(file.displayPath)")
