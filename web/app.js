@@ -875,11 +875,218 @@
     }
   }
 
+  // ---------- Media Lightbox (Pinch-to-Zoom, Double-Tap Zoom, Pan & Wheel Zoom) ----------
+  const lbZoom = {
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    min: 1,
+    max: 6,
+    pinching: false,
+    panning: false,
+    mouseDown: false,
+    startDist: 0,
+    startScale: 1,
+    startMidX: 0,
+    startMidY: 0,
+    startTx: 0,
+    startTy: 0,
+    panStartX: 0,
+    panStartY: 0,
+    lastTapAt: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+    moved: false,
+    suppressCloseUntil: 0,
+  }
+
+  function lightboxImgCenter() {
+    const lb = $('mediaLightbox')
+    const vw = lb?.clientWidth || window.innerWidth || 390
+    const vh = lb?.clientHeight || window.innerHeight || 844
+    return {cx: vw / 2, cy: vh / 2, vw, vh}
+  }
+
+  function clampLightboxPan() {
+    const img = $('mediaLightboxImg')
+    if (!img || lbZoom.scale <= 1.01) {
+      lbZoom.scale = 1
+      lbZoom.tx = 0
+      lbZoom.ty = 0
+      return
+    }
+    const {vw, vh} = lightboxImgCenter()
+    const baseW = img.offsetWidth || img.naturalWidth || vw
+    const baseH = img.offsetHeight || img.naturalHeight || vh
+    const maxX = Math.max(0, (baseW * lbZoom.scale - vw) / 2 + 24)
+    const maxY = Math.max(0, (baseH * lbZoom.scale - vh) / 2 + 24)
+    lbZoom.tx = Math.max(-maxX, Math.min(maxX, lbZoom.tx))
+    lbZoom.ty = Math.max(-maxY, Math.min(maxY, lbZoom.ty))
+  }
+
+  function applyLightboxTransform(animate = false) {
+    const lb = $('mediaLightbox')
+    const img = $('mediaLightboxImg')
+    if (!lb || !img) return
+    lbZoom.scale = Math.max(lbZoom.min, Math.min(lbZoom.max, lbZoom.scale))
+    clampLightboxPan()
+    img.style.transition = animate ? 'transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)' : 'none'
+    img.style.transform = lbZoom.scale <= 1.005 ? '' : `translate3d(${lbZoom.tx.toFixed(1)}px, ${lbZoom.ty.toFixed(1)}px, 0) scale(${lbZoom.scale.toFixed(4)})`
+    lb.classList.toggle('zoomed', lbZoom.scale > 1.02)
+    lb.classList.toggle('panning', Boolean(lbZoom.panning || lbZoom.mouseDown))
+  }
+
+  function resetLightboxZoom(animate = false) {
+    lbZoom.scale = 1
+    lbZoom.tx = 0
+    lbZoom.ty = 0
+    lbZoom.pinching = false
+    lbZoom.panning = false
+    lbZoom.mouseDown = false
+    lbZoom.moved = false
+    applyLightboxTransform(animate)
+  }
+
+  function zoomLightboxAt(nextScale, clientX, clientY, animate = false) {
+    const prev = lbZoom.scale
+    const clamped = Math.max(lbZoom.min, Math.min(lbZoom.max, nextScale))
+    if (clamped <= 1.02) {
+      resetLightboxZoom(animate)
+      return
+    }
+    const {cx, cy} = lightboxImgCenter()
+    const dx = clientX - cx - lbZoom.tx
+    const dy = clientY - cy - lbZoom.ty
+    const ratio = clamped / prev
+    lbZoom.scale = clamped
+    lbZoom.tx = lbZoom.tx + dx * (1 - ratio)
+    lbZoom.ty = lbZoom.ty + dy * (1 - ratio)
+    applyLightboxTransform(animate)
+  }
+
+  function beginLightboxPinch(t0, t1) {
+    lbZoom.pinching = true
+    lbZoom.panning = false
+    lbZoom.moved = true
+    lbZoom.startDist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY))
+    lbZoom.startScale = lbZoom.scale
+    lbZoom.startMidX = (t0.clientX + t1.clientX) / 2
+    lbZoom.startMidY = (t0.clientY + t1.clientY) / 2
+    lbZoom.startTx = lbZoom.tx
+    lbZoom.startTy = lbZoom.ty
+  }
+
+  function handleLightboxTouchStart(e) {
+    if ($('mediaLightbox').hidden) return
+    if (e.target?.closest?.('#mediaLightboxClose')) return
+    const touches = e.touches
+    if (!touches || touches.length === 0) return
+    if (touches.length >= 2) {
+      e.preventDefault()
+      beginLightboxPinch(touches[0], touches[1])
+      return
+    }
+    const t = touches[0]
+    lbZoom.moved = false
+    if (lbZoom.scale > 1.02) {
+      e.preventDefault()
+      lbZoom.panning = true
+      lbZoom.panStartX = t.clientX
+      lbZoom.panStartY = t.clientY
+      lbZoom.startTx = lbZoom.tx
+      lbZoom.startTy = lbZoom.ty
+      applyLightboxTransform(false)
+    }
+  }
+
+  function handleLightboxTouchMove(e) {
+    if ($('mediaLightbox').hidden) return
+    const touches = e.touches
+    if (!touches || touches.length === 0) return
+    if (touches.length >= 2) {
+      e.preventDefault()
+      if (!lbZoom.pinching) beginLightboxPinch(touches[0], touches[1])
+      const t0 = touches[0]
+      const t1 = touches[1]
+      const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY))
+      const midX = (t0.clientX + t1.clientX) / 2
+      const midY = (t0.clientY + t1.clientY) / 2
+      const nextScale = Math.max(lbZoom.min, Math.min(lbZoom.max, lbZoom.startScale * (dist / lbZoom.startDist)))
+      const {cx, cy} = lightboxImgCenter()
+      const ratio = nextScale / lbZoom.startScale
+      const dx = lbZoom.startMidX - cx - lbZoom.startTx
+      const dy = lbZoom.startMidY - cy - lbZoom.startTy
+      lbZoom.scale = nextScale
+      lbZoom.tx = lbZoom.startTx + dx * (1 - ratio) + (midX - lbZoom.startMidX)
+      lbZoom.ty = lbZoom.startTy + dy * (1 - ratio) + (midY - lbZoom.startMidY)
+      lbZoom.moved = true
+      applyLightboxTransform(false)
+      return
+    }
+    if (lbZoom.panning && lbZoom.scale > 1.02) {
+      e.preventDefault()
+      const t = touches[0]
+      if (Math.hypot(t.clientX - lbZoom.panStartX, t.clientY - lbZoom.panStartY) > 4) {
+        lbZoom.moved = true
+      }
+      lbZoom.tx = lbZoom.startTx + (t.clientX - lbZoom.panStartX)
+      lbZoom.ty = lbZoom.startTy + (t.clientY - lbZoom.panStartY)
+      applyLightboxTransform(false)
+    }
+  }
+
+  function handleLightboxTouchEnd(e) {
+    if ($('mediaLightbox').hidden) return
+    const touches = e.touches || []
+    if (lbZoom.pinching) {
+      lbZoom.suppressCloseUntil = Date.now() + 280
+      if (touches.length >= 2) {
+        beginLightboxPinch(touches[0], touches[1])
+        return
+      }
+      lbZoom.pinching = false
+      if (touches.length === 1 && lbZoom.scale > 1.02) {
+        lbZoom.panning = true
+        lbZoom.panStartX = touches[0].clientX
+        lbZoom.panStartY = touches[0].clientY
+        lbZoom.startTx = lbZoom.tx
+        lbZoom.startTy = lbZoom.ty
+      } else if (lbZoom.scale <= 1.04) {
+        resetLightboxZoom(true)
+      }
+      applyLightboxTransform(false)
+      return
+    }
+    if (lbZoom.panning) {
+      lbZoom.panning = false
+      if (lbZoom.moved) lbZoom.suppressCloseUntil = Date.now() + 240
+      applyLightboxTransform(false)
+    }
+    // Double-tap on image toggles between 1× and 2.5× centered on tap
+    if (!lbZoom.moved && touches.length === 0 && e.changedTouches?.length === 1) {
+      const t = e.changedTouches[0]
+      if (e.target === $('mediaLightboxImg')) {
+        const now = Date.now()
+        if (now - lbZoom.lastTapAt < 300 && Math.hypot(t.clientX - lbZoom.lastTapX, t.clientY - lbZoom.lastTapY) < 36) {
+          lbZoom.lastTapAt = 0
+          lbZoom.suppressCloseUntil = now + 260
+          if (lbZoom.scale > 1.08) resetLightboxZoom(true)
+          else zoomLightboxAt(2.5, t.clientX, t.clientY, true)
+        } else {
+          lbZoom.lastTapAt = now
+          lbZoom.lastTapX = t.clientX
+          lbZoom.lastTapY = t.clientY
+        }
+      }
+    }
+  }
+
   function openMediaLightbox(src, caption) {
     const lb = $('mediaLightbox')
     const img = $('mediaLightboxImg')
     const cap = $('mediaLightboxCap')
     if (!lb || !img) return
+    resetLightboxZoom(false)
     img.src = src
     img.alt = caption || ''
     if (cap) cap.textContent = caption || ''
@@ -890,6 +1097,7 @@
     const lb = $('mediaLightbox')
     const img = $('mediaLightboxImg')
     if (!lb) return
+    resetLightboxZoom(false)
     lb.hidden = true
     if (img) img.src = ''
   }
@@ -2427,6 +2635,33 @@
       }
       img.addEventListener('load', syncFit)
       if (img.complete) syncFit()
+      // Direct 2-finger pinch on a screenshot in the feed hands off smoothly into the zoomable lightbox.
+      img.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches?.length === 2 && img.dataset.lightboxSrc) {
+            e.preventDefault()
+            img._handoffPinch = true
+            openMediaLightbox(img.dataset.lightboxSrc, img.dataset.lightboxCap || '')
+            beginLightboxPinch(e.touches[0], e.touches[1])
+          }
+        },
+        {passive: false},
+      )
+      img.addEventListener(
+        'touchmove',
+        (e) => {
+          if (img._handoffPinch) handleLightboxTouchMove(e)
+        },
+        {passive: false},
+      )
+      const endHandoff = (e) => {
+        if (!img._handoffPinch) return
+        handleLightboxTouchEnd(e)
+        if (!e.touches || e.touches.length === 0) img._handoffPinch = false
+      }
+      img.addEventListener('touchend', endHandoff)
+      img.addEventListener('touchcancel', endHandoff)
     }
     for (const vid of reel.querySelectorAll('video.feed-video')) {
       if (vid._boundVid) continue
@@ -4184,7 +4419,51 @@
   })
   $('mediaLightboxClose').onclick = () => closeMediaLightbox()
   $('mediaLightbox').addEventListener('click', (e) => {
-    if (e.target === $('mediaLightbox')) closeMediaLightbox()
+    if (Date.now() < lbZoom.suppressCloseUntil) return
+    if (e.target === $('mediaLightbox') && lbZoom.scale <= 1.02) closeMediaLightbox()
+  })
+  $('mediaLightbox').addEventListener('touchstart', handleLightboxTouchStart, {passive: false})
+  $('mediaLightbox').addEventListener('touchmove', handleLightboxTouchMove, {passive: false})
+  $('mediaLightbox').addEventListener('touchend', handleLightboxTouchEnd)
+  $('mediaLightbox').addEventListener('touchcancel', handleLightboxTouchEnd)
+  $('mediaLightbox').addEventListener(
+    'wheel',
+    (e) => {
+      if ($('mediaLightbox').hidden) return
+      e.preventDefault()
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025))
+      zoomLightboxAt(lbZoom.scale * factor, e.clientX, e.clientY, false)
+    },
+    {passive: false},
+  )
+  $('mediaLightboxImg').addEventListener('dblclick', (e) => {
+    e.preventDefault()
+    if (lbZoom.scale > 1.08) resetLightboxZoom(true)
+    else zoomLightboxAt(2.5, e.clientX, e.clientY, true)
+  })
+  $('mediaLightboxImg').addEventListener('mousedown', (e) => {
+    if (lbZoom.scale <= 1.02) return
+    e.preventDefault()
+    lbZoom.mouseDown = true
+    lbZoom.moved = false
+    lbZoom.panStartX = e.clientX
+    lbZoom.panStartY = e.clientY
+    lbZoom.startTx = lbZoom.tx
+    lbZoom.startTy = lbZoom.ty
+    applyLightboxTransform(false)
+  })
+  window.addEventListener('mousemove', (e) => {
+    if (!lbZoom.mouseDown) return
+    lbZoom.moved = true
+    lbZoom.tx = lbZoom.startTx + (e.clientX - lbZoom.panStartX)
+    lbZoom.ty = lbZoom.startTy + (e.clientY - lbZoom.panStartY)
+    applyLightboxTransform(false)
+  })
+  window.addEventListener('mouseup', () => {
+    if (!lbZoom.mouseDown) return
+    lbZoom.mouseDown = false
+    if (lbZoom.moved) lbZoom.suppressCloseUntil = Date.now() + 200
+    applyLightboxTransform(false)
   })
 
   document.addEventListener('input', (e) => {

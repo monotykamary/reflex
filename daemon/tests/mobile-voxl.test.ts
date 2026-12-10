@@ -837,8 +837,15 @@ describe('web client runtime boot smoke tests', () => {
     const code = readFileSync(join(webDir, 'app.js'), 'utf8')
 
     const els = new Map<string, any>()
+    const elListeners = new Map<string, Record<string, Array<(e: any) => void>>>()
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
-      els.set(m[1]!, makeStubEl(m[1]!))
+      const stub = makeStubEl(m[1]!)
+      const map: Record<string, Array<(e: any) => void>> = {}
+      elListeners.set(m[1]!, map)
+      stub.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(map[ev] ??= []).push(fn)
+      }
+      els.set(m[1]!, stub)
     }
     const docEl = makeStubEl('html', 'html')
     const bodyEl = makeStubEl('body', 'body')
@@ -1003,9 +1010,19 @@ describe('web client runtime boot smoke tests', () => {
     expect(css).toContain('scroll-snap-type: y mandatory')
     expect(css).toContain('scroll-snap-stop: always')
 
+    expect(css).toContain('.media-lightbox')
+    expect(css).toContain('touch-action: none')
+
     const els = new Map<string, any>()
+    const elListeners = new Map<string, Record<string, Array<(e: any) => void>>>()
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
-      els.set(m[1]!, makeStubEl(m[1]!))
+      const stub = makeStubEl(m[1]!)
+      const map: Record<string, Array<(e: any) => void>> = {}
+      elListeners.set(m[1]!, map)
+      stub.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(map[ev] ??= []).push(fn)
+      }
+      els.set(m[1]!, stub)
     }
     const docEl = makeStubEl('html', 'html')
     const bodyEl = makeStubEl('body', 'body')
@@ -1218,6 +1235,46 @@ describe('web client runtime boot smoke tests', () => {
     const replyCall = apiPosts.find((c) => c.path === '/api/feed/reply')
     expect(replyCall).toBeDefined()
     expect(replyCall!.body).toMatchObject({id: 'p_media1', choiceKey: '1', body: 'Ship it', resolve: true})
+
+    // Pinch-to-zoom inside screenshot lightbox scales image and toggles .zoomed
+    const lb = els.get('mediaLightbox')!
+    const lbImg = els.get('mediaLightboxImg')!
+    const imgTarget = {
+      dataset: {lightboxSrc: '/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fhero.png', lightboxCap: 'qa/hero.png'},
+      closest(sel: string) {
+        return sel === '[data-lightbox-src]' ? imgTarget : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: imgTarget, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(lb.hidden).toBe(false)
+    const lbL = elListeners.get('mediaLightbox') || {}
+    for (const fn of lbL.touchstart || []) {
+      fn({
+        target: lbImg,
+        touches: [
+          {clientX: 150, clientY: 300},
+          {clientX: 250, clientY: 300},
+        ],
+        preventDefault() {},
+      })
+    }
+    for (const fn of lbL.touchmove || []) {
+      fn({
+        target: lbImg,
+        touches: [
+          {clientX: 100, clientY: 300},
+          {clientX: 300, clientY: 300},
+        ],
+        preventDefault() {},
+      })
+    }
+    expect(lb.classList.contains('zoomed')).toBe(true)
+    expect(String(lbImg.style.transform || '')).toContain('scale(2.0000)')
+    els.get('mediaLightboxClose')!.onclick?.()
+    expect(lb.hidden).toBe(true)
+    expect(lb.classList.contains('zoomed')).toBe(false)
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {
@@ -1226,8 +1283,15 @@ describe('web client runtime boot smoke tests', () => {
     const code = readFileSync(join(webDir, 'app.js'), 'utf8')
 
     const els = new Map<string, any>()
+    const elListeners = new Map<string, Record<string, Array<(e: any) => void>>>()
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
-      els.set(m[1]!, makeStubEl(m[1]!))
+      const stub = makeStubEl(m[1]!)
+      const map: Record<string, Array<(e: any) => void>> = {}
+      elListeners.set(m[1]!, map)
+      stub.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(map[ev] ??= []).push(fn)
+      }
+      els.set(m[1]!, stub)
     }
     const docEl = makeStubEl('html', 'html')
     const bodyEl = makeStubEl('body', 'body')
@@ -3355,8 +3419,15 @@ describe('web client runtime boot smoke tests', () => {
 
     // Verify full two-step arm -> confirm close flow in runtime VM
     const els = new Map<string, any>()
+    const elListeners = new Map<string, Record<string, Array<(e: any) => void>>>()
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
-      els.set(m[1]!, makeStubEl(m[1]!))
+      const stub = makeStubEl(m[1]!)
+      const map: Record<string, Array<(e: any) => void>> = {}
+      elListeners.set(m[1]!, map)
+      stub.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(map[ev] ??= []).push(fn)
+      }
+      els.set(m[1]!, stub)
     }
     const docEl = makeStubEl('html', 'html')
     const bodyEl = makeStubEl('body', 'body')

@@ -4164,7 +4164,7 @@ html.feed-mode #feedTop {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(8, 8, 12, 0.92);
+  background: rgba(8, 8, 12, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   display: flex;
@@ -4173,6 +4173,11 @@ html.feed-mode #feedTop {
   justify-content: center;
   padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 20px);
   gap: 12px;
+  touch-action: none;
+  overscroll-behavior: contain;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .media-lightbox img {
@@ -4180,10 +4185,24 @@ html.feed-mode #feedTop {
   max-height: calc(var(--vvh) - 120px);
   object-fit: contain;
   border-radius: 10px;
+  transform-origin: center center;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: zoom-in;
+}
+
+.media-lightbox.zoomed img {
+  cursor: grab;
+}
+
+.media-lightbox.zoomed.panning img {
+  cursor: grabbing;
 }
 
 .media-lightbox-close {
   position: absolute;
+  z-index: 2;
   top: calc(env(safe-area-inset-top) + 12px);
   right: 16px;
   width: 36px;
@@ -4197,12 +4216,20 @@ html.feed-mode #feedTop {
 }
 
 .media-lightbox-cap {
+  position: relative;
+  z-index: 2;
   font: 500 12px/1.3 var(--mono);
   color: rgba(255, 255, 255, 0.72);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: opacity 0.16s ease;
+}
+
+.media-lightbox.zoomed .media-lightbox-cap {
+  opacity: 0;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
