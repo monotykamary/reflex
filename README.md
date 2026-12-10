@@ -52,7 +52,7 @@ On first launch, onboarding walks you through installing `herdr-core`, connectin
 ## Say What. Reflex Finds Where.
 
 <p align="center">
-  <img src="docs/assets/routing.svg" alt="System 1 routing pipeline: Ask bar to candidates to Jev to herdr-core terminal" width="100%" />
+  <img src="docs/assets/routing.svg" alt="System 1 routing pipeline: Ask bar to candidates to System 1 decision model to herdr-core terminal" width="100%" />
 </p>
 
 Double-tap **`⌥` (Option)** anywhere and start typing:
@@ -68,16 +68,21 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 | `⇧⏎` or `⌥⏎` | Insert a newline in multi-line requests (`Tab` / `⌃N` / `⌃P` pick rows) |
 | `/claude`, `/codex`, `/pi`, `/pi-fabric`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
 | `@work`, `@mini`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
-| Paste or drop images | Jev routes on your text; images are copied over SSH when needed and delivered directly to the agent |
+| Paste or drop images | Your decision model routes on your text; images are copied over SSH when needed and delivered directly to the agent |
 
 ---
 
 ## What It Does
 
-### Meniscus Edge Tab, Rail & Menu Bar
+### Meniscus Edge Tab, Rail, For You Feed & Menu Bar
 - **Live agent beads** sit on a slim liquid-glass tab at your right screen edge: spinning blue rings for working agents, pulsing amber for questions waiting on you, green for done.
 - **Peek cards** bud out next to waiting agents — answer numbered prompts, Claude's multi-select `AskUserQuestion`, and folder-trust menus with **`1` `2` `3`** right from the edge or your phone.
-- **Inbox & Stopped recovery** collect questions first, then clean updates from each agent's session files. Agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
+- **Shared Board & Instagram-like "For You" Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
+  - Agents explicitly post decisions, review artifacts, blockers, or handoffs (`reflex post`) and check what is relevant to them (`reflex feed`), while `reflexd` passively surfaces unresolved decisions and media artifacts without duplicating explicit posts.
+  - Your configured System 1 decision model scores every post per recipient (user and each active agent), filtering out chatter and learning from your **Less like this** dismissals.
+  - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, snooze, and automatic resolution when answered directly in a terminal.
+  - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only nudge idle agents when urgent.
+- **Stopped recovery**: agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
 - **Prefer a clean edge?** Switch to **Menu Bar mode** in *Settings → Edge & Rail* for live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.
 - **Keep awake** prevents idle sleep while agents are working (releasing automatically on low battery).
 
@@ -124,19 +129,20 @@ Keep work and personal subscriptions cleanly separated as named profiles (`claud
   <img src="docs/assets/architecture.svg" alt="Reflex architecture: Swift app and mobile web UI over reflexd pure proven core and backend adapters" width="100%" />
 </p>
 
-Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `size-policy.ts`, `voxl-policy.ts`) import **no IO**. Every state transition passes through one actor (`core.step(State, Msg) → (State, dispatches)`), and core safety invariants are checked in `daemon/laws/` with `gdp-wired` (`cd daemon && bun run laws` → `ALL LAWS PROVEN`):
+Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `feed-policy.ts`, `size-policy.ts`, `voxl-policy.ts`) import **no IO**. Every state transition passes through one actor (`core.step(State, Msg) → (State, dispatches)`), and core safety invariants are checked in `daemon/laws/` with `gdp-wired` (`cd daemon && bun run laws` → `ALL LAWS PROVEN`):
 
 <details>
 <summary><strong>Proven invariants (gdp-wired)</strong></summary>
 
 - **Scheduling (`core.ts`)**: `fired_are_ripe`, `kept_are_unripe`, `fire_partitions`, `cancel_removes`, `tick_runs_ripe`, `tick_keeps_unripe`, `enqueue_runs_nothing`, `answer_runs_nothing` — scheduled dispatches run once when due, never after cancellation, and only the clock fires them.
 - **Inbox (`core.ts`)**: `new_blocked_agent_asks`, `finished_turn_reports`, `answered_question_clears`.
-- **Routing safety (`route.ts`, `folders.ts`)**: `unsure_target_never_acts`, `unsure_folder_never_acts`, `unsure_resume_changes_nothing`, `live_session_beats_resume`, `rank_is_bounded` — when Jev is unsure Reflex always asks; old sessions never supersede a live fit; candidate lists stay bounded.
+- **Routing safety (`route.ts`, `folders.ts`)**: `unsure_target_never_acts`, `unsure_folder_never_acts`, `unsure_resume_changes_nothing`, `live_session_beats_resume`, `rank_is_bounded` — when the decision model is unsure Reflex always asks; old sessions never supersede a live fit; candidate lists stay bounded.
+- **Shared board & For You feed (`feed-policy.ts`)**: no self-delivery, strict passive de-duplication & explicit-post superseding, bounded per-agent queues, zero-interrupt nudging (never interrupts working agents, bounded nudges per turn), and media path allowlisting.
 - **Multi-viewer terminal size ownership (`size-policy.ts`)**: read-only repaints and sub-cell layout jitter never steal size ownership from an active viewer.
 - **Desktop sidecar & reverse-proxy access (`voxl-policy.ts`)**: enforces auth, same-origin CSRF, valid machine IDs, per-launch secrets, loopback upstreams, and bounded crash backoff.
 - **Single-holder OAuth leases (`keys/`)**: prevents concurrent refresh-token collisions across machines.
 
-*Trust boundary*: the laws cover `reflexd`'s pure policy and `reflex-keys`; `herdr-core`, Jev, harnesses, Bun, and the IO shell (`main.ts`) are runtime assumptions verified by integration tests.
+*Trust boundary*: the laws cover `reflexd`'s pure policy and `reflex-keys`; `herdr-core`, System 1 decision model providers, harnesses, Bun, and the IO shell (`main.ts`) are runtime assumptions verified by integration tests.
 
 </details>
 
@@ -232,7 +238,8 @@ curl -H 'authorization: Bearer dev' localhost:47823/api/state
 
 All endpoints except `/api/health` and `/api/pair` require bearer or session-cookie auth:
 
-- **State & routing**: `GET /api/state` · `WS /ws/state` · `POST /api/route {text, dry?, memory?, harness?, profile?}` · `POST /api/candidates {text, harness?, profile?, memory?, machine?}` · `POST /api/explain {text}` · `POST /api/cancel {id}` · `GET /api/jev/ping`
+- **State & routing**: `GET /api/state` · `WS /ws/state` · `POST /api/route {text, dry?, memory?, harness?, profile?}` · `POST /api/candidates {text, harness?, profile?, memory?, machine?}` · `POST /api/explain {text}` · `POST /api/cancel {id}` · `GET /api/decision/ping` (alias `/api/jev/ping`)
+- **For You feed & media**: `GET /api/feed?scope=user|all` · `POST /api/feed/post` · `POST /api/feed/reply` · `POST /api/feed/resolve` · `POST /api/feed/dismiss` · `POST /api/feed/snooze` · `GET|POST /api/feed/prefs` · `GET /api/media?path=&machine=` (supports HTTP `Range` 206 video streaming)
 - **Sessions & terminals**: `POST /api/send {pane, text}` · `POST /api/spawn {cwd, kind?, profile?, text}` · `POST /api/resume {cwd, kind, profile?, session, mode, text}` · `POST /api/answer {item, key}` · `POST /api/dismiss {item}` · `POST /api/note {pane, agent, title, body}` · `GET /api/pane?id=&lines=&format=ansi` · `WS /ws/term?pane=&cols=&rows=` · `POST /api/keys {pane, key}` · `POST /api/text {pane, text}` · `POST /api/term` · `POST /api/focus {pane}` · `POST /api/close {pane}` · `GET /api/stopped` · `GET /api/folders?q=&machine=` · `GET /api/sessions` · `POST /api/reindex {machines?}`
 - **Desktops, camera & auth**: `GET /api/desktops` · `POST /api/desktops/launch {machine}` · `POST /api/desktops/start {machine, readOnly?}` · `POST /api/desktops/stop {machine}` · `GET /api/desktops/stats?machine=` · `GET|POST /api/desktops/settings` · `WS /ws/cam?role=source|sink` · `/desktop/<machine>/*` · `POST /api/upload` · `POST /api/auth/grant` · `POST /api/pair {code}` · `GET /api/health`
 
@@ -243,7 +250,7 @@ Remote paths use `<machine>:<path>` (e.g. `studio:/Users/you/VCS/app`). `profile
 <details>
 <summary><strong>Development Notes</strong></summary>
 
-- Pure logic (`model`, `core`, `route`, `folders`, `past`, `js`, `http`, `str`, `size-policy`, `voxl-policy` in `daemon/src/`) performs zero IO; IO lives in `main.ts`, `hc.ts`, `herdr.ts`, `term.ts`, `term-ws.ts`, `voxl.ts`, `link.ts`, and `host.ts`.
+- Pure logic (`model`, `core`, `route`, `folders`, `past`, `js`, `http`, `str`, `feed-policy`, `size-policy`, `voxl-policy` in `daemon/src/`) performs zero IO; IO lives in `main.ts`, `feed-runtime.ts`, `hc.ts`, `herdr.ts`, `term.ts`, `term-ws.ts`, `voxl.ts`, `link.ts`, and `host.ts`.
 - `cd daemon && bun run build:linux` builds a standalone `linux-x64` `reflexd` binary.
 - `docs/design.md` documents the **Meniscus** visual language and motion tokens (`app/Sources/Reflex/Design.swift`).
 - Dev hooks (`REFLEX_SHOW=bar|inbox|rail|agents|settings|onboarding|pairing|…`) open any surface directly at launch for screenshots and testing.

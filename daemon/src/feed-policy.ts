@@ -1,0 +1,392 @@
+// Pure For You feed policy, non-duplicative passive extraction rules,
+// per-agent bounded delivery state machine, and media-path extractor.
+// Zero IO: every policy decision and state-machine invariant here is proven
+// with gdp-wired in daemon/laws/feed.ts.
+
+export type FeedKind = 'decision' | 'review' | 'blocker' | 'discovery' | 'update' | 'question'
+export type FeedUrgency = 'ignore' | 'queue' | 'urgent'
+export type FeedPostStatus = 'open' | 'resolved' | 'superseded' | 'dismissed'
+export type ExplicitTarget = 'none' | 'direct' | 'broadcast'
+export type MediaKind = 'image' | 'video' | 'file'
+
+export type FeedMedia = {
+  path: string
+  displayPath: string
+  kind: MediaKind
+  machine: string
+  mime: string
+}
+
+// Calibrated thresholds on expected score in basis points (0..20000):
+//   0 = ignore, 10000 = queue, 20000 = urgent
+export const FEED_QUEUE_THRESHOLD_BP = 6500
+export const FEED_URGENT_THRESHOLD_BP = 14500
+export const PASSIVE_DECISION_MIN_BP = 7000
+export const PASSIVE_REVIEW_MIN_BP = 7000
+export const PASSIVE_SIGNAL_MIN_BP = 7500
+export const PASSIVE_COVERED_MIN_BP = 6500
+export const AUTO_RESOLVE_MIN_BP = 7500
+
+export const MAX_FEED_POSTS = 500
+export const MAX_FEED_REPLIES = 40
+export const MAX_AGENT_QUEUE = 40
+export const MAX_NUDGES_PER_TURN = 4
+
+export function scoreTierOf(scoreBp: number): FeedUrgency {
+  if (scoreBp >= FEED_URGENT_THRESHOLD_BP) return 'urgent'
+  if (scoreBp >= FEED_QUEUE_THRESHOLD_BP) return 'queue'
+  return 'ignore'
+}
+
+export type FeedRouteInput = {
+  isAuthor: boolean
+  status: FeedPostStatus
+  isDuplicate: boolean
+  explicitTarget: ExplicitTarget
+  isUserSubscriber: boolean
+  postKind: FeedKind
+  modelTier: FeedUrgency
+}
+
+export type FeedRouteDecision = {
+  enqueue: boolean
+  urgency: FeedUrgency
+  interrupt: boolean
+}
+
+// Pure truth table: the decision model supplies `modelTier`, while deterministic
+// code owns author exclusion, lifecycle status, deduplication, explicit
+// mentions, and interrupt safety.
+export function decideFeedRoute(i: FeedRouteInput): FeedRouteDecision {
+  if (i.isAuthor || i.status !== 'open' || i.isDuplicate) {
+    return {enqueue: false, urgency: 'ignore', interrupt: false}
+  }
+  if (i.explicitTarget === 'direct') {
+    return {enqueue: true, urgency: 'urgent', interrupt: true}
+  }
+  if (i.explicitTarget === 'broadcast') {
+    const urgent = i.modelTier === 'urgent'
+    return {enqueue: true, urgency: urgent ? 'urgent' : 'queue', interrupt: urgent}
+  }
+  if (i.modelTier === 'ignore') {
+    return {enqueue: false, urgency: 'ignore', interrupt: false}
+  }
+  if (i.isUserSubscriber && i.postKind === 'decision') {
+    return {enqueue: true, urgency: 'urgent', interrupt: true}
+  }
+  if (i.modelTier === 'urgent') {
+    return {enqueue: true, urgency: 'urgent', interrupt: true}
+  }
+  return {enqueue: true, urgency: 'queue', interrupt: false}
+}
+
+export type PassiveExtractInput = {
+  hasRecentExplicitPost: boolean
+  sameTurnSig: boolean
+  alreadyCoveredByOpenPost: boolean
+  hasDecisionForUser: boolean
+  hasArtifactReview: boolean
+  hasCrossAgentSignal: boolean
+}
+
+export type PassiveExtractDecision = {
+  create: boolean
+  kind: FeedKind
+  forUser: boolean
+}
+
+// Non-duplicative passive extraction gate: never synthesizes a duplicate post
+// when the agent already posted explicitly, when the turn signature was seen,
+// or when an existing open post covers the same point.
+export function decidePassivePost(i: PassiveExtractInput): PassiveExtractDecision {
+  if (i.hasRecentExplicitPost || i.sameTurnSig || i.alreadyCoveredByOpenPost) {
+    return {create: false, kind: 'update', forUser: false}
+  }
+  if (i.hasDecisionForUser) {
+    return {create: true, kind: 'decision', forUser: true}
+  }
+  if (i.hasArtifactReview) {
+    return {create: true, kind: 'review', forUser: true}
+  }
+  if (i.hasCrossAgentSignal) {
+    return {create: true, kind: 'discovery', forUser: false}
+  }
+  return {create: false, kind: 'update', forUser: false}
+}
+
+// Per-agent bounded delivery state machine (anti-spam / interrupt safety).
+export type AgentDeliveryState = {
+  unread: number
+  urgent: number
+  nudgesThisTurn: number
+  pendingHint: boolean
+}
+
+export const EMPTY_AGENT_DELIVERY: AgentDeliveryState = {
+  unread: 0,
+  urgent: 0,
+  nudgesThisTurn: 0,
+  pendingHint: false,
+}
+
+export type AgentDeliveryOp = 'arrive_queue' | 'arrive_urgent' | 'pop_feed' | 'new_turn' | 'hook_piggyback' | 'idle_nudge'
+
+export function stepAgentDelivery(s: AgentDeliveryState, op: AgentDeliveryOp): AgentDeliveryState {
+  switch (op) {
+    case 'arrive_queue': {
+      const nextUnread = Math.min(MAX_AGENT_QUEUE, s.unread + 1)
+      return {
+        unread: nextUnread,
+        urgent: Math.min(s.urgent, nextUnread),
+        nudgesThisTurn: s.nudgesThisTurn,
+        pendingHint: true,
+      }
+    }
+    case 'arrive_urgent': {
+      const nextUnread = Math.min(MAX_AGENT_QUEUE, s.unread + 1)
+      const nextUrgent = Math.min(nextUnread, s.urgent + 1)
+      return {
+        unread: nextUnread,
+        urgent: nextUrgent,
+        nudgesThisTurn: s.nudgesThisTurn,
+        pendingHint: true,
+      }
+    }
+    case 'pop_feed':
+      return {
+        unread: 0,
+        urgent: 0,
+        nudgesThisTurn: s.nudgesThisTurn,
+        pendingHint: false,
+      }
+    case 'new_turn':
+      return {
+        unread: s.unread,
+        urgent: Math.min(s.urgent, s.unread),
+        nudgesThisTurn: 0,
+        pendingHint: s.unread > 0 ? s.pendingHint : false,
+      }
+    case 'hook_piggyback':
+      if (s.unread === 0 || s.nudgesThisTurn >= MAX_NUDGES_PER_TURN) {
+        return {
+          unread: s.unread,
+          urgent: Math.min(s.urgent, s.unread),
+          nudgesThisTurn: Math.min(s.nudgesThisTurn, MAX_NUDGES_PER_TURN),
+          pendingHint: s.unread > 0 ? s.pendingHint : false,
+        }
+      }
+      return {
+        unread: s.unread,
+        urgent: Math.min(s.urgent, s.unread),
+        nudgesThisTurn: s.nudgesThisTurn + 1,
+        pendingHint: false,
+      }
+    case 'idle_nudge':
+      if (s.unread === 0 || s.nudgesThisTurn >= MAX_NUDGES_PER_TURN) {
+        return {
+          unread: s.unread,
+          urgent: Math.min(s.urgent, s.unread),
+          nudgesThisTurn: Math.min(s.nudgesThisTurn, MAX_NUDGES_PER_TURN),
+          pendingHint: s.unread > 0 ? s.pendingHint : false,
+        }
+      }
+      return {
+        unread: s.unread,
+        urgent: Math.min(s.urgent, s.unread),
+        nudgesThisTurn: s.nudgesThisTurn + 1,
+        pendingHint: false,
+      }
+  }
+}
+
+export function canDeliverNudge(s: AgentDeliveryState): boolean {
+  return s.unread > 0 && s.nudgesThisTurn < MAX_NUDGES_PER_TURN
+}
+
+// Media path detection & resolution (images + videos + explicit file artifacts)
+// -----------------------------------------------------------------------------
+
+const IMAGE_MIMES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+}
+
+const VIDEO_MIMES: Record<string, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  webm: 'video/webm',
+  mkv: 'video/x-matroska',
+}
+
+const FILE_MIMES: Record<string, string> = {
+  pdf: 'application/pdf',
+  md: 'text/markdown',
+  txt: 'text/plain',
+  html: 'text/html',
+  json: 'application/json',
+  csv: 'text/csv',
+}
+
+export function classifyMediaExt(filePath: string): {kind: MediaKind; mime: string} | undefined {
+  const clean = filePath.split('?')[0]!.split('#')[0]!
+  const dot = clean.lastIndexOf('.')
+  if (dot < 0) return undefined
+  const ext = clean.slice(dot + 1).toLowerCase()
+  if (IMAGE_MIMES[ext]) return {kind: 'image', mime: IMAGE_MIMES[ext]!}
+  if (VIDEO_MIMES[ext]) return {kind: 'video', mime: VIDEO_MIMES[ext]!}
+  if (FILE_MIMES[ext]) return {kind: 'file', mime: FILE_MIMES[ext]!}
+  return undefined
+}
+
+export function isPreviewableMediaPath(filePath: string): boolean {
+  const c = classifyMediaExt(filePath)
+  return c !== undefined && (c.kind === 'image' || c.kind === 'video')
+}
+
+function normalizePosix(p: string): string {
+  const abs = p.startsWith('/')
+  const parts = p.split('/')
+  const stack: string[] = []
+  for (const part of parts) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') stack.pop()
+      else if (!abs) stack.push('..')
+    } else {
+      stack.push(part)
+    }
+  }
+  return (abs ? '/' : '') + stack.join('/')
+}
+
+export function resolveArtifactPath(raw: string, cwd: string, home = ''): {resolved: string; display: string} {
+  const trimmed = raw.trim().replace(/^[`'"(<[]+|[`'")>\],.;:!?]+$/g, '')
+  if (!trimmed) return {resolved: '', display: ''}
+  if (trimmed.startsWith('~/')) {
+    const abs = home ? normalizePosix(home.replace(/\/+$/, '') + '/' + trimmed.slice(2)) : trimmed
+    return {resolved: abs, display: trimmed}
+  }
+  if (trimmed.startsWith('/')) {
+    const abs = normalizePosix(trimmed)
+    const display = cwd && abs.startsWith(cwd.replace(/\/+$/, '') + '/') ? abs.slice(cwd.replace(/\/+$/, '').length + 1) : home && abs.startsWith(home.replace(/\/+$/, '') + '/') ? '~' + abs.slice(home.replace(/\/+$/, '').length) : abs
+    return {resolved: abs, display}
+  }
+  if (cwd && cwd.startsWith('/')) {
+    const abs = normalizePosix(cwd.replace(/\/+$/, '') + '/' + trimmed)
+    return {resolved: abs, display: trimmed.replace(/^\.\//, '')}
+  }
+  return {resolved: trimmed, display: trimmed}
+}
+
+// Inline media path regex: matches machine-prefixed (mini:/...), absolute (/...),
+// tilde (~/...), relative (./... or dir/file.ext), or standalone filenames with
+// image/video extensions. Allows trailing sentence punctuation like `.` or `)`.
+const INLINE_MEDIA_RE =
+  /(?<![A-Za-z0-9_/-])((?:[A-Za-z0-9._-]+:(?:\/|~\/)|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[^\s`'"<>()[\],;]*?\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm)|[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/gi
+
+function cleanCandidateToken(raw: string): string {
+  return raw.trim().replace(/^[`'"(<[]+|[`'")>\],.;:!?]+$/g, '')
+}
+
+export function extractMediaPaths(
+  text: string,
+  cwd: string,
+  machine: string,
+  explicitPaths: readonly string[] = [],
+  home = '',
+): FeedMedia[] {
+  const seen = new Set<string>()
+  const out: FeedMedia[] = []
+
+  const add = (raw: string, allowFile: boolean) => {
+    const clean = cleanCandidateToken(raw)
+    if (!clean || /^https?:\/\//i.test(clean)) return
+    let m = machine
+    let pathPart = clean
+    // Support explicit machine-prefixed paths like "mini:/Users/.../demo.mp4"
+    const machMatch = /^([a-zA-Z0-9._-]+):(\/.*|~\/.*)$/.exec(clean)
+    if (machMatch) {
+      m = machMatch[1]!
+      pathPart = machMatch[2]!
+    }
+    const cls = classifyMediaExt(pathPart)
+    if (!cls) return
+    if (!allowFile && cls.kind === 'file') return
+    const {resolved, display} = resolveArtifactPath(pathPart, m === machine ? cwd : '', m === '' ? home : '')
+    if (!resolved) return
+    const key = `${m}:${resolved}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({
+      path: resolved,
+      displayPath: display || pathPart,
+      kind: cls.kind,
+      machine: m,
+      mime: cls.mime,
+    })
+  }
+
+  for (const p of explicitPaths) add(p, true)
+
+  if (text) {
+    // Strip URLs before scanning so https://.../image.png doesn't match its tail.
+    const withoutUrls = text.replace(/https?:\/\/[^\s)>"'`]+/gi, ' ')
+    INLINE_MEDIA_RE.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = INLINE_MEDIA_RE.exec(withoutUrls)) !== null) {
+      add(match[1] ?? '', false)
+    }
+  }
+
+  return out
+}
+
+// Text tokenization & deduplication helpers (pure, zero IO)
+// ---------------------------------------------------------
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'are', 'was',
+  'were', 'not', 'but', 'you', 'your', 'can', 'will', 'just', 'now', 'all',
+  'done', 'next', 'into', 'out', 'has', 'had', 'its', 'they', 'them', 'been',
+])
+
+export function tokenizeFeedText(s: string): string[] {
+  const raw = s.toLowerCase().match(/[a-z0-9_./-]{3,}/g) ?? []
+  const out: string[] = []
+  for (const tok of raw) {
+    const clean = tok.replace(/^[./-]+|[./-]+$/g, '')
+    if (clean.length < 3 || STOP_WORDS.has(clean)) continue
+    out.push(clean)
+  }
+  return out
+}
+
+export function tokenOverlapRatio(a: string, b: string): number {
+  const ta = new Set(tokenizeFeedText(a))
+  const tb = new Set(tokenizeFeedText(b))
+  if (ta.size === 0 || tb.size === 0) return 0
+  let hit = 0
+  for (const t of ta) if (tb.has(t)) hit++
+  const minSize = Math.min(ta.size, tb.size)
+  return minSize > 0 ? hit / minSize : 0
+}
+
+export function isContentDuplicate(a: string, b: string, mediaA: readonly string[] = [], mediaB: readonly string[] = []): boolean {
+  const na = a.replace(/\s+/g, ' ').trim().toLowerCase()
+  const nb = b.replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!na || !nb) return false
+  if (na === nb) return true
+  if (mediaA.length > 0 && mediaB.length > 0) {
+    const setB = new Set(mediaB)
+    if (mediaA.some((p) => setB.has(p)) && tokenOverlapRatio(na, nb) >= 0.35) return true
+  }
+  return tokenOverlapRatio(na, nb) >= 0.72
+}

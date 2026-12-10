@@ -142,6 +142,29 @@ final class Bus {
                     await Boat.reply(m, r.id, ok: false, message: error.localizedDescription)
                 }
             }
+        case "feed":
+            // Shared Board & personalized For You feed for agents on remote Macs/sandboxes.
+            let args = r.paths ?? []
+            guard let sub = args.first, ["post", "feed"].contains(sub) else {
+                await Boat.reply(m, r.id, ok: false, message: "reflex post|feed ...")
+                return
+            }
+            let rest = Array(args.dropFirst())
+            var forwarded = rest
+            if !pane.isEmpty && !forwarded.contains("--pane") {
+                forwarded += ["--pane", pane]
+            }
+            if sub == "post", m != Boat.here, !forwarded.contains("--machine") {
+                forwarded += ["--machine", m]
+            }
+            Task {
+                do {
+                    let out = try await Boat.reflex([sub] + forwarded, timeout: 30)
+                    await Boat.reply(m, r.id, ["ok": 1, "output": out])
+                } catch {
+                    await Boat.reply(m, r.id, ok: false, message: error.localizedDescription)
+                }
+            }
         default:
             await Boat.reply(m, r.id, ok: false, message: "Reflex doesn't know \(r.op)")
         }

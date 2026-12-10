@@ -92,7 +92,7 @@ final class Memory: ObservableObject {
             out += "Sent \(Memory.ago(s.at, now)): \(Memory.quote(s.text)) → \(s.target)\n"
         }
         for c in similar(request) {
-            out += "For \(Memory.quote(c.text)) Jev suggested \(c.jev); the user chose \(c.chose) instead\n"
+            out += "For \(Memory.quote(c.text)) routing suggested \(c.jev); the user chose \(c.chose) instead\n"
         }
         return out
     }

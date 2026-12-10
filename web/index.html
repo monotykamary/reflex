@@ -49,6 +49,11 @@
     <span>Agents</span>
     <span class="tbadge" id="tabNeedsBadge" hidden></span>
   </button>
+  <button type="button" data-tab="feed" aria-selected="false">
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.4L20 10l-4.5 3.6L16.8 20 12 16.9 7.2 20l1.3-6.4L4 10l5.8-1.6L12 3z"/></svg>
+    <span>For You</span>
+    <span class="tbadge" id="tabFeedBadge" hidden></span>
+  </button>
   <button type="button" data-tab="desktops" aria-selected="false">
     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
     <span>Desktops</span>
@@ -80,6 +85,13 @@
     <div id="kbdSheetBody"></div>
     <button type="button" class="done" id="kbdSheetClose">Done</button>
   </div>
+</div>
+
+<!-- Full-screen Media Lightbox -->
+<div class="media-lightbox" id="mediaLightbox" hidden role="dialog" aria-label="Media preview">
+  <button type="button" class="media-lightbox-close" id="mediaLightboxClose" aria-label="Close preview">×</button>
+  <img id="mediaLightboxImg" alt="">
+  <div class="media-lightbox-cap" id="mediaLightboxCap"></div>
 </div>
 
 <!-- Full-screen Live Terminal Session -->

@@ -24,7 +24,13 @@ function gateSocket() {
   return path.join(data, "gate.sock");
 }
 
-function queryGate(sock, payload) {
+function feedSocket() {
+  if (process.env.REFLEX_FEED_SOCKET) return process.env.REFLEX_FEED_SOCKET;
+  const data = process.env.REFLEX_DATA || path.join(realHome(), "Library", "Application Support", "Reflex");
+  return path.join(data, "feed.sock");
+}
+
+function querySocket(sock, payload, timeoutMs = 18000) {
   return new Promise((resolve) => {
     let buf = "";
     let settled = false;
@@ -36,7 +42,7 @@ function queryGate(sock, payload) {
       resolve(v);
     };
     const s = net.connect({ path: sock });
-    const timer = setTimeout(() => done(null), 18000);
+    const timer = setTimeout(() => done(null), timeoutMs);
     s.on("connect", () => s.write(JSON.stringify(payload) + "\n"));
     s.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -74,7 +80,7 @@ export default function reflexGate(pi) {
       rawProfile.startsWith("pi-fabric[") ||
       (typeof process.argv?.[1] === "string" && /(?:^|[/\\])pi-fabric(?:[/\\]|$)/.test(process.argv[1]));
     const cwd = ctx?.sessionManager?.getCwd?.() || ctx?.cwd || process.cwd();
-    const resp = await queryGate(sock, {
+    const resp = await querySocket(sock, {
       harness: isPiFabric ? "pi-fabric" : "pi",
       pane,
       profile: normalizeProfile(rawProfile),
@@ -91,5 +97,16 @@ export default function reflexGate(pi) {
         reason: resp.reason || "Blocked by Reflex permission gate.",
       };
     }
+  });
+
+  // Zero-interrupt For You feed hint piggyback on tool results.
+  pi.on("tool_result", async (event) => {
+    const sock = feedSocket();
+    if (!fs.existsSync(sock)) return;
+    const resp = await querySocket(sock, { op: "hint", pane }, 150);
+    if (!resp || !resp.hint) return;
+    const content = Array.isArray(event?.content) ? [...event.content] : [];
+    content.push({ type: "text", text: `\n${resp.hint}` });
+    return { content };
   });
 }

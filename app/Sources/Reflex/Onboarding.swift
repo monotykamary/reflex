@@ -1527,8 +1527,8 @@ struct OnboardingView: View {
             }
         case .done:
             VStack(alignment: .leading, spacing: 9) {
-                Cheat(keys: "⌥⌥", what: "Ask — Jev routes it")
-                Cheat(keys: "↑↓", what: "Pick another row than Jev's")
+                Cheat(keys: "⌥⌥", what: "Ask — System 1 routes it")
+                Cheat(keys: "↑↓", what: "Pick another row than its top pick")
                 Cheat(keys: "/pi", what: "Start new sessions with another agent")
                 Cheat(keys: "edge", what: "Rest on the right edge to see agents")
                 Cheat(keys: "J K 1–9", what: "Move and answer in the inbox")
@@ -1541,7 +1541,7 @@ struct OnboardingView: View {
     private var pingDetail: String {
         switch model.ping {
         case .idle: return "not tested yet"
-        case .testing: return "asking Jev…"
+        case .testing: return "asking \(Onboarding.providerName(settings.jevProvider))…"
         case .ok(let ms): return "answered in \(ms) ms"
         case .failed(let e): return e
         }

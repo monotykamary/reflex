@@ -1,0 +1,40 @@
+diff --git a/Sources/SwiftTerm/Apple/AppleTerminalView.swift b/Sources/SwiftTerm/Apple/AppleTerminalView.swift
+--- a/Sources/SwiftTerm/Apple/AppleTerminalView.swift
++++ b/Sources/SwiftTerm/Apple/AppleTerminalView.swift
+@@ -2744,10 +2744,8 @@
+     func feedPrepare()
+     {
+         search.invalidate()
+-        // Preserve manual selection while output is streaming when mouse reporting is disabled.
+-        if allowMouseReporting {
+-            selection.active = false
+-        }
++        // Keep any active user selection intact while output streams; Terminal.scroll
++        // shifts or drops it if scrollback trims past the selected lines.
+         startDisplayUpdates()
+     }
+     
+diff --git a/Sources/SwiftTerm/Mac/MacTerminalView.swift b/Sources/SwiftTerm/Mac/MacTerminalView.swift
+--- a/Sources/SwiftTerm/Mac/MacTerminalView.swift
++++ b/Sources/SwiftTerm/Mac/MacTerminalView.swift
+@@ -1139,6 +1139,7 @@
+     }
+     
+     open func bufferActivated(source: Terminal) {
++        selection.selectNone()
+         updateScroller ()
+     }
+     
+@@ -1174,10 +1175,8 @@
+     }
+     
+     open func linefeed(source: Terminal) {
+-        // Preserve manual selection while output is streaming when mouse reporting is disabled.
+-        if allowMouseReporting {
+-            selection.selectNone()
+-        }
++        // Keep any active user selection intact across linefeeds; Terminal.scroll
++        // shifts or drops it if scrollback trims past the selected lines.
+     }
+     
+     /// This vaiable controls whether mouse events are sent to the application running under the

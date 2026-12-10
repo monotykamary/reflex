@@ -8,7 +8,7 @@
 //   exec    one task per dispatch that leaves its undo window
 
 import type {ServerWebSocket} from 'bun'
-import {randomBytes} from 'node:crypto'
+import {createHash, randomBytes} from 'node:crypto'
 import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
@@ -17,6 +17,7 @@ import {dirname, join} from 'node:path'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
+import {FeedRuntime} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
 import {sameBlockedPrompt} from './gate.ts'
 import {GateRuntime} from './gate-runtime.ts'
@@ -373,6 +374,7 @@ export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
   readonly gate: GateRuntime
+  readonly feed: FeedRuntime
   readonly coreStream: CoreStreamClient
   readonly voxl: VoxlManager
   readonly cam = new CameraRelay()
@@ -425,6 +427,19 @@ export class Daemon {
       postNote: (pane, agent, title, body) => this.post({m: 'post', kind: 'note', pane, agent, title, body, opts: []}),
       postReceipt: (label, ok, detail) => this.post({m: 'receipted', id: 0, label, ok, detail}),
       republish: () => this.republishUi(),
+    })
+    this.feed = new FeedRuntime({
+      home: cfg.home,
+      data: cfg.data,
+      agents: () => this.rawAgents,
+      callDecision: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
+      decisionOpts: () => decisionOpts(this.cfg),
+      prompt: async (pane, text) => {
+        await this.ensureMachineAwake(Herdr.machine(pane), pane)
+        this.noteAction(pane)
+        return (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok
+      },
+      republish: () => this.scheduleStatePush(),
     })
   }
 
@@ -580,13 +595,20 @@ export class Daemon {
     this.post({m: 'polled', ok: true, agents: this.gate.maskForUi(this.rawAgents)})
   }
 
+  statePayload(): string {
+    const base = this.askText({m: 'query'})
+    const s = this.feed.summary()
+    const extra = `,"feed":{"rev":${s.rev},"open":${s.open},"urgent":${s.urgent}}`
+    return base.endsWith('}') ? base.slice(0, -1) + extra + '}' : base
+  }
+
   private scheduleStatePush() {
     if (this.stateClients.size === 0 || this.pushScheduled) return
     this.pushScheduled = true
     queueMicrotask(() => {
       this.pushScheduled = false
       if (this.stateClients.size === 0) return
-      const json = this.askText({m: 'query'})
+      const json = this.statePayload()
       if (json === this.lastPushedState) return
       this.lastPushedState = json
       for (const ws of this.stateClients) {
@@ -610,6 +632,7 @@ export class Daemon {
     this.coreEventsSub?.close()
     this.coreEventsSub = null
     this.coreEventsLive = false
+    this.feed.stop()
     this.gate.close()
     this.jevSession.close()
     this.coreStream.close()
@@ -985,6 +1008,7 @@ export class Daemon {
         this.rawAgents = xs
         this.lastPollOk = ok
         this.gate.onPolled(xs)
+        this.feed.onPolled(xs)
         this.post({m: 'polled', ok, agents: this.gate.maskForUi(xs)})
         prev = xs
         cm = c.ok ? 0 : Math.min(cm + 1, 1000000)
@@ -1301,6 +1325,79 @@ export class Daemon {
     return Http.responseWith(200, Http.contentType(name), name.startsWith('xterm-') ? 'public, max-age=31536000, immutable' : 'no-store', r.v)
   }
 
+  private async resolveMediaFile(filePath: string, machine: string): Promise<string | null> {
+    if (!machine) return existsSync(filePath) ? filePath : null
+    const cacheDir = join(tmpdir(), 'reflex-media-cache')
+    mkdirSync(cacheDir, {recursive: true, mode: 0o700})
+    const extMatch = /\.([a-zA-Z0-9]{1,8})$/.exec(filePath)
+    const ext = extMatch ? extMatch[1]!.toLowerCase() : 'bin'
+    const key = createHash('sha256').update(`${machine}:${filePath}`).digest('hex').slice(0, 24)
+    const cached = join(cacheDir, `${key}.${ext}`)
+    try {
+      if (existsSync(cached) && Date.now() - statSync(cached).mtimeMs < 5 * 60_000) return cached
+    } catch {}
+    const qPath = "'" + filePath.replace(/'/g, "'\\''") + "'"
+    const params = Js.obj([
+      Js.kv('on', Js.str(machine)),
+      Js.kv('line', Js.str(`test -f ${qPath} && head -c 41943040 ${qPath}`)),
+      Js.kv('timeout', '20'),
+    ])
+    const res = await Hc.call(this.cfg.core, 'machine.exec', params, 25_000)
+    if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return null
+    const b64 = Js.textAt(res.v, 'stdout')
+    if (!b64) return null
+    const buf = Buffer.from(b64, 'base64')
+    if (buf.length === 0) return null
+    writeFileSync(cached, buf, {mode: 0o600})
+    return cached
+  }
+
+  async serveMedia(req: Request, rawPath: string, machine: string): Promise<Response> {
+    const allowed = this.feed.isMediaPathAllowed(rawPath, machine)
+    if (!allowed.ok) return Response.json({ok: false, error: allowed.reason}, {status: 403})
+    const localPath = await this.resolveMediaFile(allowed.resolved, machine)
+    if (!localPath) return new Response('not found', {status: 404})
+    const file = Bun.file(localPath)
+    if (!(await file.exists())) return new Response('not found', {status: 404})
+    const size = file.size
+    const baseHeaders: Record<string, string> = {
+      'content-type': allowed.mime,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, max-age=60',
+    }
+    const range = req.headers.get('range')
+    if (range && size > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+      if (m) {
+        let start = m[1] ? Number(m[1]) : 0
+        let end = m[2] ? Number(m[2]) : size - 1
+        if (!m[1] && m[2]) {
+          // Suffix range: bytes=-N
+          const suffix = Number(m[2])
+          start = Math.max(0, size - suffix)
+          end = size - 1
+        }
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < size) {
+          end = Math.min(end, size - 1)
+          const len = end - start + 1
+          return new Response(req.method === 'HEAD' ? null : file.slice(start, end + 1), {
+            status: 206,
+            headers: {
+              ...baseHeaders,
+              'content-range': `bytes ${start}-${end}/${size}`,
+              'content-length': String(len),
+            },
+          })
+        }
+        return new Response(null, {status: 416, headers: {'content-range': `bytes */${size}`}})
+      }
+    }
+    return new Response(req.method === 'HEAD' ? null : file, {
+      status: 200,
+      headers: {...baseHeaders, 'content-length': String(size)},
+    })
+  }
+
   // The phone reads a terminal it sized as it shows (`visible`, scrolled where
   // herdr is); otherwise its recent rows. A herdr-core terminal's screen with
   // its colors comes from the app's viewer; everything else from the pane's
@@ -1366,7 +1463,7 @@ export class Daemon {
       r.ok ? Js.obj([Js.kv('ok', 'true'), Js.kv('text', Js.str(r.v))]) : Js.obj([Js.kv('ok', 'false'), Js.kv('error', Js.str(r.msg))])
     switch (ep) {
       case '/api/state':
-        return ok(this.askText({m: 'query'}))
+        return ok(this.statePayload())
       case '/api/config':
         await this.refreshConfigMachines()
         return ok(JSON.stringify({ok: true, ...this.getClientConfig()}))
@@ -1383,6 +1480,7 @@ export class Daemon {
       case '/api/send':
         this.noteAction(t('pane'))
         this.gate.noteUserTurn(t('pane'), t('text'))
+        this.feed.onUserSentToPane(t('pane'), t('text'))
         return ok(this.askText({m: 'enqueue', action: {type: 'prompt', pane: t('pane'), text: t('text')}, label: '→ ' + orElse(t('label'), t('pane')), item: 0}))
       // `profile`: the harness profile to start it in ("" or none: your own,
       // or the machine's default for that harness).
@@ -1447,7 +1545,68 @@ export class Daemon {
       case '/api/pair':
         return this.pair(t('code'))
       case '/api/jev/ping':
+      case '/api/decision/ping':
         return ok(await this.jevPing())
+      case '/api/feed': {
+        const q = (k: string) => Http.query(req, k)
+        const scope = q('scope') || 'user'
+        const limitRaw = readU32(q('limit'))
+        const project = q('project') || ''
+        const includeClosed = isTrue(q('includeClosed'))
+        const pane = q('pane') || ''
+        if (scope === 'agent' && pane) {
+          return ok(JSON.stringify({ok: true, ...this.feed.popAgentFeed(pane, {peek: isTrue(q('peek')), urgentOnly: isTrue(q('urgent')), limit: limitRaw ?? 12})}))
+        }
+        if (scope === 'all') {
+          return ok(JSON.stringify({ok: true, ...this.feed.allPostsSnapshot({limit: limitRaw ?? 60, project, includeClosed})}))
+        }
+        return ok(JSON.stringify({ok: true, ...this.feed.userFeedSnapshot({limit: limitRaw ?? 80, project, includeClosed})}))
+      }
+      case '/api/feed/post': {
+        let parsed: Record<string, unknown> = {}
+        try {
+          const raw = JSON.parse(req.body || '{}')
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>
+        } catch {}
+        const res = await this.feed.handleSocketRequest({...parsed, op: 'post'})
+        return ok(JSON.stringify(res))
+      }
+      case '/api/feed/reply': {
+        let parsed: Record<string, unknown> = {}
+        try {
+          const raw = JSON.parse(req.body || '{}')
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>
+        } catch {}
+        const res = await this.feed.replyToPost(String(parsed.id ?? ''), {
+          author: typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim() : 'user',
+          body: typeof parsed.body === 'string' ? parsed.body : '',
+          choiceKey: typeof parsed.choiceKey === 'string' ? parsed.choiceKey : undefined,
+          resolve: parsed.resolve === undefined ? true : Boolean(parsed.resolve),
+          via: 'ui',
+        })
+        return ok(JSON.stringify(res))
+      }
+      case '/api/feed/resolve': {
+        const post = this.feed.resolvePost(t('id'), orElse(t('by'), 'user'), t('note'))
+        return ok(JSON.stringify(post ? {ok: true, post} : {ok: false, error: 'post not found'}))
+      }
+      case '/api/feed/dismiss': {
+        const post = this.feed.dismissPost(t('id'), isTrue(t('lessLikeThis')))
+        return ok(JSON.stringify(post ? {ok: true, post} : {ok: false, error: 'post not found'}))
+      }
+      case '/api/feed/snooze': {
+        const minutes = readU32(t('minutes')) ?? 60
+        const post = this.feed.snoozePost(t('id'), minutes)
+        return ok(JSON.stringify(post ? {ok: true, post} : {ok: false, error: 'post not found'}))
+      }
+      case '/api/feed/prefs': {
+        if (req.method === 'POST') {
+          const res = await this.feed.handleSocketRequest({op: 'prefs', rules: t('rules')})
+          return ok(JSON.stringify(res))
+        }
+        const res = await this.feed.handleSocketRequest({op: 'prefs'})
+        return ok(JSON.stringify(res))
+      }
       case '/api/gate':
         return ok(await this.gate.handleHook(body))
       case '/api/gate/eval':
@@ -1777,6 +1936,13 @@ export class Daemon {
       })
     }
 
+    // Authenticated image & video media preview streaming (GET /api/media?path=...&machine=...)
+    // Supports HTTP Range requests (206 Partial Content) for inline video playback.
+    if (pathname === '/api/media' && (req.method === 'GET' || req.method === 'HEAD')) {
+      if (!auth.authenticated) return Response.json({ok: false, error: 'bad token'}, {status: 401})
+      return this.serveMedia(req, url.searchParams.get('path') ?? '', url.searchParams.get('machine') ?? '')
+    }
+
     // JSON API endpoints (/api/*)
     const ep = ENDPOINTS.has(pathname) ? pathname : 'missing'
     const open = ep === '/api/health' || ep === '/api/pair'
@@ -1826,7 +1992,7 @@ export class Daemon {
           if (d.kind === 'state') {
             this.stateClients.add(ws)
             try {
-              ws.sendText(this.askText({m: 'query'}))
+              ws.sendText(this.statePayload())
             } catch {}
             return
           }
@@ -2010,6 +2176,14 @@ const ENDPOINTS = new Set([
   '/api/resume',
   '/api/stopped',
   '/api/jev/ping',
+  '/api/decision/ping',
+  '/api/feed',
+  '/api/feed/post',
+  '/api/feed/reply',
+  '/api/feed/resolve',
+  '/api/feed/dismiss',
+  '/api/feed/snooze',
+  '/api/feed/prefs',
   '/api/gate',
   '/api/gate/eval',
   '/api/gate/status',
@@ -2235,6 +2409,7 @@ async function main() {
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
   await d.gate.startSocket()
+  await d.feed.startSocket()
   try {
     server = d.startServer(cfg.port, cfg.bind)
   } catch (err) {

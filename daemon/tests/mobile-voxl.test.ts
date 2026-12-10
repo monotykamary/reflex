@@ -990,6 +990,202 @@ describe('web client runtime boot smoke tests', () => {
     expect(shellHtml).toContain('id="agentSearch"')
   })
 
+  test('web/app.js renders Instagram-like For You feed with inline image/video previews and handles quick choices', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+    expect(html).toContain('data-tab="feed"')
+    expect(html).toContain('id="tabFeedBadge"')
+    expect(html).toContain('id="mediaLightbox"')
+    expect(css).toContain('.feed-carousel')
+    expect(css).toContain('scroll-snap-type: x mandatory')
+
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      els.set(m[1]!, makeStubEl(m[1]!))
+    }
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const storage = new Map<string, string>([['reflex.token', 'tok-feed-999']])
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const apiPosts: Array<{path: string; body: any}> = []
+
+    const mockFeed = {
+      ok: true,
+      rev: 3,
+      open: 1,
+      urgent: 1,
+      posts: [
+        {
+          id: 'p_media1',
+          author: 'linkme-ui',
+          authorPane: 'mini/t145',
+          authorKind: 'claude',
+          project: 'linkme',
+          machine: 'mini',
+          kind: 'artifact',
+          urgency: 'urgent',
+          userTier: 'urgent',
+          source: 'explicit',
+          status: 'open',
+          title: 'Hero cut ready for review',
+          body: 'Compare the hero still and render preview.',
+          media: [
+            {path: '/repo/linkme/qa/hero.png', kind: 'image', machine: 'mini', label: 'hero.png'},
+            {path: '/repo/linkme/qa/cut.mp4', kind: 'video', machine: 'mini', label: 'cut.mp4'},
+          ],
+          options: [
+            {key: '1', label: 'Ship it'},
+            {key: '2', label: 'Trim intro'},
+          ],
+          replies: [],
+          createdAt: Date.now() - 30_000,
+          updatedAt: Date.now() - 30_000,
+        },
+      ],
+    }
+
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout: (fn: any) => ({fn}),
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      requestAnimationFrame: () => 1,
+      performance: {now: () => 0},
+      location: {
+        protocol: 'https:',
+        hostname: 'mac.tailnet.ts.net',
+        origin: 'https://mac.tailnet.ts.net',
+        pathname: '/',
+        search: '',
+        hash: '#feed',
+        href: 'https://mac.tailnet.ts.net/#feed',
+      },
+      history: {replaceState() {}, pushState() {}},
+      navigator: {platform: 'iPhone', userAgent: 'Mozilla/5.0 (iPhone)', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, String(v)),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      matchMedia: () => ({matches: false, media: '', addEventListener() {}, removeEventListener() {}}),
+      fetch: async (path: string, init?: any) => {
+        if (init?.method === 'POST') {
+          apiPosts.push({path, body: JSON.parse(String(init.body || '{}'))})
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () => {
+            if (path.startsWith('/api/feed/reply')) return {ok: true, delivered: true}
+            if (path.startsWith('/api/feed')) return mockFeed
+            if (path.startsWith('/api/desktops')) return {ok: true, desktops: []}
+            if (path.startsWith('/api/config')) return {ok: true, harness: 'claude', choices: ['claude'], machines: []}
+            return {
+              ok: true,
+              herdr: true,
+              agents: [{pane: 'mini/t145', kind: 'claude', title: 'linkme', cwd: '/repo/linkme', status: 'done'}],
+              inbox: [],
+              pending: [],
+              receipts: [],
+              feed: {rev: 3, open: 1, urgent: 1},
+            }
+          },
+        }
+      },
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById(id: string) {
+          const found = els.get(id)
+          if (!found) throw new Error(`Missing DOM id referenced by app.js: #${id}`)
+          return found
+        },
+        querySelector(sel: string) {
+          if (sel.includes('theme-color')) return metaTheme
+          return null
+        },
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(ev: string, fn: (e: any) => void) {
+          ;(docListeners[ev] ??= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {height: 800, offsetTop: 0, addEventListener() {}},
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener() {},
+      removeEventListener() {},
+      open: () => null,
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Badge shows 1 open feed item and #feed hash activates Instagram-like For You view
+    expect(els.get('tabFeedBadge')!.hidden).toBe(false)
+    expect(els.get('tabFeedBadge')!.textContent).toBe('1')
+    const shellHtml = els.get('shell')!.innerHTML as string
+    expect(shellHtml).toContain('Hero cut ready for review')
+    expect(shellHtml).toContain('class="feed-carousel"')
+    expect(shellHtml).toContain('<img class="feed-img"')
+    expect(shellHtml).toContain('<video class="feed-video" controls playsinline')
+    expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fhero.png&amp;machine=mini')
+    expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fcut.mp4&amp;machine=mini')
+    expect(shellHtml).toContain('1/2')
+    expect(shellHtml).toContain('2/2')
+    expect(shellHtml).toContain('data-feed-choice="p_media1"')
+
+    // Clicking quick choice button sends /api/feed/reply
+    const choiceBtn = {
+      dataset: {feedChoice: 'p_media1', choiceKey: '1', choiceLabel: 'Ship it'},
+      closest(sel: string) {
+        return sel === '[data-feed-choice]' ? choiceBtn : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: choiceBtn, stopPropagation() {}, preventDefault() {}})
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    const replyCall = apiPosts.find((c) => c.path === '/api/feed/reply')
+    expect(replyCall).toBeDefined()
+    expect(replyCall!.body).toMatchObject({id: 'p_media1', choice: '1', text: 'Ship it', resolve: true})
+  })
+
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')

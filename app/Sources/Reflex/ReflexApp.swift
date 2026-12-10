@@ -1284,7 +1284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func inboxMaxHeight(in s: NSRect) -> CGFloat { min(760, s.height * 0.86) }
+    private func inboxMaxHeight(in s: NSRect) -> CGFloat { min(840, s.height * 0.88) }
 
     /// Beside the rail: a window as tall as the inbox may grow, placed once
     /// as it opens; the cards sit at its top and it never resizes under them.

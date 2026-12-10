@@ -1,0 +1,285 @@
+// For You feed routing policy, non-duplicative passive extraction gate, and
+// per-agent bounded delivery state machine: gdp-wired decisions and rules
+// proven against every invariant, with broken variants refused and held to
+// the production code in daemon/src/feed-policy.ts.
+
+import {bool, fun, max, min, nat, oneOf, rule, when} from 'gdp-wired'
+import * as FP from '../src/feed-policy.ts'
+import type {AgentDeliveryOp, ExplicitTarget, FeedKind, FeedPostStatus, FeedUrgency} from '../src/feed-policy.ts'
+import type {Entry} from './kit.ts'
+
+const STATUSES = ['open', 'resolved', 'superseded', 'dismissed'] as const
+const TARGETS = ['none', 'direct', 'broadcast'] as const
+const KINDS = ['decision', 'review', 'blocker', 'discovery', 'update', 'question'] as const
+const TIERS = ['ignore', 'queue', 'urgent'] as const
+const DELIVERY_OPS = ['arrive_queue', 'arrive_urgent', 'pop_feed', 'new_turn', 'hook_piggyback', 'idle_nudge'] as const
+
+type RouteFault =
+  | 'none'
+  | 'notify_author'
+  | 'enqueue_duplicate'
+  | 'enqueue_closed'
+  | 'drop_direct_mention'
+  | 'interrupt_on_queue'
+  | 'enqueue_ignore'
+
+const routeFun = (fault: RouteFault = 'none') =>
+  fun('feed route')
+    .inputs({
+      isAuthor: bool,
+      status: oneOf(...STATUSES),
+      isDuplicate: bool,
+      explicitTarget: oneOf(...TARGETS),
+      isUserSubscriber: bool,
+      postKind: oneOf(...KINDS),
+      modelTier: oneOf(...TIERS),
+    })
+    .returns((i) => {
+      const authorBlocked = fault === 'notify_author' ? i.isAuthor.and(i.isAuthor.not()) : i.isAuthor
+      const closedBlocked = fault === 'enqueue_closed' ? i.status.is('open').and(i.status.is('open').not()) : i.status.is('open').not()
+      const dupBlocked = fault === 'enqueue_duplicate' ? i.isDuplicate.and(i.isDuplicate.not()) : i.isDuplicate
+      const blocked = authorBlocked.or(closedBlocked).or(dupBlocked)
+
+      const isDirect = fault === 'drop_direct_mention' ? i.explicitTarget.is('direct').and(i.modelTier.is('ignore').not()) : i.explicitTarget.is('direct')
+      const isBroadcast = i.explicitTarget.is('broadcast')
+      const userDecision = i.isUserSubscriber.and(i.postKind.is('decision')).and(i.modelTier.is('ignore').not())
+      const modelRelevant = fault === 'enqueue_ignore' ? i.modelTier.is('ignore').or(i.modelTier.is('ignore').not()) : i.modelTier.is('ignore').not()
+
+      const enqueue = blocked.not().and(isDirect.or(isBroadcast).or(modelRelevant))
+      const urgent = blocked.not().and(
+        isDirect
+          .or(isBroadcast.and(i.modelTier.is('urgent')))
+          .or(isDirect.not().and(isBroadcast.not()).and(userDecision.or(i.modelTier.is('urgent')))),
+      )
+      const queue = enqueue.and(urgent.not())
+      const interrupt = fault === 'interrupt_on_queue' ? enqueue : urgent
+      return {enqueue, urgent, queue, interrupt}
+    })
+
+const route = routeFun()
+
+const authorNeverNotified = route.law(
+  'author_never_notified: an author never receives their own post',
+  ({isAuthor}) => [isAuthor],
+  ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()),
+)
+
+const duplicateNeverEnqueued = route.law(
+  'duplicate_never_enqueued: a duplicate post is never enqueued',
+  ({isDuplicate}) => [isDuplicate],
+  ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()),
+)
+
+const closedNeverEnqueued = route.law(
+  'closed_never_enqueued: resolved, superseded, or dismissed posts never enqueue',
+  ({status}) => [status.is('open').not()],
+  ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()),
+)
+
+const directAlwaysUrgent = route.law(
+  'direct_mention_always_urgent: an open non-duplicate direct mention always enqueues urgently',
+  ({isAuthor, status, isDuplicate, explicitTarget}) => [isAuthor.not(), status.is('open'), isDuplicate.not(), explicitTarget.is('direct')],
+  ({enqueue, urgent, interrupt}) => enqueue.and(urgent).and(interrupt),
+)
+
+const ignoreNeverEnqueues = route.law(
+  'ignore_never_enqueues: an unscoped post judged ignore never enqueues',
+  ({explicitTarget, modelTier}) => [explicitTarget.is('none'), modelTier.is('ignore')],
+  ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()),
+)
+
+const onlyUrgentInterrupts = route.law(
+  'only_urgent_interrupts: routine queued updates never interrupt',
+  () => [],
+  ({interrupt, urgent, enqueue}) => interrupt.implies(enqueue.and(urgent)),
+)
+
+const routeHeld = () =>
+  route.compare(({isAuthor, status, isDuplicate, explicitTarget, isUserSubscriber, postKind, modelTier}) => {
+    const r = FP.decideFeedRoute({
+      isAuthor,
+      status: status as FeedPostStatus,
+      isDuplicate,
+      explicitTarget: explicitTarget as ExplicitTarget,
+      isUserSubscriber,
+      postKind: postKind as FeedKind,
+      modelTier: modelTier as FeedUrgency,
+    })
+    return {
+      enqueue: r.enqueue,
+      urgent: r.urgency === 'urgent',
+      queue: r.urgency === 'queue',
+      interrupt: r.interrupt,
+    }
+  })
+
+// Passive extraction non-duplication gate
+type PassiveFault = 'none' | 'duplicate_explicit' | 'duplicate_open' | 'create_without_signal'
+
+const passiveFun = (fault: PassiveFault = 'none') =>
+  fun('passive extract')
+    .inputs({
+      hasRecentExplicitPost: bool,
+      sameTurnSig: bool,
+      alreadyCoveredByOpenPost: bool,
+      hasDecisionForUser: bool,
+      hasArtifactReview: bool,
+      hasCrossAgentSignal: bool,
+    })
+    .returns((i) => {
+      const explicitBlocked = fault === 'duplicate_explicit' ? i.hasRecentExplicitPost.and(i.hasRecentExplicitPost.not()) : i.hasRecentExplicitPost
+      const coveredBlocked = fault === 'duplicate_open' ? i.alreadyCoveredByOpenPost.and(i.alreadyCoveredByOpenPost.not()) : i.alreadyCoveredByOpenPost
+      const sup = explicitBlocked.or(i.sameTurnSig).or(coveredBlocked)
+      const anySignal =
+        fault === 'create_without_signal'
+          ? i.hasDecisionForUser.or(i.hasDecisionForUser.not())
+          : i.hasDecisionForUser.or(i.hasArtifactReview).or(i.hasCrossAgentSignal)
+      const create = sup.not().and(anySignal)
+      const forUser = create.and(i.hasDecisionForUser.or(i.hasArtifactReview))
+      return {create, forUser}
+    })
+
+const passive = passiveFun()
+
+const neverDupExplicit = passive.law(
+  'passive_never_duplicates_explicit: passive extraction stays silent after an explicit post',
+  ({hasRecentExplicitPost}) => [hasRecentExplicitPost],
+  ({create}) => create.not(),
+)
+
+const neverDupCovered = passive.law(
+  'passive_never_duplicates_open: passive extraction stays silent when covered by an open post',
+  ({alreadyCoveredByOpenPost}) => [alreadyCoveredByOpenPost],
+  ({create}) => create.not(),
+)
+
+const passiveRequiresSignal = passive.law(
+  'passive_requires_signal: passive extraction never posts without a decision, review, or cross-agent signal',
+  ({hasDecisionForUser, hasArtifactReview, hasCrossAgentSignal}) => [hasDecisionForUser.not(), hasArtifactReview.not(), hasCrossAgentSignal.not()],
+  ({create}) => create.not(),
+)
+
+const passiveHeld = () =>
+  passive.compare((i) => {
+    const r = FP.decidePassivePost(i)
+    return {create: r.create, forUser: r.forUser}
+  })
+
+// Per-agent bounded delivery state machine
+type DeliveryFault = 'none' | 'unbounded_nudges' | 'pop_keeps_unread'
+
+const deliveryRule = (fault: DeliveryFault = 'none') =>
+  rule('agent feed delivery')
+    .inputs({op: oneOf(...DELIVERY_OPS)})
+    .state({unread: 0, urgent: 0, nudgesThisTurn: 0, pendingHint: bool.from(false)})
+    .step(({op, unread, urgent, nudgesThisTurn, pendingHint}) => {
+      const nextUnread = min(FP.MAX_AGENT_QUEUE, unread.plus(1))
+      const canNudge = unread.gt(0).and(fault === 'unbounded_nudges' ? unread.gt(0) : nudgesThisTurn.lt(FP.MAX_NUDGES_PER_TURN))
+      const isPop = op.is('pop_feed')
+      const isNewTurn = op.is('new_turn')
+      const isNudge = op.is('hook_piggyback').or(op.is('idle_nudge'))
+      return {
+        unread: when(
+          op.is('arrive_queue').or(op.is('arrive_urgent')),
+          nextUnread,
+          when(isPop, fault === 'pop_keeps_unread' ? unread : 0, unread),
+        ),
+        urgent: when(
+          op.is('arrive_urgent'),
+          min(nextUnread, urgent.plus(1)),
+          when(
+            op.is('arrive_queue'),
+            min(urgent, nextUnread),
+            when(isPop, fault === 'pop_keeps_unread' ? urgent : 0, min(urgent, unread)),
+          ),
+        ),
+        nudgesThisTurn: when(
+          isNewTurn,
+          0,
+          when(isNudge.and(canNudge), nudgesThisTurn.plus(1), nudgesThisTurn),
+        ),
+        pendingHint: op
+          .is('arrive_queue')
+          .or(op.is('arrive_urgent'))
+          .or(isPop.not().and(isNudge.and(canNudge).not()).and(unread.gt(0)).and(pendingHint)),
+      }
+    })
+
+const delivery = deliveryRule()
+const queueBounded = delivery.law('agent_queue_bounded: unread count never exceeds MAX_AGENT_QUEUE', ({unread}) => unread.atMost(FP.MAX_AGENT_QUEUE))
+const urgentAtMostUnread = delivery.law('urgent_at_most_unread: urgent count never exceeds unread count', ({urgent, unread}) => urgent.atMost(unread))
+const nudgesBounded = delivery.law('nudges_per_turn_bounded: nudgesThisTurn never exceeds MAX_NUDGES_PER_TURN', ({nudgesThisTurn}) => nudgesThisTurn.atMost(FP.MAX_NUDGES_PER_TURN))
+const popClearsUnread = delivery.stepLaw(
+  'pop_clears_unread: popping the feed always clears unread and urgent counts',
+  (_before, after) => after.unread.eq(0).and(after.urgent.eq(0)).and(after.pendingHint.not()),
+  (before) => before.op.is('pop_feed'),
+)
+
+const deliveryHeld = () =>
+  delivery.compare(
+    {
+      init: () => ({...FP.EMPTY_AGENT_DELIVERY}),
+      step: (_params, st, {op}) => FP.stepAgentDelivery(st as FP.AgentDeliveryState, op as AgentDeliveryOp),
+    },
+    {trials: 400, depth: 20},
+  )
+
+const brokenUnbounded = deliveryRule('unbounded_nudges')
+const brokenPopKeeps = deliveryRule('pop_keeps_unread')
+
+void max
+
+export const entries: Entry[] = [
+  {
+    area: 'for you feed routing',
+    decisions: [authorNeverNotified, duplicateNeverEnqueued, closedNeverEnqueued, directAlwaysUrgent, ignoreNeverEnqueues, onlyUrgentInterrupts],
+    broken: [
+      {what: 'notifying an author about their own post', decision: routeFun('notify_author').law(authorNeverNotified.name, ({isAuthor}) => [isAuthor], ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()))},
+      {what: 'enqueuing duplicate posts', decision: routeFun('enqueue_duplicate').law(duplicateNeverEnqueued.name, ({isDuplicate}) => [isDuplicate], ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()))},
+      {what: 'enqueuing resolved/superseded posts', decision: routeFun('enqueue_closed').law(closedNeverEnqueued.name, ({status}) => [status.is('open').not()], ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()))},
+      {what: 'dropping direct mentions when model says ignore', decision: routeFun('drop_direct_mention').law(directAlwaysUrgent.name, ({isAuthor, status, isDuplicate, explicitTarget}) => [isAuthor.not(), status.is('open'), isDuplicate.not(), explicitTarget.is('direct')], ({enqueue, urgent, interrupt}) => enqueue.and(urgent).and(interrupt))},
+      {what: 'interrupting on routine queued updates', decision: routeFun('interrupt_on_queue').law(onlyUrgentInterrupts.name, () => [], ({interrupt, urgent, enqueue}) => interrupt.implies(enqueue.and(urgent)))},
+      {what: 'enqueuing unscoped posts judged ignore', decision: routeFun('enqueue_ignore').law(ignoreNeverEnqueues.name, ({explicitTarget, modelTier}) => [explicitTarget.is('none'), modelTier.is('ignore')], ({enqueue, interrupt}) => enqueue.not().and(interrupt.not()))},
+    ],
+    held: [{against: 'FP.decideFeedRoute (fun.compare, every combination)', run: routeHeld, exhaustive: true}],
+  },
+  {
+    area: 'for you passive extraction',
+    decisions: [neverDupExplicit, neverDupCovered, passiveRequiresSignal],
+    broken: [
+      {what: 'passive extraction duplicating an explicit post', decision: passiveFun('duplicate_explicit').law(neverDupExplicit.name, ({hasRecentExplicitPost}) => [hasRecentExplicitPost], ({create}) => create.not())},
+      {what: 'passive extraction duplicating an already-open post', decision: passiveFun('duplicate_open').law(neverDupCovered.name, ({alreadyCoveredByOpenPost}) => [alreadyCoveredByOpenPost], ({create}) => create.not())},
+      {what: 'passive extraction creating a post with no signal', decision: passiveFun('create_without_signal').law(passiveRequiresSignal.name, ({hasDecisionForUser, hasArtifactReview, hasCrossAgentSignal}) => [hasDecisionForUser.not(), hasArtifactReview.not(), hasCrossAgentSignal.not()], ({create}) => create.not())},
+    ],
+    held: [{against: 'FP.decidePassivePost (fun.compare, every combination)', run: passiveHeld, exhaustive: true}],
+  },
+  {
+    area: 'for you agent delivery',
+    rule: delivery,
+    laws: [queueBounded, urgentAtMostUnread, nudgesBounded],
+    steps: [popClearsUnread],
+    broken: [
+      {
+        what: 'unbounded nudges per turn (PTY spam)',
+        rule: brokenUnbounded,
+        laws: [brokenUnbounded.law('nudges_per_turn_bounded', ({nudgesThisTurn}) => nudgesThisTurn.atMost(FP.MAX_NUDGES_PER_TURN))],
+      },
+      {
+        what: 'popping feed without clearing unread counts',
+        rule: brokenPopKeeps,
+        laws: [
+          brokenPopKeeps.law('agent_queue_bounded', ({unread}) => unread.atMost(FP.MAX_AGENT_QUEUE)),
+          brokenPopKeeps.law('urgent_at_most_unread', ({urgent, unread}) => urgent.atMost(unread)),
+        ],
+        steps: [
+          brokenPopKeeps.stepLaw(
+            'pop_clears_unread',
+            (_before, after) => after.unread.eq(0).and(after.urgent.eq(0)).and(after.pendingHint.not()),
+            (before) => before.op.is('pop_feed'),
+          ),
+        ],
+      },
+    ],
+    held: [{against: 'FP.stepAgentDelivery (rule.compare)', run: deliveryHeld}],
+  },
+]

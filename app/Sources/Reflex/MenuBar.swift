@@ -138,7 +138,7 @@ struct MenuBarPanel: View {
     /// The rail column's buttons, in a row.
     private var footer: some View {
         HStack(spacing: 2) {
-            action("tray", "Inbox", badge: store.state.inbox.count, openInbox)
+            action("tray", "Inbox", badge: store.inboxBadgeCount, openInbox)
             action("sparkle", "Ask (⌥⌥)") { openBar(nil) }
             action("display", "Desktops & Stream a Mac", openDesktops)
             action("gearshape", "Settings", openSettings)

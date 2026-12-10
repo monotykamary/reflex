@@ -594,7 +594,8 @@ HARNESS="$SUB"
 [ -n "$HARNESS" ] || exit 0
 
 SOCK="${REFLEX_GATE_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/gate.sock}"
-[ -S "$SOCK" ] || exit 0
+FEED_SOCK="${REFLEX_FEED_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/feed.sock}"
+[ -S "$SOCK" ] || [ -S "$FEED_SOCK" ] || exit 0
 
 PANE="${HC_TERMINAL_ID:-${HERDR_PANE_ID:-}}"
 PROFILE="${REFLEX_HARNESS_PROFILE:-}"
@@ -613,8 +614,33 @@ done
 exec python3 -c '
 import json, os, socket, sys
 
-harness, sock_path, pane, profile, pre_only_flag = sys.argv[1:6]
+harness, sock_path, feed_sock_path, pane, profile, pre_only_flag = sys.argv[1:7]
 pre_only = pre_only_flag == "1"
+
+def fetch_feed_hint():
+    if not pane or not feed_sock_path or not os.path.exists(feed_sock_path):
+        return ""
+    try:
+        fs = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        fs.settimeout(0.15)
+        fs.connect(feed_sock_path)
+        fs.sendall((json.dumps({"op": "hint", "pane": pane}) + "\n").encode("utf-8"))
+        buf = b""
+        while True:
+            b = fs.recv(8192)
+            if not b:
+                break
+            buf += b
+            if b"\n" in b:
+                break
+        fs.close()
+        line = buf.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+        if not line:
+            return ""
+        obj = json.loads(line)
+        return str(obj.get("hint") or "")
+    except Exception:
+        return ""
 
 try:
     raw = sys.stdin.read()
@@ -742,29 +768,31 @@ elif harness == "claude":
 else:
     sys.exit(0)
 
-try:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(18.0)
-    s.connect(sock_path)
-    s.sendall((json.dumps(req) + "\n").encode("utf-8"))
-    chunks = []
-    while True:
-        b = s.recv(65536)
-        if not b:
-            break
-        chunks.append(b)
-        if b"\n" in b:
-            break
-    s.close()
-    line = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", "replace").strip()
-    if not line:
-        sys.exit(0)
-    resp = json.loads(line)
-except Exception:
-    sys.exit(0)
+resp = {}
+if os.path.exists(sock_path):
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(18.0)
+        s.connect(sock_path)
+        s.sendall((json.dumps(req) + "\n").encode("utf-8"))
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            chunks.append(b)
+            if b"\n" in b:
+                break
+        s.close()
+        line = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+        if line:
+            resp = json.loads(line)
+    except Exception:
+        resp = {}
 
 decision = resp.get("decision") or "ask"
 reason = resp.get("reason") or resp.get("summary") or ""
+feed_hint = fetch_feed_hint() if (harness == "claude" and hook_event == "PreToolUse") else ""
 if harness == "claude" and hook_event == "PermissionDenied":
     if decision != "retry":
         sys.exit(0)
@@ -778,6 +806,14 @@ if harness == "claude" and hook_event == "PermissionDenied":
     sys.exit(0)
 
 if decision not in ("allow", "deny"):
+    if feed_hint:
+        out = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": feed_hint,
+            }
+        }
+        sys.stdout.write(json.dumps(out) + "\n")
     sys.exit(0)
 
 if harness == "agy":
@@ -800,12 +836,13 @@ elif harness == "claude":
             }
         }
     else:
-        out = {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": decision,
-                "permissionDecisionReason": reason or ("Reflex Jev gate: " + decision),
-            }
+        hook_out = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason or ("Reflex permission gate: " + decision),
         }
+        if feed_hint:
+            hook_out["additionalContext"] = feed_hint
+        out = {"hookSpecificOutput": hook_out}
     sys.stdout.write(json.dumps(out) + "\n")
-' "$HARNESS" "$SOCK" "$PANE" "$PROFILE" "$PRE_ONLY"
+' "$HARNESS" "$SOCK" "$FEED_SOCK" "$PANE" "$PROFILE" "$PRE_ONLY"

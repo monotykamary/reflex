@@ -181,6 +181,94 @@ struct ReceiptInfo: Codable, Identifiable, Hashable {
     var at: Int
 }
 
+struct FeedSummaryInfo: Codable, Hashable {
+    var rev: Int
+    var open: Int
+    var urgent: Int
+}
+
+struct FeedMediaInfo: Codable, Hashable, Identifiable {
+    var path: String
+    var displayPath: String
+    var kind: String // "image" | "video" | "file"
+    var machine: String
+    var mime: String
+    var id: String { "\(machine):\(path)" }
+}
+
+struct FeedOptionInfo: Codable, Hashable, Identifiable {
+    var key: String
+    var label: String
+    var detail: String?
+    var id: String { key }
+}
+
+struct FeedReplyInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var at: Int
+    var author: String
+    var authorLabel: String
+    var body: String
+    var choiceKey: String?
+    var via: String
+}
+
+struct FeedPostInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var seq: Int
+    var at: Int
+    var updatedAt: Int
+    var source: String
+    var kind: String
+    var status: String
+    var authorPane: String
+    var authorName: String
+    var authorKind: String
+    var authorProfile: String?
+    var cwd: String
+    var project: String
+    var machine: String
+    var title: String
+    var body: String
+    var media: [FeedMediaInfo]
+    var options: [FeedOptionInfo]
+    var mentions: [String]
+    var tags: [String]
+    var threadId: String?
+    var supersedes: String?
+    var supersededBy: String?
+    var replies: [FeedReplyInfo]
+    var userScore: Int
+    var userUrgency: String
+    var userReason: String
+    var snoozedUntil: Int?
+    var resolvedAt: Int?
+    var resolvedBy: String?
+
+    var visualMedia: [FeedMediaInfo] { media.filter { $0.kind == "image" || $0.kind == "video" } }
+    var fileAttachments: [FeedMediaInfo] { media.filter { $0.kind == "file" } }
+}
+
+struct FeedPrefsInfo: Codable, Equatable {
+    var rules: String
+    var likedExamples: [String]
+    var dismissedExamples: [String]
+}
+
+struct FeedSnapshotResponse: Codable, Equatable {
+    var ok: Bool
+    var rev: Int
+    var open: Int
+    var urgent: Int
+    var projects: [String]
+    var prefs: FeedPrefsInfo?
+    var forYou: [FeedPostInfo]
+    var all: [FeedPostInfo]
+    var resolved: [FeedPostInfo]
+
+    static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, forYou: [], all: [], resolved: [])
+}
+
 struct StateInfo: Codable {
     var now: Int
     var undo: Int
@@ -190,8 +278,9 @@ struct StateInfo: Codable {
     var inbox: [ItemInfo]
     var pending: [PendingInfo]
     var receipts: [ReceiptInfo]
+    var feed: FeedSummaryInfo?
 
-    static let empty = StateInfo(now: 0, undo: 2000, herdr: false, folders: 0, agents: [], inbox: [], pending: [], receipts: [])
+    static let empty = StateInfo(now: 0, undo: 2000, herdr: false, folders: 0, agents: [], inbox: [], pending: [], receipts: [], feed: nil)
 
     /// Content equality ignoring the server timestamp `now`, so 600 ms polls
     /// with unchanged state don't broadcast `Store.objectWillChange` and
@@ -204,6 +293,7 @@ struct StateInfo: Codable {
             && inbox == other.inbox
             && pending == other.pending
             && receipts == other.receipts
+            && feed == other.feed
     }
 }
 

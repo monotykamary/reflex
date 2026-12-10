@@ -241,4 +241,33 @@ final class InlineEmulationTests: TerminalDelegate {
         #expect(rowText(t, 0) == "012345678B")
         #expect(rowText(t, 1) == "X")
     }
+
+    @MainActor
+    @Test func scrolledUpSelectionSurvivesStreamingOutputAndLinefeeds() {
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 160),
+                                options: TerminalOptions(cols: 40, rows: 6, scrollback: 20))
+        // Reflex keeps allowMouseReporting enabled while an agent runs even in
+        // non-alt-screen inline TUIs (mouseMode == .off).
+        view.allowMouseReporting = true
+        for i in 0..<18 {
+            view.feed(text: "line-\(i) hello world\r\n")
+        }
+        view.scrollUp(lines: 8)
+        let beforeDisp = view.getTerminal().displayBuffer.yDisp
+        #expect(beforeDisp < view.getTerminal().displayBuffer.yBase)
+
+        // Select "line-5 hello" inside scrollback.
+        view.selection.setSelection(start: Position(col: 0, row: 5), end: Position(col: 12, row: 5))
+        #expect(view.selectionActive)
+        #expect(view.getSelection() == "line-5 hello")
+
+        // Simulate inline TUI activity (spinner redraw + streaming lines).
+        view.feed(text: "\r⠋ working...\r\nmore activity 1\r\nmore activity 2\r\n")
+        #expect(view.selectionActive)
+        #expect(view.getSelection() == "line-5 hello")
+
+        // Entering the alternate screen clears the normal-buffer selection cleanly.
+        view.feed(text: "\u{1b}[?1049h")
+        #expect(!view.selectionActive)
+    }
 }

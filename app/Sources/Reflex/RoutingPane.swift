@@ -193,7 +193,7 @@ struct RoutingPane: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Clears \(memory.corrections) learned \(memory.corrections == 1 ? "correction" : "corrections") and \(memory.sendsCount) recent \(memory.sendsCount == 1 ? "send" : "sends"). Jev will start fresh on this Mac.")
+            Text("Clears \(memory.corrections) learned \(memory.corrections == 1 ? "correction" : "corrections") and \(memory.sendsCount) recent \(memory.sendsCount == 1 ? "send" : "sends"). \(currentProvider.name) will start fresh on this Mac.")
         }
     }
 
@@ -491,7 +491,7 @@ struct RoutingPane: View {
             if probing {
                 VStack(alignment: .leading, spacing: 6) {
                     ThinkingLine()
-                    Text("Asking Jev to rank your live sessions and folders…")
+                    Text("Asking \(currentProvider.name) to rank your live sessions and folders…")
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 2)
@@ -589,7 +589,7 @@ struct RoutingPane: View {
 
                 Toggle(isOn: $s.gateShadow) {
                     RowLabel("Shadow mode",
-                             "Evaluate and log Jev's verdicts without approving or denying anything.")
+                             "Evaluate and log \(currentProvider.name)'s verdicts without approving or denying anything.")
                 }
                 .onChange(of: s.gateShadow) { Task { await store.syncGateConfig() } }
 

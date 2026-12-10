@@ -2,6 +2,7 @@
 // it rules out refused and its rule held to the real code. `bun run laws`
 // prints the table and ALL LAWS PROVEN only when every row holds.
 
+import {entries as feed} from './feed.ts'
 import {entries as gate} from './gate.ts'
 import {entries as inbox} from './inbox.ts'
 import type {Row} from './kit.ts'
@@ -12,7 +13,7 @@ import {entries as undo} from './undo.ts'
 import {entries as voxl} from './voxl.ts'
 
 export function allRows(): Row[] {
-  return [...undo, ...inbox, ...routing, ...gate, ...size, ...voxl].flatMap(run)
+  return [...undo, ...inbox, ...routing, ...gate, ...feed, ...size, ...voxl].flatMap(run)
 }
 
 if (import.meta.main) {

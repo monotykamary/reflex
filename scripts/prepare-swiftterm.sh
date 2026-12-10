@@ -8,7 +8,7 @@ root=$PWD
 swift package --package-path app resolve
 checkout="$root/app/.build/checkouts/SwiftTerm"
 
-for name in swiftterm-link-padding.patch swiftterm-inline-emulation.patch; do
+for name in swiftterm-link-padding.patch swiftterm-inline-emulation.patch swiftterm-selection-preserve.patch; do
   patch="$root/scripts/patches/$name"
   if git -C "$checkout" apply --reverse --check "$patch" 2>/dev/null; then
     echo "SwiftTerm: $name already applied"

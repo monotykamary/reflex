@@ -692,14 +692,14 @@ struct Rail: View {
                 Image(systemName: "tray").font(.system(size: 15)).foregroundStyle(Ink.text)
             }
             .overlay(alignment: .topTrailing) {
-                if store.state.inbox.count > 0 {
-                    Text("\(min(store.state.inbox.count, 99))")
+                if store.inboxBadgeCount > 0 {
+                    Text("\(min(store.inboxBadgeCount, 99))")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(.black)
                         .frame(minWidth: 17, minHeight: 17)
                         .background(Tone.blocked, in: Circle())
                         .offset(x: 4, y: -4)
-                        .contentTransition(.numericText(value: Double(store.state.inbox.count)))
+                        .contentTransition(.numericText(value: Double(store.inboxBadgeCount)))
                 }
             }
 

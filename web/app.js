@@ -128,7 +128,7 @@
   }
 
   // ---------- App Navigation & View State ----------
-  let activeTab = 'agents' // 'agents' | 'desktops' | 'settings'
+  let activeTab = 'agents' // 'agents' | 'feed' | 'desktops' | 'settings'
   let filterMachine = 'all'
   let filterStatus = 'all'
   let filterHarness = 'all'
@@ -241,6 +241,16 @@
     },
     {capture: true, passive: true},
   )
+
+  // For You Feed state
+  let feedData = null
+  let feedLoading = false
+  let lastFeedRev = -1
+  let feedSubTab = 'forYou' // 'forYou' | 'all' | 'resolved'
+  let feedProject = ''
+  let feedDrafts = {}
+  let feedSending = new Set()
+  let feedExpanded = new Set()
 
   // Desktops (Voxl) state
   let desktops = []
@@ -633,6 +643,11 @@
         if (Array.isArray(msg.agents)) {
           state = applyIncomingState(msg)
           offline = false
+          const nextRev = msg.feed && typeof msg.feed.rev === 'number' ? msg.feed.rev : -1
+          if (nextRev >= 0 && nextRev !== lastFeedRev) {
+            lastFeedRev = nextRev
+            void refreshFeed(true)
+          }
           render()
           if (openPane) renderSessionChrome()
         }
@@ -651,6 +666,11 @@
       authed = true
       state = applyIncomingState(next)
       offline = false
+      const nextRev = next?.feed && typeof next.feed.rev === 'number' ? next.feed.rev : -1
+      if (nextRev >= 0 && nextRev !== lastFeedRev) {
+        lastFeedRev = nextRev
+        void refreshFeed(true)
+      }
     } catch (e) {
       if (e.message === 'token') {
         authed = false
@@ -702,6 +722,141 @@
     if (Date.now() - lastConfigRefreshAt > 10_000) {
       void refreshConfig()
     }
+  }
+
+  // ---------- For You Feed API ----------
+  function feedOpenCount() {
+    if (state?.feed && typeof state.feed.open === 'number') return state.feed.open
+    if (feedData && typeof feedData.open === 'number') return feedData.open
+    return 0
+  }
+
+  function feedMediaUrl(item, fallbackMachine) {
+    const p = String(item?.path || '')
+    const mach = String(item?.machine || fallbackMachine || '')
+    let url = `/api/media?path=${encodeURIComponent(p)}`
+    if (mach) url += `&machine=${encodeURIComponent(mach)}`
+    if (token) url += `&t=${encodeURIComponent(token)}`
+    return url
+  }
+
+  async function refreshFeed(quiet = false) {
+    if (!authed) return
+    if (!quiet) {
+      feedLoading = true
+      if (activeTab === 'feed') render()
+    }
+    try {
+      const res = await api('/api/feed?scope=user&limit=80')
+      if (res && res.ok && Array.isArray(res.posts)) {
+        feedData = res
+        if (typeof res.rev === 'number') lastFeedRev = res.rev
+      }
+    } catch {}
+    feedLoading = false
+    syncNavChrome()
+    if (activeTab === 'feed') render()
+  }
+
+  function applyLocalPostStatus(postId, status) {
+    if (!feedData || !Array.isArray(feedData.posts)) return
+    const p = feedData.posts.find((x) => x.id === postId)
+    if (p) {
+      p.status = status
+      p.updatedAt = Date.now()
+    }
+    feedData.open = feedData.posts.filter((x) => x.status === 'open').length
+  }
+
+  async function replyToFeedPost(postId, text, choiceKey = '') {
+    const body = String(text || '').trim()
+    if (!postId || !body || feedSending.has(postId)) return
+    feedSending.add(postId)
+    delete feedDrafts[postId]
+    render(true)
+    try {
+      const res = await api('/api/feed/reply', {
+        id: postId,
+        text: body,
+        choice: choiceKey || undefined,
+        author: 'user',
+        resolve: true,
+      })
+      feedSending.delete(postId)
+      if (!res?.ok) {
+        toast(res?.error || 'Could not send reply', {bad: true})
+      } else {
+        applyLocalPostStatus(postId, 'resolved')
+        toast(res.delivered ? 'Reply sent to agent' : 'Reply saved')
+      }
+      await refreshFeed(true)
+      render(true)
+    } catch {
+      feedSending.delete(postId)
+      toast('Could not send reply', {bad: true})
+      render(true)
+    }
+  }
+
+  async function resolveFeedPost(postId) {
+    applyLocalPostStatus(postId, 'resolved')
+    render(true)
+    try {
+      await api('/api/feed/resolve', {id: postId, by: 'user'})
+      toast('Marked resolved')
+      await refreshFeed(true)
+      render(true)
+    } catch {
+      toast('Could not resolve post', {bad: true})
+      void refreshFeed(true)
+    }
+  }
+
+  async function snoozeFeedPost(postId, minutes = 60) {
+    applyLocalPostStatus(postId, 'snoozed')
+    render(true)
+    try {
+      await api('/api/feed/snooze', {id: postId, minutes})
+      toast(`Snoozed for ${minutes}m`)
+      await refreshFeed(true)
+      render(true)
+    } catch {
+      toast('Could not snooze post', {bad: true})
+      void refreshFeed(true)
+    }
+  }
+
+  async function dismissFeedPost(postId, lessLikeThis = false) {
+    applyLocalPostStatus(postId, 'dismissed')
+    render(true)
+    try {
+      await api('/api/feed/dismiss', {id: postId, lessLikeThis})
+      toast(lessLikeThis ? 'Dismissed — showing less like this' : 'Dismissed')
+      await refreshFeed(true)
+      render(true)
+    } catch {
+      toast('Could not dismiss post', {bad: true})
+      void refreshFeed(true)
+    }
+  }
+
+  function openMediaLightbox(src, caption) {
+    const lb = $('mediaLightbox')
+    const img = $('mediaLightboxImg')
+    const cap = $('mediaLightboxCap')
+    if (!lb || !img) return
+    img.src = src
+    img.alt = caption || ''
+    if (cap) cap.textContent = caption || ''
+    lb.hidden = false
+  }
+
+  function closeMediaLightbox() {
+    const lb = $('mediaLightbox')
+    const img = $('mediaLightboxImg')
+    if (!lb) return
+    lb.hidden = true
+    if (img) img.src = ''
   }
 
   // ---------- Desktops (Voxl) API ----------
@@ -835,6 +990,12 @@
     const badge = $('tabNeedsBadge')
     badge.hidden = qsCount === 0
     badge.textContent = qsCount > 99 ? '99+' : String(qsCount)
+    const feedCount = feedOpenCount() + qsCount
+    const feedBadge = $('tabFeedBadge')
+    if (feedBadge) {
+      feedBadge.hidden = feedCount === 0
+      feedBadge.textContent = feedCount > 99 ? '99+' : String(feedCount)
+    }
     for (const btn of $('tabbar').querySelectorAll('button[data-tab]')) {
       btn.setAttribute('aria-selected', String(btn.dataset.tab === activeTab))
     }
@@ -842,6 +1003,7 @@
 
   function renderTopBar() {
     const qsCount = state ? state.inbox.filter(asks).length : 0
+    const feedCount = feedOpenCount() + qsCount
     const working = state ? state.agents.filter((a) => a.status === 'working').length : 0
     const liveDesktops = desktops.filter((d) => d.phase === 'running').length
     const statusChip = !state
@@ -856,6 +1018,7 @@
       <span class="brand"><img src="/favicon.png" alt=""><h1>Reflex</h1></span>
       <div class="desktop-tabs" role="tablist">
         <button type="button" data-tab="agents" aria-selected="${activeTab === 'agents'}">Agents${qsCount ? `<span class="badge-dot">${qsCount}</span>` : ''}</button>
+        <button type="button" data-tab="feed" aria-selected="${activeTab === 'feed'}">For You${feedCount ? `<span class="badge-dot">${feedCount}</span>` : ''}</button>
         <button type="button" data-tab="desktops" aria-selected="${activeTab === 'desktops'}">Desktops${liveDesktops ? `<span class="conn-dot live"></span>` : ''}</button>
         <button type="button" data-tab="settings" aria-selected="${activeTab === 'settings'}">Settings</button>
       </div>
@@ -864,9 +1027,11 @@
         ${
           activeTab === 'agents'
             ? `<button type="button" class="icon-btn" data-new-session aria-label="New or resume session" title="New or resume session"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`
-            : activeTab === 'desktops'
-              ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
-              : ''
+            : activeTab === 'feed'
+              ? `<button type="button" class="icon-btn" data-refresh-feed aria-label="Refresh feed" title="Refresh feed"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
+              : activeTab === 'desktops'
+                ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
+                : ''
         }
       </div>
     </header>`
@@ -1610,7 +1775,214 @@
     return h
   }
 
-  function render(forceDesktops = false) {
+  function feedKindMeta(kind) {
+    switch (kind) {
+      case 'decision':
+        return {label: 'Decision', cls: 'decision'}
+      case 'artifact':
+        return {label: 'Review', cls: 'artifact'}
+      case 'blocker':
+        return {label: 'Blocked', cls: 'blocker'}
+      case 'handoff':
+        return {label: 'Handoff', cls: 'handoff'}
+      default:
+        return {label: 'Update', cls: 'update'}
+    }
+  }
+
+  function renderFeedCard(post) {
+    const km = feedKindMeta(post.kind)
+    const urgent = post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+    const media = Array.isArray(post.media) ? post.media : []
+    const visuals = media.filter((m) => m.kind === 'image' || m.kind === 'video')
+    const files = media.filter((m) => m.kind === 'file')
+    const replies = Array.isArray(post.replies) ? post.replies : []
+    const options = Array.isArray(post.options) ? post.options : []
+    const isOpen = post.status === 'open'
+    const isSending = feedSending.has(post.id)
+    const bodyText = String(post.body || '').trim()
+    const isLong = bodyText.length > 260 || bodyText.split('\n').length > 5
+    const expanded = feedExpanded.has(post.id)
+    const authorLogo = harnessLogoTile(post.authorKind || post.author, true)
+    const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+
+    let mediaHtml = ''
+    if (visuals.length) {
+      mediaHtml = `<div class="feed-carousel" aria-label="Media previews">${visuals
+        .map((m, idx) => {
+          const url = feedMediaUrl(m, mach)
+          const label = m.label || leaf(m.path) || m.path
+          const slideMach = m.machine || mach
+          const counter = visuals.length > 1 ? `<span class="feed-counter">${idx + 1}/${visuals.length}</span>` : ''
+          const inner =
+            m.kind === 'video'
+              ? `<video class="feed-video" controls playsinline preload="metadata" src="${esc(url)}"></video>`
+              : `<img class="feed-img" loading="lazy" src="${esc(url)}" alt="${esc(label)}" data-lightbox-src="${esc(url)}" data-lightbox-cap="${esc(m.path || label)}">`
+          return `<div class="feed-slide">
+            <div class="feed-stage">${inner}${counter}</div>
+            <div class="feed-cap"><span class="feed-cap-path">${esc(label)}</span>${slideMach ? `<span class="mchip">${esc(slideMach)}</span>` : ''}</div>
+          </div>`
+        })
+        .join('')}</div>`
+    }
+
+    const filesHtml = files.length
+      ? `<div class="feed-files">${files
+          .map((f) => `<span class="feed-file-chip" title="${esc(f.path)}">${esc(f.label || leaf(f.path) || f.path)}</span>`)
+          .join('')}</div>`
+      : ''
+
+    const optsHtml =
+      isOpen && options.length
+        ? `<div class="feed-opts">${options
+            .map(
+              (o) =>
+                `<button type="button" class="feed-opt" data-feed-choice="${esc(post.id)}" data-choice-key="${esc(o.key)}" data-choice-label="${esc(o.label)}"${isSending ? ' disabled' : ''}><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
+            )
+            .join('')}</div>`
+        : ''
+
+    const repliesHtml = replies.length
+      ? `<div class="feed-replies">${replies
+          .map(
+            (r) => `<div class="feed-reply">
+              <div class="feed-reply-head"><b>${esc(r.author === 'user' ? 'You' : r.author)}</b><span>${ago(r.at)}</span></div>
+              <div class="feed-reply-text">${esc(r.text)}</div>
+            </div>`,
+          )
+          .join('')}</div>`
+      : ''
+
+    const composerHtml = isOpen
+      ? `<form class="feed-reply-form" data-feed-reply-form="${esc(post.id)}">
+          <input type="text" class="feed-reply-input" data-feed-draft="${esc(post.id)}" value="${esc(feedDrafts[post.id] || '')}" placeholder="Reply to ${esc(post.author || 'agent')}…" autocomplete="off"${isSending ? ' disabled' : ''}>
+          <button type="submit" class="feed-reply-send"${isSending ? ' disabled' : ''}>${isSending ? '…' : 'Send'}</button>
+        </form>`
+      : ''
+
+    const actionsHtml = isOpen
+      ? `<div class="feed-actions">
+          <button type="button" class="feed-act" data-feed-resolve="${esc(post.id)}">Resolve</button>
+          <button type="button" class="feed-act" data-feed-snooze="${esc(post.id)}">Snooze 1h</button>
+          <button type="button" class="feed-act muted" data-feed-less="${esc(post.id)}">Less like this</button>
+          <button type="button" class="feed-act muted" data-feed-dismiss="${esc(post.id)}">Dismiss</button>
+        </div>`
+      : `<div class="feed-actions"><span class="feed-status-note">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</span></div>`
+
+    return `<article class="feed-card${urgent && isOpen ? ' urgent' : ''}" data-post-id="${esc(post.id)}">
+      <div class="feed-head">
+        ${authorLogo || `<span class="feed-avatar">${esc((post.author || 'A').slice(0, 1).toUpperCase())}</span>`}
+        <div class="feed-author">
+          <div class="feed-author-row">
+            <b>${esc(post.author || 'Agent')}</b>
+            <span class="feed-kind ${km.cls}">${esc(km.label)}</span>
+            ${urgent && isOpen ? '<span class="feed-urgent-dot" title="Urgent"></span>' : ''}
+            ${post.source === 'passive' ? '<span class="feed-src-chip">Auto</span>' : ''}
+          </div>
+          <div class="feed-meta">${[post.project || null, mach || null, ago(post.createdAt)].filter(Boolean).map(esc).join(' · ')}</div>
+        </div>
+        ${post.authorPane ? `<button type="button" class="open" data-open="${esc(post.authorPane)}">Open</button>` : ''}
+      </div>
+      ${mediaHtml}
+      <div class="feed-body-wrap">
+        <h3 class="feed-title">${esc(post.title || post.author)}</h3>
+        ${bodyText ? `<div class="feed-body${isLong && !expanded ? ' clamped' : ''}">${esc(bodyText)}</div>` : ''}
+        ${isLong ? `<button type="button" class="feed-more" data-feed-expand="${esc(post.id)}">${expanded ? 'Show less' : 'Show more'}</button>` : ''}
+        ${filesHtml}
+      </div>
+      ${optsHtml}
+      ${repliesHtml}
+      ${composerHtml}
+      ${actionsHtml}
+    </article>`
+  }
+
+  function renderFeedTab() {
+    const s = state
+    const qs = s ? s.inbox.filter(asks) : []
+    const allPosts = Array.isArray(feedData?.posts) ? feedData.posts : []
+    const openPosts = allPosts.filter((p) => p.status === 'open')
+    const forYouPosts = openPosts.filter((p) => p.userTier !== 'ignore')
+    const resolvedPosts = allPosts.filter((p) => p.status !== 'open')
+
+    const projects = [...new Set(allPosts.map((p) => p.project).filter(Boolean))].sort()
+    if (feedProject && !projects.includes(feedProject)) feedProject = ''
+
+    const baseList = feedSubTab === 'forYou' ? forYouPosts : feedSubTab === 'all' ? openPosts : resolvedPosts
+    const visible = feedProject ? baseList.filter((p) => p.project === feedProject) : baseList
+
+    let h = renderTopBar()
+    h += `<div class="feed-bar">
+      <div class="seg feed-seg">
+        <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${forYouPosts.length ? ` (${forYouPosts.length})` : ''}</button>
+        <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${openPosts.length ? ` (${openPosts.length})` : ''}</button>
+        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${resolvedPosts.length ? ` (${resolvedPosts.length})` : ''}</button>
+      </div>
+    </div>`
+
+    if (projects.length > 1) {
+      h += `<div class="filters feed-proj-filters">
+        <button type="button" class="pill" data-feed-project="" aria-pressed="${!feedProject}">All projects</button>
+        ${projects.map((pr) => `<button type="button" class="pill" data-feed-project="${esc(pr)}" aria-pressed="${feedProject === pr}">${esc(pr)}</button>`).join('')}
+      </div>`
+    }
+
+    if (feedSubTab === 'forYou' && qs.length) {
+      h += `<div class="section"><div class="label">Live prompts <span class="n">${qs.length}</span></div>`
+      h += qs
+        .map((i) => {
+          const pend = s.pending.find((p) => p.item === i.id)
+          const g = gist(i.body)
+          const ag = s.agents.find((a) => a.pane === i.pane)
+          const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((i.agent || '').split(' · ')[0], true)
+          return `<div class="q${i.kind === 'route' ? ' route' : ''}">
+            <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}${hLogo}
+              <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
+              ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
+              <button type="button" class="x" data-dismiss="${i.id}" aria-label="Dismiss">${xIcon}</button>
+            </div>
+            ${g ? `<div class="gist">${esc(g)}</div>` : ''}
+            ${
+              pend
+                ? `<div class="sent">${glyph('working')} ${esc(pend.label.replace(/^→ /, ''))}</div>`
+                : `<div class="opts">${i.options
+                    .map(
+                      (o) =>
+                        `<button type="button" class="opt" data-item="${i.id}" data-key="${esc(o.key)}" data-pane="${esc(i.pane || '')}"><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
+                    )
+                    .join('')}</div>`
+            }
+          </div>`
+        })
+        .join('')
+      h += `</div>`
+    }
+
+    if (feedLoading && !feedData) {
+      h += `<div class="section"><div class="group"><div class="empty"><b>Loading your feed…</b>Fetching decisions, reviews, and media from your agents.</div></div></div>`
+      return h
+    }
+
+    if (!visible.length) {
+      const emptyTitle =
+        feedSubTab === 'resolved'
+          ? 'No resolved items yet'
+          : feedProject
+            ? `Nothing open in ${feedProject}`
+            : 'All caught up'
+      const emptySub =
+        feedSubTab === 'resolved'
+          ? 'Answered decisions and completed reviews show up here.'
+          : 'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.'
+      h += `<div class="section"><div class="group"><div class="empty"><b>${esc(emptyTitle)}</b>${esc(emptySub)}</div></div></div>`
+      return h
+    }
+
+    h += `<div class="feed-list">${visible.map(renderFeedCard).join('')}</div>`
+    return h
+  }
+
+  function render(force = false) {
     syncNavChrome()
     const shell = $('shell')
     if (!authed) {
@@ -1628,9 +2000,12 @@
       return
     }
     agentsMounted = false
-    if (activeTab === 'desktops') {
+    if (activeTab === 'feed') {
+      if (!force && document.activeElement?.closest?.('[data-feed-reply-form]')) return
+      shell.innerHTML = renderFeedTab()
+    } else if (activeTab === 'desktops') {
       // Never blow away focused stream-settings inputs/selects during background polls
-      if (!forceDesktops && document.activeElement?.closest?.('[data-desk-settings]')) return
+      if (!force && document.activeElement?.closest?.('[data-desk-settings]')) return
       shell.innerHTML = renderDesktopsTab()
     } else shell.innerHTML = renderSettingsTab()
   }
@@ -1642,11 +2017,13 @@
   function switchTab(next) {
     activeTab = next
     clearInterval(desktopListTimer)
-    if (next === 'desktops') {
+    if (next === 'feed') {
+      void refreshFeed()
+    } else if (next === 'desktops') {
       void refreshDesktops()
       desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
     }
-    render()
+    render(true)
   }
 
   // ---------- Terminal Session Management ----------
@@ -2562,7 +2939,7 @@
     if (!askCandLoading && askCandData) {
       const ms = typeof askCandData.ms === 'number' ? ` · ${askCandData.ms}ms` : ''
       if (askCandData.ok === false) headText = askCandData.error || 'Routing unavailable'
-      else if (dec?.decision === 'go') headText = `Jev recommends${ms}`
+      else if (dec?.decision === 'go') headText = `Recommended${ms}`
       else if (ranked.length) headText = `Pick where to send${ms}`
       else headText = 'No matching targets'
     }
@@ -3015,15 +3392,35 @@
   $('newSheet').addEventListener('click', (e) => {
     if (e.target === $('newSheet')) $('newSheet').hidden = true
   })
+  $('mediaLightboxClose').onclick = () => closeMediaLightbox()
+  $('mediaLightbox').addEventListener('click', (e) => {
+    if (e.target === $('mediaLightbox')) closeMediaLightbox()
+  })
 
   document.addEventListener('input', (e) => {
     if (e.target?.id === 'agentSearch') {
       searchQuery = e.target.value
       render()
+    } else if (e.target?.dataset?.feedDraft) {
+      feedDrafts[e.target.dataset.feedDraft] = e.target.value
     }
   })
 
+  document.addEventListener('submit', (e) => {
+    const form = e.target?.closest?.('[data-feed-reply-form]')
+    if (!form) return
+    e.preventDefault()
+    const postId = form.dataset.feedReplyForm
+    const inp = form.querySelector?.('[data-feed-draft]')
+    const text = inp ? inp.value : feedDrafts[postId] || ''
+    void replyToFeedPost(postId, text)
+  })
+
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('mediaLightbox').hidden) {
+      closeMediaLightbox()
+      return
+    }
     if (e.key !== 'Enter' && e.key !== ' ') return
     const target = e.target
     if (!target || target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
@@ -3061,6 +3458,65 @@
     const tabBtn = target.closest('[data-tab]')
     if (tabBtn) {
       switchTab(tabBtn.dataset.tab)
+      return
+    }
+
+    // For You Feed actions
+    if (target.closest('[data-refresh-feed]')) {
+      void refreshFeed()
+      return
+    }
+    const fSub = target.closest('[data-feed-subtab]')
+    if (fSub) {
+      feedSubTab = fSub.dataset.feedSubtab
+      render(true)
+      return
+    }
+    const fProj = target.closest('[data-feed-project]')
+    if (fProj) {
+      feedProject = fProj.dataset.feedProject || ''
+      render(true)
+      return
+    }
+    const fExp = target.closest('[data-feed-expand]')
+    if (fExp) {
+      const id = fExp.dataset.feedExpand
+      if (feedExpanded.has(id)) feedExpanded.delete(id)
+      else feedExpanded.add(id)
+      render(true)
+      return
+    }
+    const lbImg = target.closest('[data-lightbox-src]')
+    if (lbImg) {
+      openMediaLightbox(lbImg.dataset.lightboxSrc, lbImg.dataset.lightboxCap || '')
+      return
+    }
+    const fChoice = target.closest('[data-feed-choice]')
+    if (fChoice) {
+      const id = fChoice.dataset.feedChoice
+      const key = fChoice.dataset.choiceKey || ''
+      const label = fChoice.dataset.choiceLabel || key
+      void replyToFeedPost(id, label, key)
+      return
+    }
+    const fRes = target.closest('[data-feed-resolve]')
+    if (fRes) {
+      void resolveFeedPost(fRes.dataset.feedResolve)
+      return
+    }
+    const fSnz = target.closest('[data-feed-snooze]')
+    if (fSnz) {
+      void snoozeFeedPost(fSnz.dataset.feedSnooze, 60)
+      return
+    }
+    const fLess = target.closest('[data-feed-less]')
+    if (fLess) {
+      void dismissFeedPost(fLess.dataset.feedLess, true)
+      return
+    }
+    const fDis = target.closest('[data-feed-dismiss]')
+    if (fDis) {
+      void dismissFeedPost(fDis.dataset.feedDismiss, false)
       return
     }
 
@@ -3347,11 +3803,13 @@
     }
   })
 
-  // Hash routing (#desktops, #desktop/<machine>)
+  // Hash routing (#feed, #foryou, #desktops, #desktop/<machine>)
   function handleHash() {
     if (!authed) return
     const h = location.hash
-    if (h === '#desktops') {
+    if (h === '#feed' || h === '#foryou') {
+      switchTab('feed')
+    } else if (h === '#desktops') {
       switchTab('desktops')
     } else if (h.startsWith('#desktop/')) {
       const m = decodeURIComponent(h.slice('#desktop/'.length))
@@ -3369,6 +3827,7 @@
       void refreshState()
       void refreshConfig()
       connectStateWs()
+      if (activeTab === 'feed') void refreshFeed(true)
       if (activeTab === 'desktops') void refreshDesktops(true)
     }
   })
@@ -3396,6 +3855,7 @@
     if (authed) {
       connectStateWs()
       void refreshConfig()
+      void refreshFeed(true)
       void refreshDesktops(true)
       handleHash()
     }
