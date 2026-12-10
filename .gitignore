@@ -1,6 +1,7 @@
 build/
 app/.build/
 .jev-fabric-native/
+.env
 *.c.tmp
 !integrations/opencode/
 !integrations/opencode/**

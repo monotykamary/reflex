@@ -112,9 +112,19 @@ final class Daemon: ObservableObject {
         env["REFLEX_CORE_SOCKET"] = HerdrCore.socketPath(env)
         env["REFLEX_BACKEND"] = s.backend
         env["REFLEX_LINK_SOCKET"] = AppLink.path
-        env["JEV_PROVIDER"] = s.jevProvider
+        let legacyProviders: Set<String> = ["typesafe", "openrouter", "vercel", "subq"]
+        env["DECISION_PROVIDER"] = s.jevProvider
+        if legacyProviders.contains(s.jevProvider) {
+            env["JEV_PROVIDER"] = s.jevProvider
+        } else {
+            env["JEV_PROVIDER"] = nil
+        }
+        if s.jevProvider == "typesafe" && s.jevLongContext {
+            env["REFLEX_JEV_LONG_CONTEXT"] = "1"
+        }
         if !s.jevCredentialCommand.isEmpty {
             env["JEV_CREDENTIAL_COMMAND"] = s.jevCredentialCommand
+            env["DECISION_CREDENTIAL_COMMAND"] = s.jevCredentialCommand
         } else if let key = Settings.jevKey {
             env[Settings.jevKeyVariable(s.jevProvider)] = key
         }

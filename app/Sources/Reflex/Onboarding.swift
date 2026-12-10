@@ -159,17 +159,42 @@ final class Onboarding: ObservableObject {
 
     // MARK: Checks
 
-    /// Jev's failures, in words a first-time user can act on.
-    static func plain(_ error: String?) -> String {
+    static let providers: [String] = ["typesafe", "gemini", "openai", "subq", "openrouter", "vercel"]
+
+    static func providerName(_ id: String) -> String {
+        switch id {
+        case "gemini": return "Gemini Decision"
+        case "openai": return "OpenAI Decisions"
+        case "openrouter": return "OpenRouter"
+        case "vercel": return "Vercel AI Gateway"
+        case "subq": return "SubQ Snap"
+        default: return "TypeSafe Jev"
+        }
+    }
+
+    static func providerShortName(_ id: String) -> String {
+        switch id {
+        case "gemini": return "Gemini"
+        case "openai": return "OpenAI"
+        case "openrouter": return "OpenRouter"
+        case "vercel": return "Vercel"
+        case "subq": return "SubQ"
+        default: return "TypeSafe"
+        }
+    }
+
+    /// Decision-model failures, in words a first-time user can act on.
+    static func plain(_ error: String?, provider: String = Settings.shared.jevProvider) -> String {
+        let name = providerName(provider)
         let e = (error ?? "").lowercased()
-        if e.contains("missing provider key") || e.contains("credential") || e.contains("api key") || e.contains("401") || e.contains("unauthorized") {
-            return "No Jev key yet — paste your API key below."
+        if e.contains("missing provider key") || e.contains("credential") || e.contains("api key") || e.contains("api_key") || e.contains("401") || e.contains("403") || e.contains("unauthorized") {
+            return "No \(name) key yet — paste your API key below."
         }
         if e.contains("no response") || e.contains("not found") || e.contains("no such file") {
             return "jev-fabric isn't answering — install it above, then Test."
         }
-        if e.contains("timeout") || e.contains("timed out") { return "Jev took too long — check your connection and try again." }
-        return error.map { $0.isEmpty ? "Jev didn't answer." : $0 } ?? "Jev didn't answer."
+        if e.contains("timeout") || e.contains("timed out") { return "\(name) took too long — check your connection and try again." }
+        return error.map { $0.isEmpty ? "\(name) didn't answer." : $0 } ?? "\(name) didn't answer."
     }
 
     static let piShellsPath = NSHomeDirectory() + "/.pi/agent/extensions/reflex-shells.ts"
@@ -462,7 +487,14 @@ final class Onboarding: ObservableObject {
     // MARK: jev-fabric's version
 
     /// The oldest jev-fabric a provider works with.
-    static func jevMinimum(_ provider: String) -> String? { provider == "subq" ? "0.7.0" : nil }
+    static func jevMinimum(_ provider: String, longContext: Bool = false) -> String? {
+        switch provider {
+        case "gemini", "openai": return "0.10.0"
+        case "subq": return "0.7.0"
+        case "typesafe": return longContext ? "0.10.0" : nil
+        default: return nil
+        }
+    }
 
     private static func older(_ a: String, than b: String) -> Bool { CLIUpdates.isOlder(a, than: b) }
 
@@ -894,7 +926,7 @@ final class Onboarding: ObservableObject {
 
     /// Too old for the provider in use: routing fails until it is updated.
     var jevTooOld: Bool {
-        guard let v = jevVersion, let need = Onboarding.jevMinimum(Settings.shared.jevProvider) else { return false }
+        guard let v = jevVersion, let need = Onboarding.jevMinimum(Settings.shared.jevProvider, longContext: Settings.shared.jevLongContext) else { return false }
         return Onboarding.older(v, than: need)
     }
 
@@ -909,8 +941,8 @@ final class Onboarding: ObservableObject {
         guard let v = jevVersion else { return nil }
         if working == Tool.jev.rawValue { return "Downloading and checking it…" }
         if let why = failures[Tool.jev.rawValue] { return "Didn't update: \(why)" }
-        if jevTooOld, let need = Onboarding.jevMinimum(Settings.shared.jevProvider) {
-            return "This is \(v). SubQ Snap needs \(need) or later."
+        if jevTooOld, let need = Onboarding.jevMinimum(Settings.shared.jevProvider, longContext: Settings.shared.jevLongContext) {
+            return "This is \(v). \(Onboarding.providerName(Settings.shared.jevProvider)) needs \(need) or later."
         }
         if jevBehind, let l = jevLatest { return "This is \(v); \(l) is out." }
         return "Version \(v)."
@@ -1337,7 +1369,7 @@ struct OnboardingView: View {
             }
             return "Reflex sees and talks to agents through herdr, a terminal built for them. Run your agents in it; Reflex reads their state, answers their questions and opens their terminals."
         case .jev:
-            return "No chat model rewrites your words. Jev, a System 1 model, answers typed questions — which session, which folder, or an earlier conversation — in about a second. Unsure, it asks you instead. Try one: nothing is sent."
+            return "No chat model rewrites your words. A System 1 decision model — TypeSafe Jev, Gemini Decision, OpenAI Decisions, or a gateway — answers typed questions in about a second. Unsure, it asks you instead. Try one: nothing is sent."
         case .projects:
             return "Reflex indexes the repositories under these folders — names, descriptions, recent commits — so a request like “fix the flaky test in jev fabric” starts in the right place."
         case .machines:
@@ -1389,12 +1421,35 @@ struct OnboardingView: View {
                 Check(ok: model.jevInstalled && !model.jevTooOld, title: "jev-fabric installed", detail: model.jevInstalled ? model.jevDetail : model.installDetail(.jev)) {
                     if !model.jevInstalled || model.jevTooOld || model.jevBehind { InstallActions(model: model, tool: .jev) }
                 }
-                Check(ok: pingOK, title: "Jev answering", detail: pingDetail) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), alignment: .leading, spacing: 6) {
+                    ForEach(Onboarding.providers, id: \.self) { p in
+                        let on = settings.jevProvider == p
+                        let saved = Settings.hasJevKey(for: p)
+                        Button { model.selectProvider(p); key = "" } label: {
+                            HStack(spacing: 5) {
+                                HarnessLogo(harness: p, size: 13, tile: false)
+                                Text(Onboarding.providerShortName(p))
+                                    .font(.system(size: 12, weight: on ? .semibold : .regular))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if saved {
+                                    Circle().fill(Tone.done).frame(width: 5, height: 5)
+                                }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity)
+                            .background(on ? Tone.route.opacity(0.22) : Color.primary.opacity(0.05), in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? Tone.route.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: 1))
+                        }
+                        .buttonStyle(Pressable())
+                    }
+                }
+                Check(ok: pingOK, title: "\(Onboarding.providerName(settings.jevProvider)) answering", detail: pingDetail) {
                     GlassAction(model.ping == .testing ? "Testing…" : "Test") { model.test() }
                 }
                 if !pingOK {
                     HStack {
-                        SecureField("Paste a TypeSafe API key", text: $key)
+                        SecureField("Paste a \(Onboarding.providerName(settings.jevProvider)) API key", text: $key)
                             .textFieldStyle(.plain)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .rayPill(Capsule())
@@ -1954,6 +2009,7 @@ private struct EdgeStory: View {
 /// how long Jev took. Nothing is sent.
 private struct TryReflex: View {
     @ObservedObject var model: Onboarding
+    @ObservedObject private var settings = Settings.shared
     @FocusState private var focused: Bool
 
     private var examples: [String] {
@@ -2004,10 +2060,10 @@ private struct TryReflex: View {
     @ViewBuilder private var result: some View {
         switch model.trial {
         case .idle:
-            Text("Press Return. Jev decides where it would go — a live session, a new one in a folder, or an earlier conversation. Nothing is sent.")
+            Text("Press Return. \(Onboarding.providerName(settings.jevProvider)) decides where it would go — a live session, a new one in a folder, or an earlier conversation. Nothing is sent.")
                 .font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
         case .routing:
-            Text(Store.shared.state.folders == 0 ? "Reading your projects, then asking Jev…" : "Asking Jev…")
+            Text(Store.shared.state.folders == 0 ? "Reading your projects, then asking \(Onboarding.providerShortName(settings.jevProvider))…" : "Asking \(Onboarding.providerShortName(settings.jevProvider))…")
                 .font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.55))
         case .routed(let label, let why, let ms):
             HStack(alignment: .top, spacing: 12) {
@@ -2017,7 +2073,7 @@ private struct TryReflex: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(label).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary)
                     if !why.isEmpty { Text(why).font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.6)) }
-                    Text(verbatim: "jev · \(ms) ms · dry run, nothing sent").font(.system(size: 11, design: .monospaced)).foregroundStyle(.primary.opacity(0.45))
+                    Text(verbatim: "\(settings.jevProvider) · \(ms) ms · dry run, nothing sent").font(.system(size: 11, design: .monospaced)).foregroundStyle(.primary.opacity(0.45))
                         .padding(.top, 2)
                 }
             }
@@ -2041,6 +2097,7 @@ private struct MemberCard: View {
     var agents: Int
     var harness: String
     var ping: Onboarding.Ping
+    @ObservedObject private var settings = Settings.shared
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var tilt = CGSize.zero
     @State private var shown = false
@@ -2082,7 +2139,7 @@ private struct MemberCard: View {
                 stat("\(repos)", "repos")
                 stat("\(agents)", agents == 1 ? "agent" : "agents")
                 stat(harness, "starts new")
-                stat(jev, "jev")
+                stat(jev, Onboarding.providerShortName(settings.jevProvider).lowercased())
             }
         }
         .foregroundStyle(.primary)

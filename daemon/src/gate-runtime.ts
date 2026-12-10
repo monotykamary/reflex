@@ -41,6 +41,7 @@ import * as Host from './host.ts'
 import * as Js from './js.ts'
 import type {J} from './js.ts'
 import type {Agent} from './model.ts'
+import type {DecisionOpts} from './route.ts'
 
 export type GateEvent = {
   id: string
@@ -78,6 +79,7 @@ export type GateHost = {
   agents: () => Agent[]
   machines?: () => string[]
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
+  decisionOpts?: DecisionOpts
   press: (pane: string, key: string) => Promise<boolean>
   type: (pane: string, text: string) => Promise<boolean>
   prompt: (pane: string, text: string) => Promise<boolean>
@@ -901,6 +903,7 @@ export class GateRuntime {
       this.host.home,
       this.host.callJev,
       overrideCtx,
+      this.host.decisionOpts,
     )
     const scoresJson = ev.scores
       ? Js.obj([
@@ -1113,7 +1116,7 @@ export class GateRuntime {
 
     let ev: GateEvaluation
     try {
-      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev)
+      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev, undefined, this.host.decisionOpts)
     } finally {
       if (maskHook && pane) {
         const cur = this.hookInFlight.get(pane)
@@ -1552,7 +1555,7 @@ export class GateRuntime {
     const st0 = this.paneState(a.pane)
     const away = this.isAway()
     const optsSig = Core.optsSig(opts)
-    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev)
+    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, undefined, this.host.decisionOpts)
     this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)
 
     if (!this.matchesPrompt(a, promptSig)) {

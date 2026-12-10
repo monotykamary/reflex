@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ask Bar &amp; System 1 Routing — Reflex Docs</title>
-<meta name="description" content="Configure jev-fabric, choose TypeSafe, OpenRouter, Vercel, or SubQ Snap, master Ask bar slash commands, and inspect routing memory.">
+<meta name="description" content="Configure jev-fabric, choose TypeSafe, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel, master Ask bar slash commands, and inspect routing memory.">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/docs/docs.css">
 </head>
@@ -36,15 +36,17 @@
       <div class="code-head"><span>Install jev-fabric into ~/.local/bin</span><button type="button" data-copy>Copy</button></div>
       <pre><code>curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh</code></pre>
     </div>
-    <p>Reflex keeps a single warm <code>jev-fabric serve</code> child process alive so TLS and credentials stay hot for both Ask bar routing and Permission Guard. Under <strong>Settings → Routing</strong>, pick any of four providers (each keeps its own macOS Keychain entry):</p>
+    <p>Reflex keeps a single warm <code>jev-fabric serve</code> child process alive so TLS and credentials stay hot for both Ask bar routing and Permission Guard. Under <strong>Settings → Routing</strong> (or onboarding Step 2), pick any of six providers (each keeps its own macOS Keychain entry):</p>
     <div class="tbl-wrap">
       <table>
         <thead><tr><th>Provider</th><th>Env Variable</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td><strong>TypeSafe Jev</strong> (Default)</td><td><code>TYPESAFE_API_KEY</code></td><td>Purpose-built System 1 decision model. Can reuse an existing <code>pi</code> key.</td></tr>
+          <tr><td><strong>TypeSafe Jev</strong> (Default)</td><td><code>TYPESAFE_API_KEY</code></td><td>Purpose-built System 1 decision model. Optional 262k extended context toggle (<code>jev-fabric</code> 0.10+).</td></tr>
+          <tr><td><strong>Gemini Decision</strong></td><td><code>GEMINI_API_KEY</code></td><td>Google’s <code>gemini-decision-1</code> (accepts a Google AI Studio / <code>GOOGLE_API_KEY</code>). Requires <code>jev-fabric</code> 0.10.0+.</td></tr>
+          <tr><td><strong>OpenAI Decisions</strong></td><td><code>OPENAI_API_KEY</code></td><td>OpenAI’s <code>gpt-6-luna</code> native Decisions API. Requires <code>jev-fabric</code> 0.10.0+.</td></tr>
+          <tr><td><strong>SubQ Snap</strong></td><td><code>SUBQ_API_KEY</code></td><td>Requires <code>jev-fabric</code> 0.7.0+ (Settings offers one-click Update).</td></tr>
           <tr><td><strong>OpenRouter</strong></td><td><code>OPENROUTER_API_KEY</code></td><td>Route through your OpenRouter key.</td></tr>
           <tr><td><strong>Vercel AI Gateway</strong></td><td><code>AI_GATEWAY_API_KEY</code></td><td>Route through Vercel’s gateway.</td></tr>
-          <tr><td><strong>SubQ Snap</strong></td><td><code>SUBQ_API_KEY</code></td><td>Requires <code>jev-fabric</code> 0.7.0+ (Settings offers one-click Update).</td></tr>
         </tbody>
       </table>
     </div>

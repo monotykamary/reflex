@@ -25,7 +25,7 @@
 Inspired by [One](https://getone.one), built with three deliberate principles:
 
 - **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **pi-fabric**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
-- **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev) (or OpenRouter, Vercel, or [SubQ Snap](https://docs.subq.ai/) via [jev-fabric](https://github.com/fabric-runtime/jev-fabric)) over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
+- **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to a System 1 decision model — [TypeSafe Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev), **Gemini Decision** (`gemini-decision-1`), **OpenAI Decisions** (`gpt-6-luna`), [SubQ Snap](https://docs.subq.ai/), OpenRouter, or Vercel via [jev-fabric](https://github.com/fabric-runtime/jev-fabric) — over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
 - **Formally proven core.** The daemon (`reflexd`) is written in TypeScript, compiled into a single native [Bun](https://bun.sh) binary, and its core safety rules are stated as laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired).
 
 ---
@@ -158,7 +158,7 @@ Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `size-policy.ts`, `v
 | **Mac** | Apple Silicon Mac running **macOS 26** or later |
 | **Terminal backend** | [herdr-core](https://herdr.dev/core/) 0.1.14+ (`hc`, one-click Install & auto-update checks in *Settings → Setup*). Legacy [herdr](https://herdr.dev) 0.9+ stays supported with one-click *Move from herdr* migration. |
 | **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, pi-fabric, agy, opencode, amp, or Grok |
-| **System 1 routing** *(optional)* | `jev-fabric` + a key for TypeSafe Jev, OpenRouter, Vercel, or SubQ Snap (stored in Keychain). Without it, everything else works and you pick targets manually. |
+| **System 1 routing** *(optional)* | `jev-fabric` + a key for TypeSafe Jev, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel (stored in Keychain). Without it, everything else works and you pick targets manually. |
 | **Phone & remote desktops** *(optional)* | [Tailscale](https://tailscale.com) on Mac and phone; `voxl-server` (`brew install x264 opus pkgconf esbuild && cargo install voxl-server`) and BlackHole 2ch for desktop + mic streaming. |
 
 ---
@@ -221,6 +221,8 @@ curl -H 'authorization: Bearer dev' localhost:47823/api/state
 | `REFLEX_ROOTS` / `REFLEX_SCAN_DEPTH` | `~/VCS` / `6` | Folder index roots and scan depth |
 | `REFLEX_FOLDERS_FILE` | — | Extra folder paths to index (one per line) |
 | `REFLEX_JEV` | `jev-fabric` | Path to `jev-fabric` binary |
+| `DECISION_PROVIDER` / `JEV_PROVIDER` | `typesafe` | Decision provider (`typesafe`, `gemini`, `openai`, `subq`, `openrouter`, `vercel`) |
+| `REFLEX_JEV_LONG_CONTEXT` | `0` | Set `1` to opt into TypeSafe Jev's 262k extended-context header (`jev-fabric` 0.10+) |
 | `REFLEX_DATA` | `~/Library/Application Support/Reflex` | Memory, session index, grants, and pairing state |
 
 </details>

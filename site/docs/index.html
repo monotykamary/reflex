@@ -60,7 +60,7 @@
         <div class="step-num">3</div>
         <div class="step-body">
           <h3>Connect a System 1 router (optional)</h3>
-          <p>In Step 2 of onboarding, click <strong>Install</strong> for <code>jev-fabric</code> and paste an API key for TypeSafe Jev (or choose OpenRouter, Vercel, or SubQ Snap in Settings → Routing). Without a key, Reflex still works — you just choose rows manually.</p>
+          <p>In Step 2 of onboarding, click <strong>Install</strong> for <code>jev-fabric</code>, pick a provider (TypeSafe Jev, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel), and paste its API key. Without a key, Reflex still works — you just choose rows manually.</p>
         </div>
       </div>
       <div class="step-item">
@@ -80,7 +80,7 @@
           <tr><td><strong>Mac</strong></td><td>macOS 26.0+, Apple Silicon (<code>arm64</code>)</td><td>Built natively on SwiftUI Liquid Glass and SwiftTerm.</td></tr>
           <tr><td><strong>Agent Runtime</strong></td><td><code>herdr-core</code> 0.1.14+ (<code>hc</code>)</td><td>One-click install in onboarding. Legacy <code>herdr</code> 0.9+ optional.</td></tr>
           <tr><td><strong>Coding Agent</strong></td><td>At least one supported CLI harness</td><td>Claude Code, Codex, pi, agy, opencode, amp, or Grok.</td></tr>
-          <tr><td><strong>Routing (optional)</strong></td><td><code>jev-fabric</code> + provider key</td><td>TypeSafe Jev (default), OpenRouter, Vercel, or SubQ Snap (<code>jev-fabric</code> 0.7+).</td></tr>
+          <tr><td><strong>Routing (optional)</strong></td><td><code>jev-fabric</code> + provider key</td><td>TypeSafe Jev (default), Gemini Decision / OpenAI Decisions (<code>jev-fabric</code> 0.10+), SubQ Snap (0.7+), OpenRouter, or Vercel.</td></tr>
           <tr><td><strong>Phone &amp; Desktops (optional)</strong></td><td>Tailscale + <code>voxl-server</code></td><td>Add BlackHole 2ch for mic passthrough &amp; Reflex Camera for virtual webcam.</td></tr>
           <tr><td><strong>Cloud Sandboxes (optional)</strong></td><td>Sandbox provider CLI (e.g. <code>instabox</code> or <code>boat</code>)</td><td>Sign in with your provider CLI (e.g. <code>instabox login</code> from <a class="u" href="https://instabox.sh">instabox.sh</a> or <code>boat</code>).</td></tr>
         </tbody>
@@ -105,7 +105,7 @@
     <p>Follow these pages in order for a complete setup, or jump straight to the capability you want:</p>
     <div class="card-grid">
       <a class="dcard" href="/docs/install/"><span class="dn">01 · REQUIRED</span><strong>Install &amp; First Launch</strong><span>DMG install, herdr-core, Accessibility drag card, Edge vs Menu Bar.</span></a>
-      <a class="dcard" href="/docs/routing/"><span class="dn">02 · ROUTING</span><strong>Ask Bar &amp; System 1 Routing</strong><span>jev-fabric, 4 providers, dry-run testing, slash commands &amp; memory.</span></a>
+      <a class="dcard" href="/docs/routing/"><span class="dn">02 · ROUTING</span><strong>Ask Bar &amp; System 1 Routing</strong><span>jev-fabric, 6 providers, dry-run testing, slash commands &amp; memory.</span></a>
       <a class="dcard" href="/docs/permissions/"><span class="dn">03 · SAFETY</span><strong>Permission Guard</strong><span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; hooks.</span></a>
       <a class="dcard" href="/docs/machines/"><span class="dn">04 · FLEET</span><strong>Other Macs &amp; Remote Sessions</strong><span>hc machine add, SSH checks, Full Disk Access &amp; reflex home.</span></a>
       <a class="dcard" href="/docs/sandboxes/"><span class="dn">05 · CLOUD</span><strong>Sandboxes &amp; Lanes</strong><span>Private templates, moving sessions, auto-pause &amp; reflex lane.</span></a>

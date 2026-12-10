@@ -51,6 +51,33 @@ export function needsRespawn(line: string): boolean {
   return code === 124 || msg.includes('budget exhausted') || msg.includes('deadline') || msg.includes('session ended')
 }
 
+// True when a completed `decide` response exhausted the warm session's budget
+// (for example, unknown usage on an upstream HTTP error). Recycle after
+// returning this reply so the next call gets a fresh warm session.
+export function budgetExhausted(line: string): boolean {
+  const r = Js.read(line)
+  if (!r.ok || !Js.asBool(Js.get(r.v, 'ok'))) return false
+  return Js.asBool(Js.path(['result', 'budget', 'exhausted'], r.v))
+}
+
+const LEGACY_JEV_PROVIDERS = new Set(['typesafe', 'openrouter', 'vercel', 'subq'])
+
+// Builds the child environment for `jev-fabric -- serve`. Legacy `JEV_PROVIDER`
+// only accepts typesafe/openrouter/vercel/subq at serve startup, so non-legacy
+// providers (gemini, openai) are forwarded via DECISION_PROVIDER and stripped
+// from JEV_PROVIDER.
+export function jevEnv(src: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {...src}
+  if (!env.DECISION_PROVIDER && env.JEV_PROVIDER) env.DECISION_PROVIDER = env.JEV_PROVIDER
+  if (env.JEV_PROVIDER && !LEGACY_JEV_PROVIDERS.has(env.JEV_PROVIDER)) {
+    delete env.JEV_PROVIDER
+  }
+  if (!env.DECISION_CREDENTIAL_COMMAND && env.JEV_CREDENTIAL_COMMAND) {
+    env.DECISION_CREDENTIAL_COMMAND = env.JEV_CREDENTIAL_COMMAND
+  }
+  return env
+}
+
 export class JevSession {
   private readonly cmd: string
   private readonly readyGraceMs: number
@@ -85,9 +112,13 @@ export class JevSession {
     if (needsRespawn(out.line)) {
       this.reset()
       const retry = await this.callWarm(line, timeoutMs)
-      if (retry !== null) return retry.banner + '\n' + retry.line
+      if (retry !== null) {
+        if (budgetExhausted(retry.line)) this.reset()
+        return retry.banner + '\n' + retry.line
+      }
       return this.oneshot(line, max, timeoutMs)
     }
+    if (budgetExhausted(out.line)) this.reset()
     return out.banner + '\n' + out.line
   }
 
@@ -143,7 +174,7 @@ export class JevSession {
     return new Promise<boolean>((resolve) => {
       let proc: ReturnType<typeof Bun.spawn>
       try {
-        proc = Bun.spawn([this.cmd, ...WARM_ARGS], {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', env: process.env})
+        proc = Bun.spawn([this.cmd, ...WARM_ARGS], {stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', env: jevEnv()})
       } catch {
         this.oneshotOnly = true
         resolve(false)
