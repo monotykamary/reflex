@@ -633,8 +633,26 @@ final class Store: ObservableObject {
         if snap != feed { feed = snap }
     }
 
+    /// Exact count of items currently shown in the For You feed (live blocking asks + open For You posts).
     var inboxBadgeCount: Int {
-        state.inbox.count + (state.feed?.open ?? feed.open)
+        let liveAsks = state.inbox.filter { !$0.options.isEmpty }.count
+        let feedForYou: Int
+        if let sf = state.feed {
+            feedForYou = (feed.rev > 0 && feed.rev == sf.rev) ? feed.forYou.count : sf.open
+        } else {
+            feedForYou = feed.forYou.count
+        }
+        return liveAsks + feedForYou
+    }
+
+    private func syncLocalFeedCount() {
+        feed.open = feed.forYou.count
+        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        if var sf = state.feed {
+            sf.open = feed.open
+            sf.urgent = feed.urgent
+            state.feed = sf
+        }
     }
 
     func replyFeed(
@@ -649,8 +667,7 @@ final class Store: ObservableObject {
     ) {
         if resolve {
             feed.forYou.removeAll { $0.id == post.id }
-            feed.open = feed.forYou.count
-            feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+            syncLocalFeedCount()
         } else {
             let nowMs = Int(Date().timeIntervalSince1970 * 1000)
             let optimistic = FeedReplyInfo(
@@ -690,8 +707,7 @@ final class Store: ObservableObject {
 
     func resolveFeed(_ post: FeedPostInfo, note: String = "") {
         feed.forYou.removeAll { $0.id == post.id }
-        feed.open = feed.forYou.count
-        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        syncLocalFeedCount()
         Task {
             _ = await Client.local.feedResolve(id: post.id, note: note)
             await refreshFeed()
@@ -700,8 +716,7 @@ final class Store: ObservableObject {
 
     func dismissFeed(_ post: FeedPostInfo, lessLikeThis: Bool = false) {
         feed.forYou.removeAll { $0.id == post.id }
-        feed.open = feed.forYou.count
-        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        syncLocalFeedCount()
         Task {
             _ = await Client.local.feedDismiss(id: post.id, lessLikeThis: lessLikeThis)
             await refreshFeed()
@@ -710,8 +725,7 @@ final class Store: ObservableObject {
 
     func snoozeFeed(_ post: FeedPostInfo, minutes: Int = 60) {
         feed.forYou.removeAll { $0.id == post.id }
-        feed.open = feed.forYou.count
-        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        syncLocalFeedCount()
         Task {
             _ = await Client.local.feedSnooze(id: post.id, minutes: minutes)
             await refreshFeed()

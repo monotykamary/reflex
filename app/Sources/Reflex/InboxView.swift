@@ -780,18 +780,24 @@ private struct FeedReelCard: View {
     var body: some View {
         ZStack {
             // Layer 1: Full-bleed media carousel or adaptive ambient backdrop
-            if hasMedia {
-                FeedReelMediaStage(
-                    media: post.visualMedia,
-                    slideIndex: $slideIndex,
-                    isActive: isActive,
-                    paused: replyFocus.wrappedValue == post.id || expanded || showReplies,
-                    repliedSlides: repliedSlides,
-                    controller: mediaCtrl
-                )
-            } else {
-                ReelBackdrop(kind: post.kind)
-            }
+            // Hosted inside Color.clear.overlay so scaledToFill media can never expand
+            // the ZStack past the reel frame and shift HUD edge padding.
+            Color.clear
+                .overlay {
+                    if hasMedia {
+                        FeedReelMediaStage(
+                            media: post.visualMedia,
+                            slideIndex: $slideIndex,
+                            isActive: isActive,
+                            paused: replyFocus.wrappedValue == post.id || expanded || showReplies,
+                            repliedSlides: repliedSlides,
+                            controller: mediaCtrl
+                        )
+                    } else {
+                        ReelBackdrop(kind: post.kind)
+                    }
+                }
+                .clipped()
 
             // Layer 2: Bottom overlay with title, description, options, thread & reply composer
             VStack(spacing: 0) {

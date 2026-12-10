@@ -3009,6 +3009,10 @@ html.feed-mode #feedTop {
   object-fit: cover;
 }
 
+.feed-img.portrait-top {
+  object-position: center top;
+}
+
 .feed-img {
   cursor: zoom-in;
 }

@@ -143,10 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.placeStrip()
             }
         }.store(in: &bag)
-        Store.shared.$state.map(\.inbox.count).removeDuplicates().sink { n in
-            NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
-        }.store(in: &bag)
         Store.shared.$state.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.updateStatusTitle() }
+        }.store(in: &bag)
+        Store.shared.$feed.sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateStatusTitle() }
         }.store(in: &bag)
         Store.shared.$starting.sink { [weak self] _ in
@@ -424,9 +424,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateItem?.title = Updater.shared.menuTitle
         syncStatusToolUpdates()
         let state = Store.shared.state
+        let forYouCount = Store.shared.inboxBadgeCount
+        NSApp.dockTile.badgeLabel = forYouCount > 0 ? "\(forYouCount)" : nil
         guard Settings.shared.menuBar else {
-            let n = state.inbox.count
-            button.title = n > 0 ? " \(n)" : ""
+            button.title = forYouCount > 0 ? " \(forYouCount)" : ""
             return
         }
         let title = NSMutableAttributedString()
@@ -435,7 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 8), .baselineOffset: 1.5]))
             title.append(NSAttributedString(string: "\u{2009}\(n)", attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
         }
-        count(Rail.questions(state.inbox).count, NSColor(Tone.blocked))
+        count(forYouCount, NSColor(Tone.blocked))
         count(state.agents.filter { $0.status == "working" }.count + Store.shared.starting.count, NSColor(Tone.working))
         if button.attributedTitle != title { button.attributedTitle = title }
     }

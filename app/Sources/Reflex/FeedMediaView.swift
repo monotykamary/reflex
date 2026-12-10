@@ -460,7 +460,7 @@ struct FeedReelMediaStage: View {
 
                 // Instagram Stories segmented progress bar along the very top edge
                 if media.count > 1 {
-                    VStack {
+                    VStack(spacing: 0) {
                         StoryProgressBar(
                             count: media.count,
                             activeIndex: slideIndex,
@@ -473,6 +473,17 @@ struct FeedReelMediaStage: View {
                         }
                         .padding(.top, 7)
                         .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                        .background {
+                            if isCinemaSlide {
+                                LinearGradient(
+                                    colors: [.black.opacity(0.32), .clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .allowsHitTesting(false)
+                            }
+                        }
                         Spacer()
                     }
                     .zIndex(8)
@@ -593,45 +604,57 @@ private struct ReelImageCanvas: View {
     @State private var failed = false
 
     var body: some View {
-        Group {
-            if let image {
-                let isPortrait = image.size.width > 0 && image.size.height > image.size.width * 1.15
-                Group {
-                    if isPortrait {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    Task {
-                        if let url = await MediaCache.shared.resolvePlayableURL(media) {
-                            NSWorkspace.shared.open(url)
+        GeometryReader { geo in
+            Group {
+                if let image {
+                    let ratio = image.size.width > 0 ? image.size.height / image.size.width : 1
+                    let isPortrait = ratio > 1.15
+                    let isUltraTall = ratio > 2.35
+                    Group {
+                        if isPortrait {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
                         }
                     }
+                    .frame(
+                        width: geo.size.width,
+                        height: geo.size.height,
+                        alignment: isUltraTall ? .top : .center
+                    )
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        Task {
+                            if let url = await MediaCache.shared.resolvePlayableURL(media) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                } else if failed {
+                    VStack(spacing: 8) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.system(size: 26))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Text("Preview unavailable")
+                            .font(Type.meta)
+                            .foregroundStyle(.white.opacity(0.68))
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-            } else if failed {
-                VStack(spacing: 8) {
-                    Image(systemName: "photo.badge.exclamationmark")
-                        .font(.system(size: 26))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Text("Preview unavailable")
-                        .font(Type.meta)
-                        .foregroundStyle(.white.opacity(0.68))
-                }
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.white)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .task(id: media.id) {
             if let cached = MediaCache.shared.cachedImage(for: media.id) {
                 image = cached
