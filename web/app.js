@@ -256,6 +256,7 @@
   let feedMuted = true
   let feedActiveReelId = ''
   let feedObserver = null
+  let feedStoryTimer = null
 
   // Desktops (Voxl) state
   let desktops = []
@@ -474,7 +475,7 @@
   }
 
   function setThemeColor() {
-    const color = openPane ? termTheme()[0] : activeTab === 'feed' && authed ? '#060609' : isDark() ? '#0b0b0d' : '#f4f4f6'
+    const color = openPane ? termTheme()[0] : isDark() ? '#0b0b0d' : '#f4f4f6'
     $('themeColor').content = color
     $('themeColorLight').content = color
   }
@@ -1960,6 +1961,7 @@
     const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), visuals.length - 1)
     const activeItem = visuals[savedIdx]
     const activeLabel = activeItem.displayPath || activeItem.label || leaf(activeItem.path) || activeItem.path
+    const multiSlide = visuals.length > 1
     const slidesHtml = visuals
       .map((m, idx) => {
         const url = feedMediaUrl(m, mach)
@@ -1967,7 +1969,7 @@
         const ext = (String(m.path || '').split('.').pop() || 'AUDIO').toUpperCase().slice(0, 6)
         let inner = ''
         if (m.kind === 'video') {
-          inner = `<video class="feed-video" playsinline webkit-playsinline loop ${feedMuted ? 'muted' : ''} preload="metadata" src="${esc(url)}"></video>
+          inner = `<video class="feed-video" playsinline webkit-playsinline${multiSlide ? '' : ' loop'} ${feedMuted ? 'muted' : ''} preload="metadata" src="${esc(url)}"></video>
              <div class="reel-play-badge" aria-hidden="true">${REEL_ICONS.play}</div>`
         } else if (m.kind === 'audio') {
           const bars = [32, 58, 86, 46, 94, 68, 42, 98, 76, 52, 88, 60, 44, 78, 54, 34]
@@ -1990,15 +1992,18 @@
         return `<div class="feed-slide" data-slide-idx="${idx}" data-slide-kind="${esc(m.kind)}" data-slide-label="${esc(label)}" data-slide-src="${esc(url)}">${inner}</div>`
       })
       .join('')
-    const navHtml =
-      visuals.length > 1
-        ? `<button type="button" class="reel-cnav prev" data-reel-cstep="-1" aria-label="Previous slide" ${savedIdx === 0 ? 'hidden' : ''}>${REEL_ICONS.chevL}</button>
-           <button type="button" class="reel-cnav next" data-reel-cstep="1" aria-label="Next slide" ${savedIdx >= visuals.length - 1 ? 'hidden' : ''}>${REEL_ICONS.chevR}</button>`
-        : ''
+    const storiesHtml = multiSlide
+      ? `<div class="reel-stories" data-reel-stories="${esc(post.id)}" aria-label="Media slides">${visuals
+          .map(
+            (_, idx) =>
+              `<button type="button" class="reel-story-seg" data-story-idx="${idx}" aria-label="Slide ${idx + 1}"><span class="reel-story-fill" style="width:${idx < savedIdx ? '100%' : '0%'}"></span></button>`,
+          )
+          .join('')}</div>`
+      : ''
     const pillHtml = `<div class="reel-media-pill" data-reel-pill="${esc(post.id)}"><span class="reel-media-name" data-reel-mname>${esc(activeLabel)}</span>${
-      visuals.length > 1 ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
+      multiSlide ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
     }</div>`
-    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${navHtml}${pillHtml}`
+    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${storiesHtml}${pillHtml}`
   }
 
   function renderReelChromeHtml(post) {
@@ -2032,18 +2037,6 @@
         <span class="reel-rlabel">Open</span>
       </button>`)
     }
-    if (visuals.some((m) => m.kind === 'video' || m.kind === 'audio')) {
-      railBtns.push(`<button type="button" class="reel-rbtn" data-reel-mute="${esc(post.id)}" data-playable-only${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute' : 'Mute'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">
-        <span class="reel-ricon">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</span>
-        <span class="reel-rlabel">${feedMuted ? 'Muted' : 'Sound'}</span>
-      </button>`)
-    }
-    if (visuals.some((m) => m.kind === 'image' || m.kind === 'video')) {
-      railBtns.push(`<button type="button" class="reel-rbtn" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media" aria-label="Fullscreen media">
-        <span class="reel-ricon">${REEL_ICONS.expand}</span>
-        <span class="reel-rlabel">Full</span>
-      </button>`)
-    }
     if (isOpen || replies.length > 0) {
       railBtns.push(`<button type="button" class="reel-rbtn${repliesOpen ? ' active' : ''}" data-reel-thread="${esc(post.id)}" title="${replies.length ? 'View replies' : 'Reply'}" aria-label="Reply">
         <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
@@ -2069,15 +2062,21 @@
       </button>`)
     }
 
-    const dotsHtml =
-      visuals.length > 1
-        ? `<div class="feed-dots" data-feed-dots="${esc(post.id)}" aria-hidden="true">${visuals
-            .map((_, idx) => `<span class="feed-dot${idx === savedIdx ? ' active' : ''}" data-dot-idx="${idx}"></span>`)
-            .join('')}</div>`
-        : ''
+    const mediaTools = []
+    if (visuals.some((m) => m.kind === 'video' || m.kind === 'audio')) {
+      mediaTools.push(`<button type="button" class="reel-mtool${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}"${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`)
+    }
+    if (visuals.some((m) => m.kind === 'image' || m.kind === 'video')) {
+      mediaTools.push(`<button type="button" class="reel-mtool" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media" aria-label="Fullscreen media">${REEL_ICONS.expand}</button>`)
+    }
+    const mediaToolsHtml = mediaTools.length ? `<div class="reel-media-tools">${mediaTools.join('')}</div>` : ''
 
     const vbarHtml = visuals.some((m) => m.kind === 'video' || m.kind === 'audio')
-      ? `<div class="reel-vbar" data-reel-vbar="${esc(post.id)}"${activePlayable ? '' : ' hidden'}><input type="range" class="reel-seek" min="0" max="1000" value="0" aria-label="Seek media"></div>`
+      ? `<div class="reel-vbar" data-reel-vbar="${esc(post.id)}"${activePlayable ? '' : ' hidden'}>
+          <span class="reel-vbar-time" data-reel-vtime>0:00 / --:--</span>
+          <div class="reel-vbar-track"><div class="reel-vbar-fill" data-reel-vfill></div></div>
+          <input type="range" class="reel-seek" min="0" max="1000" value="0" aria-label="Seek media">
+        </div>`
       : ''
 
     const filesHtml = files.length
@@ -2120,10 +2119,9 @@
 
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
 
-    return `<div class="reel-rail" aria-label="Post actions">${railBtns.join('')}</div>
-      <div class="reel-overlay${expanded ? ' expanded' : ''}">
-        ${dotsHtml}
-        ${vbarHtml}
+    return `${mediaToolsHtml}
+      <div class="reel-rail" aria-label="Post actions">${railBtns.join('')}</div>
+      <div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
         <div class="reel-copy">
           <div class="reel-author-line">
             <span class="reel-handle">@${esc(authorName)}</span>
@@ -2148,16 +2146,21 @@
         ${optsHtml}
         ${threadHtml}
         ${composerHtml}
-      </div>`
+      </div>
+      ${vbarHtml}`
   }
 
   function renderPostReelElHtml(post) {
     const km = feedKindMeta(post.kind)
     const urgent = post.userUrgency === 'urgent' || post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
     const media = Array.isArray(post.media) ? post.media : []
-    const hasVisuals = media.some(isRichMedia)
+    const visuals = media.filter(isRichMedia)
+    const hasVisuals = visuals.length > 0
+    const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), Math.max(0, visuals.length - 1))
+    const activeKind = visuals[savedIdx]?.kind || ''
+    const isCinema = activeKind === 'image' || activeKind === 'video'
     const isOpen = post.status === 'open'
-    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
+    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
       <div class="reel-media">${renderReelMediaHtml(post)}</div>
       <div class="reel-chrome">${renderReelChromeHtml(post)}</div>
     </article>`
@@ -2170,7 +2173,7 @@
     const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((item.agent || '').split(' · ')[0], true)
     const cls = item.kind === 'route' ? 'handoff' : 'decision'
     const sig = JSON.stringify({id: item.id, title: item.title, body: g, pend: pend?.label || '', opts: item.options})
-    return `<article class="reel text-only reel-live kind-${cls} urgent" data-reel-id="live_${item.id}" data-media-sig="live" data-meta-sig="${esc(sig)}">
+    return `<article class="reel text-only adaptive reel-live kind-${cls} urgent" data-reel-id="live_${item.id}" data-media-sig="live" data-meta-sig="${esc(sig)}">
       <div class="reel-media"><div class="reel-backdrop kind-${cls}" aria-hidden="true"></div></div>
       <div class="reel-chrome">
         <div class="reel-rail" aria-label="Prompt actions">
@@ -2247,6 +2250,66 @@
     return `<div class="reel-empty"><b>${esc(emptyTitle)}</b><span>${esc(emptySub)}</span></div>`
   }
 
+  function updateStoryBar(reel, idx, fraction) {
+    if (!reel) return
+    const segs = reel.querySelectorAll?.('.reel-story-seg') || []
+    if (!segs.length) return
+    const clamped = Math.max(0, Math.min(1, fraction))
+    segs.forEach((seg, i) => {
+      const fill = seg.querySelector?.('.reel-story-fill')
+      if (!fill) return
+      fill.style.width = i < idx ? '100%' : i === idx ? `${(clamped * 100).toFixed(2)}%` : '0%'
+    })
+  }
+
+  function advanceStoryOnReel(reel) {
+    if (!reel) return
+    const car = reel.querySelector?.('[data-feed-carousel]')
+    const slides = reel.querySelectorAll?.('.feed-slide') || []
+    if (!car || slides.length < 2) return
+    const postId = reel.dataset.postId || ''
+    const cur = feedCarouselIdx.get(postId) || 0
+    const next = (cur + 1) % slides.length
+    feedCarouselIdx.set(postId, next)
+    const w = car.clientWidth || 0
+    if (w > 0) car.scrollTo?.({left: next * w, behavior: next === 0 ? 'auto' : 'smooth'})
+    syncReelActiveSlideUi(reel, next)
+  }
+
+  function startStoryTimerForActiveReel(track) {
+    clearInterval(feedStoryTimer)
+    feedStoryTimer = null
+    if (!track || typeof track.querySelector !== 'function') return
+    const reels = Array.from(track.querySelectorAll('.reel'))
+    const activeReel = reels.find((r) => r.dataset.reelId === feedActiveReelId) || reels[0]
+    if (!activeReel) return
+    const slides = activeReel.querySelectorAll?.('.feed-slide') || []
+    if (slides.length < 2) return
+    const postId = activeReel.dataset.postId || ''
+    const idx = feedCarouselIdx.get(postId) || 0
+    const activeSlide = slides[idx]
+    if (!activeSlide) return
+    if (activeSlide.dataset.slideKind !== 'image') return
+
+    const durationMs = 5500
+    let elapsed = 0
+    updateStoryBar(activeReel, idx, 0)
+    feedStoryTimer = setInterval(() => {
+      if (document.hidden || !authed || activeTab !== 'feed' || openPane) return
+      if (document.activeElement?.closest?.('[data-feed-reply-form]')) return
+      if (feedExpanded.has(postId) || feedRepliesOpen.has(postId)) return
+      if ($('mediaLightbox') && !$('mediaLightbox').hidden) return
+      elapsed += 50
+      if (elapsed >= durationMs) {
+        clearInterval(feedStoryTimer)
+        feedStoryTimer = null
+        advanceStoryOnReel(activeReel)
+      } else {
+        updateStoryBar(activeReel, idx, elapsed / durationMs)
+      }
+    }, 50)
+  }
+
   function syncReelActiveSlideUi(reel, idx) {
     if (!reel) return
     const postId = reel.dataset.postId || ''
@@ -2257,18 +2320,16 @@
     const active = slides[clamped]
     const kind = active?.dataset?.slideKind || 'image'
     const label = active?.dataset?.slideLabel || ''
+    const isCinema = kind === 'image' || kind === 'video'
+    reel.classList?.toggle('cinema', isCinema)
+    reel.classList?.toggle('adaptive', !isCinema)
 
     const counter = reel.querySelector?.('[data-reel-counter]')
     if (counter) counter.textContent = `${clamped + 1}/${slides.length}`
     const mname = reel.querySelector?.('[data-reel-mname]')
     if (mname && label) mname.textContent = label
-    const prevBtn = reel.querySelector?.('.reel-cnav.prev')
-    const nextBtn = reel.querySelector?.('.reel-cnav.next')
-    if (prevBtn) prevBtn.hidden = clamped === 0
-    if (nextBtn) nextBtn.hidden = clamped >= slides.length - 1
-    for (const dot of reel.querySelectorAll?.('.feed-dot') || []) {
-      dot.classList.toggle('active', Number(dot.dataset.dotIdx) === clamped)
-    }
+    updateStoryBar(reel, clamped, 0)
+
     const isPlayable = kind === 'video' || kind === 'audio'
     const muteBtn = reel.querySelector?.('[data-reel-mute]')
     if (muteBtn) muteBtn.hidden = !isPlayable
@@ -2276,6 +2337,8 @@
     if (expBtn) expBtn.hidden = kind === 'audio'
     const vbar = reel.querySelector?.('[data-reel-vbar]')
     if (vbar) vbar.hidden = !isPlayable
+    const overlay = reel.querySelector?.('.reel-overlay')
+    if (overlay) overlay.classList.toggle('has-vbar', isPlayable)
 
     // Pause non-active slide videos/audio; play active video if this reel is active
     const isReelActive = !feedActiveReelId || feedActiveReelId === reel.dataset.reelId
@@ -2283,8 +2346,10 @@
       const vid = s.querySelector?.('video')
       if (vid) {
         vid.muted = feedMuted
-        if (i === clamped && isReelActive) vid.play?.()?.catch?.(() => {})
-        else vid.pause?.()
+        if (i === clamped && isReelActive) {
+          if (slides.length > 1) vid.currentTime = 0
+          vid.play?.()?.catch?.(() => {})
+        } else vid.pause?.()
       }
       const aud = s.querySelector?.('audio')
       if (aud) {
@@ -2292,13 +2357,25 @@
         else aud.muted = feedMuted
       }
     })
-    // Sync seek bar to active slide's current progress
+    // Sync bottom hairline scrubber to active slide's current progress
     const seek = reel.querySelector?.('.reel-seek')
+    const fill = reel.querySelector?.('[data-reel-vfill]')
+    const vtime = reel.querySelector?.('[data-reel-vtime]')
     const activeMedia = active?.querySelector?.('video, audio')
     if (seek && activeMedia && activeMedia.duration && Number.isFinite(activeMedia.duration)) {
-      seek.value = String(Math.round((activeMedia.currentTime / activeMedia.duration) * 1000))
+      const pct = Math.max(0, Math.min(100, (activeMedia.currentTime / activeMedia.duration) * 100))
+      seek.value = String(Math.round(pct * 10))
+      if (fill) fill.style.width = `${pct}%`
+      if (vtime) vtime.textContent = `${fmtMediaTime(activeMedia.currentTime)} / ${fmtMediaTime(activeMedia.duration)}`
+      updateStoryBar(reel, clamped, pct / 100)
     } else if (seek) {
       seek.value = '0'
+      if (fill) fill.style.width = '0%'
+      if (vtime) vtime.textContent = '0:00 / --:--'
+    }
+    if (isReelActive) {
+      const track = $('shell')?.querySelector?.('#feedTrack')
+      if (track) startStoryTimerForActiveReel(track)
     }
   }
 
@@ -2327,6 +2404,30 @@
         {passive: true},
       )
     }
+    const updateScrubUi = (med) => {
+      if (!med || !med.duration || !Number.isFinite(med.duration)) return
+      const seek = reel.querySelector?.('.reel-seek')
+      const fill = reel.querySelector?.('[data-reel-vfill]')
+      const vtime = reel.querySelector?.('[data-reel-vtime]')
+      if (!seek || seek._scrubbing) return
+      const pct = Math.max(0, Math.min(100, (med.currentTime / med.duration) * 100))
+      seek.value = String(Math.round(pct * 10))
+      if (fill) fill.style.width = `${pct}%`
+      if (vtime) vtime.textContent = `${fmtMediaTime(med.currentTime)} / ${fmtMediaTime(med.duration)}`
+      const slideIdx = Number(med.closest?.('.feed-slide')?.dataset?.slideIdx ?? 0)
+      updateStoryBar(reel, slideIdx, pct / 100)
+    }
+    for (const img of reel.querySelectorAll('img.feed-img')) {
+      if (img._boundFit) continue
+      img._boundFit = true
+      const syncFit = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          img.classList.toggle('portrait-fill', img.naturalHeight > img.naturalWidth * 1.15)
+        }
+      }
+      img.addEventListener('load', syncFit)
+      if (img.complete) syncFit()
+    }
     for (const vid of reel.querySelectorAll('video.feed-video')) {
       if (vid._boundVid) continue
       vid._boundVid = true
@@ -2335,18 +2436,27 @@
       const syncPlayBadge = () => {
         if (slide) slide.classList.toggle('paused', Boolean(vid.paused))
       }
+      const syncVidFit = () => {
+        if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+          vid.classList.toggle('portrait-fill', vid.videoHeight > vid.videoWidth * 1.05)
+        }
+        updateScrubUi(vid)
+      }
+      vid.addEventListener('loadedmetadata', syncVidFit)
       vid.addEventListener('play', syncPlayBadge)
       vid.addEventListener('pause', syncPlayBadge)
-      vid.addEventListener('timeupdate', () => {
-        const seek = reel.querySelector?.('.reel-seek')
-        if (!seek || seek._scrubbing || !vid.duration || !Number.isFinite(vid.duration)) return
-        seek.value = String(Math.round((vid.currentTime / vid.duration) * 1000))
+      vid.addEventListener('ended', () => {
+        if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
+          advanceStoryOnReel(reel)
+        }
       })
+      vid.addEventListener('timeupdate', () => updateScrubUi(vid))
       vid.addEventListener('click', (e) => {
         e.stopPropagation()
         if (vid.paused) vid.play?.()?.catch?.(() => {})
         else vid.pause?.()
       })
+      if (vid.videoWidth > 0) syncVidFit()
       syncPlayBadge()
     }
     for (const aud of reel.querySelectorAll('audio.feed-audio')) {
@@ -2358,19 +2468,26 @@
         if (slide) slide.classList.toggle('playing', !aud.paused)
         if (timeEl) timeEl.textContent = `${fmtMediaTime(aud.currentTime || 0)} / ${fmtMediaTime(aud.duration)}`
       }
-      aud.addEventListener('loadedmetadata', syncAudioUi)
+      aud.addEventListener('loadedmetadata', () => {
+        syncAudioUi()
+        updateScrubUi(aud)
+      })
       aud.addEventListener('play', syncAudioUi)
       aud.addEventListener('pause', syncAudioUi)
-      aud.addEventListener('ended', syncAudioUi)
+      aud.addEventListener('ended', () => {
+        syncAudioUi()
+        if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
+          advanceStoryOnReel(reel)
+        }
+      })
       aud.addEventListener('timeupdate', () => {
         syncAudioUi()
-        const seek = reel.querySelector?.('.reel-seek')
-        if (!seek || seek._scrubbing || !aud.duration || !Number.isFinite(aud.duration)) return
-        seek.value = String(Math.round((aud.currentTime / aud.duration) * 1000))
+        updateScrubUi(aud)
       })
       syncAudioUi()
     }
     const seek = reel.querySelector('.reel-seek')
+    const vbarEl = reel.querySelector('[data-reel-vbar]')
     if (seek && !seek._boundSeek) {
       seek._boundSeek = true
       const getActiveMedia = () => {
@@ -2378,16 +2495,25 @@
         const idx = feedCarouselIdx.get(postId) || 0
         return reel.querySelectorAll('.feed-slide')[idx]?.querySelector('video, audio') || reel.querySelector('video, audio')
       }
+      const endScrub = () => {
+        seek._scrubbing = false
+        vbarEl?.classList?.remove('scrubbing')
+      }
       seek.addEventListener('pointerdown', () => {
         seek._scrubbing = true
+        vbarEl?.classList?.add('scrubbing')
       })
-      seek.addEventListener('pointerup', () => {
-        seek._scrubbing = false
-      })
+      seek.addEventListener('pointerup', endScrub)
+      seek.addEventListener('pointercancel', endScrub)
       seek.addEventListener('input', () => {
         const med = getActiveMedia()
+        const pct = Number(seek.value) / 10
+        const fill = reel.querySelector?.('[data-reel-vfill]')
+        const vtime = reel.querySelector?.('[data-reel-vtime]')
+        if (fill) fill.style.width = `${pct}%`
         if (med && med.duration && Number.isFinite(med.duration)) {
-          med.currentTime = (Number(seek.value) / 1000) * med.duration
+          med.currentTime = (pct / 100) * med.duration
+          if (vtime) vtime.textContent = `${fmtMediaTime(med.currentTime)} / ${fmtMediaTime(med.duration)}`
         }
       })
     }
@@ -2423,6 +2549,7 @@
         }
       })
     }
+    startStoryTimerForActiveReel(track)
   }
 
   function setupFeedObserver(track) {
@@ -2453,6 +2580,8 @@
 
   function teardownFeed() {
     feedMounted = false
+    clearInterval(feedStoryTimer)
+    feedStoryTimer = null
     if (feedObserver) {
       feedObserver.disconnect()
       feedObserver = null
@@ -4191,15 +4320,15 @@
       stepReel(Number(fStep.dataset.reelStep) || 1)
       return
     }
-    const fCstep = target.closest('[data-reel-cstep]')
-    if (fCstep) {
-      const reel = fCstep.closest?.('.reel')
+    const fStory = target.closest('[data-story-idx]')
+    if (fStory) {
+      const reel = fStory.closest?.('.reel')
       const car = reel?.querySelector?.('[data-feed-carousel]')
+      const next = Number(fStory.dataset.storyIdx) || 0
       if (car && car.clientWidth > 0) {
-        const cur = Math.round((car.scrollLeft || 0) / car.clientWidth)
-        const next = Math.max(0, cur + (Number(fCstep.dataset.reelCstep) || 0))
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
       }
+      if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
     const fAud = target.closest('[data-audio-toggle]')

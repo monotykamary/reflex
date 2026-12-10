@@ -1,14 +1,14 @@
 import SwiftUI
 
 // TikTok / Instagram Reels-style fullscreen doomscroll "For You" feed for Desktop:
-//   - Full-bleed vertical snap-paging stage with images, auto-playing videos,
-//     audio previews (waveform + scrubber), and rich editorial text cards.
-//   - Floating translucent top tabs (For You · All · Resolved) and position badge.
-//   - Right-side overlaid action rail (Open terminal, Sound/Mute, Fullscreen,
-//     Reply/Thread, Resolve, Snooze, Less like this, Dismiss) with labels +
-//     instant hover tooltips.
-//   - Bottom-overlaid Markdown title/description (uniform font size), quick-reply
-//     choice pills, and vertically centered auto-growing reply composer.
+//   - Follows native macOS Light / Dark appearance (.raySurface glass) for empty
+//     states, text cards, live prompts, audio previews, and floating chrome; uses
+//     high-contrast cinema scrims strictly over photo/video frames.
+//   - Instagram Stories segmented top progress bar that auto-advances across
+//     multi-slide carousels (←/→ arrows or segment tap to jump).
+//   - TikTok / Instagram / Facebook-style bottom-edge hairline scrubber on
+//     video and audio reels, plus instant Esc-dismissible fullscreen video.
+//   - Right-side overlaid action rail with crisp labels and hover tooltips.
 
 enum InboxTab: String, CaseIterable, Identifiable {
     case forYou = "For You"
@@ -38,7 +38,7 @@ final class InboxModel: ObservableObject {
     @Published var maxList: CGFloat = 740
 }
 
-/// Lightweight Markdown renderer for Reels overlays: preserves bold, italic,
+/// Lightweight Markdown renderer for Reels cards: preserves bold, italic,
 /// strikethrough, inline code, links, lists, and blockquotes while keeping
 /// headings (`#`, `##`, `###`) at the exact body font size (never enlarged).
 enum FeedMarkdown {
@@ -48,13 +48,13 @@ enum FeedMarkdown {
         failurePolicy: .returnPartiallyParsedIfPossible
     )
 
-    static func inline(_ text: String, fontSize: CGFloat = 12.5) -> AttributedString {
+    static func inline(_ text: String, fontSize: CGFloat = 12.5, onDark: Bool = false) -> AttributedString {
         var parsed = (try? AttributedString(markdown: text, options: inlineOpts)) ?? AttributedString(text)
-        styleInlineCode(&parsed, fontSize: fontSize)
+        styleInlineCode(&parsed, fontSize: fontSize, onDark: onDark)
         return parsed
     }
 
-    static func body(_ raw: String, fontSize: CGFloat = 12.5) -> AttributedString {
+    static func body(_ raw: String, fontSize: CGFloat = 12.5, onDark: Bool = false) -> AttributedString {
         let lines = raw.components(separatedBy: .newlines)
         var out = AttributedString()
         var first = true
@@ -75,38 +75,38 @@ enum FeedMarkdown {
             if inFence {
                 var codeLine = AttributedString(rawLine)
                 codeLine.font = .system(size: max(10, fontSize - 0.5), design: .monospaced)
-                codeLine.foregroundColor = Color.white.opacity(0.92)
-                codeLine.backgroundColor = Color.white.opacity(0.11)
+                codeLine.foregroundColor = onDark ? Color.white.opacity(0.92) : .primary
+                codeLine.backgroundColor = onDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.06)
                 appendLine(codeLine)
                 continue
             }
             if let heading = stripHeading(trimmed) {
-                var h = inline(heading, fontSize: fontSize)
+                var h = inline(heading, fontSize: fontSize, onDark: onDark)
                 h.font = .system(size: fontSize, weight: .semibold)
-                h.foregroundColor = .white
+                h.foregroundColor = onDark ? .white : .primary
                 appendLine(h)
                 continue
             }
             if trimmed.hasPrefix("> ") {
                 var line = AttributedString("│ ")
-                line.foregroundColor = Color.white.opacity(0.45)
-                var q = inline(String(trimmed.dropFirst(2)), fontSize: fontSize)
-                q.foregroundColor = Color.white.opacity(0.76)
+                line.foregroundColor = onDark ? Color.white.opacity(0.45) : Color.secondary.opacity(0.55)
+                var q = inline(String(trimmed.dropFirst(2)), fontSize: fontSize, onDark: onDark)
+                q.foregroundColor = onDark ? Color.white.opacity(0.76) : .secondary
                 line.append(q)
                 appendLine(line)
                 continue
             }
-            appendLine(inline(replaceLeadingBullet(rawLine), fontSize: fontSize))
+            appendLine(inline(replaceLeadingBullet(rawLine), fontSize: fontSize, onDark: onDark))
         }
         return out
     }
 
-    private static func styleInlineCode(_ attr: inout AttributedString, fontSize: CGFloat) {
+    private static func styleInlineCode(_ attr: inout AttributedString, fontSize: CGFloat, onDark: Bool) {
         for run in attr.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 attr[run.range].font = .system(size: max(10, fontSize - 0.5), design: .monospaced)
-                attr[run.range].foregroundColor = .white
-                attr[run.range].backgroundColor = Color.white.opacity(0.14)
+                attr[run.range].foregroundColor = onDark ? .white : .primary
+                attr[run.range].backgroundColor = onDark ? Color.white.opacity(0.14) : Color.primary.opacity(0.07)
             }
         }
     }
@@ -243,7 +243,6 @@ struct InboxView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            // Vertical snap-paging TikTok / Reels stage
             if reels.isEmpty {
                 emptyStage
             } else {
@@ -263,17 +262,11 @@ struct InboxView: View {
                 .frame(width: InboxView.width, height: stageHeight)
             }
 
-            // Floating translucent TikTok-style top tab bar & navigation
             floatingHeader
         }
         .frame(width: InboxView.width, height: stageHeight)
-        .background(Color(red: 0.025, green: 0.025, blue: 0.038))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.85)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
+        .raySurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.vertical, 14)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { model.size = $0 }
@@ -355,7 +348,7 @@ struct InboxView: View {
         }
     }
 
-    // MARK: Floating Header & Empty Stage
+    // MARK: Floating Adaptive Header & Empty Stage
 
     private var floatingHeader: some View {
         HStack(spacing: 6) {
@@ -379,19 +372,20 @@ struct InboxView: View {
                                 Text("\(count)")
                                     .font(.system(size: 10, weight: .bold, design: .rounded))
                                     .monospacedDigit()
-                                    .opacity(active ? 0.95 : 0.7)
+                                    .opacity(active ? 0.9 : 0.68)
                             }
                         }
-                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.68))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
                         .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(Color.white.opacity(active ? 0.2 : 0), in: Capsule())
+                        .background(Color.primary.opacity(active ? 0.13 : 0), in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(3)
-            .background(.black.opacity(0.52), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
 
             Spacer(minLength: 4)
 
@@ -400,7 +394,8 @@ struct InboxView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Tone.blocked)
                     .padding(6)
-                    .background(.black.opacity(0.52), in: Circle())
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                     .help(Settings.shared.usesCore ? "herdr-core unreachable" : "herdr unreachable")
             }
 
@@ -409,45 +404,39 @@ struct InboxView: View {
                     Text("\(currentIndex + 1)/\(reels.count)")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, 6)
                     headerMiniBtn("chevron.up", enabled: currentIndex > 0) { stepReel(-1) }
                     headerMiniBtn("chevron.down", enabled: currentIndex < reels.count - 1) { stepReel(1) }
                 }
                 .padding(.horizontal, 4).padding(.vertical, 3)
-                .background(.black.opacity(0.52), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
             }
 
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(.primary)
                     .frame(width: 26, height: 26)
-                    .background(.black.opacity(0.52), in: Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
             }
             .buttonStyle(.plain)
             .help("Close (Esc)")
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 11)
-        .padding(.bottom, 16)
-        .background(
-            LinearGradient(
-                colors: [.black.opacity(0.72), .black.opacity(0.28), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
-        )
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
     }
 
     private func headerMiniBtn(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(.white.opacity(enabled ? 0.9 : 0.3))
+                .foregroundStyle(Color.primary.opacity(enabled ? 0.88 : 0.28))
                 .frame(width: 20, height: 20)
                 .contentShape(Circle())
         }
@@ -464,12 +453,12 @@ struct InboxView: View {
                     .foregroundStyle(Tone.done)
                 Text(model.tab == .forYou ? "All clear" : model.tab == .all ? "No board posts yet" : "Nothing resolved yet")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Text(model.tab == .forYou
                      ? "Nothing needs you right now. Agents can post decisions, images, video, or audio via `reflex post`."
                      : "Posts across your sessions, projects, and machines appear here.")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.66))
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 36)
             }
@@ -546,39 +535,32 @@ struct InboxView: View {
     }
 }
 
-// MARK: - Editorial Backdrop for Text-Only Reels & Live Prompts
+// MARK: - Adaptive Light/Dark Ambient Backdrop for Text Reels & Empty State
 
 private struct ReelBackdrop: View {
     let kind: String
+    @Environment(\.colorScheme) private var scheme
 
     private var accent: Color {
         switch kind {
         case "decision", "question": return Tone.blocked
-        case "review": return Color(red: 0.65, green: 0.55, blue: 0.98)
-        case "blocker": return Color(red: 0.95, green: 0.37, blue: 0.40)
+        case "review": return Tone.route
+        case "blocker": return Color.red
         case "discovery": return Tone.done
-        default: return Color(red: 0.43, green: 0.58, blue: 1.0)
+        default: return Tone.working
         }
     }
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.08, green: 0.085, blue: 0.12),
-                    Color(red: 0.035, green: 0.035, blue: 0.05),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
             RadialGradient(
-                colors: [accent.opacity(0.26), .clear],
+                colors: [accent.opacity(scheme == .dark ? 0.22 : 0.11), .clear],
                 center: UnitPoint(x: 0.18, y: 0.18),
                 startRadius: 12,
                 endRadius: 280
             )
             RadialGradient(
-                colors: [Color(red: 0.43, green: 0.58, blue: 1.0).opacity(0.14), .clear],
+                colors: [Tone.working.opacity(scheme == .dark ? 0.12 : 0.06), .clear],
                 center: UnitPoint(x: 0.85, y: 0.78),
                 startRadius: 12,
                 endRadius: 240
@@ -587,7 +569,7 @@ private struct ReelBackdrop: View {
     }
 }
 
-// MARK: - TikTok / Instagram Reels Feed Card (Media + Right Rail + Bottom Overlay)
+// MARK: - TikTok / Instagram Reels Feed Card (Adaptive Light/Dark + Cinema Media)
 
 private struct FeedReelCard: View {
     let post: FeedPostInfo
@@ -615,21 +597,32 @@ private struct FeedReelCard: View {
         return post.visualMedia[max(0, min(slideIndex, post.visualMedia.count - 1))]
     }
 
+    /// True only when displaying a photo or video frame (uses white-on-dark cinema scrim).
+    /// Text-only posts and audio previews adapt natively to macOS Light / Dark appearance.
+    private var isCinema: Bool {
+        activeMedia?.kind == "image" || activeMedia?.kind == "video"
+    }
+
     private var activeIsPlayable: Bool {
         activeMedia?.kind == "video" || activeMedia?.kind == "audio"
     }
 
-    private var activeIsExpandable: Bool {
-        activeMedia?.kind == "image" || activeMedia?.kind == "video"
-    }
-
     private var kindColor: Color {
+        if isCinema {
+            switch post.kind {
+            case "decision", "question": return Color(red: 1.0, green: 0.79, blue: 0.34)
+            case "review": return Color(red: 0.80, green: 0.74, blue: 1.0)
+            case "blocker": return Color(red: 1.0, green: 0.56, blue: 0.58)
+            case "discovery": return Color(red: 0.49, green: 0.91, blue: 0.70)
+            default: return Color.white.opacity(0.9)
+            }
+        }
         switch post.kind {
-        case "decision", "question": return Color(red: 1.0, green: 0.79, blue: 0.34)
-        case "review": return Color(red: 0.77, green: 0.71, blue: 0.99)
-        case "blocker": return Color(red: 1.0, green: 0.55, blue: 0.57)
-        case "discovery": return Color(red: 0.49, green: 0.91, blue: 0.70)
-        default: return Color.white.opacity(0.86)
+        case "decision", "question": return Tone.blocked
+        case "review": return Tone.route
+        case "blocker": return Color.red
+        case "discovery": return Tone.done
+        default: return Tone.working
         }
     }
 
@@ -655,19 +648,21 @@ private struct FeedReelCard: View {
 
     var body: some View {
         ZStack {
-            // Layer 1: Full-bleed media carousel or editorial gradient backdrop
+            // Layer 1: Full-bleed media carousel or adaptive ambient backdrop
             if hasMedia {
                 FeedReelMediaStage(
                     media: post.visualMedia,
                     slideIndex: $slideIndex,
                     isActive: isActive,
-                    controller: mediaCtrl
+                    paused: replyFocus.wrappedValue == post.id || expanded || showReplies,
+                    controller: mediaCtrl,
+                    onExpand: openExpandedMedia
                 )
             } else {
                 ReelBackdrop(kind: post.kind)
             }
 
-            // Layer 2: Bottom gradient scrim with title, description, options, thread & reply composer
+            // Layer 2: Bottom overlay with title, description, options, thread & reply composer
             VStack(spacing: 0) {
                 Spacer(minLength: hasMedia ? 110 : 60)
                 bottomOverlay
@@ -677,10 +672,20 @@ private struct FeedReelCard: View {
             VStack {
                 Spacer()
                 rightActionRail
-                    .padding(.trailing, 10)
-                    .padding(.bottom, post.status == "open" ? 64 : 52)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, post.status == "open" ? 68 : 54)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+
+            // Layer 4: TikTok / Instagram / Facebook bottom-edge hairline scrubber
+            if activeIsPlayable {
+                VStack {
+                    Spacer()
+                    ReelScrubBar(controller: mediaCtrl, onDark: isCinema)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 3)
+                }
+            }
         }
         .clipped()
         .onChange(of: inbox.playToggleTick) { _, _ in
@@ -689,7 +694,7 @@ private struct FeedReelCard: View {
         }
         .onChange(of: inbox.slideStepTick) { _, _ in
             guard isActive, post.visualMedia.count > 1 else { return }
-            let next = max(0, min(post.visualMedia.count - 1, slideIndex + inbox.slideStepDelta))
+            let next = (slideIndex + inbox.slideStepDelta + post.visualMedia.count) % post.visualMedia.count
             withAnimation(Motion.micro) { slideIndex = next }
         }
     }
@@ -697,29 +702,9 @@ private struct FeedReelCard: View {
     // MARK: Right-Side Action Rail
 
     private var rightActionRail: some View {
-        VStack(spacing: 11) {
+        VStack(spacing: 9) {
             if !post.authorPane.isEmpty {
                 railAvatarButton
-            }
-            if activeIsPlayable {
-                railButton(
-                    symbol: inbox.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    label: inbox.muted ? "Muted" : "Sound",
-                    tip: inbox.muted ? "Unmute (M)" : "Mute (M)",
-                    active: !inbox.muted
-                ) {
-                    inbox.muted.toggle()
-                    mediaCtrl.setMuted(inbox.muted)
-                }
-            }
-            if activeIsExpandable {
-                railButton(
-                    symbol: "arrow.up.left.and.arrow.down.right",
-                    label: "Full",
-                    tip: activeMedia?.kind == "video" ? "Fullscreen video" : "Open in Preview"
-                ) {
-                    openExpandedMedia()
-                }
             }
             if post.status == "open" || !post.replies.isEmpty {
                 railButton(
@@ -747,14 +732,17 @@ private struct FeedReelCard: View {
             if let tip = hoveredTip {
                 Text(tip)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isCinema ? Color.white : Color.primary)
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.black.opacity(0.78), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.6))
-                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
-                    .offset(x: -52)
+                    .background {
+                        if isCinema { Capsule().fill(Color.black.opacity(0.84)) }
+                        else { Capsule().fill(.regularMaterial) }
+                    }
+                    .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.14), lineWidth: 0.6))
+                    .shadow(color: .black.opacity(isCinema ? 0.36 : 0.12), radius: 6, y: 2)
+                    .offset(x: -50)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -765,23 +753,26 @@ private struct FeedReelCard: View {
         Button(action: onOpen) {
             VStack(spacing: 3) {
                 ZStack(alignment: .bottomTrailing) {
-                    HarnessLogo(harness: post.authorKind, size: 22, tile: true)
-                        .frame(width: 38, height: 38)
-                        .background(.black.opacity(0.56), in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.82), lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                    HarnessLogo(harness: post.authorKind, size: 21, tile: true)
+                        .frame(width: 36, height: 36)
+                        .background {
+                            if isCinema { Circle().fill(Color.black.opacity(0.68)) }
+                            else { Circle().fill(.regularMaterial) }
+                        }
+                        .overlay(Circle().strokeBorder(isCinema ? Color.white.opacity(0.86) : Color.primary.opacity(0.18), lineWidth: 1.5))
+                        .shadow(color: .black.opacity(isCinema ? 0.42 : 0.1), radius: 8, y: 3)
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 15, height: 15)
                         .background(Color(red: 0.25, green: 0.45, blue: 0.98), in: Circle())
-                        .overlay(Circle().strokeBorder(Color(red: 0.03, green: 0.03, blue: 0.05), lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(isCinema ? Color(red: 0.03, green: 0.03, blue: 0.05) : Color.white, lineWidth: 1.5))
                         .offset(x: 2, y: 2)
                 }
                 Text("Open")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .shadow(color: .black.opacity(0.9), radius: 3, y: 1)
+                    .foregroundStyle(isCinema ? Color.white : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.95) : .clear, radius: 3, y: 1)
             }
         }
         .buttonStyle(.plain)
@@ -803,17 +794,28 @@ private struct FeedReelCard: View {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: symbol)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            active
-                                ? Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.9)
-                                : Color.black.opacity(isHovered ? 0.74 : 0.52),
-                            in: Circle()
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(active || isCinema ? Color.white : Color.primary)
+                        .frame(width: 36, height: 36)
+                        .background {
+                            if active {
+                                Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.92))
+                            } else if isCinema {
+                                Circle().fill(Color.black.opacity(isHovered ? 0.8 : 0.64))
+                            } else {
+                                Circle().fill(.regularMaterial)
+                                    .overlay(Circle().fill(Color.primary.opacity(isHovered ? 0.1 : 0.03)))
+                            }
+                        }
+                        .overlay(
+                            Circle().strokeBorder(
+                                isCinema
+                                    ? Color.white.opacity(isHovered || active ? 0.38 : 0.22)
+                                    : Color.primary.opacity(isHovered ? 0.22 : 0.12),
+                                lineWidth: 0.85
+                            )
                         )
-                        .overlay(Circle().strokeBorder(.white.opacity(isHovered || active ? 0.34 : 0.18), lineWidth: 0.8))
-                        .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
+                        .shadow(color: .black.opacity(isCinema ? 0.4 : 0.08), radius: 8, y: 3)
 
                     if let badge, badge > 0 {
                         Text("\(badge)")
@@ -826,8 +828,8 @@ private struct FeedReelCard: View {
                 }
                 Text(label)
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .shadow(color: .black.opacity(0.9), radius: 3, y: 1)
+                    .foregroundStyle(isCinema ? Color.white : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.95) : .clear, radius: 3, y: 1)
             }
         }
         .buttonStyle(.plain)
@@ -839,89 +841,82 @@ private struct FeedReelCard: View {
         }
     }
 
-    // MARK: Bottom Overlay (Dots · Scrub Bar · Title/Description · Options · Replies · Composer)
+    // MARK: Bottom Overlay (Title/Description · Options · Replies · Composer)
 
     private var bottomOverlay: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Carousel pagination dots
-            if post.visualMedia.count > 1 {
-                HStack(spacing: 5) {
-                    Spacer()
-                    ForEach(0..<post.visualMedia.count, id: \.self) { i in
-                        Circle()
-                            .fill(i == slideIndex ? Color.white : Color.white.opacity(0.35))
-                            .frame(width: i == slideIndex ? 6.5 : 5, height: i == slideIndex ? 6.5 : 5)
-                            .onTapGesture {
-                                withAnimation(Motion.micro) { slideIndex = i }
-                            }
-                    }
-                    Spacer()
-                }
-            }
-
-            // Video / Audio interactive scrub bar
-            if activeIsPlayable {
-                ReelScrubBar(controller: mediaCtrl)
-                    .padding(.trailing, 58)
-            }
-
-            // Author + Title + Markdown Description
+        VStack(alignment: .leading, spacing: 9) {
             copyBlock
-                .padding(.trailing, 58)
+                .padding(.trailing, 54)
 
-            // Quick-reply choice options
             if post.status == "open" && !post.options.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(post.options) { opt in
                         Button {
                             onReply(opt.label, opt.key, true)
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 9) {
                                 Text(opt.key)
                                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(isCinema ? Color.white : kindColor)
                                     .frame(minWidth: 22, minHeight: 22)
                                     .padding(.horizontal, 4)
-                                    .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.24), lineWidth: 0.6))
+                                    .background(
+                                        isCinema ? Color.white.opacity(0.14) : kindColor.opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(isCinema ? Color.white.opacity(0.24) : kindColor.opacity(0.26), lineWidth: 0.6)
+                                    )
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(opt.label)
                                         .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(isCinema ? Color.white : Color.primary)
                                         .multilineTextAlignment(.leading)
                                     if let detail = opt.detail, !detail.isEmpty {
                                         Text(detail)
                                             .font(.system(size: 11))
-                                            .foregroundStyle(.white.opacity(0.7))
+                                            .foregroundStyle(isCinema ? Color.white.opacity(0.75) : Color.secondary)
                                     }
                                 }
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
+                            .padding(.horizontal, 11).padding(.vertical, 8)
+                            .background {
+                                if isCinema {
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(Color.black.opacity(0.64))
+                                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.08)))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(Color.primary.opacity(0.055))
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.11), lineWidth: 0.8)
+                            )
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(Pressable())
                     }
                 }
-                .padding(.trailing, 58)
+                .padding(.trailing, 54)
             }
 
-            // Collapsible replies thread drawer
             if showReplies && !post.replies.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Replies (\(post.replies.count))")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.78))
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.82) : Color.secondary)
                         Spacer()
                         Button {
                             withAnimation(Motion.micro) { showReplies = false }
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.7))
+                                .foregroundStyle(isCinema ? Color.white.opacity(0.7) : Color.secondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -931,10 +926,10 @@ private struct FeedReelCard: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(r.authorLabel)
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                    Text(FeedMarkdown.inline(r.body, fontSize: 11.5))
+                                        .foregroundStyle(isCinema ? Color.white : Color.primary)
+                                    Text(FeedMarkdown.inline(r.body, fontSize: 11.5, onDark: isCinema))
                                         .font(.system(size: 11.5))
-                                        .foregroundStyle(.white.opacity(0.84))
+                                        .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
                                 }
                             }
                         }
@@ -943,43 +938,55 @@ private struct FeedReelCard: View {
                     .frame(maxHeight: 110)
                 }
                 .padding(10)
-                .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
-                .padding(.trailing, 58)
+                .background {
+                    if isCinema {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.84))
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial)
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isCinema ? Color.white.opacity(0.18) : Color.primary.opacity(0.12), lineWidth: 0.7)
+                )
+                .padding(.trailing, 54)
             }
 
-            // Full-width bottom reply composer pill
             if post.status == "open" {
                 replyComposer
             } else if let by = post.resolvedBy {
                 HStack(spacing: 5) {
                     Image(systemName: post.status == "resolved" ? "checkmark.circle.fill" : "minus.circle")
                         .font(.system(size: 11))
-                        .foregroundStyle(post.status == "resolved" ? Tone.done : .white.opacity(0.6))
+                        .foregroundStyle(post.status == "resolved" ? Tone.done : (isCinema ? Color.white.opacity(0.6) : Color.secondary))
                     Text("\(post.status.capitalized) by \(by)")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.82) : Color.secondary)
                 }
                 .padding(.horizontal, 11).padding(.vertical, 6)
-                .background(.white.opacity(0.14), in: Capsule())
+                .background(isCinema ? Color.black.opacity(0.62) : Color.primary.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.16) : Color.primary.opacity(0.1), lineWidth: 0.6))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 42)
-        .padding(.bottom, 12)
-        .background(
-            LinearGradient(
-                colors: [
-                    .black.opacity(0.92),
-                    .black.opacity(0.74),
-                    .black.opacity(0.28),
-                    .clear,
-                ],
-                startPoint: .bottom,
-                endPoint: .top
-            )
-            .allowsHitTesting(false)
-        )
+        .padding(.horizontal, 16)
+        .padding(.top, isCinema ? 56 : 24)
+        .padding(.bottom, activeIsPlayable ? 18 : 14)
+        .background {
+            if isCinema {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black.opacity(0.56), location: 0.22),
+                        .init(color: .black.opacity(0.86), location: 0.50),
+                        .init(color: .black.opacity(0.95), location: 0.78),
+                        .init(color: .black.opacity(0.98), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder
@@ -988,13 +995,20 @@ private struct FeedReelCard: View {
             HStack(spacing: 6) {
                 Text("@\(post.authorName)")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isCinema ? Color.white : Color.primary)
+                    .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
                     .lineLimit(1)
                 Text(kindLabel)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(kindColor)
-                    .padding(.horizontal, 6.5).padding(.vertical, 2)
-                    .background(kindColor.opacity(0.2), in: Capsule())
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(isCinema ? Color.black.opacity(0.56) : kindColor.opacity(0.14), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .fill(isCinema ? kindColor.opacity(0.22) : Color.clear)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(Capsule().strokeBorder(kindColor.opacity(isCinema ? 0.38 : 0.25), lineWidth: 0.6))
                 if post.userUrgency == "urgent" && post.status == "open" {
                     Circle()
                         .fill(Tone.blocked)
@@ -1002,41 +1016,53 @@ private struct FeedReelCard: View {
                 }
                 Text(ago)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.74) : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
                     .monospacedDigit()
             }
 
             let subBits = [post.project, post.machine, post.userReason].filter { !$0.isEmpty }
             if !subBits.isEmpty {
                 Text(subBits.joined(separator: " · "))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.72) : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
                     .lineLimit(1)
             }
 
-            Text(FeedMarkdown.inline(post.title, fontSize: 14))
+            Text(FeedMarkdown.inline(post.title, fontSize: 14, onDark: isCinema))
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(isCinema ? Color.white : Color.primary)
+                .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 1)
 
             if !post.body.isEmpty {
                 if expanded || !hasMedia {
-                    ScrollView {
-                        Text(FeedMarkdown.body(post.body, fontSize: 12.5))
+                    ViewThatFits(in: .vertical) {
+                        Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
                             .font(.system(size: 12.5))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView {
+                            Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxHeight: hasMedia ? 220 : 280)
                     }
-                    .frame(maxHeight: hasMedia ? 230 : 280)
                     .onTapGesture {
                         if hasMedia { withAnimation(Motion.micro) { expanded = false } }
                     }
                 } else {
-                    Text(FeedMarkdown.body(post.body, fontSize: 12.5))
+                    Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
+                        .shadow(color: isCinema ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .onTapGesture {
@@ -1050,18 +1076,18 @@ private struct FeedReelCard: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.8) : Color.secondary)
                 }
             }
 
-            FeedFileChips(files: post.fileAttachments)
+            FeedFileChips(files: post.fileAttachments, onDark: isCinema)
         }
 
-        if expanded && hasMedia {
+        if expanded && isCinema {
             content
-                .padding(10)
-                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
+                .padding(11)
+                .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
         } else {
             content
         }
@@ -1072,12 +1098,13 @@ private struct FeedReelCard: View {
             TextField(
                 "",
                 text: $draft,
-                prompt: Text("Reply to \(post.authorName)…").foregroundColor(.white.opacity(0.5)),
+                prompt: Text("Reply to \(post.authorName)…")
+                    .foregroundColor(isCinema ? .white.opacity(0.55) : .secondary.opacity(0.72)),
                 axis: .vertical
             )
             .textFieldStyle(.plain)
             .font(.system(size: 12.5))
-            .foregroundStyle(.white)
+            .foregroundStyle(isCinema ? Color.white : Color.primary)
             .lineLimit(1...4)
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1103,8 +1130,8 @@ private struct FeedReelCard: View {
                     .font(.system(size: 20))
                     .foregroundStyle(
                         draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? Color.white.opacity(0.28)
-                            : Color(red: 0.36, green: 0.56, blue: 1.0)
+                            ? (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
+                            : Color(red: 0.25, green: 0.45, blue: 0.98)
                     )
                     .frame(width: 24, height: 24)
             }
@@ -1113,11 +1140,19 @@ private struct FeedReelCard: View {
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .help("Send reply to \(post.authorName) and resolve")
         }
-        .padding(.leading, 13).padding(.trailing, 6).padding(.vertical, 5)
-        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 5.5)
+        .background(
+            isCinema ? Color.black.opacity(0.76) : Color.primary.opacity(0.06),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(.white.opacity(replyFocus.wrappedValue == post.id ? 0.42 : 0.18), lineWidth: 0.8)
+                .strokeBorder(
+                    isCinema
+                        ? Color.white.opacity(replyFocus.wrappedValue == post.id ? 0.45 : 0.22)
+                        : Color.primary.opacity(replyFocus.wrappedValue == post.id ? 0.28 : 0.12),
+                    lineWidth: 0.85
+                )
         )
     }
 
@@ -1185,92 +1220,99 @@ private struct LivePromptReelCard: View {
                         HStack(spacing: 6) {
                             Text(item.agent)
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Text("Needs you")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(Tone.blocked)
-                                .padding(.horizontal, 6.5).padding(.vertical, 2)
-                                .background(Tone.blocked.opacity(0.22), in: Capsule())
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Tone.blocked.opacity(0.16), in: Capsule())
                             Circle().fill(Tone.blocked).frame(width: 6, height: 6)
                         }
 
                         if !item.title.isEmpty {
                             Text(item.title)
                                 .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
                         if let text = reply ?? (gist.isEmpty ? nil : gist) {
-                            ScrollView {
+                            ViewThatFits(in: .vertical) {
                                 Text(text)
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(.white.opacity(0.86))
+                                    .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .fixedSize(horizontal: false, vertical: true)
+
+                                ScrollView {
+                                    Text(text)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxHeight: 240)
                             }
-                            .frame(maxHeight: 240)
                         }
                     }
-                    .padding(.trailing, 58)
+                    .padding(.trailing, 54)
 
                     if let pending {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).tint(.white)
+                            ProgressView().controlSize(.small)
                             Text(pending.label)
                                 .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.86))
+                                .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.white.opacity(0.14), in: Capsule())
+                        .background(Color.primary.opacity(0.06), in: Capsule())
                     } else {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: 6) {
                             ForEach(item.options) { opt in
                                 Button { answer(opt.key) } label: {
-                                    HStack(spacing: 8) {
+                                    HStack(spacing: 9) {
                                         Text(opt.key)
                                             .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Tone.blocked)
                                             .frame(minWidth: 22, minHeight: 22)
                                             .padding(.horizontal, 4)
-                                            .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(0.24), lineWidth: 0.6))
+                                            .background(Tone.blocked.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                         Text(opt.label)
                                             .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(.primary)
                                             .multilineTextAlignment(.leading)
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.horizontal, 10).padding(.vertical, 8)
-                                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
+                                    .padding(.horizontal, 11).padding(.vertical, 8)
+                                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.8))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(Pressable())
                             }
                         }
-                        .padding(.trailing, 58)
+                        .padding(.trailing, 54)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
 
             // Right rail: Open terminal + Dismiss
             VStack {
                 Spacer()
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     if !item.pane.isEmpty {
                         Button(action: open) {
                             VStack(spacing: 3) {
-                                HarnessLogo(harness: harness, size: 22, tile: true)
-                                    .frame(width: 38, height: 38)
-                                    .background(.black.opacity(0.56), in: Circle())
-                                    .overlay(Circle().strokeBorder(.white.opacity(0.82), lineWidth: 1.5))
+                                HarnessLogo(harness: harness, size: 21, tile: true)
+                                    .frame(width: 36, height: 36)
+                                    .background(.regularMaterial, in: Circle())
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1.2))
                                 Text("Open")
                                     .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         .buttonStyle(.plain)
@@ -1279,14 +1321,14 @@ private struct LivePromptReelCard: View {
                     Button(action: dismiss) {
                         VStack(spacing: 3) {
                             Image(systemName: "xmark")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(.black.opacity(0.52), in: Circle())
-                                .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.8))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                                .background(.regularMaterial, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.85))
                             Text("Skip")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .buttonStyle(.plain)
@@ -1296,15 +1338,16 @@ private struct LivePromptReelCard: View {
                     if let tip = hoveredTip {
                         Text(tip)
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .fixedSize()
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.black.opacity(0.78), in: Capsule())
-                            .offset(x: -52)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
+                            .offset(x: -50)
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(.trailing, 10)
+                .padding(.trailing, 14)
                 .padding(.bottom, 22)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
