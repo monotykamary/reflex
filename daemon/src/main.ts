@@ -1373,8 +1373,9 @@ export class Daemon {
     const ext = extMatch ? extMatch[1]!.toLowerCase() : 'bin'
     const key = createHash('sha256').update(`${machine}:${filePath}`).digest('hex').slice(0, 24)
     const cached = join(cacheDir, `${key}.${ext}`)
+    const cacheTtlMs = /^(?:md|markdown|mdx|txt|csv|tsv|json|yaml|yml|log)$/.test(ext) ? 10_000 : 5 * 60_000
     try {
-      if (existsSync(cached) && Date.now() - statSync(cached).mtimeMs < 5 * 60_000) return cached
+      if (existsSync(cached) && Date.now() - statSync(cached).mtimeMs < cacheTtlMs) return cached
     } catch {}
     const qPath = "'" + filePath.replace(/'/g, "'\\''") + "'"
     const params = Js.obj([
@@ -1425,10 +1426,12 @@ export class Daemon {
     const file = Bun.file(localPath)
     if (!(await file.exists())) return new Response('not found', {status: 404})
     const size = file.size
+    const isTextDoc = allowed.mime.startsWith('text/') || allowed.mime.startsWith('application/json')
     const baseHeaders: Record<string, string> = {
       'content-type': allowed.mime,
+      'x-content-type-options': 'nosniff',
       'accept-ranges': 'bytes',
-      'cache-control': 'private, max-age=60',
+      'cache-control': isTextDoc ? 'private, no-cache' : 'private, max-age=60',
     }
     const range = req.headers.get('range')
     if (range && size > 0) {

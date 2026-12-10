@@ -74,6 +74,17 @@ describe('For You feed policy & media path extraction', () => {
     ])
     expect(FP.isPreviewableMediaPath('/tmp/take.m4a')).toBe(true)
     expect(FP.classifyMediaExt('/tmp/take.wav')).toEqual({kind: 'audio', mime: 'audio/wav'})
+    // Inline scoped .md files are extracted as readable file artifacts while URLs are skipped
+    const docMedia = FP.extractMediaPaths(
+      'Cue table at gate/cut_v3_cues.md and ignore https://example.com/guide.md',
+      '/Users/tom/VCS/linkme',
+      '',
+      [],
+      '/Users/tom',
+    )
+    expect(docMedia.map((m) => [m.kind, m.mime, m.path])).toEqual([
+      ['file', 'text/markdown', '/Users/tom/VCS/linkme/gate/cut_v3_cues.md'],
+    ])
   })
 
   test('decision-model builders support multi-provider decide protocol (gemini, openai, typesafe)', () => {
@@ -383,6 +394,20 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
       expect(full.headers.get('content-type')).toBe('video/mp4')
       expect(full.headers.get('accept-ranges')).toBe('bytes')
       expect(await full.text()).toBe('0123456789ABCDEF')
+
+      // Readable markdown artifacts are served safely with nosniff, while HTML & secrets stay denied
+      const mdPath = join(dir, 'notes.md')
+      const htmlPath = join(dir, 'unsafe.html')
+      writeFileSync(mdPath, '# Cue Table\n\n- Check **audio** timing.\n')
+      writeFileSync(htmlPath, '<script>alert(1)</script>')
+      await d.feed.createPost({title: 'Cues', body: `See ${mdPath}`, kind: 'review', authorPane: 't1'})
+      const mdRes = await d.serveMedia(new Request('http://127.0.0.1/api/media'), mdPath, '')
+      expect(mdRes.status).toBe(200)
+      expect(mdRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8')
+      expect(mdRes.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(await mdRes.text()).toContain('# Cue Table')
+      const htmlDenied = await d.serveMedia(new Request('http://127.0.0.1/api/media'), htmlPath, '')
+      expect(htmlDenied.status).toBe(403)
 
       const partial = await d.serveMedia(new Request('http://127.0.0.1/api/media', {headers: {range: 'bytes=4-9'}}), videoPath, '')
       expect(partial.status).toBe(206)

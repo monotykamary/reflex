@@ -94,6 +94,27 @@
   <div class="media-lightbox-cap" id="mediaLightboxCap"></div>
 </div>
 
+<!-- Markdown / Document Reader Sheet -->
+<div class="doc-reader" id="docReader" hidden role="dialog" aria-modal="true" aria-label="Document reader">
+  <div class="doc-reader-backdrop" id="docReaderBackdrop"></div>
+  <section class="doc-reader-sheet">
+    <div class="doc-reader-top">
+      <div class="doc-reader-handle" id="docReaderHandle" aria-hidden="true"></div>
+      <div class="doc-reader-head">
+        <div class="doc-reader-meta">
+          <b class="doc-reader-title" id="docReaderTitle">Document</b>
+          <span class="doc-reader-path" id="docReaderPath"></span>
+        </div>
+        <div class="doc-reader-actions">
+          <button type="button" class="doc-reader-btn" id="docReaderCopy" title="Copy raw text" aria-label="Copy raw text">Copy</button>
+          <button type="button" class="doc-reader-close" id="docReaderClose" aria-label="Close document">×</button>
+        </div>
+      </div>
+    </div>
+    <div class="doc-reader-body" id="docReaderBody"></div>
+  </section>
+</div>
+
 <!-- Full-screen Live Terminal Session -->
 <section class="session" id="session" aria-hidden="true">
   <div class="bar">

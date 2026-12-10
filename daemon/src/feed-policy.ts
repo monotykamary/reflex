@@ -309,10 +309,25 @@ const AUDIO_MIMES: Record<string, string> = {
 const FILE_MIMES: Record<string, string> = {
   pdf: 'application/pdf',
   md: 'text/markdown',
+  markdown: 'text/markdown',
+  mdx: 'text/markdown',
   txt: 'text/plain',
   html: 'text/html',
   json: 'application/json',
   csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  yaml: 'text/plain',
+  yml: 'text/plain',
+  log: 'text/plain',
+}
+
+const READABLE_TEXT_EXTS = new Set(['md', 'markdown', 'mdx', 'txt', 'csv', 'tsv', 'json', 'yaml', 'yml', 'log'])
+
+export function isReadableTextExt(filePath: string): boolean {
+  const clean = filePath.split('?')[0]!.split('#')[0]!
+  const dot = clean.lastIndexOf('.')
+  if (dot < 0) return false
+  return READABLE_TEXT_EXTS.has(clean.slice(dot + 1).toLowerCase())
 }
 
 export function classifyMediaExt(filePath: string): {kind: MediaKind; mime: string} | undefined {
@@ -373,6 +388,10 @@ export function resolveArtifactPath(raw: string, cwd: string, home = ''): {resol
 const INLINE_MEDIA_RE =
   /(?<![A-Za-z0-9_/-])((?:[A-Za-z0-9._-]+:(?:\/|~\/)|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[^\s`'"<>()[\],;]*?\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|caf)|[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|caf))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/gi
 
+// Scoped markdown doc paths in post text (require a path separator or machine/tilde prefix)
+const INLINE_DOC_RE =
+  /(?<![A-Za-z0-9_/-])((?:[A-Za-z0-9._-]+:(?:\/|~\/)|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[^\s`'"<>()[\],;]*?\.(?:md|markdown))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/gi
+
 function cleanCandidateToken(raw: string): string {
   return raw.trim().replace(/^[`'"(<[]+|[`'")>\],.;:!?]+$/g, '')
 }
@@ -424,6 +443,10 @@ export function extractMediaPaths(
     let match: RegExpExecArray | null
     while ((match = INLINE_MEDIA_RE.exec(withoutUrls)) !== null) {
       add(match[1] ?? '', false)
+    }
+    INLINE_DOC_RE.lastIndex = 0
+    while ((match = INLINE_DOC_RE.exec(withoutUrls)) !== null) {
+      add(match[1] ?? '', true)
     }
   }
 

@@ -1119,6 +1119,10 @@ describe('web client runtime boot smoke tests', () => {
         return {
           status: 200,
           ok: true,
+          text: async () => {
+            if (path.startsWith('/api/media')) return '# Spec\n\n- Check **mix** and `cut.mp4`.\n'
+            return ''
+          },
           json: async () => {
             if (path.startsWith('/api/feed/reply')) return {ok: true, delivered: true}
             if (path.startsWith('/api/feed')) return mockFeed
@@ -1177,12 +1181,16 @@ describe('web client runtime boot smoke tests', () => {
     vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 40))
 
-    // Badge shows 1 open feed item and #feed hash activates TikTok/Reels fullscreen For You view
+    // Badge shows 1 open feed item and #feed hash activates TikTok/Reels fullscreen For You view (mobile tabbar hidden!)
     expect(els.get('tabFeedBadge')!.hidden).toBe(false)
     expect(els.get('tabFeedBadge')!.textContent).toBe('1')
     expect(docEl.classList.contains('feed-mode')).toBe(true)
+    expect(els.get('tabbar')!.hidden).toBe(true)
     const shell = els.get('shell')!
     const shellHtml = shell.innerHTML as string
+    expect(shellHtml).toContain('class="reel-files-wrap"')
+    expect(shellHtml).toContain('data-reel-files')
+    expect(shellHtml).toContain('data-feed-back')
     expect(shellHtml).toContain('Hero cut ready for review')
     expect(shellHtml).toContain('<strong class="md-h-inline">Summary</strong>')
     expect(shellHtml).toContain('<strong>hero still</strong>')
@@ -1391,6 +1399,40 @@ describe('web client runtime boot smoke tests', () => {
     els.get('mediaLightboxClose')!.onclick?.()
     expect(lb.hidden).toBe(true)
     expect(lb.classList.contains('zoomed')).toBe(false)
+
+    // Clicking a .md artifact chip opens the mobile Markdown reader sheet, renders uniform block MD, and closes on Escape
+    const docTarget = {
+      dataset: {readDoc: '/repo/linkme/gate/cues.md', docMachine: 'mini', docLabel: 'gate/cues.md'},
+      closest(sel: string) {
+        return sel === '[data-read-doc]' ? docTarget : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: docTarget, stopPropagation() {}, preventDefault() {}})
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(els.get('docReader')!.hidden).toBe(false)
+    expect(els.get('docReaderTitle')!.textContent).toBe('cues.md')
+    expect(els.get('docReaderPath')!.textContent).toBe('mini · gate/cues.md')
+    expect(String(els.get('docReaderBody')!.innerHTML)).toContain('<div class="md-h">Spec</div>')
+    expect(String(els.get('docReaderBody')!.innerHTML)).toContain('<strong>mix</strong>')
+    for (const fn of docListeners.keydown || []) {
+      fn({key: 'Escape', target: docEl, preventDefault() {}})
+    }
+    expect(els.get('docReader')!.classList.contains('open')).toBe(false)
+
+    // Tapping Back from For You restores the previous tab and unhides the mobile tabbar
+    const backBtn = {
+      dataset: {feedBack: ''},
+      closest(sel: string) {
+        return sel === '[data-feed-back]' ? backBtn : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: backBtn, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(docEl.classList.contains('feed-mode')).toBe(false)
+    expect(els.get('tabbar')!.hidden).toBe(false)
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {

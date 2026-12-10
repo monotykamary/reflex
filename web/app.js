@@ -174,16 +174,32 @@
   let oskOpen = false
   let termCtrl = null
   let oskCtrl = null
+  let lastNonFeedTab = 'agents'
   const navEpoch = Date.now()
   let historyDepth = 0
   let navBackInFlight = false
   let navBackResetTimer = null
 
+  let docReaderOpen = false
+
+  function hasFeedOverlay() {
+    if (feedRepliesOpen.size > 0) return true
+    if (docReaderOpen) return true
+    if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
+    return false
+  }
+
   function desiredNavDepth() {
-    if (!openPane) return 0
-    if (!oskOpen) return 1
-    if (!$('kbdSheet').hidden) return 3
-    return 2
+    const feedBase = activeTab === 'feed' ? 1 : 0
+    if (openPane) {
+      if (!oskOpen) return feedBase + 1
+      if (!$('kbdSheet').hidden) return feedBase + 3
+      return feedBase + 2
+    }
+    if (feedBase === 1) {
+      return hasFeedOverlay() ? 2 : 1
+    }
+    return 0
   }
 
   function syncNavHistory() {
@@ -192,8 +208,8 @@
     if (navBackInFlight) return
     if (historyDepth < desired) {
       for (let d = historyDepth + 1; d <= desired; d++) {
-        const view = d === 1 ? 'session' : d === 2 ? 'osk' : 'kbdSheet'
-        history.pushState({reflexDepth: d, reflexEpoch: navEpoch, view, pane: openPane}, '')
+        const view = openPane ? (d === (activeTab === 'feed' ? 2 : 1) ? 'session' : d === (activeTab === 'feed' ? 3 : 2) ? 'osk' : 'kbdSheet') : d === 1 ? 'feed' : 'feedOverlay'
+        history.pushState({reflexDepth: d, reflexEpoch: navEpoch, view, pane: openPane || ''}, '')
       }
       historyDepth = desired
     } else if (historyDepth > desired) {
@@ -209,8 +225,8 @@
       } else {
         historyDepth = desired
       }
-    } else if (desired === 1 && typeof history.replaceState === 'function') {
-      history.replaceState({reflexDepth: 1, reflexEpoch: navEpoch, view: 'session', pane: openPane}, '')
+    } else if (openPane && desired === (activeTab === 'feed' ? 2 : 1) && typeof history.replaceState === 'function') {
+      history.replaceState({reflexDepth: desired, reflexEpoch: navEpoch, view: 'session', pane: openPane}, '')
     }
   }
   let termState = {owner: 'none', mode: 'observer', ptyCols: 80, ptyRows: 24, gen: 0, macOpen: false, scaleObserver}
@@ -1192,15 +1208,126 @@
     img.alt = caption || ''
     if (cap) cap.textContent = caption || ''
     lb.hidden = false
+    if (activeTab === 'feed') syncNavHistory()
   }
 
-  function closeMediaLightbox() {
+  function closeMediaLightbox(opts = {}) {
     const lb = $('mediaLightbox')
     const img = $('mediaLightboxImg')
     if (!lb) return
     resetLightboxZoom(false)
     lb.hidden = true
     if (img) img.src = ''
+    if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
+  }
+
+  let docReaderSeq = 0
+  let docReaderRawText = ''
+  let docReaderCloseTimer = null
+
+  function isReadableDocPath(rawPath) {
+    const clean = String(rawPath || '').split('?')[0].split('#')[0]
+    return /\.(?:md|markdown|mdx|txt|tsv|csv|json|yaml|yml|log)$/i.test(clean)
+  }
+
+  function isMarkdownDocPath(rawPath) {
+    const clean = String(rawPath || '').split('?')[0].split('#')[0]
+    return /\.(?:md|markdown|mdx)$/i.test(clean)
+  }
+
+  function renderTsvTableHtml(raw) {
+    const lines = String(raw || '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .filter((l) => l.trim().length > 0)
+    if (lines.length < 2 || lines.length > 300) return `<pre class="doc-reader-raw">${esc(raw)}</pre>`
+    const rows = lines.map((l) => l.split('\t'))
+    const cols = rows[0].length
+    if (cols < 2) return `<pre class="doc-reader-raw">${esc(raw)}</pre>`
+    const head = `<thead><tr>${rows[0].map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>`
+    const body = `<tbody>${rows
+      .slice(1)
+      .map((r) => `<tr>${Array.from({length: cols}, (_, i) => `<td>${esc(r[i] ?? '')}</td>`).join('')}</tr>`)
+      .join('')}</tbody>`
+    return `<div class="md-table-wrap"><table class="md-table">${head}${body}</table></div>`
+  }
+
+  async function openDocReader(path, machine = '', label = '') {
+    const modal = $('docReader')
+    const titleEl = $('docReaderTitle')
+    const pathEl = $('docReaderPath')
+    const bodyEl = $('docReaderBody')
+    const copyBtn = $('docReaderCopy')
+    if (!modal || !bodyEl) return
+    if (docReaderCloseTimer) {
+      clearTimeout(docReaderCloseTimer)
+      docReaderCloseTimer = null
+    }
+    const seq = ++docReaderSeq
+    docReaderRawText = ''
+    const cleanPath = String(path || '').trim()
+    const display = label || cleanPath
+    if (titleEl) titleEl.textContent = leaf(display || cleanPath) || 'Document'
+    if (pathEl) pathEl.textContent = machine ? `${machine} · ${display}` : display
+    if (copyBtn) {
+      copyBtn.disabled = true
+      copyBtn.textContent = 'Copy'
+    }
+    bodyEl.innerHTML = `<div class="doc-reader-state">Loading ${esc(leaf(display || cleanPath) || 'document')}…</div>`
+    docReaderOpen = true
+    modal.hidden = false
+    modal.dataset.docMachine = machine || ''
+    if (activeTab === 'feed') syncNavHistory()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => modal.classList?.add('open'))
+    } else {
+      modal.classList?.add('open')
+    }
+    try {
+      const url = feedMediaUrl({path: cleanPath, machine}, machine)
+      const res = await fetch(url, {credentials: 'same-origin'})
+      if (seq !== docReaderSeq) return
+      if (!res.ok) {
+        let errText = `Could not open file (${res.status})`
+        try {
+          const j = await res.json()
+          if (j?.error) errText = j.error
+        } catch {}
+        bodyEl.innerHTML = `<div class="doc-reader-state err">${esc(errText)}</div>`
+        return
+      }
+      const text = await res.text()
+      if (seq !== docReaderSeq) return
+      docReaderRawText = text
+      if (copyBtn) copyBtn.disabled = !text
+      if (!text.trim()) {
+        bodyEl.innerHTML = `<div class="doc-reader-state">File is empty.</div>`
+      } else if (isMarkdownDocPath(cleanPath)) {
+        bodyEl.innerHTML = `<div class="doc-reader-md">${renderFeedMd(text)}</div>`
+      } else if (/\.tsv$/i.test(cleanPath)) {
+        bodyEl.innerHTML = `<div class="doc-reader-md">${renderTsvTableHtml(text)}</div>`
+      } else {
+        bodyEl.innerHTML = `<pre class="doc-reader-raw">${esc(text)}</pre>`
+      }
+      bodyEl.scrollTop = 0
+    } catch {
+      if (seq !== docReaderSeq) return
+      bodyEl.innerHTML = `<div class="doc-reader-state err">Network error loading file.</div>`
+    }
+  }
+
+  function closeDocReader(opts = {}) {
+    const modal = $('docReader')
+    if (!modal || (!docReaderOpen && modal.hidden)) return
+    docReaderOpen = false
+    docReaderSeq++
+    modal.classList?.remove('open')
+    if (docReaderCloseTimer) clearTimeout(docReaderCloseTimer)
+    docReaderCloseTimer = setTimeout(() => {
+      modal.hidden = true
+      docReaderCloseTimer = null
+    }, 280)
+    if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
   }
 
   // ---------- Desktops (Voxl) API ----------
@@ -1327,10 +1454,10 @@
 
   // ---------- Rendering: Shell & Tabs ----------
   function syncNavChrome() {
-    $('tabbar').hidden = !authed
+    const inFeed = Boolean(authed && activeTab === 'feed' && !openPane)
+    $('tabbar').hidden = !authed || inFeed
     $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane
     $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
-    const inFeed = Boolean(authed && activeTab === 'feed' && !openPane)
     document.documentElement.classList.toggle('feed-snap', inFeed)
     document.documentElement.classList.toggle('feed-mode', inFeed)
     setThemeColor()
@@ -2159,9 +2286,15 @@
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
       stash(`<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
     )
-    s = s.replace(/\[([^\]]+)\]\((file:\/\/[^\s)]+)\)/g, (_, label, url) =>
-      stash(`<code class="md-code md-file" title="${url}">${label}</code>`),
-    )
+    s = s.replace(/\[([^\]]+)\]\((file:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      const filePath = decodeURIComponent(url.replace(/^file:\/\//i, '').split('#')[0])
+      if (isReadableDocPath(filePath)) {
+        return stash(
+          `<button type="button" class="md-code md-file md-doc-link" data-read-doc="${esc(filePath)}" data-doc-label="${label}" title="Read ${esc(filePath)}">${label}</button>`,
+        )
+      }
+      return stash(`<code class="md-code md-file" title="${url}">${label}</code>`)
+    })
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)/g, (m, pre, rawUrl) => {
       let url = rawUrl
       let trail = ''
@@ -2475,6 +2608,8 @@
     film: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>`,
     photo: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-11 9"/></svg>`,
     audio: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8v8M16 7v10M4 11v2M20 10v4"/></svg>`,
+    doc: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+    bubbleFill: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6.2l-3.6 3.2A.8.8 0 0 1 9 20.6V18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>`,
     imageAdd: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`,
     send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     play: `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.03 4.29A1 1 0 0 0 7.5 5.14z"/></svg>`,
@@ -2710,16 +2845,23 @@
           }
         </button>${
           slideNotes > 0
-            ? `<button type="button" class="reel-slide-notes" data-reel-thread="${esc(post.id)}" data-reel-slide-notes title="Notes on this slide">${slideNotes} ${slideNotes === 1 ? 'note' : 'notes'}</button>`
+            ? `<button type="button" class="reel-slide-notes" data-reel-thread="${esc(post.id)}" data-reel-slide-notes title="Notes on this slide" aria-label="${slideNotes} ${slideNotes === 1 ? 'note' : 'notes'} on this slide">${REEL_ICONS.bubbleFill}<span>${slideNotes}</span></button>`
             : `<button type="button" class="reel-slide-notes" data-reel-thread="${esc(post.id)}" data-reel-slide-notes hidden></button>`
         }`
       : ''
 
     const filesHtml =
       mediaChipHtml || files.length
-        ? `<div class="reel-files">${mediaChipHtml}${files
-            .map((f) => `<span class="reel-file-chip" title="${esc(f.path)}">${esc(f.displayPath || f.label || leaf(f.path) || f.path)}</span>`)
-            .join('')}</div>`
+        ? `<div class="reel-files-wrap"><div class="reel-files" data-reel-files>${mediaChipHtml}${files
+            .map((f) => {
+              const label = f.displayPath || f.label || leaf(f.path) || f.path
+              const fMach = f.machine || mach
+              if (isReadableDocPath(f.path)) {
+                return `<button type="button" class="reel-file-chip reel-doc-chip" data-read-doc="${esc(f.path)}" data-doc-machine="${esc(fMach)}" data-doc-label="${esc(label)}" title="Read ${esc(f.path)}"><span class="reel-media-ico">${REEL_ICONS.doc}</span><span class="reel-file-name">${esc(label)}</span></button>`
+              }
+              return `<span class="reel-file-chip" title="${esc(f.path)}"><span class="reel-file-name">${esc(label)}</span></span>`
+            })
+            .join('')}</div></div>`
         : ''
 
     const optsHtml =
@@ -2876,7 +3018,7 @@
     const isCinema = activeKind === 'image' || activeKind === 'video'
     const isOpen = post.status === 'open'
     const commentsOpen = feedRepliesOpen.has(post.id)
-    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''}${commentsOpen ? ' comments-open' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
+    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''}${commentsOpen ? ' comments-open' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-post-machine="${esc(post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : ''))}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
       <div class="reel-media">${renderReelMediaHtml(post)}</div>
       <div class="reel-chrome">${renderReelChromeHtml(post)}</div>
     </article>`
@@ -2943,10 +3085,13 @@
   }
 
   function renderFeedHeaderHtml(counts, totalReels) {
-    return `<div class="reel-tabs" role="tablist">
-      <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
-      <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${counts.all ? ` <span class="cnt">${counts.all}</span>` : ''}</button>
-      <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
+    return `<div class="reel-top-left">
+      <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
+      <div class="reel-tabs" role="tablist">
+        <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
+        <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${counts.all ? ` <span class="cnt">${counts.all}</span>` : ''}</button>
+        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
+      </div>
     </div>
     <div class="reel-top-actions">
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">1/${totalReels}</span>` : ''}
@@ -2973,10 +3118,11 @@
     }
   }
 
-  function syncFeedCommentsUi() {
+  function syncFeedCommentsUi(opts = {}) {
     const shell = $('shell')
     const track = shell?.querySelector?.('#feedTrack')
     syncFeedHudClass()
+    if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
     if (!track || typeof track.querySelectorAll !== 'function') {
       render(true)
       return
@@ -3077,6 +3223,7 @@
       if (document.activeElement?.closest?.('[data-feed-reply-form]')) return
       if (feedExpanded.has(postId) || feedRepliesOpen.has(postId)) return
       if ($('mediaLightbox') && !$('mediaLightbox').hidden) return
+      if ($('docReader') && !$('docReader').hidden) return
       elapsed += 50
       if (elapsed >= durationMs) {
         clearInterval(feedStoryTimer)
@@ -3122,8 +3269,13 @@
     if (notesBtn && postObj) {
       const cnt = replyCountForSlide(postObj, visuals[clamped], clamped)
       notesBtn.hidden = cnt <= 0
-      if (cnt > 0) notesBtn.textContent = `${cnt} ${cnt === 1 ? 'note' : 'notes'}`
+      if (cnt > 0) {
+        notesBtn.setAttribute('aria-label', `${cnt} ${cnt === 1 ? 'note' : 'notes'} on this slide`)
+        notesBtn.innerHTML = `${REEL_ICONS.bubbleFill}<span>${cnt}</span>`
+      }
     }
+    const filesEl = reel.querySelector?.('[data-reel-files]')
+    if (filesEl) syncReelFilesFades(filesEl)
     const draftInps = reel.querySelectorAll?.('[data-feed-draft]') || []
     for (const draftInp of draftInps) {
       const authorName = draftInp.dataset?.authorName || postObj?.authorName || 'Agent'
@@ -3197,8 +3349,30 @@
     }
   }
 
+  function syncReelFilesFades(el) {
+    if (!el || !el.classList) return
+    const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0))
+    const left = el.scrollLeft || 0
+    const showLeft = max > 2 && left > 2
+    const showRight = max > 2 && left < max - 2
+    el.classList.toggle('fade-left', showLeft)
+    el.classList.toggle('fade-right', showRight)
+    const wrap = el.closest?.('.reel-files-wrap')
+    if (wrap?.classList) {
+      wrap.classList.toggle('fade-left', showLeft)
+      wrap.classList.toggle('fade-right', showRight)
+    }
+  }
+
   function bindReelInteractions(reel) {
     if (!reel || typeof reel.querySelectorAll !== 'function') return
+    const filesEl = reel.querySelector('[data-reel-files]')
+    if (filesEl && !filesEl._boundFilesFade) {
+      filesEl._boundFilesFade = true
+      filesEl.addEventListener('scroll', () => syncReelFilesFades(filesEl), {passive: true})
+      syncReelFilesFades(filesEl)
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncReelFilesFades(filesEl))
+    }
     const carousel = reel.querySelector('[data-feed-carousel]')
     if (carousel && !carousel._boundCarousel) {
       carousel._boundCarousel = true
@@ -3650,7 +3824,12 @@
     syncFilterFades($('shell')?.querySelector('#agentFilters'))
   })
 
-  function switchTab(next) {
+  function switchTab(next, opts = {}) {
+    if (activeTab !== 'feed' && next === 'feed') {
+      lastNonFeedTab = activeTab || 'agents'
+    } else if (next !== 'feed') {
+      lastNonFeedTab = next
+    }
     activeTab = next
     clearInterval(desktopListTimer)
     if (next === 'feed') {
@@ -3660,6 +3839,17 @@
       desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
     }
     render(true)
+    if (!opts.fromPop) syncNavHistory()
+  }
+
+  function exitFeedToLastTab(opts = {}) {
+    if (location.hash === '#feed' || location.hash === '#foryou') {
+      try {
+        history.replaceState(history.state, '', location.pathname + location.search)
+      } catch {}
+    }
+    const target = lastNonFeedTab && lastNonFeedTab !== 'feed' ? lastNonFeedTab : 'agents'
+    switchTab(target, opts)
   }
 
   // ---------- Terminal Session Management ----------
@@ -3928,14 +4118,28 @@
     $('sMenu').hidden = true
     disarmMenuClose()
     $('sSwitcher').hidden = true
-    if (actualDepth < 3 && !$('kbdSheet').hidden) {
-      $('kbdSheet').hidden = true
-    }
-    if (actualDepth < 2 && oskOpen) {
-      setOskOpen(false, {fromPop: true})
-    }
-    if (actualDepth < 1 && openPane) {
-      closeSession({fromPop: true})
+    const feedBase = activeTab === 'feed' ? 1 : 0
+    if (openPane) {
+      if (actualDepth < feedBase + 3 && !$('kbdSheet').hidden) {
+        $('kbdSheet').hidden = true
+      }
+      if (actualDepth < feedBase + 2 && oskOpen) {
+        setOskOpen(false, {fromPop: true})
+      }
+      if (actualDepth < feedBase + 1 && openPane) {
+        closeSession({fromPop: true})
+      }
+    } else if (activeTab === 'feed') {
+      if (actualDepth < 2 && hasFeedOverlay()) {
+        if (docReaderOpen) closeDocReader({fromPop: true})
+        else if ($('mediaLightbox') && !$('mediaLightbox').hidden) closeMediaLightbox({fromPop: true})
+        else if (feedRepliesOpen.size > 0) {
+          feedRepliesOpen.clear()
+          syncFeedCommentsUi({fromPop: true})
+        }
+      } else if (actualDepth < 1) {
+        exitFeedToLastTab({fromPop: true})
+      }
     }
     if (actualDepth > desiredNavDepth()) {
       syncNavHistory()
@@ -5034,6 +5238,30 @@
     if (e.target === $('newSheet')) $('newSheet').hidden = true
   })
   $('mediaLightboxClose').onclick = () => closeMediaLightbox()
+  $('docReaderClose').onclick = () => closeDocReader()
+  $('docReaderBackdrop').onclick = () => closeDocReader()
+  $('docReaderHandle').onclick = () => closeDocReader()
+  $('docReaderCopy').onclick = () => {
+    if (!docReaderRawText) return
+    const btn = $('docReaderCopy')
+    const done = () => {
+      if (!btn) return
+      btn.textContent = 'Copied'
+      setTimeout(() => {
+        if (btn.textContent === 'Copied') btn.textContent = 'Copy'
+      }, 1500)
+    }
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(docReaderRawText).then(done).catch(() => {})
+    }
+  }
+  window.addEventListener(
+    'resize',
+    () => {
+      for (const f of $('shell')?.querySelectorAll?.('[data-reel-files]') || []) syncReelFilesFades(f)
+    },
+    {passive: true},
+  )
   $('mediaLightbox').addEventListener('click', (e) => {
     if (Date.now() < lbZoom.suppressCloseUntil) return
     if (e.target === $('mediaLightbox') && lbZoom.scale <= 1.02) closeMediaLightbox()
@@ -5146,6 +5374,10 @@
   })
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && docReaderOpen) {
+      closeDocReader()
+      return
+    }
     if (e.key === 'Escape' && !$('mediaLightbox').hidden) {
       closeMediaLightbox()
       return
@@ -5392,6 +5624,11 @@
       }
       return
     }
+    const fBack = target.closest('[data-feed-back]')
+    if (fBack) {
+      exitFeedToLastTab()
+      return
+    }
     const fCloseComments = target.closest('[data-close-comments]')
     if (fCloseComments) {
       feedRepliesOpen.clear()
@@ -5416,10 +5653,23 @@
       syncFeedCommentsUi()
       return
     }
+    const docBtn = target.closest('[data-read-doc]')
+    if (docBtn) {
+      e.stopPropagation?.()
+      const docPath = docBtn.dataset.readDoc || ''
+      const docMach =
+        docBtn.dataset.docMachine ??
+        docBtn.closest?.('.reel')?.dataset?.postMachine ??
+        $('docReader')?.dataset?.docMachine ??
+        ''
+      const docLabel = docBtn.dataset.docLabel || docPath
+      if (docPath) void openDocReader(docPath, docMach, docLabel)
+      return
+    }
     const fExp = target.closest('[data-feed-expand]')
     if (fExp) {
-      // Allow clicking links inside expanded Markdown without collapsing
-      if (target.closest?.('a.md-link')) return
+      // Allow clicking links or readable doc chips inside expanded Markdown without collapsing
+      if (target.closest?.('a.md-link, [data-read-doc]')) return
       const id = fExp.dataset.feedExpand
       if (feedExpanded.has(id)) feedExpanded.delete(id)
       else feedExpanded.add(id)
