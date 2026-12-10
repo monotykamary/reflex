@@ -1421,6 +1421,30 @@ describe('web client runtime boot smoke tests', () => {
     }
     expect(els.get('docReader')!.classList.contains('open')).toBe(false)
 
+    // Typing in a story reply blurs cleanly when clicking outside the form (so story autoplay resumes) and on inline submit
+    let replyInputBlurred = 0
+    const fakeDraftInput = {
+      value: 'Hold this slide',
+      closest(sel: string) {
+        return sel === '[data-feed-reply-form]' ? {dataset: {feedReplyForm: 'p_media1'}} : null
+      },
+      blur() {
+        replyInputBlurred++
+        ctx.document.activeElement = null
+      },
+    }
+    ctx.document.activeElement = fakeDraftInput
+    const outsideTarget = {closest: () => null}
+    for (const fn of docListeners.click || []) {
+      await fn({target: outsideTarget, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(replyInputBlurred).toBe(1)
+    expect(ctx.document.activeElement).toBe(null)
+    // Verify web/app.js guards ended video/audio events and advanceStoryOnReel with isStoryAutoplayPaused
+    expect(code).toContain('function isStoryAutoplayPaused(reel)')
+    expect(code).toContain('if (!reel || isStoryAutoplayPaused(reel)) return')
+    expect(code).toContain('if (isStoryAutoplayPaused(reel)) {\n            vid.currentTime = 0')
+
     // Tapping Back from For You restores the previous tab and unhides the mobile tabbar
     const backBtn = {
       dataset: {feedBack: ''},

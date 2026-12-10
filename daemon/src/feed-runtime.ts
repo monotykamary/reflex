@@ -59,6 +59,7 @@ export type FeedReply = {
   mediaIndex?: number
   mediaCount?: number
   via: 'ui' | 'cli' | 'terminal' | 'agent'
+  delivered?: boolean
 }
 
 export type FeedPost = {
@@ -1060,6 +1061,8 @@ export class FeedRuntime {
       if (target && Core.isReady(target.status)) {
         delivered = await this.host.prompt(post.authorPane, msg).catch(() => false)
         if (delivered) {
+          reply.delivered = true
+          rec.queue.delete(post.id)
           rec.nudged.add(post.id)
           rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
         }
@@ -1599,8 +1602,8 @@ export class FeedRuntime {
           const p = this.findPost(e.postId)
           return FP.decideDistributedNudge({
             ownsPane: owns,
-            isOpen: p?.status === 'open',
-            isExplicitPost: p?.source === 'explicit',
+            isOpen: p?.status === 'open' || Boolean(e.followUpReply),
+            isExplicitPost: p?.source === 'explicit' || Boolean(e.followUpReply),
             isAlreadyNudged: rec.nudged.has(e.postId),
             isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
           })
@@ -1805,12 +1808,16 @@ export class FeedRuntime {
       // Replies set-union by reply id (preserves every reply from any Mac)
       if (remote.replies.length > 0) {
         const haveIds = new Set(local.replies.map((r) => r.id))
+        const newlyAddedUserReplies: FeedReply[] = []
         let addedReply = false
         for (const r of remote.replies) {
           if (!r.id || haveIds.has(r.id)) continue
           local.replies.push(r)
           haveIds.add(r.id)
           addedReply = true
+          if (r.author === 'user' && !r.delivered && this.now() - r.at < 15 * 60_000) {
+            newlyAddedUserReplies.push(r)
+          }
         }
         if (addedReply) {
           local.replies.sort((a, b) => a.at - b.at)
@@ -1819,6 +1826,23 @@ export class FeedRuntime {
           }
           local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
           changed = true
+
+          // If a peer Mac recorded an undelivered user reply (because our local agent was busy),
+          // enqueue it here on the owning Mac so the agent gets pinged when it goes idle (even if post is resolved).
+          if (newlyAddedUserReplies.length > 0 && local.authorPane && this.ownsPane(local.authorPane)) {
+            const latest = newlyAddedUserReplies[newlyAddedUserReplies.length - 1]!
+            const rec = this.ensureAgentFeed(local.authorPane)
+            rec.seen.delete(local.id)
+            rec.nudged.delete(local.id)
+            const queueReason = latest.mediaDisplayPath
+              ? `user reply on ${latest.mediaIndex && latest.mediaCount ? `${latest.mediaIndex}/${latest.mediaCount} ` : ''}${latest.mediaDisplayPath}`
+              : 'user reply'
+            this.enqueueForAgent(local.authorPane, local, 20000, 'urgent', queueReason, true, local.status !== 'open')
+            const ag = this.host.agents().find((a) => a.pane === local.authorPane)
+            if (ag && Core.isReady(ag.status)) {
+              this.deliverIdleNudge(ag, rec)
+            }
+          }
         }
       }
     }

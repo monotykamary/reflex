@@ -748,7 +748,8 @@ private struct FeedReelCard: View {
                                     media: post.visualMedia,
                                     slideIndex: $slideIndex,
                                     isActive: isActive,
-                                    paused: replyFocus.wrappedValue == post.id || expanded || showComments,
+                                    paused: replyFocus.wrappedValue == post.id || copyingImages || expanded || showComments,
+                                    onDismissFocus: replyFocus.wrappedValue == post.id ? { replyFocus.wrappedValue = nil } : nil,
                                     repliedSlides: repliedSlides,
                                     controller: mediaCtrl
                                 )
@@ -777,6 +778,8 @@ private struct FeedReelCard: View {
                                     replyFocus.wrappedValue = nil
                                     inbox.commentsOpenPostId = nil
                                 }
+                            } else if replyFocus.wrappedValue == post.id {
+                                replyFocus.wrappedValue = nil
                             }
                         }
                     if showComments {
@@ -1867,7 +1870,7 @@ private struct FeedReelCard: View {
 
         slideDrafts[key] = ""
         slideAttachments[key] = nil
-        if resolveNow {
+        if resolveNow || !showComments {
             replyFocus.wrappedValue = nil
         }
 

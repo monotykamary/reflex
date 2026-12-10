@@ -860,6 +860,68 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     const afterClosePop = rt.popAgentFeed('t145', {peek: true})
     expect(afterClosePop.items.length).toBe(1)
     expect(afterClosePop.items[0]!.replies.length).toBe(4)
+
+    // 5. Cross-Mac follow-up reply on a resolved post when owning agent is busy on mini:
+    // mini merges the undelivered user reply from air and pings its local agent once it goes idle!
+    const dirAir = mkTmp()
+    const dirMini = mkTmp()
+    let miniStatus: Agent['status'] = 'working'
+    const miniPrompts: Array<{pane: string; text: string}> = []
+    const rtMini = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirMini,
+      selfHost: 'mini',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => [mkAgent({pane: 't200', name: 'trazo-mini', cwd: '/Users/tom/VCS/trazo', status: miniStatus})],
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        miniPrompts.push({pane, text})
+        return true
+      },
+    })
+    const rtAir = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirAir,
+      selfHost: 'air',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => [mkAgent({pane: 'mini/t200', name: 'trazo-mini', cwd: '/Users/tom/VCS/trazo', status: 'working'})],
+      peers: () => [{name: 'mini', host: 'mini', state: 'connected'}],
+      callDecision: async () => '',
+      prompt: async () => false,
+    })
+    runtimes.push(rtMini, rtAir)
+
+    const miniPost = await rtMini.createPost({
+      title: 'Mini resolved clip',
+      body: 'Clip ready.',
+      kind: 'review',
+      authorPane: 't200',
+      mentions: ['user'],
+    })
+    rtMini.resolvePost(miniPost.id, 'user')
+    rtAir.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', toName: 'air', posts: rtMini.exportSyncPosts()})
+    // User replies from air to the resolved post while mini's agent is busy
+    const crossReply = await rtAir.replyToPost(miniPost.id, {
+      author: 'user',
+      body: 'Actually please double check the audio fade at 0:07',
+      resolve: false,
+      via: 'ui',
+    })
+    expect(crossReply.ok).toBe(true)
+    if (crossReply.ok) expect(crossReply.delivered).toBe(false)
+    // Peer sync lands on mini while mini's agent is still working -> queued with followUpReply
+    rtMini.mergeRemoteSync({fromHost: 'air', fromName: 'air', toName: 'mini', posts: rtAir.exportSyncPosts()})
+    expect(rtMini.popAgentFeed('t200', {peek: true}).items.length).toBe(1)
+    expect(miniPrompts.length).toBe(0)
+    // When mini's agent goes idle, mini pings it once!
+    miniStatus = 'idle'
+    now += 60_000
+    rtMini.onPolled([mkAgent({pane: 't200', name: 'trazo-mini', cwd: '/Users/tom/VCS/trazo', status: 'idle'})])
+    expect(miniPrompts.length).toBe(1)
+    expect(miniPrompts[0]!.pane).toBe('t200')
+    expect(miniPrompts[0]!.text).toContain('Mini resolved clip')
   })
 
   test('cleanTurnBody, clipTurnBodyTail, and summarizeTurnTitle strip TUI dividers/code snippets and unwrap bullets', () => {
