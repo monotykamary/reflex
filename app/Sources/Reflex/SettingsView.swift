@@ -67,7 +67,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .profiles: return "Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine, and a machine can start in one by default."
         case .phone: return "Control your agents and stream your Macs from your phone or browser."
         case .setup: return "Everything Reflex needs, checked live."
-        case .about: return "Reflex, herdr and Jev."
+        case .about: return "Reflex, herdr-core, and System 1 decision models."
         }
     }
 
@@ -770,7 +770,7 @@ private struct ProjectsPane: View {
             } header: {
                 Text("Folders")
             } footer: {
-                Text("Reflex indexes the repositories under these folders — names, descriptions, recent commits, when you last worked in them — so Jev can start a session in the right one.")
+                Text("Reflex indexes the repositories under these folders — names, descriptions, recent commits, when you last worked in them — so your decision model can start a session in the right one.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !s.extraFolders.isEmpty {
@@ -2157,13 +2157,13 @@ private struct SetupPane: View {
                     coreInstalledRow
                 }
             }
-            Section("Jev") {
+            Section("Decision Model") {
                 CheckRow(ok: o.jevInstalled && !o.jevTooOld, title: "jev-fabric installed", detail: o.jevInstalled ? o.jevDetail : o.installDetail(.jev),
                          showAccessory: o.jevBehind || o.working == "jev-fabric" || o.failures["jev-fabric"] != nil,
                          updateAvailable: o.jevBehind) {
                     installButtons(.jev)
                 }
-                CheckRow(ok: pingOK, title: "Jev answering", detail: pingDetail, showAccessory: true) {
+                CheckRow(ok: pingOK, title: "\(Onboarding.providerName(s.jevProvider)) answering", detail: pingDetail, showAccessory: true) {
                     Button(o.ping == .testing ? "Testing…" : "Test") { o.test() }
                 }
             }
@@ -2350,7 +2350,7 @@ private struct SetupPane: View {
     private var pingDetail: String {
         switch o.ping {
         case .idle: return "Not tested yet."
-        case .testing: return "Asking Jev…"
+        case .testing: return "Asking \(Onboarding.providerName(s.jevProvider))…"
         case .ok(let ms): return "Answered in \(ms) ms."
         case .failed(let e): return e
         }
@@ -2479,7 +2479,7 @@ private struct AboutPane: View {
                     Text("Reflex").font(.system(size: 22, weight: .bold))
                     Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "–") · \(Bundle.main.object(forInfoDictionaryKey: "ReflexCommit") as? String ?? "dev"))")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
-                    Text("One reflex to every coding agent in herdr. Routing by Jev, decisions in reflexd — TypeScript, with its laws proven by gdp-wired.")
+                    Text("One reflex to every coding agent in herdr-core. Routed by System 1 decision models, with pure core laws proven by gdp-wired.")
                         .font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 10)

@@ -519,7 +519,7 @@ struct ProfilesPane: View {
         } header: {
             Text("New sessions start as")
         } footer: {
-            Text("When Jev or the ⌥⌥ bar starts a session in a folder. Only profiles signed in here (plus pi, pi-fabric and opencode when they have no profile) are offered; /agy[mono] or /pi-fabric in the bar picks another for one session.")
+            Text("When routing or the ⌥⌥ bar starts a session in a folder. Only profiles signed in here (plus pi, pi-fabric and opencode when they have no profile) are offered; /agy[mono] or /pi-fabric in the bar picks another for one session.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }

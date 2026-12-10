@@ -1311,7 +1311,7 @@ struct CommandBar: View {
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.pulse, isActive: model.thinking && !reduce)
                     .frame(width: 20)
-                    .help(model.mode == .search ? "Searching your sessions" : "A request — Jev routes it")
+                    .help(model.mode == .search ? "Searching your sessions" : "A request — \(providerLabel) routes it")
                 tokens
                 TextField("", text: $model.text, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -1557,6 +1557,10 @@ struct CommandBar: View {
 
     /// Jev's pick is above what you are looking at: a pill at the top of the
     /// list says so and takes you there.
+    private var providerLabel: String {
+        Onboarding.providerShortName(Settings.shared.jevProvider)
+    }
+
     @ViewBuilder private func pickAbove(_ rows: [Candidate], _ proxy: ScrollViewProxy) -> some View {
         let first = rows.firstIndex { visibleRows.contains($0.id) }
         if scrolledDown, let p = model.pick, model.jevText == model.request, !visibleRows.isEmpty, !visibleRows.contains(p),
@@ -1568,7 +1572,7 @@ struct CommandBar: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .bold))
-                    Text(model.unsure ? "Jev's best guess" : "Jev's pick").fontWeight(.semibold)
+                    Text(model.unsure ? "\(providerLabel)'s best guess" : "\(providerLabel)'s pick").fontWeight(.semibold)
                     Text(rows[i].title).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .font(.system(size: 11.5))
@@ -1579,17 +1583,17 @@ struct CommandBar: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(Pressable())
-            .help("Show Jev's pick")
+            .help("Show \(providerLabel)'s pick")
             .padding(.top, 6)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
-    /// Section titles: Jev's pick, then each kind of row.
+    /// Section titles: decision model's pick, then each kind of row.
     private func header(before i: Int, rows: [Candidate]) -> String? {
         let c = rows[i]
         if c.kind == .command { return i == 0 ? (model.machineQuery != nil ? "Your other Macs" : "Commands") : nil }
-        if i == 0 && c.id == model.pick { return model.unsure ? "Jev's best guess" : "Jev's pick" }
+        if i == 0 && c.id == model.pick { return model.unsure ? "\(providerLabel)'s best guess" : "\(providerLabel)'s pick" }
         func group(_ k: Candidate.Kind) -> String {
             switch k {
             case .session: return model.mode == .search ? "Open a session" : "Sessions"
@@ -1634,24 +1638,24 @@ struct CommandBar: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.blocked)
                 Text(message).lineLimit(2)
                 if message.lowercased().contains("credential") || message.contains("provider key") {
-                    Button("Set up Jev") { model.close(); model.openSetup(.jev) }.controlSize(.small)
+                    Button("Set up Routing") { model.close(); model.openSetup(.jev) }.controlSize(.small)
                 }
             default:
                 if !store.connected {
                     Label("reflexd offline", systemImage: "bolt.horizontal.circle").foregroundStyle(Tone.blocked)
                 } else if model.thinking {
-                    Text("Jev is reading…").foregroundStyle(.secondary)
+                    Text("\(providerLabel) is reading…").foregroundStyle(.secondary)
                 } else if store.state.folders == 0 && !model.request.isEmpty {
                     ProgressView().controlSize(.mini)
                     Text("Indexing your projects…").foregroundStyle(.secondary)
                 } else if let j = model.jev, model.jevText == model.request, !model.request.isEmpty {
                     if j.ok {
-                        Text(model.unsure ? "Jev isn't sure — ↑↓ to choose" : "Jev").foregroundStyle(.secondary)
+                        Text(model.unsure ? "\(providerLabel) isn't sure — ↑↓ to choose" : providerLabel).foregroundStyle(.secondary)
                         if let ms = j.ms { Text(verbatim: "\(ms) ms").foregroundStyle(.tertiary).monospacedDigit() }
                         hint("⌘⏎", "send & open")
                     } else {
-                        // Without Jev the bar still works: you choose.
-                        Text("Jev isn't answering — ↑↓ to choose · Settings → Routing").foregroundStyle(Tone.blocked).lineLimit(1)
+                        // Without a decision model the bar still works: you choose.
+                        Text("\(providerLabel) isn't answering — ↑↓ to choose · Settings → Routing").foregroundStyle(Tone.blocked).lineLimit(1)
                             .help(j.error ?? "")
                     }
                 } else if model.text.isEmpty, model.attachments.isEmpty, let d = model.lost {
@@ -1693,7 +1697,7 @@ struct CommandBar: View {
         case .newFolder: return model.naming ? "Create folder and start" : "Name the new folder"
         case .chooseFolder: return "Choose…"
         case .command: return "Use \(c.title)"
-        case .ask: return "Ask Jev"
+        case .ask: return "Ask \(providerLabel)"
         case .resume:
             let how = c.past?.mode == "attach" ? "Attach" : (c.past?.mode == "fork" ? "Fork" : "Resume")
             return model.mode == .ask ? "\(how) and send" : how
@@ -1755,7 +1759,7 @@ private struct CandidateRow: View, Equatable {
             }
             Spacer(minLength: 8)
             if isPick {
-                Label(unsure ? "best guess" : "Jev", systemImage: "sparkle")
+                Label(unsure ? "best guess" : Onboarding.providerShortName(Settings.shared.jevProvider), systemImage: "sparkle")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(unsure ? Tone.blocked : Tone.route)
                     .padding(.horizontal, 7).padding(.vertical, 2)

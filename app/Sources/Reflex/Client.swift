@@ -94,6 +94,53 @@ struct Client {
     func note(pane: String, agent: String, title: String, body: String) async {
         await post("/api/note", ["pane": pane, "agent": agent, "title": title, "body": body])
     }
+
+    // MARK: For You Feed
+
+    func feed(project: String? = nil) async -> FeedSnapshotResponse? {
+        let q = project.flatMap { $0.isEmpty ? nil : "&project=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
+        return try? await get("/api/feed?scope=user\(q)", as: FeedSnapshotResponse.self)
+    }
+
+    @discardableResult
+    func feedReply(id: String, body: String, choiceKey: String? = nil, resolve: Bool = true) async -> Bool {
+        var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
+        if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
+        return (try? await post("/api/feed/reply", payload, as: OkReply.self))?.ok ?? false
+    }
+
+    @discardableResult
+    func feedResolve(id: String, note: String = "") async -> Bool {
+        var payload: [String: Any] = ["id": id]
+        if !note.isEmpty { payload["note"] = note }
+        return (try? await post("/api/feed/resolve", payload, as: OkReply.self))?.ok ?? false
+    }
+
+    @discardableResult
+    func feedDismiss(id: String, lessLikeThis: Bool = false) async -> Bool {
+        (try? await post("/api/feed/dismiss", ["id": id, "lessLikeThis": lessLikeThis], as: OkReply.self))?.ok ?? false
+    }
+
+    @discardableResult
+    func feedSnooze(id: String, minutes: Int = 60) async -> Bool {
+        (try? await post("/api/feed/snooze", ["id": id, "minutes": minutes], as: OkReply.self))?.ok ?? false
+    }
+
+    /// Fetch media bytes for a remote machine's image/video via reflexd's authenticated `/api/media`.
+    func fetchMedia(path: String, machine: String) async -> Data? {
+        var comps = URLComponents(url: base.appendingPathComponent("api/media"), resolvingAgainstBaseURL: false)
+        comps?.queryItems = [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "machine", value: machine),
+        ]
+        guard let url = comps?.url else { return nil }
+        var r = URLRequest(url: url)
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.timeoutInterval = 30
+        guard let (data, resp) = try? await URLSession.shared.data(for: r),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        return data
+    }
     func focus(_ pane: String) async { await post("/api/focus", ["pane": pane]) }
     /// Bytes into a pane as typed (herdr pane.send_text): a shared terminal's keys.
     @discardableResult
@@ -355,8 +402,11 @@ final class Store: ObservableObject {
     @Published var peek: ItemInfo?
     /// Latest live permission gate status reported by reflexd.
     @Published private(set) var gateStatus: GateStatusInfo?
+    /// Shared Board & personalized For You feed snapshot.
+    @Published private(set) var feed = FeedSnapshotResponse.empty
 
     private var loop: Task<Void, Never>?
+    private var lastFeedRev = -1
     private var gateSyncedAt = Date.distantPast
     private var lastPending: [PendingInfo] = []
     private var seenItems: Set<Int>?
@@ -422,6 +472,11 @@ final class Store: ObservableObject {
             serverNow = next.now
             if !next.sameContent(as: state) {
                 state = next
+            }
+            let feedRev = next.feed?.rev ?? 0
+            if feedRev != lastFeedRev {
+                lastFeedRev = feedRev
+                Task { [weak self] in await self?.refreshFeed() }
             }
             reconcileStarting(with: next, now: now)
             Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
@@ -557,6 +612,58 @@ final class Store: ObservableObject {
         leaving.formIntersection(s.map(\.pane))
         let next = s.filter { !leaving.contains($0.pane) && closing[$0.pane] == nil }
         if next != stopped { stopped = next }
+    }
+
+    func refreshFeed() async {
+        guard let snap = await Client.local.feed() else { return }
+        lastFeedRev = snap.rev
+        if snap != feed { feed = snap }
+    }
+
+    var inboxBadgeCount: Int {
+        state.inbox.count + (state.feed?.open ?? feed.open)
+    }
+
+    func replyFeed(post: FeedPostInfo, text: String, choiceKey: String? = nil, resolve: Bool = true) {
+        if resolve {
+            feed.forYou.removeAll { $0.id == post.id }
+            feed.open = feed.forYou.count
+            feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        }
+        Task {
+            _ = await Client.local.feedReply(id: post.id, body: text, choiceKey: choiceKey, resolve: resolve)
+            await refreshFeed()
+        }
+    }
+
+    func resolveFeed(_ post: FeedPostInfo, note: String = "") {
+        feed.forYou.removeAll { $0.id == post.id }
+        feed.open = feed.forYou.count
+        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        Task {
+            _ = await Client.local.feedResolve(id: post.id, note: note)
+            await refreshFeed()
+        }
+    }
+
+    func dismissFeed(_ post: FeedPostInfo, lessLikeThis: Bool = false) {
+        feed.forYou.removeAll { $0.id == post.id }
+        feed.open = feed.forYou.count
+        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        Task {
+            _ = await Client.local.feedDismiss(id: post.id, lessLikeThis: lessLikeThis)
+            await refreshFeed()
+        }
+    }
+
+    func snoozeFeed(_ post: FeedPostInfo, minutes: Int = 60) {
+        feed.forYou.removeAll { $0.id == post.id }
+        feed.open = feed.forYou.count
+        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        Task {
+            _ = await Client.local.feedSnooze(id: post.id, minutes: minutes)
+            await refreshFeed()
+        }
     }
 
     /// Off the list now (resumed or dismissed); the core forgets it shortly.

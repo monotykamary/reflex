@@ -63,6 +63,8 @@
 #   reflex id                       this machine's Reflex id
 #   reflex skill install [--on MACHINE]
 #   reflex install                  link this script as ~/.local/bin/reflex
+#   reflex post TITLE [OPTS...]     post a non-blocking update, decision, review, or blocker to the shared board
+#   reflex feed [SUBCOMMAND...]     read your personalized For You feed (for agents and you), reply, or resolve
 #   reflex gate log|deferred|state  inspect persisted permission decisions & deferred actions
 #   reflex permissions [ARGS...]    shortcut for `reflex gate log` (works on remote boxes too)
 #   reflex keys install             this Mac: reflex-keys (the login holder) and its service
@@ -2219,6 +2221,22 @@ gate() {
   esac
 }
 
+feed_cmd() { # feed_cmd post|feed ARGS...
+  _fsub=$1; shift
+  _real_home=$HOME
+  case "$_real_home" in */.reflex/profiles/*/*/home) _real_home=${_real_home%/.reflex/profiles/*/*/home} ;; esac
+  _fsock=${REFLEX_FEED_SOCKET:-"${REFLEX_DATA:-$_real_home/Library/Application Support/Reflex}/feed.sock"}
+  if [ -x "$HERE/reflex-feed.sh" ] && [ -S "$_fsock" ]; then
+    exec "$HERE/reflex-feed.sh" "$_fsub" "$@"
+  fi
+  # Remote Mac or sandbox without local reflexd: forward cleanly over the bus.
+  if [ "$_fsub" = post ]; then
+    ask_home feed 30 -- post --cwd "$PWD" "$@"
+  else
+    ask_home feed 30 -- feed "$@"
+  fi
+}
+
 permissions() {
   case ${1:-} in
     log|list|deferred|state) gate "$@" ;;
@@ -2270,6 +2288,8 @@ case $cmd in
   install) install ;;
   gate) gate "$@" ;;
   permissions) permissions "$@" ;;
+  post) feed_cmd post "$@" ;;
+  feed) feed_cmd feed "$@" ;;
   profile) profile "$@" ;;
   keys) keys "$@" ;;
   ""|-h|--help|help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
