@@ -1985,13 +1985,14 @@ export class FeedRuntime {
       // Cheap local pre-filter + per-pane cooldown: never burn Decisions API calls
       // on routine finished turns ("Tests passed", "Watcher re-armed", etc.) that
       // have zero media, zero questions, and zero heuristic decision/review/signal cues.
+      const hasVisualMedia = media.some((m) => m.kind !== 'file')
       const hasPlausibleSignal =
-        media.length > 0 ||
+        hasVisualMedia ||
         judgments.pDecision >= 4000 ||
         judgments.pReview >= 4000 ||
         judgments.pSignal >= 4000 ||
         turnText.includes('?')
-      const withinCooldown = media.length === 0 && now - rec.lastPassiveDecideAt < PASSIVE_DECIDE_COOLDOWN_MS
+      const withinCooldown = !hasVisualMedia && now - rec.lastPassiveDecideAt < PASSIVE_DECIDE_COOLDOWN_MS
 
       if (!tokenDuplicate && hasPlausibleSignal && !withinCooldown && this.host.enableDecisionModel !== false) {
         rec.lastPassiveDecideAt = now
@@ -2153,16 +2154,18 @@ export class FeedRuntime {
       return {ok: false, reason: 'protected path denied'}
     }
     const cls = FP.classifyMediaExt(norm)
-    if (!cls || (cls.kind !== 'image' && cls.kind !== 'video' && cls.kind !== 'audio')) {
-      return {ok: false, reason: 'only image, video, and audio previews are served'}
+    const readableDoc = FP.isReadableTextExt(norm)
+    if (!cls || (cls.kind !== 'image' && cls.kind !== 'video' && cls.kind !== 'audio' && !readableDoc)) {
+      return {ok: false, reason: 'only image, video, audio, and markdown/text artifacts are served'}
     }
+    const contentType = readableDoc ? `${cls.mime}; charset=utf-8` : cls.mime
     // Allowed if explicitly referenced by any feed post (or reply image) OR inside an active agent cwd / ~/VCS / /tmp.
     const referenced = this.posts.some(
       (post) =>
         post.media.some((m) => m.path === norm && m.machine === machine) ||
         (post.machine === machine && post.replies.some((r) => Array.isArray(r.images) && r.images.includes(norm))),
     )
-    if (referenced) return {ok: true, resolved: norm, mime: cls.mime}
+    if (referenced) return {ok: true, resolved: norm, mime: contentType}
     const home = this.host.home.replace(/\/+$/, '')
     const underTmp = norm.startsWith('/tmp/') || norm.startsWith('/private/tmp/') || norm.startsWith('/var/folders/')
     const underVcs = Boolean(home) && norm.startsWith(`${home}/VCS/`)
@@ -2172,7 +2175,7 @@ export class FeedRuntime {
       return paneMachine(a.pane) === machine && (norm === c || norm.startsWith(`${c}/`))
     })
     if (underTmp || underVcs || underAgentCwd) {
-      return {ok: true, resolved: norm, mime: cls.mime}
+      return {ok: true, resolved: norm, mime: contentType}
     }
     return {ok: false, reason: 'media path outside active workspaces and feed'}
   }
