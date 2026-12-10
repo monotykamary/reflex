@@ -1375,11 +1375,9 @@
         ${
           activeTab === 'agents'
             ? `<button type="button" class="icon-btn" data-new-session aria-label="New or resume session" title="New or resume session"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`
-            : activeTab === 'feed'
-              ? `<button type="button" class="icon-btn" data-refresh-feed aria-label="Refresh feed" title="Refresh feed"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
-              : activeTab === 'desktops'
-                ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
-                : ''
+            : activeTab === 'desktops'
+              ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
+              : ''
         }
       </div>
     </header>`
@@ -2123,52 +2121,323 @@
     return h
   }
 
+  function isMdNoiseDivider(text) {
+    const t = String(text || '').trim()
+    if (!t) return false
+    if (/^[─━═—\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(t)) return true
+    if (/[─━═]{4,}/.test(t)) return true
+    return false
+  }
+
+  function cleanDisplayTitle(rawTitle, body) {
+    const t = String(rawTitle || '').trim()
+    if (t && !isMdNoiseDivider(t)) return t
+    const blocks = parseMdBlocks(body || '')
+    for (const b of blocks) {
+      if (b.type === 'heading' && b.text) return b.text
+      if (b.type === 'list' && b.items[0]?.text) {
+        const s = b.items[0].text
+        return s.length > 96 ? `${s.slice(0, 95)}…` : s
+      }
+      if (b.type === 'paragraph' && b.lines[0]) {
+        const s = b.lines[0].trim()
+        if (s.length >= 6) return s.length > 96 ? `${s.slice(0, 95)}…` : s
+      }
+    }
+    return ''
+  }
+
   function renderInlineMd(raw) {
-    // Escape HTML first, then protect inline code spans before applying emphasis/links.
-    const codes = []
-    let s = esc(raw).replace(/`([^`\n]+)`/g, (_, code) => {
-      const idx = codes.push(`<code class="md-code">${code}</code>`) - 1
-      return `\u0000C${idx}\u0000`
+    // Protect inline code spans and links before applying emphasis (never mangles snake_case).
+    const tokens = []
+    const stash = (html) => {
+      const idx = tokens.push(html) - 1
+      return `\u0000M${idx}\u0000`
+    }
+    let s = esc(raw)
+    s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code class="md-code">${code}</code>`))
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+      stash(`<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
+    )
+    s = s.replace(/\[([^\]]+)\]\((file:\/\/[^\s)]+)\)/g, (_, label, url) =>
+      stash(`<code class="md-code md-file" title="${url}">${label}</code>`),
+    )
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)/g, (m, pre, rawUrl) => {
+      let url = rawUrl
+      let trail = ''
+      while (/[.,;:!?]$/.test(url)) {
+        trail = url.slice(-1) + trail
+        url = url.slice(0, -1)
+      }
+      return `${pre}${stash(`<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)}${trail}`
     })
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>')
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
+    s = s.replace(/(^|[^a-zA-Z0-9])__([^_\n]+)__(?=$|[^a-zA-Z0-9])/g, '$1<strong>$2</strong>')
     s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
-    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, '$1<em>$2</em>')
-    return s.replace(/\u0000C(\d+)\u0000/g, (_, i) => codes[Number(i)] || '')
+    s = s.replace(/(^|[\s(])\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*(?=$|[\s).,!?:;])/g, '$1<em>$2</em>')
+    s = s.replace(/(^|[^a-zA-Z0-9_])_([^_\s][^_\n]*?[^_\s]|[^_\s])_(?=$|[^a-zA-Z0-9_])/g, '$1<em>$2</em>')
+    return s.replace(/\u0000M(\d+)\u0000/g, (_, i) => tokens[Number(i)] || '')
+  }
+
+  function parseMdTableRow(line) {
+    const trimmed = String(line || '').trim()
+    if (!trimmed.includes('|')) return null
+    let s = trimmed
+    if (s.startsWith('|')) s = s.slice(1)
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1)
+    const cells = []
+    let cur = ''
+    let inCode = false
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i]
+      if (ch === '\\' && s[i + 1] === '|') {
+        cur += '|'
+        i++
+        continue
+      }
+      if (ch === '`') {
+        inCode = !inCode
+        cur += ch
+        continue
+      }
+      if (ch === '|' && !inCode) {
+        cells.push(cur.trim())
+        cur = ''
+        continue
+      }
+      cur += ch
+    }
+    cells.push(cur.trim())
+    return cells.length >= 2 ? cells : null
+  }
+
+  function isMdTableSep(line) {
+    const cells = parseMdTableRow(line)
+    if (!cells || cells.length < 2) return false
+    return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()))
+  }
+
+  function parseMdListLine(line) {
+    const expanded = line.replace(/\t/g, '  ')
+    const indentMatch = /^( *)/.exec(expanded)
+    const spaces = indentMatch ? indentMatch[1].length : 0
+    const rest = expanded.slice(spaces)
+    const um = /^[-*•●⏺]\s+(.+)$/.exec(rest)
+    if (um) return {ordered: false, marker: '•', spaces, text: um[1].trim()}
+    const om = /^(\d{1,3})[.)]\s+(.+)$/.exec(rest)
+    if (om) return {ordered: true, marker: `${om[1]}.`, spaces, text: om[2].trim()}
+    return null
+  }
+
+  function isMdHorizontalRule(trimmed) {
+    if (isMdNoiseDivider(trimmed) && trimmed.replace(/\s+/g, '').length >= 3) return true
+    const compact = trimmed.replace(/\s+/g, '')
+    return compact.length >= 3 && (/^-+$/.test(compact) || /^\*+$/.test(compact) || /^_+$/.test(compact))
+  }
+
+  function parseMdBlocks(raw) {
+    const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n')
+    const blocks = []
+    let i = 0
+    while (i < lines.length) {
+      const line = lines[i]
+      const trimmed = line.trim()
+      if (!trimmed) {
+        i++
+        continue
+      }
+      // Fenced code block
+      const fm = /^(```|~~~)(.*)$/.exec(trimmed)
+      if (fm) {
+        const marker = fm[1]
+        const lang = fm[2].trim()
+        const codeLines = []
+        i++
+        while (i < lines.length) {
+          const ct = lines[i].trim()
+          if (ct.startsWith(marker) && ct.slice(marker.length).trim() === '') {
+            i++
+            break
+          }
+          codeLines.push(lines[i])
+          i++
+        }
+        if (codeLines.length) blocks.push({type: 'code', lang, code: codeLines.join('\n')})
+        continue
+      }
+      // Heading (#..######)
+      const hm = /^#{1,6}\s+(.+)$/.exec(trimmed)
+      if (hm) {
+        blocks.push({type: 'heading', text: hm[1].trim()})
+        i++
+        continue
+      }
+      // Horizontal rule
+      if (isMdHorizontalRule(trimmed)) {
+        blocks.push({type: 'rule'})
+        i++
+        continue
+      }
+      // GFM pipe table
+      if (i + 1 < lines.length) {
+        const headers = parseMdTableRow(line)
+        if (headers && isMdTableSep(lines[i + 1])) {
+          i += 2
+          const rows = []
+          while (i < lines.length) {
+            const rt = lines[i].trim()
+            if (!rt || !rt.includes('|') || /^#{1,6}\s+/.test(rt) || /^(```|~~~)/.test(rt)) break
+            if (isMdTableSep(lines[i])) {
+              i++
+              continue
+            }
+            const cells = parseMdTableRow(lines[i])
+            if (!cells) break
+            while (cells.length < headers.length) cells.push('')
+            rows.push(cells.slice(0, headers.length))
+            i++
+          }
+          blocks.push({type: 'table', headers, rows})
+          continue
+        }
+      }
+      // Blockquote
+      if (trimmed === '>' || trimmed.startsWith('> ')) {
+        const qLines = []
+        while (i < lines.length) {
+          const qt = lines[i].trim()
+          if (qt.startsWith('> ')) {
+            qLines.push(qt.slice(2))
+            i++
+          } else if (qt === '>') {
+            qLines.push('')
+            i++
+          } else break
+        }
+        blocks.push({type: 'quote', lines: qLines})
+        continue
+      }
+      // List (unordered or ordered)
+      const firstLi = parseMdListLine(line)
+      if (firstLi) {
+        const ordered = firstLi.ordered
+        const items = []
+        const baseSpaces = firstLi.spaces
+        while (i < lines.length) {
+          const cur = lines[i]
+          const ct = cur.trim()
+          if (!ct) break
+          const li = parseMdListLine(cur)
+          if (li && li.ordered === ordered) {
+            items.push({marker: li.marker, indent: Math.min(3, Math.floor(Math.max(0, li.spaces - baseSpaces) / 2)), text: li.text})
+            i++
+          } else if (
+            items.length > 0 &&
+            !li &&
+            !/^#{1,6}\s+/.test(ct) &&
+            !isMdHorizontalRule(ct) &&
+            !/^(```|~~~)/.test(ct) &&
+            !ct.startsWith('> ') &&
+            !(i + 1 < lines.length && parseMdTableRow(cur) && isMdTableSep(lines[i + 1]))
+          ) {
+            const prevText = items[items.length - 1].text
+            const endsSentence = /[.!?)]$/.test(prevText)
+            const indentedLower = /^ {2,}/.test(cur) && /^[a-z]/.test(ct)
+            if (!endsSentence || indentedLower) {
+              items[items.length - 1].text = `${prevText} ${ct}`
+              i++
+              continue
+            }
+            break
+          } else {
+            break
+          }
+        }
+        blocks.push({type: 'list', ordered, items})
+        continue
+      }
+      // Paragraph
+      const pLines = []
+      while (i < lines.length) {
+        const cur = lines[i]
+        const ct = cur.trim()
+        if (!ct) break
+        if (
+          pLines.length > 0 &&
+          (/^(```|~~~)/.test(ct) ||
+            /^#{1,6}\s+/.test(ct) ||
+            isMdHorizontalRule(ct) ||
+            ct.startsWith('> ') ||
+            parseMdListLine(cur) ||
+            (i + 1 < lines.length && parseMdTableRow(cur) && isMdTableSep(lines[i + 1])))
+        ) {
+          break
+        }
+        pLines.push(ct)
+        i++
+      }
+      if (pLines.length) blocks.push({type: 'paragraph', lines: pLines})
+    }
+    return blocks
   }
 
   function renderFeedMd(raw) {
-    const lines = String(raw || '').split('\n')
-    const out = []
-    let inFence = false
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (trimmed.startsWith('```')) {
-        inFence = !inFence
-        continue
+    const blocks = parseMdBlocks(raw)
+    return blocks
+      .map((b) => {
+        if (b.type === 'heading') {
+          return `<div class="md-h">${renderInlineMd(b.text)}</div>`
+        }
+        if (b.type === 'paragraph') {
+          return `<p class="md-p">${b.lines.map(renderInlineMd).join('<br>')}</p>`
+        }
+        if (b.type === 'list') {
+          const tag = b.ordered ? 'ol' : 'ul'
+          const inner = b.items
+            .map((it) => `<li${it.indent > 0 ? ` style="margin-left:${it.indent * 12}px"` : ''}>${renderInlineMd(it.text)}</li>`)
+            .join('')
+          return `<${tag} class="md-list">${inner}</${tag}>`
+        }
+        if (b.type === 'quote') {
+          return `<blockquote class="md-quote">${b.lines.map(renderInlineMd).join('<br>')}</blockquote>`
+        }
+        if (b.type === 'code') {
+          return `<pre class="md-pre"><code>${esc(b.code)}</code></pre>`
+        }
+        if (b.type === 'table') {
+          const head = `<thead><tr>${b.headers.map((h) => `<th>${renderInlineMd(h)}</th>`).join('')}</tr></thead>`
+          const body = b.rows.length
+            ? `<tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMd(c)}</td>`).join('')}</tr>`).join('')}</tbody>`
+            : ''
+          return `<div class="md-table-wrap"><table class="md-table">${head}${body}</table></div>`
+        }
+        if (b.type === 'rule') {
+          return `<hr class="md-hr">`
+        }
+        return ''
+      })
+      .join('')
+  }
+
+  function renderFeedMdCompact(raw) {
+    const blocks = parseMdBlocks(raw)
+    const lines = []
+    for (const b of blocks.slice(0, 6)) {
+      if (b.type === 'heading') lines.push(`<strong class="md-h-inline">${renderInlineMd(b.text)}</strong>`)
+      else if (b.type === 'paragraph') lines.push(renderInlineMd(b.lines.join(' ')))
+      else if (b.type === 'list') {
+        for (const it of b.items.slice(0, 3)) lines.push(`${esc(it.marker)} ${renderInlineMd(it.text)}`)
+      } else if (b.type === 'quote') lines.push(`│ ${renderInlineMd(b.lines.join(' '))}`)
+      else if (b.type === 'code') {
+        const first = b.code.split('\n').find((l) => l.trim())
+        if (first) lines.push(`<code class="md-code">${esc(first.trim())}</code>`)
+      } else if (b.type === 'table') {
+        const summary = b.headers.filter(Boolean).join(' · ')
+        if (summary) lines.push(`<strong>${renderInlineMd(summary)}</strong>`)
       }
-      if (inFence) {
-        out.push(`<span class="md-fence">${esc(line)}</span>`)
-        continue
-      }
-      const hm = /^#{1,6}\s+(.+)$/.exec(trimmed)
-      if (hm) {
-        out.push(`<strong class="md-h">${renderInlineMd(hm[1])}</strong>`)
-        continue
-      }
-      if (trimmed.startsWith('> ')) {
-        out.push(`<span class="md-quote">${renderInlineMd(trimmed.slice(2))}</span>`)
-        continue
-      }
-      const bm = /^([ \t]*)[-*]\s+(.+)$/.exec(line)
-      if (bm) {
-        out.push(`${esc(bm[1])}• ${renderInlineMd(bm[2])}`)
-        continue
-      }
-      out.push(renderInlineMd(line))
     }
-    return out.join('\n')
+    return lines.join('\n')
   }
 
   function feedKindMeta(kind) {
@@ -2208,7 +2477,7 @@
     audio: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8v8M16 7v10M4 11v2M20 10v4"/></svg>`,
     imageAdd: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`,
     send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    play: `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14z"/></svg>`,
+    play: `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.03 4.29A1 1 0 0 0 7.5 5.14z"/></svg>`,
     pause: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`,
     chevL: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
     chevR: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
@@ -2254,9 +2523,7 @@
       source: post.source,
       resolvedBy: post.resolvedBy,
       expanded: feedExpanded.has(post.id),
-      repliesOpen: feedRepliesOpen.has(post.id),
       sending: feedSending.has(post.id),
-      muted: feedMuted,
       visualCount: visuals.length,
       hasPlayable: visuals.some((m) => m.kind === 'video' || m.kind === 'audio'),
       files: files.map((f) => f.path),
@@ -2490,8 +2757,8 @@
           <button type="submit" class="reel-reply-send" title="${!isOpen || hasVisuals ? 'Send comment (keeps status unchanged)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
 
-    const commentsSheetHtml = repliesOpen
-      ? `<div class="reel-comments-backdrop" data-close-comments="${esc(post.id)}" aria-label="Close comments"></div>
+    const commentsSheetHtml = `<div class="reel-comments-layer" aria-hidden="${!repliesOpen}">
+        <div class="reel-comments-backdrop" data-close-comments="${esc(post.id)}" aria-label="Close comments"></div>
         ${
           activePlayable
             ? `<button type="button" class="reel-sheet-mute${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}" title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`
@@ -2560,10 +2827,11 @@
               </form>
             </div>
           </div>
-        </section>`
-      : ''
+        </section>
+      </div>`
 
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
+    const displayTitle = cleanDisplayTitle(post.title, bodyText)
 
     return `<div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
       <div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
@@ -2575,10 +2843,12 @@
             <span class="reel-age" data-ts="${ts}">${ago(ts)}</span>
           </div>
           ${metaBits ? `<div class="reel-submeta">${metaBits}</div>` : ''}
-          <h3 class="reel-title">${renderInlineMd(post.title || authorName)}</h3>
+          ${displayTitle ? `<h3 class="reel-title">${renderInlineMd(displayTitle)}</h3>` : ''}
           ${
             bodyText
-              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" data-feed-expand="${esc(post.id)}">${renderFeedMd(bodyText)}</div>`
+              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" data-feed-expand="${esc(post.id)}">${
+                  hasVisuals && !expanded ? renderFeedMdCompact(bodyText) : renderFeedMd(bodyText)
+                }</div>`
               : ''
           }
           ${
@@ -2685,7 +2955,6 @@
           ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
           : ''
       }
-      <button type="button" class="reel-top-btn" data-refresh-feed aria-label="Refresh feed" title="Refresh feed"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
     </div>`
   }
 
@@ -2701,6 +2970,49 @@
       btn.setAttribute('aria-label', feedHudHidden ? 'Show HUD' : 'Hide HUD')
       btn.setAttribute('title', feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)')
       btn.innerHTML = feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff
+    }
+  }
+
+  function syncFeedCommentsUi() {
+    const shell = $('shell')
+    const track = shell?.querySelector?.('#feedTrack')
+    syncFeedHudClass()
+    if (!track || typeof track.querySelectorAll !== 'function') {
+      render(true)
+      return
+    }
+    for (const reel of track.querySelectorAll('.reel')) {
+      const pid = reel.dataset?.postId
+      if (!pid) continue
+      const isOpen = feedRepliesOpen.has(pid)
+      reel.classList?.toggle('comments-open', isOpen)
+      const layer = reel.querySelector?.('.reel-comments-layer')
+      if (layer) layer.setAttribute('aria-hidden', String(!isOpen))
+      const tBtn = reel.querySelector?.('.reel-rail [data-reel-thread]')
+      if (tBtn) tBtn.classList?.toggle('active', isOpen)
+      const idx = feedCarouselIdx.get(pid) || 0
+      const draftVal = feedDrafts[feedDraftKey(pid, idx)] ?? feedDrafts[pid] ?? ''
+      for (const inp of reel.querySelectorAll?.('[data-feed-draft]') || []) {
+        if (document.activeElement !== inp) inp.value = draftVal
+      }
+    }
+  }
+
+  function syncFeedMuteUi() {
+    const shell = $('shell')
+    const track = shell?.querySelector?.('#feedTrack')
+    if (!track || typeof track.querySelectorAll !== 'function') {
+      render(true)
+      return
+    }
+    for (const m of track.querySelectorAll('video.feed-video, audio.feed-audio')) {
+      m.muted = feedMuted
+    }
+    for (const btn of track.querySelectorAll('[data-reel-mute]')) {
+      btn.classList?.toggle('active', !feedMuted)
+      btn.setAttribute('title', feedMuted ? 'Unmute (M)' : 'Mute (M)')
+      btn.setAttribute('aria-label', feedMuted ? 'Unmute' : 'Mute')
+      btn.innerHTML = feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn
     }
   }
 
@@ -2776,12 +3088,16 @@
     }, 50)
   }
 
-  function syncReelActiveSlideUi(reel, idx) {
+  function syncReelActiveSlideUi(reel, idx, opts = {}) {
     if (!reel) return
+    const preservePlayback = Boolean(opts.preservePlayback)
     const postId = reel.dataset.postId || ''
     const slides = reel.querySelectorAll?.('.feed-slide') || []
     if (!slides.length) return
     const clamped = Math.max(0, Math.min(slides.length - 1, idx))
+    const prevSlideIdx = reel.dataset.activeSlideIdx !== undefined ? Number(reel.dataset.activeSlideIdx) : -1
+    const slideChanged = prevSlideIdx !== clamped
+    reel.dataset.activeSlideIdx = String(clamped)
     if (postId) feedCarouselIdx.set(postId, clamped)
     const active = slides[clamped]
     const kind = active?.dataset?.slideKind || 'image'
@@ -2808,11 +3124,14 @@
       notesBtn.hidden = cnt <= 0
       if (cnt > 0) notesBtn.textContent = `${cnt} ${cnt === 1 ? 'note' : 'notes'}`
     }
-    const draftInp = reel.querySelector?.('[data-feed-draft]')
-    if (draftInp) {
+    const draftInps = reel.querySelectorAll?.('[data-feed-draft]') || []
+    for (const draftInp of draftInps) {
       const authorName = draftInp.dataset?.authorName || postObj?.authorName || 'Agent'
       const slideObj = visuals[clamped] || {path: active?.dataset?.slidePath || label, displayPath: label}
-      draftInp.placeholder = storyPlaceholderForSlide(authorName, slideObj, clamped, slides.length)
+      const inSheet = Boolean(draftInp.closest?.('.reel-comments-sheet'))
+      draftInp.placeholder = inSheet
+        ? `Add a comment on ${slides.length > 1 ? `${clamped + 1}/${slides.length} · ` : ''}${leaf(slideObj.displayPath || slideObj.label || slideObj.path)}…`
+        : storyPlaceholderForSlide(authorName, slideObj, clamped, slides.length)
       if (document.activeElement !== draftInp) {
         draftInp.value = feedDrafts[feedDraftKey(postId, clamped)] ?? ''
       }
@@ -2837,23 +3156,25 @@
     const overlay = reel.querySelector?.('.reel-overlay')
     if (overlay) overlay.classList.toggle('has-vbar', isPlayable)
 
-    // Pause non-active slide videos/audio; play active video if this reel is active
+    // Pause non-active slide videos/audio; play active video if this reel is active without restarting on UI updates
     const isReelActive = !feedActiveReelId || feedActiveReelId === reel.dataset.reelId
-    slides.forEach((s, i) => {
-      const vid = s.querySelector?.('video')
-      if (vid) {
-        vid.muted = feedMuted
-        if (i === clamped && isReelActive) {
-          if (slides.length > 1) vid.currentTime = 0
-          vid.play?.()?.catch?.(() => {})
-        } else vid.pause?.()
-      }
-      const aud = s.querySelector?.('audio')
-      if (aud) {
-        if (i !== clamped || !isReelActive) aud.pause?.()
-        else aud.muted = feedMuted
-      }
-    })
+    if (!preservePlayback) {
+      slides.forEach((s, i) => {
+        const vid = s.querySelector?.('video')
+        if (vid) {
+          vid.muted = feedMuted
+          if (i === clamped && isReelActive) {
+            if (slides.length > 1 && slideChanged && prevSlideIdx >= 0) vid.currentTime = 0
+            if (vid.paused) vid.play?.()?.catch?.(() => {})
+          } else vid.pause?.()
+        }
+        const aud = s.querySelector?.('audio')
+        if (aud) {
+          if (i !== clamped || !isReelActive) aud.pause?.()
+          else aud.muted = feedMuted
+        }
+      })
+    }
     // Sync bottom hairline scrubber to active slide's current progress
     const seek = reel.querySelector?.('.reel-seek')
     const fill = reel.querySelector?.('[data-reel-vfill]')
@@ -3267,7 +3588,7 @@
             if (chrome) {
               chrome.innerHTML = renderReelChromeHtml(post)
               bindReelInteractions(el)
-              syncReelActiveSlideUi(el, feedCarouselIdx.get(post.id) || 0)
+              syncReelActiveSlideUi(el, feedCarouselIdx.get(post.id) || 0, {preservePlayback: true})
             }
           }
           // Update relative timestamp cleanly in place without touching media or carousel
@@ -4835,7 +5156,7 @@
       if (e.key === 'Escape' && feedRepliesOpen.size > 0) {
         e.preventDefault()
         feedRepliesOpen.clear()
-        render(true)
+        syncFeedCommentsUi()
         return
       }
       if (e.key === 'Escape' && feedHudHidden) {
@@ -4855,7 +5176,7 @@
             feedRepliesOpen.clear()
             feedRepliesOpen.add(pid)
           }
-          render(true)
+          syncFeedCommentsUi()
           return
         }
       }
@@ -4908,9 +5229,7 @@
       }
       if (e.key === 'm' || e.key === 'M') {
         feedMuted = !feedMuted
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        if (track) updateFeedPlayback(track)
-        render(true)
+        syncFeedMuteUi()
         return
       }
       if (e.key === ' ') {
@@ -4925,6 +5244,7 @@
             if (med.tagName === 'AUDIO') {
               feedMuted = false
               med.muted = false
+              syncFeedMuteUi()
             }
             med.play?.()?.catch?.(() => {})
           } else med.pause?.()
@@ -5044,7 +5364,7 @@
           feedMuted = false
           aud.muted = false
           aud.play?.()?.catch?.(() => {})
-          render(true)
+          syncFeedMuteUi()
         } else {
           aud.pause?.()
         }
@@ -5054,9 +5374,7 @@
     const fMute = target.closest('[data-reel-mute]')
     if (fMute) {
       feedMuted = !feedMuted
-      const track = $('shell')?.querySelector?.('#feedTrack')
-      if (track) updateFeedPlayback(track)
-      render(true)
+      syncFeedMuteUi()
       return
     }
     const fExpandMedia = target.closest('[data-reel-expand-media]')
@@ -5077,7 +5395,7 @@
     const fCloseComments = target.closest('[data-close-comments]')
     if (fCloseComments) {
       feedRepliesOpen.clear()
-      render(true)
+      syncFeedCommentsUi()
       return
     }
     const fFocusSheetReply = target.closest('[data-focus-sheet-reply]')
@@ -5095,7 +5413,7 @@
         feedRepliesOpen.clear()
         feedRepliesOpen.add(id)
       }
-      render(true)
+      syncFeedCommentsUi()
       return
     }
     const fExp = target.closest('[data-feed-expand]')

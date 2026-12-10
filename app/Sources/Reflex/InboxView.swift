@@ -49,101 +49,6 @@ final class InboxModel: ObservableObject {
     @Published var maxList: CGFloat = 740
 }
 
-/// Lightweight Markdown renderer for Reels cards: preserves bold, italic,
-/// strikethrough, inline code, links, lists, and blockquotes while keeping
-/// headings (`#`, `##`, `###`) at the exact body font size (never enlarged).
-enum FeedMarkdown {
-    private static let inlineOpts = AttributedString.MarkdownParsingOptions(
-        allowsExtendedAttributes: false,
-        interpretedSyntax: .inlineOnlyPreservingWhitespace,
-        failurePolicy: .returnPartiallyParsedIfPossible
-    )
-
-    static func inline(_ text: String, fontSize: CGFloat = 12.5, onDark: Bool = false) -> AttributedString {
-        var parsed = (try? AttributedString(markdown: text, options: inlineOpts)) ?? AttributedString(text)
-        styleInlineCode(&parsed, fontSize: fontSize, onDark: onDark)
-        return parsed
-    }
-
-    static func body(_ raw: String, fontSize: CGFloat = 12.5, onDark: Bool = false) -> AttributedString {
-        let lines = raw.components(separatedBy: .newlines)
-        var out = AttributedString()
-        var first = true
-        var inFence = false
-
-        func appendLine(_ attr: AttributedString) {
-            if !first { out.append(AttributedString("\n")) }
-            first = false
-            out.append(attr)
-        }
-
-        for rawLine in lines {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                inFence.toggle()
-                continue
-            }
-            if inFence {
-                var codeLine = AttributedString(rawLine)
-                codeLine.font = .system(size: max(10, fontSize - 0.5), design: .monospaced)
-                codeLine.foregroundColor = onDark ? Color.white.opacity(0.92) : .primary
-                codeLine.backgroundColor = onDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.06)
-                appendLine(codeLine)
-                continue
-            }
-            if let heading = stripHeading(trimmed) {
-                var h = inline(heading, fontSize: fontSize, onDark: onDark)
-                h.font = .system(size: fontSize, weight: .semibold)
-                h.foregroundColor = onDark ? .white : .primary
-                appendLine(h)
-                continue
-            }
-            if trimmed.hasPrefix("> ") {
-                var line = AttributedString("│ ")
-                line.foregroundColor = onDark ? Color.white.opacity(0.45) : Color.secondary.opacity(0.55)
-                var q = inline(String(trimmed.dropFirst(2)), fontSize: fontSize, onDark: onDark)
-                q.foregroundColor = onDark ? Color.white.opacity(0.76) : .secondary
-                line.append(q)
-                appendLine(line)
-                continue
-            }
-            appendLine(inline(replaceLeadingBullet(rawLine), fontSize: fontSize, onDark: onDark))
-        }
-        return out
-    }
-
-    private static func styleInlineCode(_ attr: inout AttributedString, fontSize: CGFloat, onDark: Bool) {
-        for run in attr.runs {
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attr[run.range].font = .system(size: max(10, fontSize - 0.5), design: .monospaced)
-                attr[run.range].foregroundColor = onDark ? .white : .primary
-                attr[run.range].backgroundColor = onDark ? Color.white.opacity(0.14) : Color.primary.opacity(0.07)
-            }
-        }
-    }
-
-    private static func stripHeading(_ trimmed: String) -> String? {
-        var hashes = 0
-        for ch in trimmed {
-            if ch == "#" { hashes += 1 } else { break }
-        }
-        guard (1...6).contains(hashes) else { return nil }
-        let idx = trimmed.index(trimmed.startIndex, offsetBy: hashes)
-        guard idx < trimmed.endIndex, trimmed[idx] == " " else { return nil }
-        let rest = trimmed[trimmed.index(after: idx)...].trimmingCharacters(in: .whitespaces)
-        return rest.isEmpty ? nil : rest
-    }
-
-    private static func replaceLeadingBullet(_ line: String) -> String {
-        let indent = line.prefix(while: { $0 == " " || $0 == "\t" })
-        let rest = line.dropFirst(indent.count)
-        if rest.hasPrefix("- ") || rest.hasPrefix("* ") {
-            return String(indent) + "• " + String(rest.dropFirst(2))
-        }
-        return line
-    }
-}
-
 /// The end of an agent's screen, as prose: no rules, prompts, status lines
 /// or hard wraps.
 enum InboxText {
@@ -906,7 +811,7 @@ private struct FeedReelCard: View {
                 // Layer 2: Bottom overlay with title, description, options & reply composer
                 VStack(spacing: 0) {
                     Spacer(minLength: hasMedia ? 80 : 56)
-                    bottomOverlay
+                    bottomOverlay(stageH: stageH)
                 }
                 .opacity(inbox.hudHidden || showComments ? 0 : 1)
                 .allowsHitTesting(!inbox.hudHidden && !showComments)
@@ -1014,25 +919,24 @@ private struct FeedReelCard: View {
                 railButton(symbol: "xmark", label: "Skip", tip: "Dismiss") { onDismiss(false) }
             }
         }
-        .overlay(alignment: .trailing) {
-            if let tip = hoveredTip {
-                Text(tip)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(isCinema ? Color.white : Color.primary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background {
-                        if isCinema { Capsule().fill(Color.black.opacity(0.84)) }
-                        else { Capsule().fill(.regularMaterial) }
-                    }
-                    .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.14), lineWidth: 0.6))
-                    .shadow(color: .black.opacity(isCinema ? 0.36 : 0.12), radius: 6, y: 2)
-                    .offset(x: -48)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func railTooltipPill(_ tip: String) -> some View {
+        Text(tip)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(isCinema ? Color.white : Color.primary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background {
+                if isCinema { Capsule().fill(Color.black.opacity(0.84)) }
+                else { Capsule().fill(.regularMaterial) }
             }
-        }
+            .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.14), lineWidth: 0.6))
+            .shadow(color: .black.opacity(isCinema ? 0.36 : 0.12), radius: 6, y: 2)
+            .allowsHitTesting(false)
+            .transition(.opacity)
     }
 
     private var mediaControlCapsule: some View {
@@ -1057,6 +961,12 @@ private struct FeedReelCard: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .overlay(alignment: .trailing) {
+                    if hoveredTip == muteTip {
+                        railTooltipPill(muteTip)
+                            .offset(x: -40)
+                    }
+                }
                 .onHover { h in
                     withAnimation(Motion.micro) {
                         if h { hoveredTip = muteTip }
@@ -1074,6 +984,12 @@ private struct FeedReelCard: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .overlay(alignment: .trailing) {
+                    if hoveredTip == expTip {
+                        railTooltipPill(expTip)
+                            .offset(x: -40)
+                    }
+                }
                 .onHover { h in
                     withAnimation(Motion.micro) {
                         if h { hoveredTip = expTip }
@@ -1118,6 +1034,12 @@ private struct FeedReelCard: View {
                         .background(Color(red: 0.25, green: 0.45, blue: 0.98), in: Circle())
                         .overlay(Circle().strokeBorder(isCinema ? Color(red: 0.03, green: 0.03, blue: 0.05) : Color.white, lineWidth: 1.5))
                         .offset(x: 2, y: 2)
+                }
+                .overlay(alignment: .trailing) {
+                    if hoveredTip == "Open terminal (⏎)" {
+                        railTooltipPill("Open terminal (⏎)")
+                            .offset(x: -44)
+                    }
                 }
                 Text("Open")
                     .font(.system(size: 9, weight: .semibold))
@@ -1176,6 +1098,12 @@ private struct FeedReelCard: View {
                             .offset(x: 3, y: -3)
                     }
                 }
+                .overlay(alignment: .trailing) {
+                    if isHovered {
+                        railTooltipPill(tip)
+                            .offset(x: -44)
+                    }
+                }
                 Text(label)
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(isCinema ? Color.white : Color.secondary)
@@ -1193,9 +1121,9 @@ private struct FeedReelCard: View {
 
     // MARK: Bottom Overlay (Title/Description · Options · Replies · Composer)
 
-    private var bottomOverlay: some View {
+    private func bottomOverlay(stageH: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            copyBlock
+            copyBlock(stageH: stageH)
                 .padding(.trailing, 54)
 
             if post.status == "open" && !post.options.isEmpty {
@@ -1310,7 +1238,9 @@ private struct FeedReelCard: View {
     }
 
     @ViewBuilder
-    private var copyBlock: some View {
+    private func copyBlock(stageH: CGFloat) -> some View {
+        let displayTitle = FeedMarkdown.displayTitle(post.title, body: post.body)
+        let maxBodyHeight: CGFloat = hasMedia ? 220 : max(320, stageH - 245)
         let content = VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text("@\(post.authorName)")
@@ -1350,38 +1280,32 @@ private struct FeedReelCard: View {
                     .lineLimit(1)
             }
 
-            Text(FeedMarkdown.inline(post.title, fontSize: 14, onDark: isCinema))
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(isCinema ? Color.white : Color.primary)
-                .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 1)
+            if !displayTitle.isEmpty {
+                Text(FeedMarkdown.inline(displayTitle, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: isCinema))
+                    .lineSpacing(2)
+                    .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+                    .padding(.bottom, post.body.isEmpty ? 0 : 4)
+            }
 
             if !post.body.isEmpty {
                 if expanded || !hasMedia {
                     ViewThatFits(in: .vertical) {
-                        Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        FeedMarkdownView(text: post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
 
                         ScrollView {
-                            Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .fixedSize(horizontal: false, vertical: true)
+                            FeedMarkdownView(text: post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
+                                .padding(.trailing, 4)
                         }
-                        .frame(maxHeight: hasMedia ? 220 : 280)
+                        .frame(maxHeight: maxBodyHeight)
                     }
                     .onTapGesture {
                         if hasMedia { withAnimation(Motion.micro) { expanded = false } }
                     }
                 } else {
-                    Text(FeedMarkdown.body(post.body, fontSize: 12.5, onDark: isCinema))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(isCinema ? Color.white.opacity(0.9) : Color.secondary)
+                    Text(FeedMarkdown.compactPreview(post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
+                        .lineSpacing(2)
                         .shadow(color: isCinema ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1699,9 +1623,8 @@ private struct FeedReelCard: View {
                 }
 
                 if !r.body.isEmpty {
-                    Text(FeedMarkdown.inline(r.body, fontSize: 13, onDark: scheme == .dark))
-                        .font(.system(size: 13))
-                        .foregroundStyle(.primary.opacity(0.92))
+                    Text(FeedMarkdown.inline(r.body, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark))
+                        .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -2111,6 +2034,7 @@ private struct LivePromptReelCard: View {
     let open: () -> Void
 
     @ObservedObject private var inbox = InboxModel.shared
+    @Environment(\.colorScheme) private var scheme
     @State private var hoveredTip: String?
 
     private var gist: String { InboxText.gist(item.body) }
@@ -2138,28 +2062,22 @@ private struct LivePromptReelCard: View {
                         }
 
                         if !item.title.isEmpty {
-                            Text(item.title)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(.primary)
+                            Text(FeedMarkdown.inline(item.title, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: scheme == .dark))
+                                .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 2)
+                                .padding(.bottom, 4)
                         }
 
                         if let text = reply ?? (gist.isEmpty ? nil : gist) {
                             ViewThatFits(in: .vertical) {
-                                Text(text)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                FeedMarkdownView(text: text, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark)
 
                                 ScrollView {
-                                    Text(text)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    FeedMarkdownView(text: text, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark)
+                                        .padding(.trailing, 4)
                                 }
-                                .frame(maxHeight: 240)
+                                .frame(maxHeight: 260)
                             }
                         }
                     }
@@ -2219,13 +2137,24 @@ private struct LivePromptReelCard: View {
                                     .frame(width: 36, height: 36)
                                     .background(.regularMaterial, in: Circle())
                                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1.2))
+                                    .overlay(alignment: .trailing) {
+                                        if hoveredTip == "Open terminal (⏎)" {
+                                            askTooltipPill("Open terminal (⏎)")
+                                                .offset(x: -46)
+                                        }
+                                    }
                                 Text("Open")
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(.secondary)
                             }
                         }
                         .buttonStyle(.plain)
-                        .onHover { h in hoveredTip = h ? "Open terminal (⏎)" : nil }
+                        .onHover { h in
+                            withAnimation(Motion.micro) {
+                                if h { hoveredTip = "Open terminal (⏎)" }
+                                else if hoveredTip == "Open terminal (⏎)" { hoveredTip = nil }
+                            }
+                        }
                     }
                     Button(action: dismiss) {
                         VStack(spacing: 3) {
@@ -2235,25 +2164,23 @@ private struct LivePromptReelCard: View {
                                 .frame(width: 36, height: 36)
                                 .background(.regularMaterial, in: Circle())
                                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.85))
+                                .overlay(alignment: .trailing) {
+                                    if hoveredTip == "Dismiss prompt" {
+                                        askTooltipPill("Dismiss prompt")
+                                            .offset(x: -46)
+                                    }
+                                }
                             Text("Skip")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .buttonStyle(.plain)
-                    .onHover { h in hoveredTip = h ? "Dismiss prompt" : nil }
-                }
-                .overlay(alignment: .trailing) {
-                    if let tip = hoveredTip {
-                        Text(tip)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .fixedSize()
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.regularMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
-                            .offset(x: -50)
-                            .allowsHitTesting(false)
+                    .onHover { h in
+                        withAnimation(Motion.micro) {
+                            if h { hoveredTip = "Dismiss prompt" }
+                            else if hoveredTip == "Dismiss prompt" { hoveredTip = nil }
+                        }
                     }
                 }
                 .padding(.trailing, 14)
@@ -2265,5 +2192,19 @@ private struct LivePromptReelCard: View {
         }
         .clipped()
         .animation(Motion.micro, value: inbox.hudHidden)
+    }
+
+    private func askTooltipPill(_ tip: String) -> some View {
+        Text(tip)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+            .allowsHitTesting(false)
+            .transition(.opacity)
     }
 }

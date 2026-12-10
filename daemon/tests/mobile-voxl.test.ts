@@ -1184,10 +1184,11 @@ describe('web client runtime boot smoke tests', () => {
     const shell = els.get('shell')!
     const shellHtml = shell.innerHTML as string
     expect(shellHtml).toContain('Hero cut ready for review')
-    expect(shellHtml).toContain('<strong class="md-h">Summary</strong>')
+    expect(shellHtml).toContain('<strong class="md-h-inline">Summary</strong>')
     expect(shellHtml).toContain('<strong>hero still</strong>')
     expect(shellHtml).toContain('<code class="md-code">cut.mp4</code>')
     expect(shellHtml).toContain('• Light &amp; dark checked')
+    expect(shellHtml).not.toContain('data-refresh-feed')
     expect(shellHtml).not.toContain('data-feed-project')
     expect(shellHtml).toContain('class="reel-feed"')
     expect(shellHtml).toContain('class="reel-rail"')
@@ -1287,7 +1288,25 @@ describe('web client runtime boot smoke tests', () => {
       mediaCount: 3,
     })
 
-    // Clicking comment rail button opens Instagram-style Comments bottom sheet (even with 0 replies)
+    // Clicking comment rail button smoothly toggles .comments-open on the existing reel without rebuilding DOM or restarting media
+    const commentsStageStub = makeStubEl('feedStage')
+    const commentsReelStub = makeStubEl('reel_p_media1')
+    commentsReelStub.dataset.postId = 'p_media1'
+    const commentsLayerStub = makeStubEl('commentsLayer')
+    const commentsRailBtnStub = makeStubEl('railBtn')
+    commentsReelStub.querySelector = (sel: string) => {
+      if (sel === '.reel-comments-layer') return commentsLayerStub
+      if (sel === '.reel-rail [data-reel-thread]') return commentsRailBtnStub
+      return null
+    }
+    const commentsTrackStub = makeStubEl('feedTrack')
+    commentsTrackStub.querySelectorAll = (sel: string) => (sel === '.reel' ? [commentsReelStub] : [])
+    shell.querySelector = (sel: string) => {
+      if (sel === '#feedStage') return commentsStageStub
+      if (sel === '#feedTrack') return commentsTrackStub
+      return null
+    }
+    const writesBeforeComments = shellWrites
     const threadBtn = {
       dataset: {reelThread: 'p_media1'},
       closest(sel: string) {
@@ -1297,6 +1316,10 @@ describe('web client runtime boot smoke tests', () => {
     for (const fn of docListeners.click || []) {
       await fn({target: threadBtn, stopPropagation() {}, preventDefault() {}})
     }
+    expect(shellWrites).toBe(writesBeforeComments)
+    expect(commentsStageStub.classList.contains('comments-open')).toBe(true)
+    expect(commentsReelStub.classList.contains('comments-open')).toBe(true)
+    expect(commentsLayerStub.getAttribute('aria-hidden')).toBe('false')
     expect(currentHtml).toContain('class="reel-comments-sheet"')
     expect(currentHtml).toContain('class="reel-sheet-dock"')
     const closeCommentsBtn = {
@@ -1308,7 +1331,11 @@ describe('web client runtime boot smoke tests', () => {
     for (const fn of docListeners.click || []) {
       await fn({target: closeCommentsBtn, stopPropagation() {}, preventDefault() {}})
     }
-    expect(currentHtml).not.toContain('class="reel-comments-sheet"')
+    expect(shellWrites).toBe(writesBeforeComments)
+    expect(commentsStageStub.classList.contains('comments-open')).toBe(false)
+    expect(commentsReelStub.classList.contains('comments-open')).toBe(false)
+    expect(commentsLayerStub.getAttribute('aria-hidden')).toBe('true')
+    shell.querySelector = () => null
 
     // Clicking quick choice button sends /api/feed/reply with resolve: true
     const choiceBtn = {
