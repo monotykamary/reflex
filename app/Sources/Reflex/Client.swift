@@ -698,6 +698,9 @@ final class Store: ObservableObject {
             if let idx = feed.all.firstIndex(where: { $0.id == post.id }) {
                 feed.all[idx].replies.append(optimistic)
             }
+            if let idx = feed.resolved.firstIndex(where: { $0.id == post.id }) {
+                feed.resolved[idx].replies.append(optimistic)
+            }
         }
         Task {
             _ = await Client.local.feedReply(

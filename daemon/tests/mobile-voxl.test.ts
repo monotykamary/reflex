@@ -1287,6 +1287,29 @@ describe('web client runtime boot smoke tests', () => {
       mediaCount: 3,
     })
 
+    // Clicking comment rail button opens Instagram-style Comments bottom sheet (even with 0 replies)
+    const threadBtn = {
+      dataset: {reelThread: 'p_media1'},
+      closest(sel: string) {
+        return sel === '[data-reel-thread]' ? threadBtn : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: threadBtn, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(currentHtml).toContain('class="reel-comments-sheet"')
+    expect(currentHtml).toContain('class="reel-sheet-dock"')
+    const closeCommentsBtn = {
+      dataset: {closeComments: 'p_media1'},
+      closest(sel: string) {
+        return sel === '[data-close-comments]' ? closeCommentsBtn : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: closeCommentsBtn, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(currentHtml).not.toContain('class="reel-comments-sheet"')
+
     // Clicking quick choice button sends /api/feed/reply with resolve: true
     const choiceBtn = {
       dataset: {feedChoice: 'p_media1', choiceKey: '1', choiceLabel: 'Ship it'},

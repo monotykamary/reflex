@@ -31,6 +31,8 @@ final class InboxModel: ObservableObject {
     @Published var muted = true
     /// Clean viewing mode: hides top chrome, caption/scrim, composer, and action rail.
     @Published var hudHidden = false
+    /// Post ID whose Instagram-style Comments bottom sheet is currently open (nil = closed).
+    @Published var commentsOpenPostId: String? = nil
     /// Keyboard trigger: increments when Space is pressed outside the reply box.
     @Published var playToggleTick = 0
     /// Keyboard trigger: increments when F is pressed to open fullscreen video / image Preview.
@@ -297,11 +299,16 @@ struct InboxView: View {
             } else {
                 replyFocusedPostId = nil
                 model.hudHidden = false
+                model.commentsOpenPostId = nil
             }
         }
         .onChange(of: model.tab) { _, _ in
             replyFocusedPostId = nil
+            model.commentsOpenPostId = nil
             activeReelId = reels.first?.id
+        }
+        .onChange(of: activeReelId) { _, _ in
+            model.commentsOpenPostId = nil
         }
         .onChange(of: reels.map(\.id)) { _, _ in
             syncActiveReel()
@@ -373,7 +380,8 @@ struct InboxView: View {
     // MARK: Floating Adaptive Header & Empty Stage
 
     private var floatingHeader: some View {
-        let hideChrome = model.hudHidden && !reels.isEmpty
+        let commentsOpen = model.commentsOpenPostId != nil
+        let hideChrome = (model.hudHidden || commentsOpen) && !reels.isEmpty
         return HStack(spacing: 6) {
             HStack(spacing: 2) {
                 ForEach(InboxTab.allCases) { t in
@@ -444,7 +452,7 @@ struct InboxView: View {
                 .allowsHitTesting(!hideChrome)
             }
 
-            if !reels.isEmpty {
+            if !reels.isEmpty && !commentsOpen {
                 Button {
                     withAnimation(Motion.micro) {
                         replyFocusedPostId = nil
@@ -495,6 +503,7 @@ struct InboxView: View {
         .padding(.top, 15)
         .padding(.bottom, 10)
         .animation(Motion.micro, value: model.hudHidden)
+        .animation(Motion.micro, value: model.commentsOpenPostId)
     }
 
     private func headerMiniBtn(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -547,6 +556,10 @@ struct InboxView: View {
                 replyFocusedPostId = nil
                 return .handled
             }
+            if model.commentsOpenPostId != nil {
+                withAnimation(Motion.spring) { model.commentsOpenPostId = nil }
+                return .handled
+            }
             if model.hudHidden {
                 withAnimation(Motion.micro) { model.hudHidden = false }
                 return .handled
@@ -584,8 +597,14 @@ struct InboxView: View {
             withAnimation(Motion.micro) { model.hudHidden.toggle() }
         case "f":
             model.expandMediaTick += 1
+        case "c":
+            if case .post(let p) = currentReel {
+                withAnimation(Motion.spring) {
+                    model.commentsOpenPostId = model.commentsOpenPostId == p.id ? nil : p.id
+                }
+            }
         case "r":
-            if case .post(let p) = currentReel, p.status == "open" {
+            if case .post(let p) = currentReel {
                 if model.hudHidden {
                     withAnimation(Motion.micro) { model.hudHidden = false }
                 }
@@ -660,9 +679,9 @@ private struct FeedReelCard: View {
 
     @ObservedObject private var inbox = InboxModel.shared
     @StateObject private var mediaCtrl = ReelMediaController()
+    @Environment(\.colorScheme) private var scheme
     @State private var slideIndex = 0
     @State private var expanded = false
-    @State private var showReplies = false
     @State private var slideDrafts: [String: String] = [:]
     @State private var slideAttachments: [String: [Attachment]] = [:]
     @State private var dropTargeted = false
@@ -670,6 +689,8 @@ private struct FeedReelCard: View {
     @State private var sentBanner: String?
     @State private var sentBannerTask: Task<Void, Never>?
     @State private var hoveredTip: String?
+
+    private var showComments: Bool { inbox.commentsOpenPostId == post.id }
 
     private var hasMedia: Bool { !post.visualMedia.isEmpty }
 
@@ -782,8 +803,8 @@ private struct FeedReelCard: View {
         }
     }
 
-    private var ago: String {
-        let s = max(0, (now - post.updatedAt) / 1000)
+    private func agoString(_ tsMs: Int) -> String {
+        let s = max(0, (now - tsMs) / 1000)
         if s < 5 { return "now" }
         if s < 60 { return "\(s)s" }
         if s < 3600 { return "\(s / 60)m" }
@@ -791,59 +812,142 @@ private struct FeedReelCard: View {
         return "\(s / 86400)d"
     }
 
+    private var ago: String { agoString(post.updatedAt) }
+
     var body: some View {
-        ZStack {
-            // Layer 1: Full-bleed media carousel or adaptive ambient backdrop
-            // Hosted inside Color.clear.overlay so scaledToFill media can never expand
-            // the ZStack past the reel frame and shift HUD edge padding.
-            Color.clear
-                .overlay {
-                    if hasMedia {
-                        FeedReelMediaStage(
-                            media: post.visualMedia,
-                            slideIndex: $slideIndex,
-                            isActive: isActive,
-                            paused: replyFocus.wrappedValue == post.id || expanded || showReplies,
-                            repliedSlides: repliedSlides,
-                            controller: mediaCtrl
+        GeometryReader { geo in
+            let stageH = max(480, geo.size.height)
+            let sheetH = round(stageH * (hasMedia ? 0.62 : 0.72))
+            let previewAreaH = stageH - sheetH
+
+            ZStack {
+                // Dark stage backdrop when Instagram Comments split-view shrinks the media preview
+                if showComments {
+                    (isCinema ? Color(red: 0.04, green: 0.04, blue: 0.055) : Color.black.opacity(scheme == .dark ? 0.42 : 0.16))
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(Motion.spring) {
+                                replyFocus.wrappedValue = nil
+                                inbox.commentsOpenPostId = nil
+                            }
+                        }
+                }
+
+                // Layer 1: Live media stage — smoothly shrinks into a centered rounded preview
+                // card above the Instagram Comments sheet while keeping playback uninterrupted.
+                VStack(spacing: 0) {
+                    Color.clear
+                        .overlay {
+                            if hasMedia {
+                                FeedReelMediaStage(
+                                    media: post.visualMedia,
+                                    slideIndex: $slideIndex,
+                                    isActive: isActive,
+                                    paused: replyFocus.wrappedValue == post.id || expanded || showComments,
+                                    repliedSlides: repliedSlides,
+                                    controller: mediaCtrl
+                                )
+                            } else {
+                                ReelBackdrop(kind: post.kind)
+                            }
+                        }
+                        .frame(
+                            width: showComments && hasMedia ? min(geo.size.width - 110, round((previewAreaH - 22) * 0.78)) : geo.size.width,
+                            height: showComments ? max(120, previewAreaH - 22) : stageH
                         )
-                    } else {
-                        ReelBackdrop(kind: post.kind)
+                        .clipShape(RoundedRectangle(cornerRadius: showComments ? 16 : 0, style: .continuous))
+                        .overlay {
+                            if showComments && hasMedia {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .shadow(color: .black.opacity(showComments ? 0.45 : 0), radius: 14, y: 6)
+                        .padding(.top, showComments ? 12 : 0)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if showComments {
+                                withAnimation(Motion.spring) {
+                                    replyFocus.wrappedValue = nil
+                                    inbox.commentsOpenPostId = nil
+                                }
+                            }
+                        }
+                    if showComments {
+                        Spacer(minLength: 0)
                     }
                 }
-                .clipped()
+                .frame(width: geo.size.width, height: stageH, alignment: .top)
+                .overlay(alignment: .topTrailing) {
+                    if showComments && activeIsPlayable {
+                        Button {
+                            inbox.muted.toggle()
+                            mediaCtrl.setMuted(inbox.muted)
+                        } label: {
+                            Image(systemName: inbox.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    inbox.muted ? Color.black.opacity(0.66) : Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.9),
+                                    in: Circle()
+                                )
+                                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.top, max(16, previewAreaH - 40))
+                        .help(inbox.muted ? "Unmute (M)" : "Mute (M)")
+                        .transition(.opacity)
+                    }
+                }
 
-            // Layer 2: Bottom overlay with title, description, options, thread & reply composer
-            VStack(spacing: 0) {
-                Spacer(minLength: hasMedia ? 80 : 56)
-                bottomOverlay
-            }
-            .opacity(inbox.hudHidden ? 0 : 1)
-            .allowsHitTesting(!inbox.hudHidden)
+                // Layer 2: Bottom overlay with title, description, options & reply composer
+                VStack(spacing: 0) {
+                    Spacer(minLength: hasMedia ? 80 : 56)
+                    bottomOverlay
+                }
+                .opacity(inbox.hudHidden || showComments ? 0 : 1)
+                .allowsHitTesting(!inbox.hudHidden && !showComments)
 
-            // Layer 3: Right-side overlaid TikTok / Reels action rail (+ compact Sound/Fullscreen controls)
-            VStack {
-                Spacer()
-                rightActionRail
-                    .padding(.trailing, 14)
-                    .padding(.bottom, post.status == "open" ? 66 : 52)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .opacity(inbox.hudHidden ? 0 : 1)
-            .allowsHitTesting(!inbox.hudHidden)
-
-            // Layer 4: TikTok / Instagram / Facebook bottom-edge hairline scrubber
-            if activeIsPlayable {
+                // Layer 3: Right-side overlaid TikTok / Reels action rail (+ compact Sound/Fullscreen controls)
                 VStack {
                     Spacer()
-                    ReelScrubBar(controller: mediaCtrl, onDark: isCinema)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 3)
+                    rightActionRail
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 66)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .opacity(inbox.hudHidden || showComments ? 0 : 1)
+                .allowsHitTesting(!inbox.hudHidden && !showComments)
+
+                // Layer 4: TikTok / Instagram / Facebook bottom-edge hairline scrubber
+                if activeIsPlayable && !showComments {
+                    VStack {
+                        Spacer()
+                        ReelScrubBar(controller: mediaCtrl, onDark: isCinema)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 3)
+                    }
+                }
+
+                // Layer 5: Instagram-style Comments Bottom Sheet
+                if showComments {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        instagramCommentsSheet
+                            .frame(width: geo.size.width, height: sheetH)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
                 }
             }
+            .frame(width: geo.size.width, height: stageH)
+            .clipped()
+            .animation(Motion.micro, value: inbox.hudHidden)
+            .animation(Motion.spring, value: showComments)
         }
-        .clipped()
-        .animation(Motion.micro, value: inbox.hudHidden)
         .onChange(of: inbox.playToggleTick) { _, _ in
             guard isActive, activeIsPlayable else { return }
             mediaCtrl.togglePlay()
@@ -858,20 +962,19 @@ private struct FeedReelCard: View {
             withAnimation(Motion.micro) { slideIndex = next }
         }
         .onChange(of: inbox.pasteImagesTick) { _, _ in
-            guard isActive, post.status == "open", !inbox.pendingPasteImages.isEmpty else { return }
+            guard isActive, !inbox.pendingPasteImages.isEmpty else { return }
             let imgs = inbox.pendingPasteImages
             inbox.pendingPasteImages = []
             appendAttachments(imgs)
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { _ in
-            guard post.status == "open" else { return false }
             let imgs = Attachments.read(NSPasteboard(name: .drag))
             guard !imgs.isEmpty else { return false }
             appendAttachments(imgs)
             return true
         }
         .overlay {
-            if dropTargeted && post.status == "open" {
+            if dropTargeted {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color(red: 0.25, green: 0.45, blue: 0.98), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -893,19 +996,15 @@ private struct FeedReelCard: View {
             if !post.authorPane.isEmpty {
                 railAvatarButton
             }
-            if post.status == "open" || !post.replies.isEmpty {
-                railButton(
-                    symbol: "bubble.right.fill",
-                    label: post.replies.isEmpty ? "Reply" : "\(post.replies.count)",
-                    tip: post.replies.isEmpty ? "Focus reply (R)" : "Toggle replies (\(post.replies.count))",
-                    badge: post.replies.isEmpty ? nil : post.replies.count,
-                    active: showReplies
-                ) {
-                    if post.replies.isEmpty {
-                        replyFocus.wrappedValue = post.id
-                    } else {
-                        withAnimation(Motion.micro) { showReplies.toggle() }
-                    }
+            railButton(
+                symbol: "bubble.right.fill",
+                label: post.replies.isEmpty ? "Reply" : "\(post.replies.count)",
+                tip: post.replies.isEmpty ? "Comments (C)" : "Comments (\(post.replies.count)) · C",
+                badge: post.replies.isEmpty ? nil : post.replies.count,
+                active: showComments
+            ) {
+                withAnimation(Motion.spring) {
+                    inbox.commentsOpenPostId = showComments ? nil : post.id
                 }
             }
             if post.status == "open" {
@@ -1155,86 +1254,6 @@ private struct FeedReelCard: View {
                 .padding(.trailing, 54)
             }
 
-            if showReplies && !post.replies.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Replies (\(post.replies.count))")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isCinema ? Color.white.opacity(0.82) : Color.secondary)
-                        Spacer()
-                        Button {
-                            withAnimation(Motion.micro) { showReplies = false }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(isCinema ? Color.white.opacity(0.7) : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(post.replies) { r in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 5) {
-                                        Text(r.authorLabel)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(isCinema ? Color.white : Color.primary)
-                                        if let refLabel = replyStoryLabel(r) {
-                                            Button {
-                                                jumpToReplyStory(r)
-                                            } label: {
-                                                Text(refLabel)
-                                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                                    .foregroundStyle(isCinema ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.22, green: 0.44, blue: 0.96))
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                                    .background(
-                                                        Color(red: 0.25, green: 0.45, blue: 0.98).opacity(isCinema ? 0.22 : 0.12),
-                                                        in: Capsule()
-                                                    )
-                                            }
-                                            .buttonStyle(.plain)
-                                            .help("Jump to \(refLabel)")
-                                        }
-                                    }
-                                    if !r.body.isEmpty {
-                                        Text(FeedMarkdown.inline(r.body, fontSize: 11.5, onDark: isCinema))
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
-                                    }
-                                    if let imgs = r.images, !imgs.isEmpty {
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 5) {
-                                                ForEach(imgs, id: \.self) { imgPath in
-                                                    FeedReplyImageThumb(path: imgPath, machine: post.machine)
-                                                }
-                                            }
-                                        }
-                                        .padding(.top, 2)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 130)
-                }
-                .padding(10)
-                .background {
-                    if isCinema {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.84))
-                    } else {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial)
-                    }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(isCinema ? Color.white.opacity(0.18) : Color.primary.opacity(0.12), lineWidth: 0.7)
-                )
-                .padding(.trailing, 54)
-            }
-
             if let banner = sentBanner {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.circle.fill")
@@ -1252,55 +1271,22 @@ private struct FeedReelCard: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if post.status == "open" {
-                if !currentAttachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(currentAttachments) { att in
-                                ZStack(alignment: .topTrailing) {
-                                    Image(nsImage: att.thumb)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 42, height: 42)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(isCinema ? Color.white.opacity(0.28) : Color.primary.opacity(0.16), lineWidth: 0.8)
-                                        )
-                                    Button {
-                                        removeAttachment(att.id)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 7.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 15, height: 15)
-                                            .background(Color.black.opacity(0.82), in: Circle())
-                                            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .offset(x: 4, y: -4)
-                                    .help("Remove image")
-                                }
-                                .padding(.top, 4).padding(.trailing, 4)
-                            }
-                        }
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                replyComposer
-            } else if let by = post.resolvedBy {
+            if post.status != "open", let by = post.resolvedBy {
                 HStack(spacing: 5) {
                     Image(systemName: post.status == "resolved" ? "checkmark.circle.fill" : "minus.circle")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(post.status == "resolved" ? Tone.done : (isCinema ? Color.white.opacity(0.6) : Color.secondary))
                     Text("\(post.status.capitalized) by \(by)")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isCinema ? Color.white.opacity(0.82) : Color.secondary)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.84) : Color.secondary)
                 }
-                .padding(.horizontal, 11).padding(.vertical, 6)
+                .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(isCinema ? Color.black.opacity(0.62) : Color.primary.opacity(0.06), in: Capsule())
                 .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.16) : Color.primary.opacity(0.1), lineWidth: 0.6))
             }
+
+            attachmentPreviewStrip(onDark: isCinema)
+            replyComposer(inSheet: false)
         }
         .padding(.horizontal, 16)
         .padding(.top, isCinema ? 56 : 24)
@@ -1466,7 +1452,7 @@ private struct FeedReelCard: View {
 
                         if currentSlideRepliesCount > 0 {
                             Button {
-                                withAnimation(Motion.micro) { showReplies.toggle() }
+                                withAnimation(Motion.spring) { inbox.commentsOpenPostId = post.id }
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: "bubble.right.fill")
@@ -1511,32 +1497,317 @@ private struct FeedReelCard: View {
         }
     }
 
-    private var replyComposer: some View {
+    // MARK: Instagram-Style Comments Bottom Sheet
+
+    private var instagramCommentsSheet: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 22,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 22,
+            style: .continuous
+        )
+        return VStack(spacing: 0) {
+            // Grabber & centered title header
+            VStack(spacing: 8) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.24))
+                    .frame(width: 36, height: 4)
+                    .padding(.top, 9)
+
+                ZStack {
+                    HStack(spacing: 5) {
+                        Text("Comments")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(.primary)
+                        if !post.replies.isEmpty {
+                            Text("\(post.replies.count)")
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        if post.status != "open" {
+                            HStack(spacing: 4) {
+                                Image(systemName: post.status == "resolved" ? "checkmark.circle.fill" : "minus.circle")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(post.status == "resolved" ? Tone.done : .secondary)
+                                Text(post.status.capitalized)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        Spacer()
+                        Button {
+                            withAnimation(Motion.spring) {
+                                replyFocus.wrappedValue = nil
+                                inbox.commentsOpenPostId = nil
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .background(Color.primary.opacity(0.07), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Close comments (Esc)")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
+
+            Divider().opacity(0.45)
+
+            // Scrollable comment rows
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if post.replies.isEmpty {
+                        VStack(spacing: 6) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.system(size: 24, weight: .light))
+                                .foregroundStyle(.secondary.opacity(0.7))
+                            Text("No comments yet")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text("Add a note, follow-up, or reference image below.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 46)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(post.replies) { r in
+                                instagramCommentRow(r)
+                                    .id(r.id)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                }
+                .onChange(of: post.replies.count) { _, _ in
+                    if let lastId = post.replies.last?.id {
+                        withAnimation(Motion.micro) { proxy.scrollTo(lastId, anchor: .bottom) }
+                    }
+                }
+            }
+
+            Divider().opacity(0.45)
+
+            // Docked Instagram-style bottom comment bar
+            VStack(alignment: .leading, spacing: 7) {
+                if let banner = sentBanner {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Tone.done)
+                        Text(banner)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                    .transition(.opacity)
+                }
+                attachmentPreviewStrip(onDark: false)
+                HStack(alignment: .bottom, spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.18))
+                        Text("Y")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.25, green: 0.45, blue: 0.98))
+                    }
+                    .frame(width: 30, height: 30)
+                    .padding(.bottom, 2)
+
+                    replyComposer(inSheet: true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .background {
+            shape.fill(.regularMaterial)
+                .overlay(shape.fill(scheme == .dark ? Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.84) : Color.white.opacity(0.74)))
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.32), radius: 22, y: -4)
+    }
+
+    private func instagramCommentRow(_ r: FeedReplyInfo) -> some View {
+        let isUser = r.author == "user"
+        let isPostAuthor = !isUser && !post.authorPane.isEmpty && r.author == post.authorPane
+        return HStack(alignment: .top, spacing: 10) {
+            if isUser {
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.18))
+                    Text("Y")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.25, green: 0.45, blue: 0.98))
+                }
+                .frame(width: 30, height: 30)
+            } else {
+                HarnessLogo(harness: post.authorKind, size: 18, tile: true)
+                    .frame(width: 30, height: 30)
+                    .background(Color.primary.opacity(0.08), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(r.authorLabel)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(agoString(r.at))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    if isPostAuthor {
+                        Text("Author")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                    }
+                    if let refLabel = replyStoryLabel(r) {
+                        Button {
+                            jumpToReplyStory(r)
+                        } label: {
+                            Text(refLabel)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(red: 0.25, green: 0.45, blue: 0.98))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.13), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Jump to \(refLabel)")
+                    }
+                }
+
+                if !r.body.isEmpty {
+                    Text(FeedMarkdown.inline(r.body, fontSize: 13, onDark: scheme == .dark))
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let imgs = r.images, !imgs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(imgs, id: \.self) { imgPath in
+                                FeedReplyImageThumb(path: imgPath, machine: post.machine)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
+                Button("Reply") {
+                    replyFocus.wrappedValue = post.id
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentPreviewStrip(onDark: Bool) -> some View {
+        if !currentAttachments.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(currentAttachments) { att in
+                        ZStack(alignment: .topTrailing) {
+                            Image(nsImage: att.thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 42, height: 42)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(onDark ? Color.white.opacity(0.28) : Color.primary.opacity(0.16), lineWidth: 0.8)
+                                )
+                            Button {
+                                removeAttachment(att.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 15, height: 15)
+                                    .background(Color.black.opacity(0.82), in: Circle())
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 4, y: -4)
+                            .help("Remove image")
+                        }
+                        .padding(.top, 4).padding(.trailing, 4)
+                    }
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    private func replyComposer(inSheet: Bool) -> some View {
+        let onDark = !inSheet && isCinema
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let canSend = (!trimmed.isEmpty || !currentAttachments.isEmpty) && !copyingImages
-        return HStack(alignment: .bottom, spacing: 7) {
-            Button(action: pickImages) {
-                Image(systemName: "photo.badge.plus")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isCinema ? Color.white.opacity(0.76) : Color.secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Circle())
+        let defaultResolve = !inSheet && !hasMedia && post.status == "open"
+        let placeholderText: String = {
+            if inSheet {
+                if let item = activeMedia {
+                    let name = (item.displayPath as NSString).lastPathComponent
+                    return post.visualMedia.count > 1
+                        ? "Add a comment on \(slideIndex + 1)/\(post.visualMedia.count) · \(name)…"
+                        : "Add a comment on \(name)…"
+                }
+                return "Add a comment for \(post.authorName)…"
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .disabled(copyingImages)
-            .help("Attach image (or ⌘V / drag & drop)")
+            return storyPromptLabel
+        }()
+        return HStack(alignment: .bottom, spacing: 7) {
+            if !inSheet {
+                Button(action: pickImages) {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(onDark ? Color.white.opacity(0.76) : Color.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .disabled(copyingImages)
+                .help("Attach image (or ⌘V / drag & drop)")
+            }
 
             TextField(
                 "",
                 text: draftBinding,
-                prompt: Text(storyPromptLabel)
-                    .foregroundColor(isCinema ? .white.opacity(0.55) : .secondary.opacity(0.72)),
+                prompt: Text(placeholderText)
+                    .foregroundColor(onDark ? .white.opacity(0.55) : .secondary.opacity(0.72)),
                 axis: .vertical
             )
             .textFieldStyle(.plain)
             .font(.system(size: 12.5))
-            .foregroundStyle(isCinema ? Color.white : Color.primary)
+            .foregroundStyle(onDark ? Color.white : Color.primary)
             .lineLimit(1...4)
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1552,21 +1823,36 @@ private struct FeedReelCard: View {
                     }
                     return .handled
                 }
-                sendDraft(resolveNow: !hasMedia || press.modifiers.contains(.command))
+                let shouldResolve = defaultResolve || (post.status == "open" && press.modifiers.contains(.command))
+                sendDraft(resolveNow: shouldResolve)
                 return .handled
             }
-            .onSubmit { sendDraft(resolveNow: !hasMedia) }
+            .onSubmit { sendDraft(resolveNow: defaultResolve) }
 
-            Button { sendDraft(resolveNow: !hasMedia) } label: {
+            if inSheet {
+                Button(action: pickImages) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .disabled(copyingImages)
+                .help("Attach image (or ⌘V / drag & drop)")
+            }
+
+            Button { sendDraft(resolveNow: defaultResolve) } label: {
                 Group {
                     if copyingImages {
-                        ProgressView().controlSize(.mini).tint(isCinema ? .white : .primary)
+                        ProgressView().controlSize(.mini).tint(onDark ? .white : .primary)
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 20))
                             .foregroundStyle(
                                 !canSend
-                                    ? (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
+                                    ? (onDark ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
                                     : Color(red: 0.25, green: 0.45, blue: 0.98)
                             )
                     }
@@ -1577,20 +1863,20 @@ private struct FeedReelCard: View {
             .fixedSize()
             .disabled(!canSend)
             .help(
-                hasMedia
-                    ? "Send note on \(post.visualMedia.count > 1 ? "\(slideIndex + 1)/\(post.visualMedia.count) · " : "")\(activeShortName) (keeps open; ⌘⏎ to resolve)"
-                    : "Send reply to \(post.authorName) and resolve"
+                defaultResolve
+                    ? "Send reply to \(post.authorName) and resolve"
+                    : "Send comment to \(post.authorName) (keeps status unchanged)"
             )
         }
-        .padding(.leading, 9).padding(.trailing, 7).padding(.vertical, 5.5)
+        .padding(.leading, inSheet ? 13 : 9).padding(.trailing, 7).padding(.vertical, 5.5)
         .background(
-            isCinema ? Color.black.opacity(0.76) : Color.primary.opacity(0.06),
+            onDark ? Color.black.opacity(0.76) : Color.primary.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
-                    isCinema
+                    onDark
                         ? Color.white.opacity(replyFocus.wrappedValue == post.id ? 0.45 : 0.22)
                         : Color.primary.opacity(replyFocus.wrappedValue == post.id ? 0.28 : 0.12),
                     lineWidth: 0.85

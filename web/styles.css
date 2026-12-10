@@ -3376,6 +3376,360 @@ html.feed-mode #feedTop {
   background: rgba(10, 10, 16, 0.78);
 }
 
+/* Instagram-style Comments Bottom Sheet + Shrunk Rounded Media Preview */
+.feed-stage.comments-open .reel-header {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reel .reel-media {
+  transition: height 0.28s var(--out), width 0.28s var(--out), top 0.28s var(--out), left 0.28s var(--out), border-radius 0.28s var(--out), transform 0.28s var(--out);
+}
+
+.reel.comments-open {
+  background: #0a0a0e;
+}
+
+.reel.comments-open.adaptive {
+  background: color-mix(in srgb, var(--bg) 88%, #000000);
+}
+
+.reel.comments-open .reel-rail,
+.reel.comments-open .reel-overlay,
+.reel.comments-open .reel-vbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reel.comments-open.has-media .reel-media {
+  top: calc(env(safe-area-inset-top) + 12px);
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  width: min(62%, 250px);
+  height: calc(35% - 16px);
+  transform: translateX(-50%);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  z-index: 5;
+}
+
+.reel.comments-open.text-only .reel-media {
+  opacity: 0.45;
+}
+
+.reel-comments-backdrop {
+  position: absolute;
+  inset: 0 0 62% 0;
+  z-index: 6;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.reel-sheet-mute {
+  position: absolute;
+  right: 16px;
+  top: calc(36% - 42px);
+  z-index: 8;
+  width: 30px;
+  height: 30px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  pointer-events: auto;
+}
+
+.reel-sheet-mute.active {
+  background: var(--blue);
+}
+
+.reel-sheet-mute svg {
+  width: 14px;
+  height: 14px;
+}
+
+.reel-comments-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 63%;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px 22px 0 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.42);
+  color: var(--ink);
+  pointer-events: auto;
+  animation: sheetSlideUp 0.24s var(--out);
+}
+
+.reel.text-only .reel-comments-sheet {
+  height: 74%;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.reel-sheet-top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 9px 14px 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.reel-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--line);
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.reel-sheet-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reel-sheet-spacer {
+  width: 26px;
+}
+
+.reel-sheet-status {
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: capitalize;
+  color: var(--ink2);
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: var(--raise);
+}
+
+.reel-sheet-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.reel-sheet-title em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ink3);
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reel-sheet-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  background: var(--raise);
+  color: var(--ink2);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.reel-comments-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.reel-comments-empty {
+  margin: auto;
+  text-align: center;
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reel-comments-empty b {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.reel-comments-empty span {
+  font-size: 12.5px;
+  color: var(--ink3);
+}
+
+.ig-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ig-av {
+  width: 30px;
+  height: 30px;
+  border-radius: 99px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ig-av.user {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: var(--blue);
+}
+
+.ig-av.agent {
+  background: var(--raise);
+  border: 1px solid var(--hair);
+  color: var(--ink);
+}
+
+.ig-av.agent .hlogo {
+  width: 20px;
+  height: 20px;
+}
+
+.ig-comment-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ig-comment-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.ig-comment-head b {
+  font-weight: 680;
+  color: var(--ink);
+}
+
+.ig-comment-age {
+  font-size: 11.5px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ig-comment-badge {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--ink2);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--raise);
+}
+
+.ig-comment-text {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ig-comment-text .md-code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.ig-comment-reply {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink3);
+}
+
+.ig-comment-reply:hover {
+  color: var(--ink);
+}
+
+.reel-sheet-dock {
+  flex: none;
+  border-top: 1px solid var(--hair);
+  padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface);
+}
+
+.reel-sheet-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reel-reply-form.sheet-form {
+  flex: 1;
+  background: var(--raise);
+  border-color: var(--line);
+  padding: 4px 5px 4px 13px;
+}
+
+.reel-reply-form.sheet-form .reel-reply-input {
+  color: var(--ink);
+}
+
+.reel-reply-form.sheet-form .reel-reply-input::placeholder {
+  color: var(--ink3);
+}
+
+.reel-reply-form.sheet-form .reel-reply-attach {
+  color: var(--ink2);
+}
+
+.reel-comments-sheet .feed-reply-ref {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+
+.reel-comments-sheet .feed-reply-img {
+  width: 52px;
+  height: 52px;
+  border-color: var(--line);
+}
+
+.reel-comments-sheet .reel-attach-item img {
+  border-color: var(--line);
+}
+
 /* Right-side TikTok / Reels action rail */
 .reel-rail {
   position: absolute;
