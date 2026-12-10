@@ -1193,6 +1193,12 @@ describe('web client runtime boot smoke tests', () => {
     expect(shellHtml).toContain('class="reel-rail"')
     expect(shellHtml).toContain('class="reel-overlay"')
     expect(shellHtml).toContain('class="reel-stories"')
+    expect(shellHtml).toContain('class="reel-mtools-cap"')
+    expect(shellHtml).toContain('class="reel-file-chip reel-media-chip"')
+    expect(shellHtml).toContain('data-toggle-hud')
+    expect(shellHtml).toContain('placeholder="Reply on 1/3 · hero.png…"')
+    expect(shellHtml).not.toContain('class="reel-media-pill"')
+    expect(shellHtml).not.toContain('class="reel-media-tools"')
     expect(shellHtml).not.toContain('class="reel-cnav')
     expect(shellHtml).not.toContain('class="feed-dots"')
     expect(shellHtml).toContain('class="feed-carousel"')
@@ -1221,7 +1227,65 @@ describe('web client runtime boot smoke tests', () => {
     await new Promise((r) => setTimeout(r, 25))
     expect(shellWrites).toBe(0)
 
-    // Clicking quick choice button sends /api/feed/reply
+    // Hide HUD toggle button + H / Escape shortcuts toggle .hud-hidden without rebuilding DOM
+    els.get('mediaLightbox')!.hidden = true
+    const hudStageStub = makeStubEl('feedStage')
+    const hudBtnStub = makeStubEl('hudBtn')
+    shell.querySelector = (sel: string) => {
+      if (sel === '#feedStage') return hudStageStub
+      if (sel === '[data-toggle-hud]') return hudBtnStub
+      return null
+    }
+    const hudClickTarget = {
+      closest(sel: string) {
+        return sel === '[data-toggle-hud]' ? hudClickTarget : null
+      },
+    }
+    for (const fn of docListeners.click || []) {
+      await fn({target: hudClickTarget, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(hudStageStub.classList.contains('hud-hidden')).toBe(true)
+    for (const fn of docListeners.keydown || []) {
+      fn({key: 'Escape', target: docEl, preventDefault() {}})
+    }
+    expect(hudStageStub.classList.contains('hud-hidden')).toBe(false)
+    for (const fn of docListeners.keydown || []) {
+      fn({key: 'h', target: docEl, preventDefault() {}})
+    }
+    expect(hudStageStub.classList.contains('hud-hidden')).toBe(true)
+    for (const fn of docListeners.keydown || []) {
+      fn({key: 'h', target: docEl, preventDefault() {}})
+    }
+    expect(hudStageStub.classList.contains('hud-hidden')).toBe(false)
+    shell.querySelector = () => null
+
+    // Typed reply on a multi-story media post sends exact story metadata AND resolve: false (keeps post open!)
+    const storyForm = {
+      dataset: {feedReplyForm: 'p_media1'},
+      closest(sel: string) {
+        return sel === '[data-feed-reply-form]' ? storyForm : null
+      },
+      querySelector(sel: string) {
+        return sel === '[data-feed-draft]' ? {value: 'Brighten shadows slightly on this frame'} : null
+      },
+    }
+    for (const fn of docListeners.submit || []) {
+      await fn({target: storyForm, preventDefault() {}})
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    const storyReplyCall = apiPosts.find((c) => c.path === '/api/feed/reply' && !c.body.choiceKey)
+    expect(storyReplyCall).toBeDefined()
+    expect(storyReplyCall!.body).toMatchObject({
+      id: 'p_media1',
+      body: 'Brighten shadows slightly on this frame',
+      resolve: false,
+      mediaPath: '/repo/linkme/qa/hero.png',
+      mediaDisplayPath: 'qa/hero.png',
+      mediaIndex: 1,
+      mediaCount: 3,
+    })
+
+    // Clicking quick choice button sends /api/feed/reply with resolve: true
     const choiceBtn = {
       dataset: {feedChoice: 'p_media1', choiceKey: '1', choiceLabel: 'Ship it'},
       closest(sel: string) {
@@ -1232,7 +1296,7 @@ describe('web client runtime boot smoke tests', () => {
       await fn({target: choiceBtn, stopPropagation() {}, preventDefault() {}})
     }
     await new Promise((r) => setTimeout(r, 20))
-    const replyCall = apiPosts.find((c) => c.path === '/api/feed/reply')
+    const replyCall = apiPosts.find((c) => c.path === '/api/feed/reply' && c.body.choiceKey === '1')
     expect(replyCall).toBeDefined()
     expect(replyCall!.body).toMatchObject({id: 'p_media1', choiceKey: '1', body: 'Ship it', resolve: true})
 

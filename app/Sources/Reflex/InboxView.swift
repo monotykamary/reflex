@@ -27,8 +27,12 @@ final class InboxModel: ObservableObject {
     @Published var videoFullScreen = false
     /// Session-wide mute preference for inline video reels (audio reels auto-unmute on play).
     @Published var muted = true
+    /// Clean viewing mode: hides top chrome, caption/scrim, composer, and action rail.
+    @Published var hudHidden = false
     /// Keyboard trigger: increments when Space is pressed outside the reply box.
     @Published var playToggleTick = 0
+    /// Keyboard trigger: increments when F is pressed to open fullscreen video / image Preview.
+    @Published var expandMediaTick = 0
     /// Keyboard trigger: steps horizontal carousel slides on the active reel.
     @Published var slideStepTick = 0
     @Published var slideStepDelta = 0
@@ -198,6 +202,7 @@ struct InboxView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
+    @State private var hudBtnHovered = false
     var openPane: (String) -> Void
     var close: () -> Void
 
@@ -286,6 +291,7 @@ struct InboxView: View {
                 syncActiveReel()
             } else {
                 replyFocusedPostId = nil
+                model.hudHidden = false
             }
         }
         .onChange(of: model.tab) { _, _ in
@@ -337,8 +343,17 @@ struct InboxView: View {
                 now: nowMs,
                 isActive: isActive,
                 replyFocus: $replyFocusedPostId,
-                onReply: { text, key, resolve in
-                    store.replyFeed(post: post, text: text, choiceKey: key, resolve: resolve)
+                onReply: { text, key, resolve, media, mediaIndex, mediaCount in
+                    store.replyFeed(
+                        post: post,
+                        text: text,
+                        choiceKey: key,
+                        resolve: resolve,
+                        mediaPath: media?.path,
+                        mediaDisplayPath: media?.displayPath,
+                        mediaIndex: mediaIndex,
+                        mediaCount: mediaCount
+                    )
                 },
                 onResolve: { store.resolveFeed(post) },
                 onSnooze: { store.snoozeFeed(post, minutes: 60) },
@@ -351,7 +366,8 @@ struct InboxView: View {
     // MARK: Floating Adaptive Header & Empty Stage
 
     private var floatingHeader: some View {
-        HStack(spacing: 6) {
+        let hideChrome = model.hudHidden && !reels.isEmpty
+        return HStack(spacing: 6) {
             HStack(spacing: 2) {
                 ForEach(InboxTab.allCases) { t in
                     let active = model.tab == t
@@ -386,6 +402,8 @@ struct InboxView: View {
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
             .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+            .opacity(hideChrome ? 0 : 1)
+            .allowsHitTesting(!hideChrome)
 
             Spacer(minLength: 4)
 
@@ -397,6 +415,8 @@ struct InboxView: View {
                     .background(.regularMaterial, in: Circle())
                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                     .help(Settings.shared.usesCore ? "herdr-core unreachable" : "herdr unreachable")
+                    .opacity(hideChrome ? 0 : 1)
+                    .allowsHitTesting(!hideChrome)
             }
 
             if reels.count > 1 {
@@ -413,23 +433,61 @@ struct InboxView: View {
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                .opacity(hideChrome ? 0 : 1)
+                .allowsHitTesting(!hideChrome)
             }
 
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 26, height: 26)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+            if !reels.isEmpty {
+                Button {
+                    withAnimation(Motion.micro) {
+                        replyFocusedPostId = nil
+                        model.hudHidden.toggle()
+                    }
+                } label: {
+                    Image(systemName: model.hudHidden ? "eye" : "eye.slash")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(model.hudHidden ? Color.white : Color.primary)
+                        .frame(width: 26, height: 26)
+                        .background {
+                            if model.hudHidden {
+                                Circle().fill(Color.black.opacity(hudBtnHovered ? 0.72 : 0.42))
+                            } else {
+                                Circle().fill(.regularMaterial)
+                            }
+                        }
+                        .overlay(
+                            Circle().strokeBorder(
+                                model.hudHidden ? Color.white.opacity(0.24) : Color.primary.opacity(0.12),
+                                lineWidth: 0.6
+                            )
+                        )
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                }
+                .buttonStyle(.plain)
+                .opacity(model.hudHidden ? (hudBtnHovered ? 0.96 : 0.5) : 1)
+                .onHover { h in withAnimation(Motion.micro) { hudBtnHovered = h } }
+                .help(model.hudHidden ? "Show HUD (H)" : "Hide HUD (H)")
             }
-            .buttonStyle(.plain)
-            .help("Close (Esc)")
+
+            if !hideChrome {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 26, height: 26)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.top, 15)
+        .padding(.bottom, 10)
+        .animation(Motion.micro, value: model.hudHidden)
     }
 
     private func headerMiniBtn(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -482,6 +540,10 @@ struct InboxView: View {
                 replyFocusedPostId = nil
                 return .handled
             }
+            if model.hudHidden {
+                withAnimation(Motion.micro) { model.hudHidden = false }
+                return .handled
+            }
             close()
             return .handled
         }
@@ -511,8 +573,15 @@ struct InboxView: View {
         case "j": stepReel(1)
         case "k": stepReel(-1)
         case "m": model.muted.toggle()
+        case "h":
+            withAnimation(Motion.micro) { model.hudHidden.toggle() }
+        case "f":
+            model.expandMediaTick += 1
         case "r":
             if case .post(let p) = currentReel, p.status == "open" {
+                if model.hudHidden {
+                    withAnimation(Motion.micro) { model.hudHidden = false }
+                }
                 replyFocusedPostId = p.id
             }
         case "e":
@@ -576,7 +645,7 @@ private struct FeedReelCard: View {
     let now: Int
     let isActive: Bool
     var replyFocus: FocusState<String?>.Binding
-    let onReply: (String, String?, Bool) -> Void
+    let onReply: (String, String?, Bool, FeedMediaInfo?, Int?, Int?) -> Void
     let onResolve: () -> Void
     let onSnooze: () -> Void
     let onDismiss: (Bool) -> Void
@@ -587,7 +656,9 @@ private struct FeedReelCard: View {
     @State private var slideIndex = 0
     @State private var expanded = false
     @State private var showReplies = false
-    @State private var draft = ""
+    @State private var slideDrafts: [String: String] = [:]
+    @State private var sentBanner: String?
+    @State private var sentBannerTask: Task<Void, Never>?
     @State private var hoveredTip: String?
 
     private var hasMedia: Bool { !post.visualMedia.isEmpty }
@@ -595,6 +666,48 @@ private struct FeedReelCard: View {
     private var activeMedia: FeedMediaInfo? {
         guard !post.visualMedia.isEmpty else { return nil }
         return post.visualMedia[max(0, min(slideIndex, post.visualMedia.count - 1))]
+    }
+
+    private var activeSlideKey: String {
+        activeMedia?.id ?? "__post__"
+    }
+
+    private var currentDraft: String {
+        slideDrafts[activeSlideKey] ?? ""
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(
+            get: { slideDrafts[activeSlideKey] ?? "" },
+            set: { slideDrafts[activeSlideKey] = $0 }
+        )
+    }
+
+    /// 0-based visual slide indices that already have at least one reply.
+    private var repliedSlides: Set<Int> {
+        guard !post.visualMedia.isEmpty else { return [] }
+        var set = Set<Int>()
+        for r in post.replies {
+            if let idx = r.mediaIndex, idx >= 1, idx <= post.visualMedia.count {
+                set.insert(idx - 1)
+            } else if let mp = r.mediaPath, let i = post.visualMedia.firstIndex(where: { $0.path == mp || $0.displayPath == mp }) {
+                set.insert(i)
+            } else if let md = r.mediaDisplayPath, let i = post.visualMedia.firstIndex(where: { $0.displayPath == md }) {
+                set.insert(i)
+            }
+        }
+        return set
+    }
+
+    private var currentSlideRepliesCount: Int {
+        guard let item = activeMedia else { return 0 }
+        let idx1 = slideIndex + 1
+        return post.replies.filter { r in
+            if let ri = r.mediaIndex, ri == idx1 { return true }
+            if let rp = r.mediaPath, rp == item.path { return true }
+            if let rd = r.mediaDisplayPath, rd == item.displayPath { return true }
+            return false
+        }.count
     }
 
     /// True only when displaying a photo or video frame (uses white-on-dark cinema scrim).
@@ -605,6 +718,24 @@ private struct FeedReelCard: View {
 
     private var activeIsPlayable: Bool {
         activeMedia?.kind == "video" || activeMedia?.kind == "audio"
+    }
+
+    private var activeIsExpandable: Bool {
+        activeMedia?.kind == "image" || activeMedia?.kind == "video"
+    }
+
+    private var activeShortName: String {
+        guard let item = activeMedia else { return "" }
+        return (item.displayPath as NSString).lastPathComponent
+    }
+
+    private var storyPromptLabel: String {
+        guard let item = activeMedia else { return "Reply to \(post.authorName)…" }
+        let name = (item.displayPath as NSString).lastPathComponent
+        if post.visualMedia.count > 1 {
+            return "Reply on \(slideIndex + 1)/\(post.visualMedia.count) · \(name)…"
+        }
+        return "Reply on \(name)…"
     }
 
     private var kindColor: Color {
@@ -655,8 +786,8 @@ private struct FeedReelCard: View {
                     slideIndex: $slideIndex,
                     isActive: isActive,
                     paused: replyFocus.wrappedValue == post.id || expanded || showReplies,
-                    controller: mediaCtrl,
-                    onExpand: openExpandedMedia
+                    repliedSlides: repliedSlides,
+                    controller: mediaCtrl
                 )
             } else {
                 ReelBackdrop(kind: post.kind)
@@ -664,18 +795,22 @@ private struct FeedReelCard: View {
 
             // Layer 2: Bottom overlay with title, description, options, thread & reply composer
             VStack(spacing: 0) {
-                Spacer(minLength: hasMedia ? 110 : 60)
+                Spacer(minLength: hasMedia ? 80 : 56)
                 bottomOverlay
             }
+            .opacity(inbox.hudHidden ? 0 : 1)
+            .allowsHitTesting(!inbox.hudHidden)
 
-            // Layer 3: Right-side overlaid TikTok / Reels action rail
+            // Layer 3: Right-side overlaid TikTok / Reels action rail (+ compact Sound/Fullscreen controls)
             VStack {
                 Spacer()
                 rightActionRail
                     .padding(.trailing, 14)
-                    .padding(.bottom, post.status == "open" ? 68 : 54)
+                    .padding(.bottom, post.status == "open" ? 66 : 52)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .opacity(inbox.hudHidden ? 0 : 1)
+            .allowsHitTesting(!inbox.hudHidden)
 
             // Layer 4: TikTok / Instagram / Facebook bottom-edge hairline scrubber
             if activeIsPlayable {
@@ -688,21 +823,31 @@ private struct FeedReelCard: View {
             }
         }
         .clipped()
+        .animation(Motion.micro, value: inbox.hudHidden)
         .onChange(of: inbox.playToggleTick) { _, _ in
             guard isActive, activeIsPlayable else { return }
             mediaCtrl.togglePlay()
+        }
+        .onChange(of: inbox.expandMediaTick) { _, _ in
+            guard isActive, activeIsExpandable else { return }
+            openExpandedMedia()
         }
         .onChange(of: inbox.slideStepTick) { _, _ in
             guard isActive, post.visualMedia.count > 1 else { return }
             let next = (slideIndex + inbox.slideStepDelta + post.visualMedia.count) % post.visualMedia.count
             withAnimation(Motion.micro) { slideIndex = next }
         }
+        .onDisappear { sentBannerTask?.cancel() }
     }
 
     // MARK: Right-Side Action Rail
 
     private var rightActionRail: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 7) {
+            if activeIsPlayable || activeIsExpandable {
+                mediaControlCapsule
+                    .padding(.bottom, 2)
+            }
             if !post.authorPane.isEmpty {
                 railAvatarButton
             }
@@ -710,7 +855,7 @@ private struct FeedReelCard: View {
                 railButton(
                     symbol: "bubble.right.fill",
                     label: post.replies.isEmpty ? "Reply" : "\(post.replies.count)",
-                    tip: post.replies.isEmpty ? "Focus reply (R)" : "Toggle replies",
+                    tip: post.replies.isEmpty ? "Focus reply (R)" : "Toggle replies (\(post.replies.count))",
                     badge: post.replies.isEmpty ? nil : post.replies.count,
                     active: showReplies
                 ) {
@@ -742,19 +887,83 @@ private struct FeedReelCard: View {
                     }
                     .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.14), lineWidth: 0.6))
                     .shadow(color: .black.opacity(isCinema ? 0.36 : 0.12), radius: 6, y: 2)
-                    .offset(x: -50)
+                    .offset(x: -48)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
     }
 
+    private var mediaControlCapsule: some View {
+        VStack(spacing: 4) {
+            if activeIsPlayable {
+                let muteTip = inbox.muted ? "Unmute (M)" : "Mute (M)"
+                Button {
+                    inbox.muted.toggle()
+                    mediaCtrl.setMuted(inbox.muted)
+                } label: {
+                    Image(systemName: inbox.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(!inbox.muted || isCinema ? Color.white : Color.primary)
+                        .frame(width: 30, height: 30)
+                        .background {
+                            if !inbox.muted {
+                                Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.92))
+                            } else {
+                                Circle().fill(Color.clear)
+                            }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { h in
+                    withAnimation(Motion.micro) {
+                        if h { hoveredTip = muteTip }
+                        else if hoveredTip == muteTip { hoveredTip = nil }
+                    }
+                }
+            }
+            if activeIsExpandable {
+                let expTip = activeMedia?.kind == "video" ? "Fullscreen video (F)" : "Open in Preview (F)"
+                Button(action: openExpandedMedia) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(isCinema ? Color.white : Color.primary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { h in
+                    withAnimation(Motion.micro) {
+                        if h { hoveredTip = expTip }
+                        else if hoveredTip == expTip { hoveredTip = nil }
+                    }
+                }
+            }
+        }
+        .padding(3)
+        .background {
+            if isCinema {
+                Capsule().fill(Color.black.opacity(0.66))
+            } else {
+                Capsule().fill(.regularMaterial)
+            }
+        }
+        .overlay(
+            Capsule().strokeBorder(
+                isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.12),
+                lineWidth: 0.8
+            )
+        )
+        .shadow(color: .black.opacity(isCinema ? 0.4 : 0.08), radius: 8, y: 3)
+    }
+
     private var railAvatarButton: some View {
         Button(action: onOpen) {
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 ZStack(alignment: .bottomTrailing) {
-                    HarnessLogo(harness: post.authorKind, size: 21, tile: true)
-                        .frame(width: 36, height: 36)
+                    HarnessLogo(harness: post.authorKind, size: 20, tile: true)
+                        .frame(width: 34, height: 34)
                         .background {
                             if isCinema { Circle().fill(Color.black.opacity(0.68)) }
                             else { Circle().fill(.regularMaterial) }
@@ -762,15 +971,15 @@ private struct FeedReelCard: View {
                         .overlay(Circle().strokeBorder(isCinema ? Color.white.opacity(0.86) : Color.primary.opacity(0.18), lineWidth: 1.5))
                         .shadow(color: .black.opacity(isCinema ? 0.42 : 0.1), radius: 8, y: 3)
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 15, height: 15)
+                        .frame(width: 14, height: 14)
                         .background(Color(red: 0.25, green: 0.45, blue: 0.98), in: Circle())
                         .overlay(Circle().strokeBorder(isCinema ? Color(red: 0.03, green: 0.03, blue: 0.05) : Color.white, lineWidth: 1.5))
                         .offset(x: 2, y: 2)
                 }
                 Text("Open")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(isCinema ? Color.white : Color.secondary)
                     .shadow(color: isCinema ? .black.opacity(0.95) : .clear, radius: 3, y: 1)
             }
@@ -791,12 +1000,12 @@ private struct FeedReelCard: View {
     ) -> some View {
         let isHovered = hoveredTip == tip
         return Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: symbol)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(active || isCinema ? Color.white : Color.primary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                         .background {
                             if active {
                                 Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.92))
@@ -852,7 +1061,7 @@ private struct FeedReelCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(post.options) { opt in
                         Button {
-                            onReply(opt.label, opt.key, true)
+                            onReply(opt.label, opt.key, true, nil, nil, nil)
                         } label: {
                             HStack(spacing: 9) {
                                 Text(opt.key)
@@ -923,10 +1132,30 @@ private struct FeedReelCard: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(post.replies) { r in
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(r.authorLabel)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(isCinema ? Color.white : Color.primary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(r.authorLabel)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(isCinema ? Color.white : Color.primary)
+                                        if let refLabel = replyStoryLabel(r) {
+                                            Button {
+                                                jumpToReplyStory(r)
+                                            } label: {
+                                                Text(refLabel)
+                                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(isCinema ? Color(red: 0.62, green: 0.78, blue: 1.0) : Color(red: 0.22, green: 0.44, blue: 0.96))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                                    .background(
+                                                        Color(red: 0.25, green: 0.45, blue: 0.98).opacity(isCinema ? 0.22 : 0.12),
+                                                        in: Capsule()
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Jump to \(refLabel)")
+                                        }
+                                    }
                                     Text(FeedMarkdown.inline(r.body, fontSize: 11.5, onDark: isCinema))
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
@@ -935,7 +1164,7 @@ private struct FeedReelCard: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxHeight: 110)
+                    .frame(maxHeight: 130)
                 }
                 .padding(10)
                 .background {
@@ -950,6 +1179,23 @@ private struct FeedReelCard: View {
                         .strokeBorder(isCinema ? Color.white.opacity(0.18) : Color.primary.opacity(0.12), lineWidth: 0.7)
                 )
                 .padding(.trailing, 54)
+            }
+
+            if let banner = sentBanner {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Tone.done)
+                    Text(banner)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.92) : Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(isCinema ? Color.black.opacity(0.76) : Color.primary.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.2) : Color.primary.opacity(0.12), lineWidth: 0.6))
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             if post.status == "open" {
@@ -1080,7 +1326,7 @@ private struct FeedReelCard: View {
                 }
             }
 
-            FeedFileChips(files: post.fileAttachments, onDark: isCinema)
+            mediaAndFileStrip
         }
 
         if expanded && isCinema {
@@ -1093,12 +1339,97 @@ private struct FeedReelCard: View {
         }
     }
 
+    @ViewBuilder
+    private var mediaAndFileStrip: some View {
+        if activeMedia != nil || !post.fileAttachments.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let item = activeMedia {
+                        Button {
+                            openExternalMedia(item)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: item.kind == "video" ? "film" : item.kind == "audio" ? "waveform" : "photo")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(item.displayPath)
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: 210, alignment: .leading)
+                                if post.visualMedia.count > 1 {
+                                    Text("\(slideIndex + 1)/\(post.visualMedia.count)")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                        .padding(.leading, 4)
+                                        .overlay(alignment: .leading) {
+                                            Rectangle()
+                                                .fill(isCinema ? Color.white.opacity(0.28) : Color.primary.opacity(0.18))
+                                                .frame(width: 1, height: 9)
+                                        }
+                                }
+                            }
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.92) : Color.primary)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(isCinema ? Color.white.opacity(0.14) : Color.primary.opacity(0.065), in: Capsule())
+                            .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.2) : Color.primary.opacity(0.11), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(item.displayPath)")
+
+                        if currentSlideRepliesCount > 0 {
+                            Button {
+                                withAnimation(Motion.micro) { showReplies.toggle() }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "bubble.right.fill")
+                                        .font(.system(size: 8.5))
+                                    Text("\(currentSlideRepliesCount)")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 3.5)
+                                .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.85), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Show notes on this slide")
+                        }
+                    }
+
+                    ForEach(post.fileAttachments) { file in
+                        Button {
+                            if file.machine.isEmpty && FileManager.default.fileExists(atPath: file.path) {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: file.path))
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.text")
+                                    .font(.system(size: 10))
+                                Text(file.displayPath)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.88) : Color.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3.5)
+                            .background(isCinema ? Color.white.opacity(0.12) : Color.primary.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.15) : Color.primary.opacity(0.1), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(file.displayPath)")
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
     private var replyComposer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(alignment: .bottom, spacing: 8) {
             TextField(
                 "",
-                text: $draft,
-                prompt: Text("Reply to \(post.authorName)…")
+                text: draftBinding,
+                prompt: Text(storyPromptLabel)
                     .foregroundColor(isCinema ? .white.opacity(0.55) : .secondary.opacity(0.72)),
                 axis: .vertical
             )
@@ -1120,16 +1451,16 @@ private struct FeedReelCard: View {
                     }
                     return .handled
                 }
-                sendDraft()
+                sendDraft(resolveNow: !hasMedia || press.modifiers.contains(.command))
                 return .handled
             }
-            .onSubmit(sendDraft)
+            .onSubmit { sendDraft(resolveNow: !hasMedia) }
 
-            Button(action: sendDraft) {
+            Button { sendDraft(resolveNow: !hasMedia) } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 20))
                     .foregroundStyle(
-                        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        trimmed.isEmpty
                             ? (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
                             : Color(red: 0.25, green: 0.45, blue: 0.98)
                     )
@@ -1137,8 +1468,12 @@ private struct FeedReelCard: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Send reply to \(post.authorName) and resolve")
+            .disabled(trimmed.isEmpty)
+            .help(
+                hasMedia
+                    ? "Send note on \(post.visualMedia.count > 1 ? "\(slideIndex + 1)/\(post.visualMedia.count) · " : "")\(activeShortName) (keeps open; ⌘⏎ to resolve)"
+                    : "Send reply to \(post.authorName) and resolve"
+            )
         }
         .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 5.5)
         .background(
@@ -1156,12 +1491,60 @@ private struct FeedReelCard: View {
         )
     }
 
-    private func sendDraft() {
-        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func sendDraft(resolveNow: Bool) {
+        let t = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        draft = ""
-        replyFocus.wrappedValue = nil
-        onReply(t, nil, true)
+        let media = activeMedia
+        let idx1 = media != nil ? slideIndex + 1 : nil
+        let total = media != nil ? post.visualMedia.count : nil
+        slideDrafts[activeSlideKey] = ""
+        if resolveNow {
+            replyFocus.wrappedValue = nil
+        }
+        onReply(t, nil, resolveNow, media, idx1, total)
+        if !resolveNow {
+            let label = media != nil
+                ? "Sent on \(post.visualMedia.count > 1 ? "\(slideIndex + 1)/\(post.visualMedia.count) · " : "")\(activeShortName)"
+                : "Reply sent"
+            sentBannerTask?.cancel()
+            withAnimation(Motion.micro) { sentBanner = label }
+            sentBannerTask = Task {
+                try? await Task.sleep(for: .seconds(2.2))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    withAnimation(Motion.micro) { sentBanner = nil }
+                }
+            }
+        }
+    }
+
+    private func replyStoryLabel(_ r: FeedReplyInfo) -> String? {
+        var bits: [String] = []
+        if let idx = r.mediaIndex {
+            bits.append(r.mediaCount.map { "\(idx)/\($0)" } ?? "#\(idx)")
+        }
+        if let disp = r.mediaDisplayPath, !disp.isEmpty {
+            bits.append((disp as NSString).lastPathComponent)
+        }
+        return bits.isEmpty ? nil : bits.joined(separator: " · ")
+    }
+
+    private func jumpToReplyStory(_ r: FeedReplyInfo) {
+        guard !post.visualMedia.isEmpty else { return }
+        if let idx = r.mediaIndex, idx >= 1, idx <= post.visualMedia.count {
+            withAnimation(Motion.micro) { slideIndex = idx - 1 }
+            return
+        }
+        if let mp = r.mediaPath, let i = post.visualMedia.firstIndex(where: { $0.path == mp || $0.displayPath == mp }) {
+            withAnimation(Motion.micro) { slideIndex = i }
+        }
+    }
+
+    private func openExternalMedia(_ media: FeedMediaInfo) {
+        Task {
+            guard let url = await MediaCache.shared.resolvePlayableURL(media) else { return }
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func openExpandedMedia() {
@@ -1204,6 +1587,7 @@ private struct LivePromptReelCard: View {
     let dismiss: () -> Void
     let open: () -> Void
 
+    @ObservedObject private var inbox = InboxModel.shared
     @State private var hoveredTip: String?
 
     private var gist: String { InboxText.gist(item.body) }
@@ -1298,6 +1682,8 @@ private struct LivePromptReelCard: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
+            .opacity(inbox.hudHidden ? 0 : 1)
+            .allowsHitTesting(!inbox.hudHidden)
 
             // Right rail: Open terminal + Dismiss
             VStack {
@@ -1351,7 +1737,10 @@ private struct LivePromptReelCard: View {
                 .padding(.bottom, 22)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .opacity(inbox.hudHidden ? 0 : 1)
+            .allowsHitTesting(!inbox.hudHidden)
         }
         .clipped()
+        .animation(Motion.micro, value: inbox.hudHidden)
     }
 }

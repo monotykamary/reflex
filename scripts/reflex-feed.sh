@@ -157,9 +157,15 @@ def print_post(p, full=False):
         print("  options: " + " | ".join(f"{o.get('key')}. {o.get('label')}" for o in opts))
     replies = p.get("replies") or []
     if replies:
-        shown_r = replies if full else replies[-2:]
+        shown_r = replies if full else replies[-8:]
         for r in shown_r:
-            print(f"  ↳ {r.get('authorLabel', r.get('author', ''))}: {r.get('body', '')}")
+            ref_bits = []
+            if r.get("mediaIndex"):
+                ref_bits.append(f"{r['mediaIndex']}/{r['mediaCount']}" if r.get("mediaCount") else f"slide {r['mediaIndex']}")
+            if r.get("mediaDisplayPath"):
+                ref_bits.append(r["mediaDisplayPath"])
+            ref_tag = f" [{' · '.join(ref_bits)}]" if ref_bits else ""
+            print(f"  ↳ {r.get('authorLabel', r.get('author', ''))}{ref_tag}: {r.get('body', '')}")
 
 def parse_profile_kind(raw):
     if "[" in raw and raw.endswith("]"):
@@ -292,6 +298,9 @@ if sub == "reply":
     as_json = False
     choice_key = ""
     resolve = None
+    media_path = ""
+    media_index = None
+    media_count = None
     pane = env_pane
     pos = []
     i = 0
@@ -303,13 +312,21 @@ if sub == "reply":
             resolve = False
         elif a == "--resolve":
             resolve = True
-        elif a in ("--choice", "-c", "--pane"):
+        elif a in ("--choice", "-c", "--pane", "--media", "-m", "--slide"):
             if i + 1 >= len(rest):
                 raise SystemExit(f"reflex feed reply: {a} requires a value")
             val = rest[i + 1]
             i += 1
             if a in ("--choice", "-c"):
                 choice_key = val.strip()
+            elif a in ("--media", "-m"):
+                media_path = val.strip()
+            elif a == "--slide":
+                parts = val.strip().split("/", 1)
+                if parts[0].isdigit():
+                    media_index = int(parts[0])
+                if len(parts) > 1 and parts[1].isdigit():
+                    media_count = int(parts[1])
             else:
                 pane = val.strip()
         elif a.startswith("-"):
@@ -318,12 +335,18 @@ if sub == "reply":
             pos.append(a)
         i += 1
     if not pos:
-        raise SystemExit("reflex feed reply <id> <text> [--choice KEY]")
+        raise SystemExit("reflex feed reply <id> <text> [--choice KEY] [--media PATH] [--slide N/M] [--keep-open]")
     post_id = pos[0]
     text = " ".join(pos[1:]).strip()
     req = {"op": "reply", "id": post_id, "body": text, "pane": pane}
     if choice_key:
         req["choiceKey"] = choice_key
+    if media_path:
+        req["mediaPath"] = media_path
+    if media_index is not None:
+        req["mediaIndex"] = media_index
+    if media_count is not None:
+        req["mediaCount"] = media_count
     if resolve is not None:
         req["resolve"] = resolve
     resp = query(req)

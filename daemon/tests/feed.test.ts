@@ -713,4 +713,86 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(peerCalls).toBe(0)
     expect(peer.findPost('f_aabbcc_0099')?.userReason).toBe('decision model: urgent (94%)')
   })
+
+  test('per-story replies keep multi-media posts open, tag exact slide/path for the agent, and re-enqueue repeated replies', async () => {
+    const dir = mkTmp()
+    let now = 1_760_000_000_000
+    let agentStatus: Agent['status'] = 'idle'
+    const prompts: Array<{pane: string; text: string}> = []
+
+    const rt = new FeedRuntime({
+      home: '/Users/tom',
+      data: dir,
+      selfHost: 'air',
+      agents: () => [mkAgent({pane: 't145', name: 'trazo-v2', status: agentStatus, cwd: '/Users/tom/VCS/trazo'})],
+      now: () => now,
+      enableDecisionModel: false,
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        prompts.push({pane, text})
+        return true
+      },
+    })
+    runtimes.push(rt)
+
+    const post = await rt.createPost({
+      title: 'Trazo probe 1 gate',
+      body: 'Review all 3 clips before render.',
+      kind: 'review',
+      authorPane: 't145',
+      mentions: ['user'],
+      media: ['out/animatic_p1.mp4', 'out/animatic_p2.mp4', 'out/sheet.png'],
+      options: ['GO probe', 'Revise first'],
+    })
+    expect(post.media.length).toBe(3)
+
+    // 1. Reply on story 1/3 while keeping post open (resolve: false)
+    const r1 = await rt.replyToPost(post.id, {
+      author: 'user',
+      body: 'Cut at 0:04 feels abrupt',
+      mediaIndex: 1,
+      resolve: false,
+      via: 'ui',
+    })
+    expect(r1.ok).toBe(true)
+    expect(rt.findPost(post.id)?.status).toBe('open')
+    expect(rt.findPost(post.id)?.replies[0]).toMatchObject({
+      body: 'Cut at 0:04 feels abrupt',
+      mediaIndex: 1,
+      mediaCount: 3,
+      mediaDisplayPath: 'out/animatic_p1.mp4',
+      mediaPath: '/Users/tom/VCS/trazo/out/animatic_p1.mp4',
+    })
+    expect(prompts.length).toBe(1)
+    expect(prompts[0]!.text).toContain('slide="1/3"')
+    expect(prompts[0]!.text).toContain('media="out/animatic_p1.mp4"')
+    expect(prompts[0]!.text).toContain('path="/Users/tom/VCS/trazo/out/animatic_p1.mp4"')
+
+    // Agent pops its feed (marks post.id as seen) and starts working
+    rt.popAgentFeed('t145')
+    agentStatus = 'working'
+    now += 5000
+
+    // 2. Reply on story 2/3 while agent is busy: MUST clear seen/nudged and re-enqueue as urgent!
+    const r2 = await rt.replyToPost(post.id, {
+      author: 'user',
+      body: 'Audio is 0.3s late on door slam',
+      mediaPath: '/Users/tom/VCS/trazo/out/animatic_p2.mp4',
+      resolve: false,
+      via: 'ui',
+    })
+    expect(r2.ok).toBe(true)
+    expect(rt.findPost(post.id)?.status).toBe('open')
+    expect(rt.findPost(post.id)?.replies.length).toBe(2)
+    expect(rt.findPost(post.id)?.replies[1]).toMatchObject({
+      mediaIndex: 2,
+      mediaCount: 3,
+      mediaDisplayPath: 'out/animatic_p2.mp4',
+    })
+    // Even though agent had already read post.id earlier, the 2nd story reply re-enqueued it!
+    const popped = rt.popAgentFeed('t145', {peek: true})
+    expect(popped.items.length).toBe(1)
+    expect(popped.items[0]!.replies.length).toBe(2)
+    expect(popped.items[0]!.reason).toContain('2/3 out/animatic_p2.mp4')
+  })
 })

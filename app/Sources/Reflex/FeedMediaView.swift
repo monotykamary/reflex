@@ -411,9 +411,9 @@ struct FeedReelMediaStage: View {
     @Binding var slideIndex: Int
     let isActive: Bool
     let paused: Bool
+    var repliedSlides: Set<Int> = []
     @ObservedObject var controller: ReelMediaController
     @ObservedObject var inbox = InboxModel.shared
-    var onExpand: (() -> Void)? = nil
 
     @State private var imageProgress: Double = 0
     private static let imageStorySeconds: Double = 5.5
@@ -465,6 +465,7 @@ struct FeedReelMediaStage: View {
                             count: media.count,
                             activeIndex: slideIndex,
                             activeProgress: activeSegmentProgress,
+                            repliedSlides: repliedSlides,
                             onDark: isCinemaSlide
                         ) { tapped in
                             imageProgress = 0
@@ -475,102 +476,6 @@ struct FeedReelMediaStage: View {
                         Spacer()
                     }
                     .zIndex(8)
-                }
-
-                // Top media HUD row (sits cleanly below floating top tabs):
-                // left = filename + slide counter, right = Mute/Sound + Fullscreen pills.
-                VStack {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: item.kind == "video" ? "film" : item.kind == "audio" ? "waveform" : "photo")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(isCinemaSlide ? Color.white.opacity(0.85) : Color.secondary)
-                            Text(item.displayPath)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(isCinemaSlide ? Color.white.opacity(0.92) : Color.primary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            if media.count > 1 {
-                                Text("\(slideIndex + 1)/\(media.count)")
-                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(isCinemaSlide ? Color.white : Color.primary)
-                                    .padding(.leading, 5)
-                                    .overlay(alignment: .leading) {
-                                        Rectangle()
-                                            .fill(isCinemaSlide ? Color.white.opacity(0.28) : Color.primary.opacity(0.18))
-                                            .frame(width: 1, height: 10)
-                                    }
-                            }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background {
-                            if isCinemaSlide {
-                                Capsule().fill(Color.black.opacity(0.64))
-                            } else {
-                                Capsule().fill(.regularMaterial)
-                            }
-                        }
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isCinemaSlide ? Color.white.opacity(0.18) : Color.primary.opacity(0.12),
-                                lineWidth: 0.6
-                            )
-                        )
-                        .shadow(color: .black.opacity(isCinemaSlide ? 0.32 : 0.08), radius: 6, y: 2)
-                        .onTapGesture { openExternal(item) }
-
-                        Spacer(minLength: 8)
-
-                        if item.kind == "video" || item.kind == "audio" {
-                            Button {
-                                inbox.muted.toggle()
-                                controller.setMuted(inbox.muted)
-                            } label: {
-                                Image(systemName: inbox.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(inbox.muted ? (isCinemaSlide ? Color.white : Color.primary) : Color.white)
-                                    .frame(width: 28, height: 28)
-                                    .background {
-                                        if !inbox.muted {
-                                            Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.9))
-                                        } else if isCinemaSlide {
-                                            Circle().fill(Color.black.opacity(0.64))
-                                        } else {
-                                            Circle().fill(.regularMaterial)
-                                        }
-                                    }
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            isCinemaSlide ? Color.white.opacity(0.22) : Color.primary.opacity(0.12),
-                                            lineWidth: 0.7
-                                        )
-                                    )
-                                    .shadow(color: .black.opacity(isCinemaSlide ? 0.32 : 0.08), radius: 6, y: 2)
-                            }
-                            .buttonStyle(.plain)
-                            .help(inbox.muted ? "Unmute (M)" : "Mute (M)")
-                        }
-
-                        if item.kind == "image" || item.kind == "video" {
-                            Button {
-                                if let onExpand { onExpand() } else { openExternal(item) }
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 28, height: 28)
-                                    .background(.black.opacity(0.64), in: Circle())
-                                    .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 0.7))
-                                    .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
-                            }
-                            .buttonStyle(.plain)
-                            .help(item.kind == "video" ? "Fullscreen video" : "Open in Preview")
-                        }
-                    }
-                    .padding(.top, media.count > 1 ? 58 : 54)
-                    .padding(.horizontal, 16)
-                    Spacer()
                 }
             }
         }
@@ -639,19 +544,13 @@ struct FeedReelMediaStage: View {
             controller.teardown()
         }
     }
-
-    private func openExternal(_ media: FeedMediaInfo) {
-        Task {
-            guard let url = await MediaCache.shared.resolvePlayableURL(media) else { return }
-            NSWorkspace.shared.open(url)
-        }
-    }
 }
 
 private struct StoryProgressBar: View {
     let count: Int
     let activeIndex: Int
     let activeProgress: Double
+    var repliedSlides: Set<Int> = []
     let onDark: Bool
     let onSelect: (Int) -> Void
 
@@ -659,13 +558,23 @@ private struct StoryProgressBar: View {
         HStack(spacing: 4) {
             ForEach(0..<count, id: \.self) { i in
                 let fill: Double = i < activeIndex ? 1.0 : (i == activeIndex ? max(0, min(1, activeProgress)) : 0.0)
+                let hasNote = repliedSlides.contains(i)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(onDark ? Color.white.opacity(0.28) : Color.primary.opacity(0.16))
                         Capsule()
-                            .fill(onDark ? Color.white : Color.primary)
+                            .fill(
+                                hasNote
+                                    ? Color(red: 0.38, green: 0.62, blue: 1.0)
+                                    : (onDark ? Color.white : Color.primary)
+                            )
                             .frame(width: geo.size.width * CGFloat(fill))
+                        if hasNote && fill < 0.08 {
+                            Circle()
+                                .fill(Color(red: 0.38, green: 0.62, blue: 1.0))
+                                .frame(width: 4.5, height: 4.5)
+                        }
                     }
                     .shadow(color: .black.opacity(onDark ? 0.45 : 0), radius: 2, y: 1)
                 }

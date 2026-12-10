@@ -103,9 +103,22 @@ struct Client {
     }
 
     @discardableResult
-    func feedReply(id: String, body: String, choiceKey: String? = nil, resolve: Bool = true) async -> Bool {
+    func feedReply(
+        id: String,
+        body: String,
+        choiceKey: String? = nil,
+        resolve: Bool = true,
+        mediaPath: String? = nil,
+        mediaDisplayPath: String? = nil,
+        mediaIndex: Int? = nil,
+        mediaCount: Int? = nil
+    ) async -> Bool {
         var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
         if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
+        if let mediaPath, !mediaPath.isEmpty { payload["mediaPath"] = mediaPath }
+        if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
+        if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
+        if let mediaCount, mediaCount > 0 { payload["mediaCount"] = mediaCount }
         return (try? await post("/api/feed/reply", payload, as: OkReply.self))?.ok ?? false
     }
 
@@ -624,14 +637,53 @@ final class Store: ObservableObject {
         state.inbox.count + (state.feed?.open ?? feed.open)
     }
 
-    func replyFeed(post: FeedPostInfo, text: String, choiceKey: String? = nil, resolve: Bool = true) {
+    func replyFeed(
+        post: FeedPostInfo,
+        text: String,
+        choiceKey: String? = nil,
+        resolve: Bool = true,
+        mediaPath: String? = nil,
+        mediaDisplayPath: String? = nil,
+        mediaIndex: Int? = nil,
+        mediaCount: Int? = nil
+    ) {
         if resolve {
             feed.forYou.removeAll { $0.id == post.id }
             feed.open = feed.forYou.count
             feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
+        } else {
+            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let optimistic = FeedReplyInfo(
+                id: "r_local_\(nowMs)_\(post.replies.count + 1)",
+                at: nowMs,
+                author: "user",
+                authorLabel: "You",
+                body: text,
+                choiceKey: choiceKey,
+                mediaPath: mediaPath,
+                mediaDisplayPath: mediaDisplayPath,
+                mediaIndex: mediaIndex,
+                mediaCount: mediaCount,
+                via: "ui"
+            )
+            if let idx = feed.forYou.firstIndex(where: { $0.id == post.id }) {
+                feed.forYou[idx].replies.append(optimistic)
+            }
+            if let idx = feed.all.firstIndex(where: { $0.id == post.id }) {
+                feed.all[idx].replies.append(optimistic)
+            }
         }
         Task {
-            _ = await Client.local.feedReply(id: post.id, body: text, choiceKey: choiceKey, resolve: resolve)
+            _ = await Client.local.feedReply(
+                id: post.id,
+                body: text,
+                choiceKey: choiceKey,
+                resolve: resolve,
+                mediaPath: mediaPath,
+                mediaDisplayPath: mediaDisplayPath,
+                mediaIndex: mediaIndex,
+                mediaCount: mediaCount
+            )
             await refreshFeed()
         }
     }

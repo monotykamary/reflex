@@ -52,6 +52,10 @@ export type FeedReply = {
   authorLabel: string
   body: string
   choiceKey?: string
+  mediaPath?: string
+  mediaDisplayPath?: string
+  mediaIndex?: number
+  mediaCount?: number
   via: 'ui' | 'cli' | 'terminal' | 'agent'
 }
 
@@ -548,11 +552,20 @@ export class FeedRuntime {
         const choiceKey = typeof req.choiceKey === 'string' ? req.choiceKey : undefined
         const author = typeof req.author === 'string' && req.author.trim() ? req.author.trim() : pane || 'user'
         const resolve = req.resolve === undefined ? author === 'user' : Boolean(req.resolve)
+        const mediaPath = typeof req.mediaPath === 'string' && req.mediaPath.trim() ? req.mediaPath.trim() : undefined
+        const mediaDisplayPath =
+          typeof req.mediaDisplayPath === 'string' && req.mediaDisplayPath.trim() ? req.mediaDisplayPath.trim() : undefined
+        const mediaIndex = typeof req.mediaIndex === 'number' && Number.isFinite(req.mediaIndex) ? Math.floor(req.mediaIndex) : undefined
+        const mediaCount = typeof req.mediaCount === 'number' && Number.isFinite(req.mediaCount) ? Math.floor(req.mediaCount) : undefined
         const res = await this.replyToPost(id, {
           author,
           body,
           choiceKey,
           resolve,
+          mediaPath,
+          mediaDisplayPath,
+          mediaIndex,
+          mediaCount,
           via: author === 'user' ? 'cli' : 'agent',
         })
         return res.ok ? {ok: true, post: res.post, delivered: res.delivered} : {ok: false, error: res.error}
@@ -778,7 +791,17 @@ export class FeedRuntime {
 
   async replyToPost(
     id: string,
-    params: {author: string; body: string; choiceKey?: string; resolve?: boolean; via: FeedReply['via']},
+    params: {
+      author: string
+      body: string
+      choiceKey?: string
+      resolve?: boolean
+      mediaPath?: string
+      mediaDisplayPath?: string
+      mediaIndex?: number
+      mediaCount?: number
+      via: FeedReply['via']
+    },
   ): Promise<{ok: true; post: FeedPost; delivered: boolean} | {ok: false; error: string}> {
     const post = this.findPost(id)
     if (!post) return {ok: false, error: `post ${id} not found`}
@@ -795,6 +818,44 @@ export class FeedRuntime {
     }
     if (!replyBody) return {ok: false, error: 'reply text required'}
 
+    // Resolve optional per-story / media reference against the post's visual slides
+    // so both stored replies and agent terminal prompts carry exact path + slide number.
+    const visuals = post.media.filter((m) => m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')
+    let mediaPath = params.mediaPath?.trim() || ''
+    let mediaDisplayPath = params.mediaDisplayPath?.trim() || ''
+    let mediaIndex =
+      typeof params.mediaIndex === 'number' && Number.isFinite(params.mediaIndex) && params.mediaIndex >= 1
+        ? Math.floor(params.mediaIndex)
+        : undefined
+    let mediaCount =
+      typeof params.mediaCount === 'number' && Number.isFinite(params.mediaCount) && params.mediaCount >= 1
+        ? Math.floor(params.mediaCount)
+        : visuals.length > 0 && (mediaPath || mediaDisplayPath || mediaIndex)
+          ? visuals.length
+          : undefined
+
+    if (visuals.length > 0 && (mediaPath || mediaDisplayPath || mediaIndex)) {
+      let matchedIdx = -1
+      if (mediaPath) {
+        matchedIdx = visuals.findIndex((m) => m.path === mediaPath || m.displayPath === mediaPath)
+      }
+      if (matchedIdx < 0 && mediaDisplayPath) {
+        matchedIdx = visuals.findIndex((m) => m.displayPath === mediaDisplayPath || m.path === mediaDisplayPath)
+      }
+      if (matchedIdx < 0 && mediaIndex && mediaIndex >= 1 && mediaIndex <= visuals.length) {
+        matchedIdx = mediaIndex - 1
+      }
+      if (matchedIdx >= 0) {
+        const m = visuals[matchedIdx]!
+        if (!mediaPath) mediaPath = m.path
+        if (!mediaDisplayPath) mediaDisplayPath = m.displayPath || basename(m.path)
+        if (!mediaIndex) mediaIndex = matchedIdx + 1
+        mediaCount = visuals.length
+      }
+    } else if (mediaPath && !mediaDisplayPath) {
+      mediaDisplayPath = basename(mediaPath)
+    }
+
     const agents = this.host.agents()
     const authorAgent = params.author !== 'user' ? agents.find((a) => a.pane === params.author) : undefined
     const reply: FeedReply = {
@@ -804,6 +865,10 @@ export class FeedRuntime {
       authorLabel: params.author === 'user' ? 'You' : authorAgent ? `${authorAgent.kind} · ${authorAgent.name}` : params.author,
       body: replyBody,
       ...(params.choiceKey ? {choiceKey: params.choiceKey} : {}),
+      ...(mediaPath ? {mediaPath} : {}),
+      ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
+      ...(mediaIndex ? {mediaIndex} : {}),
+      ...(mediaCount ? {mediaCount} : {}),
       via: params.via,
     }
     post.replies.push(reply)
@@ -827,22 +892,34 @@ export class FeedRuntime {
     if (params.author === 'user' && post.authorPane) {
       const target = agents.find((a) => a.pane === post.authorPane)
       const choicePrefix = params.choiceKey && chosenLabel ? `[option ${params.choiceKey}: ${chosenLabel}] ` : ''
-      const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}">${choicePrefix}${replyBody}</reflex-feed>`
-      // Enqueue as urgent in the author's personal feed so even if busy/paused it is never lost.
-      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', 'user reply', true)
+      const slideAttr = reply.mediaIndex
+        ? ` slide="${reply.mediaIndex}${reply.mediaCount ? `/${reply.mediaCount}` : ''}"`
+        : ''
+      const mediaAttr = reply.mediaDisplayPath ? ` media="${reply.mediaDisplayPath.replace(/"/g, "'")}"` : ''
+      const pathAttr = reply.mediaPath ? ` path="${reply.mediaPath.replace(/"/g, "'")}"` : ''
+      const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${replyBody}</reflex-feed>`
+      // Clear prior seen/nudged markers so repeated per-story replies on the same
+      // open post ALWAYS re-enqueue and notify the agent even when busy mid-turn.
+      const rec = this.ensureAgentFeed(post.authorPane)
+      rec.seen.delete(post.id)
+      rec.nudged.delete(post.id)
+      const queueReason = reply.mediaDisplayPath
+        ? `user reply on ${reply.mediaIndex && reply.mediaCount ? `${reply.mediaIndex}/${reply.mediaCount} ` : ''}${reply.mediaDisplayPath}`
+        : 'user reply'
+      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true)
       if (target && Core.isReady(target.status)) {
         delivered = await this.host.prompt(post.authorPane, msg).catch(() => false)
         if (delivered) {
-          const rec = this.agentFeeds.get(post.authorPane)
-          if (rec) {
-            rec.nudged.add(post.id)
-            rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
-          }
+          rec.nudged.add(post.id)
+          rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
         }
       }
     } else if (params.author !== 'user') {
       // Agent replied on a thread: notify author (if different) and user if relevant.
       if (post.authorPane && post.authorPane !== params.author) {
+        const rec = this.ensureAgentFeed(post.authorPane)
+        rec.seen.delete(post.id)
+        rec.nudged.delete(post.id)
         this.enqueueForAgent(post.authorPane, post, 19000, 'urgent', `reply from ${reply.authorLabel}`, true)
       }
     }

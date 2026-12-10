@@ -1622,6 +1622,11 @@ export class Daemon {
           body: typeof parsed.body === 'string' ? parsed.body : typeof parsed.text === 'string' ? parsed.text : '',
           choiceKey: typeof parsed.choiceKey === 'string' ? parsed.choiceKey : typeof parsed.choice === 'string' ? parsed.choice : undefined,
           resolve: parsed.resolve === undefined ? true : Boolean(parsed.resolve),
+          mediaPath: typeof parsed.mediaPath === 'string' && parsed.mediaPath.trim() ? parsed.mediaPath.trim() : undefined,
+          mediaDisplayPath:
+            typeof parsed.mediaDisplayPath === 'string' && parsed.mediaDisplayPath.trim() ? parsed.mediaDisplayPath.trim() : undefined,
+          mediaIndex: typeof parsed.mediaIndex === 'number' && Number.isFinite(parsed.mediaIndex) ? Math.floor(parsed.mediaIndex) : undefined,
+          mediaCount: typeof parsed.mediaCount === 'number' && Number.isFinite(parsed.mediaCount) ? Math.floor(parsed.mediaCount) : undefined,
           via: 'ui',
         })
         return ok(JSON.stringify(res))
