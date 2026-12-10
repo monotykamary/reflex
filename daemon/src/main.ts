@@ -50,6 +50,8 @@ export type Cfg = {
   port: number
   token: string
   jev: string
+  jevProvider?: string
+  jevLongContext?: boolean
   harness: string
   defaultMachine?: string
   threshold: number
@@ -83,6 +85,8 @@ export function load(): Cfg {
     port: u32Env('REFLEX_PORT', 47823),
     token: isEmpty(given) ? 'rx' + showU32(Host.randomU32()) + showU32(Host.randomU32()) : given,
     jev: env('REFLEX_JEV', 'jev-fabric'),
+    jevProvider: orElse(env('DECISION_PROVIDER', ''), env('JEV_PROVIDER', 'typesafe')),
+    jevLongContext: isTrue(env('REFLEX_JEV_LONG_CONTEXT', '')),
     harness: env('REFLEX_HARNESS', 'claude'),
     defaultMachine: env('REFLEX_DEFAULT_MACHINE', ''),
     threshold: u32Env('REFLEX_THRESHOLD', 6000),
@@ -405,6 +409,7 @@ export class Daemon {
       agents: () => this.rawAgents,
       machines: () => this.knownMachineNames,
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
+      decisionOpts: decisionOpts(cfg),
       press: async (pane, key) => {
         this.noteAction(pane)
         return (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok
@@ -1148,7 +1153,7 @@ export class Daemon {
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).slice(0, 12))
     const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
     const pasts = P.rank(text, scopePasts(machine, await this.readPasts()), 5)
-    const line = R.request(text, c.home, seen, cands, pasts, memory)
+    const line = R.request(text, c.home, seen, cands, pasts, memory, decisionOpts(c))
     let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
     // Jev's transport failed (network, interruption): worth one retry.
     if (R.transient(d)) {
@@ -1173,7 +1178,7 @@ export class Daemon {
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).filter(mine).slice(0, 12))
     const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
     const pasts = P.rank(text, P.harness(hKind, scopePasts(machine, await this.readPasts()), hProf), 5)
-    const line = R.request(text, c.home, seen, cands, pasts, memory)
+    const line = R.request(text, c.home, seen, cands, pasts, memory, decisionOpts(c))
     const t0 = Host.nowMs()
     const out = await this.jev(line, 4194304, 65000)
     const t1 = Host.nowMs()
@@ -1190,7 +1195,17 @@ export class Daemon {
     const all = await this.readPasts()
     return (
       '{"ok":true,"jev":' +
-      trim(R.request(text, this.cfg.home, seen, Ix.rank(text, scopeFolders(machine, ctx.folders), 8), P.rank(text, scopePasts(machine, all), 5), memory)) +
+      trim(
+        R.request(
+          text,
+          this.cfg.home,
+          seen,
+          Ix.rank(text, scopeFolders(machine, ctx.folders), 8),
+          P.rank(text, scopePasts(machine, all), 5),
+          memory,
+          decisionOpts(this.cfg),
+        ),
+      ) +
       '}'
     )
   }
@@ -1198,9 +1213,13 @@ export class Daemon {
   // One tiny typed Jev call, to prove the credentials and measure latency.
   async jevPing(): Promise<string> {
     const t0 = Host.nowMs()
-    const out = await this.jev(PING, 1048576, 45000)
+    const out = await this.jev(pingRequest(decisionOpts(this.cfg)), 1048576, 45000)
     const ms = (Host.nowMs() - t0) >>> 0
     const r = R.response(out)
+    const ready = r.ok ? Js.get(r.v, 'ready') : undefined
+    if (ready && Js.textAt(ready, 'type') === 'refusal') {
+      return Js.obj([Js.kv('ok', 'false'), Js.kv('ms', Js.num(ms)), Js.kv('error', Js.str('provider refused setup check'))])
+    }
     return r.ok
       ? Js.obj([Js.kv('ok', 'true'), Js.kv('ms', Js.num(ms))])
       : Js.obj([Js.kv('ok', 'false'), Js.kv('ms', Js.num(ms)), Js.kv('error', Js.str(r.msg))])
@@ -2015,7 +2034,26 @@ const safeName = (s: string) => /^[a-zA-Z0-9._-]*$/.test(s)
 
 const routeJson = (d: string, extra: string) => '{"ok":true,"route":' + d + extra + '}'
 
-const PING = '{"id":1,"op":"jev","request":{"state":"Reflex setup check.","questions":{"ready":{"type":"noul","instructions":"Is this a setup check?"}}}}\n'
+const LEGACY_JEV_PROVIDERS = new Set(['typesafe', 'openrouter', 'vercel', 'subq'])
+
+export function decisionOpts(c: Pick<Cfg, 'jevProvider' | 'jevLongContext'>): R.DecisionOpts {
+  const p = trim(c.jevProvider ?? '') || 'typesafe'
+  const longContext = Boolean(c.jevLongContext)
+  const useDecide = !LEGACY_JEV_PROVIDERS.has(p) || (p === 'typesafe' && longContext)
+  return {useDecide, provider: p, longContext}
+}
+
+export function pingRequest(opts: R.DecisionOpts): string {
+  const reqFields: string[] = [
+    ...(opts.useDecide && opts.provider ? [Js.kv('provider', Js.str(opts.provider))] : []),
+    Js.kv('state', Js.str('Reflex setup check.')),
+    Js.kv('questions', Js.obj([Js.kv('ready', Js.obj([Js.kv('type', Js.str('noul')), Js.kv('instructions', Js.str('Is this a setup check?'))]))])),
+    ...(opts.useDecide && opts.provider === 'typesafe' && opts.longContext
+      ? [Js.kv('providerOptions', Js.obj([Js.kv('longContext', 'true')]))]
+      : []),
+  ]
+  return Js.obj([Js.kv('id', '1'), Js.kv('op', Js.str(opts.useDecide ? 'decide' : 'jev')), Js.kv('request', Js.obj(reqFields))]) + '\n'
+}
 
 // Profiles' too (`reflex profile`: ~/.reflex/profiles/claude/<name>/claude is
 // a profile's CLAUDE_CONFIG_DIR, …/pi/<name>/pi and …/pi-fabric/<name>/pi-fabric

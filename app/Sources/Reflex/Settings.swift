@@ -29,6 +29,7 @@ final class Settings: ObservableObject {
     /// say so: plain HTTP there, and its token can type into your agents.
     @Published var remoteLAN: Bool { didSet { d.set(remoteLAN, forKey: "remoteLAN") } }
     @Published var jevProvider: String { didSet { d.set(jevProvider, forKey: "jevProvider") } }
+    @Published var jevLongContext: Bool { didSet { d.set(jevLongContext, forKey: "jevLongContext") } }
     @Published var jevCredentialCommand: String { didSet { d.set(jevCredentialCommand, forKey: "jevCredentialCommand") } }
     @Published var herdrSession: String { didSet { d.set(herdrSession, forKey: "herdrSession") } }
     /// Start herdr's server when it isn't running (after a restart): only
@@ -111,6 +112,7 @@ final class Settings: ObservableObject {
         remote = d.bool(forKey: "remote")
         remoteLAN = d.bool(forKey: "remoteLAN")
         jevProvider = d.string(forKey: "jevProvider") ?? "typesafe"
+        jevLongContext = d.bool(forKey: "jevLongContext")
         jevCredentialCommand = d.string(forKey: "jevCredentialCommand") ?? ""
         herdrSession = d.string(forKey: "herdrSession") ?? ""
         startHerdr = d.object(forKey: "startHerdr") as? Bool ?? true
@@ -247,6 +249,8 @@ final class Settings: ObservableObject {
     /// The variable jev-fabric reads each provider's key from.
     static func jevKeyVariable(_ provider: String) -> String {
         switch provider {
+        case "gemini": return "GEMINI_API_KEY"
+        case "openai": return "OPENAI_API_KEY"
         case "openrouter": return "OPENROUTER_API_KEY"
         case "vercel": return "AI_GATEWAY_API_KEY"
         case "subq": return "SUBQ_API_KEY"

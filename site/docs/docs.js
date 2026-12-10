@@ -2,7 +2,7 @@
   const PAGES = [
     { group: "Start Here", step: "00", title: "Overview & Quickstart", path: "/docs/", desc: "Architecture, requirements, and the 5-minute path on herdr-core." },
     { group: "Start Here", step: "01", title: "Install & First Launch", path: "/docs/install/", desc: "DMG to /Applications, herdr-core, Accessibility AccessGuide, Edge vs Menu Bar." },
-    { group: "Start Here", step: "02", title: "Ask Bar & Routing", path: "/docs/routing/", desc: "jev-fabric, TypeSafe / OpenRouter / Vercel / SubQ, /resume, @machine." },
+    { group: "Start Here", step: "02", title: "Ask Bar & Routing", path: "/docs/routing/", desc: "jev-fabric, TypeSafe / Gemini / OpenAI / SubQ / OpenRouter / Vercel, /resume, @machine." },
     { group: "Safety & Fleet", step: "03", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
     { group: "Safety & Fleet", step: "04", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex home." },
     { group: "Safety & Fleet", step: "05", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },

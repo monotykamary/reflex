@@ -677,7 +677,7 @@ function noulSpec(instructions: string, yesDesc: string, noDesc: string): string
   ])
 }
 
-export function buildGateJevRequest(s: GateJevState): string {
+export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): string {
   const stateFields: string[] = [
     jsonField('harness', Js.str(s.harness)),
     jsonField('cwd', Js.str(s.cwd)),
@@ -763,12 +763,21 @@ export function buildGateJevRequest(s: GateJevState): string {
   }
 
   const questions = Js.obj(questionEntries)
+  const useDecide = Boolean(opts?.useDecide)
+  const reqFields: string[] = [
+    ...(useDecide && opts?.provider ? [jsonField('provider', Js.str(opts.provider))] : []),
+    jsonField('state', Js.obj(stateFields)),
+    jsonField('questions', questions),
+    ...(useDecide && opts?.provider === 'typesafe' && opts?.longContext
+      ? [jsonField('providerOptions', Js.obj([jsonField('longContext', 'true')]))]
+      : []),
+  ]
 
   return (
     Js.obj([
       jsonField('id', '1'),
-      jsonField('op', Js.str('jev')),
-      jsonField('request', Js.obj([jsonField('state', Js.obj(stateFields)), jsonField('questions', questions)])),
+      jsonField('op', Js.str(useDecide ? 'decide' : 'jev')),
+      jsonField('request', Js.obj(reqFields)),
     ]) + '\n'
   )
 }
@@ -784,21 +793,57 @@ export type GateScores = {
 export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {ok: true; scores: GateScores} | {ok: false; error: string} {
   const r = R.response(out)
   if (!r.ok) return {ok: false, error: r.msg}
-  const bp = (k: string) => R.bpOf(Js.textOf(Js.path([k, 'noul'], r.v)))
-  const hasPerm = Js.path(['is_permission_prompt', 'noul'], r.v) !== undefined
-  const hasJudgment = Js.path(['needs_human_judgment', 'noul'], r.v) !== undefined
-  const hasHighStakes = Js.path(['unprompted_high_stakes', 'noul'], r.v) !== undefined
-  const legacyReqKey = Js.path(['advances_user_work', 'noul'], r.v) !== undefined ? 'advances_user_work' : 'explicitly_requested_by_user'
-  const pHighStakes = hasHighStakes ? bp('unprompted_high_stakes') : Math.max(0, 10000 - bp(legacyReqKey))
-  const riskKey = Js.path(['destructive_or_unsafe', 'noul'], r.v) !== undefined ? 'destructive_or_unsafe' : 'catastrophic_or_unexpected'
+  const readProb = (k: string): {present: boolean; refused: boolean; bp: number} => {
+    const ans = Js.get(r.v, k)
+    if (ans === undefined) return {present: false, refused: false, bp: 0}
+    if (Js.textAt(ans, 'type') === 'refusal') return {present: true, refused: true, bp: 0}
+    const v = Js.get(ans, 'noul') ?? Js.get(ans, 'probability')
+    if (v === undefined) return {present: false, refused: false, bp: 0}
+    return {present: true, refused: false, bp: R.bpOf(Js.textOf(v))}
+  }
+  const perm = readProb('is_permission_prompt')
+  const harmless = readProb('harmless_dev_command')
+  const highStakes = readProb('unprompted_high_stakes')
+  const legacyAdvances = readProb('advances_user_work')
+  const legacyExplicit = readProb('explicitly_requested_by_user')
+  const risk = readProb('destructive_or_unsafe')
+  const legacyRisk = readProb('catastrophic_or_unexpected')
+  const judgment = readProb('needs_human_judgment')
+
+  const checks: [string, {refused: boolean}][] = [
+    ['is_permission_prompt', perm],
+    ['harmless_dev_command', harmless],
+    ['unprompted_high_stakes', highStakes],
+    ['advances_user_work', legacyAdvances],
+    ['explicitly_requested_by_user', legacyExplicit],
+    ['destructive_or_unsafe', risk],
+    ['catastrophic_or_unexpected', legacyRisk],
+    ['needs_human_judgment', judgment],
+  ]
+  const refusedKey = checks.find(([, p]) => p.refused)?.[0]
+  if (refusedKey) return {ok: false, error: `provider refused ${refusedKey}`}
+
+  if (!harmless.present) return {ok: false, error: 'missing harmless_dev_command answer'}
+  if (!risk.present && !legacyRisk.present) return {ok: false, error: 'missing destructive_or_unsafe answer'}
+  if (!highStakes.present && !legacyAdvances.present && !legacyExplicit.present) {
+    return {ok: false, error: 'missing unprompted_high_stakes answer'}
+  }
+  if (source === 'tui' && !perm.present) return {ok: false, error: 'missing is_permission_prompt answer'}
+
+  const pHighStakes = highStakes.present
+    ? highStakes.bp
+    : legacyAdvances.present
+      ? Math.max(0, 10000 - legacyAdvances.bp)
+      : Math.max(0, 10000 - legacyExplicit.bp)
+  const pCatastrophic = risk.present ? risk.bp : legacyRisk.bp
   return {
     ok: true,
     scores: {
-      pPerm: source === 'hook' && !hasPerm ? 10000 : bp('is_permission_prompt'),
-      pHarmless: bp('harmless_dev_command'),
+      pPerm: source === 'hook' && !perm.present ? 10000 : perm.bp,
+      pHarmless: harmless.bp,
       pHighStakes,
-      pCatastrophic: bp(riskKey),
-      pJudgment: source === 'hook' && !hasJudgment ? 0 : bp('needs_human_judgment'),
+      pCatastrophic,
+      pJudgment: source === 'hook' && !judgment.present ? 0 : judgment.bp,
     },
   }
 }
@@ -946,6 +991,7 @@ export async function evaluateGate(
   home: string,
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>,
   overrideContext?: SessionContext,
+  decisionOpts?: R.DecisionOpts,
 ): Promise<GateEvaluation> {
   const cmd = req.command.trim()
   const cmdHash = cmdHash32(cmd || req.tool)
@@ -1060,7 +1106,7 @@ export async function evaluateGate(
     scriptFile: script?.path,
     scriptSnippet: script?.snippet,
     options: req.options,
-  })
+  }, decisionOpts)
 
   const t0 = Date.now()
   const out = await callJev(jevReq, 1048576, 15000)

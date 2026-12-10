@@ -140,8 +140,11 @@ const agentChoices = (xs: Seen[], home: string): string[] => [
   Js.kv('new', Js.str('none of these sessions: start a new session in a folder')),
 ]
 
-const folderChoices = (xs: Folder[], home: string): string[] =>
-  xs.map((f, i) => Js.kv(idx('f', i), Js.str(f.name + ' (' + short(home, f.path) + ')')))
+const folderChoices = (xs: Folder[], home: string): string[] => [
+  ...xs.map((f, i) => Js.kv(idx('f', i), Js.str(f.name + ' (' + short(home, f.path) + ')'))),
+  // OpenAI Decisions and Gemini Decisions require at least 2 choice options.
+  ...(xs.length === 1 ? [Js.kv('none', Js.str('none: the request is about a different project or folder'))] : []),
+]
 
 const pastChoices = (xs: Past[], home: string): string[] => [
   ...xs.map((p, i) => Js.kv(idx('p', i), Js.str(spec(p.agent, p.profile) + ' conversation ' + p.title + ' (' + short(home, p.cwd) + ')'))),
@@ -173,18 +176,32 @@ export function questions(home: string, seen: Seen[], folders: Folder[], pasts: 
   ]
 }
 
-// One `jev` request line for `jev-fabric -- serve`.
-export function request(text: string, home: string, seen: Seen[], folders: Folder[], pasts: Past[], memory: string): string {
-  return (
-    Js.obj([
-      Js.kv('id', '1'),
-      Js.kv('op', Js.str('jev')),
-      Js.kv(
-        'request',
-        Js.obj([Js.kv('state', Js.str(stateText(text, home, seen, folders, pasts, memory))), Js.kv('questions', Js.obj(questions(home, seen, folders, pasts)))]),
-      ),
-    ]) + '\n'
-  )
+export type DecisionOpts = {
+  useDecide: boolean
+  provider?: string
+  longContext?: boolean
+}
+
+// One `jev` or `decide` request line for `jev-fabric -- serve`.
+export function request(
+  text: string,
+  home: string,
+  seen: Seen[],
+  folders: Folder[],
+  pasts: Past[],
+  memory: string,
+  opts?: DecisionOpts,
+): string {
+  const useDecide = Boolean(opts?.useDecide)
+  const reqFields: string[] = [
+    ...(useDecide && opts?.provider ? [Js.kv('provider', Js.str(opts.provider))] : []),
+    Js.kv('state', Js.str(stateText(text, home, seen, folders, pasts, memory))),
+    Js.kv('questions', Js.obj(questions(home, seen, folders, pasts))),
+    ...(useDecide && opts?.provider === 'typesafe' && opts?.longContext
+      ? [Js.kv('providerOptions', Js.obj([Js.kv('longContext', 'true')]))]
+      : []),
+  ]
+  return Js.obj([Js.kv('id', '1'), Js.kv('op', Js.str(useDecide ? 'decide' : 'jev')), Js.kv('request', Js.obj(reqFields))]) + '\n'
 }
 
 // Reading Jev's answer
@@ -233,6 +250,7 @@ export function lookupBp(xs: Prob[], key: string): number {
 }
 
 function pickOf(ans: J): Pick {
+  if (Js.textAt(ans, 'type') === 'refusal') return {key: '', bp: 0, all: []}
   const all = probs(Js.get(ans, 'probabilities'))
   const key = Js.textAt(ans, 'choice')
   return {key, bp: lookupBp(all, key), all}
@@ -243,8 +261,25 @@ export function pick(answers: J, name: string): Pick | undefined {
   return a === undefined ? undefined : pickOf(a)
 }
 
+function decideError(res: J): string {
+  const rawMsg = Js.textOf(Js.path(['raw', 'error', 'message'], res))
+  if (rawMsg) return rawMsg
+  const rawDetail = Js.textOf(Js.path(['raw', 'detail'], res))
+  if (rawDetail) return rawDetail
+  const errMsg = Js.textOf(Js.path(['error', 'message'], res))
+  if (errMsg) return errMsg
+  const errStr = Js.textAt(res, 'error')
+  if (errStr) return errStr
+  const status = Js.textOf(Js.get(res, 'httpStatus'))
+  return status ? 'HTTP ' + status : 'provider error'
+}
+
 // The answers object of a serve response line, or the error it reports.
 function answersOf(v: J): Res<J> {
+  const res = Js.get(v, 'result')
+  if (Js.asBool(Js.get(v, 'ok')) && res !== undefined && Js.textAt(res, 'status') === 'error') {
+    return Js.fail(1, 'jev: ' + decideError(res))
+  }
   const a = Js.path(['result', 'answers'], v)
   if (Js.asBool(Js.get(v, 'ok')) && a !== undefined) return Js.done(a)
   return Js.fail(1, 'jev: ' + orElse(Js.textOf(Js.path(['error', 'message'], v)), orElse(Js.textAt(v, 'error'), 'no answers')))
@@ -509,7 +544,7 @@ export function decisionJson(d: Decision): string {
 }
 
 // Jev's transport failed (network, interruption): worth one retry.
-export const transient = (d: Decision): boolean => d.d === 'broke' && d.message.includes('transport')
+export const transient = (d: Decision): boolean => d.d === 'broke' && toLower(d.message).includes('transport')
 
 export const isGo = (d: Decision): boolean => d.d === 'go'
 

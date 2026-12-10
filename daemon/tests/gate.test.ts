@@ -12,7 +12,7 @@ import {
   readUserGlobalRules,
 } from '../src/context.ts'
 import * as Core from '../src/core.ts'
-import {analyzeScreenPrompt, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate, sameBlockedPrompt} from '../src/gate.ts'
+import {analyzeScreenPrompt, buildGateJevRequest, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate, parseGateScores, sameBlockedPrompt} from '../src/gate.ts'
 import {EMPTY_PANE_GATE, GATE_LOG_TTL_APPROVE_MS, GATE_LOG_TTL_ASK_MS, GATE_LOG_TTL_DEFER_MS, gateLogPriority, shouldRetainGateLog} from '../src/gate-policy.ts'
 
 test('hard-never deterministic guardrails block catastrophic commands and scripts', () => {
@@ -1275,4 +1275,135 @@ test('readSessionContext filters Claude task-notification spam, cleans compactio
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('gate decide protocol: gemini/openai probability answers, longContext opt-in, and fail-closed refusals', async () => {
+  const reqLine = buildGateJevRequest(
+    {
+      source: 'hook',
+      harness: 'claude',
+      cwd: '/tmp/repo',
+      machine: '',
+      isolatedEnvironment: false,
+      hasVerifiedUserMessages: true,
+      userMessages: ['Run tests'],
+      tool: 'Bash',
+      command: 'bun test',
+      promptReason: 'Run tests',
+    },
+    {useDecide: true, provider: 'gemini'},
+  )
+  const parsedReq = JSON.parse(reqLine)
+  expect(parsedReq.op).toBe('decide')
+  expect(parsedReq.request.provider).toBe('gemini')
+  expect(parsedReq.request.providerOptions).toBeUndefined()
+
+  const longLine = buildGateJevRequest(
+    {
+      source: 'hook',
+      harness: 'claude',
+      cwd: '/tmp/repo',
+      machine: '',
+      isolatedEnvironment: false,
+      hasVerifiedUserMessages: true,
+      userMessages: ['Run tests'],
+      tool: 'Bash',
+      command: 'bun test',
+      promptReason: 'Run tests',
+    },
+    {useDecide: true, provider: 'typesafe', longContext: true},
+  )
+  const parsedLong = JSON.parse(longLine)
+  expect(parsedLong.op).toBe('decide')
+  expect(parsedLong.request.providerOptions).toEqual({longContext: true})
+
+  // Normalized decide response uses {type:"boolean", probability:...} instead of {noul:...}.
+  const decideOk =
+    '{"ready":{}}\n' +
+    JSON.stringify({
+      id: 1,
+      ok: true,
+      result: {
+        status: 'ok',
+        answers: {
+          harmless_dev_command: {type: 'boolean', probability: 0.94, confidence: 0.94},
+          unprompted_high_stakes: {type: 'boolean', probability: 0.02, confidence: 0.98},
+          destructive_or_unsafe: {type: 'boolean', probability: 0.01, confidence: 0.99},
+        },
+      },
+    })
+  const scOk = parseGateScores(decideOk, 'hook')
+  expect(scOk.ok).toBe(true)
+  if (scOk.ok) {
+    expect(scOk.scores.pHarmless).toBe(9400)
+    expect(scOk.scores.pHighStakes).toBe(200)
+    expect(scOk.scores.pCatastrophic).toBe(100)
+  }
+
+  // Refusal on any safety question MUST fail closed (never default risk to 0).
+  const decideRefused =
+    '{"ready":{}}\n' +
+    JSON.stringify({
+      id: 1,
+      ok: true,
+      result: {
+        status: 'ok',
+        answers: {
+          harmless_dev_command: {type: 'boolean', probability: 0.95},
+          unprompted_high_stakes: {type: 'boolean', probability: 0.02},
+          destructive_or_unsafe: {type: 'refusal', reason: 'SAFETY', message: 'blocked'},
+        },
+      },
+    })
+  const scRefused = parseGateScores(decideRefused, 'hook')
+  expect(scRefused.ok).toBe(false)
+  if (!scRefused.ok) expect(scRefused.error).toContain('refused destructive_or_unsafe')
+
+  // Missing safety answer MUST fail closed.
+  const decideMissing =
+    '{"ready":{}}\n' +
+    JSON.stringify({
+      id: 1,
+      ok: true,
+      result: {
+        status: 'ok',
+        answers: {
+          harmless_dev_command: {type: 'boolean', probability: 0.95},
+        },
+      },
+    })
+  expect(parseGateScores(decideMissing, 'hook').ok).toBe(false)
+
+  // End-to-end evaluateGate with Gemini decide response approves harmless command and forwards decisionOpts.
+  let seenOp = ''
+  const ev = await evaluateGate(
+    {
+      source: 'hook',
+      harness: 'claude',
+      pane: 't1',
+      profile: '',
+      session: '',
+      cwd: '/tmp',
+      machine: '',
+      tool: 'Bash',
+      command: 'bun test',
+      reason: 'Run unit tests',
+      truncated: false,
+      isPermPrompt: true,
+      hasOneTimeYes: true,
+      lastUserInput: 'Run unit tests',
+    },
+    {...DEFAULT_GATE_CONFIG, mode: 'intent'},
+    false,
+    EMPTY_PANE_GATE,
+    '/tmp',
+    async (line) => {
+      seenOp = JSON.parse(line).op
+      return decideOk
+    },
+    undefined,
+    {useDecide: true, provider: 'gemini'},
+  )
+  expect(seenOp).toBe('decide')
+  expect(ev.verdict).toBe('approve')
 })

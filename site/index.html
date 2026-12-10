@@ -96,9 +96,11 @@
       <div class="eco-group">
         <span class="eco-label">System 1 Routing</span>
         <span class="logo-pill"><img class="mono" src="assets/logos/typesafe.png" alt="">TypeSafe Jev</span>
+        <span class="logo-pill"><img src="assets/logos/gemini.png" alt="">Gemini Decision</span>
+        <span class="logo-pill"><img class="mono" src="assets/logos/openai.png" alt="">OpenAI Decisions</span>
+        <span class="logo-pill"><img src="assets/logos/subq.png" alt="">SubQ Snap</span>
         <span class="logo-pill"><img class="mono" src="assets/logos/openrouter.png" alt="">OpenRouter</span>
         <span class="logo-pill"><img class="mono" src="assets/logos/vercel.png" alt="">Vercel</span>
-        <span class="logo-pill"><img src="assets/logos/subq.png" alt="">SubQ Snap</span>
       </div>
     </div>
   </div>
@@ -502,7 +504,7 @@
   <div class="wrap">
     <div class="kicker fade">Under the hood</div>
     <h2 class="rise">A System 1 model, backed by formal proofs.</h2>
-    <p class="sub fade">The routing and policy daemon (<code>reflexd</code>) is a single native TypeScript/Bun binary. It asks <a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">Jev</a> (or OpenRouter, Vercel, or SubQ Snap via <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a>) typed questions over deterministic candidates, with every core safety rule proven using <a class="u" href="https://github.com/monotykamary/gdp-wired">gdp-wired</a>.</p>
+    <p class="sub fade">The routing and policy daemon (<code>reflexd</code>) is a single native TypeScript/Bun binary. It asks a System 1 model (<a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">TypeSafe Jev</a>, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel via <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a>) typed questions over deterministic candidates, with every core safety rule proven using <a class="u" href="https://github.com/monotykamary/gdp-wired">gdp-wired</a>.</p>
 
     <div class="steps">
       <div class="step fade">
@@ -528,7 +530,7 @@
       <div>macOS 26 or later, Apple Silicon</div>
       <div><a class="u" href="https://herdr.dev/core/">herdr-core</a> 0.1.14+ (installed in one click; legacy <a class="u" href="https://herdr.dev">herdr</a> 0.9+ optional)</div>
       <div>Claude Code, Codex, pi, agy, opencode, amp or Grok</div>
-      <div>Optional routing: jev-fabric + TypeSafe, OpenRouter, Vercel or SubQ key</div>
+      <div>Optional routing: jev-fabric + TypeSafe, Gemini, OpenAI, SubQ, OpenRouter or Vercel key</div>
       <div>Optional remote: Tailscale, voxl-server, BlackHole 2ch, sandbox CLI (Instabox / Boat)</div>
       <div>MIT licensed, built in the open</div>
     </div>
@@ -567,7 +569,7 @@
         <a class="guide-card" href="/docs/routing/">
           <span class="gn">02 · ROUTING</span>
           <strong>Ask Bar &amp; System 1 Routing</strong>
-          <span>jev-fabric, 4 providers, dry-run testing, /resume &amp; memory.</span>
+          <span>jev-fabric, 6 providers, dry-run testing, /resume &amp; memory.</span>
         </a>
         <a class="guide-card" href="/docs/permissions/">
           <span class="gn">03 · SAFETY</span>
@@ -650,7 +652,7 @@
       <details>
         <summary>What does Reflex cost?</summary>
         <div class="a">
-          <p>Reflex is free and MIT licensed. Routing and Permission Guard calls go to your own System 1 provider (TypeSafe Jev, OpenRouter, Vercel, or SubQ Snap) with your own key; cloud sandboxes use your own Instabox account; everything else runs locally on your Mac.</p>
+          <p>Reflex is free and MIT licensed. Routing and Permission Guard calls go to your own System 1 provider (TypeSafe Jev, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel) with your own key; cloud sandboxes use your own Instabox account; everything else runs locally on your Mac.</p>
         </div>
       </details>
       <details>

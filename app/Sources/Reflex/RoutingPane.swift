@@ -15,14 +15,18 @@ private struct JevProviderInfo: Identifiable {
     var envVar: String { Settings.jevKeyVariable(id) }
 
     static let all: [JevProviderInfo] = [
-        JevProviderInfo(id: "typesafe", name: "TypeSafe", subtitle: "Direct Jev API",
+        JevProviderInfo(id: "typesafe", name: "TypeSafe Jev", subtitle: "Direct Jev API",
                         symbol: "sparkle", tint: Tone.route),
+        JevProviderInfo(id: "gemini", name: "Gemini Decision", subtitle: "gemini-decision-1 · 0.10+",
+                        symbol: "sparkles", tint: Color(red: 0.26, green: 0.52, blue: 0.96)),
+        JevProviderInfo(id: "openai", name: "OpenAI Decisions", subtitle: "gpt-6-luna · 0.10+",
+                        symbol: "circle.hexagongrid.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.50)),
+        JevProviderInfo(id: "subq", name: "SubQ Snap", subtitle: "Snap · jev-fabric 0.7+",
+                        symbol: "bolt.fill", tint: Color(red: 0.93, green: 0.55, blue: 0.2)),
         JevProviderInfo(id: "openrouter", name: "OpenRouter", subtitle: "OpenRouter gateway",
                         symbol: "arrow.triangle.swap", tint: Tone.working),
         JevProviderInfo(id: "vercel", name: "Vercel", subtitle: "AI Gateway",
                         symbol: "triangle.fill", tint: Color(white: 0.52)),
-        JevProviderInfo(id: "subq", name: "SubQ Snap", subtitle: "Snap · jev-fabric 0.7+",
-                        symbol: "bolt.fill", tint: Color(red: 0.93, green: 0.55, blue: 0.2)),
     ]
 
     static func find(_ id: String) -> JevProviderInfo {
@@ -152,6 +156,9 @@ struct RoutingPane: View {
             refreshKeyFlags()
             syncCmdDraft()
         }
+        .onChange(of: s.jevLongContext) {
+            onboarding.providerChanged()
+        }
         .onChange(of: s.jevCredentialCommand) {
             syncCmdDraft()
         }
@@ -263,9 +270,16 @@ struct RoutingPane: View {
                 }
             }
             .padding(.vertical, 4)
+
+            if s.jevProvider == "typesafe" {
+                Toggle(isOn: $s.jevLongContext) {
+                    RowLabel("Extended context (262k)",
+                             "Opt-in TypeSafe long-context header (jev-fabric 0.10+). Useful for large routing or gate states; slower than the default window.")
+                }
+            }
         } header: {
             HStack {
-                Text("Jev")
+                Text("Decision model")
                 Spacer()
                 StatusPill(text: headerPingPill.text, symbol: headerPingPill.symbol, tone: headerPingPill.tone)
             }
@@ -403,10 +417,11 @@ struct RoutingPane: View {
         if hasCredentialCommand {
             return "Overridden while a credential command is active. Saving a key clears the command."
         }
+        let hint = currentProvider.id == "gemini" ? " (Google AI Studio key)" : ""
         if hasKeyForCurrent {
-            return "Saved in your Keychain as \(currentProvider.envVar)."
+            return "Saved in your Keychain as \(currentProvider.envVar)\(hint)."
         }
-        return "Stored in your Keychain as \(currentProvider.envVar)."
+        return "Stored in your Keychain as \(currentProvider.envVar)\(hint)."
     }
 
     private var authPill: (text: String, symbol: String, tone: Color) {

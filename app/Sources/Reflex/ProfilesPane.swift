@@ -396,8 +396,8 @@ struct HarnessLogo: View {
         // (The app's Resources/logos, or the checkout's app/Resources/logos under REFLEX_DEV_ROOT.)
         let root = ProcessInfo.processInfo.environment["REFLEX_DEV_ROOT"].map { $0 + "/app/Resources" } ?? (Bundle.main.resourcePath ?? ".")
         let dir = root + "/logos"
-        let templateNames: Set<String> = ["grok", "opencode", "typesafe", "openrouter", "vercel"]
-        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "amp", "grok", "opencode", "typesafe", "openrouter", "vercel", "subq"] {
+        let templateNames: Set<String> = ["grok", "opencode", "typesafe", "openai", "openrouter", "vercel"]
+        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "amp", "grok", "opencode", "typesafe", "gemini", "openai", "openrouter", "vercel", "subq"] {
             guard let im = NSImage(contentsOfFile: "\(dir)/\(h).png") else { continue }
             im.isTemplate = templateNames.contains(h)
             out[h] = im
