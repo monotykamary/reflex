@@ -1000,6 +1000,8 @@ describe('web client runtime boot smoke tests', () => {
     expect(html).toContain('id="mediaLightbox"')
     expect(css).toContain('.feed-carousel')
     expect(css).toContain('scroll-snap-type: x mandatory')
+    expect(css).toContain('scroll-snap-type: y mandatory')
+    expect(css).toContain('scroll-snap-stop: always')
 
     const els = new Map<string, any>()
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
@@ -1013,39 +1015,41 @@ describe('web client runtime boot smoke tests', () => {
     const docListeners: Record<string, Array<(e: any) => void>> = {}
     const apiPosts: Array<{path: string; body: any}> = []
 
+    const samplePost = {
+      id: 'p_media1',
+      authorName: 'linkme-ui',
+      authorPane: 'mini/t145',
+      authorKind: 'claude',
+      project: 'linkme',
+      machine: 'mini',
+      kind: 'review',
+      userUrgency: 'urgent',
+      userReason: 'decision model: urgent (94%)',
+      source: 'explicit',
+      status: 'open',
+      title: 'Hero cut ready for review',
+      body: '## Summary\nCompare the **hero still** and `cut.mp4` render preview.\n- Light & dark checked',
+      media: [
+        {path: '/repo/linkme/qa/hero.png', displayPath: 'qa/hero.png', kind: 'image', machine: 'mini'},
+        {path: '/repo/linkme/qa/cut.mp4', displayPath: 'qa/cut.mp4', kind: 'video', machine: 'mini'},
+        {path: '/repo/linkme/qa/vo.mp3', displayPath: 'qa/vo.mp3', kind: 'audio', machine: 'mini'},
+      ],
+      options: [
+        {key: '1', label: 'Ship it'},
+        {key: '2', label: 'Trim intro'},
+      ],
+      replies: [],
+      at: Date.now() - 30_000,
+      updatedAt: Date.now() - 30_000,
+    }
     const mockFeed = {
       ok: true,
       rev: 3,
       open: 1,
       urgent: 1,
-      posts: [
-        {
-          id: 'p_media1',
-          author: 'linkme-ui',
-          authorPane: 'mini/t145',
-          authorKind: 'claude',
-          project: 'linkme',
-          machine: 'mini',
-          kind: 'artifact',
-          urgency: 'urgent',
-          userTier: 'urgent',
-          source: 'explicit',
-          status: 'open',
-          title: 'Hero cut ready for review',
-          body: 'Compare the hero still and render preview.',
-          media: [
-            {path: '/repo/linkme/qa/hero.png', kind: 'image', machine: 'mini', label: 'hero.png'},
-            {path: '/repo/linkme/qa/cut.mp4', kind: 'video', machine: 'mini', label: 'cut.mp4'},
-          ],
-          options: [
-            {key: '1', label: 'Ship it'},
-            {key: '2', label: 'Trim intro'},
-          ],
-          replies: [],
-          createdAt: Date.now() - 30_000,
-          updatedAt: Date.now() - 30_000,
-        },
-      ],
+      forYou: [samplePost],
+      all: [samplePost],
+      resolved: [],
     }
 
     const ctx: any = {
@@ -1156,19 +1160,46 @@ describe('web client runtime boot smoke tests', () => {
     vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 40))
 
-    // Badge shows 1 open feed item and #feed hash activates Instagram-like For You view
+    // Badge shows 1 open feed item and #feed hash activates TikTok/Reels fullscreen For You view
     expect(els.get('tabFeedBadge')!.hidden).toBe(false)
     expect(els.get('tabFeedBadge')!.textContent).toBe('1')
-    const shellHtml = els.get('shell')!.innerHTML as string
+    expect(docEl.classList.contains('feed-mode')).toBe(true)
+    const shell = els.get('shell')!
+    const shellHtml = shell.innerHTML as string
     expect(shellHtml).toContain('Hero cut ready for review')
+    expect(shellHtml).toContain('<strong class="md-h">Summary</strong>')
+    expect(shellHtml).toContain('<strong>hero still</strong>')
+    expect(shellHtml).toContain('<code class="md-code">cut.mp4</code>')
+    expect(shellHtml).toContain('• Light &amp; dark checked')
+    expect(shellHtml).not.toContain('data-feed-project')
+    expect(shellHtml).toContain('class="reel-feed"')
+    expect(shellHtml).toContain('class="reel-rail"')
+    expect(shellHtml).toContain('class="reel-overlay"')
     expect(shellHtml).toContain('class="feed-carousel"')
     expect(shellHtml).toContain('<img class="feed-img"')
-    expect(shellHtml).toContain('<video class="feed-video" controls playsinline')
+    expect(shellHtml).toContain('<video class="feed-video" playsinline')
+    expect(shellHtml).toContain('<audio class="feed-audio"')
+    expect(shellHtml).toContain('class="reel-audio-stage"')
     expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fhero.png&amp;machine=mini')
     expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fcut.mp4&amp;machine=mini')
-    expect(shellHtml).toContain('1/2')
-    expect(shellHtml).toContain('2/2')
+    expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fvo.mp3&amp;machine=mini')
+    expect(shellHtml).toContain('1/3')
     expect(shellHtml).toContain('data-feed-choice="p_media1"')
+
+    // Background state ticks MUST NOT rewrite shell.innerHTML (prevents carousel reset & flicker)
+    let shellWrites = 0
+    let currentHtml = shell.innerHTML
+    Object.defineProperty(shell, 'innerHTML', {
+      get: () => currentHtml,
+      set: (v: string) => {
+        shellWrites++
+        currentHtml = v
+      },
+      configurable: true,
+    })
+    for (const fn of docListeners.visibilitychange || []) fn({})
+    await new Promise((r) => setTimeout(r, 25))
+    expect(shellWrites).toBe(0)
 
     // Clicking quick choice button sends /api/feed/reply
     const choiceBtn = {
@@ -1183,7 +1214,7 @@ describe('web client runtime boot smoke tests', () => {
     await new Promise((r) => setTimeout(r, 20))
     const replyCall = apiPosts.find((c) => c.path === '/api/feed/reply')
     expect(replyCall).toBeDefined()
-    expect(replyCall!.body).toMatchObject({id: 'p_media1', choice: '1', text: 'Ship it', resolve: true})
+    expect(replyCall!.body).toMatchObject({id: 'p_media1', choiceKey: '1', body: 'Ship it', resolve: true})
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {

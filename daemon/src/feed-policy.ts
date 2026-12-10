@@ -7,7 +7,7 @@ export type FeedKind = 'decision' | 'review' | 'blocker' | 'discovery' | 'update
 export type FeedUrgency = 'ignore' | 'queue' | 'urgent'
 export type FeedPostStatus = 'open' | 'resolved' | 'superseded' | 'dismissed'
 export type ExplicitTarget = 'none' | 'direct' | 'broadcast'
-export type MediaKind = 'image' | 'video' | 'file'
+export type MediaKind = 'image' | 'video' | 'audio' | 'file'
 
 export type FeedMedia = {
   path: string
@@ -203,6 +203,72 @@ export function canDeliverNudge(s: AgentDeliveryState): boolean {
   return s.unread > 0 && s.nudgesThisTurn < MAX_NUDGES_PER_TURN
 }
 
+// Cross-Mac CRDT feed sync merge & distributed nudge ownership policy
+// -------------------------------------------------------------------
+
+export type SyncTimeOrder = 'older' | 'equal' | 'newer'
+
+export type SyncMergeInput = {
+  localStatus: FeedPostStatus
+  remoteStatus: FeedPostStatus
+  timeOrder: SyncTimeOrder
+}
+
+export type SyncMergeDecision = {
+  status: FeedPostStatus
+  takeRemote: boolean
+}
+
+const STATUS_RANK: Record<FeedPostStatus, number> = {
+  open: 0,
+  dismissed: 1,
+  resolved: 2,
+  superseded: 3,
+}
+
+export function isTerminalFeedStatus(s: FeedPostStatus): boolean {
+  return s === 'dismissed' || s === 'resolved' || s === 'superseded'
+}
+
+// Clock-skew-safe CRDT merge for post lifecycle status across peer Macs:
+// terminal statuses (dismissed / resolved / superseded) always dominate
+// non-terminal ones (open / snoozed) so a lagging or slightly fast clock on a
+// peer Mac never resurrects a post you already resolved or dismissed.
+export function decideFeedSyncMerge(input: SyncMergeInput): SyncMergeDecision {
+  const {localStatus, remoteStatus, timeOrder} = input
+  if (localStatus === remoteStatus) {
+    return {status: localStatus, takeRemote: timeOrder === 'newer'}
+  }
+  const localTerm = isTerminalFeedStatus(localStatus)
+  const remoteTerm = isTerminalFeedStatus(remoteStatus)
+  if (remoteTerm && !localTerm) {
+    return {status: remoteStatus, takeRemote: true}
+  }
+  if (localTerm && !remoteTerm) {
+    return {status: localStatus, takeRemote: false}
+  }
+  // Both terminal or both non-terminal: newer timestamp wins; rank breaks ties deterministically.
+  if (timeOrder === 'newer') return {status: remoteStatus, takeRemote: true}
+  if (timeOrder === 'older') return {status: localStatus, takeRemote: false}
+  return STATUS_RANK[remoteStatus] > STATUS_RANK[localStatus]
+    ? {status: remoteStatus, takeRemote: true}
+    : {status: localStatus, takeRemote: false}
+}
+
+export type DistributedNudgeInput = {
+  ownsPane: boolean
+  isOpen: boolean
+  isExplicitPost: boolean
+  isAlreadyNudged: boolean
+  isActionableUrgent: boolean
+}
+
+// Pure multi-Mac nudge gate: only the owning Mac may send an active idle PTY
+// nudge, only for an open explicit actionable urgent post, and at most once.
+export function decideDistributedNudge(input: DistributedNudgeInput): boolean {
+  return input.ownsPane && input.isOpen && input.isExplicitPost && !input.isAlreadyNudged && input.isActionableUrgent
+}
+
 // Media path detection & resolution (images + videos + explicit file artifacts)
 // -----------------------------------------------------------------------------
 
@@ -226,6 +292,20 @@ const VIDEO_MIMES: Record<string, string> = {
   mkv: 'video/x-matroska',
 }
 
+const AUDIO_MIMES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/opus',
+  flac: 'audio/flac',
+  aif: 'audio/aiff',
+  aiff: 'audio/aiff',
+  caf: 'audio/x-caf',
+}
+
 const FILE_MIMES: Record<string, string> = {
   pdf: 'application/pdf',
   md: 'text/markdown',
@@ -242,13 +322,14 @@ export function classifyMediaExt(filePath: string): {kind: MediaKind; mime: stri
   const ext = clean.slice(dot + 1).toLowerCase()
   if (IMAGE_MIMES[ext]) return {kind: 'image', mime: IMAGE_MIMES[ext]!}
   if (VIDEO_MIMES[ext]) return {kind: 'video', mime: VIDEO_MIMES[ext]!}
+  if (AUDIO_MIMES[ext]) return {kind: 'audio', mime: AUDIO_MIMES[ext]!}
   if (FILE_MIMES[ext]) return {kind: 'file', mime: FILE_MIMES[ext]!}
   return undefined
 }
 
 export function isPreviewableMediaPath(filePath: string): boolean {
   const c = classifyMediaExt(filePath)
-  return c !== undefined && (c.kind === 'image' || c.kind === 'video')
+  return c !== undefined && (c.kind === 'image' || c.kind === 'video' || c.kind === 'audio')
 }
 
 function normalizePosix(p: string): string {
@@ -288,9 +369,9 @@ export function resolveArtifactPath(raw: string, cwd: string, home = ''): {resol
 
 // Inline media path regex: matches machine-prefixed (mini:/...), absolute (/...),
 // tilde (~/...), relative (./... or dir/file.ext), or standalone filenames with
-// image/video extensions. Allows trailing sentence punctuation like `.` or `)`.
+// image/video/audio extensions. Allows trailing sentence punctuation like `.` or `)`.
 const INLINE_MEDIA_RE =
-  /(?<![A-Za-z0-9_/-])((?:[A-Za-z0-9._-]+:(?:\/|~\/)|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[^\s`'"<>()[\],;]*?\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm)|[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/gi
+  /(?<![A-Za-z0-9_/-])((?:[A-Za-z0-9._-]+:(?:\/|~\/)|~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[^\s`'"<>()[\],;]*?\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|caf)|[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif|heic|avif|bmp|mp4|mov|m4v|webm|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|caf))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/gi
 
 function cleanCandidateToken(raw: string): string {
   return raw.trim().replace(/^[`'"(<[]+|[`'")>\],.;:!?]+$/g, '')

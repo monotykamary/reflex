@@ -14,6 +14,7 @@
 
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
+import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
 import * as Core from './core.ts'
@@ -69,6 +70,7 @@ export type FeedPost = {
   cwd: string
   project: string
   machine: string
+  originHost?: string
   title: string
   body: string
   media: FeedMedia[]
@@ -102,18 +104,22 @@ export type AgentQueueEntry = {
   urgency: FeedUrgency
   reason: string
   enqueuedAt: number
+  /** Only true for directly actionable explicit items (direct @mention, user reply, or model-confirmed explicit urgent). */
+  nudgeable: boolean
 }
 
 type AgentFeedRecord = {
   pane: string
   queue: Map<string, AgentQueueEntry>
   seen: Set<string>
+  nudged: Set<string>
   delivery: AgentDeliveryState
   brief: string
   seeded: boolean
   lastNudgeAt: number
   lastSeenAliveAt: number
   lastExplicitPostAt: number
+  lastPassiveDecideAt: number
   lastTurnSig: string
 }
 
@@ -124,10 +130,20 @@ type PersistedFeed = {
   prefs: FeedPrefs
 }
 
+export type FeedPeerInfo = {
+  name: string
+  host?: string
+  state: string
+  temporary?: boolean
+}
+
 export type FeedHost = {
   home: string
   data: string
+  selfHost?: string
   agents: () => Agent[]
+  peers?: () => FeedPeerInfo[]
+  syncPeer?: (peerName: string, payloadJson: string) => Promise<string>
   callDecision: (line: string, max: number, timeoutMs: number) => Promise<string>
   decisionOpts?: () => DecisionOpts
   prompt: (pane: string, text: string) => Promise<boolean>
@@ -158,13 +174,33 @@ export type CreatePostInput = {
 
 const VALID_KINDS = new Set<FeedKind>(['decision', 'review', 'blocker', 'discovery', 'update', 'question'])
 const EXPLICIT_PASSIVE_SUPPRESS_MS = 120_000
+const PASSIVE_DECIDE_COOLDOWN_MS = 45_000
 const IDLE_NUDGE_COOLDOWN_MS = 45_000
 const URGENT_NUDGE_COOLDOWN_MS = 15_000
 const AGENT_GC_MS = 10 * 60_000
-const MAX_DECISION_BATCH = 18
+const MAX_DECISION_BATCH = 9
+const MAX_AGENT_DECIDE_CANDIDATES = 8
+const SYNC_SCORE_FRESH_MS = 15 * 60_000
 const MAX_SEED_POSTS = 20
 const MAX_PREF_EXAMPLES = 12
+const MAX_SYNC_POSTS = 60
+const PEER_SYNC_DEBOUNCE_MS = 350
+const PEER_SYNC_INTERVAL_MS = 20_000
 const DECISION_TIMEOUT_MS = 12_000
+
+const BROADCAST_MENTIONS = new Set(['all', '*', 'everyone', 'team', 'agents'])
+
+function hasDirectExplicitTargets(post: Pick<FeedPost, 'mentions'>): boolean {
+  if (post.mentions.length === 0) return false
+  return !post.mentions.some((m) => BROADCAST_MENTIONS.has(m))
+}
+
+function normalizeHost(raw: string | undefined): string {
+  return (raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.local$/, '')
+}
 
 function normalizeKind(raw: string | undefined): FeedKind {
   const k = (raw ?? '').trim().toLowerCase() as FeedKind
@@ -217,12 +253,57 @@ function cleanTurnBody(screen: string): string {
     if (!t) continue
     if (/^[─━═\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(t)) continue
     if (/^[❯>›$]\s*$/.test(t)) continue
-    if (/^(?:[*✻✽✶✳✢·⏵⎿]\s*\S+\s+for\s+\d|esc to interrupt|\? for shortcuts|⏵⏵|bypass permissions|accept edits|auto mode on)/i.test(t)) {
+    if (/\[reflex feed:\s*\d+\s+urgent/i.test(t)) continue
+    if (/^(?:[*✻✽✶✳✢·⏵⎿]\s*\S+\s+for\s+\d|esc to interrupt|\? for shortcuts|⏵⏵|bypass permissions|accept edits|auto mode on|⎿\s*Allowed by auto mode|⎿\s*For You feed is clear)/i.test(t)) {
       continue
     }
     out.push(raw.trimEnd())
   }
   return out.slice(-28).join('\n').trim()
+}
+
+function projectNameForCwd(cwd: string, machine: string): string {
+  const clean = cwd.replace(/\/+$/, '')
+  if (!clean) return ''
+  if (!machine && existsSync(clean)) {
+    let cur = clean
+    for (let i = 0; i < 8; i++) {
+      if (existsSync(join(cur, '.git'))) return basename(cur)
+      const parent = dirname(cur)
+      if (!parent || parent === cur) break
+      cur = parent
+    }
+  }
+  return basename(clean)
+}
+
+function filterExtractedMedia(
+  media: FeedMedia[],
+  explicitRaw: readonly string[],
+  cwd: string,
+  machine: string,
+  home: string,
+): FeedMedia[] {
+  const explicitResolved = new Set(
+    explicitRaw.map((raw) => FP.resolveArtifactPath(raw, cwd, home)?.resolved ?? '').filter(Boolean),
+  )
+  const localCwdExists = !machine && Boolean(cwd) && existsSync(cwd)
+  const scopedBasenames = new Set(
+    media
+      .filter((m) => m.displayPath.includes('/'))
+      .map((m) => basename(m.path).toLowerCase()),
+  )
+  return media.filter((m) => {
+    if (explicitResolved.has(m.path)) return true
+    // Drop shorthand bare filename duplicates when a scoped path for the same file is already attached
+    // (e.g. "set = board/pvA_all.mp4 + pvA_all.mp4").
+    if (!m.displayPath.includes('/') && scopedBasenames.has(basename(m.path).toLowerCase())) {
+      if (!localCwdExists || !existsSync(m.path)) return false
+    }
+    // For real local workspaces, drop nonexistent inline-guessed paths so carousels never show dead previews.
+    if (localCwdExists && !m.machine && !existsSync(m.path)) return false
+    return true
+  })
 }
 
 function formatUserPrefsText(p: FeedPrefs): string {
@@ -236,6 +317,8 @@ function formatUserPrefsText(p: FeedPrefs): string {
 export class FeedRuntime {
   readonly sockPath: string
   readonly storePath: string
+  readonly selfHost: string
+  readonly nodeId: string
   private server: Server | null = null
   private nextSeq = 1
   private rev = 1
@@ -245,22 +328,39 @@ export class FeedRuntime {
   private prevAgentStatus = new Map<string, Agent['status']>()
   private inFlightPassive = new Set<string>()
   private inFlightResolve = new Set<string>()
+  private inFlightPeerSync = new Set<string>()
+  private selfAliases = new Set<string>()
   private pendingPersist: ReturnType<typeof setTimeout> | null = null
+  private pendingPeerSync: ReturnType<typeof setTimeout> | null = null
+  private peerSyncTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly host: FeedHost) {
     this.sockPath = join(host.data, 'feed.sock')
     this.storePath = join(host.data, 'feed.json')
+    this.selfHost = normalizeHost(host.selfHost || hostname())
+    if (this.selfHost) this.selfAliases.add(this.selfHost)
+    this.nodeId = createHash('sha256')
+      .update(`${this.selfHost}|${host.home}|${host.data}`)
+      .digest('hex')
+      .slice(0, 6)
     this.load()
+    if (host.syncPeer) {
+      this.peerSyncTimer = setInterval(() => {
+        void this.syncWithPeers().catch(() => {})
+      }, PEER_SYNC_INTERVAL_MS)
+      this.peerSyncTimer.unref?.()
+    }
   }
 
   private now(): number {
     return this.host.now ? this.host.now() : Date.now()
   }
 
-  private bumpRev() {
+  private bumpRev(propagate = true) {
     this.rev++
     this.schedulePersist()
     this.host.republish?.()
+    if (propagate) this.schedulePeerSync()
   }
 
   // ---------------------------------------------------------------------------
@@ -377,6 +477,14 @@ export class FeedRuntime {
   }
 
   stop() {
+    if (this.pendingPeerSync) {
+      clearTimeout(this.pendingPeerSync)
+      this.pendingPeerSync = null
+    }
+    if (this.peerSyncTimer) {
+      clearInterval(this.peerSyncTimer)
+      this.peerSyncTimer = null
+    }
     this.persistNow()
     if (this.server) {
       try {
@@ -485,6 +593,9 @@ export class FeedRuntime {
         }
         return {ok: true, prefs: this.prefs}
       }
+      case 'sync': {
+        return this.handlePeerSyncRequest(req)
+      }
       default:
         return {ok: false, error: `unknown feed op: ${op}`}
     }
@@ -568,7 +679,7 @@ export class FeedRuntime {
     const authorPane = input.authorPane ?? ''
     const cwd = input.cwd || authorAgent?.cwd || ''
     const machine = input.machine !== undefined ? input.machine : authorPane ? paneMachine(authorPane) : ''
-    const project = cwd ? basename(cwd.replace(/\/+$/, '')) : ''
+    const project = projectNameForCwd(cwd, machine)
     const authorName = input.authorName || authorAgent?.name || (authorPane ? authorPane : 'user')
     const authorKind = input.authorKind || authorAgent?.kind || (authorPane ? 'agent' : 'user')
     const authorProfile = input.authorProfile || authorAgent?.profile || undefined
@@ -579,12 +690,13 @@ export class FeedRuntime {
     const combinedText = `${title}\n${body}`
     const mentions = normalizeMentions(input.mentions, combinedText)
     const tags = [...new Set((input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))]
-    const media = FP.extractMediaPaths(combinedText, cwd, machine, input.media ?? [], this.host.home)
+    const rawMedia = FP.extractMediaPaths(combinedText, cwd, machine, input.media ?? [], this.host.home)
+    const media = filterExtractedMedia(rawMedia, input.media ?? [], cwd, machine, this.host.home)
     const options = normalizeOptions(input.options)
     const source = input.source ?? 'explicit'
 
     const seq = this.nextSeq++
-    const id = `f_${String(seq).padStart(4, '0')}`
+    const id = `f_${this.nodeId}_${String(seq).padStart(4, '0')}`
 
     // Non-duplicative rule (Req #2): when an agent posts explicitly, supersede
     // any recent overlapping passive post from the same pane automatically!
@@ -629,6 +741,7 @@ export class FeedRuntime {
       cwd,
       project,
       machine,
+      originHost: this.selfHost,
       title,
       body,
       media,
@@ -653,9 +766,10 @@ export class FeedRuntime {
     }
     this.bumpRev()
 
-    // Asynchronous System 1 decision-model scoring across user + ALL live agents
-    // (cross-session, cross-project, cross-machine).
-    if (this.host.enableDecisionModel !== false) {
+    // Asynchronous System 1 decision-model scoring — skipped completely when the
+    // author explicitly addressed direct targets (e.g. --to user or --to @pane),
+    // since direct targets are already deterministically urgent (0 API calls).
+    if (this.host.enableDecisionModel !== false && !hasDirectExplicitTargets(post)) {
       void this.scorePostWithDecisionModel(post).catch(() => {})
     }
 
@@ -715,18 +829,21 @@ export class FeedRuntime {
       const choicePrefix = params.choiceKey && chosenLabel ? `[option ${params.choiceKey}: ${chosenLabel}] ` : ''
       const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}">${choicePrefix}${replyBody}</reflex-feed>`
       // Enqueue as urgent in the author's personal feed so even if busy/paused it is never lost.
-      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', 'user reply')
+      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', 'user reply', true)
       if (target && Core.isReady(target.status)) {
         delivered = await this.host.prompt(post.authorPane, msg).catch(() => false)
         if (delivered) {
           const rec = this.agentFeeds.get(post.authorPane)
-          if (rec) rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
+          if (rec) {
+            rec.nudged.add(post.id)
+            rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
+          }
         }
       }
     } else if (params.author !== 'user') {
       // Agent replied on a thread: notify author (if different) and user if relevant.
       if (post.authorPane && post.authorPane !== params.author) {
-        this.enqueueForAgent(post.authorPane, post, 19000, 'urgent', `reply from ${reply.authorLabel}`)
+        this.enqueueForAgent(post.authorPane, post, 19000, 'urgent', `reply from ${reply.authorLabel}`, true)
       }
     }
 
@@ -809,10 +926,23 @@ export class FeedRuntime {
       return 'none'
     }
     const lowId = subscriberId.toLowerCase()
-    const bareId = lowId.includes('/') ? lowId.slice(lowId.indexOf('/') + 1) : lowId
+    const hasMachinePrefix = lowId.includes('/')
+    const bareId = hasMachinePrefix ? lowId.slice(lowId.indexOf('/') + 1) : lowId
     const lowName = (agent?.name ?? '').toLowerCase()
-    if (post.mentions.includes(lowId) || post.mentions.includes(bareId) || (lowName && post.mentions.includes(lowName))) {
-      return 'direct'
+    for (const m of post.mentions) {
+      if (m === lowId) return 'direct'
+      if (lowName && m === lowName) return 'direct'
+      if (m.includes('/')) {
+        // Qualified mention like "air/t145" only matches local "t145" when "air" is an alias for THIS Mac.
+        if (!hasMachinePrefix) {
+          const slash = m.indexOf('/')
+          const pref = normalizeHost(m.slice(0, slash))
+          const bareMention = m.slice(slash + 1)
+          if (bareMention === bareId && this.selfAliases.has(pref)) return 'direct'
+        }
+      } else if (m === bareId) {
+        return 'direct'
+      }
     }
     if (post.threadId) {
       const parent = this.findPost(post.threadId)
@@ -825,13 +955,14 @@ export class FeedRuntime {
 
   private subscriberProfileForAgent(a: Agent): FeedSubscriberProfile {
     const rec = this.agentFeeds.get(a.pane)
+    const machine = paneMachine(a.pane)
     return {
       id: a.pane,
       isUser: false,
       name: a.name || a.pane,
       kind: a.kind,
-      project: a.cwd ? basename(a.cwd.replace(/\/+$/, '')) : '',
-      machine: paneMachine(a.pane),
+      project: projectNameForCwd(a.cwd, machine),
+      machine,
       cwd: a.cwd,
       parent: a.parent,
       title: a.title,
@@ -875,9 +1006,26 @@ export class FeedRuntime {
     }
   }
 
-  private applyScore(post: FeedPost, subId: string, agent: Agent | undefined, score: SubscriberScore) {
+  private isUserOnlyPost(post: FeedPost): boolean {
+    if (post.mentions.length === 0) return false
+    const userAliases = new Set(['user', 'human', 'me', 'owner'])
+    return post.mentions.every((m) => userAliases.has(m))
+  }
+
+  private applyScore(
+    post: FeedPost,
+    subId: string,
+    agent: Agent | undefined,
+    score: SubscriberScore,
+    opts: {allowNudge?: boolean} = {},
+  ) {
     const isAuthor = subId === 'user' ? post.authorPane === '' && post.authorKind === 'user' : post.authorPane === subId
     const explicit = this.explicitTargetFor(post, subId, agent)
+    // Heuristic scores never promote non-direct agent subscriptions to urgent (prevents nudge spam).
+    const effectiveTier: FeedUrgency =
+      subId !== 'user' && explicit !== 'direct' && score.source === 'heuristic' && score.tier === 'urgent'
+        ? 'queue'
+        : score.tier
     const decision = FP.decideFeedRoute({
       isAuthor,
       status: post.status,
@@ -885,7 +1033,7 @@ export class FeedRuntime {
       explicitTarget: explicit,
       isUserSubscriber: subId === 'user',
       postKind: post.kind,
-      modelTier: score.tier,
+      modelTier: effectiveTier,
     })
 
     if (subId === 'user') {
@@ -896,12 +1044,19 @@ export class FeedRuntime {
     }
 
     if (decision.enqueue) {
+      // Only actively nudge an idle agent terminal for explicit, actionable posts:
+      // direct @mentions, or decision-model urgent verdicts on explicit non-user-only posts.
+      const nudgeable =
+        opts.allowNudge !== false &&
+        post.source === 'explicit' &&
+        (explicit === 'direct' || (decision.urgency === 'urgent' && score.source === 'model' && !this.isUserOnlyPost(post)))
       this.enqueueForAgent(
         subId,
         post,
         explicit === 'direct' ? 20000 : score.scoreBp,
         decision.urgency,
         explicit === 'direct' ? 'direct @mention' : score.reason,
+        nudgeable,
       )
     } else {
       // If model revised an earlier heuristic queue down to ignore, remove if unseen.
@@ -920,10 +1075,12 @@ export class FeedRuntime {
     }
   }
 
-  private applyDeterministicAndHeuristicRouting(post: FeedPost, agents: readonly Agent[]) {
+  private applyDeterministicAndHeuristicRouting(post: FeedPost, agents: readonly Agent[], preserveUserScore = false) {
     const view = this.postView(post)
-    const userSub = this.userProfile()
-    this.applyScore(post, 'user', undefined, scorePostHeuristic(view, userSub))
+    if (!preserveUserScore || !post.userReason) {
+      const userSub = this.userProfile()
+      this.applyScore(post, 'user', undefined, scorePostHeuristic(view, userSub))
+    }
 
     for (const a of agents) {
       if (a.pane === post.authorPane) continue
@@ -938,27 +1095,41 @@ export class FeedRuntime {
     }
   }
 
-  private async scorePostWithDecisionModel(post: FeedPost): Promise<void> {
+  private async scorePostWithDecisionModel(
+    post: FeedPost,
+    options: {includeUser?: boolean; candidateAgents?: readonly Agent[]; propagate?: boolean} = {},
+  ): Promise<void> {
     if (post.status !== 'open') return
-    const agents = this.host.agents()
+    if (hasDirectExplicitTargets(post)) return
+    const agents = options.candidateAgents ?? this.host.agents()
+    const view = this.postView(post)
     const subs: FeedSubscriberProfile[] = []
 
-    // Include user unless already directly mentioned (deterministic direct wins).
-    if (this.explicitTargetFor(post, 'user') !== 'direct') {
+    // Include user only on originating Mac and only when not directly mentioned.
+    if (options.includeUser !== false && this.explicitTargetFor(post, 'user') !== 'direct') {
       subs.push(this.userProfile())
     }
 
-    // Cross-session, cross-project, cross-machine: include ALL live non-author agents!
+    // Rank plausible non-author agents and cap to a single compact batch (<= 8 agents)
+    // so every post costs at most ONE single batched Decisions API call even with 20+ agents.
+    const rankedAgents: Array<{sub: FeedSubscriberProfile; rank: number}> = []
     for (const a of agents) {
       if (a.pane === post.authorPane) continue
       if (this.explicitTargetFor(post, a.pane, a) === 'direct') continue
-      subs.push(this.subscriberProfileForAgent(a))
+      const sub = this.subscriberProfileForAgent(a)
+      const h = scorePostHeuristic(view, sub)
+      const sameProj = sub.project && post.project && sub.project.toLowerCase() === post.project.toLowerCase() ? 3000 : 0
+      const activeBoost = a.status === 'working' || a.status === 'blocked' ? 500 : 0
+      rankedAgents.push({sub, rank: h.scoreBp + sameProj + activeBoost})
+    }
+    rankedAgents.sort((a, b) => b.rank - a.rank)
+    for (const item of rankedAgents.slice(0, MAX_AGENT_DECIDE_CANDIDATES)) {
+      subs.push(item.sub)
     }
 
     if (subs.length === 0) return
 
     const opts = this.host.decisionOpts?.()
-    const view = this.postView(post)
     let changed = false
 
     for (let i = 0; i < subs.length; i += MAX_DECISION_BATCH) {
@@ -976,7 +1147,7 @@ export class FeedRuntime {
       }
     }
 
-    if (changed) this.bumpRev()
+    if (changed) this.bumpRev(options.propagate !== false)
   }
 
   private ensureAgentFeed(pane: string): AgentFeedRecord {
@@ -986,12 +1157,14 @@ export class FeedRuntime {
         pane,
         queue: new Map(),
         seen: new Set(),
+        nudged: new Set(),
         delivery: {...FP.EMPTY_AGENT_DELIVERY},
         brief: '',
         seeded: false,
         lastNudgeAt: 0,
         lastSeenAliveAt: this.now(),
         lastExplicitPostAt: 0,
+        lastPassiveDecideAt: 0,
         lastTurnSig: '',
       }
       this.agentFeeds.set(pane, rec)
@@ -999,7 +1172,35 @@ export class FeedRuntime {
     return rec
   }
 
-  private enqueueForAgent(pane: string, post: FeedPost, scoreBp: number, urgency: FeedUrgency, reason: string) {
+  private pruneClosedQueueEntries(rec: AgentFeedRecord) {
+    let removed = false
+    for (const [postId] of rec.queue) {
+      const p = this.findPost(postId)
+      if (!p || p.status !== 'open') {
+        rec.queue.delete(postId)
+        removed = true
+      }
+    }
+    if (removed) {
+      const unread = rec.queue.size
+      const urgent = [...rec.queue.values()].filter((e) => e.urgency === 'urgent').length
+      rec.delivery = {
+        ...rec.delivery,
+        unread,
+        urgent,
+        pendingHint: unread > 0 ? rec.delivery.pendingHint : false,
+      }
+    }
+  }
+
+  private enqueueForAgent(
+    pane: string,
+    post: FeedPost,
+    scoreBp: number,
+    urgency: FeedUrgency,
+    reason: string,
+    nudgeable = false,
+  ) {
     if (!pane || urgency === 'ignore') return
     const rec = this.ensureAgentFeed(pane)
     if (rec.seen.has(post.id)) return
@@ -1011,6 +1212,7 @@ export class FeedRuntime {
       urgency: prev?.urgency === 'urgent' || urgency === 'urgent' ? 'urgent' : 'queue',
       reason,
       enqueuedAt: prev?.enqueuedAt ?? this.now(),
+      nudgeable: Boolean(prev?.nudgeable || nudgeable),
     }
     rec.queue.set(post.id, entry)
     if (rec.queue.size > FP.MAX_AGENT_QUEUE) {
@@ -1125,6 +1327,12 @@ export class FeedRuntime {
   // Poller & user-turn hooks (spawn seeding, passive extraction, idle nudge, auto-resolve)
   // ---------------------------------------------------------------------------
 
+  ownsPane(pane: string): boolean {
+    const m = paneMachine(pane)
+    if (!m) return true
+    return existsSync(join(this.host.data, 'boat', 'machines', m))
+  }
+
   onPolled(agents: readonly Agent[]) {
     const now = this.now()
     const livePanes = new Set<string>()
@@ -1143,19 +1351,33 @@ export class FeedRuntime {
         this.seedNewAgent(a)
       }
 
-      // 2. Working -> Ready transition: non-duplicative passive extraction + idle nudge
+      // 2. Working -> Ready transition: non-duplicative passive extraction (owned panes only,
+      //    so peer Macs in a multi-Mac mesh never duplicate passive posts for another Mac's panes).
       const justFinished = prev === 'working' && Core.isReady(a.status)
       if (justFinished) {
         rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
-        void this.maybePassiveExtract(a).catch(() => {})
+        if (this.ownsPane(a.pane)) {
+          void this.maybePassiveExtract(a).catch(() => {})
+        }
       }
 
-      // 3. Idle nudge delivery (never interrupts mid-turn; strictly rate-limited)
+      // 3. Idle nudge delivery (owned panes only; never interrupts mid-turn; strictly rate-limited;
+      //    prunes closed posts first and never nudges twice for the same post).
       if (Core.isReady(a.status) && rec.queue.size > 0 && rec.delivery.pendingHint && FP.canDeliverNudge(rec.delivery)) {
-        const hasUrgent = [...rec.queue.values()].some((e) => e.urgency === 'urgent')
-        const cooldown = hasUrgent ? URGENT_NUDGE_COOLDOWN_MS : IDLE_NUDGE_COOLDOWN_MS
-        if (now - rec.lastNudgeAt >= cooldown) {
-          this.deliverIdleNudge(a, rec, hasUrgent)
+        this.pruneClosedQueueEntries(rec)
+        const owns = this.ownsPane(a.pane)
+        const hasNudgeableUrgent = [...rec.queue.values()].some((e) => {
+          const p = this.findPost(e.postId)
+          return FP.decideDistributedNudge({
+            ownsPane: owns,
+            isOpen: p?.status === 'open',
+            isExplicitPost: p?.source === 'explicit',
+            isAlreadyNudged: rec.nudged.has(e.postId),
+            isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
+          })
+        })
+        if (hasNudgeableUrgent && now - rec.lastNudgeAt >= URGENT_NUDGE_COOLDOWN_MS) {
+          this.deliverIdleNudge(a, rec)
         }
       }
     }
@@ -1170,30 +1392,332 @@ export class FeedRuntime {
   }
 
   private seedNewAgent(a: Agent) {
-    const openRecent = this.posts.filter((p) => p.status === 'open' && p.authorPane !== a.pane).slice(0, MAX_SEED_POSTS)
+    // Seed new/restarted agents quietly with recent explicit open posts only (never trigger PTY nudges on startup).
+    const openRecent = this.posts
+      .filter((p) => p.status === 'open' && p.source === 'explicit' && p.authorPane !== a.pane)
+      .slice(0, MAX_SEED_POSTS)
     if (openRecent.length === 0) return
     const sub = this.subscriberProfileForAgent(a)
     for (const p of openRecent) {
       const explicit = this.explicitTargetFor(p, a.pane, a)
       const score = scorePostHeuristic(this.postView(p), sub)
       if (explicit !== 'none' || score.tier !== 'ignore') {
-        this.applyScore(p, a.pane, a, score)
+        this.applyScore(p, a.pane, a, score, {allowNudge: false})
       }
     }
   }
 
-  private deliverIdleNudge(a: Agent, rec: AgentFeedRecord, hasUrgent: boolean) {
-    // Only send idle PTY nudges for urgent items (direct mentions, user replies,
-    // urgent blockers); routine queue items wait cleanly for `reflex feed` or hook piggyback.
-    if (!hasUrgent) return
-    const urgentEntries = [...rec.queue.values()].filter((e) => e.urgency === 'urgent')
+  private deliverIdleNudge(a: Agent, rec: AgentFeedRecord) {
+    this.pruneClosedQueueEntries(rec)
+    const owns = this.ownsPane(a.pane)
+    const urgentEntries = [...rec.queue.values()]
+      .filter((e) => {
+        const p = this.findPost(e.postId)
+        return FP.decideDistributedNudge({
+          ownsPane: owns,
+          isOpen: p?.status === 'open',
+          isExplicitPost: p?.source === 'explicit',
+          isAlreadyNudged: rec.nudged.has(e.postId),
+          isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
+        })
+      })
+      .sort((x, y) => y.scoreBp - x.scoreBp)
     if (urgentEntries.length === 0) return
+    const topPost = this.findPost(urgentEntries[0]!.postId)
+    if (!topPost || topPost.status !== 'open') return
     rec.delivery = FP.stepAgentDelivery(rec.delivery, 'idle_nudge')
     rec.lastNudgeAt = this.now()
-    const topPost = this.findPost(urgentEntries[0]!.postId)
-    const headline = topPost ? ` — "${topPost.title.slice(0, 72)}"` : ''
+    for (const e of urgentEntries) rec.nudged.add(e.postId)
+    const headline = ` — "${topPost.title.slice(0, 72)}"`
     const line = `[reflex feed: ${urgentEntries.length} urgent update${urgentEntries.length === 1 ? '' : 's'}${headline}. Run \`reflex feed\` to read.]`
     void this.host.prompt(a.pane, line).catch(() => {})
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cross-Mac peer CRDT feed replication (via hc machine.exec -> feed.sock)
+  // ---------------------------------------------------------------------------
+
+  private resolveHostToLocalMachine(remoteHost: string, fallbackPeerName = ''): string {
+    const h = normalizeHost(remoteHost)
+    if (!h) return fallbackPeerName
+    if (this.selfAliases.has(h)) return ''
+    for (const p of this.host.peers?.() ?? []) {
+      if (normalizeHost(p.host) === h || normalizeHost(p.name) === h) return p.name
+    }
+    return fallbackPeerName
+  }
+
+  private translateMachineTag(machineTag: string, postOriginHost: string, peerName: string, peerHost: string): string {
+    const clean = machineTag.trim()
+    if (!clean) {
+      return this.resolveHostToLocalMachine(postOriginHost || peerHost, peerName)
+    }
+    const low = normalizeHost(clean)
+    if (this.selfAliases.has(low)) return ''
+    return clean
+  }
+
+  private translatePaneTag(pane: string, postOriginHost: string, peerName: string, peerHost: string): string {
+    const clean = pane.trim()
+    if (!clean || clean === 'user') return clean
+    const slash = clean.indexOf('/')
+    if (slash < 0) {
+      const m = this.resolveHostToLocalMachine(postOriginHost || peerHost, peerName)
+      return m ? `${m}/${clean}` : clean
+    }
+    const pref = clean.slice(0, slash)
+    const bare = clean.slice(slash + 1)
+    if (this.selfAliases.has(normalizeHost(pref))) return bare
+    return clean
+  }
+
+  private translatePostFromPeer(raw: FeedPost, peerName: string, peerHost: string): FeedPost {
+    const originHost = normalizeHost(raw.originHost || peerHost)
+    const machine = this.translateMachineTag(raw.machine ?? '', originHost, peerName, peerHost)
+    const authorPane = this.translatePaneTag(raw.authorPane ?? '', originHost, peerName, peerHost)
+    const media: FeedMedia[] = Array.isArray(raw.media)
+      ? raw.media.map((m) => ({
+          ...m,
+          machine: this.translateMachineTag(m.machine ?? '', originHost, peerName, peerHost),
+        }))
+      : []
+    const replies: FeedReply[] = Array.isArray(raw.replies)
+      ? raw.replies.map((r) => ({
+          ...r,
+          author: r.author === 'user' ? 'user' : this.translatePaneTag(r.author ?? '', originHost, peerName, peerHost),
+        }))
+      : []
+    return {
+      ...raw,
+      originHost: originHost || undefined,
+      machine,
+      authorPane,
+      media,
+      replies,
+      options: Array.isArray(raw.options) ? raw.options : [],
+      mentions: Array.isArray(raw.mentions) ? raw.mentions : [],
+      tags: Array.isArray(raw.tags) ? raw.tags : [],
+    }
+  }
+
+  exportSyncPosts(limit = MAX_SYNC_POSTS): FeedPost[] {
+    return [...this.posts]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, limit)
+      .map((p) => ({...p, originHost: p.originHost || this.selfHost}))
+  }
+
+  mergeRemoteSync(payload: {
+    fromHost?: string
+    fromName?: string
+    toName?: string
+    posts?: FeedPost[]
+    prefs?: Partial<FeedPrefs>
+  }): {changed: boolean; added: number; updated: number; closed: number} {
+    const toName = normalizeHost(payload.toName)
+    if (toName) this.selfAliases.add(toName)
+    const peerHost = normalizeHost(payload.fromHost)
+    const peerName =
+      payload.fromName?.trim() ||
+      this.resolveHostToLocalMachine(peerHost, '') ||
+      peerHost
+
+    let changed = false
+    let added = 0
+    let updated = 0
+    let closed = 0
+    const newOpenPosts: FeedPost[] = []
+    const closedIds: string[] = []
+
+    const incoming = Array.isArray(payload.posts) ? payload.posts : []
+    for (const raw of incoming) {
+      if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) continue
+      const remote = this.translatePostFromPeer(raw, peerName, peerHost)
+      const local = this.findPost(remote.id)
+      if (!local) {
+        this.posts.push(remote)
+        if (remote.status === 'open') newOpenPosts.push(remote)
+        added++
+        changed = true
+        continue
+      }
+
+      const timeOrder: FP.SyncTimeOrder =
+        remote.updatedAt > local.updatedAt ? 'newer' : remote.updatedAt < local.updatedAt ? 'older' : 'equal'
+      const mergeDec = FP.decideFeedSyncMerge({
+        localStatus: local.status,
+        remoteStatus: remote.status,
+        timeOrder,
+      })
+
+      if (mergeDec.takeRemote && (mergeDec.status !== local.status || remote.updatedAt > local.updatedAt)) {
+        const wasOpen = local.status === 'open'
+        local.status = mergeDec.status
+        local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
+        if (remote.resolvedAt) local.resolvedAt = remote.resolvedAt
+        if (remote.resolvedBy) local.resolvedBy = remote.resolvedBy
+        if (remote.supersededBy) local.supersededBy = remote.supersededBy
+        if (wasOpen && local.status !== 'open') {
+          closedIds.push(local.id)
+          closed++
+        }
+        updated++
+        changed = true
+      }
+
+      // Snooze LWW while open
+      if (local.status === 'open' && (remote.snoozedUntil ?? 0) > (local.snoozedUntil ?? 0)) {
+        local.snoozedUntil = remote.snoozedUntil
+        local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
+        changed = true
+      }
+
+      // Replies set-union by reply id (preserves every reply from any Mac)
+      if (remote.replies.length > 0) {
+        const haveIds = new Set(local.replies.map((r) => r.id))
+        let addedReply = false
+        for (const r of remote.replies) {
+          if (!r.id || haveIds.has(r.id)) continue
+          local.replies.push(r)
+          haveIds.add(r.id)
+          addedReply = true
+        }
+        if (addedReply) {
+          local.replies.sort((a, b) => a.at - b.at)
+          if (local.replies.length > FP.MAX_FEED_REPLIES) {
+            local.replies = local.replies.slice(-FP.MAX_FEED_REPLIES)
+          }
+          local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
+          changed = true
+        }
+      }
+    }
+
+    // Merge user taste preferences (set union of examples)
+    if (payload.prefs && typeof payload.prefs === 'object') {
+      if (!this.prefs.rules && typeof payload.prefs.rules === 'string' && payload.prefs.rules.trim()) {
+        this.prefs.rules = payload.prefs.rules.trim().slice(0, 1200)
+        changed = true
+      }
+      for (const ex of Array.isArray(payload.prefs.likedExamples) ? payload.prefs.likedExamples : []) {
+        if (typeof ex === 'string' && ex && !this.prefs.likedExamples.includes(ex)) {
+          this.recordPreference('liked', ex)
+          changed = true
+        }
+      }
+      for (const ex of Array.isArray(payload.prefs.dismissedExamples) ? payload.prefs.dismissedExamples : []) {
+        if (typeof ex === 'string' && ex && !this.prefs.dismissedExamples.includes(ex)) {
+          this.recordPreference('dismissed', ex)
+          changed = true
+        }
+      }
+    }
+
+    if (closedIds.length > 0) {
+      for (const rec of this.agentFeeds.values()) {
+        this.pruneClosedQueueEntries(rec)
+      }
+    }
+
+    if (changed) {
+      this.posts.sort((a, b) => b.at - a.at)
+      if (this.posts.length > FP.MAX_FEED_POSTS) {
+        this.posts = this.posts.slice(0, FP.MAX_FEED_POSTS)
+      }
+      // propagate = false: never echo a received sync straight back in a loop!
+      this.bumpRev(false)
+    }
+
+    // Route newly received open posts to THIS Mac's local owned agents & user
+    // (so cross-Mac @mentions like mini -> @air/t145 notify t145 natively on air!).
+    // Never re-score `user` on peer Macs (the originating Mac already scored it),
+    // and only invoke the decision model for fresh non-direct posts when this Mac
+    // actually has local owned non-author agents to evaluate (zero wasted calls!).
+    if (newOpenPosts.length > 0) {
+      const now = this.now()
+      const ownedAgents = this.host.agents().filter((a) => this.ownsPane(a.pane))
+      for (const p of newOpenPosts) {
+        this.applyDeterministicAndHeuristicRouting(p, ownedAgents, true)
+        if (
+          this.host.enableDecisionModel !== false &&
+          !hasDirectExplicitTargets(p) &&
+          now - p.at < SYNC_SCORE_FRESH_MS &&
+          ownedAgents.some((a) => a.pane !== p.authorPane && this.explicitTargetFor(p, a.pane, a) !== 'direct')
+        ) {
+          void this.scorePostWithDecisionModel(p, {
+            includeUser: false,
+            candidateAgents: ownedAgents,
+            propagate: false,
+          }).catch(() => {})
+        }
+      }
+    }
+
+    return {changed, added, updated, closed}
+  }
+
+  private handlePeerSyncRequest(req: Record<string, unknown>): Record<string, unknown> {
+    const res = this.mergeRemoteSync({
+      fromHost: typeof req.fromHost === 'string' ? req.fromHost : '',
+      fromName: typeof req.fromName === 'string' ? req.fromName : '',
+      toName: typeof req.toName === 'string' ? req.toName : '',
+      posts: Array.isArray(req.posts) ? (req.posts as FeedPost[]) : [],
+      prefs: req.prefs && typeof req.prefs === 'object' ? (req.prefs as Partial<FeedPrefs>) : undefined,
+    })
+    return {
+      ok: true,
+      host: this.selfHost,
+      rev: this.rev,
+      ...res,
+      posts: this.exportSyncPosts(),
+      prefs: this.prefs,
+    }
+  }
+
+  schedulePeerSync() {
+    if (!this.host.syncPeer) return
+    if (this.pendingPeerSync) return
+    this.pendingPeerSync = setTimeout(() => {
+      this.pendingPeerSync = null
+      void this.syncWithPeers().catch(() => {})
+    }, PEER_SYNC_DEBOUNCE_MS)
+  }
+
+  async syncWithPeers(): Promise<void> {
+    if (!this.host.syncPeer || !this.host.peers) return
+    const peers = this.host.peers().filter((p) => p.state === 'connected' && !p.temporary && p.name)
+    if (peers.length === 0) return
+
+    const posts = this.exportSyncPosts()
+    await Promise.all(
+      peers.map(async (peer) => {
+        if (this.inFlightPeerSync.has(peer.name)) return
+        this.inFlightPeerSync.add(peer.name)
+        try {
+          const reqPayload = JSON.stringify({
+            op: 'sync',
+            fromHost: this.selfHost,
+            toName: peer.name,
+            posts,
+            prefs: this.prefs,
+          })
+          const raw = await this.host.syncPeer!(peer.name, reqPayload)
+          if (!raw) return
+          const resp = JSON.parse(raw) as Record<string, unknown>
+          if (!resp || resp.ok !== true) return
+          this.mergeRemoteSync({
+            fromHost: typeof resp.host === 'string' ? resp.host : peer.host,
+            fromName: peer.name,
+            posts: Array.isArray(resp.posts) ? (resp.posts as FeedPost[]) : [],
+            prefs: resp.prefs && typeof resp.prefs === 'object' ? (resp.prefs as Partial<FeedPrefs>) : undefined,
+          })
+        } catch {
+          // Peer offline, sleeping, or on an older reflexd without op=sync: silently ignore.
+        } finally {
+          this.inFlightPeerSync.delete(peer.name)
+        }
+      }),
+    )
   }
 
   private async maybePassiveExtract(a: Agent): Promise<void> {
@@ -1202,6 +1726,10 @@ export class FeedRuntime {
     const now = this.now()
     const hasRecentExplicitPost = now - rec.lastExplicitPostAt < EXPLICIT_PASSIVE_SUPPRESS_MS
 
+    // Skip turns that were purely reacting to a reflex feed nudge/check.
+    if (/For You feed is clear\.|This alert still shows nothing for me to read/i.test(a.screen.slice(-900))) {
+      return
+    }
     const turnText = cleanTurnBody(a.screen)
     if (turnText.length < 28) return
     const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)
@@ -1209,8 +1737,9 @@ export class FeedRuntime {
     if (hasRecentExplicitPost || sameTurnSig) return
 
     const machine = paneMachine(a.pane)
-    const project = a.cwd ? basename(a.cwd.replace(/\/+$/, '')) : ''
-    const media = FP.extractMediaPaths(turnText, a.cwd, machine, [], this.host.home)
+    const project = projectNameForCwd(a.cwd, machine)
+    const rawMedia = FP.extractMediaPaths(turnText, a.cwd, machine, [], this.host.home)
+    const media = filterExtractedMedia(rawMedia, [], a.cwd, machine, this.host.home)
 
     const existingOpen = this.posts.filter(
       (p) => p.status === 'open' && (p.authorPane === a.pane || (project && p.project === project && now - p.at < 30 * 60_000)),
@@ -1223,7 +1752,19 @@ export class FeedRuntime {
     this.inFlightPassive.add(a.pane)
     try {
       let judgments = passiveHeuristicJudgments(turnText, media, tokenDuplicate)
-      if (!tokenDuplicate && this.host.enableDecisionModel !== false) {
+      // Cheap local pre-filter + per-pane cooldown: never burn Decisions API calls
+      // on routine finished turns ("Tests passed", "Watcher re-armed", etc.) that
+      // have zero media, zero questions, and zero heuristic decision/review/signal cues.
+      const hasPlausibleSignal =
+        media.length > 0 ||
+        judgments.pDecision >= 4000 ||
+        judgments.pReview >= 4000 ||
+        judgments.pSignal >= 4000 ||
+        turnText.includes('?')
+      const withinCooldown = media.length === 0 && now - rec.lastPassiveDecideAt < PASSIVE_DECIDE_COOLDOWN_MS
+
+      if (!tokenDuplicate && hasPlausibleSignal && !withinCooldown && this.host.enableDecisionModel !== false) {
+        rec.lastPassiveDecideAt = now
         const reqLine = buildPassiveExtractRequest(
           a,
           project,
@@ -1277,11 +1818,12 @@ export class FeedRuntime {
     const rec = this.agentFeeds.get(pane)
     if (rec) rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
     const trimmed = userMessage.trim()
-    if (!trimmed) return
+    // Ignore empty input, slash commands (/compact, /clear, /status), and single-char non-digits.
+    if (!trimmed || trimmed.startsWith('/') || (trimmed.length < 2 && !/^[1-9]$/.test(trimmed))) return
 
     const agents = this.host.agents()
     const agent = agents.find((a) => a.pane === pane)
-    const project = agent?.cwd ? basename(agent.cwd.replace(/\/+$/, '')) : ''
+    const project = agent?.cwd ? projectNameForCwd(agent.cwd, paneMachine(pane)) : ''
 
     const openForPane = this.posts.filter(
       (p) =>
@@ -1290,6 +1832,31 @@ export class FeedRuntime {
         (p.authorPane === pane || (project && p.project === project && p.authorPane && p.authorPane === agent?.parent)),
     )
     if (openForPane.length === 0) return
+
+    // Fast deterministic check: if user message explicitly references a post ID,
+    // resolve it immediately with zero Decisions API calls.
+    const directIds = openForPane.filter((p) => trimmed.includes(p.id)).map((p) => p.id)
+    if (directIds.length > 0) {
+      const now = this.now()
+      for (const id of directIds) {
+        const p = this.findPost(id)
+        if (!p || p.status !== 'open') continue
+        p.status = 'resolved'
+        p.resolvedAt = now
+        p.resolvedBy = 'terminal'
+        p.updatedAt = now
+        p.replies.push({
+          id: `r_${now}_${p.replies.length + 1}`,
+          at: now,
+          author: 'user',
+          authorLabel: 'You (terminal)',
+          body: trimmed.slice(0, 600),
+          via: 'terminal',
+        })
+      }
+      this.bumpRev()
+      return
+    }
 
     if (this.inFlightResolve.has(pane)) return
     this.inFlightResolve.add(pane)
@@ -1355,8 +1922,8 @@ export class FeedRuntime {
       return {ok: false, reason: 'protected path denied'}
     }
     const cls = FP.classifyMediaExt(norm)
-    if (!cls || (cls.kind !== 'image' && cls.kind !== 'video')) {
-      return {ok: false, reason: 'only image and video previews are served'}
+    if (!cls || (cls.kind !== 'image' && cls.kind !== 'video' && cls.kind !== 'audio')) {
+      return {ok: false, reason: 'only image, video, and audio previews are served'}
     }
     // Allowed if explicitly referenced by any feed post OR inside an active agent cwd / ~/VCS / /tmp.
     const referenced = this.posts.some((post) => post.media.some((m) => m.path === norm && m.machine === machine))

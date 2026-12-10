@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test} from 'bun:test'
-import {mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {
   buildFeedScoreRequest,
@@ -57,7 +57,7 @@ describe('For You feed policy & media path extraction', () => {
     const body = [
       'Side-by-side comparison ready at qa/18_A_master_vs_v2_13.25-17.0.mp4.',
       'Keyframes: `qa/18_v2_D_fan_24fps.jpg`, /tmp/preview_final.png, and ~/Desktop/shot.webp.',
-      'Remote render: mini:/Users/tom/renders/clip.mov.',
+      'Voiceover take: qa/voice_v2.mp3 and mini:/Users/tom/renders/clip.mov.',
       'Do not treat https://example.com/fake.png as local.',
     ].join('\n')
 
@@ -68,8 +68,11 @@ describe('For You feed policy & media path extraction', () => {
       ['image', '', '/Users/tom/VCS/linkme/qa/18_v2_D_fan_24fps.jpg'],
       ['image', '', '/tmp/preview_final.png'],
       ['image', '', '/Users/tom/Desktop/shot.webp'],
+      ['audio', '', '/Users/tom/VCS/linkme/qa/voice_v2.mp3'],
       ['video', 'mini', '/Users/tom/renders/clip.mov'],
     ])
+    expect(FP.isPreviewableMediaPath('/tmp/take.m4a')).toBe(true)
+    expect(FP.classifyMediaExt('/tmp/take.wav')).toEqual({kind: 'audio', mime: 'audio/wav'})
   })
 
   test('decision-model builders support multi-provider decide protocol (gemini, openai, typesafe)', () => {
@@ -390,5 +393,324 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     } finally {
       d.close()
     }
+  })
+
+  test('prevents idle nudge spam/loops, prunes resolved posts before nudging, deduplicates nonexistent inline media, and resolves git-root projects', async () => {
+    const dir = mkTmp()
+    const repo = join(dir, 'linkme')
+    const subA = join(repo, 'documents', 'research', 'sleepme', 'v720', 'A')
+    const board = join(subA, 'board')
+    mkdirSync(join(repo, '.git'), {recursive: true})
+    mkdirSync(board, {recursive: true})
+    writeFileSync(join(board, 'pvA_all.mp4'), Buffer.from('mp4'))
+    writeFileSync(join(board, 'pvA_sheet.jpg'), Buffer.from('jpg'))
+
+    let now = 1_700_000_000_000
+    const nudges: Array<{pane: string; text: string}> = []
+    let agents: Agent[] = [
+      mkAgent({pane: 't1', name: 'chilipad', cwd: subA, status: 'idle'}),
+      mkAgent({pane: 't2', name: 'whatsapp-approvals', cwd: repo, status: 'idle'}),
+    ]
+
+    const rt = new FeedRuntime({
+      home: dir,
+      data: dir,
+      now: () => now,
+      agents: () => agents,
+      enableDecisionModel: false,
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        nudges.push({pane, text})
+        return true
+      },
+    })
+    runtimes.push(rt)
+
+    // 1. Nested git subdir resolves to repo root ("linkme"), NOT "A",
+    //    and nonexistent shorthand "pvA_all.mp4" does not duplicate real "board/pvA_all.mp4".
+    const p1 = await rt.createPost({
+      title: 'Previz ready',
+      body: 'Set = board/pvA_sheet.jpg + board/pvA_all.mp4 + pvA_all.mp4 + missing_file.png',
+      kind: 'review',
+      authorPane: 't1',
+      mentions: ['user'],
+    })
+    expect(p1.project).toBe('linkme')
+    expect(p1.media.map((m) => m.displayPath)).toEqual(['board/pvA_sheet.jpg', 'board/pvA_all.mp4'])
+
+    // 2. Heuristic/user-only posts & passive posts NEVER send idle PTY nudges to other agents.
+    rt.onPolled(agents)
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges).toHaveLength(0)
+
+    // 3. Direct @mention nudges ONCE and NEVER loops across subsequent turns/polls.
+    const p2 = await rt.createPost({
+      title: 'Need whatsapp check',
+      body: 'Please verify webhook.',
+      kind: 'decision',
+      authorPane: 't1',
+      mentions: ['t2'],
+    })
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges).toHaveLength(1)
+    expect(nudges[0]!.pane).toBe('t2')
+
+    // Even after t2 works and becomes idle again without popping, p2 MUST NOT nudge a second time.
+    agents = [agents[0]!, {...agents[1]!, status: 'working'}]
+    now += 120_000
+    rt.onPolled(agents)
+    agents = [agents[0]!, {...agents[1]!, status: 'idle'}]
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges).toHaveLength(1)
+
+    // 4. Resolved posts are pruned before nudging and NEVER nudge idle agents.
+    const p3 = await rt.createPost({
+      title: 'Already answered',
+      body: 'Direct ping',
+      kind: 'decision',
+      authorPane: 't1',
+      mentions: ['t2'],
+    })
+    rt.resolvePost(p3.id, 'user')
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges).toHaveLength(1)
+
+    // 5. Newly spawned agent seeded with open explicit posts is NOT nudged on startup.
+    agents = [...agents, mkAgent({pane: 't3', name: 'fresh-agent', cwd: repo, status: 'idle'})]
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges.filter((n) => n.pane === 't3')).toHaveLength(0)
+    expect(p2.status).toBe('open')
+
+    // 6. Multi-Mac ownership: peer Mac panes (e.g. "air/t99") are NOT passively extracted or nudged by another Mac.
+    agents = [...agents, mkAgent({pane: 'air/t99', name: 'remote-mac-agent', cwd: repo, status: 'idle'})]
+    await rt.createPost({
+      title: 'Direct mention to remote Mac pane',
+      body: 'Wait for remote Mac reflexd to own it.',
+      kind: 'decision',
+      authorPane: 't1',
+      mentions: ['air/t99'],
+    })
+    now += 120_000
+    rt.onPolled(agents)
+    expect(nudges.filter((n) => n.pane === 'air/t99')).toHaveLength(0)
+    // Queue entry still exists if air/t99 queries this feed directly:
+    expect(rt.popAgentFeed('air/t99', {peek: true}).items.some((i) => i.title === 'Direct mention to remote Mac pane')).toBe(true)
+  })
+
+  test('replicates posts, media machine tags, replies, cross-Mac @mentions, and clock-skew-safe resolutions across peer Macs without sync loops', async () => {
+    const dirAir = mkTmp()
+    const dirMini = mkTmp()
+    let nowAir = 1_700_000_000_000
+    let nowMini = 1_700_000_005_000 // mini clock is 5s fast (tests clock-skew safety!)
+    const nudgesAir: Array<{pane: string; text: string}> = []
+    const nudgesMini: Array<{pane: string; text: string}> = []
+
+    const airAgents: Agent[] = [
+      mkAgent({pane: 't145', name: 'linkme-lead', cwd: '/Users/tom/VCS/linkme', status: 'idle'}),
+      mkAgent({pane: 'mini/t4', name: 'mini-renderer', cwd: '/Users/tom/VCS/linkme', status: 'idle'}),
+    ]
+    const miniAgents: Agent[] = [
+      mkAgent({pane: 't4', name: 'mini-renderer', cwd: '/Users/tom/VCS/linkme', status: 'idle'}),
+      mkAgent({pane: 'air/t145', name: 'linkme-lead', cwd: '/Users/tom/VCS/linkme', status: 'idle'}),
+    ]
+
+    let air!: FeedRuntime
+    let mini!: FeedRuntime
+
+    air = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirAir,
+      selfHost: 'toms-macbook-air',
+      now: () => nowAir,
+      agents: () => airAgents,
+      peers: () => [{name: 'mini', host: 'toms-mac-mini', state: 'connected'}],
+      syncPeer: async (_peer, payload) => JSON.stringify(await mini.handleSocketRequest(JSON.parse(payload) as Record<string, unknown>)),
+      enableDecisionModel: false,
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        nudgesAir.push({pane, text})
+        return true
+      },
+    })
+    mini = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirMini,
+      selfHost: 'toms-mac-mini',
+      now: () => nowMini,
+      agents: () => miniAgents,
+      peers: () => [{name: 'air', host: 'toms-macbook-air', state: 'connected'}],
+      syncPeer: async (_peer, payload) => JSON.stringify(await air.handleSocketRequest(JSON.parse(payload) as Record<string, unknown>)),
+      enableDecisionModel: false,
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        nudgesMini.push({pane, text})
+        return true
+      },
+    })
+    runtimes.push(air, mini)
+
+    // 1. Agent on mini posts an explicit review mentioning @air/t145 with a local image on mini.
+    const miniPost = await mini.createPost({
+      title: 'Render ready on mini',
+      body: 'Check this frame on mini.',
+      kind: 'review',
+      authorPane: 't4',
+      cwd: '/Users/tom/VCS/linkme',
+      media: ['/Users/tom/VCS/linkme/qa/frame.png'],
+      mentions: ['air/t145', 'user'],
+    })
+    expect(miniPost.id).toMatch(/^f_[a-f0-9]{6}_0001$/)
+    expect(miniPost.machine).toBe('')
+    expect(miniPost.media[0]!.machine).toBe('')
+
+    // 2. Sync mini -> air: air translates authorPane -> mini/t4, machine -> mini, media.machine -> mini,
+    //    and routes @air/t145 straight to air's owned local pane t145!
+    await mini.syncWithPeers()
+    const onAir = air.findPost(miniPost.id)
+    expect(onAir).toBeDefined()
+    expect(onAir!.authorPane).toBe('mini/t4')
+    expect(onAir!.machine).toBe('mini')
+    expect(onAir!.media[0]!.machine).toBe('mini')
+
+    // Only air (owner of t145) nudges t145; mini NEVER nudges air/t145!
+    nowAir += 60_000
+    nowMini += 60_000
+    air.onPolled(airAgents)
+    mini.onPolled(miniAgents)
+    expect(nudgesAir.map((n) => n.pane)).toEqual(['t145'])
+    expect(nudgesMini).toHaveLength(0)
+
+    // 3. Re-syncing identical state produces zero rev churn (idempotent, no sync loop).
+    const airRevBefore = air.summary().rev
+    const miniRevBefore = mini.summary().rev
+    await air.syncWithPeers()
+    await mini.syncWithPeers()
+    expect(air.summary().rev).toBe(airRevBefore)
+    expect(mini.summary().rev).toBe(miniRevBefore)
+
+    // 4. User resolves the post on air (even though mini's clock is 5s ahead!):
+    //    sync propagates resolved status + reply to mini, and mini's fast-clock open copy NEVER resurrects it!
+    await air.replyToPost(miniPost.id, {author: 'user', body: 'Looks great, ship it!', resolve: true, via: 'ui'})
+    expect(air.findPost(miniPost.id)?.status).toBe('resolved')
+    await air.syncWithPeers()
+    expect(mini.findPost(miniPost.id)?.status).toBe('resolved')
+    expect(mini.findPost(miniPost.id)?.replies.some((r) => r.body === 'Looks great, ship it!')).toBe(true)
+
+    // Syncing back from mini -> air keeps it resolved on both Macs.
+    await mini.syncWithPeers()
+    expect(air.findPost(miniPost.id)?.status).toBe('resolved')
+    expect(mini.findPost(miniPost.id)?.status).toBe('resolved')
+  })
+
+  test('minimizes Decisions API calls: 0 calls for routine turns, direct --to user posts, slash commands, and peer syncs; <=1 batched call for 20-agent broadcasts', async () => {
+    const dir = mkTmp()
+    const now = 1_700_000_000_000
+    let apiCalls = 0
+    const manyAgents: Agent[] = Array.from({length: 20}, (_, i) =>
+      mkAgent({
+        pane: `t${i + 1}`,
+        name: `worker-${i + 1}`,
+        cwd: i < 5 ? '/Users/tom/VCS/linkme' : `/Users/tom/VCS/other-${i}`,
+        status: 'working',
+        screen: 'working...',
+      }),
+    )
+
+    const rt = new FeedRuntime({
+      home: '/Users/tom',
+      data: dir,
+      selfHost: 'air',
+      agents: () => manyAgents,
+      now: () => now,
+      callDecision: async (line) => {
+        apiCalls++
+        const parsed = JSON.parse(line) as {request: {questions: Record<string, unknown>}}
+        const answers: Record<string, unknown> = {}
+        for (const k of Object.keys(parsed.request.questions)) {
+          answers[k] = {choice: 'queue', probabilities: {ignore: 0.1, queue: 0.8, urgent: 0.1}}
+        }
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers}})
+      },
+      prompt: async () => true,
+    })
+    runtimes.push(rt)
+
+    rt.onPolled(manyAgents)
+
+    // 1. Routine finished turn across multiple agents (no media, no question, no cross-agent cue) -> 0 API calls!
+    manyAgents[0] = {...manyAgents[0]!, status: 'idle', screen: 'Updated 3 lines in helper.ts and ran unit tests. All 42 tests passed.'}
+    manyAgents[1] = {...manyAgents[1]!, status: 'idle', screen: 'Watcher re-armed and waiting for the next event.'}
+    rt.onPolled(manyAgents)
+    await new Promise((r) => setTimeout(r, 25))
+    expect(apiCalls).toBe(0)
+
+    // 2. Explicit direct --to user post with 20 agents running -> 0 API calls!
+    const direct = await rt.createPost({
+      title: 'Please check hero render',
+      body: 'Ready for review on your phone.',
+      kind: 'review',
+      authorPane: 't1',
+      mentions: ['user'],
+    })
+    await new Promise((r) => setTimeout(r, 25))
+    expect(apiCalls).toBe(0)
+    expect(direct.userUrgency).toBe('urgent')
+
+    // 3. Terminal slash commands (/compact, /clear) and direct post-ID reply -> 0 API calls!
+    rt.onUserSentToPane('t1', '/compact')
+    rt.onUserSentToPane('t1', `Resolved ${direct.id} — looks good`)
+    await new Promise((r) => setTimeout(r, 25))
+    expect(apiCalls).toBe(0)
+    expect(rt.findPost(direct.id)?.status).toBe('resolved')
+
+    // 4. Open broadcast post with 20 agents -> capped to AT MOST 1 single batched API call!
+    await rt.createPost({
+      title: 'Auth schema updated across services',
+      body: 'Changed session token format in shared auth helper.',
+      kind: 'discovery',
+      authorPane: 't1',
+    })
+    await new Promise((r) => setTimeout(r, 25))
+    expect(apiCalls).toBe(1)
+
+    // 5. Peer Mac receiving synced user-targeted post -> 0 API calls & preserves originating userReason!
+    const peerDir = mkTmp()
+    let peerCalls = 0
+    const peer = new FeedRuntime({
+      home: '/Users/tom',
+      data: peerDir,
+      selfHost: 'mini',
+      agents: () => [],
+      now: () => now,
+      callDecision: async () => {
+        peerCalls++
+        return ''
+      },
+      prompt: async () => true,
+    })
+    runtimes.push(peer)
+    peer.mergeRemoteSync({
+      fromHost: 'air',
+      fromName: 'air',
+      toName: 'mini',
+      posts: [
+        {
+          ...direct,
+          id: 'f_aabbcc_0099',
+          status: 'open',
+          userScore: 18500,
+          userUrgency: 'urgent',
+          userReason: 'decision model: urgent (94%)',
+        },
+      ],
+    })
+    await new Promise((r) => setTimeout(r, 25))
+    expect(peerCalls).toBe(0)
+    expect(peer.findPost('f_aabbcc_0099')?.userReason).toBe('decision model: urgent (94%)')
   })
 })

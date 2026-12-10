@@ -729,6 +729,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         InboxModel.shared.$size.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateMouse() }
         }.store(in: &bag)
+        InboxModel.shared.$videoFullScreen.dropFirst().removeDuplicates().sink { [weak self] fs in
+            DispatchQueue.main.async { self?.setInboxVideoFullScreen(fs) }
+        }.store(in: &bag)
         Pairing.shared.$shown.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateMouse() }
         }.store(in: &bag)
@@ -828,8 +831,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func clickAway(at p: NSPoint, in window: NSWindow?) {
-        // Never hide the rail or menu bar panel while a menu is tracking.
-        if hasOpenPopupMenu { return }
+        // Never hide the rail, inbox, or menu bar panel while a menu is tracking
+        // or while an inline feed video is playing in fullscreen.
+        if hasOpenPopupMenu || InboxModel.shared.videoFullScreen { return }
 
         // The menu bar panel: a click off it closes it (its icon toggles it itself).
         if MenuBarModel.shared.open, !(menuRect()?.contains(p) ?? false),
@@ -969,7 +973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The inbox's cards, at the top of its window.
     private func inboxRect() -> NSRect? {
-        guard let w = inbox, w.isVisible, InboxModel.shared.shown else { return nil }
+        guard let w = inbox, w.isVisible, InboxModel.shared.shown, !InboxModel.shared.videoFullScreen else { return nil }
         let m = InboxModel.shared.size
         guard m.height > 0 else { return nil }
         let h = min(m.height, w.frame.height)
@@ -1037,7 +1041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateMouse() {
-        if hasOpenPopupMenu { return }
+        if hasOpenPopupMenu || InboxModel.shared.videoFullScreen { return }
         let m = NSEvent.mouseLocation
         updateBarMouse()
         func gate(_ w: NSWindow?, _ r: NSRect?) {
@@ -1272,8 +1276,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         inboxTicket += 1
         let ticket = inboxTicket
         let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
-        InboxModel.shared.maxList = inboxMaxHeight(in: s) - 120
+        InboxModel.shared.maxList = inboxMaxHeight(in: s) - 28
         placeInbox(in: s)
+        w.level = .floating
+        w.collectionBehavior.insert(.fullScreenAuxiliary)
+        w.alphaValue = 1
         w.ignoresMouseEvents = false
         w.orderFrontRegardless()
         w.makeKey()
@@ -1296,10 +1303,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if w.frame != f { w.setFrame(f, display: true) }
     }
 
+    private func setInboxVideoFullScreen(_ fullScreen: Bool) {
+        if fullScreen {
+            if let w = inbox {
+                w.alphaValue = 0
+                w.ignoresMouseEvents = true
+                w.level = .normal
+                w.collectionBehavior.remove(.fullScreenAuxiliary)
+            }
+            for panel in [strip, side, tabWindow] {
+                panel?.alphaValue = 0
+                panel?.ignoresMouseEvents = true
+            }
+            AppDelegate.activateSelf()
+        } else {
+            for panel in [strip, side, tabWindow] {
+                panel?.alphaValue = 1
+            }
+            if let w = inbox {
+                w.level = .floating
+                w.collectionBehavior.insert(.fullScreenAuxiliary)
+                w.alphaValue = 1
+                if InboxModel.shared.shown {
+                    w.ignoresMouseEvents = false
+                    w.orderFrontRegardless()
+                    w.makeKey()
+                }
+            }
+            updateMouse()
+        }
+    }
+
     private func hideInbox() {
         inboxTicket += 1
         let ticket = inboxTicket
         InboxModel.shared.shown = false
+        if InboxModel.shared.videoFullScreen {
+            FullscreenVideoPresenter.shared.dismiss()
+        }
         if RailModel.shared.hoverDot != nil { RailModel.shared.hoverDot = nil }
         if let w = inbox {
             w.ignoresMouseEvents = true
