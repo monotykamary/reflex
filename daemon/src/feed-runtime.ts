@@ -52,6 +52,7 @@ export type FeedReply = {
   authorLabel: string
   body: string
   choiceKey?: string
+  images?: string[]
   mediaPath?: string
   mediaDisplayPath?: string
   mediaIndex?: number
@@ -557,10 +558,14 @@ export class FeedRuntime {
           typeof req.mediaDisplayPath === 'string' && req.mediaDisplayPath.trim() ? req.mediaDisplayPath.trim() : undefined
         const mediaIndex = typeof req.mediaIndex === 'number' && Number.isFinite(req.mediaIndex) ? Math.floor(req.mediaIndex) : undefined
         const mediaCount = typeof req.mediaCount === 'number' && Number.isFinite(req.mediaCount) ? Math.floor(req.mediaCount) : undefined
+        const images = Array.isArray(req.images)
+          ? req.images.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 8)
+          : undefined
         const res = await this.replyToPost(id, {
           author,
           body,
           choiceKey,
+          images,
           resolve,
           mediaPath,
           mediaDisplayPath,
@@ -795,6 +800,7 @@ export class FeedRuntime {
       author: string
       body: string
       choiceKey?: string
+      images?: string[]
       resolve?: boolean
       mediaPath?: string
       mediaDisplayPath?: string
@@ -808,6 +814,9 @@ export class FeedRuntime {
 
     const now = this.now()
     let replyBody = params.body.trim()
+    const replyImages = Array.isArray(params.images)
+      ? [...new Set(params.images.map((x) => String(x ?? '').trim()).filter(Boolean))].slice(0, 8)
+      : []
     let chosenLabel = ''
     if (params.choiceKey) {
       const opt = post.options.find((o) => o.key === params.choiceKey)
@@ -816,7 +825,7 @@ export class FeedRuntime {
         if (!replyBody) replyBody = opt.label
       }
     }
-    if (!replyBody) return {ok: false, error: 'reply text required'}
+    if (!replyBody && replyImages.length === 0) return {ok: false, error: 'reply text or image required'}
 
     // Resolve optional per-story / media reference against the post's visual slides
     // so both stored replies and agent terminal prompts carry exact path + slide number.
@@ -865,6 +874,7 @@ export class FeedRuntime {
       authorLabel: params.author === 'user' ? 'You' : authorAgent ? `${authorAgent.kind} · ${authorAgent.name}` : params.author,
       body: replyBody,
       ...(params.choiceKey ? {choiceKey: params.choiceKey} : {}),
+      ...(replyImages.length > 0 ? {images: replyImages} : {}),
       ...(mediaPath ? {mediaPath} : {}),
       ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
       ...(mediaIndex ? {mediaIndex} : {}),
@@ -897,7 +907,11 @@ export class FeedRuntime {
         : ''
       const mediaAttr = reply.mediaDisplayPath ? ` media="${reply.mediaDisplayPath.replace(/"/g, "'")}"` : ''
       const pathAttr = reply.mediaPath ? ` path="${reply.mediaPath.replace(/"/g, "'")}"` : ''
-      const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${replyBody}</reflex-feed>`
+      const imgSuffix =
+        replyImages.length > 0
+          ? (replyBody || choicePrefix ? ' ' : '') + replyImages.map((p) => `[image: ${p}]`).join(' ')
+          : ''
+      const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${replyBody}${imgSuffix}</reflex-feed>`
       // Clear prior seen/nudged markers so repeated per-story replies on the same
       // open post ALWAYS re-enqueue and notify the agent even when busy mid-turn.
       const rec = this.ensureAgentFeed(post.authorPane)
@@ -2002,8 +2016,12 @@ export class FeedRuntime {
     if (!cls || (cls.kind !== 'image' && cls.kind !== 'video' && cls.kind !== 'audio')) {
       return {ok: false, reason: 'only image, video, and audio previews are served'}
     }
-    // Allowed if explicitly referenced by any feed post OR inside an active agent cwd / ~/VCS / /tmp.
-    const referenced = this.posts.some((post) => post.media.some((m) => m.path === norm && m.machine === machine))
+    // Allowed if explicitly referenced by any feed post (or reply image) OR inside an active agent cwd / ~/VCS / /tmp.
+    const referenced = this.posts.some(
+      (post) =>
+        post.media.some((m) => m.path === norm && m.machine === machine) ||
+        (post.machine === machine && post.replies.some((r) => Array.isArray(r.images) && r.images.includes(norm))),
+    )
     if (referenced) return {ok: true, resolved: norm, mime: cls.mime}
     const home = this.host.home.replace(/\/+$/, '')
     const underTmp = norm.startsWith('/tmp/') || norm.startsWith('/private/tmp/') || norm.startsWith('/var/folders/')

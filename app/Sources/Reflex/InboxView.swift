@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // TikTok / Instagram Reels-style fullscreen doomscroll "For You" feed for Desktop:
 //   - Follows native macOS Light / Dark appearance (.raySurface glass) for empty
@@ -36,6 +38,9 @@ final class InboxModel: ObservableObject {
     /// Keyboard trigger: steps horizontal carousel slides on the active reel.
     @Published var slideStepTick = 0
     @Published var slideStepDelta = 0
+    /// Paste trigger: images pasted via ⌘V while Inbox is key.
+    @Published var pasteImagesTick = 0
+    var pendingPasteImages: [Attachment] = []
     /// Measured card size so the transparent floating window only takes mouse over it.
     @Published var size: CGSize = .zero
     /// Tallest height for the vertical Reels stage.
@@ -343,11 +348,13 @@ struct InboxView: View {
                 now: nowMs,
                 isActive: isActive,
                 replyFocus: $replyFocusedPostId,
-                onReply: { text, key, resolve, media, mediaIndex, mediaCount in
+                onReply: { text, key, images, imagesOnTarget, resolve, media, mediaIndex, mediaCount in
                     store.replyFeed(
                         post: post,
                         text: text,
                         choiceKey: key,
+                        images: images,
+                        imagesOnTarget: imagesOnTarget,
                         resolve: resolve,
                         mediaPath: media?.path,
                         mediaDisplayPath: media?.displayPath,
@@ -645,7 +652,7 @@ private struct FeedReelCard: View {
     let now: Int
     let isActive: Bool
     var replyFocus: FocusState<String?>.Binding
-    let onReply: (String, String?, Bool, FeedMediaInfo?, Int?, Int?) -> Void
+    let onReply: (String, String?, [String], Bool, Bool, FeedMediaInfo?, Int?, Int?) -> Void
     let onResolve: () -> Void
     let onSnooze: () -> Void
     let onDismiss: (Bool) -> Void
@@ -657,6 +664,9 @@ private struct FeedReelCard: View {
     @State private var expanded = false
     @State private var showReplies = false
     @State private var slideDrafts: [String: String] = [:]
+    @State private var slideAttachments: [String: [Attachment]] = [:]
+    @State private var dropTargeted = false
+    @State private var copyingImages = false
     @State private var sentBanner: String?
     @State private var sentBannerTask: Task<Void, Never>?
     @State private var hoveredTip: String?
@@ -674,6 +684,10 @@ private struct FeedReelCard: View {
 
     private var currentDraft: String {
         slideDrafts[activeSlideKey] ?? ""
+    }
+
+    private var currentAttachments: [Attachment] {
+        slideAttachments[activeSlideKey] ?? []
     }
 
     private var draftBinding: Binding<String> {
@@ -842,6 +856,28 @@ private struct FeedReelCard: View {
             guard isActive, post.visualMedia.count > 1 else { return }
             let next = (slideIndex + inbox.slideStepDelta + post.visualMedia.count) % post.visualMedia.count
             withAnimation(Motion.micro) { slideIndex = next }
+        }
+        .onChange(of: inbox.pasteImagesTick) { _, _ in
+            guard isActive, post.status == "open", !inbox.pendingPasteImages.isEmpty else { return }
+            let imgs = inbox.pendingPasteImages
+            inbox.pendingPasteImages = []
+            appendAttachments(imgs)
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { _ in
+            guard post.status == "open" else { return false }
+            let imgs = Attachments.read(NSPasteboard(name: .drag))
+            guard !imgs.isEmpty else { return false }
+            appendAttachments(imgs)
+            return true
+        }
+        .overlay {
+            if dropTargeted && post.status == "open" {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color(red: 0.25, green: 0.45, blue: 0.98), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
         }
         .onDisappear { sentBannerTask?.cancel() }
     }
@@ -1067,7 +1103,7 @@ private struct FeedReelCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(post.options) { opt in
                         Button {
-                            onReply(opt.label, opt.key, true, nil, nil, nil)
+                            onReply(opt.label, opt.key, [], false, true, nil, nil, nil)
                         } label: {
                             HStack(spacing: 9) {
                                 Text(opt.key)
@@ -1162,9 +1198,21 @@ private struct FeedReelCard: View {
                                             .help("Jump to \(refLabel)")
                                         }
                                     }
-                                    Text(FeedMarkdown.inline(r.body, fontSize: 11.5, onDark: isCinema))
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
+                                    if !r.body.isEmpty {
+                                        Text(FeedMarkdown.inline(r.body, fontSize: 11.5, onDark: isCinema))
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
+                                    }
+                                    if let imgs = r.images, !imgs.isEmpty {
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            HStack(spacing: 5) {
+                                                ForEach(imgs, id: \.self) { imgPath in
+                                                    FeedReplyImageThumb(path: imgPath, machine: post.machine)
+                                                }
+                                            }
+                                        }
+                                        .padding(.top, 2)
+                                    }
                                 }
                             }
                         }
@@ -1205,6 +1253,40 @@ private struct FeedReelCard: View {
             }
 
             if post.status == "open" {
+                if !currentAttachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(currentAttachments) { att in
+                                ZStack(alignment: .topTrailing) {
+                                    Image(nsImage: att.thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 42, height: 42)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(isCinema ? Color.white.opacity(0.28) : Color.primary.opacity(0.16), lineWidth: 0.8)
+                                        )
+                                    Button {
+                                        removeAttachment(att.id)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 15, height: 15)
+                                            .background(Color.black.opacity(0.82), in: Circle())
+                                            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 4, y: -4)
+                                    .help("Remove image")
+                                }
+                                .padding(.top, 4).padding(.trailing, 4)
+                            }
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 replyComposer
             } else if let by = post.resolvedBy {
                 HStack(spacing: 5) {
@@ -1431,7 +1513,20 @@ private struct FeedReelCard: View {
 
     private var replyComposer: some View {
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(alignment: .bottom, spacing: 8) {
+        let canSend = (!trimmed.isEmpty || !currentAttachments.isEmpty) && !copyingImages
+        return HStack(alignment: .bottom, spacing: 7) {
+            Button(action: pickImages) {
+                Image(systemName: "photo.badge.plus")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.76) : Color.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .disabled(copyingImages)
+            .help("Attach image (or ⌘V / drag & drop)")
+
             TextField(
                 "",
                 text: draftBinding,
@@ -1463,25 +1558,31 @@ private struct FeedReelCard: View {
             .onSubmit { sendDraft(resolveNow: !hasMedia) }
 
             Button { sendDraft(resolveNow: !hasMedia) } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(
-                        trimmed.isEmpty
-                            ? (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
-                            : Color(red: 0.25, green: 0.45, blue: 0.98)
-                    )
-                    .frame(width: 24, height: 24)
+                Group {
+                    if copyingImages {
+                        ProgressView().controlSize(.mini).tint(isCinema ? .white : .primary)
+                    } else {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(
+                                !canSend
+                                    ? (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.35))
+                                    : Color(red: 0.25, green: 0.45, blue: 0.98)
+                            )
+                    }
+                }
+                .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .disabled(trimmed.isEmpty)
+            .disabled(!canSend)
             .help(
                 hasMedia
                     ? "Send note on \(post.visualMedia.count > 1 ? "\(slideIndex + 1)/\(post.visualMedia.count) · " : "")\(activeShortName) (keeps open; ⌘⏎ to resolve)"
                     : "Send reply to \(post.authorName) and resolve"
             )
         }
-        .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 5.5)
+        .padding(.leading, 9).padding(.trailing, 7).padding(.vertical, 5.5)
         .background(
             isCinema ? Color.black.opacity(0.76) : Color.primary.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1497,31 +1598,105 @@ private struct FeedReelCard: View {
         )
     }
 
+    private func appendAttachments(_ imgs: [Attachment]) {
+        guard !imgs.isEmpty else { return }
+        if inbox.hudHidden {
+            withAnimation(Motion.micro) { inbox.hudHidden = false }
+        }
+        var list = slideAttachments[activeSlideKey] ?? []
+        list.append(contentsOf: imgs)
+        if list.count > 8 { list = Array(list.prefix(8)) }
+        withAnimation(Motion.micro) {
+            slideAttachments[activeSlideKey] = list
+        }
+        replyFocus.wrappedValue = post.id
+    }
+
+    private func removeAttachment(_ id: UUID) {
+        var list = slideAttachments[activeSlideKey] ?? []
+        list.removeAll { $0.id == id }
+        withAnimation(Motion.micro) {
+            slideAttachments[activeSlideKey] = list.isEmpty ? nil : list
+        }
+    }
+
+    private func pickImages() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.prompt = "Attach"
+        if panel.runModal() == .OK {
+            let found = panel.urls.compactMap(Attachments.file)
+            appendAttachments(found)
+        }
+    }
+
+    private func showBanner(_ text: String) {
+        sentBannerTask?.cancel()
+        withAnimation(Motion.micro) { sentBanner = text }
+        sentBannerTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(Motion.micro) { sentBanner = nil }
+            }
+        }
+    }
+
     private func sendDraft(resolveNow: Bool) {
         let t = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        let attached = currentAttachments
+        guard (!t.isEmpty || !attached.isEmpty), !copyingImages else { return }
+        let key = activeSlideKey
         let media = activeMedia
         let idx1 = media != nil ? slideIndex + 1 : nil
         let total = media != nil ? post.visualMedia.count : nil
-        slideDrafts[activeSlideKey] = ""
+        let shortName = activeShortName
+        let multi = post.visualMedia.count > 1
+
+        slideDrafts[key] = ""
+        slideAttachments[key] = nil
         if resolveNow {
             replyFocus.wrappedValue = nil
         }
-        onReply(t, nil, resolveNow, media, idx1, total)
-        if !resolveNow {
-            let label = media != nil
-                ? "Sent on \(post.visualMedia.count > 1 ? "\(slideIndex + 1)/\(post.visualMedia.count) · " : "")\(activeShortName)"
-                : "Reply sent"
-            sentBannerTask?.cancel()
-            withAnimation(Motion.micro) { sentBanner = label }
-            sentBannerTask = Task {
-                try? await Task.sleep(for: .seconds(2.2))
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    withAnimation(Motion.micro) { sentBanner = nil }
-                }
+
+        let finish: ([String], Bool) -> Void = { paths, onTarget in
+            onReply(t, nil, paths, onTarget, resolveNow, media, idx1, total)
+            if !resolveNow {
+                let imgNote = paths.isEmpty ? "" : (paths.count == 1 ? " (+1 image)" : " (+\(paths.count) images)")
+                let label = media != nil
+                    ? "Sent on \(multi ? "\(idx1 ?? 1)/\(total ?? 1) · " : "")\(shortName)\(imgNote)"
+                    : "Reply sent\(imgNote)"
+                showBanner(label)
             }
         }
+
+        if !attached.isEmpty && !post.machine.isEmpty {
+            let urls = attached.map(\.url)
+            let machine = post.machine
+            copyingImages = true
+            sentBannerTask?.cancel()
+            withAnimation(Motion.micro) {
+                sentBanner = "Sending \(urls.count == 1 ? "image" : "\(urls.count) images") to \(machine)…"
+            }
+            Task {
+                let copied = (try? await Attachments.copy(urls, to: machine))
+                await MainActor.run {
+                    copyingImages = false
+                    if let copied, !copied.isEmpty {
+                        finish(copied, true)
+                    } else {
+                        // Fall back to local paths (daemon will also retry copy over hc).
+                        finish(urls.map(\.path), false)
+                    }
+                }
+            }
+            return
+        }
+
+        finish(attached.map(\.url.path), true)
     }
 
     private func replyStoryLabel(_ r: FeedReplyInfo) -> String? {
@@ -1577,6 +1752,62 @@ private struct FeedReelCard: View {
                 guard let url = await MediaCache.shared.resolvePlayableURL(item) else { return }
                 NSWorkspace.shared.open(url)
             }
+        }
+    }
+}
+
+private struct FeedReplyImageThumb: View {
+    let path: String
+    let machine: String
+    @State private var image: NSImage?
+
+    private var mediaInfo: FeedMediaInfo {
+        FeedMediaInfo(
+            path: path,
+            displayPath: (path as NSString).lastPathComponent,
+            kind: "image",
+            machine: machine,
+            mime: "image/png"
+        )
+    }
+
+    var body: some View {
+        Button {
+            Task {
+                if let url = await MediaCache.shared.resolvePlayableURL(mediaInfo) {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        } label: {
+            Group {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        Color.primary.opacity(0.1)
+                        Image(systemName: "photo")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Open \((path as NSString).lastPathComponent)")
+        .task(id: "\(machine):\(path)") {
+            if let hit = MediaCache.shared.cachedImage(for: mediaInfo.id) {
+                image = hit
+                return
+            }
+            image = await MediaCache.shared.loadImage(mediaInfo)
         }
     }
 }

@@ -248,6 +248,7 @@
   let lastFeedRev = -1
   let feedSubTab = 'forYou' // 'forYou' | 'all' | 'resolved'
   let feedDrafts = {}
+  let feedAttachments = {} // draftKey -> Array<{path, url, name}>
   let feedSending = new Set()
   let feedExpanded = new Set()
   let feedRepliesOpen = new Set()
@@ -834,12 +835,42 @@
     }
   }
 
+  async function attachImagesToFeedReply(postId, files) {
+    const imgs = Array.from(files || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
+    if (!postId || !imgs.length) return
+    const slideIdx = feedCarouselIdx.get(postId) || 0
+    const key = feedDraftKey(postId, slideIdx)
+    const cur = Array.isArray(feedAttachments[key]) ? feedAttachments[key] : []
+    toast(imgs.length === 1 ? 'Uploading image…' : `Uploading ${imgs.length} images…`, {sticky: true})
+    let added = 0
+    for (const file of imgs) {
+      if (cur.length >= 8) break
+      try {
+        const path = await uploadImageFile(file)
+        if (path) {
+          cur.push({path, url: feedMediaUrl({path}, ''), name: file.name || leaf(path)})
+          added++
+        }
+      } catch (err) {
+        toast(err.message || 'Image upload failed', {bad: true})
+      }
+    }
+    if (added > 0) {
+      feedAttachments[key] = cur
+      toast(added === 1 ? `Attached ${cur[cur.length - 1].name}` : `Attached ${added} images`)
+      render(true)
+    }
+  }
+
   async function replyToFeedPost(postId, text, choiceKey = '', opts = {}) {
     const body = String(text || '').trim()
-    if (!postId || !body || feedSending.has(postId)) return
     const post = findFeedPostById(postId)
     const visuals = Array.isArray(post?.media) ? post.media.filter(isRichMedia) : []
     const slideIdx = Math.min(Math.max(0, feedCarouselIdx.get(postId) || 0), Math.max(0, visuals.length - 1))
+    const dKey = feedDraftKey(postId, slideIdx)
+    const attached = !choiceKey && Array.isArray(feedAttachments[dKey]) ? feedAttachments[dKey] : []
+    const imagePaths = Array.isArray(opts.images) ? opts.images : attached.map((a) => a.path)
+    if (!postId || (!body && imagePaths.length === 0) || feedSending.has(postId)) return
     const activeSlide = !choiceKey && visuals.length > 0 ? visuals[slideIdx] : null
     const mediaPath = opts.mediaPath !== undefined ? opts.mediaPath : activeSlide?.path
     const mediaDisplayPath =
@@ -849,14 +880,16 @@
     const shouldResolve = opts.resolve !== undefined ? Boolean(opts.resolve) : Boolean(choiceKey) || visuals.length === 0
 
     feedSending.add(postId)
-    delete feedDrafts[feedDraftKey(postId, slideIdx)]
+    delete feedDrafts[dKey]
     delete feedDrafts[postId]
+    delete feedAttachments[dKey]
     render(true)
     try {
       const res = await api('/api/feed/reply', {
         id: postId,
         body,
         choiceKey: choiceKey || undefined,
+        images: imagePaths.length > 0 ? imagePaths : undefined,
         mediaPath: mediaPath || undefined,
         mediaDisplayPath: mediaDisplayPath || undefined,
         mediaIndex: mediaIndex || undefined,
@@ -877,6 +910,7 @@
           author: 'user',
           authorLabel: 'You',
           body,
+          ...(imagePaths.length > 0 ? {images: imagePaths} : {}),
           ...(mediaPath ? {mediaPath} : {}),
           ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
           ...(mediaIndex ? {mediaIndex} : {}),
@@ -886,7 +920,8 @@
         const slideLbl = mediaDisplayPath
           ? `${mediaCount && mediaCount > 1 && mediaIndex ? `${mediaIndex}/${mediaCount} · ` : ''}${leaf(mediaDisplayPath)}`
           : ''
-        toast(slideLbl ? `Sent on ${slideLbl}` : res.delivered ? 'Reply sent to agent' : 'Reply saved')
+        const imgNote = imagePaths.length > 0 ? ` (+${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'})` : ''
+        toast(slideLbl ? `Sent on ${slideLbl}${imgNote}` : res.delivered ? `Reply sent to agent${imgNote}` : `Reply saved${imgNote}`)
       }
       await refreshFeed(true)
       render(true)
@@ -2169,6 +2204,7 @@
     film: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>`,
     photo: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-11 9"/></svg>`,
     audio: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8v8M16 7v10M4 11v2M20 10v4"/></svg>`,
+    imageAdd: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`,
     send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     play: `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14z"/></svg>`,
     pause: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`,
@@ -2223,7 +2259,8 @@
       hasPlayable: visuals.some((m) => m.kind === 'video' || m.kind === 'audio'),
       files: files.map((f) => f.path),
       options: options.map((o) => [o.key, o.label]),
-      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text, r.mediaIndex || 0, r.mediaDisplayPath || '']),
+      attachments: (feedAttachments[feedDraftKey(post.id, feedCarouselIdx.get(post.id) || 0)] || []).map((a) => a.path),
+      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text, r.mediaIndex || 0, r.mediaDisplayPath || '', (r.images || []).join(',')]),
     })
   }
 
@@ -2436,6 +2473,15 @@
               .map((r) => {
                 const refLbl = formatReplyStoryRef(r)
                 const refIdx = r.mediaIndex && r.mediaIndex >= 1 ? r.mediaIndex - 1 : -1
+                const rImgs = Array.isArray(r.images) ? r.images : []
+                const rImgsHtml = rImgs.length
+                  ? `<div class="feed-reply-imgs">${rImgs
+                      .map((imgPath) => {
+                        const iUrl = feedMediaUrl({path: imgPath}, mach)
+                        return `<img class="feed-reply-img" loading="lazy" src="${esc(iUrl)}" alt="${esc(leaf(imgPath))}" data-lightbox-src="${esc(iUrl)}" data-lightbox-cap="${esc(leaf(imgPath))}">`
+                      })
+                      .join('')}</div>`
+                  : ''
                 return `<div class="feed-reply">
                   <div class="feed-reply-head">
                     <span class="feed-reply-who"><b>${esc(r.authorLabel || (r.author === 'user' ? 'You' : r.author))}</b>${
@@ -2445,17 +2491,31 @@
                     }</span>
                     <span>${ago(r.at)}</span>
                   </div>
-                  <div class="feed-reply-text">${renderInlineMd(r.body || r.text || '')}</div>
+                  ${r.body || r.text ? `<div class="feed-reply-text">${renderInlineMd(r.body || r.text || '')}</div>` : ''}
+                  ${rImgsHtml}
                 </div>`
               })
               .join('')}</div>
           </div>`
         : ''
 
-    const draftVal = feedDrafts[feedDraftKey(post.id, savedIdx)] ?? feedDrafts[post.id] ?? ''
+    const dKey = feedDraftKey(post.id, savedIdx)
+    const draftVal = feedDrafts[dKey] ?? feedDrafts[post.id] ?? ''
+    const attached = Array.isArray(feedAttachments[dKey]) ? feedAttachments[dKey] : []
+    const attachTrayHtml =
+      isOpen && attached.length
+        ? `<div class="reel-attach-tray" data-reel-attach-tray="${esc(post.id)}">${attached
+            .map(
+              (a, i) =>
+                `<div class="reel-attach-item"><img src="${esc(a.url)}" alt="${esc(a.name)}"><button type="button" class="reel-attach-rm" data-feed-rm-attach="${esc(post.id)}" data-attach-idx="${i}" aria-label="Remove image">×</button></div>`,
+            )
+            .join('')}</div>`
+        : ''
     const placeholder = storyPlaceholderForSlide(authorName, activeSlide, savedIdx, visuals.length)
     const composerHtml = isOpen
-      ? `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
+      ? `${attachTrayHtml}<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
+          <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
+          <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
           <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
           <button type="submit" class="reel-reply-send" title="${hasVisuals ? 'Send note on this slide (keeps open)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
@@ -2710,6 +2770,11 @@
       if (document.activeElement !== draftInp) {
         draftInp.value = feedDrafts[feedDraftKey(postId, clamped)] ?? ''
       }
+    }
+    if (postId && Object.keys(feedAttachments).some((k) => k.startsWith(`${postId}::`))) {
+      const tray = reel.querySelector?.('[data-reel-attach-tray]')
+      const curAtt = feedAttachments[feedDraftKey(postId, clamped)] || []
+      if (tray && curAtt.length === 0) tray.remove?.()
     }
     updateStoryBar(reel, clamped, 0)
 
@@ -4659,6 +4724,47 @@
     }
   })
 
+  document.addEventListener('change', (e) => {
+    const fileInp = e.target?.closest?.('[data-feed-file]')
+    if (!fileInp) return
+    const postId = fileInp.dataset.feedFile
+    const files = fileInp.files
+    if (files && files.length) void attachImagesToFeedReply(postId, files)
+    fileInp.value = ''
+  })
+
+  document.addEventListener('paste', (e) => {
+    const inp = e.target?.closest?.('[data-feed-draft]')
+    if (!inp) return
+    const items = Array.from(e.clipboardData?.items || [])
+    const imgFiles = items.filter((it) => it.kind === 'file' && it.type?.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean)
+    if (!imgFiles.length) return
+    e.preventDefault()
+    void attachImagesToFeedReply(inp.dataset.feedDraft, imgFiles)
+  })
+
+  document.addEventListener('dragover', (e) => {
+    const form = e.target?.closest?.('[data-feed-reply-form]')
+    if (!form) return
+    e.preventDefault()
+    form.classList?.add('drop-over')
+  })
+
+  document.addEventListener('dragleave', (e) => {
+    const form = e.target?.closest?.('[data-feed-reply-form]')
+    if (form) form.classList?.remove('drop-over')
+  })
+
+  document.addEventListener('drop', (e) => {
+    const form = e.target?.closest?.('[data-feed-reply-form]')
+    if (!form) return
+    form.classList?.remove('drop-over')
+    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type?.startsWith('image/'))
+    if (!files.length) return
+    e.preventDefault()
+    void attachImagesToFeedReply(form.dataset.feedReplyForm, files)
+  })
+
   document.addEventListener('submit', (e) => {
     const form = e.target?.closest?.('[data-feed-reply-form]')
     if (!form) return
@@ -4797,6 +4903,24 @@
     }
 
     // For You Feed actions
+    const fAttach = target.closest('[data-feed-attach]')
+    if (fAttach) {
+      const form = fAttach.closest?.('[data-feed-reply-form]')
+      form?.querySelector?.('[data-feed-file]')?.click?.()
+      return
+    }
+    const fRmAttach = target.closest('[data-feed-rm-attach]')
+    if (fRmAttach) {
+      const pid = fRmAttach.dataset.feedRmAttach
+      const idx = Number(fRmAttach.dataset.attachIdx)
+      const key = feedDraftKey(pid, feedCarouselIdx.get(pid) || 0)
+      if (Array.isArray(feedAttachments[key]) && Number.isFinite(idx)) {
+        feedAttachments[key].splice(idx, 1)
+        if (feedAttachments[key].length === 0) delete feedAttachments[key]
+        render(true)
+      }
+      return
+    }
     if (target.closest('[data-toggle-hud]')) {
       feedHudHidden = !feedHudHidden
       syncFeedHudClass()
