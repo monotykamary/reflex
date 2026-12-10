@@ -275,6 +275,11 @@
   let feedActiveReelId = ''
   let feedObserver = null
   let feedStoryTimer = null
+  let feedFullscreen = null // {vid, reelId, postId, slideIdx, entered, wasPlaying}
+  let feedFullscreenGraceUntil = 0
+  let feedFsPendingTimer = null
+  let feedFsRestoreTimers = []
+  let feedRenderDeferredAfterFs = false
 
   // Desktops (Voxl) state
   let desktops = []
@@ -527,6 +532,7 @@
 
   // Visual viewport sync (prevents iOS virtual keyboard overlap)
   const syncViewport = () => {
+    if (isActiveFeedVideoFullscreen()) return
     const h = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight
     document.documentElement.style.setProperty('--vvh', h + 'px')
     if (openPane) {
@@ -3186,8 +3192,193 @@
     })
   }
 
+  function getNativeFullscreenVideo() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null
+    if (fsEl) {
+      if (fsEl.tagName === 'VIDEO' && fsEl.classList?.contains?.('feed-video')) return fsEl
+      const inner = fsEl.querySelector?.('video.feed-video')
+      if (inner) return inner
+    }
+    const track = $('shell')?.querySelector?.('#feedTrack')
+    if (track && typeof track.querySelectorAll === 'function') {
+      for (const v of track.querySelectorAll('video.feed-video')) {
+        if (v.webkitDisplayingFullscreen) return v
+      }
+    }
+    return null
+  }
+
+  function isActiveFeedVideoFullscreen() {
+    return Boolean(feedFullscreen) || Boolean(getNativeFullscreenVideo())
+  }
+
+  function isFeedVideoFullscreen() {
+    return isActiveFeedVideoFullscreen() || Date.now() < feedFullscreenGraceUntil
+  }
+
+  function cancelFeedFullscreenGrace() {
+    feedFullscreenGraceUntil = 0
+    while (feedFsRestoreTimers.length) {
+      clearTimeout(feedFsRestoreTimers.pop())
+    }
+  }
+
+  function pauseAllFeedMediaExcept(track, keepMedia) {
+    if (!track || typeof track.querySelectorAll !== 'function') return
+    for (const m of track.querySelectorAll('video.feed-video, audio.feed-audio')) {
+      if (m !== keepMedia) m.pause?.()
+    }
+  }
+
+  function alignTrackToActiveReel(track) {
+    if (!track || !feedActiveReelId) return
+    const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+    const target = reels.find((r) => r.dataset?.reelId === feedActiveReelId)
+    if (!target) return
+    if (typeof target.offsetTop === 'number') {
+      track.scrollTop = target.offsetTop
+    } else {
+      target.scrollIntoView?.({behavior: 'auto', block: 'start'})
+    }
+    const postId = target.dataset?.postId || ''
+    const savedSlide = postId ? feedCarouselIdx.get(postId) || 0 : 0
+    if (savedSlide > 0) {
+      const car = target.querySelector?.('[data-feed-carousel]')
+      const w = car?.clientWidth || 0
+      if (car && w > 0) car.scrollLeft = savedSlide * w
+    }
+  }
+
+  function lockFeedVideoFullscreen(vid, reel, slideIdx, entered = false) {
+    if (!vid) return
+    const targetReel = reel || vid.closest?.('.reel')
+    const reelId = targetReel?.dataset?.reelId || feedActiveReelId || ''
+    const postId = targetReel?.dataset?.postId || ''
+    const resolvedSlideIdx = Number.isFinite(slideIdx)
+      ? slideIdx
+      : Number(vid.closest?.('.feed-slide')?.dataset?.slideIdx ?? (postId ? feedCarouselIdx.get(postId) || 0 : 0))
+    if (reelId) feedActiveReelId = reelId
+    if (postId) feedCarouselIdx.set(postId, resolvedSlideIdx)
+    clearInterval(feedStoryTimer)
+    feedStoryTimer = null
+    clearTimeout(feedFsPendingTimer)
+    feedFsPendingTimer = null
+    cancelFeedFullscreenGrace()
+    const prevSame = feedFullscreen?.vid === vid
+    const wasPlaying = prevSame ? feedFullscreen.wasPlaying : !vid.paused
+    feedFullscreen = {
+      vid,
+      reelId: feedActiveReelId,
+      postId,
+      slideIdx: resolvedSlideIdx,
+      entered: Boolean(entered || (prevSame && feedFullscreen.entered)),
+      wasPlaying,
+    }
+    const track = $('shell')?.querySelector?.('#feedTrack')
+    if (track) {
+      track.classList?.add('video-fs')
+      pauseAllFeedMediaExcept(track, vid)
+      const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+      const posEl = track.parentElement?.querySelector?.('#feedPos')
+      const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset?.reelId === feedActiveReelId))
+      if (posEl && reels.length) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+    }
+  }
+
+  function onFeedVideoFullscreenExited(vid) {
+    const saved = feedFullscreen
+    const targetVid = vid || saved?.vid || null
+    clearTimeout(feedFsPendingTimer)
+    feedFsPendingTimer = null
+    feedFullscreen = null
+    cancelFeedFullscreenGrace()
+    if (saved?.reelId) feedActiveReelId = saved.reelId
+    if (saved?.postId && Number.isFinite(saved.slideIdx)) feedCarouselIdx.set(saved.postId, saved.slideIdx)
+    feedFullscreenGraceUntil = Date.now() + 800
+    if (targetVid && typeof targetVid.muted === 'boolean') {
+      feedMuted = Boolean(targetVid.muted)
+      syncFeedMuteUi()
+    }
+    syncViewport()
+    const track = $('shell')?.querySelector?.('#feedTrack')
+    if (track) {
+      track.classList?.remove('video-fs')
+      pauseAllFeedMediaExcept(track, targetVid)
+      alignTrackToActiveReel(track)
+      const restoreLater = () => {
+        if (activeTab !== 'feed' || isActiveFeedVideoFullscreen()) return
+        const liveTrack = $('shell')?.querySelector?.('#feedTrack')
+        if (!liveTrack) return
+        if (saved?.reelId) feedActiveReelId = saved.reelId
+        pauseAllFeedMediaExcept(liveTrack, targetVid)
+        alignTrackToActiveReel(liveTrack)
+      }
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restoreLater)
+      feedFsRestoreTimers.push(setTimeout(restoreLater, 180))
+      feedFsRestoreTimers.push(
+        setTimeout(() => {
+          restoreLater()
+          if (feedRenderDeferredAfterFs && !isActiveFeedVideoFullscreen() && activeTab === 'feed') {
+            feedRenderDeferredAfterFs = false
+            render(true)
+          }
+        }, 450),
+      )
+    } else if (feedRenderDeferredAfterFs && activeTab === 'feed') {
+      feedRenderDeferredAfterFs = false
+      render(true)
+    }
+  }
+
+  function enterFeedVideoFullscreen(vid, reel, slideIdx) {
+    if (!vid) return
+    lockFeedVideoFullscreen(vid, reel, slideIdx, false)
+    const releaseIfNotFullscreen = () => {
+      if (feedFullscreen?.vid === vid && !feedFullscreen.entered && !getNativeFullscreenVideo()) {
+        clearTimeout(feedFsPendingTimer)
+        feedFsPendingTimer = null
+        feedFullscreen = null
+        $('shell')?.querySelector?.('#feedTrack')?.classList?.remove('video-fs')
+      }
+    }
+    feedFsPendingTimer = setTimeout(releaseIfNotFullscreen, 1500)
+    if (typeof vid.requestFullscreen === 'function') {
+      try {
+        const p = vid.requestFullscreen()
+        if (p && typeof p.catch === 'function') p.catch(releaseIfNotFullscreen)
+      } catch {
+        releaseIfNotFullscreen()
+      }
+    } else if (typeof vid.webkitEnterFullscreen === 'function') {
+      try {
+        vid.webkitEnterFullscreen()
+      } catch {
+        releaseIfNotFullscreen()
+      }
+    } else {
+      releaseIfNotFullscreen()
+    }
+  }
+
+  function handleFeedFullscreenChange() {
+    const fsVid = getNativeFullscreenVideo()
+    if (fsVid) {
+      const prevWasPlaying = feedFullscreen?.vid === fsVid ? feedFullscreen.wasPlaying : !fsVid.paused
+      lockFeedVideoFullscreen(fsVid, fsVid.closest?.('.reel'), undefined, true)
+      if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
+      if (prevWasPlaying && fsVid.paused) fsVid.play?.()?.catch?.(() => {})
+      return
+    }
+    if (feedFullscreen) {
+      onFeedVideoFullscreenExited(feedFullscreen.vid)
+    }
+  }
+  document.addEventListener('fullscreenchange', handleFeedFullscreenChange)
+  document.addEventListener('webkitfullscreenchange', handleFeedFullscreenChange)
+
   function isStoryAutoplayPaused(reel) {
     if (document.hidden || !authed || activeTab !== 'feed' || openPane) return true
+    if (isFeedVideoFullscreen()) return true
     if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
     if (docReaderOpen || ($('docReader') && !$('docReader').hidden)) return true
     const postId = reel?.dataset?.postId || ''
@@ -3316,19 +3507,24 @@
 
     // Pause non-active slide videos/audio; play active video if this reel is active without restarting on UI updates
     const isReelActive = !feedActiveReelId || feedActiveReelId === reel.dataset.reelId
+    const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
     if (!preservePlayback) {
       slides.forEach((s, i) => {
         const vid = s.querySelector?.('video')
         if (vid) {
-          vid.muted = feedMuted
-          if (i === clamped && isReelActive) {
-            if (slides.length > 1 && slideChanged && prevSlideIdx >= 0) vid.currentTime = 0
-            if (vid.paused) vid.play?.()?.catch?.(() => {})
-          } else vid.pause?.()
+          if (fsVid) {
+            if (vid !== fsVid) vid.pause?.()
+          } else {
+            vid.muted = feedMuted
+            if (i === clamped && isReelActive) {
+              if (slides.length > 1 && slideChanged && prevSlideIdx >= 0) vid.currentTime = 0
+              if (vid.paused) vid.play?.()?.catch?.(() => {})
+            } else vid.pause?.()
+          }
         }
         const aud = s.querySelector?.('audio')
         if (aud) {
-          if (i !== clamped || !isReelActive) aud.pause?.()
+          if (fsVid || i !== clamped || !isReelActive) aud.pause?.()
           else aud.muted = feedMuted
         }
       })
@@ -3395,6 +3591,7 @@
       carousel.addEventListener(
         'scroll',
         () => {
+          if (isFeedVideoFullscreen()) return
           const w = carousel.clientWidth || 1
           const idx = Math.max(0, Math.round((carousel.scrollLeft || 0) / w))
           syncReelActiveSlideUi(reel, idx)
@@ -3470,8 +3667,26 @@
         updateScrubUi(vid)
       }
       vid.addEventListener('loadedmetadata', syncVidFit)
-      vid.addEventListener('play', syncPlayBadge)
+      vid.addEventListener('play', () => {
+        const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
+        if (fsVid && fsVid !== vid) {
+          vid.pause?.()
+          return
+        }
+        syncPlayBadge()
+      })
       vid.addEventListener('pause', syncPlayBadge)
+      vid.addEventListener('webkitbeginfullscreen', () => {
+        const prevWasPlaying = feedFullscreen?.vid === vid ? feedFullscreen.wasPlaying : !vid.paused
+        lockFeedVideoFullscreen(vid, reel, Number(slide?.dataset?.slideIdx ?? 0), true)
+        if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
+        if (prevWasPlaying && vid.paused) vid.play?.()?.catch?.(() => {})
+      })
+      vid.addEventListener('webkitendfullscreen', () => {
+        if (feedFullscreen?.vid === vid || feedFullscreen) {
+          onFeedVideoFullscreenExited(vid)
+        }
+      })
       vid.addEventListener('ended', () => {
         if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
           if (isStoryAutoplayPaused(reel)) {
@@ -3484,6 +3699,7 @@
       })
       vid.addEventListener('timeupdate', () => updateScrubUi(vid))
       vid.addEventListener('click', (e) => {
+        if (getNativeFullscreenVideo() === vid || (feedFullscreen?.vid === vid && feedFullscreen.entered)) return
         e.stopPropagation()
         if (document.activeElement?.closest?.('[data-feed-reply-form]')) {
           document.activeElement.blur?.()
@@ -3508,7 +3724,13 @@
         syncAudioUi()
         updateScrubUi(aud)
       })
-      aud.addEventListener('play', syncAudioUi)
+      aud.addEventListener('play', () => {
+        if (feedFullscreen?.vid || getNativeFullscreenVideo()) {
+          aud.pause?.()
+          return
+        }
+        syncAudioUi()
+      })
       aud.addEventListener('pause', syncAudioUi)
       aud.addEventListener('ended', () => {
         syncAudioUi()
@@ -3560,6 +3782,18 @@
     if (!track || typeof track.querySelectorAll !== 'function') return
     const reels = Array.from(track.querySelectorAll('.reel'))
     if (!reels.length) return
+    const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
+    if (fsVid) {
+      const fsReelId = feedFullscreen?.reelId || fsVid.closest?.('.reel')?.dataset?.reelId || feedActiveReelId
+      if (fsReelId) feedActiveReelId = fsReelId
+      pauseAllFeedMediaExcept(track, fsVid)
+      const posEl = track.parentElement?.querySelector?.('#feedPos')
+      const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+      if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+      clearInterval(feedStoryTimer)
+      feedStoryTimer = null
+      return
+    }
     if (!feedActiveReelId || !reels.some((r) => r.dataset.reelId === feedActiveReelId)) {
       feedActiveReelId = reels[0].dataset.reelId || ''
     }
@@ -3595,8 +3829,19 @@
       feedObserver = null
     }
     if (!track || typeof IntersectionObserver !== 'function') return
+    if (!track._boundFsGrace) {
+      track._boundFsGrace = true
+      const onUserScrollIntent = () => {
+        if (!isActiveFeedVideoFullscreen() && feedFullscreenGraceUntil) {
+          cancelFeedFullscreenGrace()
+        }
+      }
+      track.addEventListener?.('touchstart', onUserScrollIntent, {passive: true})
+      track.addEventListener?.('wheel', onUserScrollIntent, {passive: true})
+    }
     feedObserver = new IntersectionObserver(
       (entries) => {
+        if (isFeedVideoFullscreen()) return
         let best = null
         for (const e of entries) {
           if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) {
@@ -3621,6 +3866,11 @@
     feedRepliesOpen.clear()
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
+    clearTimeout(feedFsPendingTimer)
+    feedFsPendingTimer = null
+    cancelFeedFullscreenGrace()
+    feedFullscreen = null
+    feedRenderDeferredAfterFs = false
     if (feedObserver) {
       feedObserver.disconnect()
       feedObserver = null
@@ -3634,6 +3884,8 @@
   }
 
   function stepReel(delta) {
+    if (isActiveFeedVideoFullscreen()) return
+    cancelFeedFullscreenGrace()
     const track = $('shell')?.querySelector?.('#feedTrack')
     if (!track) return
     const reels = Array.from(track.querySelectorAll('.reel'))
@@ -3703,6 +3955,10 @@
     // Live browser incremental reconciliation — NEVER tears down unchanged media/carousels!
     setHtmlIfChanged(shell.querySelector?.('#feedTop'), topHtml)
     setHtmlIfChanged(shell.querySelector?.('#feedHeader'), headerHtml)
+    if (isFeedVideoFullscreen()) {
+      feedRenderDeferredAfterFs = true
+      return
+    }
     syncFeedHudClass()
     shell.dataset.feedSig = fullSig
 
@@ -5444,8 +5700,7 @@
         const vid = slide?.querySelector?.('video')
         if (vid) {
           e.preventDefault()
-          if (typeof vid.requestFullscreen === 'function') vid.requestFullscreen().catch(() => {})
-          else if (typeof vid.webkitEnterFullscreen === 'function') vid.webkitEnterFullscreen()
+          enterFeedVideoFullscreen(vid, activeReel, idx)
           return
         }
         if (slide?.dataset?.slideSrc && slide?.dataset?.slideKind === 'image') {
@@ -5641,8 +5896,7 @@
       const slide = reel?.querySelectorAll?.('.feed-slide')?.[idx]
       const vid = slide?.querySelector?.('video')
       if (vid) {
-        if (typeof vid.requestFullscreen === 'function') vid.requestFullscreen().catch(() => {})
-        else if (typeof vid.webkitEnterFullscreen === 'function') vid.webkitEnterFullscreen()
+        enterFeedVideoFullscreen(vid, reel, idx)
       } else if (slide?.dataset?.slideSrc) {
         openMediaLightbox(slide.dataset.slideSrc, slide.dataset.slideLabel || '')
       }

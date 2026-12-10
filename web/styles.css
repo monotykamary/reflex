@@ -2923,6 +2923,11 @@ html.feed-mode #feedTop {
   display: none;
 }
 
+.reel-feed.video-fs {
+  overflow-y: hidden;
+  scroll-snap-type: none;
+}
+
 .reel-empty {
   width: 100%;
   height: 100%;
@@ -3071,6 +3076,14 @@ html.feed-mode #feedTop {
 .feed-img.portrait-fill,
 .feed-video.portrait-fill {
   object-fit: cover;
+}
+
+.feed-video:fullscreen,
+.feed-video:-webkit-full-screen {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  background: #000;
 }
 
 .feed-img.portrait-top {

@@ -758,6 +758,7 @@ describe('web client runtime boot smoke tests', () => {
   function makeStubEl(id = '', tag = 'div') {
     const classes = new Set<string>()
     const attrs = new Map<string, string>()
+    const styleProps = new Map<string, string>()
     const children: any[] = []
     const el: any = {
       id,
@@ -770,8 +771,15 @@ describe('web client runtime boot smoke tests', () => {
       scrollHeight: 24,
       dataset: {},
       style: {
-        setProperty() {},
-        removeProperty() {},
+        setProperty(k: string, v: string) {
+          styleProps.set(k, String(v))
+        },
+        getPropertyValue(k: string) {
+          return styleProps.get(k) ?? ''
+        },
+        removeProperty(k: string) {
+          styleProps.delete(k)
+        },
       },
       classList: {
         add(...cs: string[]) {
@@ -1457,6 +1465,450 @@ describe('web client runtime boot smoke tests', () => {
     }
     expect(docEl.classList.contains('feed-mode')).toBe(false)
     expect(els.get('tabbar')!.hidden).toBe(false)
+  })
+
+  test('web/app.js locks active reel during mobile fullscreen video and blocks background reel playback', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+
+    const els = new Map<string, any>()
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      els.set(m[1]!, makeStubEl(m[1]!))
+    }
+    const docEl = makeStubEl('html', 'html')
+    const bodyEl = makeStubEl('body', 'body')
+    const headEl = makeStubEl('head', 'head')
+    const metaTheme = makeStubEl('meta-theme', 'meta')
+    const docListeners: Record<string, Array<(e: any) => void>> = {}
+    const winListeners: Record<string, Array<(e: any) => void>> = {}
+    const vvListeners: Record<string, Array<(e: any) => void>> = {}
+    const storage = new Map<string, string>([['reflex.token', 'tok-fs-123']])
+
+    // Build interactive video/slide/reel/track stubs so bindReelInteractions, setupFeedObserver,
+    // updateFeedPlayback, and fullscreen lifecycle events execute end-to-end.
+    const makeInteractiveVideo = (reel: any, slide: any, mode: 'std' | 'webkit') => {
+      const listeners: Record<string, Array<(e: any) => void>> = {}
+      const vid: any = makeStubEl('', 'VIDEO')
+      vid.classList.add('feed-video')
+      vid.paused = true
+      vid.muted = true
+      vid.currentTime = 12
+      vid.duration = 40
+      vid.playCalls = 0
+      vid.pauseCalls = 0
+      vid.fsRequests = 0
+      vid.webkitFsRequests = 0
+      vid.webkitDisplayingFullscreen = false
+      vid.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(listeners[ev] ??= []).push(fn)
+      }
+      vid.dispatch = (ev: string, payload: any = {}) => {
+        for (const fn of listeners[ev] || []) fn({target: vid, stopPropagation() {}, preventDefault() {}, ...payload})
+      }
+      vid.closest = (sel: string) => {
+        if (sel === '.reel') return reel
+        if (sel === '.feed-slide') return slide
+        return null
+      }
+      vid.play = () => {
+        vid.playCalls++
+        vid.paused = false
+        vid.dispatch('play')
+        return Promise.resolve()
+      }
+      vid.pause = () => {
+        vid.pauseCalls++
+        vid.paused = true
+        vid.dispatch('pause')
+      }
+      if (mode === 'std') {
+        vid.requestFullscreen = () => {
+          vid.fsRequests++
+          ctx.document.fullscreenElement = vid
+          return Promise.resolve()
+        }
+      } else {
+        vid.webkitEnterFullscreen = () => {
+          vid.webkitFsRequests++
+          // Simulate iOS Safari momentarily pausing while opening AVPlayerViewController
+          vid.paused = true
+          vid.webkitDisplayingFullscreen = true
+        }
+      }
+      return vid
+    }
+
+    const makeInteractiveReel = (
+      reelId: string,
+      postId: string,
+      offsetTop: number,
+      mode: 'std' | 'webkit',
+      multiSlide: boolean,
+    ) => {
+      const reel: any = makeStubEl(`reel_${postId}`, 'article')
+      reel.classList.add('reel')
+      reel.dataset.reelId = reelId
+      reel.dataset.postId = postId
+      reel.offsetTop = offsetTop
+
+      const slide0: any = makeStubEl('', 'div')
+      slide0.classList.add('feed-slide')
+      slide0.dataset.slideIdx = '0'
+      slide0.dataset.slideKind = 'video'
+      slide0.dataset.slideLabel = `${postId}.mp4`
+      const vid = makeInteractiveVideo(reel, slide0, mode)
+      slide0.querySelector = (sel: string) => (sel.includes('video') ? vid : null)
+
+      const slides: any[] = [slide0]
+      if (multiSlide) {
+        const slide1: any = makeStubEl('', 'div')
+        slide1.classList.add('feed-slide')
+        slide1.dataset.slideIdx = '1'
+        slide1.dataset.slideKind = 'image'
+        slide1.dataset.slideLabel = `${postId}_still.png`
+        slide1.querySelector = () => null
+        slides.push(slide1)
+      }
+
+      const carListeners: Record<string, Array<(e: any) => void>> = {}
+      const carousel: any = makeStubEl('', 'div')
+      carousel.dataset.feedCarousel = postId
+      carousel.clientWidth = 390
+      carousel.scrollLeft = 0
+      carousel.scrollTo = ({left}: {left: number}) => {
+        carousel.scrollLeft = left
+      }
+      carousel.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(carListeners[ev] ??= []).push(fn)
+      }
+      carousel.dispatch = (ev: string) => {
+        for (const fn of carListeners[ev] || []) fn({target: carousel})
+      }
+
+      reel.querySelector = (sel: string) => {
+        if (sel === '[data-feed-carousel]') return carousel
+        if (sel === 'video' || sel === 'video.feed-video') return vid
+        return null
+      }
+      reel.querySelectorAll = (sel: string) => {
+        if (sel === '.feed-slide') return slides
+        if (sel === 'video.feed-video' || sel === 'video') return [vid]
+        return []
+      }
+      return {reel, vid, slide0, carousel, slides}
+    }
+
+    const r1 = makeInteractiveReel('p_vid1', 'p_vid1', 0, 'std', true)
+    r1.reel.dataset.mediaSig = JSON.stringify([
+      ['video', '/repo/a.mp4', 'mini'],
+      ['image', '/repo/a.png', 'mini'],
+    ])
+    const r2 = makeInteractiveReel('p_vid2', 'p_vid2', 844, 'webkit', false)
+    r2.reel.dataset.mediaSig = JSON.stringify([['video', '/repo/b.mp4', 'mini']])
+
+    const trackListeners: Record<string, Array<(e: any) => void>> = {}
+    const posEl = makeStubEl('feedPos', 'span')
+    const feedTopEl = makeStubEl('feedTop', 'div')
+    const feedHeaderEl = makeStubEl('feedHeader', 'div')
+    const feedStageEl = makeStubEl('feedStage', 'div')
+    feedStageEl.querySelector = (sel: string) => (sel === '#feedPos' ? posEl : null)
+
+    const trackEl: any = makeStubEl('feedTrack', 'div')
+    trackEl.scrollTop = 0
+    trackEl.parentElement = feedStageEl
+    trackEl.children = [r1.reel, r2.reel]
+    trackEl.insertBefore = () => {}
+    trackEl.addEventListener = (ev: string, fn: (e: any) => void) => {
+      ;(trackListeners[ev] ??= []).push(fn)
+    }
+    trackEl.dispatch = (ev: string) => {
+      for (const fn of trackListeners[ev] || []) fn({target: trackEl})
+    }
+    trackEl.querySelectorAll = (sel: string) => {
+      if (sel === '.reel') return [r1.reel, r2.reel]
+      if (sel.includes('video.feed-video')) return [r1.vid, r2.vid]
+      if (sel.includes('video')) return [r1.vid, r2.vid]
+      return []
+    }
+    trackEl.querySelector = (sel: string) => {
+      if (sel.includes('p_vid1')) return r1.reel
+      if (sel.includes('p_vid2')) return r2.reel
+      if (sel === '.reel') return r1.reel
+      return null
+    }
+
+    const shell = els.get('shell')!
+    shell.querySelector = (sel: string) => {
+      if (sel === '#feedTrack') return trackEl
+      if (sel === '#feedStage') return feedStageEl
+      if (sel === '#feedTop') return feedTopEl
+      if (sel === '#feedHeader') return feedHeaderEl
+      return null
+    }
+    shell.querySelectorAll = (sel: string) => trackEl.querySelectorAll(sel)
+
+    const ioCallbacks: Array<(entries: any[]) => void> = []
+    const fireIo = (entries: any[]) => {
+      ioCallbacks[ioCallbacks.length - 1]?.(entries)
+    }
+    class FakeIntersectionObserver {
+      cb: (entries: any[]) => void
+      constructor(cb: (entries: any[]) => void) {
+        this.cb = cb
+        ioCallbacks.push(cb)
+      }
+      observe() {}
+      disconnect() {}
+    }
+
+    const feedPosts = [
+      {
+        id: 'p_vid1',
+        createdAt: Date.now() - 2000,
+        updatedAt: Date.now() - 1000,
+        author: 'agent-1',
+        authorName: 'agent-1',
+        authorKind: 'claude',
+        machine: 'mini',
+        kind: 'review',
+        title: 'First video reel',
+        body: 'Watch this cut',
+        urgency: 'normal',
+        forYou: true,
+        status: 'open',
+        media: [
+          {kind: 'video', path: '/repo/a.mp4', displayPath: 'a.mp4'},
+          {kind: 'image', path: '/repo/a.png', displayPath: 'a.png'},
+        ],
+        replies: [],
+      },
+      {
+        id: 'p_vid2',
+        createdAt: Date.now() - 4000,
+        updatedAt: Date.now() - 3000,
+        author: 'agent-2',
+        authorName: 'agent-2',
+        authorKind: 'codex',
+        machine: 'mini',
+        kind: 'review',
+        title: 'Second video reel',
+        body: 'Next video in feed',
+        urgency: 'normal',
+        forYou: true,
+        status: 'open',
+        media: [{kind: 'video', path: '/repo/b.mp4', displayPath: 'b.mp4'}],
+        replies: [],
+      },
+    ]
+
+    const ctx: any = {
+      console,
+      URLSearchParams,
+      URL,
+      Set,
+      Map,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      parseInt,
+      encodeURIComponent,
+      decodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
+      performance: {now: () => 0},
+      IntersectionObserver: FakeIntersectionObserver,
+      location: {
+        protocol: 'https:',
+        hostname: 'example.ts.net',
+        origin: 'https://example.ts.net',
+        pathname: '/',
+        search: '',
+        hash: '#feed',
+        href: 'https://example.ts.net/#feed',
+      },
+      history: {state: null, pushState() {}, replaceState() {}},
+      navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Linux; Android 15) Chrome/134.0 Mobile', clipboard: {}},
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, String(v)),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      matchMedia: () => ({matches: false, media: '', addEventListener() {}, removeEventListener() {}}),
+      fetch: async (url: string) => {
+        if (String(url).includes('/api/feed')) {
+          return {status: 200, ok: true, json: async () => ({ok: true, rev: 1, counts: {forYou: 2, all: 2, resolved: 0}, posts: feedPosts})}
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () => ({ok: true, herdr: true, agents: [], inbox: [], pending: [], receipts: [], desktops: []}),
+        }
+      },
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        head: headEl,
+        activeElement: null,
+        fullscreenElement: null,
+        hidden: false,
+        getElementById(id: string) {
+          const found = els.get(id)
+          if (!found) throw new Error(`Missing DOM id referenced by app.js: #${id}`)
+          return found
+        },
+        querySelector(sel: string) {
+          if (sel.includes('theme-color')) return metaTheme
+          return null
+        },
+        querySelectorAll: () => [],
+        createElement: (tag: string) => makeStubEl('', tag),
+        addEventListener(ev: string, fn: (e: any) => void) {
+          ;(docListeners[ev] ??= []).push(fn)
+        },
+        removeEventListener() {},
+      },
+      visualViewport: {
+        height: 844,
+        offsetTop: 0,
+        addEventListener(ev: string, fn: (e: any) => void) {
+          ;(vvListeners[ev] ??= []).push(fn)
+        },
+      },
+      innerWidth: 390,
+      innerHeight: 844,
+      addEventListener(ev: string, fn: (e: any) => void) {
+        ;(winListeners[ev] ??= []).push(fn)
+      },
+      removeEventListener() {},
+      open: () => null,
+    }
+    ctx.window = ctx
+    ctx.self = ctx
+    ctx.globalThis = ctx
+
+    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Initial state: Reel 1 video plays, Reel 2 video is paused
+    expect(r1.vid.paused).toBe(false)
+    expect(r2.vid.paused).toBe(true)
+    expect(r2.vid.playCalls).toBe(0)
+    expect(posEl.textContent).toBe('1/2')
+
+    // 1. User taps Fullscreen on Reel 1's video (Android Chrome requestFullscreen path)
+    const expandBtn = {
+      dataset: {reelExpandMedia: 'p_vid1'},
+      closest(sel: string) {
+        if (sel === '[data-reel-expand-media]') return expandBtn
+        if (sel === '.reel') return r1.reel
+        return null
+      },
+    }
+    const r1PausesBeforeFs = r1.vid.pauseCalls
+    for (const fn of docListeners.click || []) {
+      await fn({target: expandBtn, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(r1.vid.fsRequests).toBe(1)
+    expect(trackEl.classList.contains('video-fs')).toBe(true)
+
+    // Fire fullscreenchange + simulate mobile landscape rotation resize & IntersectionObserver jumping to Reel 2
+    for (const fn of docListeners.fullscreenchange || []) fn({})
+    ctx.visualViewport.height = 390
+    for (const fn of vvListeners.resize || []) fn({})
+    expect(docEl.style.getPropertyValue('--vvh')).toBe('844px') // viewport CSS not thrashed mid-fullscreen
+
+    trackEl.scrollTop = 844 // browser scroll-snap tried to jump onto Reel 2
+    fireIo([{target: r2.reel, isIntersecting: true, intersectionRatio: 1}])
+
+    // CRITICAL: Reel 1 MUST keep playing and Reel 2 MUST NOT start playing in the background!
+    expect(r1.vid.paused).toBe(false)
+    expect(r1.vid.pauseCalls).toBe(r1PausesBeforeFs)
+    expect(r2.vid.paused).toBe(true)
+    expect(r2.vid.playCalls).toBe(0)
+    expect(posEl.textContent).toBe('1/2')
+
+    // Rogue play on Reel 2 during fullscreen is immediately paused
+    r2.vid.play()
+    expect(r2.vid.paused).toBe(true)
+
+    // Tapping native fullscreen video controls does not double-toggle pause
+    r1.vid.dispatch('click')
+    expect(r1.vid.paused).toBe(false)
+
+    // Multi-slide video ending in fullscreen loops in place instead of advancing to slide 2
+    r1.vid.currentTime = 40
+    r1.vid.dispatch('ended')
+    expect(r1.vid.currentTime).toBe(0)
+    expect(r1.vid.paused).toBe(false)
+    expect(r1.carousel.scrollLeft).toBe(0)
+
+    // 2. Exit fullscreen -> viewport restores, track realigns to Reel 1, and grace window blocks spurious jumps
+    ctx.visualViewport.height = 844
+    ctx.document.fullscreenElement = null
+    for (const fn of docListeners.fullscreenchange || []) fn({})
+    expect(trackEl.classList.contains('video-fs')).toBe(false)
+    expect(docEl.style.getPropertyValue('--vvh')).toBe('844px')
+    expect(trackEl.scrollTop).toBe(0)
+
+    // Spurious IntersectionObserver event during post-exit rotation animation is ignored
+    fireIo([{target: r2.reel, isIntersecting: true, intersectionRatio: 0.9}])
+    expect(posEl.textContent).toBe('1/2')
+    expect(r1.vid.paused).toBe(false)
+    expect(r2.vid.paused).toBe(true)
+
+    // 3. Once the user intentionally touches the track and scrolls to Reel 2, Reel 2 becomes active immediately
+    trackEl.dispatch('touchstart')
+    trackEl.scrollTop = 844
+    fireIo([{target: r2.reel, isIntersecting: true, intersectionRatio: 0.95}])
+    expect(posEl.textContent).toBe('2/2')
+    expect(r1.vid.paused).toBe(true)
+    expect(r2.vid.paused).toBe(false)
+
+    // 4. iOS Safari webkitEnterFullscreen / webkitbeginfullscreen / webkitendfullscreen path on Reel 2
+    const expandBtn2 = {
+      dataset: {reelExpandMedia: 'p_vid2'},
+      closest(sel: string) {
+        if (sel === '[data-reel-expand-media]') return expandBtn2
+        if (sel === '.reel') return r2.reel
+        return null
+      },
+    }
+    const r1PlaysBeforeWebkitFs = r1.vid.playCalls
+    for (const fn of docListeners.click || []) {
+      await fn({target: expandBtn2, stopPropagation() {}, preventDefault() {}})
+    }
+    expect(r2.vid.webkitFsRequests).toBe(1)
+    r2.vid.dispatch('webkitbeginfullscreen')
+    // Resumes even though Safari momentarily paused during fullscreen presentation
+    expect(r2.vid.paused).toBe(false)
+    // Spurious observer jump back to Reel 1 during iOS fullscreen is blocked
+    trackEl.scrollTop = 0
+    fireIo([{target: r1.reel, isIntersecting: true, intersectionRatio: 1}])
+    expect(r1.vid.paused).toBe(true)
+    expect(r1.vid.playCalls).toBe(r1PlaysBeforeWebkitFs)
+    expect(r2.vid.paused).toBe(false)
+
+    // Exiting iOS fullscreen realigns track to Reel 2
+    r2.vid.webkitDisplayingFullscreen = false
+    r2.vid.dispatch('webkitendfullscreen')
+    expect(trackEl.scrollTop).toBe(844)
+    expect(posEl.textContent).toBe('2/2')
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {
