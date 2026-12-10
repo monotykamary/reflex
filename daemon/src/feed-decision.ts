@@ -523,22 +523,56 @@ export function passiveHeuristicJudgments(turnText: string, media: readonly Feed
   }
 }
 
+export const TERMINAL_NOISE_LINE_RE =
+  /^(?:[*✻✽✶✳✢·⏵⎿]\s*\S+\s+for\s+\d|esc to interrupt|\? for shortcuts|⏵⏵|bypass permissions|accept edits|auto mode on|⎿\s*Allowed by auto mode|⎿\s*For You feed is clear|Conversation compacted\b|Compacting conversation\b|Context compacted\b)/i
+
+export function isTerminalNoiseLine(trimmed: string): boolean {
+  if (!trimmed) return false
+  if (/^[─━═\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(trimmed)) return true
+  if (/[─━═]{4,}/.test(trimmed)) return true
+  if (/^[❯>›$]\s*$/.test(trimmed)) return true
+  if (/\[reflex feed:\s*\d+\s+urgent/i.test(trimmed)) return true
+  if (TERMINAL_NOISE_LINE_RE.test(trimmed)) return true
+  return false
+}
+
 const TITLE_NOISE_RE =
-  /^(?:[⎿❯›⏵✻✽✶✳✢]|Allowed by auto mode|\[exited with code|\[reflex feed:|Bash\(|Read\(|Edit\(|Write\(|Running in the background|Worked for \d|Baked for \d)/i
+  /^(?:[⎿❯›⏵✻✽✶✳✢]|Allowed by auto mode|\[exited with code|\[reflex feed:|Bash\(|Read\(|Edit\(|Write\(|Running in the background|Worked for \d|Baked for \d|Conversation compacted|Compacting conversation|Context compacted)/i
+
+const CODE_SNIPPET_TITLE_RE =
+  /^(?:[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*['"/({\[]|(?:python3?|bash|sh|zsh|node|bun|curl|git|cd|ls|cat|rg|sed|awk|echo|export|import|from|const|let|var|def|func|class)\s|```|\|)/
+
+function stripTitleMarkdown(line: string): string {
+  return line
+    .replace(/\[([^\]]+)\]\((?:https?|file):\/\/[^)\s]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/^[•⏺●*\-#>\s]+/, '')
+    .trim()
+}
 
 export function summarizeTurnTitle(turnText: string, project: string, kind: FeedKind, media: readonly FeedMedia[]): string {
   const rawLines = turnText
     .split('\n')
-    .map((l) => l.replace(/^[•⏺●*\-#>\s]+/, '').trim())
-    .filter((l) => l.length >= 6 && !/^[-─━═_│┃┌┐└┘├┤┬┴┼]+$/.test(l) && !TITLE_NOISE_RE.test(l))
-  // Skip a leading truncated mid-sentence tail fragment (e.g. "end-to-end." or "d")
-  const lines = rawLines.filter((l, idx) => !(idx === 0 && rawLines.length > 1 && (/^[a-z]/.test(l) || l.length < 18)))
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !isTerminalNoiseLine(l) && !TITLE_NOISE_RE.test(l) && !CODE_SNIPPET_TITLE_RE.test(l))
+    .map((l) => ({
+      isHeading: /^#{1,6}\s+/.test(l),
+      text: stripTitleMarkdown(l),
+    }))
+    .filter((l) => l.text.length >= 6 && !isTerminalNoiseLine(l.text) && !TITLE_NOISE_RE.test(l.text) && !CODE_SNIPPET_TITLE_RE.test(l.text))
+  // Skip a leading truncated mid-sentence tail fragment (e.g. "end-to-end.", "h.", or "eet with avatars...")
+  const lines = rawLines.filter((l, idx) => !(idx === 0 && rawLines.length > 1 && (/^[a-z]/.test(l.text) || l.text.length < 18)))
   const candidates = lines.length > 0 ? lines : rawLines
   for (const l of candidates) {
-    if (kind === 'decision' && (l.includes('?') || USER_ASK_RE.test(l))) return clip(l, 96)
-    if (kind === 'review' && (l.includes('.') || /video|image|preview|shot|compare|crop/i.test(l))) return clip(l, 96)
+    if (kind === 'decision' && (l.text.includes('?') || USER_ASK_RE.test(l.text))) return clip(l.text, 96)
+    if (kind === 'review' && (l.text.includes('.') || /video|image|preview|shot|compare|crop/i.test(l.text))) return clip(l.text, 96)
   }
-  if (candidates[0]) return clip(candidates[0], 96)
+  const heading = candidates.find((l) => l.isHeading)
+  if (heading) return clip(heading.text, 96)
+  if (candidates[0]) return clip(candidates[0].text, 96)
   if (media[0]) return `${project ? project + ': ' : ''}Review ${media[0].displayPath}`
   return `${project || 'Agent'} ${kind}`
 }

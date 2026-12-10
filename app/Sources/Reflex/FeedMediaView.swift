@@ -752,83 +752,90 @@ private struct ReelAudioCanvas: View {
     }
 
     var body: some View {
-        ZStack {
-            RadialGradient(
-                colors: [Color(red: 0.36, green: 0.54, blue: 1.0).opacity(scheme == .dark ? 0.22 : 0.12), .clear],
-                center: UnitPoint(x: 0.45, y: 0.36),
-                startRadius: 10,
-                endRadius: 240
-            )
+        GeometryReader { geo in
+            let compact = geo.size.height < 360
+            let waveHeight: CGFloat = compact ? 38 : 56
+            let playSize: CGFloat = compact ? 52 : 66
 
-            VStack(spacing: 16) {
-                Text(extLabel)
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+            ZStack {
+                RadialGradient(
+                    colors: [Color(red: 0.36, green: 0.54, blue: 1.0).opacity(scheme == .dark ? 0.22 : 0.12), .clear],
+                    center: UnitPoint(x: 0.5, y: compact ? 0.5 : 0.38),
+                    startRadius: 10,
+                    endRadius: compact ? 160 : 240
+                )
 
-                TimelineView(.animation(minimumInterval: 0.08, paused: !controller.isPlaying)) { ctx in
-                    let t = ctx.date.timeIntervalSinceReferenceDate
-                    HStack(spacing: 5) {
-                        ForEach(0..<Self.baseHeights.count, id: \.self) { i in
-                            let base = Self.baseHeights[i]
-                            let wave = controller.isPlaying
-                                ? CGFloat(0.55 + 0.55 * sin(t * 6.2 + Double(i) * 0.65))
-                                : 0.75
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(red: 0.25, green: 0.45, blue: 0.98), Color(red: 0.56, green: 0.42, blue: 0.96)],
-                                        startPoint: .bottom,
-                                        endPoint: .top
+                VStack(spacing: compact ? 10 : 16) {
+                    if !compact || geo.size.height >= 240 {
+                        Text(extLabel)
+                            .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .monospaced))
+                            .tracking(0.8)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, compact ? 8 : 10).padding(.vertical, compact ? 3.5 : 5)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    }
+
+                    TimelineView(.animation(minimumInterval: 0.08, paused: !controller.isPlaying)) { ctx in
+                        let t = ctx.date.timeIntervalSinceReferenceDate
+                        HStack(spacing: compact ? 3.5 : 5) {
+                            ForEach(0..<Self.baseHeights.count, id: \.self) { i in
+                                let base = Self.baseHeights[i] * (compact ? 0.68 : 1.0)
+                                let wave = controller.isPlaying
+                                    ? CGFloat(0.55 + 0.55 * sin(t * 6.2 + Double(i) * 0.65))
+                                    : 0.75
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(red: 0.25, green: 0.45, blue: 0.98), Color(red: 0.56, green: 0.42, blue: 0.96)],
+                                            startPoint: .bottom,
+                                            endPoint: .top
+                                        )
                                     )
-                                )
-                                .frame(width: 4, height: max(8, base * wave))
-                                .opacity(controller.isPlaying ? 1 : 0.6)
+                                    .frame(width: compact ? 3 : 4, height: max(6, base * wave))
+                                    .opacity(controller.isPlaying ? 1 : 0.6)
+                            }
                         }
+                        .frame(height: waveHeight)
                     }
-                    .frame(height: 56)
-                }
 
-                Button(action: { controller.togglePlay() }) {
-                    ZStack {
-                        Circle()
-                            .fill(.regularMaterial)
-                            .frame(width: 66, height: 66)
-                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-                        if controller.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 24))
-                                .foregroundStyle(.primary)
-                                .padding(.leading, controller.isPlaying ? 0 : 3)
+                    Button(action: { controller.togglePlay() }) {
+                        ZStack {
+                            Circle()
+                                .fill(.regularMaterial)
+                                .frame(width: playSize, height: playSize)
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+                            if controller.isLoading {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: compact ? 19 : 24))
+                                    .foregroundStyle(.primary)
+                                    .padding(.leading, controller.isPlaying ? 0 : 3)
+                            }
                         }
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 12, y: 5)
                     }
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 12, y: 5)
-                }
-                .buttonStyle(.plain)
-                .disabled(controller.failed)
+                    .buttonStyle(.plain)
+                    .disabled(controller.failed)
 
-                VStack(spacing: 4) {
-                    Text(fileName)
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(controller.failed ? "Audio unavailable" : controller.timeLabel)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: compact ? 2 : 4) {
+                        Text(fileName)
+                            .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(controller.failed ? "Audio unavailable" : controller.timeLabel)
+                            .font(.system(size: compact ? 10.5 : 11.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.horizontal, compact ? 14 : 24)
+                .padding(.bottom, compact ? 0 : 120)
             }
-            .padding(.leading, 24)
-            .padding(.trailing, 72)
-            .padding(.bottom, 150)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

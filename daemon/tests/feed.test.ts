@@ -8,9 +8,10 @@ import {
   parseFeedScoreResponse,
   parsePassiveExtractResponse,
   parseResolutionCheckResponse,
+  summarizeTurnTitle,
 } from '../src/feed-decision.ts'
 import * as FP from '../src/feed-policy.ts'
-import {FeedRuntime} from '../src/feed-runtime.ts'
+import {cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
 import * as Host from '../src/host.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
 import type {Agent} from '../src/model.ts'
@@ -834,5 +835,43 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     const afterClosePop = rt.popAgentFeed('t145', {peek: true})
     expect(afterClosePop.items.length).toBe(1)
     expect(afterClosePop.items[0]!.replies.length).toBe(4)
+  })
+
+  test('cleanTurnBody, clipTurnBodyTail, and summarizeTurnTitle strip TUI dividers/code snippets and unwrap bullets', () => {
+    const rawScreen = [
+      '─────────────────────────────────────── Conversation compacted ───────────────────────────────────────',
+      "  p='/Users/monotykamary/VCS/working-remote/linkme/documents/handoff/trazo-v3-status.md'; L=open(p)",
+      '  eet with avatars, timestamps, and a docked comment + photo composer',
+      '  (app/Sources/Reflex/InboxView.swift, web/app.js).',
+      '  • Always-on follow-up replies: busy agents receive queued follow-up replies',
+      '  cleanly via followUpReply: true.',
+      '  Release & Fleet Verification',
+      '  • air: 0.1.187 installed, reflex feed --all --json → ok:',
+      '  True',
+    ].join('\n')
+
+    const cleaned = cleanTurnBody(rawScreen)
+    expect(cleaned).not.toContain('Conversation compacted')
+    expect(cleaned).not.toContain('────')
+    // Wrapped bullet continuations unwrapped cleanly
+    expect(cleaned).toContain('- Always-on follow-up replies: busy agents receive queued follow-up replies cleanly via followUpReply: true.')
+    expect(cleaned).toContain('- air: 0.1.187 installed, reflex feed --all --json → ok: True')
+    // Standalone TUI section heading promoted cleanly with blank line spacing
+    expect(cleaned).toContain('\n\n### Release & Fleet Verification\n')
+
+    // clipTurnBodyTail never slices mid-word and drops orphaned leading lowercase fragments
+    const longBody = `${'a'.repeat(50)}\n\n### Section One\n- First complete bullet point here.\n\n### Section Two\n- Second complete bullet point here.`
+    const clipped = clipTurnBodyTail(longBody, 90)
+    expect(clipped.startsWith('### Section') || clipped.startsWith('- ')).toBe(true)
+
+    const fragBody = clipTurnBodyTail('eet with avatars.\n- Real bullet starts here.', 1600)
+    expect(fragBody).toBe('- Real bullet starts here.')
+
+    // summarizeTurnTitle skips divider banners, code assignments, and leading fragments
+    const title = summarizeTurnTitle(cleaned, 'reflex', 'discovery', [])
+    expect(title).not.toContain('────')
+    expect(title).not.toContain("p='/Users/")
+    expect(title).not.toContain('Conversation compacted')
+    expect(title).toBe('Release & Fleet Verification')
   })
 })

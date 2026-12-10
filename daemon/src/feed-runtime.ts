@@ -24,6 +24,7 @@ import {
   buildResolutionCheckRequest,
   type FeedPostView,
   type FeedSubscriberProfile,
+  isTerminalNoiseLine,
   parseFeedScoreResponse,
   parsePassiveExtractResponse,
   parseResolutionCheckResponse,
@@ -252,21 +253,154 @@ function normalizeOptions(raw: CreatePostInput['options']): FeedOption[] {
   return out
 }
 
-function cleanTurnBody(screen: string): string {
-  const rawLines = screen.split('\n')
-  const out: string[] = []
+const BLOCK_START_RE = /^(?:#{1,6}\s+|(?:[-*•●⏺])\s+|\d+[.)]\s+|>\s*|\||```|(?:[-*_]\s*){3,}$)/
+
+function normalizeBulletLine(line: string): string {
+  const m = /^([ \t]*)[•●⏺]\s+(.*)$/.exec(line)
+  if (m) return `${m[1]}- ${m[2]}`
+  return line
+}
+
+function looksLikeTuiHeading(
+  trimmed: string,
+  prevTrimmed: string,
+  nextTrimmed: string,
+): boolean {
+  if (trimmed.length < 3 || trimmed.length > 68) return false
+  if (!/^[A-Z0-9]/.test(trimmed)) return false
+  if (BLOCK_START_RE.test(trimmed)) return false
+  if (/[.,;!?:\]]$/.test(trimmed)) return false
+  if (/https?:\/\/|file:\/\/|[={};<>]/.test(trimmed)) return false
+  if (prevTrimmed && !/[.!?)\]`]$/.test(prevTrimmed)) return false
+  if (!nextTrimmed) return false
+  return /^(?:[-*•●⏺]\s+|\d+[.)]\s+|\||>\s*|```)/.test(nextTrimmed)
+}
+
+export function cleanTurnBody(screen: string): string {
+  const rawLines = screen.replace(/\r\n?/g, '\n').split('\n')
+  const filtered: string[] = []
+  let inFence = false
   for (const raw of rawLines) {
     const t = raw.trim()
-    if (!t) continue
-    if (/^[─━═\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(t)) continue
-    if (/^[❯>›$]\s*$/.test(t)) continue
-    if (/\[reflex feed:\s*\d+\s+urgent/i.test(t)) continue
-    if (/^(?:[*✻✽✶✳✢·⏵⎿]\s*\S+\s+for\s+\d|esc to interrupt|\? for shortcuts|⏵⏵|bypass permissions|accept edits|auto mode on|⎿\s*Allowed by auto mode|⎿\s*For You feed is clear)/i.test(t)) {
+    if (!inFence && isTerminalNoiseLine(t)) {
+      if (filtered.length > 0 && filtered[filtered.length - 1] !== '') filtered.push('')
       continue
     }
-    out.push(raw.trimEnd())
+    if (!t) {
+      if (filtered.length > 0 && filtered[filtered.length - 1] !== '') filtered.push('')
+      continue
+    }
+    if (t.startsWith('```')) inFence = !inFence
+    filtered.push(raw.trimEnd())
   }
-  return out.slice(-28).join('\n').trim()
+  while (filtered.length > 0 && filtered[filtered.length - 1] === '') filtered.pop()
+  const recent = filtered.slice(-48)
+  while (recent.length > 0 && recent[0] === '') recent.shift()
+
+  // Strip common outer TUI margin (e.g. 2 spaces on every line in Antigravity / Claude Code)
+  let commonIndent = Infinity
+  for (const line of recent) {
+    if (!line.trim()) continue
+    const indent = line.match(/^[ ]*/)?.[0].length ?? 0
+    if (indent < commonIndent) commonIndent = indent
+    if (commonIndent === 0) break
+  }
+  const dedented =
+    Number.isFinite(commonIndent) && commonIndent > 0
+      ? recent.map((l) => (l.trim() ? l.slice(commonIndent) : ''))
+      : recent
+
+  const out: string[] = []
+  let fence = false
+  for (let i = 0; i < dedented.length; i++) {
+    const raw = dedented[i]!
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('')
+      continue
+    }
+    if (trimmed.startsWith('```')) {
+      fence = !fence
+      out.push(raw)
+      continue
+    }
+    if (fence) {
+      out.push(raw)
+      continue
+    }
+
+    const normalized = normalizeBulletLine(raw)
+    const normTrimmed = normalized.trim()
+    const prev = out.length > 0 ? out[out.length - 1]! : ''
+    const prevTrimmed = prev.trim()
+
+    // Find next non-blank line for standalone TUI section heading detection
+    let nextTrimmed = ''
+    for (let j = i + 1; j < dedented.length; j++) {
+      const nt = dedented[j]!.trim()
+      if (nt) {
+        nextTrimmed = nt
+        break
+      }
+    }
+
+    if (looksLikeTuiHeading(normTrimmed, prevTrimmed, nextTrimmed)) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('')
+      out.push(`### ${normTrimmed}`)
+      continue
+    }
+
+    const isBlockStart = BLOCK_START_RE.test(normTrimmed)
+    const prevIsAtomic =
+      !prevTrimmed ||
+      /^#{1,6}\s+/.test(prevTrimmed) ||
+      /^\|/.test(prevTrimmed) ||
+      /^>\s*/.test(prevTrimmed) ||
+      /^```/.test(prevTrimmed) ||
+      /^(?:[-*_]\s*){3,}$/.test(prevTrimmed)
+
+    if (
+      !isBlockStart &&
+      !prevIsAtomic &&
+      (!/[.!?]$/.test(prevTrimmed) || (prevTrimmed.length >= 70 && /^[a-z(\[`'"]/.test(normTrimmed)))
+    ) {
+      out[out.length - 1] = `${prev} ${normTrimmed}`
+      continue
+    }
+
+    out.push(normalized)
+  }
+
+  while (out.length > 0 && out[out.length - 1] === '') out.pop()
+  return out.join('\n').trim()
+}
+
+export function clipTurnBodyTail(text: string, maxChars = 1600): string {
+  let body = text.trim()
+  if (body.length > maxChars) {
+    const start = body.length - maxChars
+    const paraBreak = body.indexOf('\n\n', start)
+    const lineBreak = body.indexOf('\n', start)
+    if (paraBreak !== -1 && paraBreak - start <= 280) {
+      body = body.slice(paraBreak + 2).trimStart()
+    } else if (lineBreak !== -1 && lineBreak < body.length - 20) {
+      body = body.slice(lineBreak + 1).trimStart()
+    } else {
+      const space = body.indexOf(' ', start)
+      body = (space !== -1 ? body.slice(space + 1) : body.slice(start)).trimStart()
+    }
+  }
+  const lines = body.split('\n')
+  if (lines.length > 1) {
+    const first = lines[0]!.trim()
+    const hasRest = lines.slice(1).some((l) => l.trim().length > 0)
+    if (hasRest && first && !BLOCK_START_RE.test(first) && (/^[a-z]/.test(first) || first.length < 18)) {
+      let drop = 1
+      while (drop < lines.length && lines[drop]!.trim() === '') drop++
+      body = lines.slice(drop).join('\n').trim()
+    }
+  }
+  return body
 }
 
 function projectNameForCwd(cwd: string, machine: string): string {
@@ -1889,9 +2023,10 @@ export class FeedRuntime {
 
       if (!decision.create) return
 
+      const cleanedBody = clipTurnBodyTail(turnText, 1600)
       await this.createPost({
-        title: summarizeTurnTitle(turnText, project, decision.kind, media),
-        body: turnText.slice(-1600),
+        title: summarizeTurnTitle(cleanedBody || turnText, project, decision.kind, media),
+        body: cleanedBody,
         kind: decision.kind,
         source: 'passive',
         authorPane: a.pane,
