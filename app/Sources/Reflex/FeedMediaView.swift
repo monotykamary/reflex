@@ -68,6 +68,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
     private var window: FullscreenMediaWindow?
     private var player: AVPlayer?
     private var onClose: ((Double) -> Void)?
+    private var savedPresentationOptions: NSApplication.PresentationOptions?
 
     func present(url: URL, title: String, startSeconds: Double, muted: Bool, onClose: @escaping (Double) -> Void) {
         dismiss()
@@ -81,6 +82,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let topInset = max(18, (screen?.safeAreaInsets.top ?? 0) + 10)
         let w = FullscreenMediaWindow(
             contentRect: frame,
             styleMask: [.borderless, .fullSizeContentView],
@@ -90,18 +92,27 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
         w.backgroundColor = .black
         w.isOpaque = true
         w.hasShadow = false
-        w.level = .floating
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Sit cleanly above the macOS menu bar, dock, and Reflex edge rail/tab.
+        w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 2)
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         w.delegate = self
         w.onEscape = { [weak self] in self?.dismiss() }
+        w.onSpace = { [weak p] in
+            guard let p else { return }
+            if p.rate > 0.01 { p.pause() } else { p.play() }
+        }
 
-        let root = FullscreenVideoSheet(player: p, title: title) { [weak self] in
+        let root = FullscreenVideoSheet(player: p, title: title, topInset: topInset) { [weak self] in
             self?.dismiss()
         }
         w.contentView = NSHostingView(rootView: root)
+        w.setFrame(frame, display: true)
         self.window = w
 
+        savedPresentationOptions = NSApp.presentationOptions
+        NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
         InboxModel.shared.videoFullScreen = true
+        NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
         p.play()
     }
@@ -116,6 +127,10 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
             window = nil
             w.delegate = nil
             w.orderOut(nil)
+        }
+        if let saved = savedPresentationOptions {
+            savedPresentationOptions = nil
+            NSApp.presentationOptions = saved
         }
         if InboxModel.shared.videoFullScreen {
             InboxModel.shared.videoFullScreen = false
@@ -132,8 +147,13 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
 
 private final class FullscreenMediaWindow: NSWindow {
     var onEscape: (() -> Void)?
+    var onSpace: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
@@ -144,6 +164,10 @@ private final class FullscreenMediaWindow: NSWindow {
             onEscape?()
             return
         }
+        if event.keyCode == 49 { // Space
+            onSpace?()
+            return
+        }
         super.keyDown(with: event)
     }
 }
@@ -151,6 +175,7 @@ private final class FullscreenMediaWindow: NSWindow {
 private struct FullscreenVideoSheet: View {
     let player: AVPlayer
     let title: String
+    let topInset: CGFloat
     let close: () -> Void
 
     var body: some View {
@@ -182,7 +207,7 @@ private struct FullscreenVideoSheet: View {
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 20)
-            .padding(.top, 18)
+            .padding(.top, topInset)
         }
     }
 }
