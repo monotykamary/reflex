@@ -733,6 +733,9 @@
 
   // ---------- For You Feed API ----------
   function feedOpenCount() {
+    if (feedData && typeof feedData.open === 'number') {
+      if (!state?.feed || feedData.rev === state.feed.rev) return feedData.open
+    }
     if (state?.feed && typeof state.feed.open === 'number') return state.feed.open
     if (feedData && typeof feedData.open === 'number') return feedData.open
     return 0
@@ -802,6 +805,7 @@
     }
     const lists = feedLists()
     feedData.open = lists.forYou.length
+    if (state?.feed) state.feed.open = feedData.open
   }
 
   function findFeedPostById(postId) {
@@ -2804,7 +2808,9 @@
       img._boundFit = true
       const syncFit = () => {
         if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          img.classList.toggle('portrait-fill', img.naturalHeight > img.naturalWidth * 1.15)
+          const ratio = img.naturalHeight / img.naturalWidth
+          img.classList.toggle('portrait-fill', ratio > 1.15)
+          img.classList.toggle('portrait-top', ratio > 2.35)
         }
       }
       img.addEventListener('load', syncFit)
