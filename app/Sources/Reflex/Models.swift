@@ -230,6 +230,7 @@ struct FeedPostInfo: Codable, Hashable, Identifiable {
     var authorName: String
     var authorKind: String
     var authorProfile: String?
+    var authorSession: String?
     var cwd: String
     var project: String
     var machine: String
@@ -258,6 +259,21 @@ struct FeedPrefsInfo: Codable, Equatable {
     var rules: String
     var likedExamples: [String]
     var dismissedExamples: [String]
+}
+
+struct FeedOpenResponse: Codable {
+    var ok: Bool
+    var pane: String?
+    var resumed: Bool?
+    var error: String?
+}
+
+struct FeedReplyResponse: Codable {
+    var ok: Bool
+    var delivered: Bool?
+    var resumed: Bool?
+    var pane: String?
+    var error: String?
 }
 
 struct FeedSnapshotResponse: Codable, Equatable {

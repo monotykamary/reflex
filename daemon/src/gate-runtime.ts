@@ -331,6 +331,10 @@ export class GateRuntime {
     return {...this.cfg}
   }
 
+  cachedSessionForPane(pane: string): string {
+    return pane ? this.paneHookCtx.get(pane)?.session ?? '' : ''
+  }
+
   isAway(): boolean {
     if (this.cfg.away === 'on') return true
     if (this.cfg.away === 'off') return false

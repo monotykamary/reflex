@@ -961,4 +961,273 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(title).not.toContain('Conversation compacted')
     expect(title).toBe('Release & Fleet Verification')
   })
+
+  test('openPostSession and replyToPost resume closed sessions, rebind sibling posts, coalesce concurrent resumes, and wake paused sandboxes', async () => {
+    const dir = mkTmp()
+    let now = 2_000_000
+    let agents: Agent[] = [
+      mkAgent({pane: 't10', name: 'feed-worker', kind: 'claude', cwd: '/Users/tom/VCS/linkme', status: 'idle', session: 'sess-aaa', profile: 'tom'}),
+    ]
+    const prompts: Array<{pane: string; text: string}> = []
+    const resumes: Array<{postId: string; authorPane: string; authorSession: string; authorKind: string; authorProfile: string; promptText: string; machine: string}> = []
+    let nextResumedPane = 80
+    let paneLiveOverride: ((pane: string) => boolean) | null = null
+    const downMachines = new Set<string>()
+    const wokenMachines: string[] = []
+    let resumeDelayMs = 0
+
+    const rt = new FeedRuntime({
+      home: '/Users/tom',
+      data: dir,
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => agents,
+      isPaneLive: async (pane) => (paneLiveOverride ? paneLiveOverride(pane) : agents.some((a) => a.pane === pane)),
+      isMachineDown: (m) => downMachines.has(m),
+      wakeMachine: async (m) => {
+        wokenMachines.push(m)
+        downMachines.delete(m)
+        return true
+      },
+      resumePostSession: async (req) => {
+        resumes.push({
+          postId: req.postId,
+          authorPane: req.authorPane,
+          authorSession: req.authorSession,
+          authorKind: req.authorKind,
+          authorProfile: req.authorProfile,
+          promptText: req.promptText,
+          machine: req.machine,
+        })
+        if (resumeDelayMs > 0) await new Promise((r) => setTimeout(r, resumeDelayMs))
+        const bare = `t${nextResumedPane++}`
+        const pane = req.machine ? `${req.machine}/${bare}` : bare
+        return {ok: true, pane, session: req.authorSession || 'sess-recovered'}
+      },
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        prompts.push({pane, text})
+        return agents.some((a) => a.pane === pane) && (paneLiveOverride ? paneLiveOverride(pane) : true)
+      },
+    })
+    runtimes.push(rt)
+
+    // 1. Posts capture authorSession from live agent
+    const post1 = await rt.createPost({title: 'First post', body: 'Check clip', kind: 'review', authorPane: 't10', mentions: ['user']})
+    const post2 = await rt.createPost({title: 'Second post', body: 'Follow-up', kind: 'update', authorPane: 't10', mentions: ['user']})
+    expect(post1.authorSession).toBe('sess-aaa')
+    expect(post2.authorSession).toBe('sess-aaa')
+
+    // While live: openPostSession returns live pane with zero resumes
+    const openLive = await rt.openPostSession(post1.id)
+    expect(openLive.ok).toBe(true)
+    if (openLive.ok) {
+      expect(openLive.pane).toBe('t10')
+      expect(openLive.resumed).toBe(false)
+    }
+    expect(resumes).toHaveLength(0)
+
+    // 2. Session closes -> openPostSession resumes and rebinds BOTH sibling posts
+    agents = []
+    resumeDelayMs = 25
+    const [openA, openB] = await Promise.all([rt.openPostSession(post1.id), rt.openPostSession(post1.id)])
+    resumeDelayMs = 0
+    expect(openA.ok && openB.ok).toBe(true)
+    expect(resumes).toHaveLength(1) // Coalesced concurrent opens -> never double-spawns
+    expect(resumes[0]!.authorSession).toBe('sess-aaa')
+    expect(resumes[0]!.authorProfile).toBe('tom')
+    expect(resumes[0]!.promptText).toBe('')
+    if (openA.ok && openB.ok) {
+      expect(openA.pane).toBe('t80')
+      expect(openB.pane).toBe('t80')
+      expect(openA.resumed).toBe(true)
+    }
+    expect(rt.findPost(post1.id)?.authorPane).toBe('t80')
+    expect(rt.findPost(post2.id)?.authorPane).toBe('t80')
+
+    // 3. Rapid reply right after resume (before poll adds t80 to agents) enqueues on t80 instead of double-resuming!
+    const rapidReply = await rt.replyToPost(post1.id, {author: 'user', body: 'Also check fade-out', resolve: false, via: 'ui'})
+    expect(rapidReply.ok).toBe(true)
+    if (rapidReply.ok) {
+      expect(rapidReply.resumed).toBe(false)
+      expect(rapidReply.delivered).toBe(false)
+      expect(rapidReply.pane).toBe('t80')
+    }
+    expect(resumes).toHaveLength(1)
+    expect(rt.popAgentFeed('t80', {peek: true}).items.map((i) => i.id)).toContain(post1.id)
+
+    // 4. Advance past boot window while t80 is closed -> replyToPost resumes & continues with reply as initial prompt!
+    now += 35_000
+    const replyResume = await rt.replyToPost(post2.id, {author: 'user', body: 'Ship v2 with tighter timing', resolve: true, via: 'ui'})
+    expect(replyResume.ok).toBe(true)
+    if (replyResume.ok) {
+      expect(replyResume.delivered).toBe(true)
+      expect(replyResume.resumed).toBe(true)
+      expect(replyResume.pane).toBe('t81')
+      expect(replyResume.post.authorPane).toBe('t81')
+      expect(replyResume.post.replies[replyResume.post.replies.length - 1]!.delivered).toBe(true)
+    }
+    expect(resumes).toHaveLength(2)
+    expect(resumes[1]!.promptText).toContain('<reflex-feed reply to=')
+    expect(resumes[1]!.promptText).toContain('Ship v2 with tighter timing')
+    expect(rt.findPost(post1.id)?.authorPane).toBe('t81')
+
+    // 5. Stale poll cache: agents still briefly lists t81 as idle, but terminal exited right before next poll
+    agents = [mkAgent({pane: 't81', name: 'feed-worker', kind: 'claude', cwd: '/Users/tom/VCS/linkme', status: 'idle', session: 'sess-aaa', profile: 'tom'})]
+    rt.onPolled(agents) // clears t81 from recentlyResumedPanes
+    paneLiveOverride = (p) => p !== 't81'
+    const staleFallback = await rt.replyToPost(post2.id, {author: 'user', body: 'One more tweak after exit', resolve: false, via: 'ui'})
+    paneLiveOverride = null
+    expect(staleFallback.ok).toBe(true)
+    if (staleFallback.ok) {
+      expect(staleFallback.delivered).toBe(true)
+      expect(staleFallback.resumed).toBe(true)
+      expect(staleFallback.pane).toBe('t82')
+    }
+    expect(resumes).toHaveLength(3)
+
+    // 6. Paused sandbox wakes first and attaches/prompts live if session survived pause (zero duplicate resume!)
+    agents = [mkAgent({pane: 'workbench/t3', name: 'wb-agent', kind: 'agy', cwd: '/home/user/repo', status: 'idle', session: 'agy-conv-1'})]
+    const wbPost = await rt.createPost({title: 'Workbench build', body: 'Ready', kind: 'review', authorPane: 'workbench/t3', mentions: ['user']})
+    downMachines.add('workbench')
+    const wbOpen = await rt.openPostSession(wbPost.id)
+    expect(wokenMachines).toEqual(['workbench'])
+    expect(wbOpen.ok).toBe(true)
+    if (wbOpen.ok) {
+      expect(wbOpen.pane).toBe('workbench/t3')
+      expect(wbOpen.resumed).toBe(false)
+    }
+    expect(resumes).toHaveLength(3) // Did NOT double-resume surviving sandbox session!
+  })
+
+  test('onPolled backfills authorSession, rebinds manually resumed sessions, and cross-Mac sync auto-resumes offline replies', async () => {
+    const dirMini = mkTmp()
+    const dirAir = mkTmp()
+    let now = 3_000_000
+    let miniAgents: Agent[] = [mkAgent({pane: 't50', name: 'agy-dev', kind: 'agy', cwd: '/Users/tom/VCS/reflex', status: 'working', session: ''})]
+    let cachedSession = ''
+    const miniResumes: Array<{authorSession: string; promptText: string}> = []
+
+    const rtMini = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirMini,
+      selfHost: 'mini',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => miniAgents,
+      sessionForPane: (pane) => (pane === 't50' ? cachedSession : ''),
+      resumePostSession: async (req) => {
+        miniResumes.push({authorSession: req.authorSession, promptText: req.promptText})
+        return {ok: true, pane: 't99', session: req.authorSession}
+      },
+      callDecision: async () => '',
+      prompt: async () => false,
+    })
+    const rtAir = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirAir,
+      selfHost: 'air',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => [],
+      peers: () => [{name: 'mini', host: 'mini', state: 'connected'}],
+      // Simulate mini unreachable from air when replying
+      resumePostSession: async () => ({ok: false, error: 'mini offline'}),
+      callDecision: async () => '',
+      prompt: async () => false,
+    })
+    runtimes.push(rtMini, rtAir)
+
+    // Post created before gate hook cached the agy session id
+    const p = await rtMini.createPost({title: 'Agy draft', body: 'Needs review', kind: 'review', authorPane: 't50', mentions: ['user']})
+    expect(p.authorSession).toBeUndefined()
+
+    // Hook later learns session id -> onPolled backfills p.authorSession
+    cachedSession = 'agy-uuid-777'
+    rtMini.onPolled(miniAgents)
+    expect(rtMini.findPost(p.id)?.authorSession).toBe('agy-uuid-777')
+
+    // If user manually resumes agy-uuid-777 in another pane (t61) while t50 is gone, onPolled rebinds authorPane
+    miniAgents = [mkAgent({pane: 't61', name: 'agy-dev', kind: 'agy', cwd: '/Users/tom/VCS/reflex', status: 'idle', session: 'agy-uuid-777'})]
+    rtMini.onPolled(miniAgents)
+    expect(rtMini.findPost(p.id)?.authorPane).toBe('t61')
+
+    // Sync to air, then close t61 on mini while mini is offline from air
+    rtAir.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', toName: 'air', posts: rtMini.exportSyncPosts()})
+    expect(rtAir.findPost(p.id)?.authorSession).toBe('agy-uuid-777')
+    expect(rtAir.findPost(p.id)?.authorPane).toBe('mini/t61')
+    miniAgents = []
+
+    // User replies on air while mini is offline -> reply saved undelivered
+    const airReply = await rtAir.replyToPost(p.id, {author: 'user', body: 'Go ahead and ship', resolve: true, via: 'ui'})
+    expect(airReply.ok).toBe(true)
+    if (airReply.ok) {
+      expect(airReply.delivered).toBe(false)
+      expect(airReply.resumed).toBe(false)
+    }
+
+    // Mini reconnects and syncs -> mini owns closed session and auto-resumes with the synced user reply!
+    rtMini.mergeRemoteSync({fromHost: 'air', fromName: 'air', toName: 'mini', posts: rtAir.exportSyncPosts()})
+    await new Promise((r) => setTimeout(r, 20))
+    expect(miniResumes).toHaveLength(1)
+    expect(miniResumes[0]!.authorSession).toBe('agy-uuid-777')
+    expect(miniResumes[0]!.promptText).toContain('Go ahead and ship')
+    expect(rtMini.findPost(p.id)?.authorPane).toBe('t99')
+    expect(rtMini.findPost(p.id)?.replies[0]?.delivered).toBe(true)
+
+    // Re-syncing back to air propagates the rebound pane (mini/t99) cleanly
+    rtAir.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', toName: 'air', posts: rtMini.exportSyncPosts()})
+    expect(rtAir.findPost(p.id)?.authorPane).toBe('mini/t99')
+  })
+
+  test('POST /api/feed/open endpoint resolves and resumes closed author sessions cleanly', async () => {
+    const dir = mkTmp()
+    const cfg: Cfg = {
+      sock: join(dir, 'h.sock'),
+      core: join(dir, 'c.sock'),
+      shell: '/bin/zsh',
+      backend: 'core',
+      link: join(dir, 'l.sock'),
+      bind: '127.0.0.1',
+      port: 0,
+      token: 'tok',
+      jev: '/usr/bin/true',
+      harness: 'claude',
+      threshold: 6000,
+      home: '/Users/tom',
+      data: dir,
+      web: dir,
+      scan: '/usr/bin/true',
+      undo: 0,
+      shown: false,
+    }
+    const d = new Daemon(cfg)
+    try {
+      const post = await d.feed.createPost({
+        title: 'Closed author post',
+        body: 'Check me',
+        kind: 'review',
+        authorPane: 't40',
+        authorKind: 'claude',
+        authorSession: 'sess-http-1',
+        cwd: '/Users/tom/VCS/linkme',
+        mentions: ['user'],
+      })
+      d.resumeFeedPostSession = async (req) => ({ok: true, pane: 't41', session: req.authorSession})
+      const raw = String(
+        await d.endpoint(
+          '/api/feed/open',
+          {method: 'POST', path: '/api/feed/open', query: [], headers: [], body: JSON.stringify({id: post.id})},
+          {t: 'obj', fields: [['id', {t: 'str', v: post.id}]]},
+        ),
+      )
+      const parsed = JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4)) as {ok: boolean; pane: string; resumed: boolean}
+      expect(parsed.ok).toBe(true)
+      expect(parsed.pane).toBe('t41')
+      expect(parsed.resumed).toBe(true)
+      expect(d.feed.findPost(post.id)?.authorPane).toBe('t41')
+    } finally {
+      d.close()
+    }
+  })
 })

@@ -103,6 +103,11 @@ struct Client {
     }
 
     @discardableResult
+    func feedOpen(id: String) async -> FeedOpenResponse? {
+        try? await post("/api/feed/open", ["id": id], as: FeedOpenResponse.self)
+    }
+
+    @discardableResult
     func feedReply(
         id: String,
         body: String,
@@ -114,7 +119,7 @@ struct Client {
         mediaDisplayPath: String? = nil,
         mediaIndex: Int? = nil,
         mediaCount: Int? = nil
-    ) async -> Bool {
+    ) async -> FeedReplyResponse? {
         var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
         if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
         if !images.isEmpty {
@@ -125,7 +130,7 @@ struct Client {
         if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
         if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
         if let mediaCount, mediaCount > 0 { payload["mediaCount"] = mediaCount }
-        return (try? await post("/api/feed/reply", payload, as: OkReply.self))?.ok ?? false
+        return try? await post("/api/feed/reply", payload, as: FeedReplyResponse.self)
     }
 
     @discardableResult
@@ -661,6 +666,68 @@ final class Store: ObservableObject {
         }
     }
 
+    @Published var openingFeedPostIds: Set<String> = []
+
+    static let resumableFeedHarnesses: Set<String> = [
+        "claude", "agy", "pi", "pi-fabric", "codex", "opencode", "amp", "grok",
+    ]
+
+    static func sameSession(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        return a == b || a.hasSuffix("_" + b + ".jsonl") || b.hasSuffix("_" + a + ".jsonl")
+    }
+
+    func liveAgent(for post: FeedPostInfo) -> AgentInfo? {
+        if !post.authorPane.isEmpty, let byPane = state.agents.first(where: { $0.pane == post.authorPane }) {
+            return byPane
+        }
+        if let sid = post.authorSession, !sid.isEmpty {
+            return state.agents.first(where: { $0.machine == post.machine && Self.sameSession($0.session, sid) })
+        }
+        return nil
+    }
+
+    func canResumeAuthor(_ post: FeedPostInfo) -> Bool {
+        let kind = post.authorKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !post.cwd.isEmpty, Self.resumableFeedHarnesses.contains(kind) else { return false }
+        if kind == "amp", (post.authorSession ?? "").isEmpty { return false }
+        return true
+    }
+
+    /// Open a feed post's author terminal, resuming its closed session (or waking its
+    /// paused sandbox) automatically when the session is not currently live.
+    @discardableResult
+    func openFeedAuthor(_ post: FeedPostInfo, openPane: @escaping (String) -> Void) async -> String? {
+        if let live = liveAgent(for: post), (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine)) {
+            openPane(live.pane)
+            return nil
+        }
+        guard !openingFeedPostIds.contains(post.id) else { return nil }
+        openingFeedPostIds.insert(post.id)
+        defer { openingFeedPostIds.remove(post.id) }
+
+        let waking = !post.machine.isEmpty && BoatLifetime.shared.needsWake(post.machine)
+        let startId = beginStarting(
+            kind: post.authorKind.isEmpty ? "agent" : post.authorKind,
+            profile: post.authorProfile,
+            cwd: Place.on(post.machine, post.cwd),
+            title: post.authorName.isEmpty ? post.title : post.authorName,
+            stage: waking ? "resuming \(post.machine)…" : "resuming…"
+        )
+        let res = await Client.local.feedOpen(id: post.id)
+        endStarting(startId)
+
+        if let res, res.ok, let pane = res.pane, !pane.isEmpty {
+            Task {
+                await self.refresh()
+                await self.refreshFeed()
+            }
+            openPane(pane)
+            return nil
+        }
+        return res?.error ?? "Could not resume session"
+    }
+
     func replyFeed(
         post: FeedPostInfo,
         text: String,
@@ -671,7 +738,8 @@ final class Store: ObservableObject {
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
         mediaIndex: Int? = nil,
-        mediaCount: Int? = nil
+        mediaCount: Int? = nil,
+        onResult: ((FeedReplyResponse?) -> Void)? = nil
     ) {
         if resolve {
             feed.forYou.removeAll { $0.id == post.id }
@@ -703,7 +771,7 @@ final class Store: ObservableObject {
             }
         }
         Task {
-            _ = await Client.local.feedReply(
+            let res = await Client.local.feedReply(
                 id: post.id,
                 body: text,
                 choiceKey: choiceKey,
@@ -715,6 +783,10 @@ final class Store: ObservableObject {
                 mediaIndex: mediaIndex,
                 mediaCount: mediaCount
             )
+            onResult?(res)
+            if res?.resumed == true {
+                await refresh()
+            }
             await refreshFeed()
         }
     }

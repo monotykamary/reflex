@@ -381,6 +381,108 @@ const nudgeNeverRepeats = distributedNudge.law(
 const distributedNudgeHeld = () =>
   distributedNudge.compare((inp) => ({shouldNudge: FP.decideDistributedNudge(inp as FP.DistributedNudgeInput)}))
 
+// -----------------------------------------------------------------------------
+// 6. Feed author session open & reply resume policy
+// -----------------------------------------------------------------------------
+
+const SESSION_INTENTS = ['open', 'reply'] as const
+const SESSION_LIVE_STATES = ['ready', 'busy', 'offline'] as const
+
+type SessionActionFault =
+  | 'none'
+  | 'resume_when_live'
+  | 'skip_offline_resume'
+  | 'interrupt_busy_reply'
+  | 'resume_unresumable'
+
+function sessionActionFun(fault: SessionActionFault = 'none') {
+  return fun('feed session action')
+    .inputs({
+      intent: oneOf(...SESSION_INTENTS),
+      liveState: oneOf(...SESSION_LIVE_STATES),
+      hasResumableTarget: bool,
+    })
+    .returns(({intent, liveState, hasResumableTarget}) => {
+      const isOpen = intent.is('open')
+      const isReply = intent.is('reply')
+      const isReady = liveState.is('ready')
+      const isBusy = liveState.is('busy')
+      const isOffline = liveState.is('offline')
+      const isLive = isOffline.not()
+
+      const attach =
+        fault === 'resume_when_live'
+          ? isOpen.and(isReady)
+          : isOpen.and(isLive)
+      const prompt =
+        fault === 'interrupt_busy_reply'
+          ? isReply.and(isLive)
+          : isReply.and(isReady)
+      const enqueue =
+        fault === 'interrupt_busy_reply'
+          ? isReply.and(isBusy).and(isBusy.not())
+          : isReply.and(isBusy)
+      const resume =
+        fault === 'resume_when_live'
+          ? isOffline.and(hasResumableTarget).or(isOpen.and(isBusy))
+          : fault === 'skip_offline_resume'
+            ? isOffline.and(isOffline.not())
+            : fault === 'resume_unresumable'
+              ? isOffline
+              : isOffline.and(hasResumableTarget)
+      const none = attach.not().and(prompt.not()).and(enqueue.not()).and(resume.not())
+      return {attach, prompt, enqueue, resume, none}
+    })
+}
+
+const sessionAction = sessionActionFun()
+
+const liveNeverResumes = sessionAction.law(
+  'live_session_never_resumes: a live session (ready or busy) never spawns a duplicate resume',
+  ({liveState}) => [liveState.is('offline').not()],
+  ({resume}) => resume.not(),
+)
+
+const busyReplyAlwaysEnqueues = sessionAction.law(
+  'busy_reply_always_enqueues: replying to a busy live session always enqueues without interrupting or spawning',
+  ({intent, liveState}) => [intent.is('reply'), liveState.is('busy')],
+  ({enqueue, prompt, resume}) => enqueue.and(prompt.not()).and(resume.not()),
+)
+
+const readyReplyPrompts = sessionAction.law(
+  'ready_reply_prompts_directly: replying to a ready live session delivers directly',
+  ({intent, liveState}) => [intent.is('reply'), liveState.is('ready')],
+  ({prompt, resume}) => prompt.and(resume.not()),
+)
+
+const offlineResumableResumes = sessionAction.law(
+  'offline_resumable_always_resumes: opening or replying to an offline resumable session resumes it',
+  ({liveState, hasResumableTarget}) => [liveState.is('offline'), hasResumableTarget],
+  ({resume}) => resume,
+)
+
+const offlineUnresumableNoResume = sessionAction.law(
+  'offline_unresumable_never_resumes: an offline session without a resumable target returns none',
+  ({liveState, hasResumableTarget}) => [liveState.is('offline'), hasResumableTarget.not()],
+  ({none, resume}) => none.and(resume.not()),
+)
+
+const sessionActionHeld = () =>
+  sessionAction.compare(({intent, liveState, hasResumableTarget}) => {
+    const a = FP.decideFeedSessionAction({
+      intent: intent as FP.FeedSessionIntent,
+      liveState: liveState as FP.FeedSessionLiveState,
+      hasResumableTarget,
+    })
+    return {
+      attach: a === 'attach',
+      prompt: a === 'prompt',
+      enqueue: a === 'enqueue',
+      resume: a === 'resume',
+      none: a === 'none',
+    }
+  })
+
 void max
 
 export const entries: Entry[] = [
@@ -489,5 +591,44 @@ export const entries: Entry[] = [
       {what: 'nudging the same agent twice for the same post', decision: distributedNudgeFun('repeat_nudge').law(nudgeNeverRepeats.name, ({isAlreadyNudged}) => [isAlreadyNudged], ({shouldNudge}) => shouldNudge.not())},
     ],
     held: [{against: 'FP.decideDistributedNudge (fun.compare, every combination)', run: distributedNudgeHeld, exhaustive: true}],
+  },
+  {
+    area: 'for you feed session resume',
+    decisions: [liveNeverResumes, busyReplyAlwaysEnqueues, readyReplyPrompts, offlineResumableResumes, offlineUnresumableNoResume],
+    broken: [
+      {
+        what: 'spawning a duplicate resume while the session is already live',
+        decision: sessionActionFun('resume_when_live').law(
+          liveNeverResumes.name,
+          ({liveState}) => [liveState.is('offline').not()],
+          ({resume}) => resume.not(),
+        ),
+      },
+      {
+        what: 'refusing to resume an offline resumable session on open or reply',
+        decision: sessionActionFun('skip_offline_resume').law(
+          offlineResumableResumes.name,
+          ({liveState, hasResumableTarget}) => [liveState.is('offline'), hasResumableTarget],
+          ({resume}) => resume,
+        ),
+      },
+      {
+        what: 'prompting a busy live agent mid-turn instead of enqueuing',
+        decision: sessionActionFun('interrupt_busy_reply').law(
+          busyReplyAlwaysEnqueues.name,
+          ({intent, liveState}) => [intent.is('reply'), liveState.is('busy')],
+          ({enqueue, prompt, resume}) => enqueue.and(prompt.not()).and(resume.not()),
+        ),
+      },
+      {
+        what: 'attempting to resume an offline session with no resumable target',
+        decision: sessionActionFun('resume_unresumable').law(
+          offlineUnresumableNoResume.name,
+          ({liveState, hasResumableTarget}) => [liveState.is('offline'), hasResumableTarget.not()],
+          ({none, resume}) => none.and(resume.not()),
+        ),
+      },
+    ],
+    held: [{against: 'FP.decideFeedSessionAction (fun.compare, every combination)', run: sessionActionHeld, exhaustive: true}],
   },
 ]

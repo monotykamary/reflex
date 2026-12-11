@@ -269,6 +269,48 @@ export function decideDistributedNudge(input: DistributedNudgeInput): boolean {
   return input.ownsPane && input.isOpen && input.isExplicitPost && !input.isAlreadyNudged && input.isActionableUrgent
 }
 
+// Feed author session open & reply resume policy
+// ----------------------------------------------
+
+export type FeedSessionIntent = 'open' | 'reply'
+export type FeedSessionLiveState = 'ready' | 'busy' | 'offline'
+export type FeedSessionAction = 'attach' | 'prompt' | 'enqueue' | 'resume' | 'none'
+
+export type FeedSessionActionInput = {
+  intent: FeedSessionIntent
+  liveState: FeedSessionLiveState
+  hasResumableTarget: boolean
+}
+
+export const RESUMABLE_FEED_HARNESSES = new Set([
+  'claude',
+  'agy',
+  'pi',
+  'pi-fabric',
+  'codex',
+  'opencode',
+  'amp',
+  'grok',
+])
+
+export function isResumableFeedHarness(kind: string): boolean {
+  return RESUMABLE_FEED_HARNESSES.has(kind.trim().toLowerCase())
+}
+
+// Pure session-resume & delivery policy for opening or replying to a feed post's
+// author session. Guarantees: live sessions never spawn duplicates, busy live
+// sessions always queue replies instead of interrupting, and offline resumable
+// sessions always resume and continue.
+export function decideFeedSessionAction(input: FeedSessionActionInput): FeedSessionAction {
+  if (input.intent === 'open') {
+    if (input.liveState !== 'offline') return 'attach'
+    return input.hasResumableTarget ? 'resume' : 'none'
+  }
+  if (input.liveState === 'ready') return 'prompt'
+  if (input.liveState === 'busy') return 'enqueue'
+  return input.hasResumableTarget ? 'resume' : 'none'
+}
+
 // Media path detection & resolution (images + videos + explicit file artifacts)
 // -----------------------------------------------------------------------------
 
