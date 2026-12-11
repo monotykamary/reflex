@@ -31,6 +31,7 @@ export const MAX_FEED_POSTS = 500
 export const MAX_FEED_REPLIES = 40
 export const MAX_AGENT_QUEUE = 40
 export const MAX_NUDGES_PER_TURN = 4
+export const MAX_AGENT_AUTO_RESUMES_PER_POST = 4
 
 export function scoreTierOf(scoreBp: number): FeedUrgency {
   if (scoreBp >= FEED_URGENT_THRESHOLD_BP) return 'urgent'
@@ -309,6 +310,34 @@ export function decideFeedSessionAction(input: FeedSessionActionInput): FeedSess
   if (input.liveState === 'ready') return 'prompt'
   if (input.liveState === 'busy') return 'enqueue'
   return input.hasResumableTarget ? 'resume' : 'none'
+}
+
+export type DirectReplyDeliveryInput = {
+  isSelf: boolean
+  alreadyDelivered: boolean
+  liveState: FeedSessionLiveState
+  hasResumableTarget: boolean
+  isUserSender: boolean
+  agentAutoResumesInPost: number
+}
+
+export type DirectReplyDeliveryAction = 'prompt' | 'queue_direct' | 'resume' | 'skip'
+
+// Pure delivery policy for direct user->agent and agent->agent feed replies.
+// Guarantees:
+// - Never self-delivers or double-delivers.
+// - Ready live recipients receive the reply payload immediately.
+// - Busy live recipients queue the direct reply payload for immediate flush on idle
+//   (never interrupting mid-turn and never dropping on passive/closed posts).
+// - Offline resumable recipients auto-resume for both user and agent replies, with
+//   a bounded per-post cap on agent-triggered auto-resumes to prevent ping-pong loops.
+export function decideDirectReplyDelivery(input: DirectReplyDeliveryInput): DirectReplyDeliveryAction {
+  if (input.isSelf || input.alreadyDelivered) return 'skip'
+  if (input.liveState === 'ready') return 'prompt'
+  if (input.liveState === 'busy') return 'queue_direct'
+  if (!input.hasResumableTarget) return 'skip'
+  if (input.isUserSender) return 'resume'
+  return input.agentAutoResumesInPost < MAX_AGENT_AUTO_RESUMES_PER_POST ? 'resume' : 'skip'
 }
 
 // Media path detection & resolution (images + videos + explicit file artifacts)

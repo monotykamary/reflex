@@ -483,6 +483,139 @@ const sessionActionHeld = () =>
     }
   })
 
+// -----------------------------------------------------------------------------
+// 7. Direct feed reply delivery & bounded agent-to-agent auto-resume policy
+// -----------------------------------------------------------------------------
+
+type DirectReplyFault =
+  | 'none'
+  | 'deliver_self'
+  | 'repeat_delivered'
+  | 'lazy_agent_ready'
+  | 'unbounded_agent_resume'
+  | 'interrupt_busy'
+
+function directReplyFun(fault: DirectReplyFault = 'none') {
+  return fun('direct feed reply delivery')
+    .inputs({
+      isSelf: bool,
+      alreadyDelivered: bool,
+      liveState: oneOf(...SESSION_LIVE_STATES),
+      hasResumableTarget: bool,
+      isUserSender: bool,
+      agentAutoResumesInPost: nat,
+    })
+    .returns(({isSelf, alreadyDelivered, liveState, hasResumableTarget, isUserSender, agentAutoResumesInPost}) => {
+      const blocked = (fault === 'deliver_self' ? isSelf.and(isSelf.not()) : isSelf).or(
+        fault === 'repeat_delivered' ? alreadyDelivered.and(alreadyDelivered.not()) : alreadyDelivered,
+      )
+      const isReady = liveState.is('ready')
+      const isBusy = liveState.is('busy')
+      const isOffline = liveState.is('offline')
+      const withinAgentBudget =
+        fault === 'unbounded_agent_resume'
+          ? isOffline.or(isOffline.not())
+          : agentAutoResumesInPost.lt(FP.MAX_AGENT_AUTO_RESUMES_PER_POST)
+
+      const prompt = blocked.not().and(
+        fault === 'lazy_agent_ready'
+          ? isReady.and(isUserSender)
+          : fault === 'interrupt_busy'
+            ? isReady.or(isBusy)
+            : isReady,
+      )
+      const queueDirect = blocked.not().and(
+        fault === 'lazy_agent_ready'
+          ? isBusy.or(isReady.and(isUserSender.not()))
+          : fault === 'interrupt_busy'
+            ? isBusy.and(isBusy.not())
+            : isBusy,
+      )
+      const resume = blocked.not().and(isOffline).and(hasResumableTarget).and(isUserSender.or(withinAgentBudget))
+      const skip = prompt.not().and(queueDirect.not()).and(resume.not())
+      return {prompt, queueDirect, resume, skip}
+    })
+}
+
+const directReply = directReplyFun()
+
+const selfNeverDelivers = directReply.law(
+  'self_never_delivers: a sender never delivers their own reply back to themselves',
+  ({isSelf}) => [isSelf],
+  ({skip}) => skip,
+)
+
+const deliveredNeverRepeats = directReply.law(
+  'delivered_never_repeats: an already-delivered reply is never re-prompted or re-resumed',
+  ({alreadyDelivered}) => [alreadyDelivered],
+  ({skip}) => skip,
+)
+
+const readyAlwaysPromptsDirectly = directReply.law(
+  'ready_reply_always_instant: both user and agent replies prompt a ready recipient immediately',
+  ({isSelf, alreadyDelivered, liveState}) => [isSelf.not(), alreadyDelivered.not(), liveState.is('ready')],
+  ({prompt}) => prompt,
+)
+
+const busyAlwaysQueuesDirect = directReply.law(
+  'busy_reply_queues_direct: replies to a busy recipient queue for direct flush without interrupting',
+  ({isSelf, alreadyDelivered, liveState}) => [isSelf.not(), alreadyDelivered.not(), liveState.is('busy')],
+  ({queueDirect, prompt, resume}) => queueDirect.and(prompt.not()).and(resume.not()),
+)
+
+const userOfflineAlwaysResumes = directReply.law(
+  'user_offline_always_resumes: user replies to an offline resumable session always auto-resume regardless of agent budget',
+  ({isSelf, alreadyDelivered, liveState, hasResumableTarget, isUserSender}) => [
+    isSelf.not(),
+    alreadyDelivered.not(),
+    liveState.is('offline'),
+    hasResumableTarget,
+    isUserSender,
+  ],
+  ({resume}) => resume,
+)
+
+const agentOfflineWithinBudgetResumes = directReply.law(
+  'agent_offline_within_budget_resumes: agent-to-agent replies auto-resume an offline resumable target within budget',
+  ({isSelf, alreadyDelivered, liveState, hasResumableTarget, isUserSender, agentAutoResumesInPost}) => [
+    isSelf.not(),
+    alreadyDelivered.not(),
+    liveState.is('offline'),
+    hasResumableTarget,
+    isUserSender.not(),
+    agentAutoResumesInPost.lt(FP.MAX_AGENT_AUTO_RESUMES_PER_POST),
+  ],
+  ({resume}) => resume,
+)
+
+const agentOfflineOverBudgetSkips = directReply.law(
+  'agent_offline_over_budget_bounded: agent-to-agent auto-resume halts once per-post budget is reached',
+  ({liveState, isUserSender, agentAutoResumesInPost}) => [
+    liveState.is('offline'),
+    isUserSender.not(),
+    agentAutoResumesInPost.atLeast(FP.MAX_AGENT_AUTO_RESUMES_PER_POST),
+  ],
+  ({resume, skip}) => resume.not().and(skip),
+)
+
+const directReplyHeld = () =>
+  directReply.compare(({isSelf, alreadyDelivered, liveState, hasResumableTarget, isUserSender, agentAutoResumesInPost}) => {
+    const a = FP.decideDirectReplyDelivery({
+      isSelf,
+      alreadyDelivered,
+      liveState: liveState as FP.FeedSessionLiveState,
+      hasResumableTarget,
+      isUserSender,
+      agentAutoResumesInPost,
+    })
+    return {
+      prompt: a === 'prompt',
+      queueDirect: a === 'queue_direct',
+      resume: a === 'resume',
+      skip: a === 'skip',
+    }
+  })
+
 void max
 
 export const entries: Entry[] = [
@@ -630,5 +763,64 @@ export const entries: Entry[] = [
       },
     ],
     held: [{against: 'FP.decideFeedSessionAction (fun.compare, every combination)', run: sessionActionHeld, exhaustive: true}],
+  },
+  {
+    area: 'for you direct reply delivery',
+    decisions: [
+      selfNeverDelivers,
+      deliveredNeverRepeats,
+      readyAlwaysPromptsDirectly,
+      busyAlwaysQueuesDirect,
+      userOfflineAlwaysResumes,
+      agentOfflineWithinBudgetResumes,
+      agentOfflineOverBudgetSkips,
+    ],
+    broken: [
+      {
+        what: 'delivering a reply back to its own sender',
+        decision: directReplyFun('deliver_self').law(
+          selfNeverDelivers.name,
+          ({isSelf}) => [isSelf],
+          ({skip}) => skip,
+        ),
+      },
+      {
+        what: 're-delivering a reply already marked delivered',
+        decision: directReplyFun('repeat_delivered').law(
+          deliveredNeverRepeats.name,
+          ({alreadyDelivered}) => [alreadyDelivered],
+          ({skip}) => skip,
+        ),
+      },
+      {
+        what: 'deferring ready agent-to-agent replies lazily instead of prompting immediately',
+        decision: directReplyFun('lazy_agent_ready').law(
+          readyAlwaysPromptsDirectly.name,
+          ({isSelf, alreadyDelivered, liveState}) => [isSelf.not(), alreadyDelivered.not(), liveState.is('ready')],
+          ({prompt}) => prompt,
+        ),
+      },
+      {
+        what: 'interrupting a busy agent mid-turn with a direct reply prompt',
+        decision: directReplyFun('interrupt_busy').law(
+          busyAlwaysQueuesDirect.name,
+          ({isSelf, alreadyDelivered, liveState}) => [isSelf.not(), alreadyDelivered.not(), liveState.is('busy')],
+          ({queueDirect, prompt, resume}) => queueDirect.and(prompt.not()).and(resume.not()),
+        ),
+      },
+      {
+        what: 'allowing unbounded agent-to-agent auto-resume loops',
+        decision: directReplyFun('unbounded_agent_resume').law(
+          agentOfflineOverBudgetSkips.name,
+          ({liveState, isUserSender, agentAutoResumesInPost}) => [
+            liveState.is('offline'),
+            isUserSender.not(),
+            agentAutoResumesInPost.atLeast(FP.MAX_AGENT_AUTO_RESUMES_PER_POST),
+          ],
+          ({resume, skip}) => resume.not().and(skip),
+        ),
+      },
+    ],
+    held: [{against: 'FP.decideDirectReplyDelivery (fun.compare)', run: directReplyHeld}],
   },
 ]
