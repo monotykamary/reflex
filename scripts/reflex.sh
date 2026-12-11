@@ -1794,7 +1794,7 @@ skill() {
   src=$(skill_src)
   if [ "${2:-}" = --on ]; then
     m=$3
-    for d in .claude/skills/reflex .codex/skills/reflex .pi/agent/skills/reflex; do
+    for d in .claude/skills/reflex .codex/skills/reflex .pi/agent/skills/reflex .gemini/config/skills/reflex; do
       put "$m" "$src" "$d/SKILL.md"
     done
     # And this command, for `reflex home` there.
@@ -1806,7 +1806,7 @@ skill() {
     echo "installed the reflex skill and command on $m"
     return
   fi
-  for h in .claude .codex .pi/agent; do
+  for h in .claude .codex .pi/agent .gemini/config; do
     [ -d "$HOME/$h" ] || continue
     mkdir -p "$HOME/$h/skills/reflex"
     cp "$src" "$HOME/$h/skills/reflex/SKILL.md"

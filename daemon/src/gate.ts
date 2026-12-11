@@ -281,9 +281,12 @@ export function checkHardNever(command: string, scriptSnippet?: string): {blocke
 export type ScreenPromptAnalysis = {
   isPermissionPrompt: boolean
   oneTimeYesKey?: string
+  oneTimeYesPress?: string
   rejectKey?: string
+  rejectPress?: string
   inlineReject: boolean
   isCodexAbort: boolean
+  tool?: string
   command: string
   reason: string
   harnessCaution?: string
@@ -307,13 +310,138 @@ const PERM_HEADINGS = [
   'would you like to run',
   'would you like to proceed',
   'would you like to allow',
+  'would you like to make',
+  'would you like to grant',
   'do you want to run',
   'do you want to proceed',
   'do you want to make',
+  'do you want to approve',
+  'codex wants to edit',
   'allow access to',
   'allow calling this tool',
   'permission required',
+  'needs approval for',
+  'needs permission for',
+  'needs approval (asked by',
+  'needs your approval',
+  'approval requested',
 ]
+
+const SUBAGENT_APPROVAL_RE = /^(.+?)\s+needs approval for\s+(.+?)(?:\s+\(\+\d+\s+more\)|\s+\d+\/\d+)?$/i
+const SUBAGENT_QUESTION_RE = /^(.+?)\s+has a question\b/i
+const SUBAGENT_HOTKEY_RE = /\bctrl\+k\b.*\balt\+j\b/i
+const SUBAGENT_SHELL_TOOL_RE = /^(?:bash|command|run|run_command|shell|shell_command|exec_command|local_shell)$/i
+
+function stripBoxKeepIndent(s: string): string {
+  let out = s.replace(/[│┃║]\s*$/, '')
+  const m = /^\s*[│┃║]\s?/.exec(out)
+  if (m) out = out.slice(m[0].length)
+  return out
+}
+
+function parseAgySubagentAlert(
+  rawTail: readonly string[],
+): {kind: 'question'} | {kind: 'approval'; tool: string; command: string; reason: string; truncated: boolean} | null {
+  let footerIdx = -1
+  for (let i = rawTail.length - 1; i >= 0; i--) {
+    const t = trim(stripBoxKeepIndent(rawTail[i]!))
+    if (SUBAGENT_HOTKEY_RE.test(t)) {
+      footerIdx = i
+      break
+    }
+  }
+  if (footerIdx < 0) return null
+
+  let headerIdx = -1
+  let kind: 'approval' | 'question' | null = null
+  let agentName = ''
+  let toolLabel = ''
+  for (let i = footerIdx - 1; i >= Math.max(0, footerIdx - 24); i--) {
+    const rawT = trim(rawTail[i]!)
+    if (SOLID_RULE_RE.test(rawT)) break
+    const t = trim(stripBoxKeepIndent(rawTail[i]!))
+    if (!t || SOLID_RULE_RE.test(t) || DASHED_RULE_RE.test(t)) continue
+    if (SUBAGENT_QUESTION_RE.test(t)) {
+      headerIdx = i
+      kind = 'question'
+      break
+    }
+    const am = SUBAGENT_APPROVAL_RE.exec(t)
+    if (am) {
+      headerIdx = i
+      kind = 'approval'
+      agentName = am[1]!.trim()
+      toolLabel = am[2]!.trim()
+      break
+    }
+  }
+  if (headerIdx < 0 || !kind) return null
+  if (kind === 'question') return {kind: 'question'}
+
+  const bodyLines: {raw: string; trimmed: string}[] = []
+  const reasonLines: string[] = []
+  for (let i = headerIdx + 1; i < footerIdx; i++) {
+    const raw = stripBoxKeepIndent(rawTail[i]!)
+    const t = trim(raw)
+    if (!t || SOLID_RULE_RE.test(t) || DASHED_RULE_RE.test(t)) continue
+    if (/^Reason:\s*/i.test(t)) {
+      const r = t.replace(/^Reason:\s*/i, '').trim()
+      if (r) reasonLines.push(r)
+      continue
+    }
+    bodyLines.push({raw, trimmed: t})
+  }
+  const maxInnerCol = Math.max(0, ...bodyLines.map((l) => l.raw.trimEnd().length))
+  let joined = ''
+  for (let i = 0; i < bodyLines.length; i++) {
+    const cur = bodyLines[i]!
+    if (i === 0) {
+      joined = cur.trimmed
+      continue
+    }
+    const prev = bodyLines[i - 1]!
+    const prevWidth = prev.raw.trimEnd().length
+    const hitMargin = prevWidth >= Math.max(50, maxInnerCol - 6)
+    if (hitMargin && /[/_.\-:=]$/.test(prev.trimmed) && /^[A-Za-z0-9._/~=-]/.test(cur.trimmed)) {
+      joined += cur.trimmed
+    } else {
+      joined += ' ' + cur.trimmed
+    }
+  }
+  const cleaned = joined.replace(/^[●⏺•]\s+/, '').trim()
+  let tool = SUBAGENT_SHELL_TOOL_RE.test(toolLabel) ? 'command' : toolLabel || 'command'
+  let command = cleaned
+  let unclosed = false
+  const callM = /^([A-Za-z0-9_.-]+)\(([\s\S]*)\)$/.exec(cleaned)
+  if (callM) {
+    const callTool = callM[1]!
+    const inner = callM[2]!.trim()
+    if (SUBAGENT_SHELL_TOOL_RE.test(callTool) || SUBAGENT_SHELL_TOOL_RE.test(toolLabel)) {
+      tool = 'command'
+      command = inner
+    } else {
+      tool = callTool
+      command = inner ? `${callTool} ${inner}` : callTool
+    }
+  } else {
+    const openOnlyM = /^([A-Za-z0-9_.-]+)\(([\s\S]*)$/.exec(cleaned)
+    if (openOnlyM) {
+      unclosed = true
+      const callTool = openOnlyM[1]!
+      const inner = openOnlyM[2]!.trim()
+      if (SUBAGENT_SHELL_TOOL_RE.test(callTool) || SUBAGENT_SHELL_TOOL_RE.test(toolLabel)) {
+        tool = 'command'
+        command = inner
+      } else {
+        tool = callTool
+        command = inner ? `${callTool} ${inner}` : callTool
+      }
+    }
+  }
+  const truncated = !command || unclosed || /(?:\.\.\.|…)\s*$/.test(command)
+  const reason = reasonLines.length > 0 ? reasonLines.join(' ') : `subagent ${agentName} needs approval for ${toolLabel}`
+  return {kind: 'approval', tool, command, reason, truncated}
+}
 
 const ALWAYS_RE = /\b(?:always|don't ask again|dont ask again|persist|for this session|for this conversation|remember|trust this folder)\b/i
 const YES_RE = /^(?:yes\b|allow once\b|allow\b|approve\b|proceed\b|run\b)/i
@@ -344,17 +472,22 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   }
 
   let oneTimeYesKey: string | undefined
+  let oneTimeYesPress: string | undefined
   let rejectKey: string | undefined
+  let rejectPress: string | undefined
   let inlineReject = false
   let isCodexAbort = false
+  const pressKeyOf = (o: Opt): string => (o.action.type === 'press' ? o.action.key : o.key)
 
   for (const o of opts) {
     const lbl = o.label.trim()
     if (!oneTimeYesKey && YES_RE.test(lbl) && !ALWAYS_RE.test(lbl)) {
       oneTimeYesKey = o.key
+      oneTimeYesPress = pressKeyOf(o)
     }
     if (!rejectKey && NO_RE.test(lbl)) {
       rejectKey = o.key
+      rejectPress = pressKeyOf(o)
       if (INLINE_FEEDBACK_RE.test(lbl)) {
         inlineReject = true
         if (/\btell\s+codex\b/i.test(lbl)) isCodexAbort = true
@@ -367,10 +500,56 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   // leak in (while keeping Claude Code's inner `╌` dashed command borders intact).
   const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
   const rawTail = ls.slice(Math.max(0, ls.length - 48))
+
+  // Handle bordered agy subagent alert cards (`<agent> needs approval for <Tool>`
+  // vs `<agent> has a question` with `ctrl+k ... · alt+j manage`).
+  const isHotkeyBar = opts.some((o) => o.action.type === 'press' && o.action.key === 'ctrl+k')
+  if (isHotkeyBar) {
+    const alert = parseAgySubagentAlert(rawTail)
+    if (!alert || alert.kind === 'question' || !oneTimeYesKey) {
+      return {
+        isPermissionPrompt: false,
+        oneTimeYesKey,
+        oneTimeYesPress,
+        rejectKey,
+        rejectPress,
+        inlineReject,
+        isCodexAbort,
+        command: '',
+        reason: '',
+        truncated: false,
+      }
+    }
+    return {
+      isPermissionPrompt: true,
+      oneTimeYesKey,
+      oneTimeYesPress,
+      rejectKey,
+      rejectPress,
+      inlineReject,
+      isCodexAbort,
+      tool: alert.tool,
+      command: alert.command,
+      reason: alert.reason,
+      truncated: alert.truncated,
+    }
+  }
+
   const hasPermHeading = hasPermissionRegion(rawTail)
 
   if (!hasPermHeading || !oneTimeYesKey) {
-    return {isPermissionPrompt: false, oneTimeYesKey, rejectKey, inlineReject, isCodexAbort, command: '', reason: '', truncated: false}
+    return {
+      isPermissionPrompt: false,
+      oneTimeYesKey,
+      oneTimeYesPress,
+      rejectKey,
+      rejectPress,
+      inlineReject,
+      isCodexAbort,
+      command: '',
+      reason: '',
+      truncated: false,
+    }
   }
 
   let anchorIdx = 0
@@ -394,6 +573,7 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   let inCmd = false
   let claudeBox = false
   let sawMoreLines = false
+  let detectedTool: string | undefined
   for (let idx = 0; idx < tail.length; idx++) {
     const raw = tail[idx]!
     const t = trim(raw)
@@ -411,6 +591,42 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
       inCmd = true
       claudeBox = false
       cmdEntries.length = 0
+      continue
+    }
+    if (/^Would you like to make the following edits\?/i.test(t)) {
+      inReason = false
+      inCmd = true
+      claudeBox = false
+      detectedTool = 'edit'
+      cmdEntries.length = 0
+      continue
+    }
+    if (/^Would you like to grant these permissions\?/i.test(t)) {
+      inReason = false
+      inCmd = true
+      claudeBox = false
+      detectedTool = 'permissions'
+      cmdEntries.length = 0
+      continue
+    }
+    const netApproveM = /^Do you want to approve network access to\s+(.+?)\??$/i.exec(t)
+    if (netApproveM) {
+      inReason = false
+      inCmd = false
+      claudeBox = false
+      detectedTool = 'network'
+      cmdEntries.length = 0
+      cmdEntries.push({raw, trimmed: `network access to ${netApproveM[1]!.trim()}`})
+      continue
+    }
+    const codexEditM = /^Codex wants to edit\s+(.+?)\.?$/i.exec(t)
+    if (codexEditM) {
+      inReason = false
+      inCmd = false
+      claudeBox = false
+      detectedTool = 'edit'
+      cmdEntries.length = 0
+      cmdEntries.push({raw, trimmed: `edit ${codexEditM[1]!.trim()}`})
       continue
     }
     if (CLAUDE_CMD_TITLE_RE.test(t)) {
@@ -578,9 +794,12 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   return {
     isPermissionPrompt: true,
     oneTimeYesKey,
+    oneTimeYesPress,
     rejectKey,
+    rejectPress,
     inlineReject,
     isCodexAbort,
+    ...(detectedTool ? {tool: detectedTool} : {}),
     command,
     reason,
     ...(harnessCaution ? {harnessCaution} : {}),
@@ -872,6 +1091,8 @@ export type GateRequest = {
   pane: string
   profile: string
   session: string
+  rootSession?: string
+  agentId?: string
   cwd: string
   machine: string
   userMachines?: string[]
@@ -1017,6 +1238,8 @@ export async function evaluateGate(
       kind: req.harness,
       profile: req.profile,
       session: req.session,
+      rootSession: req.rootSession,
+      agentId: req.agentId,
       cwd: req.cwd,
       transcriptPath: req.transcriptPath,
       lastUserInput: req.lastUserInput,

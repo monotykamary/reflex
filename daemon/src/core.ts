@@ -202,8 +202,65 @@ function arrowsOf(m: readonly Line[], pane: string): Opt[] {
   return out
 }
 
+// Bordered subagent alert cards (e.g. agy's `│ self needs approval for Bash`
+// or `│ self has a question` with footer `│ ctrl+k approve · alt+j manage`).
+type HotkeyBar = {idx: number; opts: Opt[]}
+
+const SUBAGENT_ALERT_HEADER_RE = /\b(?:needs approval for|has a question)\b/i
+const HOTKEY_ITEM_RE = /^((?:ctrl|alt|shift|meta)\+[a-z0-9]|esc|enter|tab)\s+([a-z][a-z0-9 _/-]{0,28})$/i
+const HOTKEY_COUNT_RE = /^\(?(?:\+?\d+\s*(?:more|pending|waiting|alerts?)|\d+\/\d+)\)?$/i
+const UNBOXED_SOLID_RULE_RE = /^[─━═-]{12,}$/
+
+function capFirst(s: string): string {
+  const t = trim(s)
+  return t ? t[0]!.toUpperCase() + t.slice(1) : t
+}
+
+function hotkeyBar(ls: readonly string[], pane: string): HotkeyBar | undefined {
+  for (let i = ls.length - 1; i >= 0; i--) {
+    if (nonEmptyAfter(ls, i) > 16) break
+    const raw = stripBox(ls[i]!).replace(/\s+\(?(?:\+\d+\s+more|\d+\/\d+)\)?$/i, '')
+    const lower = raw.toLowerCase()
+    if (!raw || !lower.includes('ctrl+k') || !lower.includes('alt+j')) continue
+    const segs = raw
+      .split(/\s*[·•|]\s*/)
+      .map((s) => trim(s))
+      .filter(Boolean)
+    if (segs.length < 2) continue
+    const parsed: {key: string; verb: string}[] = []
+    let valid = true
+    for (const seg of segs) {
+      const m = HOTKEY_ITEM_RE.exec(seg)
+      if (m) {
+        parsed.push({key: m[1]!.toLowerCase(), verb: trim(m[2]!)})
+      } else if (!HOTKEY_COUNT_RE.test(seg)) {
+        valid = false
+        break
+      }
+    }
+    if (!valid || parsed.length < 2 || !parsed.some((p) => p.key === 'ctrl+k') || !parsed.some((p) => p.key === 'alt+j')) continue
+    let hasAlertHeader = false
+    for (let j = i - 1; j >= Math.max(0, i - 24); j--) {
+      const rawT = trim(ls[j]!)
+      if (UNBOXED_SOLID_RULE_RE.test(rawT)) break
+      if (SUBAGENT_ALERT_HEADER_RE.test(stripBox(ls[j]!))) {
+        hasAlertHeader = true
+        break
+      }
+    }
+    if (!hasAlertHeader) continue
+    const opts: Opt[] = parsed.slice(0, 9).map((p, idx) => ({
+      key: String.fromCharCode(49 + idx),
+      label: `${capFirst(p.verb)} (${p.key})`,
+      action: {type: 'press', pane, key: p.key},
+    }))
+    return {idx: i, opts}
+  }
+  return undefined
+}
+
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
-// prompt or arrow menu, with checkboxes getting a way on.
+// prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.
 export function options(screen: string, pane: string): Opt[] {
   const ls = lines(screen)
   const groups = numberedGroups(ls, pane)
@@ -217,8 +274,11 @@ export function options(screen: string, pane: string): Opt[] {
       : (lastMarked ?? lastUnmarked)
   const rawAm = menu(ls)
   const am = rawAm && nonEmptyAfter(ls, rawAm.end) <= 8 ? rawAm : undefined
-  if (am && (!numGroup || am.start > numGroup.end)) return arrowsOf(am.items, pane)
-  return numGroup ? withNext(numGroup.opts, pane) : []
+  const hb = hotkeyBar(ls, pane)
+  if (am && (!numGroup || am.start > numGroup.end) && (!hb || am.start > hb.idx)) return arrowsOf(am.items, pane)
+  if (numGroup && (!hb || numGroup.start > hb.idx)) return withNext(numGroup.opts, pane)
+  if (hb) return hb.opts
+  return []
 }
 
 // What a question offers, as one string: when it changes while the agent

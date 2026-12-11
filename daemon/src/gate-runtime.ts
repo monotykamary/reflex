@@ -94,6 +94,7 @@ type HookDecision = {
   verdict: GateVerdict
   hookDecision: 'allow' | 'deny' | 'ask'
   hookEvent: string
+  agentId?: string
   compactHash: number
   command: string
   reason: string
@@ -102,6 +103,7 @@ type HookDecision = {
 type RetryGrant = {
   at: number
   tool: string
+  agentId?: string
   compactHash: number
   consumed: boolean
   reason: string
@@ -881,6 +883,8 @@ export class GateRuntime {
       pane: t('pane') || '',
       profile: normalizeProfile(t('profile')),
       session: t('session') || '',
+      rootSession: t('rootSession') || undefined,
+      agentId: t('agentId') || undefined,
       cwd: t('cwd') || '',
       machine: t('machine') || '',
       userMachines: userMachinesList.length > 0 ? userMachinesList : this.knownMachines(),
@@ -937,6 +941,10 @@ export class GateRuntime {
     const hookEvent = t('hookEvent')
     const profile = normalizeProfile(t('profile')) || normalizeProfile(live?.profile || '')
     const session = t('session') || live?.session || ''
+    const rootSession = t('rootSession')
+    const parentSession = t('parentSession')
+    const agentId = t('agentId')
+    const isSubagent = Boolean((rootSession && session && rootSession !== session) || parentSession || agentId)
     const cwd = t('cwd') || live?.cwd || ''
     const machine = pane ? paneMachine(pane) : ''
     const tool = t('tool') || 'command'
@@ -951,19 +959,38 @@ export class GateRuntime {
 
     // Cache verified hook metadata (transcriptPath/profile/session/cwd) for this pane
     // so any later TUI fallback on the same pane gets full Tier 2 context too.
-    if (pane && (transcriptPath || profile || session || cwd)) {
+    // Subagent hooks share the parent pane's HC_TERMINAL_ID and must never overwrite
+    // the root pane's transcriptPath or session with their own subagent files.
+    if (pane && (transcriptPath || profile || session || rootSession || cwd)) {
       const prev = this.paneHookCtx.get(pane)
-      const sameCwd = !prev || !cwd || !prev.cwd || prev.cwd === cwd
-      this.paneHookCtx.set(pane, {
-        transcriptPath: transcriptPath || (sameCwd ? prev?.transcriptPath || '' : ''),
-        profile: profile || prev?.profile || '',
-        session: session || (sameCwd ? prev?.session || '' : ''),
-        cwd: cwd || prev?.cwd || '',
-      })
+      if (!isSubagent) {
+        const sameCwd = !prev || !cwd || !prev.cwd || prev.cwd === cwd
+        this.paneHookCtx.set(pane, {
+          transcriptPath: transcriptPath || (sameCwd ? prev?.transcriptPath || '' : ''),
+          profile: profile || prev?.profile || '',
+          session: session || (sameCwd ? prev?.session || '' : ''),
+          cwd: cwd || prev?.cwd || '',
+        })
+      } else if (!prev) {
+        this.paneHookCtx.set(pane, {
+          transcriptPath: '',
+          profile,
+          session: rootSession || live?.session || '',
+          cwd,
+        })
+      } else if (!prev.session && rootSession) {
+        this.paneHookCtx.set(pane, {
+          ...prev,
+          profile: prev.profile || profile,
+          session: rootSession,
+          cwd: prev.cwd || cwd,
+        })
+      }
     }
 
     // Keep user-turn intent fresh even on fast pass-through hooks (e.g. opencode/pi while Present).
-    if (pane && lastUserInput) {
+    // Never treat subagent payloads as new user turns on the parent pane.
+    if (!isSubagent && pane && lastUserInput) {
       const prev = this.sentHistory.get(pane)
       if (!prev || prev[prev.length - 1] !== lastUserInput.trim()) {
         this.noteUserTurn(pane, lastUserInput)
@@ -994,7 +1021,7 @@ export class GateRuntime {
         else this.retryGrants.set(pane, grants)
         for (let i = grants.length - 1; i >= 0; i--) {
           const g = grants[i]!
-          if (!g.consumed && g.tool === tool && g.compactHash === h) {
+          if (!g.consumed && g.tool === tool && (g.agentId ?? '') === agentId && g.compactHash === h) {
             g.consumed = true
             this.hookHandledAt.set(pane, now)
             const prevDecs = (this.hookDecisions.get(pane) ?? []).filter((d) => now - d.at < HOOK_DECISION_TTL_MS)
@@ -1003,6 +1030,7 @@ export class GateRuntime {
               verdict: 'approve',
               hookDecision: 'allow',
               hookEvent: 'PreToolUse',
+              agentId: agentId || undefined,
               compactHash: h,
               command: command || tool,
               reason: g.reason,
@@ -1051,7 +1079,7 @@ export class GateRuntime {
       const grants = (this.retryGrants.get(pane) ?? []).filter((g) => now - g.at < RETRY_GRANT_TTL_MS)
       if (grants.length === 0) this.retryGrants.delete(pane)
       else this.retryGrants.set(pane, grants)
-      if (grants.some((g) => g.tool === tool && g.compactHash === h)) {
+      if (grants.some((g) => g.tool === tool && (g.agentId ?? '') === agentId && g.compactHash === h)) {
         return Js.obj([
           Js.kv('ok', 'true'),
           Js.kv('decision', Js.str('ask')),
@@ -1068,7 +1096,7 @@ export class GateRuntime {
       if (h !== 0 && prevDecs) {
         for (let i = prevDecs.length - 1; i >= 0; i--) {
           const d = prevDecs[i]!
-          if (now - d.at < HOOK_EVENT_DEDUPE_MS && d.hookEvent === 'PreToolUse' && d.compactHash === h) {
+          if (now - d.at < HOOK_EVENT_DEDUPE_MS && d.hookEvent === 'PreToolUse' && (d.agentId ?? '') === agentId && d.compactHash === h) {
             return Js.obj([
               Js.kv('ok', 'true'),
               Js.kv('decision', Js.str(d.hookDecision)),
@@ -1090,6 +1118,8 @@ export class GateRuntime {
       pane,
       profile,
       session,
+      rootSession: rootSession || undefined,
+      agentId: agentId || undefined,
       cwd,
       machine,
       userMachines: this.knownMachines(),
@@ -1102,7 +1132,7 @@ export class GateRuntime {
       isPermPrompt: true,
       hasOneTimeYes: true,
       transcriptPath: transcriptPath || undefined,
-      lastUserInput: lastUserInput || undefined,
+      lastUserInput: !isSubagent && lastUserInput ? lastUserInput : undefined,
       reflexSent: pane ? this.sentHistory.get(pane) : undefined,
     }
 
@@ -1136,6 +1166,7 @@ export class GateRuntime {
         grants.push({
           at: doneAt,
           tool,
+          agentId: agentId || undefined,
           compactHash: compactCmdHash(ev.command || command || tool),
           consumed: false,
           reason: ev.reason,
@@ -1149,6 +1180,7 @@ export class GateRuntime {
           verdict: ev.verdict,
           hookDecision: ev.hookDecision,
           hookEvent,
+          agentId: agentId || undefined,
           compactHash: compactCmdHash(ev.command || command),
           command: ev.command || command,
           reason: ev.steer ?? ev.reason,
@@ -1179,7 +1211,7 @@ export class GateRuntime {
       }
     }
 
-    this.afterDecision('hook', pane, session, harness, profile, cwd, away, ev, isDeniedOverride && ev.verdict === 'approve')
+    this.afterDecision('hook', pane, rootSession || session, harness, profile, cwd, away, ev, isDeniedOverride && ev.verdict === 'approve')
 
     return Js.obj([
       Js.kv('ok', 'true'),
@@ -1336,7 +1368,7 @@ export class GateRuntime {
               this.seenPrompts.set(a.pane, promptKey)
               decs.splice(matchIdx, 1)
               if (decs.length === 0) this.hookDecisions.delete(a.pane)
-              this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey!, dec.command, dec.reason, false)
+              this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesPress ?? analysis.oneTimeYesKey!, dec.command, dec.reason, false)
               continue
             }
           }
@@ -1540,7 +1572,7 @@ export class GateRuntime {
       cwd: a.cwd,
       machine: paneMachine(a.pane),
       userMachines: this.knownMachines(),
-      tool: 'command',
+      tool: analysis.tool || 'command',
       command: analysis.command,
       reason: analysis.reason,
       harnessDenialReason: analysis.harnessCaution,
@@ -1570,7 +1602,7 @@ export class GateRuntime {
     }
 
     if (ev.verdict === 'approve' && analysis.oneTimeYesKey) {
-      this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesKey, ev.command, ev.reason, true)
+      this.dispatchTuiApprove(a, promptSig, promptKey, analysis.oneTimeYesPress ?? analysis.oneTimeYesKey, ev.command, ev.reason, true)
       return
     }
 
@@ -1588,7 +1620,7 @@ export class GateRuntime {
       })
       this.panes.set(a.pane, nextSt)
       if (needsAsyncSteer) this.pendingSteerText.set(a.pane, ev.steer)
-      const pressed = await this.host.press(a.pane, analysis.rejectKey)
+      const pressed = await this.host.press(a.pane, analysis.rejectPress ?? analysis.rejectKey)
       if (pressed && analysis.inlineReject && !analysis.isCodexAbort) {
         // Inline modal reject (e.g. Claude Code "No, and tell Claude...").
         await Host.sleep(200)

@@ -522,6 +522,29 @@
   }
 
   function gist(body) {
+    const cleanLines = String(body || '')
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      .split('\n')
+    const stripBox = (l) => l.trim().replace(/^[│┃║]\s*/, '').replace(/\s*[│┃║]$/, '').trim()
+    for (let i = cleanLines.length - 1; i >= 0; i--) {
+      const ft = stripBox(cleanLines[i]).toLowerCase()
+      if (!ft.includes('ctrl+k') || !ft.includes('alt+j')) continue
+      for (let j = i - 1; j >= Math.max(0, i - 24); j--) {
+        const rawT = cleanLines[j].trim()
+        if (/^[─━═-]{12,}$/.test(rawT)) break
+        const ht = stripBox(cleanLines[j])
+        if (/\b(?:needs approval for|has a question)\b/i.test(ht)) {
+          const inner = []
+          for (let k = j + 1; k < i; k++) {
+            const bt = stripBox(cleanLines[k])
+            if (!bt || /^[─━═—\-_╌┄]+$/.test(bt)) continue
+            inner.push(bt.replace(/^[⏺●•]\s+/, ''))
+          }
+          const detail = inner.join(' ').replace(/^(?:Bash|Command|Run)\(([\s\S]*)\)$/i, '$1').trim()
+          return detail ? `${ht} — ${detail}` : ht
+        }
+      }
+    }
     const out = []
     let cur = ''
     const flush = () => {
@@ -529,9 +552,7 @@
       if (t) out.push(t)
       cur = ''
     }
-    for (const raw of String(body || '')
-      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-      .split('\n')) {
+    for (const raw of cleanLines) {
       const t = raw.trim()
       if (!t || /^[─━═—\-_│┃╭╮╰╯┌┐└┘├┤┬┴┼\s]+$/.test(t)) {
         flush()
@@ -4664,10 +4685,6 @@
     if (newSheetTab === 'spawn') {
       const prevFolderQuery = body.querySelector?.('#nsFolderQuery')?.value || ''
       const prevPrompt = body.querySelector?.('#nsPrompt')?.value || ''
-      const choices = effectiveHarnessChoices()
-      if (!selectedHarness || !choices.includes(selectedHarness)) {
-        selectedHarness = effectiveDefaultHarness()
-      }
       const machines = knownMachines()
       const showMachines = machines.length > 0
       if (showMachines && !selectedNewMachine) {
@@ -4676,6 +4693,15 @@
         selectedNewMachine = ''
       }
       const mScope = selectedNewMachine
+      const isRemoteNew = Boolean(mScope && mScope !== '.')
+      const localChoices = effectiveHarnessChoices()
+      const choices = isRemoteNew
+        ? [...new Set(localChoices.map((k) => splitHarnessSpec(k).kind))]
+        : localChoices
+      if (!selectedHarness || !choices.includes(selectedHarness)) {
+        const dfltSpec = effectiveDefaultHarness()
+        selectedHarness = isRemoteNew ? splitHarnessSpec(dfltSpec).kind : dfltSpec
+      }
       const machinePickerHtml = showMachines
         ? `<h3>Machine</h3>
         <div class="filters" id="nsMachines">
@@ -4723,10 +4749,13 @@
           const promptEl = body.querySelector?.('#nsPrompt')
           const text = (promptEl?.value || '').trim()
           const specStr = selectedHarness || effectiveDefaultHarness()
-          const {kind, profile} = splitHarnessSpec(specStr)
           const fm = pathMachine(selectedFolder)
+          const parsed = splitHarnessSpec(specStr)
+          const kind = parsed.kind
+          const profile = fm && !selectedHarnessManual ? '' : parsed.profile
+          const displaySpec = formatHarnessSpec(kind, profile)
           $('newSheet').hidden = true
-          toast(`Starting ${specStr} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
+          toast(`Starting ${displaySpec} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
           try {
             await api('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text})
             await refreshState()
@@ -4933,6 +4962,8 @@
     const parsed = parseAskDirectives(rawText)
     const text = parsed.text
     const dflt = splitHarnessSpec(effectiveDefaultHarness())
+    const machine = parsed.machine ? resolveDirectiveMachine(parsed.machine) : askMachine
+    const isRemote = Boolean(machine && machine !== '.')
     let harness = parsed.harness
     let profile = parsed.profile
     if (!harness && askHarness) {
@@ -4940,11 +4971,10 @@
       harness = sp.kind.toLowerCase()
       profile = sp.profile
     }
-    if (harness && !profile) {
+    if (harness && !profile && !isRemote) {
       if (harness === dflt.kind && dflt.profile) profile = dflt.profile
       else if (serverConfig.defaults[harness]) profile = serverConfig.defaults[harness]
     }
-    const machine = parsed.machine ? resolveDirectiveMachine(parsed.machine) : askMachine
     const payload = {text}
     if (harness) {
       payload.harness = harness
@@ -5027,8 +5057,12 @@
 
   function buildHarnessAcItems(query) {
     const q = String(query || '').trim().toLowerCase()
-    const dflt = effectiveDefaultHarness()
-    const choices = effectiveHarnessChoices()
+    const parsedM = parseAskDirectives($('askText')?.value || '').machine
+    const effM = parsedM ? resolveDirectiveMachine(parsedM) : askMachine
+    const isRemote = Boolean(effM && effM !== '.')
+    const dflt = isRemote ? splitHarnessSpec(effectiveDefaultHarness()).kind : effectiveDefaultHarness()
+    const rawChoices = effectiveHarnessChoices()
+    const choices = isRemote ? [...new Set(rawChoices.map((c) => splitHarnessSpec(c).kind).filter(Boolean))] : rawChoices
     const prefix = []
     const substr = []
     for (const c of choices) {
@@ -5038,7 +5072,7 @@
         value: c,
         label: '/' + c,
         active: askHarness === c,
-        sub: c === dflt ? 'Your default agent' : `Use ${c} for new sessions`,
+        sub: c === dflt ? (isRemote ? `Default on @${effM}` : 'Your default agent') : `Use ${c} for new sessions`,
       }
       if (!q || cl.startsWith(q)) prefix.push(item)
       else if (cl.includes(q)) substr.push(item)
@@ -5326,7 +5360,8 @@
         const dflt = splitHarnessSpec(effectiveDefaultHarness())
         const sp = splitHarnessSpec(action.kind || '')
         const kind = sp.kind || dflt.kind
-        const profile = action.profile || sp.profile || (!sp.kind ? dflt.profile : '')
+        const remote = Boolean(pathMachine(action.cwd))
+        const profile = action.profile || sp.profile || (!sp.kind && !remote ? dflt.profile : '')
         await api('/api/spawn', {
           cwd: action.cwd,
           kind,

@@ -428,7 +428,7 @@ struct GateHookStatus: Codable, Equatable {
     var codex: String
 
     static let empty = GateHookStatus(agy: false, claude: false, pi: false, opencode: false, codex: "tui")
-    var anyInstalled: Bool { agy || claude || pi || opencode }
+    var anyInstalled: Bool { agy || claude || pi || opencode || codex == "hook" }
 }
 
 extension String {

@@ -317,10 +317,18 @@ const spawnOf = (cwd: string, harnessSpec: string, text: string): Action => {
 
 const stripWordPunct = (w: string): string => w.replace(/^[("'“‘]+|[.,!?;:)"'”’]+$/g, '')
 
-function resolveNamedHarness(raw: string, dflt: string, defaults?: Readonly<Record<string, string>>): string {
+function resolveNamedHarness(
+  raw: string,
+  dflt: string,
+  defaults?: Readonly<Record<string, string>>,
+  remote = false,
+): string {
   const {kind, profile} = splitSpec(raw)
   if (!HARNESSES.includes(kind)) return ''
   if (profile) return spec(kind, profile)
+  // On a remote machine, bare harness names defer to that machine's own
+  // `~/.reflex/profiles/defaults` instead of inheriting this Mac's local profile.
+  if (remote) return kind
   if (kind === splitSpec(dflt).kind) return dflt
   const defProfile = defaults?.[kind]
   return defProfile ? spec(kind, defProfile) : kind
@@ -330,22 +338,30 @@ function resolveNamedHarness(raw: string, dflt: string, defaults?: Readonly<Reco
 // or "with/using/via/use <harness>" directive, else the default (a spec like
 // "agy[tom]" or "claude"). Everyday words in prose ("cursor", "amp", "pi",
 // or mentioning the default harness by name) never hijack the default profile.
-export function harness(text: string, dflt: string, defaults?: Readonly<Record<string, string>>): string {
+// When `remote` is true and `explicitDefault` is false, this Mac's default
+// profile is stripped so the target machine resolves its own default profile.
+export function harness(
+  text: string,
+  dflt: string,
+  defaults?: Readonly<Record<string, string>>,
+  remote = false,
+  explicitDefault = false,
+): string {
   const words = toLower(text)
     .split(/\s+/)
     .map(stripWordPunct)
     .filter((w) => !isEmpty(w))
   for (const w of words) {
     if (!w.startsWith('/')) continue
-    const resolved = resolveNamedHarness(w.slice(1), dflt, defaults)
+    const resolved = resolveNamedHarness(w.slice(1), dflt, defaults, remote)
     if (resolved) return resolved
   }
   for (let i = 1; i < words.length; i++) {
     if (!HARNESS_PREFIX_WORDS.has(words[i - 1]!)) continue
-    const resolved = resolveNamedHarness(words[i]!, dflt, defaults)
+    const resolved = resolveNamedHarness(words[i]!, dflt, defaults, remote)
     if (resolved) return resolved
   }
-  return dflt
+  return remote && !explicitDefault ? splitSpec(dflt).kind : dflt
 }
 
 // The last path component: /a/b/herdr -> herdr
@@ -361,8 +377,14 @@ export function agentDecision(a: Agent, text: string): Decision {
   return {d: 'go', action: {type: 'prompt', pane: a.pane, text}, label: '→ ' + labelAgent(spec(a.kind, a.profile), a.cwd), why: 'routed to a live session'}
 }
 
-const spawnDecision = (f: Folder, text: string, dflt: string, defaults?: Readonly<Record<string, string>>): Decision => {
-  const h = harness(text, dflt, defaults)
+const spawnDecision = (
+  f: Folder,
+  text: string,
+  dflt: string,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Decision => {
+  const h = harness(text, dflt, defaults, !isEmpty(machineOf(f.path)), explicitDefault)
   return {
     d: 'go',
     action: spawnOf(f.path, h, text),
@@ -384,14 +406,23 @@ const rankedLe = (a: Ranked, b: Ranked) => a.bp >= b.bp
 const seenRanked = (xs: Seen[], all: Prob[], text: string): Ranked[] =>
   xs.map((s, i) => ({bp: lookupBp(all, idx('a', i)), label: '→ ' + labelAgent(spec(s.agent.kind, s.agent.profile), s.agent.cwd), action: {type: 'prompt', pane: s.agent.pane, text}}))
 
-const folderRanked = (xs: Folder[], all: Prob[], newBp: number, text: string, dflt: string, defaults?: Readonly<Record<string, string>>): Ranked[] => {
-  const h = harness(text, dflt, defaults)
-  return xs.map((f, i) => ({
-    bp: div32(mul32(lookupBp(all, idx('f', i)), Math.max(newBp, 1)), 10000),
-    label: 'new ' + h + ' in ' + leaf(f.path),
-    action: spawnOf(f.path, h, text),
-  }))
-}
+const folderRanked = (
+  xs: Folder[],
+  all: Prob[],
+  newBp: number,
+  text: string,
+  dflt: string,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Ranked[] =>
+  xs.map((f, i) => {
+    const h = harness(text, dflt, defaults, !isEmpty(machineOf(f.path)), explicitDefault)
+    return {
+      bp: div32(mul32(lookupBp(all, idx('f', i)), Math.max(newBp, 1)), 10000),
+      label: 'new ' + h + ' in ' + leaf(f.path),
+      action: spawnOf(f.path, h, text),
+    }
+  })
 
 function optsOf(xs: Ranked[], n: number): Opt[] {
   return xs.slice(0, n).map((r, i) => ({key: showU32(i + 1), label: r.label + ' (' + showU32(div32(r.bp, 100)) + '%)', action: r.action}))
@@ -405,8 +436,18 @@ const newWeight = (m: Pick | undefined): number => (m ? lookupBp(m.all, 'new') :
 // Keep the two best options, then only those Jev gave at least 3%.
 const worth = (xs: Ranked[]): Ranked[] => xs.filter((r, kept) => kept < 2 || r.bp >= 300)
 
-function choose(target: Pick | undefined, folder: Pick | undefined, seen: Seen[], folders: Folder[], text: string, dflt: string, why: string, defaults?: Readonly<Record<string, string>>): Decision {
-  const ranked = sortBy([...seenRanked(seen, allOf(target), text), ...folderRanked(folders, allOf(folder), newWeight(target), text, dflt, defaults)], rankedLe)
+function choose(
+  target: Pick | undefined,
+  folder: Pick | undefined,
+  seen: Seen[],
+  folders: Folder[],
+  text: string,
+  dflt: string,
+  why: string,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Decision {
+  const ranked = sortBy([...seenRanked(seen, allOf(target), text), ...folderRanked(folders, allOf(folder), newWeight(target), text, dflt, defaults, explicitDefault)], rankedLe)
   return {d: 'choose', title: 'Where should this go?', opts: optsOf(worth(ranked), 4), why}
 }
 
@@ -423,14 +464,27 @@ export function decideFolderPick(
   target: Pick | undefined,
   folder: Pick | undefined,
   defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
 ): Decision {
-  if (sure && m) return spawnDecision(m, text, dflt, defaults)
-  return choose(target, folder, seen, folders, text, dflt, 'folder choice below the confidence threshold', defaults)
+  if (sure && m) return spawnDecision(m, text, dflt, defaults, explicitDefault)
+  return choose(target, folder, seen, folders, text, dflt, 'folder choice below the confidence threshold', defaults, explicitDefault)
 }
 
-function decideFolder(m: Pick | undefined, text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], target: Pick | undefined, folder: Pick | undefined, defaults?: Readonly<Record<string, string>>): Decision {
+function decideFolder(
+  m: Pick | undefined,
+  text: string,
+  home: string,
+  dflt: string,
+  threshold: number,
+  seen: Seen[],
+  folders: Folder[],
+  target: Pick | undefined,
+  folder: Pick | undefined,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Decision {
   if (!m) return {d: 'broke', message: 'nothing to route to: no live sessions and no indexed folders'}
-  return decideFolderPick(confident(m.bp, threshold), nth(folders, m.key, 'f'), text, home, dflt, seen, folders, target, folder, defaults)
+  return decideFolderPick(confident(m.bp, threshold), nth(folders, m.key, 'f'), text, home, dflt, seen, folders, target, folder, defaults, explicitDefault)
 }
 
 export function decideTarget(
@@ -446,19 +500,31 @@ export function decideTarget(
   target: Pick | undefined,
   folder: Pick | undefined,
   defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
 ): Decision {
   if (sure && !isNew && agent) return agentDecision(agent, text)
-  if (sure && isNew) return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder, defaults)
-  return choose(target, folder, seen, folders, text, dflt, 'session choice below the confidence threshold', defaults)
+  if (sure && isNew) return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder, defaults, explicitDefault)
+  return choose(target, folder, seen, folders, text, dflt, 'session choice below the confidence threshold', defaults, explicitDefault)
 }
 
 // The decision for a request.
 //   target - Jev's choice among live sessions (absent when there are none)
 //   folder - Jev's choice among folders (absent when there are none)
-export function decide(text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], target: Pick | undefined, folder: Pick | undefined, defaults?: Readonly<Record<string, string>>): Decision {
+export function decide(
+  text: string,
+  home: string,
+  dflt: string,
+  threshold: number,
+  seen: Seen[],
+  folders: Folder[],
+  target: Pick | undefined,
+  folder: Pick | undefined,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Decision {
   if (target)
-    return decideTarget(confident(target.bp, threshold), target.key === 'new', nth(seen, target.key, 'a')?.agent, text, home, dflt, threshold, seen, folders, target, folder, defaults)
-  return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder, defaults)
+    return decideTarget(confident(target.bp, threshold), target.key === 'new', nth(seen, target.key, 'a')?.agent, text, home, dflt, threshold, seen, folders, target, folder, defaults, explicitDefault)
+  return decideFolder(folder, text, home, dflt, threshold, seen, folders, target, folder, defaults, explicitDefault)
 }
 
 // Resuming an earlier conversation
@@ -518,16 +584,34 @@ export function decideWithPast(
   target: Pick | undefined,
   folder: Pick | undefined,
   defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
 ): Decision {
-  return withPast(confident(resume ? resume.bp : 0, threshold), resume ? resume.key : 'none', pasts, decide(text, home, dflt, threshold, seen, folders, target, folder, defaults), text)
+  return withPast(
+    confident(resume ? resume.bp : 0, threshold),
+    resume ? resume.key : 'none',
+    pasts,
+    decide(text, home, dflt, threshold, seen, folders, target, folder, defaults, explicitDefault),
+    text,
+  )
 }
 
 // The decision for a raw `jev-fabric -- serve` output.
-export function decideOutput(out: string, text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], pasts: Past[], defaults?: Readonly<Record<string, string>>): Decision {
+export function decideOutput(
+  out: string,
+  text: string,
+  home: string,
+  dflt: string,
+  threshold: number,
+  seen: Seen[],
+  folders: Folder[],
+  pasts: Past[],
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Decision {
   const r = response(out)
   if (!r.ok) return {d: 'broke', message: r.msg}
   const a = r.v
-  return decideWithPast(pick(a, 'resume'), text, home, dflt, threshold, seen, folders, pasts, pick(a, 'target'), pick(a, 'folder'), defaults)
+  return decideWithPast(pick(a, 'resume'), text, home, dflt, threshold, seen, folders, pasts, pick(a, 'target'), pick(a, 'folder'), defaults, explicitDefault)
 }
 
 // JSON of a decision, for the route response.
@@ -559,14 +643,37 @@ const rankedJson = (r: Ranked) => Js.obj([Js.kv('bp', Js.num(r.bp)), Js.kv('labe
 const pastRanked = (xs: Past[], all: Prob[], text: string): Ranked[] =>
   xs.map((p, i) => ({bp: lookupBp(all, idx('p', i)), label: resumeLabel(p), action: resumeAction(p, text)}))
 
-function rankedAll(target: Pick | undefined, folder: Pick | undefined, resume: Pick | undefined, seen: Seen[], folders: Folder[], pasts: Past[], text: string, dflt: string, defaults?: Readonly<Record<string, string>>): Ranked[] {
+function rankedAll(
+  target: Pick | undefined,
+  folder: Pick | undefined,
+  resume: Pick | undefined,
+  seen: Seen[],
+  folders: Folder[],
+  pasts: Past[],
+  text: string,
+  dflt: string,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): Ranked[] {
   return sortBy(
-    [...seenRanked(seen, allOf(target), text), ...folderRanked(folders, allOf(folder), newWeight(target), text, dflt, defaults), ...pastRanked(pasts, allOf(resume), text)],
+    [...seenRanked(seen, allOf(target), text), ...folderRanked(folders, allOf(folder), newWeight(target), text, dflt, defaults, explicitDefault), ...pastRanked(pasts, allOf(resume), text)],
     rankedLe,
   )
 }
 
-export function candidatesOutput(out: string, text: string, home: string, dflt: string, threshold: number, seen: Seen[], folders: Folder[], pasts: Past[], ms: number, defaults?: Readonly<Record<string, string>>): string {
+export function candidatesOutput(
+  out: string,
+  text: string,
+  home: string,
+  dflt: string,
+  threshold: number,
+  seen: Seen[],
+  folders: Folder[],
+  pasts: Past[],
+  ms: number,
+  defaults?: Readonly<Record<string, string>>,
+  explicitDefault = false,
+): string {
   const r = response(out)
   if (!r.ok) return Js.obj([Js.kv('ok', 'false'), Js.kv('error', Js.str(r.msg)), Js.kv('ms', Js.num(ms))])
   const a = r.v
@@ -580,7 +687,7 @@ export function candidatesOutput(out: string, text: string, home: string, dflt: 
     Js.kv('threshold', Js.num(threshold)),
     Js.kv('harness', Js.str(dfltSpec.kind)),
     ...(dfltSpec.profile ? [Js.kv('profile', Js.str(dfltSpec.profile))] : []),
-    Js.kv('decision', decisionJson(decideWithPast(resume, text, home, dflt, threshold, seen, folders, pasts, target, folder, defaults))),
-    Js.kv('ranked', Js.arr(rankedAll(target, folder, resume, seen, folders, pasts, text, dflt, defaults).map(rankedJson))),
+    Js.kv('decision', decisionJson(decideWithPast(resume, text, home, dflt, threshold, seen, folders, pasts, target, folder, defaults, explicitDefault))),
+    Js.kv('ranked', Js.arr(rankedAll(target, folder, resume, seen, folders, pasts, text, dflt, defaults, explicitDefault).map(rankedJson))),
   ])
 }

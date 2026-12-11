@@ -7,10 +7,11 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 
 export HOME="$d/home"
-mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
+mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.codex" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
 mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
 mkdir -p "$HOME/.reflex/profiles/agy/custom/home/.gemini/config"
 mkdir -p "$HOME/.reflex/profiles/claude/work/claude"
+mkdir -p "$HOME/.reflex/profiles/codex/work/codex"
 mkdir -p "$HOME/.reflex/profiles/opencode/work/home/.config/opencode/plugins"
 mkdir -p "$HOME/.reflex/profiles/pi-fabric/work/pi-fabric/extensions"
 ln -s "$HOME/.gemini/config" "$HOME/.reflex/profiles/agy/work/home/.gemini/config"
@@ -38,8 +39,16 @@ cat > "$HOME/.claude/settings.json" <<'EOF'
 }
 EOF
 ln -s "$HOME/.claude/settings.json" "$HOME/.reflex/profiles/claude/work/claude/settings.json"
+cat > "$HOME/.codex/hooks.json" <<'EOF'
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "echo codex-start"}]}]
+  }
+}
+EOF
+ln -s "$HOME/.codex/hooks.json" "$HOME/.reflex/profiles/codex/work/codex/hooks.json"
 
-# 1. Outside Reflex terminal: agy and claude hooks are strict no-ops (empty stdout, exit 0).
+# 1. Outside Reflex terminal: agy, claude, and codex hooks are strict no-ops (empty stdout, exit 0).
 out_agy=$(env -u HC_TERMINAL_ID -u HERDR_PANE_ID sh scripts/reflex-gate.sh agy <<'EOF'
 {"toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /","BypassSandbox":true}}}
 EOF
@@ -52,6 +61,12 @@ EOF
 )
 [ -z "$out_cl" ] || { echo "FAIL: claude hook produced output outside Reflex: $out_cl" >&2; exit 1; }
 
+out_cx=$(env -u HC_TERMINAL_ID -u HERDR_PANE_ID sh scripts/reflex-gate.sh codex <<'EOF'
+{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}
+EOF
+)
+[ -z "$out_cx" ] || { echo "FAIL: codex hook produced output outside Reflex: $out_cx" >&2; exit 1; }
+
 # 2. Install hooks, check status, verify idempotency and preservation of user configs & symlinks.
 st0=$(sh scripts/reflex-gate.sh status --json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"codex":"tui"}, d' "$st0"
@@ -60,11 +75,11 @@ sh scripts/reflex-gate.sh install >/dev/null
 sh scripts/reflex-gate.sh install >/dev/null # idempotent
 
 st1=$(sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"tui"}, d' "$st1"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"hook"}, d' "$st1"
 
 # Running status from inside a profiled agy HOME resolves real home.
 st1_prof=$(HOME="$HOME/.reflex/profiles/agy/work/home" sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"tui"}, d' "$st1_prof"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"hook"}, d' "$st1_prof"
 
 python3 - "$HOME" <<'PY'
 import json, os, sys
@@ -90,6 +105,13 @@ assert "--pre" in pre[1]["hooks"][0]["command"], pre[1]
 assert len(perm) == 1 and "reflex-gate claude" in perm[0]["hooks"][0]["command"] and "--pre" not in perm[0]["hooks"][0]["command"], perm
 assert len(denied) == 1 and "reflex-gate claude" in denied[0]["hooks"][0]["command"] and "--pre" not in denied[0]["hooks"][0]["command"], denied
 
+cx_link = os.path.join(home, ".reflex/profiles/codex/work/codex/hooks.json")
+assert os.path.islink(cx_link), "codex profile symlink should stay intact"
+cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
+assert len(cx["hooks"]["SessionStart"]) == 1, cx
+cx_perm = cx["hooks"]["PermissionRequest"]
+assert len(cx_perm) == 1 and "reflex-gate codex" in cx_perm[0]["hooks"][0]["command"], cx_perm
+
 assert os.path.isfile(os.path.join(home, ".pi/agent/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".reflex/profiles/pi-fabric/work/pi-fabric/extensions/reflex-gate.ts"))
 assert os.path.isfile(os.path.join(home, ".config/opencode/plugins/reflex-gate.ts"))
@@ -107,14 +129,14 @@ seen = []
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 srv.bind(sock_path)
-srv.listen(10)
+srv.listen(13)
 
 def serve():
-    for idx in range(10):
+    for idx in range(13):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
-        if idx in (4, 6):
+        if idx in (4, 6, 12):
             conn.sendall(b'{"ok":true,"decision":"deny","reason":"blocked"}\n')
         elif idx in (7, 8):
             conn.sendall(b'{"ok":true,"decision":"retry","reason":"overrode cautious auto-block"}\n')
@@ -148,21 +170,33 @@ payloads = [
     ("agy", [], {"toolCall": {"name": "CORTEX_STEP_TYPE_RUN_COMMAND", "args": {"CommandLine": "echo hi", "BypassSandbox": "true"}}}),
     ("claude", ["--pre"], {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "swift test", "description": "Run tests"}, "session_id": "s1", "cwd": d}),
     ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "rm -rf /", "BypassSandbox": True}}}),
-    ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "Push"}, "session_id": "s1", "cwd": d}),
+    ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "description": "Push"}, "session_id": "s1", "agent_id": "cl-sub-1", "agent_type": "Explore", "cwd": d}),
     ("claude", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "session_id": "s1", "cwd": d}),
     ("claude", [], {"hook_event_name": "PermissionDenied", "tool_name": "Bash", "tool_input": {"command": "hc send ads-numbers go"}, "reason": "[Undermining Oversight]", "session_id": "s1", "cwd": d}),
     ("claude", [], {"hook_event_name": "PermissionDenied", "tool_name": "SendMessage", "tool_input": {"recipient": "worker", "content": "proceed"}, "reason": "[Destructive or Unwanted Actions]", "session_id": "s1", "cwd": d}),
     ("agy", [], {"toolCall": {"name": "read_file", "args": {"Path": "/etc/hosts"}}, "workspacePaths": [d], "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "gh pr edit 2455", "BypassSandbox": True}}, "conversationId": "sub-1", "rootConversationId": "root-1", "parentConversationId": "root-1", "agentName": "self", "cwd": d}),
+    ("codex", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "justification": "Push fix"}, "session_id": "cx-1", "agent_id": "cx-sub-1", "agent_type": "worker", "cwd": d}),
+    ("codex", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "session_id": "cx-1", "cwd": d}),
 ]
 for idx, (h, extra_args, p) in enumerate(payloads):
     penv = env.copy()
     if h == "claude":
         penv["REFLEX_HARNESS_PROFILE"] = "claude[work]"
+    elif h == "codex":
+        penv["REFLEX_HARNESS_PROFILE"] = "codex[work]"
     r = subprocess.run(["sh", "scripts/reflex-gate.sh", h, *extra_args], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
     out = json.loads(r.stdout)
     if h == "agy":
         want = "deny" if idx == 4 else "auto_approve"
         assert out["decision"] == want, (idx, out)
+    elif h == "codex":
+        hso = out["hookSpecificOutput"]
+        assert hso["hookEventName"] == "PermissionRequest", out
+        if idx == 12:
+            assert hso["decision"]["behavior"] == "deny" and hso["decision"]["message"] == "blocked", out
+        else:
+            assert hso["decision"]["behavior"] == "allow", out
     elif p.get("hook_event_name") == "PermissionDenied":
         hso = out["hookSpecificOutput"]
         assert hso == {"hookEventName": "PermissionDenied", "retry": True}, out
@@ -178,15 +212,18 @@ for idx, (h, extra_args, p) in enumerate(payloads):
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 10, seen
+assert len(seen) == 13, seen
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]
 assert seen[3]["harness"] == "claude" and seen[3]["hookEvent"] == "PreToolUse" and seen[3]["preOnly"] is True and seen[3]["command"] == "swift test", seen[3]
-assert seen[5]["harness"] == "claude" and seen[5]["hookEvent"] == "PermissionRequest" and seen[5]["preOnly"] is False, seen[5]
+assert seen[5]["harness"] == "claude" and seen[5]["hookEvent"] == "PermissionRequest" and seen[5]["preOnly"] is False and seen[5]["agentId"] == "cl-sub-1" and seen[5]["agentType"] == "Explore", seen[5]
 assert seen[7]["hookEvent"] == "PermissionDenied" and seen[7]["denialReason"] == "[Undermining Oversight]", seen[7]
 assert seen[8]["hookEvent"] == "PermissionDenied" and seen[8]["tool"] == "SendMessage", seen[8]
 assert seen[9]["harness"] == "agy" and seen[9]["tool"] == "read_file" and seen[9]["command"] == "read_file /etc/hosts", seen[9]
+assert seen[10]["harness"] == "agy" and seen[10]["rootSession"] == "root-1" and seen[10]["parentSession"] == "root-1" and seen[10]["agentName"] == "self", seen[10]
+assert seen[11]["harness"] == "codex" and seen[11]["hookEvent"] == "PermissionRequest" and seen[11]["agentId"] == "cx-sub-1" and seen[11]["reason"] == "Push fix", seen[11]
+assert seen[12]["harness"] == "codex" and seen[12]["command"] == "rm -rf /", seen[12]
 PY
 
 # 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
@@ -203,6 +240,9 @@ cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl
 assert "PermissionRequest" not in cl["hooks"], cl
 assert "PermissionDenied" not in cl["hooks"], cl
+cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
+assert len(cx["hooks"]["SessionStart"]) == 1, cx
+assert "PermissionRequest" not in cx["hooks"], cx
 PY
 
 # 4. pi and opencode TS plugins stay completely inert outside Reflex terminals.
@@ -211,15 +251,15 @@ import piGate from "./integrations/pi/reflex-gate.ts";
 import ocGate from "./integrations/opencode/reflex-gate.ts";
 delete process.env.HC_TERMINAL_ID;
 delete process.env.HERDR_PANE_ID;
-let reg = 0;
-piGate({ on: () => { reg++; } });
-if (reg !== 0) throw new Error("pi hook registered outside Reflex");
+let reg = [];
+piGate({ on: (ev) => { reg.push(ev); } });
+if (reg.length !== 0) throw new Error("pi hook registered outside Reflex");
 const oc = await ocGate({ directory: "/tmp" });
 if (Object.keys(oc).length !== 0) throw new Error("opencode hook registered outside Reflex");
 
 process.env.HC_TERMINAL_ID = "t42";
-piGate({ on: () => { reg++; } });
-if (reg !== 1) throw new Error("pi hook did not register inside Reflex");
+piGate({ on: (ev) => { reg.push(ev); } });
+if (!reg.includes("tool_call")) throw new Error("pi hook did not register tool_call inside Reflex");
 const oc2 = await ocGate({ directory: "/tmp" });
 if (typeof oc2["tool.execute.before"] !== "function") throw new Error("opencode hook did not register inside Reflex");
 if (typeof oc2["chat.message"] !== "function") throw new Error("opencode chat.message hook missing");

@@ -1,15 +1,16 @@
 #!/bin/sh
 # Reflex permission gate hook adapter & installer.
 #
-# Hook runtime (called by agy / claude PreToolUse):
+# Hook runtime (called by agy / claude / codex hooks):
 #   reflex-gate.sh agy
 #   reflex-gate.sh claude
+#   reflex-gate.sh codex
 #   Strictly inert outside Reflex-managed terminals (HC_TERMINAL_ID / HERDR_PANE_ID)
 #   and always fails open (exit 0, empty stdout) on any error or when reflexd is off.
 #
 # Management & inspection (called by `reflex gate ...`, `reflex permissions ...`, and Reflex Settings):
-#   reflex-gate.sh install [agy|claude|pi|opencode...]
-#   reflex-gate.sh uninstall [agy|claude|pi|opencode...]
+#   reflex-gate.sh install [agy|claude|codex|pi|opencode...]
+#   reflex-gate.sh uninstall [agy|claude|codex|pi|opencode...]
 #   reflex-gate.sh status [--json]
 #   reflex-gate.sh log [--deferred] [--verdict V,...] [--pane P|--mine] [--session S] [--cwd DIR] [--harness H] [--since DUR] [--active] [--limit N|--all] [--json]
 #   reflex-gate.sh deferred [same filters as log]
@@ -313,7 +314,7 @@ here = sys.argv[2]
 home = sys.argv[3] or os.path.expanduser("~")
 args = sys.argv[4:]
 as_json = "--json" in args
-targets = [a for a in args if not a.startswith("-")] or ["agy", "claude", "pi", "opencode"]
+targets = [a for a in args if not a.startswith("-")] or ["agy", "claude", "codex", "pi", "opencode"]
 
 local_bin = os.path.join(home, ".local", "bin")
 gate_bin = os.path.join(local_bin, "reflex-gate")
@@ -380,6 +381,15 @@ def claude_settings_files():
                 xs.append(p)
     return dedupe_paths(xs)
 
+def codex_hooks_files():
+    xs = [os.path.join(home, ".codex", "hooks.json")]
+    for d in sorted(glob.glob(os.path.join(home, ".reflex", "profiles", "codex", "*", "codex"))):
+        if os.path.isdir(d):
+            p = os.path.join(d, "hooks.json")
+            if not os.path.islink(p):
+                xs.append(p)
+    return dedupe_paths(xs)
+
 def pi_ext_files():
     xs = [os.path.join(home, ".pi", "agent", "extensions", "reflex-gate.ts")]
     for kind in ("pi", "pi-fabric"):
@@ -433,6 +443,14 @@ def is_claude_entry(group):
         return False
     return any(isinstance(h, dict) and "reflex-gate claude" in str(h.get("command", "")) for h in hooks)
 
+def is_codex_entry(group):
+    if not isinstance(group, dict):
+        return False
+    hooks = group.get("hooks")
+    if not isinstance(hooks, list):
+        return False
+    return any(isinstance(h, dict) and "reflex-gate codex" in str(h.get("command", "")) for h in hooks)
+
 def check_status():
     res = {"agy": False, "claude": False, "pi": False, "opencode": False, "codex": "tui"}
     agy_f = agy_hook_files()[0]
@@ -449,6 +467,13 @@ def check_status():
         has_perm = isinstance(perm, list) and any(is_claude_entry(g) for g in perm)
         has_denied = isinstance(denied, list) and any(is_claude_entry(g) for g in denied)
         res["claude"] = has_perm or has_denied or has_pre
+
+    cx_f = codex_hooks_files()[0]
+    dx = read_json(cx_f)
+    if isinstance(dx, dict) and isinstance(dx.get("hooks"), dict):
+        cperm = dx["hooks"].get("PermissionRequest")
+        if isinstance(cperm, list) and any(is_codex_entry(g) for g in cperm):
+            res["codex"] = "hook"
 
     res["pi"] = os.path.isfile(pi_ext_files()[0])
     res["opencode"] = os.path.isfile(opencode_plugin_files()[0])
@@ -520,6 +545,30 @@ if sub == "install":
                 hooks[ev_name] = cur
             write_json(p, d)
 
+    if "codex" in targets:
+        # Codex 0.172+ supports Claude-compatible PermissionRequest hooks in
+        # $CODEX_HOME/hooks.json (covers both main and subagent approval requests;
+        # older Codex versions safely fall back to Reflex's TUI watcher).
+        codex_perm_entry = {
+            "matcher": "",
+            "hooks": [{"type": "command", "command": f"{shlex.quote(gate_bin)} codex", "timeout": 20}],
+        }
+        for p in codex_hooks_files():
+            d = read_json(p)
+            if d is None:
+                continue
+            hooks = d.get("hooks")
+            if not isinstance(hooks, dict):
+                hooks = {}
+                d["hooks"] = hooks
+            cur = hooks.get("PermissionRequest")
+            if not isinstance(cur, list):
+                cur = []
+            cur = [g for g in cur if not is_codex_entry(g)]
+            cur.append(codex_perm_entry)
+            hooks["PermissionRequest"] = cur
+            write_json(p, d)
+
     if "pi" in targets or "pi-fabric" in targets:
         src = find_integration(os.path.join("pi", "reflex-gate.ts"))
         if src:
@@ -570,6 +619,25 @@ if sub == "uninstall":
                 if not d["hooks"]:
                     d.pop("hooks", None)
                 write_json(p, d)
+
+    if "codex" in targets:
+        for p in codex_hooks_files():
+            if not os.path.isfile(p):
+                continue
+            d = read_json(p)
+            if not isinstance(d, dict) or not isinstance(d.get("hooks"), dict):
+                continue
+            cur = d["hooks"].get("PermissionRequest")
+            if isinstance(cur, list):
+                kept = [g for g in cur if not is_codex_entry(g)]
+                if len(kept) != len(cur):
+                    if kept:
+                        d["hooks"]["PermissionRequest"] = kept
+                    else:
+                        d["hooks"].pop("PermissionRequest", None)
+                    if not d["hooks"]:
+                        d.pop("hooks", None)
+                    write_json(p, d)
 
     if "pi" in targets or "pi-fabric" in targets:
         for p in pi_ext_files():
@@ -670,22 +738,26 @@ def path_within(target, roots):
     return False
 
 def summarize_claude_tool(name, ti):
+    if isinstance(ti, str) and ti.strip():
+        return f"{name} {ti.strip()[:360]}", ""
     if not isinstance(ti, dict):
         return name, ""
-    if name in ("Bash", "bash"):
-        cmd = ti.get("command") or ""
-        return (cmd if isinstance(cmd, str) else ""), str(ti.get("description") or "")
+    if name.lower() in ("bash", "shell", "shell_command", "exec_command", "local_shell", "run_command"):
+        cmd = ti.get("command") or ti.get("cmd") or ""
+        if isinstance(cmd, list):
+            cmd = " ".join(str(x) for x in cmd if x is not None)
+        return (cmd if isinstance(cmd, str) else ""), str(ti.get("description") or ti.get("justification") or "")
     fp = ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or ""
     if isinstance(fp, str) and fp.strip():
-        return f"{name} {fp.strip()}", str(ti.get("description") or "")
-    url = ti.get("url") or ""
+        return f"{name} {fp.strip()}", str(ti.get("description") or ti.get("justification") or "")
+    url = ti.get("url") or ti.get("host") or ""
     if isinstance(url, str) and url.strip():
-        return f"{name} {url.strip()}", str(ti.get("prompt") or ti.get("description") or "")[:200]
+        return f"{name} {url.strip()}", str(ti.get("prompt") or ti.get("description") or ti.get("justification") or "")[:200]
     try:
         compact = json.dumps(ti, sort_keys=True, separators=(",", ":"))
     except Exception:
         compact = str(ti)
-    return f"{name} {compact[:360]}", str(ti.get("description") or "")
+    return f"{name} {compact[:360]}", str(ti.get("description") or ti.get("justification") or "")
 
 req = None
 hook_event = ""
@@ -694,6 +766,9 @@ if harness == "agy":
     name = str(tc.get("name") or "").lower().replace("cortex_step_type_", "")
     args = tc.get("args") or {}
     hook_event = data.get("hookEventName") or data.get("hook_event_name") or "PreToolUse"
+    root_session = data.get("rootConversationId") or data.get("root_conversation_id") or ""
+    parent_session = data.get("parentConversationId") or data.get("parent_conversation_id") or ""
+    agent_name = data.get("agentName") or data.get("agent_name") or ""
     if name == "run_command":
         cmd = args.get("CommandLine") or args.get("commandLine") or args.get("command") or ""
         if not isinstance(cmd, str) or not cmd.strip():
@@ -706,6 +781,9 @@ if harness == "agy":
             "pane": pane,
             "profile": profile,
             "session": data.get("conversationId") or data.get("conversation_id") or "",
+            "rootSession": root_session,
+            "parentSession": parent_session,
+            "agentName": agent_name,
             "cwd": data.get("cwd") or "",
             "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
             "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
@@ -729,6 +807,9 @@ if harness == "agy":
             "pane": pane,
             "profile": profile,
             "session": data.get("conversationId") or data.get("conversation_id") or "",
+            "rootSession": root_session,
+            "parentSession": parent_session,
+            "agentName": agent_name,
             "cwd": data.get("cwd") or "",
             "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
             "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
@@ -755,6 +836,8 @@ elif harness == "claude":
         "pane": pane,
         "profile": profile,
         "session": data.get("session_id") or "",
+        "agentId": data.get("agent_id") or "",
+        "agentType": data.get("agent_type") or "",
         "cwd": data.get("cwd") or "",
         "transcriptPath": data.get("transcript_path") or "",
         "lastUserInput": "",
@@ -762,6 +845,32 @@ elif harness == "claude":
         "command": cmd,
         "reason": desc,
         "denialReason": str(data.get("reason") or ""),
+        "sandboxed": False,
+        "preOnly": pre_only,
+    }
+elif harness == "codex":
+    name = str(data.get("tool_name") or "")
+    if not name or name in ("request_user_input", "AskUserQuestion"):
+        sys.exit(0)
+    ti = data.get("tool_input") or {}
+    cmd, desc = summarize_claude_tool(name, ti)
+    if not cmd.strip():
+        sys.exit(0)
+    hook_event = data.get("hook_event_name") or "PermissionRequest"
+    req = {
+        "harness": "codex",
+        "hookEvent": hook_event,
+        "pane": pane,
+        "profile": profile,
+        "session": data.get("session_id") or "",
+        "agentId": data.get("agent_id") or "",
+        "agentType": data.get("agent_type") or "",
+        "cwd": data.get("cwd") or "",
+        "transcriptPath": data.get("transcript_path") or "",
+        "lastUserInput": "",
+        "tool": name,
+        "command": cmd,
+        "reason": desc,
         "sandboxed": False,
         "preOnly": pre_only,
     }
@@ -823,6 +932,19 @@ if harness == "agy":
     out = {"decision": "auto_approve" if decision == "allow" else decision}
     if reason:
         out["reason"] = reason
+    sys.stdout.write(json.dumps(out) + "\n")
+elif harness == "codex":
+    if hook_event != "PermissionRequest":
+        sys.exit(0)
+    dec_obj = {"behavior": decision}
+    if decision == "deny":
+        dec_obj["message"] = reason or "Blocked by Reflex permission gate."
+    out = {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": dec_obj,
+        }
+    }
     sys.stdout.write(json.dumps(out) + "\n")
 elif harness == "claude":
     if hook_event == "PermissionRequest":
