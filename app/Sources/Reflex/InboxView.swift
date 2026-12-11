@@ -2041,20 +2041,28 @@ private struct FeedReelCard: View {
     private func openExpandedMedia() {
         guard let item = activeMedia else { return }
         if item.kind == "video" {
-            let resumeSeconds = mediaCtrl.currentTime
-            mediaCtrl.pause()
-            Task {
-                guard let url = await MediaCache.shared.resolvePlayableURL(item) else { return }
+            if FullscreenVideoPresenter.shared.isPresenting {
+                FullscreenVideoPresenter.shared.dismiss()
+                return
+            }
+            if mediaCtrl.loadedMediaId == item.id, mediaCtrl.player != nil {
                 FullscreenVideoPresenter.shared.present(
-                    url: url,
-                    title: item.displayPath,
-                    startSeconds: resumeSeconds,
-                    muted: false
-                ) { endSeconds in
-                    mediaCtrl.seek(toSeconds: endSeconds)
-                    if isActive && inbox.shown {
-                        mediaCtrl.play()
-                    }
+                    controller: mediaCtrl,
+                    title: item.displayPath
+                )
+            } else {
+                Task {
+                    let loaded = await mediaCtrl.ensureLoaded(
+                        media: item,
+                        autoPlay: isActive && inbox.shown && !mediaCtrl.userPaused,
+                        muted: inbox.muted,
+                        loopOnEnd: post.visualMedia.count <= 1
+                    )
+                    guard loaded != nil, activeMedia?.id == item.id, inbox.shown else { return }
+                    FullscreenVideoPresenter.shared.present(
+                        controller: mediaCtrl,
+                        title: item.displayPath
+                    )
                 }
             }
         } else {

@@ -1,0 +1,140 @@
+import AppKit
+import AVFoundation
+import Foundation
+import SwiftUI
+
+// Minimal stubs matching Reflex app types so the real FeedMediaView.swift
+// (ReelMediaController + FullscreenVideoPresenter) compiles and executes verbatim.
+struct FeedMediaInfo: Codable, Hashable, Identifiable {
+    var path: String
+    var displayPath: String
+    var kind: String
+    var machine: String
+    var mime: String
+    var id: String { "\(machine):\(path)" }
+}
+
+enum Blocking {
+    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T { work() }
+}
+
+final class Client {
+    static let local = Client()
+    func fetchMedia(path: String, machine: String) async -> Data? { nil }
+}
+
+@MainActor
+final class InboxModel: ObservableObject {
+    static let shared = InboxModel()
+    @Published var shown = true
+    @Published var videoFullScreen = false
+    @Published var muted = true
+}
+
+enum Motion {
+    static let micro: Animation = .easeOut(duration: 0.12)
+}
+
+enum `Type` {
+    static let meta: Font = .system(size: 11)
+}
+
+nonisolated(unsafe) var fails = 0
+func check(_ ok: Bool, _ what: String) {
+    print((ok ? "PASS " : "FAIL ") + what)
+    if !ok { fails += 1 }
+}
+
+let videoPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "site/assets/doomscroll.mp4"
+let media = FeedMediaInfo(
+    path: videoPath,
+    displayPath: (videoPath as NSString).lastPathComponent,
+    kind: "video",
+    machine: "",
+    mime: "video/mp4"
+)
+
+let group = DispatchGroup()
+group.enter()
+Task { @MainActor in
+    defer { group.leave() }
+
+    // 1. Load the video via ReelMediaController (same path as FeedReelMediaStage)
+    let ctrl = ReelMediaController()
+    ctrl.isCardActive = true
+    InboxModel.shared.shown = true
+    InboxModel.shared.muted = true
+
+    let p1 = await ctrl.ensureLoaded(media: media, autoPlay: true, muted: true, loopOnEnd: false)
+    guard let player = p1 else {
+        check(false, "ensureLoaded should return a live AVPlayer for \(videoPath)")
+        return
+    }
+    check(ctrl.player === player, "controller holds the loaded AVPlayer")
+    check(ctrl.isCurrentlyPlaying, "controller starts playing when autoPlay=true")
+    check(player.isMuted == true, "inline player starts muted per InboxModel.shared.muted")
+
+    // 2. Seek to an exact mid-GOP timestamp (4.0s, halfway between 0.0s and 8.17s keyframes)
+    ctrl.seek(toSeconds: 4.0)
+    try? await Task.sleep(for: .milliseconds(120))
+    let tBeforeFs = player.currentTime().seconds
+    check(abs(tBeforeFs - 4.0) < 0.5, "seek(toSeconds:) seeks accurately to ~4.0s (got \(tBeforeFs))")
+
+    // 3. Hand off to FullscreenVideoPresenter: must reuse the EXACT same AVPlayer,
+    //    keep it playing without seeking/restarting, and mark fullscreen active.
+    let idBefore = ObjectIdentifier(player)
+    ctrl.beginFullscreen()
+    check(ctrl.isPresentedFullscreen, "beginFullscreen marks controller as presented fullscreen")
+    check(ctrl.holdCurrentStory, "beginFullscreen holds multi-slide story advancement")
+    check(ctrl.player.map(ObjectIdentifier.init) == idBefore, "shared AVPlayer identity preserved entering fullscreen")
+
+    // 4. Multi-slide video reaching end in fullscreen loops in place instead of advancing story
+    var storyAdvanced = false
+    ctrl.onEnded = { storyAdvanced = true }
+    if let item = player.currentItem {
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        try? await Task.sleep(for: .milliseconds(80))
+    }
+    check(!storyAdvanced, "video ending in fullscreen does NOT advance hidden multi-slide story")
+    check(ctrl.isPlaying, "video ending in fullscreen loops cleanly in place")
+
+    // 5. Simulate scrubbing to 19.5s AND pausing inside fullscreen, then exiting fullscreen
+    player.pause()
+    await player.seek(to: CMTime(seconds: 19.5, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    ctrl.finishFullscreen(wasPlaying: false, resumePlayback: false)
+    check(!ctrl.isPresentedFullscreen, "finishFullscreen clears isPresentedFullscreen")
+    check(ctrl.userPaused, "pausing in fullscreen sets userPaused so syncPlayback won't force-resume")
+    check(!ctrl.isPlaying && player.timeControlStatus == .paused, "feed stays paused after exiting paused fullscreen")
+    check(abs(ctrl.currentTime - 19.5) < 0.05, "feed currentTime immediately syncs to exact fullscreen timestamp 19.5s (got \(ctrl.currentTime))")
+    check(ctrl.player === player, "shared AVPlayer identity preserved exiting fullscreen")
+
+    // 6. Calling prepare(autoPlay: true) after exiting paused fullscreen must respect userPaused
+    ctrl.prepare(media: media, autoPlay: true, muted: true, loopOnEnd: false)
+    check(!ctrl.isPlaying && player.timeControlStatus == .paused, "prepare respects userPaused and does not override paused fullscreen state")
+
+    // 7. Re-entering fullscreen while paused and resuming in fullscreen, then exiting playing
+    ctrl.beginFullscreen()
+    player.play()
+    await player.seek(to: CMTime(seconds: 12.25, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    ctrl.finishFullscreen(wasPlaying: true, resumePlayback: true)
+    check(!ctrl.userPaused, "exiting playing fullscreen clears userPaused")
+    check(ctrl.isPlaying && player.timeControlStatus != .paused, "feed continues playing seamlessly after exiting playing fullscreen")
+    check(abs(ctrl.currentTime - 12.25) < 0.4, "feed currentTime stays synced at ~12.25s (got \(ctrl.currentTime))")
+
+    // 8. In-flight prepare() race: if autoPlay flips to false while loadTask is loading,
+    //    controller must NOT start playing in the background once load finishes.
+    let ctrl2 = ReelMediaController()
+    ctrl2.prepare(media: media, autoPlay: true, muted: true, loopOnEnd: true)
+    ctrl2.prepare(media: media, autoPlay: false, muted: true, loopOnEnd: true)
+    let p2 = await ctrl2.ensureLoaded(media: media, autoPlay: false, muted: true, loopOnEnd: true)
+    check(p2 != nil, "second controller loads cleanly without canceling in-flight load")
+    check(!ctrl2.isPlaying && (p2?.timeControlStatus == .paused), "in-flight loadTask honors updated autoPlay=false instead of stale true")
+
+    ctrl.teardown()
+    ctrl2.teardown()
+}
+
+while group.wait(timeout: .now() + 0.02) == .timedOut {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+}
+exit(fails == 0 ? 0 : 1)

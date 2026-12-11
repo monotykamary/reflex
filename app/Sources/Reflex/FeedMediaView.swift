@@ -66,19 +66,36 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
     static let shared = FullscreenVideoPresenter()
 
     private var window: FullscreenMediaWindow?
-    private var player: AVPlayer?
-    private var onClose: ((Double) -> Void)?
+    private weak var playerView: AVPlayerView?
+    private weak var controller: ReelMediaController?
+    private var muteObservation: NSKeyValueObservation?
+    private var userToggledMute = false
     private var savedPresentationOptions: NSApplication.PresentationOptions?
 
-    func present(url: URL, title: String, startSeconds: Double, muted: Bool, onClose: @escaping (Double) -> Void) {
-        dismiss()
-        self.onClose = onClose
-        let p = AVPlayer(url: url)
-        p.isMuted = muted
-        if startSeconds > 0.1 {
-            p.seek(to: CMTime(seconds: startSeconds, preferredTimescale: 600))
+    var isPresenting: Bool { window != nil }
+
+    func present(controller: ReelMediaController, title: String) {
+        if self.controller === controller, let w = window {
+            w.makeKeyAndOrderFront(nil)
+            return
         }
-        self.player = p
+        dismiss()
+        guard let p = controller.player else { return }
+
+        let wasPlaying = controller.isCurrentlyPlaying
+        self.controller = controller
+        self.userToggledMute = false
+
+        // Hand the existing AVPlayer directly to the fullscreen AVPlayerView so
+        // frame position, buffer, loop observer, and playback state stay 100% synced.
+        controller.beginFullscreen()
+        p.isMuted = false
+        muteObservation = p.observe(\.isMuted, options: [.old, .new]) { [weak self] _, change in
+            guard change.oldValue != change.newValue else { return }
+            Task { @MainActor [weak self] in
+                self?.userToggledMute = true
+            }
+        }
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -97,14 +114,27 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         w.delegate = self
         w.onEscape = { [weak self] in self?.dismiss() }
-        w.onSpace = { [weak p] in
+        w.onSpace = { [weak p, weak controller] in
             guard let p else { return }
-            if p.rate > 0.01 { p.pause() } else { p.play() }
+            if p.timeControlStatus != .paused || p.rate > 0.01 {
+                p.pause()
+            } else {
+                p.play()
+            }
+            controller?.syncFromPlayer()
+        }
+        w.onMuteToggle = { [weak p] in
+            guard let p else { return }
+            p.isMuted.toggle()
         }
 
-        let root = FullscreenVideoSheet(player: p, title: title, topInset: topInset) { [weak self] in
-            self?.dismiss()
-        }
+        let root = FullscreenVideoSheet(
+            player: p,
+            title: title,
+            topInset: topInset,
+            onViewReady: { [weak self] pv in self?.playerView = pv },
+            close: { [weak self] in self?.dismiss() }
+        )
         w.contentView = NSHostingView(rootView: root)
         w.setFrame(frame, display: true)
         self.window = w
@@ -114,29 +144,65 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
         InboxModel.shared.videoFullScreen = true
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
-        p.play()
+
+        // Preserve exact play/pause state from the feed (playing stays playing;
+        // paused stays paused on the exact same frame).
+        if wasPlaying {
+            if p.timeControlStatus == .paused { p.play() }
+        } else {
+            if p.timeControlStatus != .paused { p.pause() }
+        }
+        controller.syncFromPlayer()
+    }
+
+    func dismissIfPresenting(_ ctrl: ReelMediaController) {
+        if controller === ctrl {
+            dismiss()
+        }
     }
 
     func dismiss() {
-        let resumeAt = player?.currentTime().seconds ?? 0
-        let cb = onClose
-        onClose = nil
-        player?.pause()
-        player = nil
+        let ctrl = controller
+        let p = ctrl?.player
+        let wasPlaying = p.map { $0.timeControlStatus != .paused || $0.rate > 0.01 } ?? false
+        let endMuted = p?.isMuted ?? false
+        let toggledMute = userToggledMute
+        muteObservation?.invalidate()
+        muteObservation = nil
+        userToggledMute = false
+        controller = nil
+
+        // Detach AVPlayerView before tearing down the window so AVKit cannot pause
+        // or contend with the inline feed AVPlayerLayer when handing the player back.
+        playerView?.player = nil
+        playerView = nil
         if let w = window {
             window = nil
             w.delegate = nil
+            w.contentView = nil
             w.orderOut(nil)
         }
         if let saved = savedPresentationOptions {
             savedPresentationOptions = nil
             NSApp.presentationOptions = saved
         }
+
+        if let p {
+            if toggledMute {
+                InboxModel.shared.muted = endMuted
+                p.isMuted = endMuted
+            } else {
+                p.isMuted = InboxModel.shared.muted
+            }
+        }
+
+        if let ctrl {
+            let shouldResume = wasPlaying && ctrl.isCardActive && InboxModel.shared.shown
+            ctrl.finishFullscreen(wasPlaying: wasPlaying, resumePlayback: shouldResume)
+        }
+
         if InboxModel.shared.videoFullScreen {
             InboxModel.shared.videoFullScreen = false
-        }
-        if let cb, resumeAt.isFinite {
-            cb(resumeAt)
         }
     }
 
@@ -148,6 +214,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
 private final class FullscreenMediaWindow: NSWindow {
     var onEscape: (() -> Void)?
     var onSpace: (() -> Void)?
+    var onMuteToggle: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -168,6 +235,18 @@ private final class FullscreenMediaWindow: NSWindow {
             onSpace?()
             return
         }
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "f":
+                onEscape?()
+                return
+            case "m":
+                onMuteToggle?()
+                return
+            default:
+                break
+            }
+        }
         super.keyDown(with: event)
     }
 }
@@ -176,12 +255,13 @@ private struct FullscreenVideoSheet: View {
     let player: AVPlayer
     let title: String
     let topInset: CGFloat
+    var onViewReady: ((AVPlayerView) -> Void)? = nil
     let close: () -> Void
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            FullscreenAVPlayerRepresentable(player: player)
+            FullscreenAVPlayerRepresentable(player: player, onViewReady: onViewReady)
                 .ignoresSafeArea()
             HStack(spacing: 10) {
                 Text(title)
@@ -214,6 +294,7 @@ private struct FullscreenVideoSheet: View {
 
 private struct FullscreenAVPlayerRepresentable: NSViewRepresentable {
     let player: AVPlayer
+    var onViewReady: ((AVPlayerView) -> Void)? = nil
 
     func makeNSView(context: Context) -> AVPlayerView {
         let v = AVPlayerView()
@@ -221,11 +302,17 @@ private struct FullscreenAVPlayerRepresentable: NSViewRepresentable {
         v.showsFullScreenToggleButton = false
         v.videoGravity = .resizeAspect
         v.player = player
+        onViewReady?(v)
         return v
     }
 
     func updateNSView(_ v: AVPlayerView, context: Context) {
         if v.player !== player { v.player = player }
+        onViewReady?(v)
+    }
+
+    static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) {
+        v.player = nil
     }
 }
 
@@ -240,15 +327,28 @@ final class ReelMediaController: ObservableObject {
     @Published var isPortraitVideo = false
     @Published var failed = false
     @Published var isLoading = false
+    @Published var isPresentedFullscreen = false
 
     private(set) var loadedMediaId: String?
     private(set) var loadedURL: URL?
     private(set) var loadedKind: String = ""
+    private(set) var userPaused = false
+    var isCardActive = false
     var onEnded: (() -> Void)?
     var holdCurrentStory: Bool = false
+    private var desiredAutoPlay = false
+    private var desiredMuted = true
+    private var loopOnEnd = true
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
+
+    var isCurrentlyPlaying: Bool {
+        if let p = player {
+            return p.timeControlStatus != .paused || p.rate > 0.01
+        }
+        return isPlaying
+    }
 
     var progress: Double {
         guard duration.isFinite, duration > 0.05 else { return 0 }
@@ -266,23 +366,39 @@ final class ReelMediaController: ObservableObject {
     }
 
     func prepare(media: FeedMediaInfo, autoPlay: Bool, muted: Bool, loopOnEnd: Bool = true) {
+        self.desiredAutoPlay = autoPlay
+        self.desiredMuted = muted
+        self.loopOnEnd = loopOnEnd
         if loadedMediaId == media.id, let p = player {
-            p.isMuted = muted
-            if autoPlay && media.kind == "video" {
-                play()
-            } else if !autoPlay {
-                pause()
+            if !isPresentedFullscreen {
+                p.isMuted = muted
+                if autoPlay && media.kind == "video" && !userPaused {
+                    play()
+                } else if !autoPlay {
+                    pause()
+                }
             }
+            return
+        }
+        if loadedMediaId == media.id, loadTask != nil {
             return
         }
         teardown()
         loadedMediaId = media.id
         loadedKind = media.kind
+        desiredAutoPlay = autoPlay
+        desiredMuted = muted
+        self.loopOnEnd = loopOnEnd
         isLoading = true
         failed = false
 
         loadTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.loadedMediaId == media.id {
+                    self.loadTask = nil
+                }
+            }
             let url = await MediaCache.shared.resolvePlayableURL(media)
             guard !Task.isCancelled, self.loadedMediaId == media.id else { return }
             self.isLoading = false
@@ -293,7 +409,7 @@ final class ReelMediaController: ObservableObject {
             self.loadedURL = url
             let item = AVPlayerItem(url: url)
             let p = AVPlayer(playerItem: item)
-            p.isMuted = muted
+            p.isMuted = self.isPresentedFullscreen ? false : self.desiredMuted
             p.actionAtItemEnd = .none
             self.player = p
 
@@ -319,65 +435,123 @@ final class ReelMediaController: ObservableObject {
                 queue: .main
             ) { [weak self] t in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.player === p else { return }
                     let secs = t.seconds
                     if secs.isFinite && secs >= 0 { self.currentTime = secs }
                     if let d = p.currentItem?.duration.seconds, d.isFinite && d > 0 {
                         self.duration = d
                     }
-                    self.isPlaying = p.rate > 0.01
+                    self.isPlaying = p.timeControlStatus != .paused || p.rate > 0.01
                 }
             }
 
-            let shouldLoop = media.kind == "video" && loopOnEnd
             self.endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
+                forName: AVPlayerItem.didPlayToEndTimeNotification,
                 object: item,
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, let pl = self.player else { return }
-                    pl.seek(to: .zero)
-                    if shouldLoop || (self.holdCurrentStory && self.loadedKind == "video") {
+                    guard let self, let pl = self.player, pl === p else { return }
+                    pl.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                    self.currentTime = 0
+                    let shouldLoop = self.loadedKind == "video" && (self.loopOnEnd || self.isPresentedFullscreen || self.holdCurrentStory)
+                    if shouldLoop {
                         pl.play()
                         self.isPlaying = true
                     } else if self.holdCurrentStory {
                         pl.pause()
                         self.isPlaying = false
-                        self.currentTime = 0
                     } else {
                         pl.pause()
                         self.isPlaying = false
-                        self.currentTime = 0
                         self.onEnded?()
                     }
                 }
             }
 
-            if autoPlay && media.kind == "video" {
-                p.play()
-                self.isPlaying = true
+            if !self.isPresentedFullscreen {
+                p.isMuted = self.desiredMuted
+                if self.desiredAutoPlay && media.kind == "video" && !self.userPaused {
+                    p.play()
+                    self.isPlaying = true
+                } else {
+                    p.pause()
+                    self.isPlaying = false
+                }
             }
         }
     }
 
+    func ensureLoaded(media: FeedMediaInfo, autoPlay: Bool, muted: Bool, loopOnEnd: Bool = true) async -> AVPlayer? {
+        if loadedMediaId != media.id || (player == nil && loadTask == nil) {
+            prepare(media: media, autoPlay: autoPlay, muted: muted, loopOnEnd: loopOnEnd)
+        }
+        if let task = loadTask {
+            await task.value
+        }
+        guard loadedMediaId == media.id else { return nil }
+        return player
+    }
+
+    func beginFullscreen() {
+        isPresentedFullscreen = true
+        holdCurrentStory = true
+    }
+
+    func finishFullscreen(wasPlaying: Bool, resumePlayback: Bool) {
+        isPresentedFullscreen = false
+        userPaused = !wasPlaying
+        desiredAutoPlay = resumePlayback
+        if let p = player {
+            if resumePlayback {
+                if p.timeControlStatus == .paused { p.play() }
+                isPlaying = true
+            } else {
+                p.pause()
+                isPlaying = false
+            }
+        } else {
+            isPlaying = false
+        }
+        syncFromPlayer()
+    }
+
+    func syncFromPlayer() {
+        guard let p = player else { return }
+        let secs = p.currentTime().seconds
+        if secs.isFinite && secs >= 0 { currentTime = secs }
+        if let d = p.currentItem?.duration.seconds, d.isFinite && d > 0 {
+            duration = d
+        }
+        isPlaying = p.timeControlStatus != .paused || p.rate > 0.01
+    }
+
+    func clearUserPause() {
+        userPaused = false
+    }
+
     func play() {
+        desiredAutoPlay = true
         guard let p = player else { return }
         p.play()
         isPlaying = true
     }
 
     func pause() {
+        desiredAutoPlay = false
         player?.pause()
         isPlaying = false
     }
 
     func togglePlay() {
-        if isPlaying {
+        if isCurrentlyPlaying {
+            userPaused = true
             pause()
         } else {
+            userPaused = false
             if loadedKind == "audio" {
                 InboxModel.shared.muted = false
+                desiredMuted = false
                 player?.isMuted = false
             }
             play()
@@ -385,7 +559,10 @@ final class ReelMediaController: ObservableObject {
     }
 
     func setMuted(_ muted: Bool) {
-        player?.isMuted = muted
+        desiredMuted = muted
+        if !isPresentedFullscreen {
+            player?.isMuted = muted
+        }
     }
 
     func seek(toFraction f: Double) {
@@ -399,10 +576,13 @@ final class ReelMediaController: ObservableObject {
     func seek(toSeconds secs: Double) {
         guard let p = player, secs.isFinite, secs >= 0 else { return }
         currentTime = secs
-        p.seek(to: CMTime(seconds: secs, preferredTimescale: 600))
+        p.seek(to: CMTime(seconds: secs, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func teardown() {
+        if isPresentedFullscreen {
+            FullscreenVideoPresenter.shared.dismissIfPresenting(self)
+        }
         loadTask?.cancel()
         loadTask = nil
         if let obs = timeObserver, let p = player {
@@ -416,6 +596,9 @@ final class ReelMediaController: ObservableObject {
         player?.pause()
         player = nil
         isPlaying = false
+        isPresentedFullscreen = false
+        userPaused = false
+        desiredAutoPlay = false
         currentTime = 0
         duration = 0
         isPortraitVideo = false
@@ -524,11 +707,19 @@ struct FeedReelMediaStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: slideIndex, initial: true) { _, _ in
             imageProgress = 0
+            controller.clearUserPause()
             syncPlayback()
         }
-        .onChange(of: isActive) { _, _ in syncPlayback() }
-        .onChange(of: paused, initial: true) { _, p in controller.holdCurrentStory = p }
-        .onChange(of: inbox.shown) { _, _ in syncPlayback() }
+        .onChange(of: isActive, initial: true) { _, active in
+            controller.isCardActive = active
+            if !active { controller.clearUserPause() }
+            syncPlayback()
+        }
+        .onChange(of: paused, initial: true) { _, p in controller.holdCurrentStory = p || controller.isPresentedFullscreen }
+        .onChange(of: inbox.shown) { _, shown in
+            if !shown { controller.clearUserPause() }
+            syncPlayback()
+        }
         .onChange(of: inbox.videoFullScreen) { _, _ in syncPlayback() }
         .onChange(of: inbox.muted) { _, m in controller.setMuted(m) }
         .onChange(of: media.count) { _, count in
@@ -560,28 +751,32 @@ struct FeedReelMediaStage: View {
     }
 
     private func advanceStory() {
-        guard media.count > 1, !paused else { return }
+        guard media.count > 1, !paused, !controller.isPresentedFullscreen else { return }
         withAnimation(Motion.micro) {
             slideIndex = (slideIndex + 1) % media.count
         }
     }
 
     private func syncPlayback() {
+        controller.isCardActive = isActive
         guard let item = current else {
             controller.teardown()
             return
         }
-        controller.holdCurrentStory = paused
+        controller.holdCurrentStory = paused || controller.isPresentedFullscreen
         controller.onEnded = media.count > 1 ? { advanceStory() } : nil
         if item.kind == "video" || item.kind == "audio" {
-            let shouldAutoPlay = isActive && inbox.shown && !inbox.videoFullScreen && item.kind == "video"
+            if controller.isPresentedFullscreen && controller.loadedMediaId == item.id {
+                return
+            }
+            let shouldAutoPlay = isActive && inbox.shown && !inbox.videoFullScreen && item.kind == "video" && !controller.userPaused
             controller.prepare(
                 media: item,
                 autoPlay: shouldAutoPlay,
                 muted: inbox.muted,
                 loopOnEnd: media.count <= 1
             )
-            if !isActive || !inbox.shown || inbox.videoFullScreen {
+            if !isActive || !inbox.shown || inbox.videoFullScreen || controller.userPaused {
                 controller.pause()
             }
         } else {
@@ -709,7 +904,10 @@ private struct ReelVideoCanvas: View {
     var body: some View {
         ZStack {
             if let player = controller.player {
-                PassthroughPlayerLayerView(player: player, fill: controller.isPortraitVideo)
+                PassthroughPlayerLayerView(
+                    player: controller.isPresentedFullscreen ? nil : player,
+                    fill: controller.isPortraitVideo
+                )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -857,7 +1055,7 @@ private struct ReelAudioCanvas: View {
 /// Pure AVPlayerLayer NSView that forwards scrollWheel events straight to the
 /// enclosing SwiftUI vertical paging ScrollView so doomscrolling never stalls on video.
 private struct PassthroughPlayerLayerView: NSViewRepresentable {
-    let player: AVPlayer
+    let player: AVPlayer?
     let fill: Bool
 
     func makeNSView(context: Context) -> PlayerLayerHostView {
