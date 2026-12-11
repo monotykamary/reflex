@@ -1285,6 +1285,7 @@ private struct FeedReelCard: View {
 
             if !displayTitle.isEmpty {
                 Text(FeedMarkdown.inline(displayTitle, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: isCinema))
+                    .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
                     .lineSpacing(2)
                     .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1308,6 +1309,7 @@ private struct FeedReelCard: View {
                     }
                 } else {
                     Text(FeedMarkdown.compactPreview(post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
+                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
                         .lineSpacing(2)
                         .shadow(color: isCinema ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
                         .lineLimit(3)
@@ -1627,6 +1629,7 @@ private struct FeedReelCard: View {
 
                 if !r.body.isEmpty {
                     Text(FeedMarkdown.inline(r.body, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark))
+                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -2066,6 +2069,7 @@ private struct LivePromptReelCard: View {
 
                         if !item.title.isEmpty {
                             Text(FeedMarkdown.inline(item.title, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: scheme == .dark))
+                                .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 2)
