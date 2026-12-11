@@ -259,6 +259,8 @@
   )
 
   // For You Feed state
+  const FEED_POS_KEY = 'reflex.feed.pos'
+  const VALID_FEED_SUBTABS = new Set(['forYou', 'all', 'resolved'])
   let feedData = null
   let feedLoading = false
   let lastFeedRev = -1
@@ -273,6 +275,11 @@
   let feedMuted = true
   let feedHudHidden = false
   let feedActiveReelId = ''
+  let feedActiveReelByTab = {forYou: '', all: '', resolved: ''}
+  let feedNeedsScrollRestore = false
+  let feedScrollRestoreUntil = 0
+  let feedScrollRestoreTimers = []
+  let feedScrollSettleTimer = null
   let feedObserver = null
   let feedStoryTimer = null
   let feedFullscreen = null // {vid, reelId, postId, slideIdx, entered, wasPlaying}
@@ -280,6 +287,58 @@
   let feedFsPendingTimer = null
   let feedFsRestoreTimers = []
   let feedRenderDeferredAfterFs = false
+
+  function loadFeedPosition() {
+    try {
+      const raw = store.get(FEED_POS_KEY, '')
+      if (!raw) return
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object') return
+      if (VALID_FEED_SUBTABS.has(parsed.subTab)) feedSubTab = parsed.subTab
+      if (parsed.reels && typeof parsed.reels === 'object') {
+        for (const tab of VALID_FEED_SUBTABS) {
+          if (typeof parsed.reels[tab] === 'string') feedActiveReelByTab[tab] = parsed.reels[tab]
+        }
+      }
+      if (parsed.slides && typeof parsed.slides === 'object') {
+        for (const [pid, idx] of Object.entries(parsed.slides)) {
+          if (typeof idx === 'number' && Number.isFinite(idx) && idx > 0) feedCarouselIdx.set(pid, Math.floor(idx))
+        }
+      }
+      feedActiveReelId = feedActiveReelByTab[feedSubTab] || ''
+      feedNeedsScrollRestore = Boolean(feedActiveReelId)
+    } catch {}
+  }
+
+  function saveFeedPosition() {
+    try {
+      const slides = {}
+      let kept = 0
+      for (const [pid, idx] of feedCarouselIdx.entries()) {
+        if (idx > 0 && kept < 80) {
+          slides[pid] = idx
+          kept++
+        }
+      }
+      store.set(
+        FEED_POS_KEY,
+        JSON.stringify({
+          subTab: feedSubTab,
+          reels: feedActiveReelByTab,
+          slides,
+        }),
+      )
+    } catch {}
+  }
+
+  function recordActiveFeedReel(reelId) {
+    if (!reelId) return
+    feedActiveReelId = reelId
+    feedActiveReelByTab[feedSubTab] = reelId
+    saveFeedPosition()
+  }
+
+  loadFeedPosition()
 
   // Desktops (Voxl) state
   let desktops = []
@@ -3230,13 +3289,42 @@
     }
   }
 
+  function reelOffsetInTrack(track, reel) {
+    if (!track || !reel || typeof reel.offsetTop !== 'number') return null
+    const base = reel.offsetParent && reel.offsetParent !== track && typeof track.offsetTop === 'number' ? track.offsetTop : 0
+    return Math.max(0, reel.offsetTop - base)
+  }
+
+  function detectVisibleReelId(track) {
+    if (!track || typeof track.querySelectorAll !== 'function') return ''
+    const reels = Array.from(track.querySelectorAll('.reel'))
+    if (!reels.length) return ''
+    const top = track.scrollTop || 0
+    const h = track.clientHeight || 0
+    if (h <= 0) return ''
+    let bestId = ''
+    let bestDist = Infinity
+    for (const r of reels) {
+      const rid = r.dataset?.reelId
+      const rTop = reelOffsetInTrack(track, r)
+      if (!rid || rTop === null) continue
+      const dist = Math.abs(rTop - top)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestId = rid
+      }
+    }
+    return bestId
+  }
+
   function alignTrackToActiveReel(track) {
-    if (!track || !feedActiveReelId) return
+    if (!track || !feedActiveReelId) return false
     const reels = Array.from(track.querySelectorAll?.('.reel') || [])
     const target = reels.find((r) => r.dataset?.reelId === feedActiveReelId)
-    if (!target) return
-    if (typeof target.offsetTop === 'number') {
-      track.scrollTop = target.offsetTop
+    if (!target) return false
+    const top = reelOffsetInTrack(track, target)
+    if (top !== null) {
+      track.scrollTop = top
     } else {
       target.scrollIntoView?.({behavior: 'auto', block: 'start'})
     }
@@ -3247,6 +3335,46 @@
       const w = car?.clientWidth || 0
       if (car && w > 0) car.scrollLeft = savedSlide * w
     }
+    return true
+  }
+
+  function cancelFeedScrollRestore() {
+    feedScrollRestoreUntil = 0
+    while (feedScrollRestoreTimers.length) {
+      clearTimeout(feedScrollRestoreTimers.pop())
+    }
+  }
+
+  function restoreFeedScrollPosition(track) {
+    if (!track) return false
+    const wantedId = feedActiveReelId || feedActiveReelByTab[feedSubTab] || ''
+    if (!wantedId) {
+      feedNeedsScrollRestore = false
+      return false
+    }
+    const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+    if (!reels.length) return false
+    const target = reels.find((r) => r.dataset?.reelId === wantedId)
+    if (!target) {
+      if (feedData) feedNeedsScrollRestore = false
+      return false
+    }
+    feedActiveReelId = wantedId
+    feedActiveReelByTab[feedSubTab] = wantedId
+    feedNeedsScrollRestore = false
+    cancelFeedScrollRestore()
+    feedScrollRestoreUntil = Date.now() + 450
+    alignTrackToActiveReel(track)
+    const alignAgain = () => {
+      if (activeTab !== 'feed' || isActiveFeedVideoFullscreen() || !feedScrollRestoreUntil) return
+      const liveTrack = $('shell')?.querySelector?.('#feedTrack')
+      if (!liveTrack) return
+      if (feedActiveReelId === wantedId) alignTrackToActiveReel(liveTrack)
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(alignAgain)
+    feedScrollRestoreTimers.push(setTimeout(alignAgain, 120))
+    feedScrollRestoreTimers.push(setTimeout(alignAgain, 280))
+    return true
   }
 
   function lockFeedVideoFullscreen(vid, reel, slideIdx, entered = false) {
@@ -3257,7 +3385,7 @@
     const resolvedSlideIdx = Number.isFinite(slideIdx)
       ? slideIdx
       : Number(vid.closest?.('.feed-slide')?.dataset?.slideIdx ?? (postId ? feedCarouselIdx.get(postId) || 0 : 0))
-    if (reelId) feedActiveReelId = reelId
+    if (reelId) recordActiveFeedReel(reelId)
     if (postId) feedCarouselIdx.set(postId, resolvedSlideIdx)
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
@@ -3442,7 +3570,10 @@
     const prevSlideIdx = reel.dataset.activeSlideIdx !== undefined ? Number(reel.dataset.activeSlideIdx) : -1
     const slideChanged = prevSlideIdx !== clamped
     reel.dataset.activeSlideIdx = String(clamped)
-    if (postId) feedCarouselIdx.set(postId, clamped)
+    if (postId) {
+      feedCarouselIdx.set(postId, clamped)
+      if (slideChanged && prevSlideIdx >= 0) saveFeedPosition()
+    }
     const active = slides[clamped]
     const kind = active?.dataset?.slideKind || 'image'
     const label = active?.dataset?.slideLabel || ''
@@ -3796,6 +3927,7 @@
     }
     if (!feedActiveReelId || !reels.some((r) => r.dataset.reelId === feedActiveReelId)) {
       feedActiveReelId = reels[0].dataset.reelId || ''
+      if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
     }
     const posEl = track.parentElement?.querySelector?.('#feedPos')
     const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
@@ -3835,13 +3967,32 @@
         if (!isActiveFeedVideoFullscreen() && feedFullscreenGraceUntil) {
           cancelFeedFullscreenGrace()
         }
+        if (feedScrollRestoreUntil) {
+          cancelFeedScrollRestore()
+        }
       }
       track.addEventListener?.('touchstart', onUserScrollIntent, {passive: true})
       track.addEventListener?.('wheel', onUserScrollIntent, {passive: true})
+      track.addEventListener?.(
+        'scroll',
+        () => {
+          if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+          clearTimeout(feedScrollSettleTimer)
+          feedScrollSettleTimer = setTimeout(() => {
+            if (activeTab !== 'feed' || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+            const visId = detectVisibleReelId(track)
+            if (visId && visId !== feedActiveReelId) {
+              recordActiveFeedReel(visId)
+              updateFeedPlayback(track)
+            }
+          }, 120)
+        },
+        {passive: true},
+      )
     }
     feedObserver = new IntersectionObserver(
       (entries) => {
-        if (isFeedVideoFullscreen()) return
+        if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
         let best = null
         for (const e of entries) {
           if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) {
@@ -3849,7 +4000,7 @@
           }
         }
         if (best?.target?.dataset?.reelId && best.target.dataset.reelId !== feedActiveReelId) {
-          feedActiveReelId = best.target.dataset.reelId
+          recordActiveFeedReel(best.target.dataset.reelId)
           updateFeedPlayback(track)
         }
       },
@@ -3861,6 +4012,16 @@
   }
 
   function teardownFeed() {
+    if (feedMounted) {
+      const liveTrack = $('shell')?.querySelector?.('#feedTrack')
+      if (liveTrack && !isFeedVideoFullscreen() && Date.now() >= feedScrollRestoreUntil) {
+        const visId = detectVisibleReelId(liveTrack)
+        if (visId) recordActiveFeedReel(visId)
+        else saveFeedPosition()
+      } else {
+        saveFeedPosition()
+      }
+    }
     feedMounted = false
     feedHudHidden = false
     feedRepliesOpen.clear()
@@ -3868,7 +4029,10 @@
     feedStoryTimer = null
     clearTimeout(feedFsPendingTimer)
     feedFsPendingTimer = null
+    clearTimeout(feedScrollSettleTimer)
+    feedScrollSettleTimer = null
     cancelFeedFullscreenGrace()
+    cancelFeedScrollRestore()
     feedFullscreen = null
     feedRenderDeferredAfterFs = false
     if (feedObserver) {
@@ -3886,6 +4050,7 @@
   function stepReel(delta) {
     if (isActiveFeedVideoFullscreen()) return
     cancelFeedFullscreenGrace()
+    cancelFeedScrollRestore()
     const track = $('shell')?.querySelector?.('#feedTrack')
     if (!track) return
     const reels = Array.from(track.querySelectorAll('.reel'))
@@ -3894,7 +4059,7 @@
     const nextIdx = Math.max(0, Math.min(reels.length - 1, curIdx + delta))
     const target = reels[nextIdx]
     if (target) {
-      feedActiveReelId = target.dataset.reelId || ''
+      recordActiveFeedReel(target.dataset.reelId || '')
       target.scrollIntoView?.({behavior: 'smooth', block: 'start'})
       updateFeedPlayback(track)
     }
@@ -3946,6 +4111,7 @@
       if (liveTrack) {
         liveTrack.dataset.emptySig = emptyHtml
         for (const r of liveTrack.querySelectorAll?.('.reel') || []) bindReelInteractions(r)
+        if (feedNeedsScrollRestore || feedActiveReelId) restoreFeedScrollPosition(liveTrack)
         setupFeedObserver(liveTrack)
         updateFeedPlayback(liveTrack)
       }
@@ -4054,7 +4220,11 @@
     })
 
     if (topologyChanged) {
+      if (feedNeedsScrollRestore) restoreFeedScrollPosition(track)
       setupFeedObserver(track)
+      updateFeedPlayback(track)
+    } else if (feedNeedsScrollRestore) {
+      restoreFeedScrollPosition(track)
       updateFeedPlayback(track)
     }
   }
@@ -4105,7 +4275,9 @@
     activeTab = next
     clearInterval(desktopListTimer)
     if (next === 'feed') {
-      void refreshFeed()
+      feedActiveReelId = feedActiveReelByTab[feedSubTab] || feedActiveReelId || ''
+      feedNeedsScrollRestore = Boolean(feedActiveReelId)
+      void refreshFeed(Boolean(feedData))
     } else if (next === 'desktops') {
       void refreshDesktops()
       desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
@@ -4152,6 +4324,9 @@
       },
       onScrollStateChange: (up) => {
         $('jumpBottom').hidden = !up
+      },
+      onRequestKeyboard: () => {
+        if (openPane && !oskOpen) setOskOpen(true)
       },
     })
     return termCtrl
@@ -5843,11 +6018,43 @@
     }
     const fSub = target.closest('[data-feed-subtab]')
     if (fSub) {
-      feedSubTab = fSub.dataset.feedSubtab
-      feedActiveReelId = ''
+      const nextSub = fSub.dataset.feedSubtab
+      if (!VALID_FEED_SUBTABS.has(nextSub)) return
+      const prevTrack = $('shell')?.querySelector?.('#feedTrack')
+      if (nextSub === feedSubTab) {
+        cancelFeedScrollRestore()
+        feedNeedsScrollRestore = false
+        feedActiveReelId = ''
+        feedActiveReelByTab[feedSubTab] = ''
+        saveFeedPosition()
+        if (prevTrack) {
+          if (typeof prevTrack.scrollTo === 'function') prevTrack.scrollTo({top: 0, behavior: 'smooth'})
+          else prevTrack.scrollTop = 0
+          updateFeedPlayback(prevTrack)
+        }
+        return
+      }
+      if (prevTrack && !isFeedVideoFullscreen() && Date.now() >= feedScrollRestoreUntil) {
+        const visId = detectVisibleReelId(prevTrack)
+        if (visId) feedActiveReelByTab[feedSubTab] = visId
+        else if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
+      } else if (feedActiveReelId) {
+        feedActiveReelByTab[feedSubTab] = feedActiveReelId
+      }
+      feedSubTab = nextSub
+      feedActiveReelId = feedActiveReelByTab[feedSubTab] || ''
+      feedNeedsScrollRestore = Boolean(feedActiveReelId)
+      saveFeedPosition()
+      if (prevTrack && !feedActiveReelId) {
+        cancelFeedScrollRestore()
+        prevTrack.scrollTop = 0
+      }
       render(true)
       const track = $('shell')?.querySelector?.('#feedTrack')
-      if (track) track.scrollTop = 0
+      if (track && !feedActiveReelId) {
+        track.scrollTop = 0
+        updateFeedPlayback(track)
+      }
       return
     }
     const fStep = target.closest('[data-reel-step]')

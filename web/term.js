@@ -128,6 +128,7 @@
       this.onToast = opts.onToast || (() => {})
       this.onFontSizeChange = opts.onFontSizeChange || (() => {})
       this.onScrollStateChange = opts.onScrollStateChange || (() => {})
+      this.onRequestKeyboard = opts.onRequestKeyboard || (() => {})
       this.getToken = opts.getToken || (() => '')
       this.getThemeTuple = opts.getThemeTuple
 
@@ -901,6 +902,16 @@
       return null
     }
 
+    _isEditorCell(col, row) {
+      const findRange = window.ReflexOptimisticEcho?.findTuiEditorRange
+      if (typeof findRange !== 'function') return false
+      const screen = this._readEchoScreen()
+      if (!screen) return false
+      const range = findRange(screen)
+      if (!range) return false
+      return row >= range.top && row <= range.bottom
+    }
+
     _usesAltOrMouse() {
       const buf = this.term?.buffer?.active
       const modes = this.term?.modes
@@ -1102,10 +1113,16 @@
           const url = this._urlAtCell(col, row)
           if (url) {
             window.open(url, '_blank', 'noopener,noreferrer')
-          } else if (this.term?.modes?.mouseTrackingMode && this.term.modes.mouseTrackingMode !== 'none') {
-            this.sendInput(`\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`)
-          } else if (this.term.hasSelection()) {
-            this.term.clearSelection()
+          } else {
+            const inEditor = this._isEditorCell(col, row)
+            if (this.term?.modes?.mouseTrackingMode && this.term.modes.mouseTrackingMode !== 'none') {
+              this.sendInput(`\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`)
+            } else if (this.term.hasSelection()) {
+              this.term.clearSelection()
+            }
+            if (inEditor) {
+              this.onRequestKeyboard()
+            }
           }
         } else if (!cancelled && g.mode === 'scroll') {
           if (performance.now() - g.lastT < 90) {

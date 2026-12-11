@@ -2887,7 +2887,7 @@ html.feed-mode #feedTop {
   transition: background 0.22s var(--out), border-color 0.22s var(--out), color 0.22s var(--out), opacity 0.22s var(--out), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Progressive disclosure for narrow mobile widths: keep row single-line with consistent edge padding */
+/* Progressive disclosure for narrow mobile widths: keep row single-line with consistent edge padding while keeping tab counts visible */
 @container feed-stage (max-width: 440px) {
   .reel-pos {
     display: none;
@@ -2902,13 +2902,27 @@ html.feed-mode #feedTop {
   }
 }
 
-@container feed-stage (max-width: 385px) {
-  .reel-tabs button[aria-pressed="false"] .cnt {
-    display: none;
+@container feed-stage (max-width: 375px) {
+  .reel-header {
+    gap: 6px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .reel-top-left {
+    gap: 6px;
+  }
+  .reel-tabs button {
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 3px;
+  }
+  .reel-tabs .cnt {
+    font-size: 10px;
   }
 }
 
 .reel-feed {
+  position: relative;
   width: 100%;
   height: 100%;
   overflow-y: auto;

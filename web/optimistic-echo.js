@@ -37,6 +37,8 @@
   const MENU_ROW_RE = /(?:^\s*(?:[│┃║▎▌]\s*)?[❯>▸•›]\s*\d+[.)]\s|\[[yYnN]\/[yYnN]\]\s*$|\([yYnN]\/[yYnN]\)\s*$)/
   const PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%#]|›)\s/
   const ALT_PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%]|›)\s/
+  const TUI_EDITOR_PROMPT_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯›>])(?:\s|$)/
+  const TUI_GLYPH_PROMPT_RE = /^\s*(?:[│┃║▎▌]\s*)?[❯›](?:\s|$)/
   const ACCENT_ROW_RE = /^\s*[┃▎▌]\s/
   const RULE_ROW_RE = /^[\s─━═╌┄▀▄╭╮╰╯┌┐└┘├┤┬┴┼╹╻\-=_]+$/
   const RULE_GLYPH_RE = /[─━═╌┄▀▄]/g
@@ -380,6 +382,197 @@
       const anchor = buildAnchorAt(screen, r, found.col, true, found.kind === 'bg')
       if (anchor) return anchor
     }
+    return null
+  }
+
+  function rowHasMutedPlaceholder(screen, row) {
+    const limit = Math.min(screen.cols, 48)
+    for (let c = 0; c < limit; c++) {
+      const cell = screen.getCell(row, c)
+      if (!isBlank(cell) && isCellMuted(cell)) return true
+    }
+    return false
+  }
+
+  function rowCardBg(screen, row) {
+    const cols = screen.cols
+    if (cols < 6) return null
+    const themeBg = typeof screen.themeBgHex === 'string' ? screen.themeBgHex : null
+    const start = Math.min(2, cols - 1)
+    const end = Math.min(cols - 2, 26)
+    if (end <= start) return null
+    const counts = new Map()
+    let total = 0
+    for (let c = start; c < end; c += 2) {
+      total++
+      const bg = cellBg(screen.getCell(row, c))
+      if (bg && bg !== themeBg) counts.set(bg, (counts.get(bg) || 0) + 1)
+    }
+    if (total === 0) return null
+    let bestBg = null
+    let bestCnt = 0
+    for (const [bg, cnt] of counts.entries()) {
+      if (cnt > bestCnt) {
+        bestBg = bg
+        bestCnt = cnt
+      }
+    }
+    return bestBg && bestCnt >= Math.ceil(total * 0.6) ? bestBg : null
+  }
+
+  function isBorderRuleLine(text) {
+    if (isRuleLine(text)) return true
+    if (!text) return false
+    const glyphs = text.match(RULE_GLYPH_RE)
+    if (!glyphs || glyphs.length < 10) return false
+    const nonSpace = text.replace(/\s+/g, '').length
+    return nonSpace > 0 && glyphs.length / nonSpace >= 0.5
+  }
+
+  // Locate the [top, bottom] row range of the active TUI editor / prompt input box
+  // near the bottom of the screen so mobile taps inside the editor open Code Keys
+  // while taps elsewhere (transcript, scrollback, menus, pagers) stay untouched for
+  // reading, link taps, and text selection/copy.
+  function findTuiEditorRange(screen) {
+    if (!screen || screen.isScrolledUp) return null
+    if (screen.cols < 4 || screen.rows < 2) return null
+    if (screen.isAlternate && looksLikePagerOrEditor(screen)) return null
+
+    const rows = screen.rows
+
+    // 1. Bottom rule-sandwiched TUI input box (Claude Code, Pi, Codex, Agy, Amp):
+    //    bottom horizontal rule within the last 8 rows, paired with an upper rule 2..12 rows above.
+    const bottomScanMin = Math.max(0, rows - 8)
+    for (let bottomRule = rows - 1; bottomRule >= bottomScanMin; bottomRule--) {
+      if (!isBorderRuleLine(screen.getRowText(bottomRule))) continue
+      const topLimit = Math.max(0, bottomRule - 12)
+      let topRule = -1
+      let hasMenu = false
+      let hasPrompt = false
+      let hasCursor = false
+      let hasMuted = false
+      let allBlank = true
+      for (let r = bottomRule - 1; r >= topLimit; r--) {
+        const text = screen.getRowText(r)
+        if (isBorderRuleLine(text)) {
+          topRule = r
+          break
+        }
+        if (MENU_ROW_RE.test(text)) {
+          hasMenu = true
+          break
+        }
+        if (text.trim().length > 0) allBlank = false
+        if (TUI_EDITOR_PROMPT_RE.test(text)) hasPrompt = true
+        if (!screen.cursorHidden && screen.cursorY === r) hasCursor = true
+        if (!hasCursor && findIsolatedCursorCol(screen, r) !== null) hasCursor = true
+        if (!hasMuted && rowHasMutedPlaceholder(screen, r)) hasMuted = true
+      }
+      if (topRule >= 0 && bottomRule - topRule >= 2 && !hasMenu && topRule >= Math.max(0, rows - 18)) {
+        if (hasCursor || hasPrompt || allBlank || hasMuted) {
+          return {top: topRule, bottom: bottomRule}
+        }
+      }
+    }
+
+    // 2. Left-accent or shaded card TUI input box near bottom (OpenCode, Amp, Codex shaded card, Agy).
+    const cardScanMin = Math.max(0, rows - 10)
+    for (let r = rows - 1; r >= cardScanMin; r--) {
+      const text = screen.getRowText(r)
+      if (MENU_ROW_RE.test(text)) continue
+      const isAccent = ACCENT_ROW_RE.test(text)
+      const bg = rowCardBg(screen, r)
+      if (!isAccent && !bg) continue
+      let top = r
+      let bottom = r
+      while (top > Math.max(0, rows - 18) && bottom - top < 11) {
+        const prev = top - 1
+        const prevText = screen.getRowText(prev)
+        if (MENU_ROW_RE.test(prevText) || isRuleLine(prevText)) break
+        const same = isAccent ? ACCENT_ROW_RE.test(prevText) : rowCardBg(screen, prev) === bg
+        if (!same) break
+        top = prev
+      }
+      let hasMenu = false
+      let hasSignal = false
+      for (let k = top; k <= bottom; k++) {
+        const kt = screen.getRowText(k)
+        if (MENU_ROW_RE.test(kt)) {
+          hasMenu = true
+          break
+        }
+        if (TUI_EDITOR_PROMPT_RE.test(kt)) hasSignal = true
+        if (!screen.cursorHidden && screen.cursorY === k) hasSignal = true
+        if (!hasSignal && findIsolatedCursorCol(screen, k) !== null) hasSignal = true
+        if (!hasSignal && rowHasMutedPlaceholder(screen, k)) hasSignal = true
+        if (!hasSignal && isAccent && kt.replace(/^\s*[┃▎▌]\s*/, '').trim().length === 0) hasSignal = true
+      }
+      if (!hasMenu && (hasSignal || (isAccent && bottom >= rows - 6))) {
+        return {top, bottom}
+      }
+    }
+
+    // 3. Borderless bottom TUI prompt (e.g. Codex `› ` or Claude `❯ ` without a bottom rule).
+    const promptScanMin = Math.max(0, rows - 8)
+    for (let r = rows - 1; r >= promptScanMin; r--) {
+      const text = screen.getRowText(r)
+      if (MENU_ROW_RE.test(text)) continue
+      if (!TUI_GLYPH_PROMPT_RE.test(text)) continue
+      let top = r
+      if (top > 0 && isRuleLine(screen.getRowText(top - 1))) top -= 1
+      let bottom = r
+      const maxBottom = Math.min(rows - 1, r + 4)
+      while (bottom < maxBottom) {
+        const nextText = screen.getRowText(bottom + 1)
+        if (isRuleLine(nextText)) {
+          bottom += 1
+          break
+        }
+        if (MENU_ROW_RE.test(nextText)) break
+        if (nextText.trim().length === 0) {
+          // Include 1 blank line immediately below a single-line prompt for ergonomic tap height.
+          if (bottom === r) bottom += 1
+          break
+        }
+        if (!screen.cursorHidden && screen.cursorY === bottom + 1) {
+          bottom += 1
+          continue
+        }
+        if (findIsolatedCursorCol(screen, bottom + 1) !== null) {
+          bottom += 1
+          continue
+        }
+        break
+      }
+      return {top, bottom}
+    }
+
+    // 4. Plain shell active prompt line (non-alternate screen with visible hardware cursor).
+    if (!screen.isAlternate && !screen.cursorHidden) {
+      const cy = screen.cursorY
+      if (cy >= 0 && cy < rows) {
+        const curText = screen.getRowText(cy)
+        if (!MENU_ROW_RE.test(curText)) {
+          let top = cy
+          if (!PROMPT_ROW_RE.test(curText)) {
+            for (let up = 1; up <= 3 && cy - up >= 0; up++) {
+              const prev = screen.getRowText(cy - up)
+              if (!prev.trim() || isRuleLine(prev) || MENU_ROW_RE.test(prev)) break
+              if (PROMPT_ROW_RE.test(prev)) {
+                top = cy - up
+                break
+              }
+            }
+          }
+          let bottom = cy
+          if (bottom + 1 < rows && screen.getRowText(bottom + 1).trim().length === 0) {
+            bottom += 1
+          }
+          return {top, bottom}
+        }
+      }
+    }
+
     return null
   }
 
@@ -815,6 +1008,7 @@
   window.ReflexOptimisticEcho = {
     OptimisticEcho,
     findTypingAnchor,
+    findTuiEditorRange,
     isSingleCellPrintable,
     constants: {
       RTT_THRESHOLD_MS,
