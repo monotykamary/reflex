@@ -3968,28 +3968,38 @@ describe('web client runtime boot smoke tests', () => {
     // Boot fetched /api/config
     expect(fetched.some((f) => f.path === '/api/config')).toBe(true)
 
-    // 1. Opening + New inherits agy[tom] default, signed-in profile choices, and defaultMachine=mini
+    // 1. Opening + New inherits defaultMachine=mini; on a remote machine, omits this Mac's local 'tom' profile
+    //    so @mini resolves its own default profile instead of inheriting this Mac's.
     const newBtn = makeStubEl('', 'button')
     newBtn.closest = (sel: string) => (sel === '[data-new-session]' ? newBtn : null)
     for (const fn of docListeners.click ?? []) fn({target: newBtn, stopPropagation() {}})
     await new Promise((r) => setTimeout(r, 30))
 
     expect(fetched.some((f) => f.path === '/api/folders?q=&machine=mini')).toBe(true)
-    expect(newSheetBody.innerHTML).toContain('data-pick-harness="agy[tom]" aria-pressed="true"')
-    expect(newSheetBody.innerHTML).toContain('data-pick-harness="claude[tom]"')
-    expect(newSheetBody.innerHTML).toContain('Start agy[tom] session')
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="agy" aria-pressed="true"')
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="claude"')
+    expect(newSheetBody.innerHTML).toContain('Start agy session on @mini')
     expect(newSheetBody.innerHTML).not.toContain('cursor')
 
-    // Clicking Start sends {cwd, kind: 'agy', profile: 'tom', text} to /api/spawn
+    // Clicking Start on @mini sends bare {cwd, kind: 'agy', text} (no local 'tom' profile)
     nsPrompt.value = 'Fix the keyboard'
     await nsStartBtn.onclick()
     const spawnCall = fetched.find((f) => f.path === '/api/spawn')
     expect(spawnCall?.body).toEqual({
       cwd: 'mini:/Users/me/VCS/reflex',
       kind: 'agy',
-      profile: 'tom',
       text: 'Fix the keyboard',
     })
+
+    // Switching to This Mac ('.') restores this Mac's signed-in profile choices (agy[tom], claude[tom])
+    const pickThisMac = makeStubEl('', 'button')
+    pickThisMac.dataset.pickMachine = '.'
+    pickThisMac.closest = (sel: string) => (sel === '[data-pick-machine]' ? pickThisMac : null)
+    for (const fn of docListeners.click ?? []) fn({target: pickThisMac, stopPropagation() {}})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="agy[tom]" aria-pressed="true"')
+    expect(newSheetBody.innerHTML).toContain('data-pick-harness="claude[tom]"')
+    expect(newSheetBody.innerHTML).toContain('Start agy[tom] session')
 
     // 2. Resume Recent preserves s.profile on /api/resume
     const resumeTabBtn = makeStubEl('', 'button')
@@ -4021,7 +4031,8 @@ describe('web client runtime boot smoke tests', () => {
     expect(askLive.innerHTML).toContain('New session · agy[tom] · reflex')
     expect(askLive.innerHTML).toContain('mini')
 
-    // 4. Explicit /claude @other directives in Ask bar resolve claude's default profile ('tom') & override machine
+    // 4. Explicit /claude @other omits this Mac's local 'tom' profile so @other uses its own default,
+    //    while local /claude @. resolves this Mac's default claude profile ('tom').
     askText.value = '/claude @other fix bug'
     for (const fn of askText._listeners.input ?? []) fn({})
     await new Promise((r) => setTimeout(r, 30))
@@ -4029,8 +4040,18 @@ describe('web client runtime boot smoke tests', () => {
     expect(dirCand?.body).toEqual({
       text: 'fix bug',
       harness: 'claude',
-      profile: 'tom',
       machine: 'other',
+    })
+
+    askText.value = '/claude @. fix bug'
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    const localDirCand = fetched.filter((f) => f.path === '/api/candidates')[2]
+    expect(localDirCand?.body).toEqual({
+      text: 'fix bug',
+      harness: 'claude',
+      profile: 'tom',
+      machine: '.',
     })
   })
 
@@ -4311,11 +4332,13 @@ describe('web client runtime boot smoke tests', () => {
     askText.value = '/cl'
     askText.selectionStart = 3
     for (const fn of askText._listeners.input ?? []) fn({})
-    expect(askLive.innerHTML).toContain('/claude[tom]')
+    expect(askLive.innerHTML).toContain('/claude</span>')
+    expect(askLive.innerHTML).not.toContain('/claude[tom]')
     const tabEv = {key: 'Tab', shiftKey: false, isComposing: false, preventDefault() {}}
     for (const fn of askText._listeners.keydown ?? []) fn(tabEv)
     expect(askText.value).toBe('')
-    expect(askTokens.innerHTML).toContain('/claude[tom]')
+    expect(askTokens.innerHTML).toContain('/claude')
+    expect(askTokens.innerHTML).not.toContain('/claude[tom]')
 
     // 7. Clearing @work chip via × overrides defaultMachine='mini' back to This Mac
     const clearMach = makeStubEl('', 'button')
@@ -4357,11 +4380,11 @@ describe('web client runtime boot smoke tests', () => {
     expect(fetched.some((f) => f.path === '/api/folders?q=&machine=work')).toBe(true)
     expect(newSheetBody.innerHTML).toContain('data-pick-machine="work" aria-pressed="true"')
     expect(newSheetBody.innerHTML).toContain('work:/Users/me/VCS/api')
-    expect(newSheetBody.innerHTML).toContain('Start agy[tom] session on @work')
+    expect(newSheetBody.innerHTML).toContain('Start agy session on @work')
 
     await nsStartBtn.onclick()
     const spawnWork = fetched.filter((f) => f.path === '/api/spawn').at(-1)
-    expect(spawnWork?.body).toMatchObject({cwd: 'work:/Users/me/VCS/api', kind: 'agy', profile: 'tom'})
+    expect(spawnWork?.body).toEqual({cwd: 'work:/Users/me/VCS/api', kind: 'agy', text: ''})
 
     // Switching to This Mac fetches machine=.
     const pickLocal = makeStubEl('', 'button')

@@ -476,3 +476,97 @@ test('GET /api/config refreshes machines from herdr-core, machines/list, agents,
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('remote machine spawns and routes omit this Mac default profile unless explicitly requested', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-remote-prof-'))
+  try {
+    const home = join(dir, 'home')
+    const data = join(dir, 'data')
+    mkdirSync(join(home, '.reflex', 'profiles', 'agy', 'tom'), {recursive: true})
+    mkdirSync(data, {recursive: true})
+    writeFileSync(join(home, '.reflex', 'profiles', 'defaults'), 'agy tom\n')
+    writeFileSync(join(data, 'settings.json'), JSON.stringify({harness: 'agy[tom]', choices: ['agy[tom]', 'claude']}))
+
+    // Pure route helpers: local folder gets agy[tom], remote folder strips local default profile
+    const defaults = {agy: 'tom', claude: 'work'}
+    const remoteFolder: Folder = {path: 'anh-1:/Users/me/VCS/ai-platform-private', name: 'ai-platform-private', desc: 'repo', recent: '', branch: 'main', age: 1, uses: 1}
+    const want: R.Pick = {key: 'f0', bp: 9000, all: [{key: 'f0', bp: 9000}]}
+
+    const dLocal = R.decide('fix bug', home, 'agy[tom]', 6000, [], [folder], undefined, want, defaults)
+    expect(dLocal).toMatchObject({d: 'go', label: 'new agy[tom] in app', action: {type: 'spawn', kind: 'agy', profile: 'tom'}})
+
+    const dRemoteDefault = R.decide('fix bug', home, 'agy[tom]', 6000, [], [remoteFolder], undefined, want, defaults)
+    expect(dRemoteDefault).toMatchObject({d: 'go', label: 'new agy in ai-platform-private', action: {type: 'spawn', kind: 'agy'}})
+    if (dRemoteDefault.d === 'go' && dRemoteDefault.action.type === 'spawn') {
+      expect(dRemoteDefault.action.profile).toBeUndefined()
+    }
+
+    // Explicit bare `/agy` on remote also omits this Mac's default profile so anh-1 resolves its own
+    const dRemoteBareSlash = R.decide('/agy fix bug', home, 'agy[tom]', 6000, [], [remoteFolder], undefined, want, defaults)
+    expect(dRemoteBareSlash).toMatchObject({d: 'go', label: 'new agy in ai-platform-private', action: {type: 'spawn', kind: 'agy'}})
+    if (dRemoteBareSlash.d === 'go' && dRemoteBareSlash.action.type === 'spawn') {
+      expect(dRemoteBareSlash.action.profile).toBeUndefined()
+    }
+
+    // Explicit profile `/agy[mono]` on remote is always honored
+    const dRemoteExplicit = R.decide('/agy[mono] fix bug', home, 'agy[tom]', 6000, [], [remoteFolder], undefined, want, defaults)
+    expect(dRemoteExplicit).toMatchObject({d: 'go', label: 'new agy[mono] in ai-platform-private', action: {type: 'spawn', kind: 'agy', profile: 'mono'}})
+
+    // Daemon HTTP API: /api/spawn & /api/candidates
+    const jev = join(dir, 'jev')
+    writeFileSync(jev, `#!/bin/sh\ncat > /dev/null\necho banner\necho '{"ok":true,"result":{"answers":{"folder":{"choice":"f0","probabilities":{"f0":1.0}}}}}'\n`)
+    chmodSync(jev, 0o755)
+    const cfg: Cfg = {
+      sock: join(dir, 'h.sock'),
+      core: join(dir, 'c.sock'),
+      shell: '/bin/zsh',
+      backend: 'core',
+      link: join(dir, 'l.sock'),
+      bind: '127.0.0.1',
+      port: 0,
+      token: 't',
+      jev,
+      harness: 'agy[tom]',
+      threshold: 6000,
+      home,
+      data,
+      web: dir,
+      scan: '/usr/bin/true',
+      undo: 100000,
+      shown: false,
+    }
+    const d = new Daemon(cfg)
+    d.post({m: 'indexed', folders: [folder, remoteFolder]})
+    const post = async (path: string, o: object) => {
+      const raw = String(await d.endpoint(path, {method: 'POST', path, query: [], headers: [], body: ''}, json(JSON.stringify(o))))
+      return JSON.parse(raw.slice(raw.indexOf('\r\n\r\n') + 4))
+    }
+
+    // Remote /api/spawn with no kind/profile omits local tom profile
+    const spRemote = await post('/api/spawn', {cwd: 'anh-1:/Users/me/VCS/ai-platform-private', text: 'check PR'})
+    expect(spRemote.label).toBe('new agy in ai-platform-private')
+    expect(spRemote.action).toMatchObject({type: 'spawn', kind: 'agy', cwd: 'anh-1:/Users/me/VCS/ai-platform-private'})
+    expect(spRemote.action.profile).toBeUndefined()
+
+    // Remote /api/spawn with explicit kind='agy[mono]' honors mono
+    const spRemoteExplicit = await post('/api/spawn', {cwd: 'anh-1:/Users/me/VCS/ai-platform-private', kind: 'agy[mono]', text: 'check PR'})
+    expect(spRemoteExplicit.label).toBe('new agy[mono] in ai-platform-private')
+    expect(spRemoteExplicit.action).toMatchObject({type: 'spawn', kind: 'agy', profile: 'mono'})
+
+    // Remote /api/candidates omits local tom profile so anh-1 picks its own default
+    const candRemote = await post('/api/candidates', {text: 'check PR', machine: 'anh-1'})
+    expect(candRemote.ok).toBe(true)
+    expect(candRemote.harness).toBe('agy')
+    expect(candRemote.profile).toBeUndefined()
+    expect(candRemote.decision.label).toBe('new agy in ai-platform-private')
+    expect(candRemote.decision.action.profile).toBeUndefined()
+
+    // Local /api/candidates still inherits local agy[tom]
+    const candLocal = await post('/api/candidates', {text: 'check PR', machine: '.'})
+    expect(candLocal.harness).toBe('agy')
+    expect(candLocal.profile).toBe('tom')
+    expect(candLocal.decision.label).toBe('new agy[tom] in app')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

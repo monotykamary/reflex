@@ -190,7 +190,7 @@ enum Boat {
 
     // MARK: The skill and the command
 
-    private static let harnesses = [".claude", ".codex", ".pi/agent"]
+    private static let harnesses = [".claude", ".codex", ".pi/agent", ".gemini/config"]
 
     /// Where the skill goes for each harness this Mac has.
     static var skillTargets: [URL] {

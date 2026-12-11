@@ -29,6 +29,8 @@ export type ContextQuery = {
   kind: string
   profile: string
   session: string
+  rootSession?: string
+  agentId?: string
   cwd: string
   transcriptPath?: string
   lastUserInput?: string
@@ -485,12 +487,31 @@ function agyToolCallsOf(row: Record<string, unknown>): AgyToolCallInfo[] {
   return out
 }
 
-async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
-  const path =
-    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
-    (await findAgyTranscript(q.home, q.profile, q.session, q.cwd)) ||
-    ''
-  if (!path) return {userMessages: [], verified: false}
+async function findAgyRootTranscript(q: ContextQuery, subPath: string): Promise<string | null> {
+  const rootId = q.rootSession?.trim()
+  if (!rootId || rootId === q.session) return null
+  if (subPath) {
+    const normalized = subPath.replace(/\\/g, '/')
+    const marker = '/brain/'
+    const idx = normalized.lastIndexOf(marker)
+    if (idx >= 0) {
+      const after = normalized.slice(idx + marker.length)
+      const slash = after.indexOf('/')
+      if (slash > 0) {
+        const candidate = normalized.slice(0, idx + marker.length) + rootId + after.slice(slash)
+        if (await isExistingFile(candidate)) return candidate
+      }
+    }
+  }
+  const roots = await harnessRoots(q.home, 'agy', q.profile, join(q.home, '.gemini', 'antigravity-cli'), ['home', '.gemini', 'antigravity-cli'])
+  for (const root of roots) {
+    const candidate = join(root, 'brain', rootId, '.system_generated', 'logs', 'transcript.jsonl')
+    if (await isExistingFile(candidate)) return candidate
+  }
+  return null
+}
+
+async function readAgyTranscriptFile(path: string): Promise<RawSessionContext> {
   const tailRead = await readTailWithOffset(path)
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
@@ -604,6 +625,38 @@ async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
     pendingCommands: recentPending,
     verified: allUsers.length > 0,
   }
+}
+
+async function readAgyContext(q: ContextQuery): Promise<RawSessionContext> {
+  const path =
+    (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
+    (await findAgyTranscript(q.home, q.profile, q.session, q.cwd)) ||
+    ''
+  const rootPath = await findAgyRootTranscript(q, path)
+  // Subagent transcripts in agy start with SYSTEM_MESSAGE (InvokeSubagent) and have
+  // no USER_EXPLICIT rows; recover verified user intent from the root conversation
+  // while keeping pending commands from the subagent's own transcript.
+  if (rootPath && rootPath !== path) {
+    const [rootCtx, subCtx] = await Promise.all([
+      readAgyTranscriptFile(rootPath),
+      path ? readAgyTranscriptFile(path) : Promise.resolve<RawSessionContext>({userMessages: [], verified: false}),
+    ])
+    const pending = [...(rootCtx.pendingCommands ?? []), ...(subCtx.pendingCommands ?? [])].slice(-MAX_PENDING_COMMANDS)
+    const last = pending.at(-1)
+    const userMessages = rootCtx.userMessages.length > 0 ? rootCtx.userMessages : subCtx.userMessages
+    return {
+      userMessages,
+      proposalBeforeLastUser: rootCtx.userMessages.length > 0 ? rootCtx.proposalBeforeLastUser : subCtx.proposalBeforeLastUser,
+      lastAssistantText: rootCtx.userMessages.length > 0 ? rootCtx.lastAssistantText : subCtx.lastAssistantText,
+      lastExplicitUserMessage: rootCtx.userMessages.length > 0 ? rootCtx.lastExplicitUserMessage : subCtx.lastExplicitUserMessage,
+      pendingCommand: last?.command ?? subCtx.pendingCommand ?? rootCtx.pendingCommand,
+      pendingReason: last?.reason ?? subCtx.pendingReason ?? rootCtx.pendingReason,
+      pendingCommands: pending,
+      verified: rootCtx.verified || subCtx.verified,
+    }
+  }
+  if (!path) return {userMessages: [], verified: false}
+  return readAgyTranscriptFile(path)
 }
 
 // Claude Code: ~/.claude/projects/*/<session>.jsonl (or profile's claude dir)
@@ -815,6 +868,57 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
         reason: typeof c.input.description === 'string' && c.input.description.trim() ? c.input.description : undefined,
       })
     }
+  }
+  // Also collect recently active unanswered Bash tool calls from session-scoped
+  // subagent transcripts (<session>/subagents/*.jsonl) so TUI truncation healing
+  // works for propagated subagent prompts without ever mixing subagent text into
+  // verified userMessages.
+  if (path.endsWith('.jsonl')) {
+    const subDir = join(path.slice(0, -'.jsonl'.length), 'subagents')
+    try {
+      const entries = await readdir(subDir, {withFileTypes: true})
+      const cutoff = Date.now() - 60_000
+      const recentSubs: {path: string; mtime: number}[] = []
+      for (const e of entries) {
+        if (!e.isFile() || !e.name.endsWith('.jsonl')) continue
+        const sp = join(subDir, e.name)
+        try {
+          const st = await stat(sp)
+          if (st.isFile() && st.mtimeMs >= cutoff) recentSubs.push({path: sp, mtime: st.mtimeMs})
+        } catch {}
+      }
+      recentSubs.sort((a, b) => a.mtime - b.mtime)
+      for (const sub of recentSubs.slice(-6)) {
+        const subTail = await readTailWithOffset(sub.path, 128 * 1024)
+        if (!subTail) continue
+        const subCalls: {id: string; input: Record<string, unknown>}[] = []
+        const subAnswered = new Set<string>()
+        for (const row of parseJsonLines(subTail.text)) {
+          const msg = row.message as Record<string, unknown> | undefined
+          if (!msg || typeof msg !== 'object') continue
+          if (row.type === 'user' && Array.isArray(msg.content)) {
+            for (const p of msg.content as Record<string, unknown>[]) {
+              if (p?.type === 'tool_result' && typeof p.tool_use_id === 'string') subAnswered.add(p.tool_use_id)
+            }
+          } else if (row.type === 'assistant' && Array.isArray(msg.content)) {
+            for (const p of msg.content as Record<string, unknown>[]) {
+              if (p?.type === 'tool_use' && typeof p.id === 'string') {
+                subCalls.push({id: p.id, input: (p.input as Record<string, unknown>) ?? {}})
+              }
+            }
+          }
+        }
+        for (const c of subCalls) {
+          if (subAnswered.has(c.id)) continue
+          if (typeof c.input.command === 'string' && c.input.command.trim()) {
+            pendingCommands.push({
+              command: c.input.command,
+              reason: typeof c.input.description === 'string' && c.input.description.trim() ? c.input.description : undefined,
+            })
+          }
+        }
+      }
+    } catch {}
   }
   const recentPending = pendingCommands.slice(-MAX_PENDING_COMMANDS)
   const last = recentPending.at(-1)

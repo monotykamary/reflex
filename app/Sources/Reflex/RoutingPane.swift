@@ -694,26 +694,42 @@ struct RoutingPane: View {
     }
 
     private var codexChip: some View {
-        HStack(spacing: 6) {
-            HarnessLogo(harness: "codex", size: 18, tile: false)
-            Text("codex")
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(1)
-                .fixedSize()
-            Text("TUI")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(Tone.working)
-                .padding(.horizontal, 5).padding(.vertical, 1.5)
-                .background(Tone.working.opacity(0.14), in: Capsule())
+        let hooked = onboarding.gateHooks.codex == "hook"
+        let tone = hooked ? Tone.done : Tone.working
+        return Button {
+            if hooked {
+                onboarding.uninstallGateHooks(["codex"])
+            } else {
+                onboarding.installGateHooks(["codex"])
+            }
+        } label: {
+            HStack(spacing: 6) {
+                HarnessLogo(harness: "codex", size: 18, tile: false)
+                Text("codex")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(hooked ? "Hook" : "TUI")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(tone)
+                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                    .background(tone.opacity(0.14), in: Capsule())
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(tone.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(tone.opacity(0.22), lineWidth: 0.5))
+            .opacity(onboarding.installed.contains("codex") ? 1 : 0.65)
         }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(Tone.working.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Tone.working.opacity(0.22), lineWidth: 0.5))
-        .opacity(onboarding.installed.contains("codex") ? 1 : 0.65)
-        .help("Codex uses Reflex's terminal prompt watcher — no hook file needed.")
+        .buttonStyle(.plain)
+        .disabled(onboarding.gateHooksBusy)
+        .help(
+            hooked
+                ? "Codex PermissionRequest hook installed (covers main & subagent prompts). Click to remove and use TUI fallback."
+                : "Using Reflex's TUI prompt watcher for Codex. Click to install Codex's native PermissionRequest hook (~/.codex/hooks.json)."
+        )
     }
 
     @ViewBuilder private var recentDecisionsView: some View {

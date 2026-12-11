@@ -68,7 +68,12 @@ enum SlashCommand: Equatable, Hashable {
     }
 
     @MainActor static var all: [SlashCommand] {
-        [.resume] + Profiles.choices(signedIn: ProfilesModel.shared.signedIn).map { .harness($0) } + [.newFolder, .folder]
+        all(remote: false)
+    }
+
+    @MainActor static func all(remote: Bool) -> [SlashCommand] {
+        let harnesses = remote ? ProfilesModel.harnesses : Profiles.choices(signedIn: ProfilesModel.shared.signedIn)
+        return [.resume] + harnesses.map { .harness($0) } + [.newFolder, .folder]
     }
 }
 
@@ -417,10 +422,18 @@ final class CommandModel: ObservableObject {
         }
         // A completed "/word " becomes a token.
         if text.hasSuffix(" "), text.hasPrefix("/") {
-            let word = "/" + String(text.dropFirst().dropLast()).lowercased()
-            if let c = SlashCommand.all.first(where: { $0.token == word }) {
+            let raw = String(text.dropFirst().dropLast()).lowercased()
+            let word = "/" + raw
+            if let c = SlashCommand.all(remote: machine != nil).first(where: { $0.token == word }) {
                 text = ""
                 apply(c)
+                return
+            }
+            // Allow explicit /harness[profile] on remote machines (e.g. /agy[mono] on @anh-1).
+            let (k, p) = Profiles.split(raw)
+            if !p.isEmpty, ProfilesModel.harnesses.contains(k) {
+                text = ""
+                apply(.harness(raw))
                 return
             }
         }
@@ -709,9 +722,20 @@ final class CommandModel: ObservableObject {
     }
     private var rowsCache: (key: Int, rows: [Candidate])?
 
+    /// Effective harness spec for spawning in `path`. On a remote machine
+    /// (`@anh-1`, `anh-1:/...`, `@boat`, `@instabox`), omit this Mac's default
+    /// profile when no explicit `/harness[profile]` was chosen so the remote
+    /// machine resolves its own `~/.reflex/profiles/defaults`.
+    func effectiveHarness(for path: String? = nil) -> String {
+        let remote = path.map { !Place.machine($0).isEmpty } ?? (machine != nil)
+        if let explicit = harness { return explicit }
+        let dflt = Settings.shared.harness
+        return remote ? Profiles.split(dflt).kind : dflt
+    }
+
     private func buildRows() -> [Candidate] {
         if let q = commandQuery {
-            return SlashCommand.all.filter { q.isEmpty || $0.token.dropFirst().hasPrefix(q) }.map {
+            return SlashCommand.all(remote: machine != nil).filter { q.isEmpty || $0.token.dropFirst().hasPrefix(q) }.map {
                 Candidate(id: "c:" + $0.token, kind: .command, title: $0.token, detail: $0.help, command: $0)
             }
         }
@@ -742,11 +766,13 @@ final class CommandModel: ObservableObject {
         var folders: [Candidate] = []
         for r in (jevText == request ? jev?.ranked ?? [] : []) where r.action.type == "spawn" {
             guard let c = r.action.cwd, seen.insert(c).inserted else { continue }
-            folders.append(Candidate(id: "f:" + c, kind: .folder, title: leaf(c), detail: "new \(kind) · \(Place.short(c))", bp: r.bp, path: c))
+            let rowKind = effectiveHarness(for: c)
+            folders.append(Candidate(id: "f:" + c, kind: .folder, title: leaf(c), detail: "new \(rowKind) · \(Place.short(c))", bp: r.bp, path: c))
         }
         for f in local where seen.insert(f.path).inserted {
+            let rowKind = effectiveHarness(for: f.path)
             folders.append(Candidate(id: "f:" + f.path, kind: .folder, title: f.name,
-                                     detail: "new \(kind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path))
+                                     detail: "new \(rowKind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path))
         }
         // Folders before earlier sessions: new work is the common case,
         // and the folders must not fall below the fold.
@@ -786,10 +812,10 @@ final class CommandModel: ObservableObject {
                       title: a.title.isEmpty ? a.label : a.title,
                       detail: a.label + " · " + StatusWord.of(a.status), agent: a, path: a.cwd)
         }
-        let kind = Settings.shared.harness
-        let folders = resumeOnly ? [] : folderMatches.prefix(5).map { f in
-            Candidate(id: "f:" + f.path, kind: .folder, title: f.name,
-                      detail: "new \(kind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path)
+        let folders: [Candidate] = resumeOnly ? [] : folderMatches.prefix(5).map { f in
+            let rowKind = effectiveHarness(for: f.path)
+            return Candidate(id: "f:" + f.path, kind: .folder, title: f.name,
+                             detail: "new \(rowKind) · \(Place.short(f.path))" + (f.desc.isEmpty ? "" : " · \(f.desc)"), path: f.path)
         }
         return live + pasts + folders
     }
@@ -862,7 +888,7 @@ final class CommandModel: ObservableObject {
         if mode == .search || (request.isEmpty && attachments.isEmpty) {
             if selected?.kind == .resume, let c = selected { send(to: c, open: true); return }
             if selected?.kind == .folder, let p = selected?.path {
-                return spawn(in: p, kind: harness ?? Settings.shared.harness, text: "", open: true)
+                return spawn(in: p, kind: effectiveHarness(for: p), text: "", open: true)
             }
             if let a = selected?.agent { openPane(a.pane); close() }
             return
@@ -979,7 +1005,7 @@ final class CommandModel: ObservableObject {
             return
         }
         let full = prompt ?? Attachments.prompt(words, attachments)
-        let kind = harness ?? Settings.shared.harness
+        let kind = effectiveHarness(for: c.path)
         if mode == .ask, ![.command, .chooseFolder, .ask].contains(c.kind), c.kind != .newFolder || naming {
             remember(words, sentTo: c, kind: kind)
         }
@@ -1688,7 +1714,7 @@ struct CommandBar: View {
     }
 
     private func actionLabel(_ c: Candidate) -> String {
-        let kind = model.harness ?? Settings.shared.harness
+        let kind = model.effectiveHarness(for: c.path)
         switch c.kind {
         case .session:
             if model.mode == .search { return "Open terminal" }

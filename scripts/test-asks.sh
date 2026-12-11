@@ -317,6 +317,73 @@ check(claudeDashed?.code == "S=/tmp/work; rm -rf $S/gate\ninstabox push lane $S/
       "claude dashed code: \(String(describing: claudeDashed?.code))")
 check(claudeDashed?.question == "Do you want to proceed?", "claude dashed question: \(String(describing: claudeDashed?.question))")
 
+// 13. agy propagated subagent approval alert card: badge, unwrapped command, formatted hotkey choices
+let agySubagentApprovalScreen = """
+│ self needs approval for Bash
+│ ──────────────────────────────────────────────────────────
+│
+│ ● Bash(gh pr edit 2455 --repo katalon-studio/ai-platform-private --add-reviewer sonkatalon)
+│
+│ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+  ● Agent(self · Codebase Researcher)  needs approval
+  ● Agent(self · Tests)                running
+  ? for shortcuts
+"""
+let agySubApp = Asks.fromScreen(
+    makeItem([("1", "Approve (ctrl+k)"), ("2", "Manage (alt+j)")]),
+    agySubagentApprovalScreen
+)
+check(agySubApp?.header == "Subagent · Bash", "agy subagent approval header: \(String(describing: agySubApp?.header))")
+check(agySubApp?.question == "self needs approval for Bash", "agy subagent approval question: \(String(describing: agySubApp?.question))")
+check(agySubApp?.code == "gh pr edit 2455 --repo katalon-studio/ai-platform-private --add-reviewer sonkatalon",
+      "agy subagent approval code: \(String(describing: agySubApp?.code))")
+check(agySubApp?.choices["1"]?.label == "Approve" && agySubApp?.choices["1"]?.detail == "ctrl+k",
+      "agy subagent choice 1: \(String(describing: agySubApp?.choices["1"]))")
+check(agySubApp?.choices["2"]?.label == "Manage in terminal" && agySubApp?.choices["2"]?.detail == "alt+j",
+      "agy subagent choice 2: \(String(describing: agySubApp?.choices["2"]))")
+
+// 14. agy propagated subagent question alert card: opens question picker cleanly
+let agySubagentQuestionScreen = """
+│ research has a question
+│ ──────────────────────────────────────────────────────────
+│
+│ Should we preserve backwards compatibility with v1 hooks?
+│
+│ ctrl+k answer · alt+j manage
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+  ? for shortcuts
+"""
+let agySubQ = Asks.fromScreen(
+    makeItem([("1", "Answer (ctrl+k)"), ("2", "Manage (alt+j)")]),
+    agySubagentQuestionScreen
+)
+check(agySubQ?.header == "Subagent · Question", "agy subagent question header: \(String(describing: agySubQ?.header))")
+check(agySubQ?.question == "research: Should we preserve backwards compatibility with v1 hooks?",
+      "agy subagent question text: \(String(describing: agySubQ?.question))")
+check(agySubQ?.code == nil, "agy subagent question code should be nil: \(String(describing: agySubQ?.code))")
+check(agySubQ?.choices["1"]?.label == "Open question picker" && agySubQ?.choices["1"]?.detail == "ctrl+k",
+      "agy subagent question choice 1: \(String(describing: agySubQ?.choices["1"]))")
+check(agySubQ?.choices["2"]?.label == "Manage in terminal" && agySubQ?.choices["2"]?.detail == "alt+j",
+      "agy subagent question choice 2: \(String(describing: agySubQ?.choices["2"]))")
+
+// 15. Claude session-scoped subagents/*.jsonl unanswered tool call enriches Asks.pending
+let claudeTmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("test-asks-sub-\(UUID().uuidString)")
+let claudeSubDir = claudeTmpDir.appendingPathComponent("sess1/subagents", isDirectory: true)
+try! FileManager.default.createDirectory(at: claudeSubDir, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: claudeTmpDir) }
+let mainTranscript = claudeTmpDir.appendingPathComponent("sess1.jsonl")
+try! "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Check PR\"}}\n".write(to: mainTranscript, atomically: true, encoding: .utf8)
+let subTranscript = claudeSubDir.appendingPathComponent("agent-1.jsonl")
+try! "{\"type\":\"assistant\",\"isSidechain\":true,\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu-sub\",\"name\":\"Bash\",\"input\":{\"command\":\"gh pr edit 2455 --add-reviewer sonkatalon\",\"description\":\"Add PR reviewer\"}}]}}\n".write(to: subTranscript, atomically: true, encoding: .utf8)
+let subPending = Asks.pending(mainTranscript)
+check(subPending.contains { $0.name == "Bash" && ($0.input["command"] as? String) == "gh pr edit 2455 --add-reviewer sonkatalon" },
+      "claude subagent pending tool call missing: \(subPending)")
+
 print("Asks.swift permission & question parsing: ok")
 EOF
 

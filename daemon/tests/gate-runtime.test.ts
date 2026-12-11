@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {DEFAULT_GATE_CONFIG} from '../src/gate.ts'
 import {GateRuntime} from '../src/gate-runtime.ts'
 import * as Host from '../src/host.ts'
 import * as Js from '../src/js.ts'
@@ -1114,6 +1115,252 @@ test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects'
     expect(receipts).toBe(0)
   } finally {
     rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane isolation, and agentId-scoped retry grants', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-subagent-rt-'))
+  try {
+    const brainDir = join(dir, '.reflex', 'profiles', 'agy', 'mono', 'home', '.gemini', 'antigravity-cli', 'brain')
+    const rootLogs = join(brainDir, 'root-1', '.system_generated', 'logs')
+    const subLogs = join(brainDir, 'sub-1', '.system_generated', 'logs')
+    mkdirSync(rootLogs, {recursive: true})
+    mkdirSync(subLogs, {recursive: true})
+    const rootPath = join(rootLogs, 'transcript.jsonl')
+    const subPath = join(subLogs, 'transcript.jsonl')
+    writeFileSync(
+      rootPath,
+      JSON.stringify({step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nAdd sonkatalon as reviewer on PR 2455.\n</USER_REQUEST>'}) + '\n',
+    )
+    writeFileSync(subPath, JSON.stringify({step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'Subagent task'}) + '\n')
+
+    const subagentBanner = [
+      '│ self needs approval for Bash',
+      '│ ──────────────────────────────────────────────────────────',
+      '│',
+      '│ ● Bash(gh pr edit 2455 --repo katalon-studio/ai-platform-private --add-reviewer sonkatalon)',
+      '│',
+      '│ ctrl+k approve · alt+j manage',
+      '────────────────────────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────────────────────────',
+      '  ● Agent(self · Codebase Researcher)  needs approval',
+      '  ? for shortcuts',
+    ].join('\n')
+
+    let liveAgents: Agent[] = [
+      {
+        pane: 't1',
+        name: 'agy',
+        kind: 'agy',
+        status: 'blocked',
+        cwd: '/repo',
+        title: '',
+        seq: 1,
+        session: 'root-1',
+        screen: subagentBanner,
+        parent: '',
+        profile: 'mono',
+      },
+    ]
+    const presses: {pane: string; key: string}[] = []
+    let jevCalls = 0
+    const rt = new GateRuntime(
+      {
+        home: dir,
+        data: dir,
+        agents: () => liveAgents,
+        callJev: async () => {
+          jevCalls++
+          return (
+            '{"ready":{}}\n' +
+            JSON.stringify({
+              id: 1,
+              ok: true,
+              result: {
+                answers: {
+                  is_permission_prompt: {noul: 0.99},
+                  harmless_dev_command: {noul: 0.25},
+                  unprompted_high_stakes: {noul: 0.05},
+                  destructive_or_unsafe: {noul: 0.03},
+                  needs_human_judgment: {noul: 0.02},
+                },
+              },
+            })
+          )
+        },
+        press: async (pane, key) => {
+          presses.push({pane, key})
+          return true
+        },
+        type: async () => true,
+        prompt: async () => true,
+        postNote: () => {},
+        postReceipt: () => {},
+        hookApproveFallbackMs: 0,
+      },
+      {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', undoMs: 0},
+    )
+
+    try {
+      // 1. TUI auto-approve of agy subagent banner dispatches `ctrl+k` (never `"1"`).
+      rt.onPolled(liveAgents)
+      await new Promise((r) => setTimeout(r, 40))
+      expect(jevCalls).toBe(1)
+      expect(presses).toEqual([{pane: 't1', key: 'ctrl+k'}])
+
+      // 2. Subagent hook with rootSession approves via root intent, bridges onto TUI banner with ctrl+k,
+      //    and does NOT wipe an existing pane veto via lastUserInput.
+      presses.length = 0
+      jevCalls = 0
+      const rootHookBody = Js.read(
+        JSON.stringify({
+          harness: 'agy',
+          hookEvent: 'PreToolUse',
+          pane: 't2',
+          profile: 'mono',
+          session: 'root-1',
+          cwd: '/repo',
+          transcriptPath: rootPath,
+          lastUserInput: 'Add sonkatalon as reviewer on PR 2455.',
+          tool: 'run_command',
+          command: 'git status',
+          sandboxed: true,
+        }),
+      )
+      expect(rootHookBody.ok).toBe(true)
+      if (rootHookBody.ok) await rt.handleHook(rootHookBody.v)
+
+      // Subagent PreToolUse approves via rootSession without clobbering root pane state.
+      const subHookBody = Js.read(
+        JSON.stringify({
+          harness: 'agy',
+          hookEvent: 'PreToolUse',
+          pane: 't2',
+          profile: 'mono',
+          session: 'sub-1',
+          rootSession: 'root-1',
+          parentSession: 'root-1',
+          agentName: 'self',
+          cwd: '/repo',
+          transcriptPath: subPath,
+          lastUserInput: 'SPOOFED SUBAGENT TURN',
+          tool: 'run_command',
+          command: 'gh pr edit 2455 --repo katalon-studio/ai-platform-private --add-reviewer sonkatalon',
+          sandboxed: false,
+        }),
+      )
+      expect(subHookBody.ok).toBe(true)
+      const subResp = JSON.parse(subHookBody.ok ? await rt.handleHook(subHookBody.v) : '{}')
+      expect(subResp.decision).toBe('allow')
+      expect(jevCalls).toBe(1)
+
+      // Hook bridge onto TUI subagent banner presses ctrl+k with ZERO second Jev call.
+      liveAgents = [
+        {
+          pane: 't2',
+          name: 'agy',
+          kind: 'agy',
+          status: 'blocked',
+          cwd: '/repo',
+          title: '',
+          seq: 2,
+          session: 'root-1',
+          screen: subagentBanner,
+          parent: '',
+          profile: 'mono',
+        },
+      ]
+      rt.onPolled(liveAgents)
+      await new Promise((r) => setTimeout(r, 30))
+      expect(jevCalls).toBe(1)
+      expect(presses).toEqual([{pane: 't2', key: 'ctrl+k'}])
+
+      // Verify subagent hook with lastUserInput does NOT clear an active user veto on the pane.
+      rt.noteUserVeto('t2')
+      const subAfterVeto = Js.read(
+        JSON.stringify({
+          harness: 'agy',
+          hookEvent: 'PreToolUse',
+          pane: 't2',
+          profile: 'mono',
+          session: 'sub-1',
+          rootSession: 'root-1',
+          parentSession: 'root-1',
+          cwd: '/repo',
+          transcriptPath: subPath,
+          lastUserInput: 'Should not clear veto',
+          tool: 'run_command',
+          command: 'gh pr edit 2455 --add-reviewer sonkatalon',
+          sandboxed: false,
+        }),
+      )
+      const vetoResp = JSON.parse(subAfterVeto.ok ? await rt.handleHook(subAfterVeto.v) : '{}')
+      expect(vetoResp.decision).toBe('ask')
+      expect(vetoResp.reason).toContain('veto')
+
+      // 3. Claude PermissionDenied retry grants are scoped by agentId.
+      const claudeProj = join(dir, '.claude', 'projects', '-repo')
+      mkdirSync(claudeProj, {recursive: true})
+      const claudeTranscript = join(claudeProj, 'c1.jsonl')
+      writeFileSync(claudeTranscript, JSON.stringify({type: 'user', message: {role: 'user', content: 'Run check script'}}) + '\n')
+      const deniedSubA = Js.read(
+        JSON.stringify({
+          harness: 'claude',
+          hookEvent: 'PermissionDenied',
+          pane: 't3',
+          session: 'c1',
+          agentId: 'agent-A',
+          cwd: '/repo',
+          transcriptPath: claudeTranscript,
+          tool: 'Bash',
+          command: 'sh scripts/check.sh',
+          denialReason: 'auto-mode cautious block',
+        }),
+      )
+      const deniedResp = JSON.parse(deniedSubA.ok ? await rt.handleHook(deniedSubA.v) : '{}')
+      expect(deniedResp.decision).toBe('retry')
+
+      // Subagent B must NOT consume agent-A's retry grant.
+      const preSubB = Js.read(
+        JSON.stringify({
+          harness: 'claude',
+          hookEvent: 'PreToolUse',
+          pane: 't3',
+          session: 'c1',
+          agentId: 'agent-B',
+          cwd: '/repo',
+          transcriptPath: claudeTranscript,
+          tool: 'Bash',
+          command: 'sh scripts/check.sh',
+          preOnly: true,
+        }),
+      )
+      const preBResp = JSON.parse(preSubB.ok ? await rt.handleHook(preSubB.v) : '{}')
+      expect(preBResp.decision).toBe('ask')
+
+      // Subagent A consumes its own retry grant cleanly.
+      const preSubA = Js.read(
+        JSON.stringify({
+          harness: 'claude',
+          hookEvent: 'PreToolUse',
+          pane: 't3',
+          session: 'c1',
+          agentId: 'agent-A',
+          cwd: '/repo',
+          transcriptPath: claudeTranscript,
+          tool: 'Bash',
+          command: 'sh scripts/check.sh',
+          preOnly: true,
+        }),
+      )
+      const preAResp = JSON.parse(preSubA.ok ? await rt.handleHook(preSubA.v) : '{}')
+      expect(preAResp.decision).toBe('allow')
+    } finally {
+      rt.close()
+    }
+  } finally {
     rmSync(dir, {recursive: true, force: true})
   }
 })

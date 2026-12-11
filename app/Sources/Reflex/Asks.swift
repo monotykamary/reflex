@@ -125,7 +125,56 @@ final class Asks: ObservableObject {
                 }
             }
         }
-        return calls.filter { !answered.contains($0.id) }.map { ($0.name, $0.input) }
+        var pendingCalls = calls.filter { !answered.contains($0.id) }.map { ($0.name, $0.input) }
+        // Also inspect recently active session-scoped subagent transcripts
+        // (<session>/subagents/*.jsonl) for unanswered tool calls so propagated
+        // Claude subagent prompts get full command/description enrichment too.
+        if url.pathExtension == "jsonl" {
+            let subDir = url.deletingPathExtension().appendingPathComponent("subagents", isDirectory: true)
+            let cutoff = Date().addingTimeInterval(-60)
+            if let entries = try? FileManager.default.contentsOfDirectory(
+                at: subDir,
+                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                let recent = entries.compactMap { u -> (url: URL, mtime: Date)? in
+                    guard u.pathExtension == "jsonl",
+                          let rv = try? u.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                          rv.isRegularFile == true,
+                          let m = rv.contentModificationDate,
+                          m >= cutoff else { return nil }
+                    return (u, m)
+                }.sorted { $0.mtime < $1.mtime }.suffix(6)
+                for sub in recent {
+                    guard let sh = try? FileHandle(forReadingFrom: sub.url) else { continue }
+                    defer { try? sh.close() }
+                    let sSize = (try? sh.seekToEnd()) ?? 0
+                    let sFrom = sSize > 128 * 1024 ? sSize - 128 * 1024 : 0
+                    try? sh.seek(toOffset: sFrom)
+                    let sData = (try? sh.readToEnd()) ?? Data()
+                    var sCalls: [(id: String, name: String, input: [String: Any])] = []
+                    var sAnswered: Set<String> = []
+                    for line in SessionArchive.lines(sData, dropFirst: sFrom > 0) {
+                        let type = line["type"] as? String
+                        guard type == "assistant" || type == "user", let m = line["message"] as? [String: Any] else { continue }
+                        let parts = m["content"] as? [[String: Any]] ?? []
+                        if m["role"] as? String == "user" {
+                            for p in parts where p["type"] as? String == "tool_result" {
+                                if let id = p["tool_use_id"] as? String { sAnswered.insert(id) }
+                            }
+                        } else {
+                            for p in parts where p["type"] as? String == "tool_use" {
+                                if let id = p["id"] as? String, let name = p["name"] as? String {
+                                    sCalls.append((id, name, p["input"] as? [String: Any] ?? [:]))
+                                }
+                            }
+                        }
+                    }
+                    pendingCalls.append(contentsOf: sCalls.filter { !sAnswered.contains($0.id) }.map { ($0.name, $0.input) })
+                }
+            }
+        }
+        return pendingCalls
     }
 
     /// A tool permission prompt is on screen.
@@ -136,8 +185,16 @@ final class Asks: ObservableObject {
             "Would you like to run",
             "Would you like to make",
             "Would you like to allow",
+            "Would you like to grant",
+            "Do you want to approve",
+            "Codex wants to edit",
             "Run this command?",
             "Requesting permission for:",
+            "needs approval for",
+            "needs permission for",
+            "needs approval (asked by",
+            "needs your approval",
+            "Approval requested",
         ].contains { screen.contains($0) }
     }
 
@@ -288,6 +345,11 @@ final class Asks: ObservableObject {
             return out
         }
 
+        // 0. Bordered subagent alert cards (agy: "<agent> needs approval for <Tool>" or "<agent> has a question").
+        if let parsed = parseSubagentAlertBlock(rawLines, footerIndex: anchor.start, item: item) {
+            return parsed
+        }
+
         // 1. Structured permission blocks with "Reason:" and/or "Requesting permission for:" (agy, etc.)
         if let parsed = parsePermissionBlock(sec.lines, ruleHeader: sec.ruleHeader) {
             return AskDetail(header: parsed.header, question: parsed.question, code: parsed.code,
@@ -317,6 +379,9 @@ final class Asks: ObservableObject {
         let rawLines = screen.components(separatedBy: "\n")
         guard let anchor = optionsAnchor(rawLines, item: item) else {
             return rawLines.suffix(30).joined(separator: "\n")
+        }
+        if let alert = findSubagentAlertBounds(rawLines, footerIndex: anchor.start) {
+            return rawLines[alert.headerIndex...].joined(separator: "\n")
         }
         let sec = extractSection(rawLines, above: anchor.start)
         let start = min(sec.startIndex, anchor.start)
@@ -403,6 +468,81 @@ final class Asks: ObservableObject {
         return (Int(ascii - 48), marked, label)
     }
 
+    nonisolated private static func parseHotkeyBar(_ rawLines: [String], at idx: Int) -> (firstLabel: String, headerIndex: Int)? {
+        let cleaned = stripBox(rawLines[idx]).replacingOccurrences(
+            of: #"\s+\(?(?:\+\d+\s+more|\d+/\d+)\)?$"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        let lower = cleaned.lowercased()
+        guard !cleaned.isEmpty, lower.contains("ctrl+k"), lower.contains("alt+j") else { return nil }
+        let segs = cleaned.components(separatedBy: CharacterSet(charactersIn: "·•|"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard segs.count >= 2 else { return nil }
+        var firstLabel: String?
+        var hasCtrlK = false
+        var hasAltJ = false
+        for seg in segs {
+            let parts = seg.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard parts.count == 2 else {
+                if seg.range(of: #"^\(?(?:\+?\d+\s*(?:more|pending|waiting|alerts?)|\d+/\d+)\)?$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                    continue
+                }
+                return nil
+            }
+            let key = String(parts[0]).lowercased()
+            let verb = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            guard !verb.isEmpty,
+                  key.range(of: #"^(?:(?:ctrl|alt|shift|meta)\+[a-z0-9]|esc|enter|tab)$"#, options: .regularExpression) != nil else {
+                return nil
+            }
+            if key == "ctrl+k" { hasCtrlK = true }
+            if key == "alt+j" { hasAltJ = true }
+            if firstLabel == nil {
+                let cap = verb.prefix(1).uppercased() + verb.dropFirst()
+                firstLabel = "\(cap) (\(key))"
+            }
+        }
+        guard hasCtrlK, hasAltJ, let firstLabel else { return nil }
+        guard let bounds = findSubagentAlertBounds(rawLines, footerIndex: idx) else { return nil }
+        return (firstLabel, bounds.headerIndex)
+    }
+
+    nonisolated private static func findSubagentAlertBounds(
+        _ rawLines: [String],
+        footerIndex: Int
+    ) -> (headerIndex: Int, isQuestion: Bool, agent: String, toolLabel: String)? {
+        let lo = max(0, footerIndex - 24)
+        var j = footerIndex - 1
+        while j >= lo {
+            let rawT = rawLines[j].trimmingCharacters(in: .whitespaces)
+            if isRule(rawT) { break }
+            let bt = stripBox(rawLines[j])
+            let btLower = bt.lowercased()
+            if let r = btLower.range(of: " has a question") {
+                let agent = String(bt[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !agent.isEmpty {
+                    return (j, true, agent, "")
+                }
+            }
+            if let r = btLower.range(of: " needs approval for ") {
+                let agent = String(bt[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                var tool = String(bt[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                tool = tool.replacingOccurrences(
+                    of: #"\s+(?:\(\+\d+\s+more\)|\d+/\d+)$"#,
+                    with: "",
+                    options: [.regularExpression, .caseInsensitive]
+                )
+                if !agent.isEmpty, !tool.isEmpty {
+                    return (j, false, agent, tool)
+                }
+            }
+            j -= 1
+        }
+        return nil
+    }
+
     nonisolated private static func optionsAnchor(_ rawLines: [String], item: ItemInfo?) -> (start: Int, end: Int)? {
         struct Group { var start: Int; var end: Int; var marked: Bool; var firstLabel: String; var count: Int }
 
@@ -467,6 +607,16 @@ final class Asks: ObservableObject {
             return rawLines[(idx + 1)...].filter { !stripBox($0).isEmpty }.count
         }
 
+        // 3. Bordered subagent alert hotkey bars (`ctrl+k ... · alt+j manage`).
+        var hotkeys: [(idx: Int, firstLabel: String)] = []
+        for i in stride(from: rawLines.count - 1, through: 0, by: -1) {
+            if nonEmptyAfter(i) > 16 { break }
+            if let hb = parseHotkeyBar(rawLines, at: i) {
+                hotkeys.append((i, hb.firstLabel))
+            }
+        }
+        hotkeys.reverse()
+
         // If we know the card's first option label, prefer the bottom-most group matching it.
         if let firstOpt = item?.options.first {
             let want = bareLabel(firstOpt.label)
@@ -474,12 +624,12 @@ final class Asks: ObservableObject {
                 ? validGroups.last { let l = bareLabel($0.firstLabel); return same(l, want) || same(want, l) }
                 : nil
             let matchedMenu = menus.last { same($0.firstLabel, want) || same(want, $0.firstLabel) }
-            if let m = matchedMenu, matchedNum == nil || m.start > matchedNum!.end {
-                return (m.start, m.end)
-            }
-            if let g = matchedNum {
-                return (g.start, g.end)
-            }
+            let matchedHot = hotkeys.last { same($0.firstLabel, want) || same(want, $0.firstLabel) }
+            var best: (start: Int, end: Int)?
+            if let g = matchedNum { best = (g.start, g.end) }
+            if let m = matchedMenu, best == nil || m.start > best!.end { best = (m.start, m.end) }
+            if let h = matchedHot, best == nil || h.idx > best!.end { best = (h.idx, h.idx) }
+            if let best { return best }
         }
 
         let lastMarked = validGroups.last(where: \.marked)
@@ -491,10 +641,16 @@ final class Asks: ObservableObject {
             numGroup = lastMarked ?? lastUnmarked
         }
         let lastMenu = menus.last { nonEmptyAfter($0.end) <= 8 }
-        if let m = lastMenu, numGroup == nil || m.start > numGroup!.end {
+        let lastHot = hotkeys.last
+        if let m = lastMenu, (numGroup == nil || m.start > numGroup!.end), (lastHot == nil || m.start > lastHot!.idx) {
             return (m.start, m.end)
         }
-        if let g = numGroup { return (g.start, g.end) }
+        if let g = numGroup, lastHot == nil || g.start > lastHot!.idx {
+            return (g.start, g.end)
+        }
+        if let h = lastHot {
+            return (h.idx, h.idx)
+        }
         return nil
     }
 
@@ -624,6 +780,98 @@ final class Asks: ObservableObject {
         var question: String
         var code: String?
         var note: String?
+    }
+
+    /// Parses bordered agy subagent alert cards (`<agent> needs approval for <Tool>`
+    /// and `<agent> has a question` above `ctrl+k ... · alt+j manage`).
+    nonisolated private static func parseSubagentAlertBlock(_ rawLines: [String], footerIndex: Int, item: ItemInfo) -> AskDetail? {
+        guard parseHotkeyBar(rawLines, at: footerIndex) != nil,
+              let bounds = findSubagentAlertBounds(rawLines, footerIndex: footerIndex) else {
+            return nil
+        }
+        var bodyLines: [String] = []
+        var reasonLines: [String] = []
+        if bounds.headerIndex + 1 < footerIndex {
+            for i in (bounds.headerIndex + 1)..<footerIndex {
+                let raw = stripBoxKeepIndent(rawLines[i])
+                let t = raw.trimmingCharacters(in: .whitespaces)
+                if t.isEmpty || isRule(t) { continue }
+                if t.lowercased().hasPrefix("reason:") {
+                    let rest = String(t.dropFirst("reason:".count)).trimmingCharacters(in: .whitespaces)
+                    if !rest.isEmpty { reasonLines.append(rest) }
+                    continue
+                }
+                bodyLines.append(raw)
+            }
+        }
+
+        var choices: [String: AskChoice] = [:]
+        for o in item.options {
+            let raw = o.label.bare.trimmingCharacters(in: .whitespaces)
+            if let open = raw.lastIndex(of: "("), raw.hasSuffix(")") {
+                let verb = String(raw[..<open]).trimmingCharacters(in: .whitespaces)
+                let keyHint = String(raw[raw.index(after: open)..<raw.index(before: raw.endIndex)]).lowercased()
+                if keyHint == "ctrl+k" {
+                    let lbl = bounds.isQuestion ? "Open question picker" : verb
+                    choices[o.key] = AskChoice(label: lbl, detail: keyHint)
+                } else if keyHint == "alt+j" {
+                    choices[o.key] = AskChoice(label: "Manage in terminal", detail: keyHint)
+                } else {
+                    choices[o.key] = AskChoice(label: verb, detail: keyHint)
+                }
+            } else {
+                choices[o.key] = AskChoice(label: raw)
+            }
+        }
+
+        if bounds.isQuestion {
+            let body = joinProse(bodyLines)
+            let q = body.isEmpty ? "\(bounds.agent) has a question" : "\(bounds.agent): \(body)"
+            return AskDetail(header: "Subagent · Question", question: q, code: nil, note: nil, choices: choices)
+        }
+
+        let maxInner = bodyLines.map { $0.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression).count }.max() ?? 0
+        var joined = ""
+        for (idx, raw) in bodyLines.enumerated() {
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if idx == 0 {
+                joined = t
+                continue
+            }
+            let prevRaw = bodyLines[idx - 1]
+            let prevTrim = prevRaw.trimmingCharacters(in: .whitespaces)
+            let prevWidth = prevRaw.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression).count
+            let hitMargin = prevWidth >= max(50, maxInner - 6)
+            if hitMargin,
+               let lastCh = prevTrim.last, "/_.-:=".contains(lastCh),
+               let firstCh = t.first, firstCh.isLetter || firstCh.isNumber || "._/~=-".contains(firstCh) {
+                joined += t
+            } else {
+                joined += " " + t
+            }
+        }
+        var cleaned = joined.trimmingCharacters(in: .whitespaces)
+        for prefix in ["● ", "⏺ ", "• "] where cleaned.hasPrefix(prefix) {
+            cleaned.removeFirst(prefix.count)
+            break
+        }
+        var code = cleaned
+        if let lp = cleaned.firstIndex(of: "("), cleaned.hasSuffix(")") {
+            let fn = String(cleaned[..<lp]).trimmingCharacters(in: .whitespaces)
+            let inner = String(cleaned[cleaned.index(after: lp)..<cleaned.index(before: cleaned.endIndex)]).trimmingCharacters(in: .whitespaces)
+            let shellTools: Set<String> = ["bash", "command", "run", "run_command", "shell", "shell_command", "exec_command", "local_shell"]
+            if !inner.isEmpty && (shellTools.contains(fn.lowercased()) || fn.lowercased() == bounds.toolLabel.lowercased()) {
+                code = inner
+            }
+        }
+        let reason = reasonLines.isEmpty ? nil : joinProse(reasonLines)
+        return AskDetail(
+            header: "Subagent · \(bounds.toolLabel)",
+            question: "\(bounds.agent) needs approval for \(bounds.toolLabel)",
+            code: code.isEmpty ? nil : code,
+            note: reason,
+            choices: choices
+        )
     }
 
     /// Parses agy-style permission blocks ("Reason: …", "Requesting permission for:\n  <cmd>", "Run this command?").

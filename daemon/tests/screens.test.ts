@@ -145,6 +145,66 @@ test('asks: active permission prompt wins over earlier scrollback prose and stal
     ['2', 'Always allow'],
     ['3', 'Cancel'],
   ])
+
+  // agy propagated subagent approval alert card with many drawer lines below.
+  const agySubagentApproval = [
+    '│ self needs approval for Bash',
+    '│ ──────────────────────────────────────────────────────────',
+    '│',
+    '│ ● Bash(gh pr edit 2455 --repo katalon-studio/ai-platform-private --add-reviewer sonkatalon)',
+    '│',
+    '│ ctrl+k approve · alt+j manage',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '  ● Agent(self · Codebase Researcher)  needs approval',
+    '  ● Agent(self · Reviewer)             running',
+    '  ● Agent(self · Tests)                running',
+    '  ● Agent(self · Lint)                 running',
+    '  ● Agent(self · Build)                running',
+    '    ↓ 2 more',
+    '  ? for shortcuts',
+  ].join('\n')
+  expect(Core.options(agySubagentApproval, 'anh-1/t1').map((o) => [o.key, o.label, o.action.type === 'press' ? o.action.key : ''])).toEqual([
+    ['1', 'Approve (ctrl+k)', 'ctrl+k'],
+    ['2', 'Manage (alt+j)', 'alt+j'],
+  ])
+
+  // agy propagated subagent question alert card bubbles up clickable options.
+  const agySubagentQuestion = [
+    '│ research has a question',
+    '│ ──────────────────────────────────────────────────────────',
+    '│',
+    '│ Should we preserve backwards compatibility with v1 hooks?',
+    '│',
+    '│ ctrl+k answer · alt+j manage',
+    '────────────────────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────────────────────',
+    '  ? for shortcuts',
+  ].join('\n')
+  expect(Core.options(agySubagentQuestion, 'p').map((o) => [o.key, o.label, o.action.type === 'press' ? o.action.key : ''])).toEqual([
+    ['1', 'Answer (ctrl+k)', 'ctrl+k'],
+    ['2', 'Manage (alt+j)', 'alt+j'],
+  ])
+
+  // Active numbered question picker opened below a subagent alert wins over the hotkey bar.
+  const agyPickerBelowAlert = [
+    '│ research has a question',
+    '│ ctrl+k answer · alt+j manage',
+    '────────────────────────────────────────────────────────────',
+    'Should we preserve backwards compatibility with v1 hooks?',
+    '❯ 1. Yes, keep v1',
+    '  2. No, v2 only',
+  ].join('\n')
+  expect(Core.options(agyPickerBelowAlert, 'p').map((o) => [o.key, o.label])).toEqual([
+    ['1', 'Yes, keep v1'],
+    ['2', 'No, v2 only'],
+  ])
+
+  // Random shortcuts footer without a subagent alert header returns no options.
+  const shortcutsOnly = ['Ready.', 'ctrl+k quick action · alt+j view'].join('\n')
+  expect(Core.options(shortcutsOnly, 'p')).toEqual([])
 })
 
 // Whether a prompt Reflex sent sits typed but unsent in the agent's input, or

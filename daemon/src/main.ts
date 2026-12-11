@@ -1178,7 +1178,15 @@ export class Daemon {
   // What a request may go to. No machine named: every live session, and this
   // Mac's folders and earlier sessions (new work starts here). "@work" in the
   // bar: only work's sessions, folders and earlier sessions.
-  async route(dry: boolean, text: string, harness: string, memory: string, machine: string, defaults?: Readonly<Record<string, string>>): Promise<string> {
+  async route(
+    dry: boolean,
+    text: string,
+    harness: string,
+    memory: string,
+    machine: string,
+    defaults?: Readonly<Record<string, string>>,
+    explicitProfile = false,
+  ): Promise<string> {
     const ctx = this.context()
     if (!ctx) return '{"ok":false,"error":"no context"}'
     const c = this.cfg
@@ -1186,11 +1194,11 @@ export class Daemon {
     const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
     const pasts = P.rank(text, scopePasts(machine, await this.readPasts()), 5)
     const line = R.request(text, c.home, seen, cands, pasts, memory, decisionOpts(c))
-    let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
+    let d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults, explicitProfile)
     // Jev's transport failed (network, interruption): worth one retry.
     if (R.transient(d)) {
       await Host.sleep(300)
-      d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults)
+      d = R.decideOutput(await this.jev(line, 4194304, 65000), text, c.home, harness, c.threshold, seen, cands, pasts, defaults, explicitProfile)
     }
     return this.act(dry, text, d)
   }
@@ -1206,6 +1214,8 @@ export class Daemon {
     const reqSpec = R.splitSpec(harness)
     const hKind = reqSpec.kind
     const hProf = orElse(profile, reqSpec.profile)
+    const remoteScope = !isEmpty(machine) && machine !== '.'
+    const explicitProfile = !isEmpty(hProf)
     const mine = (a: Agent) => isEmpty(hKind) || (hKind === a.kind && (isEmpty(hProf) || hProf === a.profile))
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).filter(mine).slice(0, 12))
     const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
@@ -1214,8 +1224,8 @@ export class Daemon {
     const t0 = Host.nowMs()
     const out = await this.jev(line, 4194304, 65000)
     const t1 = Host.nowMs()
-    const dflt = isEmpty(hKind) ? clientCfg.harness : spec(hKind, hProf)
-    return R.candidatesOutput(out, text, c.home, dflt, c.threshold, seen, cands, pasts, (t1 - t0) >>> 0, clientCfg.defaults)
+    const dflt = isEmpty(hKind) ? (remoteScope ? R.splitSpec(clientCfg.harness).kind : clientCfg.harness) : spec(hKind, hProf)
+    return R.candidatesOutput(out, text, c.home, dflt, c.threshold, seen, cands, pasts, (t1 - t0) >>> 0, clientCfg.defaults, explicitProfile)
   }
 
   // The JSON request for the candidates routing would show Jev (for a UI or a
@@ -1538,8 +1548,9 @@ export class Daemon {
       case '/api/route': {
         const clientCfg = this.getClientConfig()
         const reqSpec = R.splitSpec(t('harness'))
-        const h = isEmpty(reqSpec.kind) ? clientCfg.harness : spec(reqSpec.kind, orElse(t('profile'), reqSpec.profile))
-        return ok(await this.route(isTrue(t('dry')), t('text'), h, t('memory'), t('machine'), clientCfg.defaults))
+        const reqProf = orElse(t('profile'), reqSpec.profile)
+        const h = isEmpty(reqSpec.kind) ? clientCfg.harness : spec(reqSpec.kind, reqProf)
+        return ok(await this.route(isTrue(t('dry')), t('text'), h, t('memory'), t('machine'), clientCfg.defaults, !isEmpty(reqProf)))
       }
       case '/api/candidates':
         return ok(await this.candidates(t('text'), t('harness'), t('memory'), t('machine'), t('profile')))
@@ -1551,16 +1562,21 @@ export class Daemon {
         this.feed.onUserSentToPane(t('pane'), t('text'))
         return ok(this.askText({m: 'enqueue', action: {type: 'prompt', pane: t('pane'), text: t('text')}, label: '→ ' + orElse(t('label'), t('pane')), item: 0}))
       // `profile`: the harness profile to start it in ("" or none: your own,
-      // or the machine's default for that harness).
+      // or the target machine's default for that harness).
       case '/api/spawn': {
-        // No kind: the default, a spec ("agy[tom]") taken apart.
+        // No kind: the default, a spec ("agy[tom]") taken apart. On a remote
+        // machine, omit this Mac's default profile unless explicitly requested
+        // so the target machine resolves its own `~/.reflex/profiles/defaults`.
+        const cwd = t('cwd')
+        const remote = !isEmpty(Ix.machineOf(cwd))
         const clientCfg = this.getClientConfig()
         const dflt = R.splitSpec(clientCfg.harness)
         const reqSpec = R.splitSpec(t('kind'))
         const kind = orElse(reqSpec.kind, dflt.kind)
-        const profile = isEmpty(reqSpec.kind) ? orElse(t('profile'), dflt.profile) : orElse(t('profile'), reqSpec.profile)
-        const action: Action = profile ? {type: 'spawn', cwd: t('cwd'), kind, text: t('text'), profile} : {type: 'spawn', cwd: t('cwd'), kind, text: t('text')}
-        return ok(this.askText({m: 'enqueue', action, label: 'new ' + spec(kind, profile) + ' in ' + R.leaf(t('cwd')), item: 0}))
+        const explicitProfile = orElse(t('profile'), reqSpec.profile)
+        const profile = isEmpty(reqSpec.kind) ? (explicitProfile || (remote ? '' : dflt.profile)) : explicitProfile
+        const action: Action = profile ? {type: 'spawn', cwd, kind, text: t('text'), profile} : {type: 'spawn', cwd, kind, text: t('text')}
+        return ok(this.askText({m: 'enqueue', action, label: 'new ' + spec(kind, profile) + ' in ' + R.leaf(cwd), item: 0}))
       }
       case '/api/cancel':
         return ok(this.askText({m: 'cancel', id: Js.asU32(Js.get(body, 'id'), 0)}))
@@ -1591,7 +1607,7 @@ export class Daemon {
             if (pane) {
               this.noteAction(pane)
               if (/^(?:no\b|reject\b|deny\b|cancel\b|decline\b)/i.test(lbl)) this.gate.noteUserVeto(pane)
-              else this.gate.noteUserTurn(pane)
+              else if (!/^(?:manage\b|answer\b|open\b|review\b|inspect\b|view\b)/i.test(lbl)) this.gate.noteUserTurn(pane)
             }
           }
         }

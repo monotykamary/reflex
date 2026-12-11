@@ -2043,7 +2043,18 @@ private struct LivePromptReelCard: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredTip: String?
 
-    private var gist: String { InboxText.gist(item.body) }
+    private var askDetail: AskDetail? {
+        item.kind == "route" ? nil : Asks.fromScreen(item, item.body)
+    }
+    private var gist: String {
+        if let ask = askDetail, ask.header?.hasPrefix("Subagent") == true {
+            if let code = ask.code, !code.isEmpty {
+                return "\(ask.question)\n```\n\(code)\n```"
+            }
+            return ask.question
+        }
+        return InboxText.gist(item.body)
+    }
     private var kind: String { item.kind == "route" ? "discovery" : "decision" }
 
     var body: some View {
@@ -2059,7 +2070,7 @@ private struct LivePromptReelCard: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            Text("Needs you")
+                            Text(askDetail?.header?.hasPrefix("Subagent") == true ? (askDetail?.header ?? "Needs you") : "Needs you")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(Tone.blocked)
                                 .padding(.horizontal, 7).padding(.vertical, 2)
@@ -2110,7 +2121,7 @@ private struct LivePromptReelCard: View {
                                             .frame(minWidth: 22, minHeight: 22)
                                             .padding(.horizontal, 4)
                                             .background(Tone.blocked.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        Text(opt.label)
+                                        Text(askDetail?.choices[opt.key]?.label ?? opt.label)
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .foregroundStyle(.primary)
                                             .multilineTextAlignment(.leading)
