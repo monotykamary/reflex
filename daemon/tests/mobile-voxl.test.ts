@@ -695,6 +695,9 @@ process.on('SIGTERM', () => {
   test('REMOTE_VOXL_LAUNCHER stays alive while stdin stays open and kills voxl on EOF (no status 143 bug)', async () => {
     const binDir = makeTempDir('reflex-remote-launcher-')
     const outPath = join(binDir, 'seen.txt')
+    // Linux enables the microphone only when PulseAudio is available.
+    // Model a machine with audio even on headless test runners.
+    writeFileSync(join(binDir, 'pactl'), '#!/bin/sh\n[ "$1" = info ]\n', {mode: 0o755})
     const fakeVoxl = join(binDir, 'voxl')
     writeFileSync(
       fakeVoxl,
