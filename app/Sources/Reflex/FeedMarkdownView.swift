@@ -382,6 +382,7 @@ enum FeedMarkdown {
                 }
             case .quote(let lines):
                 var q = AttributedString("│ ")
+                q.font = .system(size: fontSize, weight: .regular)
                 q.foregroundColor = onDark ? Color.white.opacity(0.45) : Color.secondary.opacity(0.6)
                 q.append(inline(lines.joined(separator: " "), fontSize: fontSize, onDark: onDark))
                 appendLine(q)
@@ -424,10 +425,10 @@ enum FeedMarkdown {
                 return .system(size: fontSize, weight: bold ? .semibold : .regular, design: .monospaced)
             }
             if bold && italic {
-                return .system(size: fontSize, weight: .bold).italic()
+                return .system(size: fontSize, weight: .semibold).italic()
             }
             if bold {
-                return .system(size: fontSize, weight: .bold)
+                return .system(size: fontSize, weight: .semibold)
             }
             if italic {
                 return .system(size: fontSize, weight: .regular).italic()
@@ -774,8 +775,9 @@ struct FeedMarkdownView: View {
     private func blockView(_ block: FeedMdBlock, isFirst: Bool, isLast: Bool) -> some View {
         switch block {
         case .heading(let title):
-            // TUI-style heading: exact same font size, bold + primary ink + vertical spacing
+            // TUI-style heading: exact same font size, semibold + primary ink + vertical spacing
             Text(FeedMarkdown.inline(title, fontSize: fontSize, baseBold: true, onDark: onDark))
+                .font(.system(size: fontSize, weight: .semibold))
                 .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, isFirst ? 0 : 10)
@@ -783,6 +785,7 @@ struct FeedMarkdownView: View {
 
         case .paragraph(let lines):
             Text(FeedMarkdown.inline(lines.joined(separator: "\n"), fontSize: fontSize, onDark: onDark))
+                .font(.system(size: fontSize, weight: .regular))
                 .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, isLast ? 0 : 7)
@@ -796,6 +799,7 @@ struct FeedMarkdownView: View {
                             .foregroundStyle(onDark ? Color.white.opacity(0.62) : Color.secondary)
                             .frame(minWidth: item.marker == "•" ? 10 : 18, alignment: .trailing)
                         Text(FeedMarkdown.inline(item.text, fontSize: fontSize, onDark: onDark))
+                            .font(.system(size: fontSize, weight: .regular))
                             .lineSpacing(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -818,6 +822,7 @@ struct FeedMarkdownView: View {
                         onDark: onDark
                     )
                 )
+                .font(.system(size: fontSize, weight: .regular))
                 .lineSpacing(2.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -848,32 +853,41 @@ struct FeedMarkdownView: View {
             .padding(.bottom, isLast ? 0 : 8)
 
         case .table(let headers, let rows):
+            let headerFill = onDark ? Color.white.opacity(0.09) : Color.primary.opacity(0.05)
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {
                         ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
                             Text(FeedMarkdown.inline(h, fontSize: fontSize, baseBold: true, onDark: onDark))
+                                .font(.system(size: fontSize, weight: .semibold))
                                 .fixedSize(horizontal: true, vertical: true)
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
+                                .padding(.vertical, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Rectangle().fill(headerFill))
                         }
                     }
-                    .background(onDark ? Color.white.opacity(0.11) : Color.primary.opacity(0.055))
 
-                    Divider()
-                        .overlay(onDark ? Color.white.opacity(0.22) : Color.primary.opacity(0.14))
+                    Rectangle()
+                        .fill(onDark ? Color.white.opacity(0.22) : Color.primary.opacity(0.14))
+                        .frame(height: 1)
+                        .gridCellUnsizedAxes(.horizontal)
 
                     ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
                         if rIdx > 0 {
-                            Divider()
-                                .overlay(onDark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08))
+                            Rectangle()
+                                .fill(onDark ? Color.white.opacity(0.10) : Color.primary.opacity(0.08))
+                                .frame(height: 0.5)
+                                .gridCellUnsizedAxes(.horizontal)
                         }
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
                                 Text(FeedMarkdown.inline(cell, fontSize: fontSize, onDark: onDark))
+                                    .font(.system(size: fontSize, weight: .regular))
                                     .fixedSize(horizontal: true, vertical: true)
                                     .padding(.horizontal, 8)
-                                    .padding(.vertical, 4.5)
+                                    .padding(.vertical, 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }

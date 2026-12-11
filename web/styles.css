@@ -4395,7 +4395,7 @@ html.feed-mode #feedTop {
 .reel-title {
   margin: 6px 0 6px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.44;
   letter-spacing: -0.005em;
   color: #ffffff;
@@ -4428,8 +4428,8 @@ html.feed-mode #feedTop {
 
 .reel-desc .md-h {
   display: block;
-  font-size: inherit;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.44;
   color: #ffffff;
   margin: 11px 0 4px;
@@ -4442,7 +4442,7 @@ html.feed-mode #feedTop {
 .reel-desc .md-h-inline,
 .reel-desc strong {
   font-size: inherit;
-  font-weight: 700;
+  font-weight: 600;
   color: #ffffff;
 }
 
@@ -4532,22 +4532,24 @@ html.feed-mode #feedTop {
 .reel-desc .md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: inherit;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.42;
 }
 
 .reel-desc .md-table th,
 .reel-desc .md-table td {
   text-align: left;
-  padding: 5px 8px;
+  padding: 4px 8px;
   white-space: nowrap;
   vertical-align: top;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .reel-desc .md-table th {
-  font-weight: 700;
+  font-weight: 600;
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.09);
   border-bottom: 1px solid rgba(255, 255, 255, 0.18);
 }
 
@@ -4902,8 +4904,8 @@ html.feed-mode #feedTop {
 
 .doc-reader-md .md-h {
   display: block;
-  font-size: inherit;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.46;
   color: var(--ink);
   margin: 14px 0 6px;
@@ -4915,13 +4917,13 @@ html.feed-mode #feedTop {
 
 .doc-reader-md strong {
   font-size: inherit;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .doc-reader-md .md-p {
   margin: 0 0 9px;
-  font-size: inherit;
+  font-size: 13px;
 }
 
 .doc-reader-md .md-list {
@@ -4930,6 +4932,7 @@ html.feed-mode #feedTop {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  font-size: 13px;
 }
 
 .doc-reader-md ul.md-list {
@@ -4988,20 +4991,22 @@ html.feed-mode #feedTop {
 .doc-reader-md .md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: inherit;
+  font-size: 13px;
   line-height: 1.42;
 }
 
 .doc-reader-md .md-table th,
 .doc-reader-md .md-table td {
   text-align: left;
-  padding: 6px 9px;
+  padding: 4px 8px;
   white-space: nowrap;
   vertical-align: top;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .doc-reader-md .md-table th {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ink);
   background: var(--raise);
   border-bottom: 1px solid var(--line);
