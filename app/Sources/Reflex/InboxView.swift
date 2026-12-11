@@ -159,73 +159,90 @@ struct InboxView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if reels.isEmpty {
-                emptyStage
-            } else {
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(reels) { entry in
-                            reelRow(entry)
-                                .frame(width: InboxView.width, height: stageHeight)
-                                .id(entry.id)
+        ScrollViewReader { scrollProxy in
+            ZStack(alignment: .top) {
+                if reels.isEmpty {
+                    emptyStage
+                } else {
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(reels) { entry in
+                                reelRow(entry)
+                                    .frame(width: InboxView.width, height: stageHeight)
+                                    .id(entry.id)
+                            }
                         }
+                        .scrollTargetLayout()
                     }
-                    .scrollTargetLayout()
+                    .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $activeReelId)
+                    .frame(width: InboxView.width, height: stageHeight)
                 }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $activeReelId)
-                .frame(width: InboxView.width, height: stageHeight)
-            }
 
-            floatingHeader
-        }
-        .frame(width: InboxView.width, height: stageHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .raySurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.vertical, 14)
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { model.size = $0 }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .opacity(model.shown ? 1 : 0)
-        .scaleEffect(model.shown || reduce ? 1 : 0.97, anchor: .trailing)
-        .offset(x: model.shown || reduce ? 0 : 14)
-        .blur(radius: model.shown || reduce ? 0 : 3)
-        .animation(model.shown ? Motion.enter : Motion.exit, value: model.shown)
-        .focusable()
-        .focusEffectDisabled()
-        .onKeyPress(phases: .down) { handle($0) }
-        .onChange(of: model.shown, initial: true) { _, shown in
-            if shown {
-                replies.refresh(liveAsks, agents: store.state.agents)
-                Task { await store.refreshFeed() }
-                syncActiveReel()
-            } else {
+                floatingHeader(scrollProxy: scrollProxy)
+            }
+            .frame(width: InboxView.width, height: stageHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .raySurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.vertical, 14)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { model.size = $0 }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .opacity(model.shown ? 1 : 0)
+            .scaleEffect(model.shown || reduce ? 1 : 0.97, anchor: .trailing)
+            .offset(x: model.shown || reduce ? 0 : 14)
+            .blur(radius: model.shown || reduce ? 0 : 3)
+            .animation(model.shown ? Motion.enter : Motion.exit, value: model.shown)
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(phases: .down) { handle($0) }
+            .onChange(of: model.shown, initial: true) { _, shown in
+                if shown {
+                    replies.refresh(liveAsks, agents: store.state.agents)
+                    Task { await store.refreshFeed() }
+                    syncActiveReel()
+                } else {
+                    replyFocusedPostId = nil
+                    model.hudHidden = false
+                    model.commentsOpenPostId = nil
+                }
+            }
+            .onChange(of: model.tab) { _, _ in
                 replyFocusedPostId = nil
-                model.hudHidden = false
+                model.commentsOpenPostId = nil
+                if let firstId = reels.first?.id {
+                    activeReelId = firstId
+                    scrollProxy.scrollTo(firstId, anchor: .top)
+                } else {
+                    activeReelId = nil
+                }
+            }
+            .onChange(of: activeReelId) { _, _ in
                 model.commentsOpenPostId = nil
             }
-        }
-        .onChange(of: model.tab) { _, _ in
-            replyFocusedPostId = nil
-            model.commentsOpenPostId = nil
-            activeReelId = reels.first?.id
-        }
-        .onChange(of: activeReelId) { _, _ in
-            model.commentsOpenPostId = nil
-        }
-        .onChange(of: reels.map(\.id)) { _, _ in
-            syncActiveReel()
-        }
-        .onChange(of: liveAsks.map(\.id)) { _, _ in
-            replies.refresh(liveAsks, agents: store.state.agents)
-        }
-        .task(id: model.shown) {
-            while model.shown && !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1.5))
+            .onChange(of: reels.map(\.id)) { _, _ in
+                syncActiveReel()
+            }
+            .onChange(of: liveAsks.map(\.id)) { _, _ in
                 replies.refresh(liveAsks, agents: store.state.agents)
             }
+            .task(id: model.shown) {
+                while model.shown && !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    replies.refresh(liveAsks, agents: store.state.agents)
+                }
+            }
+        }
+    }
+
+    private func scrollToTop(proxy: ScrollViewProxy) {
+        guard let firstId = reels.first?.id else { return }
+        replyFocusedPostId = nil
+        model.commentsOpenPostId = nil
+        withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+            activeReelId = firstId
+            proxy.scrollTo(firstId, anchor: .top)
         }
     }
 
@@ -291,7 +308,7 @@ struct InboxView: View {
 
     // MARK: Floating Adaptive Header & Empty Stage
 
-    private var floatingHeader: some View {
+    private func floatingHeader(scrollProxy: ScrollViewProxy) -> some View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = (model.hudHidden || commentsOpen) && !reels.isEmpty
         return HStack(spacing: 6) {
@@ -306,7 +323,11 @@ struct InboxView: View {
                         }
                     }()
                     Button {
-                        withAnimation(Motion.micro) { model.tab = t }
+                        if model.tab == t {
+                            scrollToTop(proxy: scrollProxy)
+                        } else {
+                            withAnimation(Motion.micro) { model.tab = t }
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Text(t.rawValue)
@@ -323,6 +344,7 @@ struct InboxView: View {
                         .background(Color.primary.opacity(active ? 0.13 : 0), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .help(active ? "Scroll to top" : "Show \(t.rawValue)")
                 }
             }
             .padding(3)
@@ -1493,7 +1515,7 @@ private struct FeedReelCard: View {
                     .padding(.top, 9)
 
                 ZStack {
-                    HStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text("Comments")
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(.primary)
@@ -1534,9 +1556,11 @@ private struct FeedReelCard: View {
                         .help("Close comments (Esc)")
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
             }
+            .frame(maxWidth: .infinity)
 
             Divider().opacity(0.45)
 

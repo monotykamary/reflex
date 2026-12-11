@@ -1338,6 +1338,9 @@ describe('web client runtime boot smoke tests', () => {
     expect(commentsLayerStub.getAttribute('aria-hidden')).toBe('false')
     expect(currentHtml).toContain('class="reel-comments-sheet"')
     expect(currentHtml).toContain('class="reel-sheet-dock"')
+    const cssText = readFileSync(resolve(import.meta.dir, '../../web/styles.css'), 'utf8')
+    expect(cssText).toMatch(/\.reel-sheet-head\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*1fr auto 1fr;/s)
+    expect(cssText).toMatch(/\.reel-sheet-title\s*\{[^}]*grid-column:\s*2;[^}]*justify-self:\s*center;/s)
     const closeCommentsBtn = {
       dataset: {closeComments: 'p_media1'},
       closest(sel: string) {
@@ -2434,7 +2437,21 @@ describe('web client runtime boot smoke tests', () => {
     expect(app2.trackEl.scrollTop).toBe(1688)
     expect(app2.posEl.textContent).toBe('3/3')
 
-    // 6. Tapping the already-active Resolved sub-tab pill scrolls cleanly back to top (1/3)
+    // 6. Tapping/double-clicking the already-active Resolved sub-tab pill scrolls cleanly back to top (1/3)
+    //    and ignores intermediate IntersectionObserver ticks during the smooth scroll animation
+    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
+    expect(app2.trackEl.scrollTop).toBe(0)
+    expect(app2.posEl.textContent).toBe('1/3')
+    app2.fireIo([{target: app2.resReels[1], isIntersecting: true, intersectionRatio: 0.9}])
+    expect(app2.posEl.textContent).toBe('1/3')
+
+    // 7. Double-clicking an inactive tab that has a saved scrolled position switches AND scrolls straight to top
+    app2.trackEl.dispatch('touchstart')
+    app2.trackEl.scrollTop = 1688
+    app2.fireIo([{target: app2.resReels[2], isIntersecting: true, intersectionRatio: 0.95}])
+    expect(app2.posEl.textContent).toBe('3/3')
+    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'forYou'}))
+    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
     await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
     expect(app2.trackEl.scrollTop).toBe(0)
     expect(app2.posEl.textContent).toBe('1/3')

@@ -6169,9 +6169,19 @@
         feedActiveReelByTab[feedSubTab] = ''
         saveFeedPosition()
         if (prevTrack) {
+          feedScrollRestoreUntil = Date.now() + 650
           if (typeof prevTrack.scrollTo === 'function') prevTrack.scrollTo({top: 0, behavior: 'smooth'})
           else prevTrack.scrollTop = 0
           updateFeedPlayback(prevTrack)
+          const settleTop = setTimeout(() => {
+            feedScrollRestoreTimers = feedScrollRestoreTimers.filter((id) => id !== settleTop)
+            const curTrack = $('shell')?.querySelector?.('#feedTrack')
+            if (!curTrack || activeTab !== 'feed') return
+            if (curTrack.scrollTop > 2) curTrack.scrollTop = 0
+            feedScrollRestoreUntil = 0
+            updateFeedPlayback(curTrack)
+          }, 480)
+          feedScrollRestoreTimers.push(settleTop)
         }
         return
       }
