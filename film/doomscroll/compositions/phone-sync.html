@@ -1,0 +1,401 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #ps-cam { position: absolute; inset: 0; }
+
+    /* Left-column copy (x: 120..640) */
+    #ps-l1 { left: 120px; top: 344px; text-align: left; }
+    #ps-sub { left: 124px; top: 500px; width: 510px; }
+    #ps-sync-pill {
+      position: absolute; left: 124px; top: 616px;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 99px;
+      background: #14151a; border: 1px solid rgba(255, 255, 255, 0.11);
+      font: 600 16px var(--mono); color: rgba(237, 237, 239, 0.78); opacity: 0;
+    }
+    #ps-sync-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--done); box-shadow: 0 0 8px rgba(64, 209, 135, 0.65); }
+
+    /* Center-left Mac InboxView: unzoomed wrapper at exact canvas px (515x806 px at x=734, top=137) */
+    #ps-mac-wrap {
+      position: absolute; left: 734px; top: 137px;
+    }
+    #ps-mac { zoom: 1.12; }
+
+    /* True iPhone Pro proportions (393x852 pt screen => 380x824 px inner, 404x848 px bezel, ratio 1:2.10) */
+    #ps-phone-wrap {
+      position: absolute; left: 1336px; top: 116px; width: 404px; height: 848px;
+      border-radius: 54px; padding: 12px; background: #14151a;
+      border: 1.5px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 32px 84px rgba(0, 0, 0, 0.68), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+      opacity: 0;
+    }
+    .ps-pscreen {
+      position: relative; width: 100%; height: 100%; border-radius: 42px; overflow: hidden;
+      background: #060609;
+    }
+    /* Inner mobile stage scaled cleanly from exact 393x852 iOS viewport (zoom 0.967 => 380x824 px) */
+    .ps-pinner {
+      position: relative; width: 393px; height: 852px; zoom: 0.967;
+      overflow: hidden; background: #060609; color: #ffffff;
+    }
+
+    /* Mobile status bar (minimal iOS-style top Dynamic Island pill + time) */
+    .ps-sbar {
+      position: absolute; top: 4px; left: 0; right: 0; height: 34px; z-index: 20;
+      padding: 0 24px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; font-weight: 600; color: #ffffff; pointer-events: none;
+    }
+    .ps-island {
+      width: 96px; height: 26px; border-radius: 99px; background: #000000;
+      border: 0.5px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* Exact web/styles.css .reel-header (lines 2778-2922) */
+    .m-header {
+      position: absolute; top: 50px; left: 12px; right: 12px; z-index: 12;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .m-tleft { display: inline-flex; align-items: center; gap: 6px; }
+    .m-tbtn {
+      width: 32px; height: 32px; border-radius: 99px; display: grid; place-items: center;
+      background: rgba(20, 21, 26, 0.78); border: 0.8px solid rgba(255, 255, 255, 0.14);
+      color: #ffffff; font-size: 13px;
+    }
+    .m-tabs {
+      display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 99px;
+      background: rgba(20, 21, 26, 0.78); border: 0.8px solid rgba(255, 255, 255, 0.14);
+    }
+    .m-tab {
+      height: 25px; padding: 0 8px; border-radius: 99px;
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 11px; font-weight: 600; color: rgba(237, 237, 239, 0.64); white-space: nowrap;
+    }
+    .m-tab.active { background: rgba(255, 255, 255, 0.16); color: #ffffff; }
+    .m-tab .cnt { font-size: 10px; font-weight: 700; opacity: 0.85; font-variant-numeric: tabular-nums; }
+
+    /* Mobile horizontal artifact strip with right edge-fade mask (.reel-files-wrap) */
+    .m-files-wrap { position: relative; margin-top: 3px; overflow: hidden; }
+    .m-files-wrap::after {
+      content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 28px; pointer-events: none;
+      background: linear-gradient(to left, rgba(6, 6, 9, 0.96), transparent);
+    }
+
+    /* Exact web/index.html + styles.css Markdown Document Reader Sheet (.doc-reader-sheet) */
+    #ps-doc-bg { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.56); opacity: 0; z-index: 22; }
+    #ps-doc-sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 642px; z-index: 24;
+      border-radius: 22px 22px 0 0; overflow: hidden;
+      background: #14151a; border-top: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 -16px 46px rgba(0, 0, 0, 0.58);
+      display: flex; flex-direction: column;
+    }
+    .dr-top {
+      display: flex; flex-direction: column; align-items: center; padding: 9px 14px 10px;
+      border-bottom: 0.6px solid rgba(255, 255, 255, 0.10);
+    }
+    .dr-grab { width: 36px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.24); margin-bottom: 8px; }
+    .dr-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .dr-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .dr-meta b { font-size: 13.5px; font-weight: 700; color: #ededef; }
+    .dr-meta span { font: 500 10.5px var(--mono); color: rgba(237, 237, 239, 0.64); }
+    .dr-acts { display: flex; align-items: center; gap: 6px; }
+    .dr-copy {
+      height: 26px; padding: 0 10px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08); border: 0.6px solid rgba(255, 255, 255, 0.12);
+      font-size: 11.5px; font-weight: 600; color: #ededef; display: grid; place-items: center;
+    }
+    .dr-close {
+      width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(255, 255, 255, 0.08); color: rgba(237, 237, 239, 0.72); font-size: 12px;
+    }
+    /* Uniform terminal-sized 13px Markdown + flat-header GFM table (ac22a10 & 83508ca) */
+    .dr-body {
+      flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+      font-size: 13px; line-height: 1.46; color: rgba(237, 237, 239, 0.86);
+    }
+    .dr-h { font-size: 13px; font-weight: 700; color: #ffffff; }
+    .dr-ul { display: flex; flex-direction: column; gap: 5px; padding-left: 14px; }
+    .dr-ul div { position: relative; }
+    .dr-ul div::before { content: "•"; position: absolute; left: -12px; color: rgba(237, 237, 239, 0.46); }
+    .dr-tbl-wrap {
+      border-radius: 10px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.03); border: 0.8px solid rgba(255, 255, 255, 0.11);
+    }
+    .dr-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .dr-tbl th {
+      text-align: left; padding: 6px 9px; font-weight: 600; color: #ffffff;
+      background: rgba(255, 255, 255, 0.055); border-bottom: 0.8px solid rgba(255, 255, 255, 0.11);
+    }
+    .dr-tbl td {
+      padding: 6px 9px; color: rgba(237, 237, 239, 0.80);
+      border-top: 0.6px solid rgba(255, 255, 255, 0.07);
+    }
+    .dr-tbl td.mono { font-family: var(--mono); font-size: 11.5px; color: #ededef; }
+
+    /* Touch tap ripple inside 393x852 iOS viewport (centered on SPEC.md chip) */
+    #ps-tap {
+      position: absolute; left: 256px; top: 760px; width: 38px; height: 38px;
+      margin: -19px 0 0 -19px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.34); border: 1.5px solid rgba(255, 255, 255, 0.72);
+      opacity: 0; z-index: 30;
+    }
+
+    /* Subtle iOS home indicator at bottom of phone screen */
+    .ps-home-bar {
+      position: absolute; left: 132px; bottom: 8px; width: 129px; height: 5px;
+      border-radius: 99px; background: rgba(255, 255, 255, 0.32); z-index: 28; pointer-events: none;
+    }
+
+    .ps-img { position: absolute; left: -4%; top: -4%; width: 108%; height: 108%; object-fit: cover; display: block; }
+  </style>
+
+  <div id="root" data-composition-id="phone-sync" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="ps-cam">
+      <div class="line say" id="ps-l1">
+        <span class="m"><span class="w">Synced</span></span> <span class="m"><span class="w">on</span></span><br />
+        <span class="m"><span class="w">Mac</span></span> <span class="m"><span class="w">and</span></span> <span class="m"><span class="w">phone.</span></span>
+      </div>
+      <div class="sub" id="ps-sub">Same feed, same comments, plus a Markdown doc reader.</div>
+      <div id="ps-sync-pill"><i></i>herdr-core CRDT · Tailscale HTTPS</div>
+
+      <!-- Mac Desktop InboxView (showing updated For You 3 | Resolved 12 & 2 comments synced!) -->
+      <div id="ps-mac-wrap">
+        <div class="inbox-shell" id="ps-mac">
+          <div class="ib-head">
+            <div class="ib-tabs">
+              <div class="ib-tab active">For You <span class="cnt">3</span></div>
+              <div class="ib-tab">All <span class="cnt">6</span></div>
+              <div class="ib-tab">Resolved <span class="cnt">12</span></div>
+            </div>
+            <div class="ib-sp"></div>
+            <div class="ib-counter">
+              <span>1/3</span>
+              <div class="ib-mini dim"><svg class="ic"><use href="#i-chev-up"/></svg></div>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-down"/></svg></div>
+            </div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-eye-slash"/></svg></div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-x"/></svg></div>
+          </div>
+
+          <div class="reel-card cinema">
+            <img class="ps-img" id="ps-mac-img" src="assets/media/slide2-terrain.jpg" alt="Synced terrain slide" />
+            <div class="story-bar">
+              <div class="story-seg"><div class="story-fill" style="width:100%"></div></div>
+              <div class="story-seg has-note"><div class="story-fill" id="ps-mseg2" style="width:42%"></div><i class="story-dot"></i></div>
+              <div class="story-seg"><div class="story-fill"></div></div>
+            </div>
+
+            <div class="r-rail">
+              <div class="r-mcap">
+                <div class="r-mbtn"><svg class="ic"><use href="#i-speaker-off"/></svg></div>
+                <div class="r-mbtn"><svg class="ic"><use href="#i-expand"/></svg></div>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico avatar">
+                  <img src="assets/logos/claude.png" alt="Claude" />
+                  <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                </div>
+                <span class="r-lbl">Open</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico">
+                  <svg class="ic"><use href="#i-bubble-fill"/></svg>
+                  <span class="r-bdg">2</span>
+                </div>
+                <span class="r-lbl">2</span>
+              </div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-check"/></svg></div><span class="r-lbl">Done</span></div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-clock"/></svg></div><span class="r-lbl">Snooze</span></div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-thumbs-down"/></svg></div><span class="r-lbl">Less</span></div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-x"/></svg></div><span class="r-lbl">Skip</span></div>
+            </div>
+
+            <div class="r-overlay">
+              <div class="r-copy">
+                <div class="r-author">
+                  <span class="r-handle">@claude</span>
+                  <span class="r-kind review-c">Review</span>
+                  <span class="r-ago">2m</span>
+                </div>
+                <div class="r-sub">shader-lab · studio · Render ready</div>
+                <div class="r-title">Glass prism refraction loop + terrain study</div>
+                <div class="r-desc">Exported 3 lighting passes with updated caustic index and contour shadows.</div>
+                <div class="r-strip">
+                  <div class="r-chip"><svg class="ic"><use href="#i-photo"/></svg><span>terrain-v2.png</span><span class="div">2/3</span></div>
+                  <div class="r-note-pill"><svg class="ic"><use href="#i-bubble-fill"/></svg><span>2</span></div>
+                  <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                </div>
+              </div>
+              <div class="r-comp">
+                <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                <div class="r-comp-txt">Reply on 2/3 · terrain-v2.png…</div>
+                <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Matte Portrait Phone PWA running exact web/styles.css mobile For You + Markdown Doc Reader -->
+      <div id="ps-phone-wrap">
+        <div class="ps-pscreen">
+          <div class="ps-pinner">
+            <div class="ps-sbar">
+              <span>9:41</span>
+              <div class="ps-island"></div>
+              <span>5G</span>
+            </div>
+
+            <!-- Edge-to-edge Stories bar right below safe-area inset -->
+            <div class="story-bar" style="top:40px; padding:4px 12px 10px;">
+              <div class="story-seg"><div class="story-fill" style="width:100%"></div></div>
+              <div class="story-seg has-note"><div class="story-fill" id="ps-pseg2" style="width:42%"></div><i class="story-dot"></i></div>
+              <div class="story-seg"><div class="story-fill"></div></div>
+            </div>
+
+            <!-- Exact Mobile .reel-header: Back button + Tabs with counts + Eye button (no bottom tabbar!) -->
+            <div class="m-header">
+              <div class="m-tleft">
+                <div class="m-tbtn"><svg class="ic"><use href="#i-chev-left"/></svg></div>
+                <div class="m-tabs">
+                  <div class="m-tab active">For You <span class="cnt">3</span></div>
+                  <div class="m-tab">All <span class="cnt">6</span></div>
+                  <div class="m-tab">Resolved <span class="cnt">12</span></div>
+                </div>
+              </div>
+              <div class="m-tbtn"><svg class="ic"><use href="#i-eye-slash"/></svg></div>
+            </div>
+
+            <img class="ps-img" id="ps-ph-img" src="assets/media/slide2-terrain.jpg" alt="Phone synced terrain slide" />
+
+            <!-- Right Rail (exact mobile web layout) -->
+            <div class="r-rail" style="right:12px; bottom:66px;">
+              <div class="r-btn">
+                <div class="r-ico avatar">
+                  <img src="assets/logos/claude.png" alt="Claude" />
+                  <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                </div>
+                <span class="r-lbl">Open</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico">
+                  <svg class="ic"><use href="#i-bubble-fill"/></svg>
+                  <span class="r-bdg">2</span>
+                </div>
+                <span class="r-lbl">2</span>
+              </div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-check"/></svg></div><span class="r-lbl">Done</span></div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-clock"/></svg></div><span class="r-lbl">Snooze</span></div>
+              <div class="r-btn"><div class="r-ico"><svg class="ic"><use href="#i-x"/></svg></div><span class="r-lbl">Skip</span></div>
+            </div>
+
+            <!-- Bottom Overlay + Edge-Fade Artifact Strip -->
+            <div class="r-overlay" style="padding:54px 14px 28px;">
+              <div class="r-copy" style="padding-right:50px;">
+                <div class="r-author">
+                  <span class="r-handle">@claude</span>
+                  <span class="r-kind review-c">Review</span>
+                  <span class="r-ago">2m</span>
+                </div>
+                <div class="r-sub">shader-lab · studio · Render ready</div>
+                <div class="r-title">Glass prism refraction loop + terrain study</div>
+                <div class="m-files-wrap">
+                  <div class="r-strip" style="margin-top:0;">
+                    <div class="r-chip"><svg class="ic"><use href="#i-photo"/></svg><span>terrain-v2.png</span><span class="div">2/3</span></div>
+                    <div class="r-note-pill"><svg class="ic"><use href="#i-bubble-fill"/></svg><span>2</span></div>
+                    <div class="r-chip" id="ps-doc-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="r-comp">
+                <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                <div class="r-comp-txt">Reply on 2/3 · terrain-v2.png…</div>
+                <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+              </div>
+            </div>
+
+            <!-- Touch tap indicator on SPEC.md chip -->
+            <div id="ps-tap"></div>
+
+            <!-- Verbatim Slide-Up Mobile Markdown Document Reader Sheet (83508ca & ac22a10) -->
+            <div id="ps-doc-bg"></div>
+            <div id="ps-doc-sheet">
+              <div class="dr-top">
+                <div class="dr-grab"></div>
+                <div class="dr-head">
+                  <div class="dr-meta">
+                    <b>SPEC.md</b>
+                    <span>studio:docs/SPEC.md</span>
+                  </div>
+                  <div class="dr-acts">
+                    <div class="dr-copy">Copy</div>
+                    <div class="dr-close"><svg class="ic"><use href="#i-x"/></svg></div>
+                  </div>
+                </div>
+              </div>
+              <div class="dr-body">
+                <div class="dr-h">Lighting &amp; Contour Pass v2</div>
+                <div>Three full-bleed passes calibrated to <span class="r-code">ref-basalt.jpg</span>.</div>
+                <div class="dr-h">Pass Matrix</div>
+                <div class="dr-tbl-wrap">
+                  <table class="dr-tbl">
+                    <thead>
+                      <tr><th>Slide</th><th>Asset</th><th>Exposure</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>1/3</td><td class="mono">prism-loop.mp4</td><td>+0.2 EV</td></tr>
+                      <tr><td>2/3</td><td class="mono">terrain-v2.png</td><td>-0.4 EV</td></tr>
+                      <tr><td>3/3</td><td class="mono">studio-light.png</td><td>+0.8 EV</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="dr-h">Checks</div>
+                <div class="dr-ul">
+                  <div>Portrait aspect fill verified edge-to-edge.</div>
+                  <div>Scrim contrast ratio &gt; 8.4:1 on daylight frame.</div>
+                  <div>Zero private paths or local env leaked.</div>
+                </div>
+              </div>
+            </div>
+            <div class="ps-home-bar"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // Initial: doc reader parked off-bottom
+    tl.fromTo("#ps-doc-sheet", { y: 660 }, { y: 660, duration: 0.01 }, 0);
+
+    // 0.00 s: Mac slides into center-left + Phone glides up beside it + Copy rises
+    tl.fromTo("#ps-mac", { opacity: 0, x: 40, scale: 0.96 }, { opacity: 1, x: 0, scale: 1, duration: 0.56, ease: "expo.out" }, 0.0);
+    tl.fromTo("#ps-phone-wrap", { opacity: 0, y: 42, scale: 0.95 }, { opacity: 1, y: 0, scale: 1, duration: 0.62, ease: "expo.out" }, 0.14);
+    RF.lineIn(tl, "#ps-l1", 0.12);
+    tl.fromTo("#ps-sub", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 0.36);
+    tl.fromTo("#ps-sync-pill", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.38, ease: "expo.out" }, 0.56);
+
+    // Synchronized Stories progress bar advancing identically on BOTH Mac & Phone!
+    tl.fromTo(["#ps-mseg2", "#ps-pseg2"], { width: "42%" }, { width: "86%", duration: 4.5, ease: "none" }, 0.2);
+
+    // 1.98 s (global 33.28 s): Touch tap hits SPEC.md chip on Phone -> Markdown Document Reader sheet slides up!
+    tl.fromTo("#ps-tap", { opacity: 0, scale: 0.5 }, { opacity: 0.95, scale: 1.05, duration: 0.14, ease: "power2.out" }, 1.96);
+    tl.to("#ps-tap", { opacity: 0, scale: 1.45, duration: 0.24, ease: "power2.out" }, 2.10);
+    tl.to("#ps-doc-chip", { backgroundColor: "rgba(255,255,255,0.28)", duration: 0.12, yoyo: true, repeat: 1 }, 2.00);
+
+    tl.to("#ps-doc-bg", { opacity: 1, duration: 0.26, ease: "power2.out" }, 2.10);
+    tl.to("#ps-doc-sheet", { y: 0, duration: 0.46, ease: "power3.out" }, 2.10);
+
+    // Clean exit into Claim
+    RF.lineOut(tl, "#ps-l1", 4.74);
+    tl.to(["#ps-sub", "#ps-sync-pill"], { opacity: 0, filter: "blur(6px)", duration: 0.22, ease: "power2.in" }, 4.76);
+    tl.to(["#ps-mac", "#ps-phone-wrap"], { opacity: 0, scale: 0.96, filter: "blur(8px)", duration: 0.28, ease: "power2.in" }, 4.86);
+
+    window.__timelines["phone-sync"] = tl;
+  </script>
+</template>

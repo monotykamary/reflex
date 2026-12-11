@@ -1,0 +1,442 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #cm-cam { position: absolute; inset: 0; }
+
+    /* Exact same canvas position & inner zoom as stories-hud.html for 100% seamless handoff */
+    #cm-wrap {
+      position: absolute; left: 1140px; top: 86px;
+    }
+    #cm-inbox { zoom: 1.26; }
+
+    /* Dark backdrop revealed behind the shrunk rounded preview card */
+    #cm-backdrop {
+      position: absolute; inset: 0; background: #0a0a0e; opacity: 0; z-index: 2;
+    }
+
+    /* Media container that smoothly shrinks via pure GPU transform (460x720 -> 166x259 centered at top) */
+    #cm-media-box {
+      position: absolute; left: 0; top: 0; width: 460px; height: 720px;
+      border-radius: 0px; overflow: hidden; z-index: 4;
+      border: 0px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+      background: #060609;
+      transform-origin: 50% 0%;
+    }
+    .cm-mimg {
+      position: absolute; left: -4%; top: -4%; width: 108%; height: 108%;
+      object-fit: cover; display: block;
+    }
+    #cm-img-terrain { opacity: 0; }
+
+    /* Corner mute button beside shrunk preview (InboxView.swift:790-812) */
+    #cm-sheet-mute {
+      position: absolute; right: 14px; top: 230px; z-index: 9;
+      width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(0, 0, 0, 0.68); border: 0.7px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff; font-size: 11.5px; opacity: 0;
+    }
+
+    /* Instagram-Style Comments Bottom Sheet (InboxView.swift:1431-1658) */
+    #cm-sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 446px; z-index: 16;
+      border-radius: 22px 22px 0 0; overflow: hidden;
+      background: #17181d; border-top: 0.8px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.45);
+      display: flex; flex-direction: column;
+    }
+    .cm-stop {
+      display: flex; flex-direction: column; align-items: center; padding: 9px 16px 10px;
+      border-bottom: 0.5px solid rgba(255, 255, 255, 0.10);
+    }
+    .cm-grab { width: 36px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.24); margin-bottom: 8px; }
+    .cm-shead { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+    .cm-sp { width: 24px; }
+    .cm-stitle { font-size: 13.5px; font-weight: 700; color: #ededef; }
+    .cm-stitle em { font-style: normal; font-size: 11.5px; font-weight: 600; color: rgba(237, 237, 239, 0.52); margin-left: 4px; font-variant-numeric: tabular-nums; }
+    .cm-sclose {
+      width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(255, 255, 255, 0.08); color: rgba(237, 237, 239, 0.65); font-size: 10.5px;
+    }
+
+    .cm-list {
+      flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 15px; overflow: hidden;
+    }
+    .cm-row { display: flex; align-items: flex-start; gap: 10px; }
+    .cm-av {
+      width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    }
+    .cm-av.agent { background: rgba(255, 255, 255, 0.08); border: 0.8px solid rgba(255, 255, 255, 0.14); }
+    .cm-av.agent img { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
+    .cm-av.user { background: rgba(64, 115, 250, 0.22); color: #82aaff; font: 700 12px var(--sans); }
+    .cm-cbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .cm-chead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cm-chead b { font-size: 12.5px; font-weight: 600; color: #ededef; }
+    .cm-age { font-size: 11px; color: rgba(237, 237, 239, 0.64); font-variant-numeric: tabular-nums; }
+    .cm-author-tag {
+      font-size: 9.5px; font-weight: 600; color: rgba(237, 237, 239, 0.76);
+      padding: 1px 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.10);
+    }
+    .cm-ref {
+      font: 600 10px var(--mono); color: #80b2ff;
+      padding: 2px 6px; border-radius: 99px; background: rgba(64, 115, 250, 0.20);
+    }
+    .cm-ctext { font-size: 13px; line-height: 1.38; color: rgba(237, 237, 239, 0.92); }
+    .cm-creply { font-size: 11px; font-weight: 600; color: rgba(237, 237, 239, 0.64); margin-top: 1px; }
+    .cm-rthumb {
+      width: 44px; height: 44px; border-radius: 7px; object-fit: cover; display: block;
+      border: 0.7px solid rgba(255, 255, 255, 0.22); margin-top: 2px;
+    }
+
+    #cm-row-new { opacity: 0; }
+
+    /* Docked bottom comment bar (InboxView.swift:1532-1565) */
+    .cm-dock {
+      padding: 10px 14px; border-top: 0.5px solid rgba(255, 255, 255, 0.10);
+      background: #17181d; display: flex; flex-direction: column; gap: 0;
+    }
+    #cm-sent-wrap {
+      height: 0; overflow: hidden; opacity: 0;
+    }
+    #cm-sent-pill {
+      display: inline-flex; align-items: center; gap: 5px; margin-bottom: 7px;
+      padding: 4px 10px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.08); border: 0.6px solid rgba(255, 255, 255, 0.12);
+      font-size: 11px; font-weight: 600; color: #ededef;
+    }
+    #cm-sent-pill .ic { font-size: 11px; color: var(--done); }
+
+    #cm-attach-strip {
+      display: flex; align-items: flex-start; gap: 6px; height: 0; overflow: hidden; opacity: 0;
+    }
+    .cm-att-item { position: relative; width: 42px; height: 42px; flex: none; margin: 4px 4px 7px 0; }
+    .cm-att-item img {
+      width: 42px; height: 42px; border-radius: 8px; object-fit: cover; display: block;
+      border: 0.8px solid rgba(255, 255, 255, 0.20);
+    }
+    .cm-att-x {
+      position: absolute; top: -4px; right: -4px; width: 15px; height: 15px; border-radius: 50%;
+      background: rgba(0, 0, 0, 0.85); border: 0.6px solid rgba(255, 255, 255, 0.35);
+      display: grid; place-items: center; color: #ffffff; font-size: 8px;
+    }
+
+    .cm-dock-bar { display: flex; align-items: center; gap: 8px; }
+    .cm-sform {
+      flex: 1; display: flex; align-items: center; gap: 7px;
+      padding: 5.5px 7px 5.5px 13px; border-radius: 18px;
+      background: rgba(255, 255, 255, 0.065); border: 0.85px solid rgba(255, 255, 255, 0.14);
+    }
+    .cm-sinp {
+      flex: 1; font-size: 12.5px; color: #ededef; white-space: nowrap; overflow: hidden;
+      min-height: 17px; position: relative;
+    }
+    #cm-ph { color: rgba(237, 237, 239, 0.64); position: absolute; left: 0; top: 0; }
+    #cm-caret { display: inline-block; width: 1.5px; height: 14px; background: var(--working); margin-left: 1px; vertical-align: -2px; opacity: 0; }
+    .cm-sphoto { width: 24px; height: 24px; display: grid; place-items: center; color: rgba(237, 237, 239, 0.58); font-size: 14px; }
+    #cm-send { width: 24px; height: 24px; display: grid; place-items: center; color: rgba(237, 237, 239, 0.32); font-size: 20px; }
+
+    #cm-cur { position: absolute; left: 0; top: 0; width: 22px; height: 22px; opacity: 0; z-index: 30; }
+
+    /* Left-column headlines */
+    #cm-l1, #cm-l2 { left: 164px; top: 344px; text-align: left; }
+    #cm-l2 { opacity: 0; }
+    #cm-sub1, #cm-sub2 { left: 168px; top: 500px; width: 720px; }
+    #cm-sub2 { opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="comments" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="cm-cam">
+      <div class="line say" id="cm-l1">
+        <span class="m"><span class="w">Comment</span></span> <span class="m"><span class="w">on</span></span><br />
+        <span class="m"><span class="w">any</span></span> <span class="m"><span class="w">slide.</span></span>
+      </div>
+      <div class="sub" id="cm-sub1">Live media shrinks above the thread. Tap tags to jump.</div>
+
+      <div class="line say" id="cm-l2">
+        <span class="m"><span class="w">Delivered</span></span> <span class="m"><span class="w">straight</span></span><br />
+        <span class="m"><span class="w">to</span></span> <span class="m"><span class="w">the</span></span> <span class="m"><span class="w">agent.</span></span>
+      </div>
+      <div class="sub" id="cm-sub2">Attach or paste images — sent straight to its terminal.</div>
+
+      <div id="cm-wrap">
+        <div class="inbox-shell" id="cm-inbox">
+          <div id="cm-backdrop"></div>
+
+          <!-- Header (fades cleanly when Comments opens) -->
+          <div class="ib-head cm-chrome">
+            <div class="ib-tabs">
+              <div class="ib-tab active">For You <span class="cnt">4</span></div>
+              <div class="ib-tab">All <span class="cnt">7</span></div>
+              <div class="ib-tab">Resolved <span class="cnt">11</span></div>
+            </div>
+            <div class="ib-sp"></div>
+            <div class="ib-counter">
+              <span>1/4</span>
+              <div class="ib-mini dim"><svg class="ic"><use href="#i-chev-up"/></svg></div>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-down"/></svg></div>
+            </div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-eye-slash"/></svg></div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-x"/></svg></div>
+          </div>
+
+          <div class="reel-card cinema">
+            <!-- Shrinking Live Media Stage: starts on Slide 3 (studio-light.jpg) from stories-hud.html! -->
+            <div id="cm-media-box">
+              <img class="cm-mimg" id="cm-img-light" src="assets/media/slide3-light.jpg" alt="Studio light slide" />
+              <img class="cm-mimg" id="cm-img-terrain" src="assets/media/slide2-terrain.jpg" alt="Terrain slide" />
+              <div class="story-bar">
+                <div class="story-seg"><div class="story-fill" style="width:100%"></div></div>
+                <div class="story-seg has-note"><div class="story-fill" id="cm-seg2" style="width:100%"></div><i class="story-dot"></i></div>
+                <div class="story-seg"><div class="story-fill" id="cm-seg3" style="width:54%"></div></div>
+              </div>
+            </div>
+
+            <!-- Corner Mute Pill shown in split Comments mode -->
+            <div id="cm-sheet-mute"><svg class="ic"><use href="#i-speaker-off"/></svg></div>
+
+            <!-- Right-side Action Rail (fades when Comments opens) -->
+            <div class="r-rail cm-chrome">
+              <div class="r-mcap">
+                <div class="r-mbtn"><svg class="ic"><use href="#i-speaker-off"/></svg></div>
+                <div class="r-mbtn"><svg class="ic"><use href="#i-expand"/></svg></div>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico avatar">
+                  <img src="assets/logos/claude.png" alt="Claude" />
+                  <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                </div>
+                <span class="r-lbl">Open</span>
+              </div>
+              <div class="r-btn" id="cm-cbtn-wrap">
+                <div class="r-ico" id="cm-cbtn">
+                  <svg class="ic"><use href="#i-bubble-fill"/></svg>
+                  <span class="r-bdg">1</span>
+                </div>
+                <div class="r-tip" id="cm-tip">Comments (1) · C</div>
+                <span class="r-lbl">1</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-check"/></svg></div>
+                <span class="r-lbl">Done</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-clock"/></svg></div>
+                <span class="r-lbl">Snooze</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-thumbs-down"/></svg></div>
+                <span class="r-lbl">Less</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-x"/></svg></div>
+                <span class="r-lbl">Skip</span>
+              </div>
+            </div>
+
+            <!-- Bottom Overlay (fades when Comments opens) -->
+            <div class="r-overlay cm-chrome">
+              <div class="r-copy">
+                <div class="r-author">
+                  <span class="r-handle">@claude</span>
+                  <span class="r-kind review-c">Review</span>
+                  <span class="r-ago">2m</span>
+                </div>
+                <div class="r-sub">shader-lab · studio · Render ready</div>
+                <div class="r-title">Glass prism refraction loop + terrain study</div>
+                <div class="r-desc">Exported 3 lighting passes with updated caustic index and contour shadows.</div>
+                <div class="r-strip">
+                  <div class="r-chip"><svg class="ic"><use href="#i-photo"/></svg><span>studio-light.png</span><span class="div">3/3</span></div>
+                  <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                </div>
+              </div>
+              <div class="r-comp">
+                <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                <div class="r-comp-txt">Reply on 3/3 · studio-light.png…</div>
+                <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+              </div>
+            </div>
+
+            <!-- Instagram-Style Comments Bottom Sheet -->
+            <div id="cm-sheet">
+              <div class="cm-stop">
+                <div class="cm-grab"></div>
+                <div class="cm-shead">
+                  <span class="cm-sp"></span>
+                  <span class="cm-stitle">Comments <em id="cm-count">1</em></span>
+                  <div class="cm-sclose"><svg class="ic"><use href="#i-x"/></svg></div>
+                </div>
+              </div>
+
+              <div class="cm-list">
+                <!-- Existing agent comment with clickable story jump tag -->
+                <div class="cm-row">
+                  <div class="cm-av agent"><img src="assets/logos/claude.png" alt="Claude" /></div>
+                  <div class="cm-cbody">
+                    <div class="cm-chead">
+                      <b>claude</b>
+                      <span class="cm-age">2m</span>
+                      <span class="cm-author-tag">Author</span>
+                      <span class="cm-ref" id="cm-jump-pill">2/3 · terrain-v2.png</span>
+                    </div>
+                    <div class="cm-ctext">Raised alpine sun angle to 18° for deeper valley contrast. Want darker contour shadows?</div>
+                    <div class="cm-creply">Reply</div>
+                  </div>
+                </div>
+
+                <!-- New user comment + attached reference thumbnail (lands at t=5.40 s) -->
+                <div class="cm-row" id="cm-row-new">
+                  <div class="cm-av user">Y</div>
+                  <div class="cm-cbody">
+                    <div class="cm-chead">
+                      <b>You</b>
+                      <span class="cm-age">now</span>
+                      <span class="cm-ref">2/3 · terrain-v2.png</span>
+                    </div>
+                    <div class="cm-ctext">Match basalt shadow depth</div>
+                    <img class="cm-rthumb" src="assets/media/ref-thumb.jpg" alt="Reference basalt" />
+                    <div class="cm-creply">Reply</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Docked comment + photo bar -->
+              <div class="cm-dock">
+                <div id="cm-sent-wrap">
+                  <div id="cm-sent-pill">
+                    <svg class="ic"><use href="#i-check-circle"/></svg>
+                    <span>Sent on 2/3 · terrain-v2.png (+1 image)</span>
+                  </div>
+                </div>
+                <div id="cm-attach-strip">
+                  <div class="cm-att-item">
+                    <img src="assets/media/ref-thumb.jpg" alt="Attached ref" />
+                    <div class="cm-att-x"><svg class="ic"><use href="#i-x"/></svg></div>
+                  </div>
+                </div>
+                <div class="cm-dock-bar">
+                  <div class="cm-av user">Y</div>
+                  <div class="cm-sform" id="cm-sform">
+                    <div class="cm-sinp">
+                      <span id="cm-ph">Add a comment on 2/3 · terrain-v2.png…</span>
+                      <span id="cm-typed"></span><span id="cm-caret"></span>
+                    </div>
+                    <div class="cm-sphoto" id="cm-photo-btn"><svg class="ic"><use href="#i-photo"/></svg></div>
+                    <div id="cm-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <svg id="cm-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // Initial state: sheet parked below bottom edge, Headline 1 rises cleanly
+    tl.fromTo("#cm-sheet", { y: 460 }, { y: 460, duration: 0.01 }, 0);
+    RF.lineIn(tl, "#cm-l1", 0.08);
+    tl.fromTo("#cm-sub1", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 0.32);
+
+    // 0.35 s: cursor glides onto center of right-rail Comments icon (428, 404), hover tooltip pops!
+    tl.fromTo("#cm-cur", { opacity: 0, x: 340, y: 500 }, { opacity: 1, x: 428, y: 404, duration: 0.56, ease: "power3.inOut" }, 0.34);
+    tl.fromTo("#cm-tip", { opacity: 0, x: 6 }, { opacity: 1, x: 0, duration: 0.16, ease: "power2.out" }, 0.84);
+    tl.to("#cm-cbtn", { backgroundColor: "rgba(0,0,0,0.82)", borderColor: "rgba(255,255,255,0.4)", duration: 0.12 }, 0.84);
+
+    // 1.31 s (global 19.57 s): click Comments -> live media shrinks into rounded top preview card + Comments sheet slides up!
+    tl.to("#cm-cbtn", { scale: 0.9, duration: 0.05, yoyo: true, repeat: 1 }, 1.29);
+    tl.to("#cm-tip", { opacity: 0, duration: 0.10 }, 1.30);
+    tl.to(".cm-chrome", { opacity: 0, duration: 0.22, ease: "power2.out" }, 1.32);
+    tl.to("#cm-backdrop", { opacity: 1, duration: 0.30, ease: "power2.out" }, 1.32);
+    tl.fromTo(
+      "#cm-media-box",
+      { y: 0, scale: 1, borderRadius: 0, borderWidth: 0 },
+      {
+        y: 10,
+        scale: 0.356,
+        borderRadius: 44,
+        borderWidth: 2.6,
+        boxShadow: "0 24px 64px rgba(0,0,0,0.58)",
+        duration: 0.48,
+        ease: "power3.out"
+      },
+      1.32
+    );
+    tl.fromTo("#cm-sheet-mute", { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: "power2.out" }, 1.56);
+    tl.to("#cm-sheet", { y: 0, duration: 0.48, ease: "power3.out" }, 1.32);
+
+    // 2.15 s: cursor moves to clickable mono story jump tag "2/3 · terrain-v2.png" (225, 344) & clicks at 2.60 s!
+    tl.to("#cm-cur", { x: 226, y: 346, duration: 0.44, ease: "power3.inOut" }, 2.12);
+    tl.to("#cm-jump-pill", { backgroundColor: "rgba(64,115,250,0.34)", scale: 0.95, duration: 0.06, yoyo: true, repeat: 1 }, 2.58);
+    // Top shrunk preview card jumps straight to Slide 2 (terrain-v2.png)!
+    tl.fromTo("#cm-img-terrain", { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 2.62);
+    tl.to("#cm-seg3", { width: "0%", duration: 0.16 }, 2.62);
+
+    // 3.10 s: Swap left headline -> "Delivered straight to the agent."
+    RF.lineOut(tl, "#cm-l1", 2.95);
+    tl.to("#cm-sub1", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 2.98);
+    RF.lineIn(tl, "#cm-l2", 3.22);
+    tl.fromTo("#cm-sub2", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 3.46);
+
+    // 3.20 s: Focus docked comment bar, park cursor off to the right while typing "Match basalt shadow depth"
+    tl.to("#cm-cur", { x: 168, y: 688, duration: 0.34, ease: "power3.inOut" }, 3.05);
+    tl.to("#cm-cur", { x: 344, y: 690, duration: 0.28, ease: "power2.out" }, 3.44);
+    tl.to("#cm-sform", { borderColor: "rgba(255,255,255,0.34)", duration: 0.14 }, 3.40);
+    tl.to("#cm-ph", { opacity: 0, duration: 0.10 }, 3.44);
+    tl.to("#cm-caret", { opacity: 1, duration: 0.06 }, 3.44);
+    RF.type(tl, "#cm-typed", "Match basalt shadow depth", 3.46, 0.026);
+    tl.to("#cm-send", { color: "#3362e8", duration: 0.14 }, 3.55);
+
+    // 4.12 s (global 27.60 s): cursor clicks photo button -> attaches ref-thumb.jpg into preview strip!
+    tl.to("#cm-cur", { x: 396, y: 688, duration: 0.30, ease: "power3.inOut" }, 3.84);
+    tl.to("#cm-photo-btn", { scale: 0.88, duration: 0.05, yoyo: true, repeat: 1 }, 4.14);
+    tl.fromTo("#cm-attach-strip", { height: 0, opacity: 0 }, { height: 53, opacity: 1, duration: 0.28, ease: "power3.out" }, 4.16);
+
+    // 5.36 s (global 28.84 s): cursor clicks blue send button -> comment + image thumb land live + green sent pill!
+    tl.to("#cm-cur", { x: 428, y: 688, duration: 0.24, ease: "power3.inOut" }, 5.06);
+    tl.to("#cm-send", { scale: 0.88, duration: 0.05, yoyo: true, repeat: 1 }, 5.34);
+
+    // Clear composer + attachment strip, reveal new comment + green confirmation pill
+    tl.to("#cm-attach-strip", { height: 0, opacity: 0, duration: 0.22, ease: "power2.inOut" }, 5.38);
+    tl.to("#cm-caret", { opacity: 0, duration: 0.05 }, 5.38);
+    const clearObj = { v: 0 };
+    tl.fromTo(
+      clearObj,
+      { v: 0 },
+      {
+        v: 1,
+        duration: 0.02,
+        onUpdate: () => {
+          const tEl = document.getElementById("cm-typed");
+          const cEl = document.getElementById("cm-count");
+          if (clearObj.v > 0.5) {
+            if (tEl) tEl.textContent = "";
+            if (cEl) cEl.textContent = "2";
+          } else {
+            if (cEl) cEl.textContent = "1";
+          }
+        }
+      },
+      5.40
+    );
+    tl.to("#cm-ph", { opacity: 1, duration: 0.14 }, 5.44);
+    tl.to("#cm-send", { color: "rgba(237,237,239,0.32)", duration: 0.14 }, 5.42);
+    tl.fromTo("#cm-row-new", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.36, ease: "expo.out" }, 5.40);
+    tl.fromTo("#cm-sent-wrap", { height: 0, opacity: 0 }, { height: 30, opacity: 1, duration: 0.28, ease: "expo.out" }, 5.46);
+    tl.to("#cm-cur", { opacity: 0, duration: 0.20 }, 5.80);
+
+    // Clean exit into audio-prompt
+    RF.lineOut(tl, "#cm-l2", 7.36);
+    tl.to("#cm-sub2", { opacity: 0, filter: "blur(6px)", duration: 0.20, ease: "power2.in" }, 7.38);
+    tl.to("#cm-inbox", { opacity: 0, y: -24, filter: "blur(6px)", duration: 0.28, ease: "power2.in" }, 7.48);
+
+    window.__timelines["comments"] = tl;
+  </script>
+</template>

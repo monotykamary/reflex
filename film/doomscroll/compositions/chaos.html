@@ -1,0 +1,183 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #ch-cam { position: absolute; inset: 0; }
+
+    /* Four stacked Tokyo Night terminal windows representing scrollback chaos */
+    .ch-term {
+      position: absolute; width: 690px; height: 390px; border-radius: 14px; overflow: hidden;
+      background: #1a1b26; border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+    }
+    .ch-hd {
+      height: 34px; padding: 0 14px; display: flex; align-items: center; gap: 8px;
+      background: #161722; border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 13px; color: #c0caf5;
+    }
+    .ch-tl { display: flex; gap: 6px; margin-right: 4px; }
+    .ch-tl i { width: 10px; height: 10px; border-radius: 50%; }
+    .ch-hd img { width: 15px; height: 15px; object-fit: contain; }
+    .ch-hd b { font-weight: 600; }
+    .ch-hd span { margin-left: auto; font: 500 11.5px var(--mono); color: rgba(192, 202, 245, 0.45); }
+    .ch-body {
+      padding: 16px 20px; font: 400 15px/1.62 var(--mono); color: #a9b1d6; white-space: pre;
+    }
+    .ch-body .dim { color: rgba(169, 177, 214, 0.45); }
+    .ch-body .path { color: #7aa2f7; text-decoration: underline; text-decoration-color: rgba(122, 162, 247, 0.35); }
+    .ch-body .warn { color: #ffb021; font-weight: 600; }
+    .ch-body .ok { color: #9ece6a; }
+
+    #ch-t1 { left: 168px; top: 210px; z-index: 1; }
+    #ch-t2 { left: 1054px; top: 210px; z-index: 2; }
+    #ch-t3 { left: 266px; top: 534px; z-index: 3; }
+    #ch-t4 { left: 954px; top: 516px; z-index: 4; }
+
+    /* Right-edge Meniscus EdgeTabShape + Reveal badge */
+    #ch-edge {
+      position: absolute; right: 0; top: 0; bottom: 0;
+      display: flex; align-items: center; gap: 16px; zoom: 2.2;
+    }
+    #ch-rail-pill {
+      opacity: 0; display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; border-radius: 14px;
+      background: #18191e; border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56);
+    }
+    #ch-rail-pill .ic { font-size: 16px; color: #ededef; }
+    #ch-rail-pill b { font-size: 13px; font-weight: 600; color: #ededef; white-space: nowrap; }
+    .ch-cnt {
+      padding: 2px 7px; border-radius: 99px; background: var(--blocked); color: #0b0b0d;
+      font: 700 11px var(--sans); font-variant-numeric: tabular-nums;
+    }
+
+    #ch-l1 { left: 0; right: 0; top: 82px; text-align: center; opacity: 0; }
+    #ch-l2 { left: 0; right: 0; top: 444px; text-align: center; opacity: 0; font-size: 84px; letter-spacing: -0.04em; }
+    #ch-sub2 { left: 0; right: 0; top: 562px; text-align: center; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="chaos" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="ch-cam">
+      <div class="line say" id="ch-l1">
+        <span class="m"><span class="w">Buried</span></span> <span class="m"><span class="w">in</span></span> <span class="m"><span class="w">terminal</span></span> <span class="m"><span class="w">scrollback.</span></span>
+      </div>
+
+      <!-- 4 real-looking open-source agent terminals -->
+      <div class="ch-term" id="ch-t1">
+        <div class="ch-hd">
+          <div class="ch-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <img src="assets/logos/claude.png" alt="" /><b>claude · shader-lab</b><span>studio</span>
+        </div>
+        <div class="ch-body"><span class="dim">⏺ Exported 3 refraction passes:</span>
+  <span class="path">renders/prism-loop.mp4</span>  (18.4 MB)
+  <span class="path">shots/terrain-v2.png</span>    (2160×3840)
+  <span class="path">shots/studio-light.png</span>  (2160×3840)
+<span class="ok">✓ Wrote docs/SPEC.md</span>
+<span class="dim">❯ Waiting for visual review...</span></div>
+      </div>
+
+      <div class="ch-term" id="ch-t2">
+        <div class="ch-hd">
+          <div class="ch-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <img src="assets/logos/codex.png" alt="" /><b>codex · sound-engine</b><span>MacBook Pro</span>
+        </div>
+        <div class="ch-body"><span class="dim">● ffmpeg loudnorm pass 2/2</span>
+  Input:  -18.6 LUFS  True peak: -2.4 dBTP
+  Output: -15.0 LUFS  True peak: -1.5 dBTP
+  Saved <span class="path">assets/score-v2.wav</span>
+<span class="ok">✓ Ready to audition</span></div>
+      </div>
+
+      <div class="ch-term" id="ch-t3">
+        <div class="ch-hd">
+          <div class="ch-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <img src="assets/logos/agy.png" alt="" /><b>agy · docs</b><span>studio</span>
+        </div>
+        <div class="ch-body"><span class="dim">⏺ Updated schema comparison table</span>
+  <span class="path">docs/SPEC.md</span>  (+64 -18 lines)
+  <span class="path">docs/REVIEW.md</span> (+22 lines)
+<span class="ok">✓ All 14 laws proven</span></div>
+      </div>
+
+      <div class="ch-term" id="ch-t4">
+        <div class="ch-hd">
+          <div class="ch-tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <img src="assets/logos/claude.png" alt="" /><b>claude · api</b><span>box-api</span>
+        </div>
+        <div class="ch-body"><span class="warn">? Needs your decision:</span>
+  Migrate feed_events to WAL checkpointing?
+  <span class="warn">[1]</span> Run migration + tests
+  <span class="dim">[2] Keep in-memory buffer</span>
+  <span class="dim">[3] Skip for this release</span>
+<span class="dim">❯ Blocked for 4m 12s...</span></div>
+      </div>
+
+      <!-- Meniscus EdgeTab receiving the collapsed outputs -->
+      <div id="ch-edge">
+        <div id="ch-rail-pill">
+          <svg class="ic"><use href="#i-tray"/></svg>
+          <b>For You</b>
+          <span class="ch-cnt" id="ch-cnt">4</span>
+        </div>
+        <div class="etab" id="ch-tab">
+          <svg class="etab-bg" viewBox="0 0 26 99" aria-hidden="true">
+            <path d="M 26 0 Q 26 9 17 9 L 12 9 Q 0 9 0 21 L 0 78 Q 0 90 12 90 L 17 90 Q 26 90 26 99 Z" fill="#14151a"/>
+            <path d="M 25.5 0 Q 25.5 9.5 17 9.5 L 12 9.5 Q 0.5 9.5 0.5 21 L 0.5 78 Q 0.5 89.5 12 89.5 L 17 89.5 Q 25.5 89.5 25.5 99" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+          </svg>
+          <div class="etab-row">
+            <div class="gl" style="--s:11px"><svg class="ring ch-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+            <span class="etab-n">3</span>
+          </div>
+          <div class="etab-row">
+            <div class="gl" style="--s:11px"><div class="dot wait"></div></div>
+            <span class="etab-n">4</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reveal headline on Bar 4 -->
+      <div class="line" id="ch-l2">
+        <span class="m"><span class="w">For</span></span> <span class="m"><span class="w">You,</span></span> <span class="m"><span class="w">for</span></span> <span class="m"><span class="w">your</span></span> <span class="m"><span class="w">agents.</span></span>
+      </div>
+      <div class="sub" id="ch-sub2">Ranked by System 1. Zero alt-tabbing.</div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    document.querySelectorAll("#ch-edge .ch-spin").forEach((el) => RF.spin(tl, el, 0, 5.21));
+
+    // 0.00 s: EdgeTab is already anchored from opener.html; 4 messy terminals stagger in
+    RF.lineIn(tl, "#ch-l1", 0.06);
+    tl.fromTo("#ch-t1", { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.44, ease: "expo.out" }, 0.04);
+    tl.fromTo("#ch-t2", { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.44, ease: "expo.out" }, 0.14);
+    tl.fromTo("#ch-t3", { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.44, ease: "expo.out" }, 0.24);
+    tl.fromTo("#ch-t4", { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.44, ease: "expo.out" }, 0.34);
+    tl.set("#ch-tab", { opacity: 1, x: 0 }, 0);
+
+    // 2.61 s (Bar 4 downbeat): terminals collapse cleanly into the Meniscus EdgeTab
+    RF.lineOut(tl, "#ch-l1", 2.38);
+    tl.to("#ch-t1", { x: 1180, y: 120, scale: 0.12, opacity: 0, filter: "blur(8px)", duration: 0.56, ease: "power3.inOut" }, 2.61);
+    tl.to("#ch-t2", { x: 460, y: 120, scale: 0.12, opacity: 0, filter: "blur(8px)", duration: 0.52, ease: "power3.inOut" }, 2.66);
+    tl.to("#ch-t3", { x: 1100, y: -140, scale: 0.12, opacity: 0, filter: "blur(8px)", duration: 0.56, ease: "power3.inOut" }, 2.71);
+    tl.to("#ch-t4", { x: 540, y: -120, scale: 0.12, opacity: 0, filter: "blur(8px)", duration: 0.52, ease: "power3.inOut" }, 2.76);
+
+    // Meniscus For You pill buds out + amber count bumps once (the one earned bounce in Design.swift!)
+    tl.fromTo("#ch-rail-pill", { opacity: 0, x: 26, scale: 0.92 }, { opacity: 1, x: 0, scale: 1, duration: 0.42, ease: "expo.out" }, 3.16);
+    tl.fromTo("#ch-cnt", { scale: 0.7 }, { scale: 1.24, duration: 0.14, ease: "power2.out" }, 3.30);
+    tl.to("#ch-cnt", { scale: 1.0, duration: 0.24, ease: "back.out(2.2)" }, 3.44);
+
+    // Reveal title lands clean and holds dead still
+    RF.lineIn(tl, "#ch-l2", 3.24);
+    tl.fromTo("#ch-sub2", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 3.54);
+
+    // Exit cleanly on the 1-beat drum fill right before the hook.html beat drop
+    RF.lineOut(tl, "#ch-l2", 4.74);
+    tl.to(["#ch-sub2", "#ch-rail-pill"], { opacity: 0, filter: "blur(6px)", duration: 0.22, ease: "power2.in" }, 4.78);
+    tl.to("#ch-tab", { opacity: 0, duration: 0.14, ease: "power2.in" }, 5.02);
+
+    window.__timelines["chaos"] = tl;
+  </script>
+</template>

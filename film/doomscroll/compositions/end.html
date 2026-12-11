@@ -1,0 +1,27 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #end-icon { position: absolute; left: 840px; top: 204px; width: 240px; height: 240px; opacity: 0; }
+    #end-farm { left: 0; right: 0; text-align: center; top: 480px; font-size: 96px; letter-spacing: -0.04em; clip-path: inset(0 100% 0 0); }
+    #end-what { left: 0; right: 0; text-align: center; top: 634px; font-size: 32px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink2); opacity: 0; }
+    #end-free { left: 0; right: 0; text-align: center; top: 696px; font-size: 28px; font-weight: 500; letter-spacing: 0; color: rgba(237, 237, 239, 0.48); opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+    <img id="end-icon" src="assets/icon.png" alt="Reflex" />
+    <div class="line" id="end-farm">reflex.farm</div>
+    <div class="line" id="end-what">Reflex 0.1.194 · For You · Stories · Comments · Phone</div>
+    <div class="line" id="end-free">Free and open source · for the Mac</div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Matches film/relaunch/compositions/end.html closing choreography over the 4.26 s open chord tail
+    tl.fromTo("#end-icon", { opacity: 0, y: -56, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.78, ease: "expo.out" }, 0);
+    tl.to("#end-farm", { clipPath: "inset(0 0% 0 0)", duration: 0.56, ease: "power4.inOut" }, 0.34);
+    tl.fromTo("#end-what", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "power4.out" }, 0.94);
+    tl.fromTo("#end-free", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "power4.out" }, 1.24);
+    window.__timelines["end"] = tl;
+  </script>
+</template>

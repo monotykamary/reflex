@@ -1,0 +1,111 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #op-stage {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding-bottom: 18px;
+    }
+
+    /* Quiet Reflex mark above the opening question */
+    #op-brand {
+      display: inline-flex; align-items: center; gap: 12px;
+      margin-bottom: 30px;
+    }
+    #op-brand img {
+      width: 38px; height: 38px; border-radius: 9px; display: block;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+    }
+    #op-brand span {
+      font-size: 22px; font-weight: 600; letter-spacing: -0.02em;
+      color: rgba(237, 237, 239, 0.72);
+    }
+
+    /* Centered 2-line opening question (readable immediately on Frame 0 for X autoplay) */
+    #op-q {
+      position: relative; left: auto; right: auto;
+      font-size: 78px; font-weight: 700; letter-spacing: -0.042em; line-height: 1.12;
+      text-align: center; color: var(--ink);
+    }
+    .op-accent {
+      position: relative; display: inline-block; color: var(--working);
+    }
+    #op-uline {
+      position: absolute; left: 0; right: 0; bottom: -2px; height: 4px; border-radius: 99px;
+      background: var(--working); transform-origin: 0% 50%; transform: scaleX(0);
+    }
+
+    #op-sub {
+      position: relative; left: auto; top: auto; margin-top: 34px;
+      font-size: 28px; font-weight: 500; letter-spacing: -0.015em;
+      color: rgba(237, 237, 239, 0.62); opacity: 0;
+    }
+
+    /* Quiet right-edge Meniscus EdgeTab arriving on Bar 1 (hands off seamlessly into chaos.html) */
+    #op-edge {
+      position: absolute; right: 0; top: 0; bottom: 0;
+      display: flex; align-items: center; zoom: 2.2;
+    }
+    #op-tab { opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="opener" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="op-stage">
+      <div id="op-brand">
+        <img src="assets/icon.png" alt="Reflex" />
+        <span>Reflex</span>
+      </div>
+
+      <div class="line" id="op-q">
+        <span class="m"><span class="w">What</span></span> <span class="m"><span class="w">if</span></span> <span class="m"><span class="w">you</span></span> <span class="m"><span class="w">could</span></span><br />
+        <span class="m"><span class="w op-accent">doomscroll<i id="op-uline"></i></span></span> <span class="m"><span class="w">your</span></span> <span class="m"><span class="w">agents’</span></span> <span class="m"><span class="w">progress?</span></span>
+      </div>
+
+      <div class="sub" id="op-sub">Not terminal scrollback. A real feed.</div>
+    </div>
+
+    <!-- Exact EdgeTabShape (EdgeStrip.swift) matching chaos.html right-edge position -->
+    <div id="op-edge">
+      <div class="etab" id="op-tab">
+        <svg class="etab-bg" viewBox="0 0 26 99" aria-hidden="true">
+          <path d="M 26 0 Q 26 9 17 9 L 12 9 Q 0 9 0 21 L 0 78 Q 0 90 12 90 L 17 90 Q 26 90 26 99 Z" fill="#14151a"/>
+          <path d="M 25.5 0 Q 25.5 9.5 17 9.5 L 12 9.5 Q 0.5 9.5 0.5 21 L 0.5 78 Q 0.5 89.5 12 89.5 L 17 89.5 Q 25.5 89.5 25.5 99" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        </svg>
+        <div class="etab-row">
+          <div class="gl" style="--s:11px"><svg class="ring op-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+          <span class="etab-n">3</span>
+        </div>
+        <div class="etab-row">
+          <div class="gl" style="--s:11px"><div class="dot wait"></div></div>
+          <span class="etab-n">4</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // Spin EdgeTab working ring continuously so handoff into chaos.html matches
+    document.querySelectorAll("#op-edge .op-spin").forEach((el) => RF.spin(tl, el, 0, 5.22));
+
+    // Frame 0 (thumbnail-ready!): full question already crisp on screen, gently settling into piano Bar 0
+    tl.fromTo("#op-stage", { scale: 0.982 }, { scale: 1.0, duration: 0.95, ease: "expo.out" }, 0);
+
+    // Beat 2 (1.30 s): crisp blue hairline draws cleanly under "doomscroll"
+    tl.fromTo("#op-uline", { scaleX: 0 }, { scaleX: 1, duration: 0.58, ease: "expo.out" }, 1.30);
+
+    // Bar 1 (2.61 s): quiet sub-copy rises + Meniscus EdgeTab glides onto the right screen edge
+    tl.fromTo("#op-sub", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.56, ease: "expo.out" }, 2.61);
+    tl.fromTo("#op-tab", { opacity: 0, x: 26 }, { opacity: 1, x: 0, duration: 0.52, ease: "expo.out" }, 2.68);
+
+    // Exit cleanly into chaos.html while #op-tab stays anchored on the right edge
+    RF.lineOut(tl, "#op-q", 4.66);
+    tl.to(["#op-brand", "#op-sub"], { opacity: 0, filter: "blur(6px)", duration: 0.24, ease: "power2.in" }, 4.72);
+
+    window.__timelines["opener"] = tl;
+  </script>
+</template>

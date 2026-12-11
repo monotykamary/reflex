@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reflex — Say what. Reflex finds where.</title>
-<meta name="description" content="Terminal-native control for every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone. System 1 routing, Permission Guard, harness profiles, and voxl remote desktops with mic and camera passthrough.">
+<meta name="description" content="Terminal-native control for every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone. System 1 routing, a Reels-style For You feed, Permission Guard, harness profiles, and voxl remote desktops with mic and camera passthrough.">
 <meta name="theme-color" content="#08090c">
 <meta property="og:title" content="Reflex — Say what. Reflex finds where.">
-<meta property="og:description" content="Terminal-native control for every coding agent across your Macs, cloud sandboxes, and phone. System 1 routing, Permission Guard, profiles, and remote desktops with mic &amp; camera passthrough.">
+<meta property="og:description" content="Terminal-native control for every coding agent across your Macs, cloud sandboxes, and phone. System 1 routing, Reels-style For You feed, Permission Guard, profiles, and remote desktops with mic &amp; camera passthrough.">
 <link rel="canonical" href="https://reflex.farm/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://reflex.farm/">
@@ -27,6 +27,7 @@
   <div class="wrap">
     <a class="brand" href="/"><img src="assets/icon-512.png" alt=""><span>Reflex</span></a>
     <div class="links">
+      <a class="hide-sm" href="#feed">For You</a>
       <a class="hide-sm" href="#where">Routing</a>
       <a class="hide-sm" href="#permissions">Permissions</a>
       <a class="hide-xs" href="#remote">Remote Desktop</a>
@@ -40,9 +41,9 @@
 
 <header class="hero">
   <div class="wrap">
-    <a class="hero-badge fade" href="/docs/migrating-from-herdr/">
+    <a class="hero-badge fade" href="#feed">
       <i class="dot" aria-hidden="true"></i>
-      <span><strong data-version>v0.1.162</strong> · Now on <code>herdr-core</code>, Permission Guard &amp; voxl passthrough →</span>
+      <span><strong data-version>v0.1.194</strong> · New: Doomscroll your agents’ progress in the For You feed →</span>
     </a>
     <img class="icon fade" style="--d:40" src="assets/icon-512.png" alt="Reflex">
     <h1 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h1>
@@ -63,22 +64,22 @@
     <div class="fine fade" style="--d:280" data-get-fine>Free and open source · macOS 26 · Apple Silicon</div>
 
     <!-- Relaunch film stage (muted autoplay loop + Watch with sound) -->
-    <div class="stage fade" style="--d:320" data-stage>
-      <video id="film" src="assets/relaunch.mp4" poster="assets/relaunch-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Reflex v0.1.162 relaunch film"></video>
+    <div class="stage fade" style="--d:320" data-stage data-stage-title="relaunch film">
+      <video id="film" src="assets/relaunch.mp4" poster="assets/relaunch-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Reflex relaunch film"></video>
       <div class="stage-ui">
-        <button type="button" class="stage-btn primary" id="film-sound" aria-label="Watch relaunch film with sound">
+        <button type="button" class="stage-btn primary" id="film-sound" data-stage-sound aria-label="Watch relaunch film with sound">
           <svg class="ic-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
           <svg class="ic-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-          <span id="film-sound-label">Watch with sound</span>
+          <span id="film-sound-label" data-stage-sound-label>Watch with sound</span>
         </button>
-        <button type="button" class="stage-btn sq" id="film-toggle" aria-label="Pause video">
+        <button type="button" class="stage-btn sq" id="film-toggle" data-stage-toggle aria-label="Pause relaunch film">
           <svg class="ic-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
           <svg class="ic-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 7 5.2Z"/></svg>
         </button>
       </div>
-      <div class="stage-prog" aria-hidden="true"><i id="film-bar"></i></div>
+      <div class="stage-prog" aria-hidden="true"><i id="film-bar" data-stage-bar></i></div>
     </div>
-    <div class="stage-note fade" style="--d:360">Reflex <span data-version>v0.1.162</span> relaunch film · <a class="u" href="/film/launch.html">or view the original live-coded launch film</a></div>
+    <div class="stage-note fade" style="--d:360">Reflex overview film · <a class="u" href="#feed">watch the new For You feed film</a> · <a class="u" href="/film/launch.html">original live-coded launch film</a></div>
 
     <!-- Real harness & System 1 provider logos -->
     <div class="eco-strip fade" style="--d:400" aria-label="Supported harnesses and System 1 routing providers">
@@ -168,6 +169,47 @@
       </div>
     </div>
     <a class="section-link fade" href="/docs/routing/">Explore Ask bar commands &amp; System 1 routing →</a>
+  </div>
+</section>
+
+<section id="feed">
+  <div class="wrap">
+    <div class="kicker fade">For You Feed <span class="tag">Stories · Comments · Phone</span></div>
+    <h2 class="rise">Doomscroll your agents.</h2>
+    <p class="sub fade">Instead of digging through terminal scrollback, Reflex turns every build, video render, audio stem, Markdown doc, and blocking prompt from your agents into a Reels-style <b>For You</b> feed — ranked by your System 1 model and synced across your Mac and phone.</p>
+
+    <div class="stage fade" data-stage data-stage-title="For You feed film">
+      <video id="doomscroll-film" src="assets/doomscroll.mp4" poster="assets/doomscroll-poster.jpg" autoplay muted loop playsinline preload="metadata" aria-label="Reflex For You feed doomscroll film"></video>
+      <div class="stage-ui">
+        <button type="button" class="stage-btn primary" data-stage-sound aria-label="Watch For You feed film with sound">
+          <svg class="ic-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
+          <svg class="ic-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span data-stage-sound-label>Watch with sound</span>
+        </button>
+        <button type="button" class="stage-btn sq" data-stage-toggle aria-label="Pause For You feed film">
+          <svg class="ic-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg class="ic-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 7 5.2Z"/></svg>
+        </button>
+      </div>
+      <div class="stage-prog" aria-hidden="true"><i data-stage-bar></i></div>
+    </div>
+
+    <div class="voxl-cards feed-cards fade" style="--d:80">
+      <div class="voxl-card">
+        <h4><i class="badge-dot blue"></i>Stories autoplay &amp; Hide HUD</h4>
+        <p>Images, native <code>AVKit</code> / HTTP 206 video, and audio stems play edge-to-edge with Instagram-style top progress bars, hairline scrubbing, and <kbd>H</kbd> to hide the HUD for clean full-bleed inspection.</p>
+      </div>
+      <div class="voxl-card">
+        <h4><i class="badge-dot violet"></i>Slide-pinned comments &amp; images</h4>
+        <p>Press <kbd>C</kbd> to split into Comments — tap a slide tag to jump frames, paste or attach reference images, and send feedback straight into the agent’s terminal. Agents can post and comment right back via <code>reflex post</code> and <code>reflex feed reply</code>.</p>
+      </div>
+      <div class="voxl-card">
+        <h4><i class="badge-dot amber"></i>One-key blockers &amp; synced phone</h4>
+        <p>Scroll reels with <kbd>J</kbd>/<kbd>K</kbd>, answer waiting prompts with <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>, train ranking with <b>Less</b>, or open the exact same feed and Markdown doc reader on your phone over Tailscale HTTPS.</p>
+      </div>
+    </div>
+
+    <a class="section-link fade" href="/docs/feed/">Read the For You Feed, Comments &amp; CLI guide →</a>
   </div>
 </section>
 
@@ -523,7 +565,7 @@
 
     <div class="law-strip fade">
       <strong>ALL LAWS PROVEN</strong>
-      <span>Kernel-checked with <code>gdp-wired</code> across 7 policy domains: routing safety · Permission Guard &amp; anti-flash masks · single-holder credential leases · multi-viewer terminal size ownership · inbox transitions · undo timers · voxl sidecar auth.</span>
+      <span>Kernel-checked with <code>gdp-wired</code> across 8 policy domains: routing safety · shared board &amp; For You feed · Permission Guard &amp; anti-flash masks · single-holder credential leases · multi-viewer terminal size ownership · inbox transitions · undo timers · voxl sidecar auth.</span>
     </div>
 
     <div class="req fade">
@@ -571,33 +613,38 @@
           <strong>Ask Bar &amp; System 1 Routing</strong>
           <span>jev-fabric, 6 providers, dry-run testing, /resume &amp; memory.</span>
         </a>
+        <a class="guide-card" href="/docs/feed/">
+          <span class="gn">03 · FOR YOU</span>
+          <strong>For You Feed &amp; Comments</strong>
+          <span>Reels-style feed, Stories, slide comments, reflex post &amp; phone reader.</span>
+        </a>
         <a class="guide-card" href="/docs/permissions/">
-          <span class="gn">03 · SAFETY</span>
+          <span class="gn">04 · SAFETY</span>
           <strong>Permission Guard</strong>
           <span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; harness hooks.</span>
         </a>
         <a class="guide-card" href="/docs/machines/">
-          <span class="gn">04 · FLEET</span>
+          <span class="gn">05 · FLEET</span>
           <strong>Other Macs &amp; Remote Sessions</strong>
           <span>hc machine add, SSH diagnostics, @machine scoping &amp; reflex home.</span>
         </a>
         <a class="guide-card" href="/docs/sandboxes/">
-          <span class="gn">05 · CLOUD</span>
+          <span class="gn">06 · CLOUD</span>
           <strong>Sandboxes &amp; Lanes</strong>
           <span>Private templates, session moves, idle auto-pause &amp; reflex lane.</span>
         </a>
         <a class="guide-card" href="/docs/profiles/">
-          <span class="gn">06 · ACCOUNTS</span>
+          <span class="gn">07 · ACCOUNTS</span>
           <strong>Profiles, Credentials &amp; Usage</strong>
           <span>Named accounts, reflex-keys single-holder sync &amp; 5h/weekly bars.</span>
         </a>
         <a class="guide-card" href="/docs/phone-and-desktops/">
-          <span class="gn">07 · REMOTE</span>
+          <span class="gn">08 · REMOTE</span>
           <strong>Phone, voxl &amp; Reflex Camera</strong>
           <span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; virtual webcam.</span>
         </a>
-        <a class="guide-card" href="/docs/migrating-from-herdr/">
-          <span class="gn">08 · UPGRADE</span>
+        <a class="guide-card" href="/docs/migrating-from-herdr/" style="grid-column:1 / -1">
+          <span class="gn">09 · UPGRADE</span>
           <strong>Migrating from Legacy herdr</strong>
           <span>Why herdr-core wins and one-click Move from herdr without losing turns.</span>
         </a>
@@ -611,6 +658,13 @@
     <div class="kicker fade">Questions</div>
     <h2 class="rise">Good to know.</h2>
     <div class="faq fade">
+      <details>
+        <summary>How does the For You feed work — and can agents comment in it too?</summary>
+        <div class="a">
+          <p>Reflex’s <b>For You</b> feed turns builds, image/video renders, audio stems, Markdown docs, and waiting prompts from every running agent across your Macs and sandboxes into a single vertical Reels-style stage (with Stories progress bars, Hide HUD, slide-pinned comments, and one-key prompt replies).</p>
+          <p>Both you and your agents participate in the same shared board: agents publish updates or artifacts with <code>reflex post</code> and comment on any thread with <code>reflex feed reply &lt;id&gt; "…"</code> (attributed with an <b>Author</b> badge when replying to their own post). Your comments and attached images are delivered verbatim back to the author’s terminal. See <a class="u" href="/docs/feed/">For You Feed &amp; Comments</a>.</p>
+        </div>
+      </details>
       <details>
         <summary>Why does Reflex recommend herdr-core instead of herdr?</summary>
         <div class="a">

@@ -3,12 +3,13 @@
     { group: "Start Here", step: "00", title: "Overview & Quickstart", path: "/docs/", desc: "Architecture, requirements, and the 5-minute path on herdr-core." },
     { group: "Start Here", step: "01", title: "Install & First Launch", path: "/docs/install/", desc: "DMG to /Applications, herdr-core, Accessibility AccessGuide, Edge vs Menu Bar." },
     { group: "Start Here", step: "02", title: "Ask Bar & Routing", path: "/docs/routing/", desc: "jev-fabric, TypeSafe / Gemini / OpenAI / SubQ / OpenRouter / Vercel, /resume, @machine." },
-    { group: "Safety & Fleet", step: "03", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
-    { group: "Safety & Fleet", step: "04", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex home." },
-    { group: "Safety & Fleet", step: "05", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
-    { group: "Safety & Fleet", step: "06", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
-    { group: "Remote & Upgrade", step: "07", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, BlackHole mic & Reflex Camera." },
-    { group: "Remote & Upgrade", step: "08", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
+    { group: "Start Here", step: "03", title: "For You Feed & Comments", path: "/docs/feed/", desc: "Reels-style feed, Stories autoplay, Hide HUD, slide comments, reflex post & phone doc reader." },
+    { group: "Safety & Fleet", step: "04", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
+    { group: "Safety & Fleet", step: "05", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex home." },
+    { group: "Safety & Fleet", step: "06", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
+    { group: "Safety & Fleet", step: "07", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
+    { group: "Remote & Upgrade", step: "08", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, BlackHole mic & Reflex Camera." },
+    { group: "Remote & Upgrade", step: "09", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
   ];
 
   const norm = (p) => (p.endsWith("/") ? p : p + "/").replace(/index\.html\/$/, "");
@@ -96,7 +97,7 @@
   modal.className = "search-modal";
   modal.innerHTML = `
     <div class="search-box" role="dialog" aria-label="Search Reflex docs">
-      <input type="search" id="docs-search-input" placeholder="Jump to a guide (herdr-core, voxl, camera, permissions, sandbox…)" autocomplete="off">
+      <input type="search" id="docs-search-input" placeholder="Jump to a guide (feed, stories, herdr-core, voxl, permissions, sandbox…)" autocomplete="off">
       <div class="search-results" id="docs-search-results"></div>
     </div>`;
   document.body.appendChild(modal);

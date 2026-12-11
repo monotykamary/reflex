@@ -1,0 +1,24 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #cl-l1 { top: 386px; }
+    #cl-l2 { top: 530px; color: var(--working); }
+  </style>
+
+  <div id="root" data-composition-id="claim" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+    <div class="line big" id="cl-l1"><span class="m"><span class="w">Doomscroll</span></span></div>
+    <div class="line big" id="cl-l2"><span class="m"><span class="w">your</span></span> <span class="m"><span class="w">agents.</span></span></div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+    // Bar 15 (2.61 s): beat 1 lands "Doomscroll", beat 2.2 lands "your agents." in accent blue, dead still until exit
+    RF.lineIn(tl, "#cl-l1", 0.04);
+    RF.lineIn(tl, "#cl-l2", 0.72);
+    RF.lineOut(tl, "#cl-l1", 2.28);
+    RF.lineOut(tl, "#cl-l2", 2.34);
+    window.__timelines["claim"] = tl;
+  </script>
+</template>
