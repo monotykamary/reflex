@@ -259,6 +259,31 @@ function hotkeyBar(ls: readonly string[], pane: string): HotkeyBar | undefined {
   return undefined
 }
 
+// Codex request_user_input_async leaves the turn running. Only accept a
+// focused numbered menu immediately above its live footer. The shortcuts
+// wrap on narrow terminals and the back action changes on later questions.
+export function codexQuestion(screen: string, pane: string) {
+  if (!screen.includes('submit')) return
+  const ls = lines(screen.trimEnd())
+  const group = numberedGroups(ls, pane).at(-1)
+  if (!group?.marked || group.opts.at(-1)?.label !== 'Other') return
+  const footer = ls.slice(group.end + 1).join(' ').trim().replace(/\s+/g, ' ')
+  if (!/^enter submit .*?\bskip\b.*? (?:main prompt|prev question)(?: \S+ (?:next question|queued messages))?$/i.test(footer)) return
+
+  // Ignore streaming output above the question and cursor movement within it.
+  const above = ls.slice(0, group.start).join('\n').trimEnd()
+  const title = above.split(/\n[ \t]*\n/).at(-1)?.trim().replace(/\s+/g, ' ')
+  if (!title) return
+  const body = [title, ...group.opts.map(o => o.key + '. ' + o.label)].join('\n')
+  const opts: Opt[] = group.opts.map(o => ({
+    ...o, action: {type: 'press', pane, key: o.key, expectedQuestion: body},
+  }))
+  return {body, opts}
+}
+
+export const probesCodex = (a: Agent) => a.kind === 'codex' && isWorking(a.status)
+const asyncAsk = (a: Agent) => probesCodex(a) ? codexQuestion(a.screen, a.pane) : undefined
+
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
 // prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.
 export function options(screen: string, pane: string): Opt[] {
@@ -345,7 +370,12 @@ function itemFor(c: Change, id: number, now: number, a: Agent): Item | undefined
 function transitions(cur: readonly Agent[], prev: readonly Agent[], now: number, next: number): {next: number; items: Item[]} {
   let items: Item[] = []
   for (const a of cur) {
-    const i = itemFor(change(findAgent(prev, a.pane), a), next, now, a)
+    const prior = findAgent(prev, a.pane)
+    const question = asyncAsk(a)
+    if (question && prior && asyncAsk(prior)?.body === question.body) continue
+    const i: Item | undefined = question
+      ? {id: next, kind: 'ask', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'needs you', ...question, at: now}
+      : itemFor(change(prior, a), next, now, a)
     if (i) {
       next = add32(next, 1)
       items = [i, ...items]
@@ -362,7 +392,11 @@ export function itemLiveOf(kind: Sort, here: Agent | undefined): boolean {
   return true
 }
 
-const itemLive = (agents: readonly Agent[], i: Item) => itemLiveOf(i.kind, findAgent(agents, i.pane))
+const itemLive = (agents: readonly Agent[], i: Item) => {
+  const here = findAgent(agents, i.pane)
+  if (i.kind === 'ask' && here && asyncAsk(here)) return true
+  return itemLiveOf(i.kind, here)
+}
 
 const prune = (items: readonly Item[], agents: readonly Agent[]) => items.filter((i) => itemLive(agents, i))
 

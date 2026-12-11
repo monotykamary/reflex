@@ -971,6 +971,13 @@ export class Daemon {
       }
       case 'press':
         await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
+        // The turn can continue during the undo window. Never send a digit
+        // into the composer or a different question after this one closes.
+        if (a.expectedQuestion) {
+          const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
+          if (!live.ok || Core.codexQuestion(live.v, a.pane)?.body !== a.expectedQuestion)
+            return Js.fail(1, 'Codex question is no longer active')
+        }
         this.noteAction(a.pane)
         return okDetail(await Term.press(at(c, a.pane), Term.bare(a.pane), a.key), 'pressed ' + a.key)
       // A folder on another Mac ("work:/Users/you/VCS/app") starts there.
@@ -1025,23 +1032,21 @@ export class Daemon {
   }
 
   async screens(cur: Agent[], prev: Agent[], skipMachines: ReadonlySet<string> = new Set()): Promise<Agent[]> {
-    const out: Agent[] = []
-    for (const a of cur) {
+    // Probe working Codex panes concurrently so a remote read doesn't
+    // add a round trip per session to every reconciliation poll.
+    return Promise.all(cur.map(async (a) => {
       const m = Herdr.machine(a.pane)
-      if (m && skipMachines.has(m)) {
-        out.push(a)
-        continue
-      }
+      if (m && skipMachines.has(m)) return a
       const p = Core.findAgent(prev, a.pane)
-      if (!wantsScreen(p, a)) {
-        out.push(a)
-        continue
+      if (Core.probesCodex(a)) {
+        const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'visible', 0)
+        return {...a, screen: textOr(r, p?.status === 'working' ? p.screen : '')}
       }
+      if (!wantsScreen(p, a)) return a
       const detect = a.status === 'blocked' || (p !== undefined && Core.isBlocked(p.status) && a.status === 'working')
       const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), detect ? 'detection' : 'recent_unwrapped', 40)
-      out.push({...a, screen: textOr(r, p?.screen ?? '')})
-    }
-    return out
+      return {...a, screen: textOr(r, p?.screen ?? '')}
+    }))
   }
 
   private stabilizeAgents(cur: Agent[], prev: Agent[]): Agent[] {
