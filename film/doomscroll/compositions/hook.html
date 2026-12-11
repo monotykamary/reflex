@@ -1,0 +1,309 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #hk-cam { position: absolute; inset: 0; }
+
+    /* Right-anchored floating InboxView + EdgeStrip Rail (zoom 1.24 => 570x893 px) */
+    #hk-stage {
+      position: absolute; right: 20px; top: 0; bottom: 0;
+      display: flex; align-items: center; gap: 14px; zoom: 1.24;
+    }
+
+    /* Full-bleed kinetic Slide 1 media inside Reel 1 */
+    .hk-media-wrap { position: absolute; inset: 0; overflow: hidden; background: #060609; }
+    #hk-hero-img {
+      position: absolute; left: -5%; top: -5%; width: 110%; height: 110%;
+      object-fit: cover; display: block;
+    }
+    #hk-caustic {
+      position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(125deg, transparent 28%, rgba(255, 224, 165, 0.16) 49%, transparent 66%);
+      mix-blend-mode: screen; opacity: 0.7;
+    }
+
+    /* Left-column editorial copy + tactile J keycap */
+    #hk-l1 { left: 164px; top: 344px; text-align: left; }
+    #hk-sub { left: 168px; top: 500px; width: 640px; }
+    #hk-key-j { left: 168px; top: 618px; opacity: 0; }
+    #hk-key-hint { left: 266px; top: 646px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="hk-cam">
+      <!-- Left headline visible right on Frame 0 (thumbnail-ready!) -->
+      <div class="line say" id="hk-l1">
+        <span class="m"><span class="w">Your</span></span> <span class="m"><span class="w">agents</span></span><br />
+        <span class="m"><span class="w">made</span></span> <span class="m"><span class="w">a</span></span> <span class="m"><span class="w">feed.</span></span>
+      </div>
+      <div class="sub" id="hk-sub">Builds, videos, audio, and prompts in one feed.</div>
+
+      <!-- Tactile J keycap for vertical snap-scroll -->
+      <div class="key" id="hk-key-j">J</div>
+      <div class="key-cap-hint" id="hk-key-hint">Next reel</div>
+
+      <!-- Right-anchored verbatim Mac InboxView + Meniscus EdgeStrip Rail -->
+      <div id="hk-stage">
+        <div class="inbox-shell" id="hk-inbox">
+          <!-- Floating Header -->
+          <div class="ib-head">
+            <div class="ib-tabs">
+              <div class="ib-tab active">For You <span class="cnt">4</span></div>
+              <div class="ib-tab">All <span class="cnt">7</span></div>
+              <div class="ib-tab">Resolved <span class="cnt">11</span></div>
+            </div>
+            <div class="ib-sp"></div>
+            <div class="ib-counter">
+              <span id="hk-pos">1/4</span>
+              <div class="ib-mini dim" id="hk-up"><svg class="ic"><use href="#i-chev-up"/></svg></div>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-down"/></svg></div>
+            </div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-eye-slash"/></svg></div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-x"/></svg></div>
+          </div>
+
+          <!-- Vertical snap-paging track: Reel 1 (Video) stacked above Reel 2 (Audio EQ) -->
+          <div id="hk-track" style="position:relative; width:460px; height:1440px;">
+            <!-- REEL 1: Cinema Video Reel (@claude · Review) -->
+            <div class="reel-card cinema">
+              <div class="hk-media-wrap">
+                <img id="hk-hero-img" src="assets/media/slide1-hero.jpg" alt="Shader build preview" />
+                <div id="hk-caustic"></div>
+              </div>
+
+              <!-- Instagram Stories segmented progress bar -->
+              <div class="story-bar">
+                <div class="story-seg"><div class="story-fill" id="hk-s1"></div></div>
+                <div class="story-seg has-note"><div class="story-fill"></div><i class="story-dot"></i></div>
+                <div class="story-seg"><div class="story-fill"></div></div>
+              </div>
+
+              <!-- Right-side overlaid TikTok/Reels action rail -->
+              <div class="r-rail">
+                <div class="r-mcap">
+                  <div class="r-mbtn"><svg class="ic"><use href="#i-speaker-off"/></svg></div>
+                  <div class="r-mbtn"><svg class="ic"><use href="#i-expand"/></svg></div>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico avatar">
+                    <img src="assets/logos/claude.png" alt="Claude" />
+                    <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                  </div>
+                  <span class="r-lbl">Open</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico">
+                    <svg class="ic"><use href="#i-bubble-fill"/></svg>
+                    <span class="r-bdg">1</span>
+                  </div>
+                  <span class="r-lbl">1</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico"><svg class="ic"><use href="#i-check"/></svg></div>
+                  <span class="r-lbl">Done</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico"><svg class="ic"><use href="#i-clock"/></svg></div>
+                  <span class="r-lbl">Snooze</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico"><svg class="ic"><use href="#i-thumbs-down"/></svg></div>
+                  <span class="r-lbl">Less</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico"><svg class="ic"><use href="#i-x"/></svg></div>
+                  <span class="r-lbl">Skip</span>
+                </div>
+              </div>
+
+              <!-- Bottom cinema scrim + uniform 13pt markdown + artifact chips + composer -->
+              <div class="r-overlay">
+                <div class="r-copy">
+                  <div class="r-author">
+                    <span class="r-handle">@claude</span>
+                    <span class="r-kind review-c">Review</span>
+                    <span class="r-ago">2m</span>
+                  </div>
+                  <div class="r-sub">shader-lab · studio · Render ready</div>
+                  <div class="r-title">Glass prism refraction loop + terrain study</div>
+                  <div class="r-desc">Exported 3 lighting passes with updated caustic index and contour shadows. Ready for visual review.</div>
+                  <div class="r-strip">
+                    <div class="r-chip"><svg class="ic"><use href="#i-film"/></svg><span>prism-loop.mp4</span><span class="div">1/3</span></div>
+                    <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                  </div>
+                </div>
+                <div class="r-comp">
+                  <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                  <div class="r-comp-txt">Reply on 1/3 · prism-loop.mp4…</div>
+                  <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+                </div>
+              </div>
+
+              <!-- Bottom hairline scrubber -->
+              <div class="r-scrub">
+                <div class="r-scrub-track"><div class="r-scrub-fill" id="hk-scrub1"></div></div>
+              </div>
+            </div>
+
+            <!-- REEL 2: Adaptive Audio Preview Reel (@codex · Review) -->
+            <div class="reel-card">
+              <div class="audio-stage">
+                <div class="audio-ext">WAV · AUDIO</div>
+                <div class="audio-eq" id="hk-eq">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <div class="audio-play"><svg class="ic"><use href="#i-pause"/></svg></div>
+                <div class="audio-meta">
+                  <div class="audio-name">score-v2.wav</div>
+                  <div class="audio-time" id="hk-atime">0:09 / 0:36</div>
+                </div>
+              </div>
+
+              <div class="r-rail">
+                <div class="r-mcap adaptive">
+                  <div class="r-mbtn active"><svg class="ic"><use href="#i-speaker-on"/></svg></div>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico avatar adaptive">
+                    <img src="assets/logos/codex.png" alt="Codex" />
+                    <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                  </div>
+                  <span class="r-lbl adaptive">Open</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-bubble-fill"/></svg></div>
+                  <span class="r-lbl adaptive">Reply</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-check"/></svg></div>
+                  <span class="r-lbl adaptive">Done</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-clock"/></svg></div>
+                  <span class="r-lbl adaptive">Snooze</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-thumbs-down"/></svg></div>
+                  <span class="r-lbl adaptive">Less</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-x"/></svg></div>
+                  <span class="r-lbl adaptive">Skip</span>
+                </div>
+              </div>
+
+              <div class="r-overlay adaptive">
+                <div class="r-copy">
+                  <div class="r-author">
+                    <span class="r-handle">@codex</span>
+                    <span class="r-kind review-a">Review</span>
+                    <span class="r-ago adaptive">4m</span>
+                  </div>
+                  <div class="r-sub adaptive">sound-engine · MacBook Pro · Mastered</div>
+                  <div class="r-title">92 BPM mastering pass (-15.0 LUFS)</div>
+                  <div class="r-desc adaptive">Normalized stem mix to -1.5 dBTP ceiling and trimmed bar-1 silence.</div>
+                  <div class="r-strip">
+                    <div class="r-chip adaptive"><svg class="ic"><use href="#i-waveform"/></svg><span>score-v2.wav</span></div>
+                  </div>
+                </div>
+                <div class="r-comp adaptive">
+                  <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                  <div class="r-comp-txt">Reply on score-v2.wav…</div>
+                  <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+                </div>
+              </div>
+
+              <div class="r-scrub">
+                <div class="r-scrub-track"><div class="r-scrub-fill" id="hk-scrub2"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exact EdgeStrip vertical column beside InboxView -->
+        <div class="erail">
+          <div class="erail-btn active">
+            <svg class="ic"><use href="#i-tray"/></svg>
+            <span class="erail-badge">4</span>
+          </div>
+          <div class="erail-dots">
+            <div class="gl" style="--s:12px"><svg class="ring hk-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+            <div class="gl" style="--s:12px"><div class="dot wait"></div><div class="wait-ring"></div></div>
+            <div class="gl" style="--s:12px"><svg class="ring hk-spin" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.4" fill="none" stroke="rgba(92,140,255,.25)" stroke-width="3.2"/><circle cx="11" cy="11" r="9.4" fill="none" stroke="#5c8cff" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="42.5 59"/></svg></div>
+            <div class="gl" style="--s:12px"><div class="dot done"></div></div>
+          </div>
+          <div class="erail-btn"><svg class="ic"><use href="#i-sparkle"/></svg></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // Continuous spinning working beads + living video motion right from frame 0
+    document.querySelectorAll("#hk-stage .hk-spin").forEach((el) => RF.spin(tl, el, 0, 5.22));
+    tl.fromTo("#hk-hero-img", { scale: 1.0, x: 0, y: 0 }, { scale: 1.09, x: -10, y: -14, duration: 3.4, ease: "none" }, 0);
+    tl.fromTo("#hk-caustic", { x: -160, opacity: 0.45 }, { x: 220, opacity: 0.85, duration: 3.2, ease: "sine.inOut" }, 0);
+    tl.fromTo("#hk-s1", { width: "16%" }, { width: "68%", duration: 2.4, ease: "none" }, 0);
+    tl.fromTo("#hk-scrub1", { width: "18%" }, { width: "66%", duration: 2.4, ease: "none" }, 0);
+
+    // Bar 4 BEAT DROP (10.43 s global): InboxView unfolds cleanly out from the right edge + headline rises!
+    tl.fromTo("#hk-stage", { opacity: 0, x: 48, scale: 0.95 }, { opacity: 1, x: 0, scale: 1, duration: 0.52, ease: "expo.out" }, 0);
+    RF.lineIn(tl, "#hk-l1", 0.04);
+    tl.fromTo("#hk-sub", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.46, ease: "expo.out" }, 0.32);
+
+    // 2.05 s: tactile J keycap presses -> smooth vertical TikTok/Reels snap-scroll to Reel 2
+    RF.press(tl, "#hk-key-j", 2.05);
+    tl.fromTo("#hk-key-hint", { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.24, ease: "power3.out" }, 1.80);
+
+    tl.fromTo("#hk-track", { y: 0 }, { y: -720, duration: 0.56, ease: "power4.out" }, 2.08);
+    tl.call(() => {}, [], 2.20);
+    const posState = { idx: 1 };
+    tl.fromTo(
+      posState,
+      { idx: 1 },
+      {
+        idx: 2,
+        duration: 0.02,
+        onUpdate: () => {
+          const p = document.getElementById("hk-pos");
+          const u = document.getElementById("hk-up");
+          const v = Math.round(posState.idx);
+          if (p) p.textContent = v + "/4";
+          if (u) u.style.opacity = v > 1 ? "1" : "0.28";
+        }
+      },
+      2.22
+    );
+
+    // Reel 2 audio equalizer & scrubber alive as soon as it snaps in
+    RF.animateEq(tl, "#hk-eq i", 2.0, 3.22);
+    tl.fromTo("#hk-scrub2", { width: "24%" }, { width: "44%", duration: 2.8, ease: "none" }, 2.25);
+    const atState = { sec: 9 };
+    tl.fromTo(
+      atState,
+      { sec: 9 },
+      {
+        sec: 12,
+        duration: 2.8,
+        ease: "none",
+        onUpdate: () => {
+          const el = document.getElementById("hk-atime");
+          if (el) el.textContent = "0:" + String(Math.floor(atState.sec)).padStart(2, "0") + " / 0:36";
+        }
+      },
+      2.25
+    );
+
+    // Clean exit into chaos contrast
+    RF.lineOut(tl, "#hk-l1", 4.72);
+    tl.to(["#hk-sub", "#hk-key-j", "#hk-key-hint"], { opacity: 0, filter: "blur(6px)", duration: 0.22, ease: "power2.in" }, 4.74);
+    tl.to("#hk-stage", { opacity: 0, scale: 0.96, filter: "blur(6px)", duration: 0.26, ease: "power2.in" }, 4.84);
+
+    window.__timelines["hook"] = tl;
+  </script>
+</template>

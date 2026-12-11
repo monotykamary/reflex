@@ -225,6 +225,8 @@ h1 .l, .end h2 .l { display: block; }
   transform: scaleX(0);
 }
 .stage-note { margin-top: 14px; font-size: 13px; color: var(--ink3); text-align: center; }
+section .stage { margin: 38px auto 0; max-width: 1080px; }
+.feed-cards { margin-top: 22px; }
 
 /* Ecosystem logo strip */
 .eco-strip {

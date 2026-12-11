@@ -25,21 +25,25 @@
   );
   document.querySelectorAll(".rise, .fade").forEach((el) => io.observe(el));
 
-  // Hero relaunch video stage (muted autoplay loop, unmute + restart on click, paused off-screen).
+  // Interactive video stages (hero relaunch film + For You doomscroll film).
+  // Muted autoplay loop when visible, unmute + restart on click, single unmuted stage at a time, paused off-screen.
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const film = document.getElementById("film");
-  if (film && film.tagName === "VIDEO") {
-    const soundBtn = document.getElementById("film-sound");
-    const soundLabel = document.getElementById("film-sound-label");
-    const toggleBtn = document.getElementById("film-toggle");
-    const bar = document.getElementById("film-bar");
+  const stages = [];
+  document.querySelectorAll("[data-stage]").forEach((stageEl) => {
+    const video = stageEl.querySelector("video");
+    if (!video) return;
+    const soundBtn = stageEl.querySelector("[data-stage-sound], #film-sound");
+    const soundLabel = stageEl.querySelector("[data-stage-sound-label], #film-sound-label");
+    const toggleBtn = stageEl.querySelector("[data-stage-toggle], #film-toggle");
+    const bar = stageEl.querySelector("[data-stage-bar], #film-bar");
+    const title = stageEl.getAttribute("data-stage-title") || "film";
     let userPaused = reduce;
 
     const syncUI = () => {
       if (soundBtn) {
-        const unmuted = !film.muted;
+        const unmuted = !video.muted;
         soundBtn.classList.toggle("live", unmuted);
-        soundBtn.setAttribute("aria-label", unmuted ? "Mute relaunch film" : "Watch relaunch film with sound");
+        soundBtn.setAttribute("aria-label", unmuted ? `Mute ${title}` : `Watch ${title} with sound`);
         const off = soundBtn.querySelector(".ic-off");
         const on = soundBtn.querySelector(".ic-on");
         if (off) off.hidden = unmuted;
@@ -47,8 +51,8 @@
         if (soundLabel) soundLabel.textContent = unmuted ? "Mute" : "Watch with sound";
       }
       if (toggleBtn) {
-        const paused = film.paused;
-        toggleBtn.setAttribute("aria-label", paused ? "Play video" : "Pause video");
+        const paused = video.paused;
+        toggleBtn.setAttribute("aria-label", paused ? `Play ${title}` : `Pause ${title}`);
         const p = toggleBtn.querySelector(".ic-pause");
         const pl = toggleBtn.querySelector(".ic-play");
         if (p) p.hidden = paused;
@@ -56,33 +60,42 @@
       }
     };
 
+    const entry = { video, syncUI };
+    stages.push(entry);
+
     if (reduce) {
-      film.removeAttribute("autoplay");
-      film.pause();
+      video.removeAttribute("autoplay");
+      video.pause();
     }
 
     if (soundBtn) {
       soundBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (film.muted) {
-          film.muted = false;
-          film.currentTime = 0;
+        if (video.muted) {
+          stages.forEach((other) => {
+            if (other.video !== video) {
+              other.video.muted = true;
+              other.syncUI();
+            }
+          });
+          video.muted = false;
+          video.currentTime = 0;
           userPaused = false;
-          film.play().catch(() => {});
+          video.play().catch(() => {});
         } else {
-          film.muted = true;
+          video.muted = true;
         }
         syncUI();
       });
     }
 
     const togglePlay = () => {
-      if (film.paused) {
+      if (video.paused) {
         userPaused = false;
-        film.play().catch(() => {});
+        video.play().catch(() => {});
       } else {
         userPaused = true;
-        film.pause();
+        video.pause();
       }
       syncUI();
     };
@@ -93,24 +106,24 @@
         togglePlay();
       });
     }
-    film.addEventListener("click", togglePlay);
-    film.addEventListener("play", syncUI);
-    film.addEventListener("pause", syncUI);
-    film.addEventListener("volumechange", syncUI);
-    film.addEventListener("timeupdate", () => {
-      if (bar && film.duration) bar.style.transform = `scaleX(${film.currentTime / film.duration})`;
+    video.addEventListener("click", togglePlay);
+    video.addEventListener("play", syncUI);
+    video.addEventListener("pause", syncUI);
+    video.addEventListener("volumechange", syncUI);
+    video.addEventListener("timeupdate", () => {
+      if (bar && video.duration) bar.style.transform = `scaleX(${video.currentTime / video.duration})`;
     });
 
     new IntersectionObserver(([e]) => {
       if (!e.isIntersecting) {
-        if (!film.paused) film.pause();
+        if (!video.paused) video.pause();
       } else if (!userPaused) {
-        film.play().catch(() => {});
+        video.play().catch(() => {});
       }
-    }, { threshold: 0.15 }).observe(film);
+    }, { threshold: 0.15 }).observe(video);
 
     syncUI();
-  }
+  });
 
   // Hydrate latest signed release directly from Sparkle's appcast.xml.
   const dl = (q) => document.querySelectorAll(q);

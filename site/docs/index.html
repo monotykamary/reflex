@@ -26,7 +26,7 @@
 <div class="shell">
   <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
   <main class="doc">
-    <div class="crumb"><span>Start Here</span><span class="pill" data-version>v0.1.162</span><span class="pill green">herdr-core</span></div>
+    <div class="crumb"><span>Start Here</span><span class="pill" data-version>v0.1.194</span><span class="pill green">herdr-core</span></div>
     <h1>Welcome to Reflex</h1>
     <p class="lead">One calm place to route, guard, answer, and stream every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone.</p>
 
@@ -90,13 +90,13 @@
     <h2 id="architecture">How the pieces fit together</h2>
     <div class="code-block">
       <div class="code-head"><span>Architecture</span><button type="button" data-copy>Copy</button></div>
-      <pre><code>Reflex.app (SwiftUI · Edge / Menu Bar · ⌥⌥ · Terminals)   Phone / Browser (PWA + voxl)
-                     │ HTTP + WS + bearer token               │ Tailscale Serve HTTPS
-                     └────────────────────┬───────────────────┘
+      <pre><code>Reflex.app (SwiftUI · Edge / Menu Bar · For You · ⌥⌥ · Terminals)   Phone / Browser (PWA + voxl)
+                     │ HTTP + WS + bearer token                       │ Tailscale Serve HTTPS
+                     └────────────────────┬───────────────────────────┘
                                   reflexd (TypeScript/Bun)
-                        pure proven core (gdp-wired · 7 domains)
+                        pure proven core (gdp-wired · 8 domains)
                     ├── herdr-core (terminals, OSC 7501 status, remote Macs)
-                    ├── jev-fabric serve (warm System 1 routing + Permission Guard)
+                    ├── jev-fabric serve (warm System 1 routing + For You + Permission Guard)
                     ├── voxl-server + cam-relay (60 fps desktop + mic/camera passthrough)
                     └── reflex-keys (single-holder profile credential sync + usage)</code></pre>
     </div>
@@ -106,12 +106,13 @@
     <div class="card-grid">
       <a class="dcard" href="/docs/install/"><span class="dn">01 · REQUIRED</span><strong>Install &amp; First Launch</strong><span>DMG install, herdr-core, Accessibility drag card, Edge vs Menu Bar.</span></a>
       <a class="dcard" href="/docs/routing/"><span class="dn">02 · ROUTING</span><strong>Ask Bar &amp; System 1 Routing</strong><span>jev-fabric, 6 providers, dry-run testing, slash commands &amp; memory.</span></a>
-      <a class="dcard" href="/docs/permissions/"><span class="dn">03 · SAFETY</span><strong>Permission Guard</strong><span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; hooks.</span></a>
-      <a class="dcard" href="/docs/machines/"><span class="dn">04 · FLEET</span><strong>Other Macs &amp; Remote Sessions</strong><span>hc machine add, SSH checks, Full Disk Access &amp; reflex home.</span></a>
-      <a class="dcard" href="/docs/sandboxes/"><span class="dn">05 · CLOUD</span><strong>Sandboxes &amp; Lanes</strong><span>Private templates, moving sessions, auto-pause &amp; reflex lane.</span></a>
-      <a class="dcard" href="/docs/profiles/"><span class="dn">06 · ACCOUNTS</span><strong>Profiles, Credentials &amp; Usage</strong><span>Named accounts, reflex-keys sync &amp; live 5h/weekly usage bars.</span></a>
-      <a class="dcard" href="/docs/phone-and-desktops/"><span class="dn">07 · REMOTE</span><strong>Phone, voxl &amp; Reflex Camera</strong><span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; webcam passthrough.</span></a>
-      <a class="dcard" href="/docs/migrating-from-herdr/"><span class="dn">08 · UPGRADE</span><strong>Migrating from Legacy herdr</strong><span>Switch cleanly from herdr 0.9 to herdr-core with Move from herdr.</span></a>
+      <a class="dcard" href="/docs/feed/"><span class="dn">03 · FOR YOU</span><strong>For You Feed &amp; Comments</strong><span>Reels-style feed, Stories autoplay, slide comments, reflex post &amp; phone doc reader.</span></a>
+      <a class="dcard" href="/docs/permissions/"><span class="dn">04 · SAFETY</span><strong>Permission Guard</strong><span>Thin-Wall Intent Policy, hard-never rules, Away mode &amp; hooks.</span></a>
+      <a class="dcard" href="/docs/machines/"><span class="dn">05 · FLEET</span><strong>Other Macs &amp; Remote Sessions</strong><span>hc machine add, SSH checks, Full Disk Access &amp; reflex home.</span></a>
+      <a class="dcard" href="/docs/sandboxes/"><span class="dn">06 · CLOUD</span><strong>Sandboxes &amp; Lanes</strong><span>Private templates, moving sessions, auto-pause &amp; reflex lane.</span></a>
+      <a class="dcard" href="/docs/profiles/"><span class="dn">07 · ACCOUNTS</span><strong>Profiles, Credentials &amp; Usage</strong><span>Named accounts, reflex-keys sync &amp; live 5h/weekly usage bars.</span></a>
+      <a class="dcard" href="/docs/phone-and-desktops/"><span class="dn">08 · REMOTE</span><strong>Phone, voxl &amp; Reflex Camera</strong><span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; webcam passthrough.</span></a>
+      <a class="dcard" href="/docs/migrating-from-herdr/" style="grid-column:1 / -1"><span class="dn">09 · UPGRADE</span><strong>Migrating from Legacy herdr</strong><span>Switch cleanly from herdr 0.9 to herdr-core with Move from herdr.</span></a>
     </div>
 
     <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>

@@ -1,0 +1,562 @@
+<!doctype html>
+<!-- Reflex Doomscroll Film (v0.1.194 — Storyline A: "What if you could doomscroll your agents' progress?").
+     48.61 s @ 30 fps, 1920x1080, locked to the 92 BPM beat grid of assets/score.wav
+     (4-bar soft solo piano intro -> Bar 4 beat drop -> 8-bar verse -> 4-bar chorus -> solo piano outro).
+     Every UI surface is reconstructed verbatim from app/Sources/Reflex/ (InboxView.swift,
+     FeedMediaView.swift, FeedMarkdownView.swift, EdgeStrip.swift, Design.swift) and web/
+     (styles.css, app.js) in real pt dimensions enlarged cleanly with CSS zoom. -->
+<html
+  lang="en"
+  data-resolution="landscape"
+  data-fps="30"
+  data-composition-variables='[
+    {"id":"color-ground","type":"color","label":"Background","default":"#08090c"},
+    {"id":"color-ink","type":"color","label":"Text","default":"#ededef"},
+    {"id":"color-accent","type":"color","label":"Accent","default":"#5c8cff"},
+    {"id":"font-display","type":"string","label":"Display font","default":"SF"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "SF"; src: url("assets/fonts/SFNS.ttf"); font-weight: 1 1000; }
+      @font-face { font-family: "SF Mono"; src: url("assets/fonts/SFNSMono.ttf"); font-weight: 1 1000; }
+      @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono.ttf"); font-weight: 100 900; }
+
+      :root {
+        --ground: var(--color-ground, #08090c);
+        --ink: var(--color-ink, #ededef);
+        --ink2: rgba(237, 237, 239, 0.64);
+        --ink3: rgba(237, 237, 239, 0.40);
+        --panel: #18191e;
+        --line: rgba(255, 255, 255, 0.11);
+        /* Design.swift Tone tokens */
+        --working: var(--color-accent, #5c8cff);
+        --action: #3362e8;
+        --note-blue: #619eff;
+        --blocked: #ffb021;
+        --done: #40d187;
+        --route: #9e7aff;
+        --remote: #29b3c7;
+        --danger: #ff5c6c;
+        /* Harness tints */
+        --claude: #d97857;
+        --codex: #6b73fa;
+        --agy: #4285f5;
+        --sans: var(--font-display, "SF"), "SF", system-ui, sans-serif;
+        --mono: "Geist Mono", "SF Mono", ui-monospace, monospace;
+      }
+
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root { width: 100%; height: 100%; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+      .ground { position: absolute; inset: 0; background: radial-gradient(1100px 760px at 50% 52%, #101218, var(--ground)); }
+
+      /* Headlines: exact Reflex masked word-rise typography */
+      .line { position: absolute; font-weight: 700; letter-spacing: -0.036em; line-height: 1.08; }
+      .line .m { display: inline-block; overflow: hidden; vertical-align: top; padding: 0.22em 0.06em; margin: -0.22em -0.06em; }
+      .line .w { display: inline-block; }
+      .say { font-size: 62px; }
+      .big { font-size: 128px; letter-spacing: -0.045em; line-height: 1.04; text-align: center; left: 0; right: 0; }
+      .sub {
+        position: absolute; font-size: 28px; font-weight: 500; letter-spacing: -0.015em;
+        line-height: 1.38; color: rgba(237, 237, 239, 0.64);
+      }
+
+      /* Icons */
+      .ic { width: 1em; height: 1em; fill: currentColor; flex: none; display: block; }
+      .ic-stroke { width: 1em; height: 1em; fill: none; stroke: currentColor; flex: none; display: block; }
+
+      /* Tactile keycaps (film/other-macs & film/relaunch) */
+      .key {
+        position: absolute; min-width: 78px; height: 78px; padding: 0 22px; border-radius: 19px;
+        display: grid; place-items: center; font: 600 34px var(--sans); color: var(--ink);
+        background: #222329; border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 5px 0 rgba(0, 0, 0, 0.65), 0 14px 32px rgba(0, 0, 0, 0.45);
+      }
+      .key-cap-hint {
+        position: absolute; font-size: 20px; font-weight: 500; color: rgba(237, 237, 239, 0.64);
+        letter-spacing: -0.01em; white-space: nowrap;
+      }
+
+      /* AgentGlyph (EdgeStrip.swift) */
+      .gl { position: relative; width: var(--s); height: var(--s); flex: none; }
+      .gl svg.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .gl .dot { position: absolute; left: 19%; top: 19%; width: 62%; height: 62%; border-radius: 50%; }
+      .gl .dot.wait { background: var(--blocked); box-shadow: 0 0 6px rgba(255, 176, 33, 0.65); }
+      .gl .dot.done { background: var(--done); box-shadow: 0 0 6px rgba(64, 209, 135, 0.65); }
+      .gl .dot.idle { left: 25%; top: 25%; width: 50%; height: 50%; background: rgba(255, 255, 255, 0.28); }
+      .gl .wait-ring {
+        position: absolute; inset: -3px; border-radius: 50%;
+        border: 1.2px solid rgba(255, 176, 33, 0.52);
+      }
+
+      /* Concave-ear EdgeTabShape (EdgeStrip.swift) */
+      .etab {
+        position: relative; width: 26px; height: 99px; flex: none;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px;
+        padding: 21px 7px 21px 8px;
+      }
+      .etab-bg { position: absolute; inset: 0; width: 26px; height: 99px; overflow: visible; pointer-events: none; }
+      .etab-row { position: relative; z-index: 1; height: 23px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+      .etab-n { font-size: 9px; font-weight: 600; line-height: 11px; color: rgba(237, 237, 239, 0.56); font-variant-numeric: tabular-nums; }
+
+      /* Expanded EdgeStrip Rail column (EdgeStrip.swift:689-755) */
+      .erail {
+        display: flex; flex-direction: column; align-items: center; gap: 10px;
+        padding: 10px 8px;
+      }
+      .erail-btn {
+        position: relative; width: 40px; height: 40px; border-radius: 50%;
+        display: grid; place-items: center;
+        background: #1a1b21; border: 1px solid rgba(255, 255, 255, 0.13);
+        color: rgba(237, 237, 239, 0.92);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      }
+      .erail-btn.active { background: #262832; border-color: rgba(255, 255, 255, 0.24); }
+      .erail-btn .ic { font-size: 16px; }
+      .erail-badge {
+        position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px;
+        border-radius: 99px; background: var(--blocked); color: #0b0b0d;
+        font: 700 10px/17px var(--sans); text-align: center; font-variant-numeric: tabular-nums;
+      }
+      .erail-dots {
+        width: 40px; padding: 14px 0; border-radius: 99px;
+        background: #1a1b21; border: 1px solid rgba(255, 255, 255, 0.11);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        display: flex; flex-direction: column; align-items: center; gap: 16px;
+      }
+
+      /* =====================================================================
+         VERBATIM InboxView.swift (460x720 pt, r=20 pt, .raySurface dark glass)
+         ===================================================================== */
+      .inbox-shell {
+        position: relative; width: 460px; height: 720px; border-radius: 20px; overflow: hidden;
+        background: #14151a; border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 30px 76px rgba(0, 0, 0, 0.62), inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+      }
+      .reel-stage-track { position: relative; width: 460px; height: 720px; }
+      .reel-card {
+        position: relative; width: 460px; height: 720px; overflow: hidden;
+        background: #14151a; color: #ededef;
+      }
+      .reel-card.cinema { background: #060609; color: #ffffff; }
+
+      /* Floating Header (InboxView.swift:287-412) */
+      .ib-head {
+        position: absolute; top: 15px; left: 16px; right: 16px; z-index: 12;
+        display: flex; align-items: center; gap: 6px;
+      }
+      .ib-tabs {
+        display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 99px;
+        background: rgba(24, 25, 31, 0.80); border: 0.6px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+      }
+      .ib-tab {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 5px 9px; border-radius: 99px;
+        font-size: 11.5px; font-weight: 500; color: rgba(237, 237, 239, 0.62); white-space: nowrap;
+      }
+      .ib-tab.active {
+        background: rgba(255, 255, 255, 0.14); color: #ffffff; font-weight: 600;
+      }
+      .ib-tab .cnt { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; opacity: 0.78; }
+      .ib-tab.active .cnt { opacity: 0.92; }
+      .ib-sp { flex: 1; }
+      .ib-counter {
+        display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px; border-radius: 99px;
+        background: rgba(24, 25, 31, 0.80); border: 0.6px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+      }
+      .ib-counter span {
+        font: 600 10.5px var(--mono); font-variant-numeric: tabular-nums;
+        color: #ffffff; padding: 0 5px;
+      }
+      .ib-mini { width: 20px; height: 20px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.86); font-size: 10px; }
+      .ib-mini.dim { color: rgba(255, 255, 255, 0.28); }
+      .ib-circle {
+        width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+        background: rgba(24, 25, 31, 0.80); border: 0.6px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); color: #ffffff; font-size: 11px;
+      }
+      .ib-circle.hud-dim {
+        background: rgba(0, 0, 0, 0.48); border-color: rgba(255, 255, 255, 0.26); color: #ffffff;
+      }
+
+      /* Instagram Stories Top Progress Bar (FeedMediaView.swift:593-632) */
+      .story-bar {
+        position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+        padding: 7px 14px 12px; display: flex; align-items: center; gap: 4px;
+        background: linear-gradient(to bottom, rgba(0, 0, 0, 0.36), transparent);
+      }
+      .story-seg {
+        position: relative; flex: 1; height: 2.5px; border-radius: 99px;
+        background: rgba(255, 255, 255, 0.28);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      }
+      .story-fill {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+        border-radius: 99px; background: #ffffff;
+      }
+      .story-seg.has-note .story-fill { background: var(--note-blue); }
+      .story-dot {
+        position: absolute; left: 0; top: 50%; width: 4.5px; height: 4.5px;
+        margin-top: -2.25px; border-radius: 50%; background: var(--note-blue);
+      }
+
+      /* Right-Side TikTok / Reels Action Rail (InboxView.swift:898-1123) */
+      .r-rail {
+        position: absolute; right: 14px; bottom: 66px; z-index: 8;
+        display: flex; flex-direction: column; align-items: center; gap: 7px;
+      }
+      .r-mcap {
+        display: flex; flex-direction: column; align-items: center; gap: 4px;
+        padding: 3px; margin-bottom: 2px; border-radius: 99px;
+        background: rgba(0, 0, 0, 0.66); border: 0.8px solid rgba(255, 255, 255, 0.22);
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.40);
+      }
+      .r-mcap.adaptive { background: rgba(34, 35, 42, 0.86); border-color: rgba(255, 255, 255, 0.14); }
+      .r-mbtn {
+        width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+        color: #ffffff; font-size: 12px;
+      }
+      .r-mbtn.active { background: rgba(64, 115, 250, 0.92); }
+      .r-btn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+      .r-ico {
+        position: relative; width: 34px; height: 34px; border-radius: 50%;
+        display: grid; place-items: center;
+        background: rgba(0, 0, 0, 0.64); border: 0.85px solid rgba(255, 255, 255, 0.22);
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.40); color: #ffffff; font-size: 14px;
+      }
+      .r-ico.adaptive { background: rgba(34, 35, 42, 0.88); border-color: rgba(255, 255, 255, 0.13); color: #ededef; }
+      .r-ico.active { background: rgba(64, 115, 250, 0.92); border-color: rgba(255, 255, 255, 0.36); }
+      .r-ico.avatar { border: 1.5px solid rgba(255, 255, 255, 0.86); background: rgba(0, 0, 0, 0.68); }
+      .r-ico.avatar.adaptive { border-color: rgba(255, 255, 255, 0.22); background: rgba(34, 35, 42, 0.9); }
+      .r-ico.avatar img { width: 20px; height: 20px; object-fit: contain; border-radius: 5px; }
+      .r-pip {
+        position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%;
+        background: var(--action); border: 1.5px solid #08080d;
+        display: grid; place-items: center; color: #ffffff; font-size: 8px;
+      }
+      .r-bdg {
+        position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px;
+        border-radius: 99px; background: var(--action); color: #ffffff;
+        font: 700 9px/15px var(--sans); text-align: center; font-variant-numeric: tabular-nums;
+      }
+      .r-lbl {
+        font-size: 9.5px; font-weight: 600; color: #ffffff;
+        padding: 0.5px 5px; border-radius: 99px;
+        background: rgba(0, 0, 0, 0.42);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95); line-height: 1.2;
+      }
+      .r-lbl.adaptive { color: rgba(237, 237, 239, 0.68); background: transparent; padding: 0; text-shadow: none; }
+      .r-tip {
+        position: absolute; right: 44px; top: 6px; padding: 4px 9px; border-radius: 99px;
+        background: rgba(0, 0, 0, 0.86); border: 0.6px solid rgba(255, 255, 255, 0.24);
+        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
+        font-size: 10.5px; font-weight: 600; color: #ffffff; white-space: nowrap; opacity: 0;
+      }
+
+      /* Bottom Overlay (InboxView.swift:1127-1427) */
+      .r-overlay {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+        padding: 58px 16px 18px; display: flex; flex-direction: column; gap: 9px;
+        background: linear-gradient(
+          to top,
+          rgba(0, 0, 0, 0.98) 0%,
+          rgba(0, 0, 0, 0.95) 22%,
+          rgba(0, 0, 0, 0.86) 50%,
+          rgba(0, 0, 0, 0.56) 78%,
+          transparent 100%
+        );
+      }
+      .r-overlay.adaptive {
+        padding-top: 24px; padding-bottom: 16px;
+        background: linear-gradient(to top, rgba(20, 21, 26, 0.96) 0%, rgba(20, 21, 26, 0.72) 56%, transparent 100%);
+      }
+      .r-copy { padding-right: 54px; display: flex; flex-direction: column; gap: 4px; }
+      .r-author { display: flex; align-items: center; gap: 6px; }
+      .r-handle { font-size: 13px; font-weight: 700; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75); }
+      .r-kind {
+        font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; line-height: 1.25;
+      }
+      .r-kind.review-c { color: #ebe4ff; background: rgba(74, 52, 148, 0.68); border: 0.6px solid rgba(204, 189, 255, 0.44); }
+      .r-kind.review-a { color: #b79eff; background: rgba(158, 122, 255, 0.18); border: 0.6px solid rgba(158, 122, 255, 0.34); }
+      .r-kind.need { color: var(--blocked); background: rgba(255, 176, 33, 0.16); }
+      .r-udot { width: 6px; height: 6px; border-radius: 50%; background: var(--blocked); }
+      .r-ago { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.78); font-variant-numeric: tabular-nums; }
+      .r-ago.adaptive { color: rgba(237, 237, 239, 0.66); }
+      .r-sub { font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.76); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+      .r-sub.adaptive { color: rgba(237, 237, 239, 0.66); text-shadow: none; }
+      .r-title { font-size: 13px; font-weight: 600; line-height: 1.38; color: #ffffff; margin-top: 2px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75); }
+      .r-desc { font-size: 13px; font-weight: 400; line-height: 1.42; color: rgba(255, 255, 255, 0.88); }
+      .r-desc.adaptive { color: rgba(237, 237, 239, 0.82); }
+      .r-code {
+        font: 500 12px var(--mono); padding: 1px 5px; border-radius: 4px;
+        background: rgba(255, 255, 255, 0.12); color: #ffffff;
+      }
+
+      /* Artifact Chip Strip + Blue Slide-Note Pill (InboxView.swift:1346-1427) */
+      .r-strip { display: flex; align-items: center; gap: 6px; margin-top: 3px; overflow: hidden; }
+      .r-chip {
+        display: inline-flex; align-items: center; gap: 5px; height: 22px;
+        padding: 0 8px; border-radius: 99px; flex: none;
+        background: rgba(255, 255, 255, 0.14); border: 0.6px solid rgba(255, 255, 255, 0.22);
+        color: rgba(255, 255, 255, 0.94); font: 500 10.5px var(--mono); white-space: nowrap;
+      }
+      .r-chip.adaptive { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); color: rgba(237, 237, 239, 0.84); }
+      .r-chip .ic { font-size: 10px; opacity: 0.9; }
+      .r-chip .div {
+        padding-left: 5px; margin-left: 1px; border-left: 1px solid rgba(255, 255, 255, 0.28);
+        font: 700 10px var(--sans); font-variant-numeric: tabular-nums; color: #ffffff;
+      }
+      .r-note-pill {
+        display: inline-flex; align-items: center; gap: 3px; height: 22px;
+        padding: 0 7px; border-radius: 99px; flex: none;
+        background: var(--action); color: #ffffff;
+        font: 700 10px var(--sans); font-variant-numeric: tabular-nums;
+      }
+      .r-note-pill .ic { font-size: 9px; }
+
+      /* Reply Composer (InboxView.swift:1698-1814) */
+      .r-comp {
+        display: flex; align-items: center; gap: 7px;
+        padding: 5.5px 7px 5.5px 9px; border-radius: 18px;
+        background: rgba(0, 0, 0, 0.76); border: 0.85px solid rgba(255, 255, 255, 0.22);
+      }
+      .r-comp.adaptive { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.12); }
+      .r-comp-ico { width: 24px; height: 24px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.74); font-size: 14px; flex: none; }
+      .r-comp-txt { flex: 1; font-size: 12.5px; color: rgba(255, 255, 255, 0.66); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .r-comp-send { width: 24px; height: 24px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.34); font-size: 20px; flex: none; }
+      .r-comp-send.ready { color: var(--action); }
+
+      /* Bottom-Edge Hairline Scrubber (FeedMediaView.swift:911-975) */
+      .r-scrub {
+        position: absolute; left: 14px; right: 14px; bottom: 6px; z-index: 9;
+        height: 16px; display: flex; align-items: flex-end;
+      }
+      .r-scrub-track {
+        position: relative; width: 100%; height: 2.5px; border-radius: 99px;
+        background: rgba(255, 255, 255, 0.22);
+      }
+      .r-scrub-fill {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+        border-radius: 99px; background: rgba(255, 255, 255, 0.90);
+      }
+      .r-scrub-thumb {
+        position: absolute; top: 50%; left: 0%; width: 11px; height: 11px;
+        margin: -5.5px 0 0 -5.5px; border-radius: 50%; background: #ffffff;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65); opacity: 0;
+      }
+      .r-scrub-time {
+        position: absolute; left: 0; bottom: 18px; margin-left: -46px; width: 92px; text-align: center;
+        padding: 3px 8px; border-radius: 99px;
+        background: rgba(16, 17, 22, 0.96); border: 0.8px solid rgba(255, 255, 255, 0.24);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.62);
+        font: 600 10.5px var(--mono); font-variant-numeric: tabular-nums; color: #ffffff; opacity: 0;
+      }
+
+      /* Audio Preview Canvas (FeedMediaView.swift:753-855) */
+      .audio-stage {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 16px; padding-bottom: 135px;
+        background:
+          radial-gradient(circle at 50% 36%, rgba(92, 138, 255, 0.20), transparent 56%),
+          radial-gradient(circle at 22% 72%, rgba(158, 122, 255, 0.12), transparent 50%),
+          #14151a;
+      }
+      .audio-ext {
+        font: 700 10.5px var(--mono); letter-spacing: 0.08em; color: rgba(237, 237, 239, 0.64);
+        padding: 5px 10px; border-radius: 99px;
+        background: rgba(255, 255, 255, 0.06); border: 0.75px solid rgba(255, 255, 255, 0.12);
+      }
+      .audio-eq { height: 56px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+      .audio-eq i {
+        display: block; width: 4px; border-radius: 99px;
+        background: linear-gradient(to top, #4073fa, #8f6bf5);
+      }
+      .audio-play {
+        width: 66px; height: 66px; border-radius: 50%; display: grid; place-items: center;
+        background: rgba(34, 35, 42, 0.90); border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.42); color: #ffffff; font-size: 24px;
+      }
+      .audio-meta { text-align: center; display: flex; flex-direction: column; gap: 4px; }
+      .audio-name { font: 600 12.5px var(--mono); color: #ededef; }
+      .audio-time { font: 500 11.5px var(--mono); font-variant-numeric: tabular-nums; color: rgba(237, 237, 239, 0.56); }
+
+      /* Live Blocking Prompt (InboxView.swift:2032-2145) */
+      .prompt-bg {
+        position: absolute; inset: 0;
+        background:
+          radial-gradient(circle at 18% 18%, rgba(255, 176, 33, 0.20), transparent 54%),
+          radial-gradient(circle at 85% 78%, rgba(92, 140, 255, 0.11), transparent 52%),
+          #14151a;
+      }
+      .prompt-pre {
+        margin-top: 6px; padding: 9px 11px; border-radius: 9px;
+        background: rgba(255, 255, 255, 0.055); border: 0.8px solid rgba(255, 255, 255, 0.10);
+        font: 400 11.5px/1.5 var(--mono); color: rgba(237, 237, 239, 0.90); white-space: pre;
+      }
+      .p-opts { display: flex; flex-direction: column; gap: 6px; padding-right: 54px; margin-top: 4px; }
+      .p-opt {
+        display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-radius: 11px;
+        background: rgba(255, 255, 255, 0.055); border: 0.8px solid rgba(255, 255, 255, 0.11);
+      }
+      .p-opt.picked { background: rgba(255, 176, 33, 0.14); border-color: rgba(255, 176, 33, 0.45); }
+      .p-key {
+        width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none;
+        background: rgba(255, 176, 33, 0.14); border: 0.6px solid rgba(255, 176, 33, 0.28);
+        font: 700 11px var(--mono); color: var(--blocked);
+      }
+      .p-opt span { font-size: 12.5px; font-weight: 600; color: #ededef; }
+    </style>
+
+    <script>
+      window.RF = {
+        lineIn(tl, sel, t) {
+          tl.fromTo(sel, { opacity: 1 }, { opacity: 1, duration: 0.01, immediateRender: false }, t);
+          tl.fromTo(
+            sel + " .w",
+            { yPercent: 112, opacity: 1, filter: "blur(0px)" },
+            { yPercent: 0, opacity: 1, filter: "blur(0px)", duration: 0.56, ease: "expo.out", stagger: 0.07 },
+            t
+          );
+        },
+        lineOut(tl, sel, t) {
+          tl.to(sel + " .w", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in", stagger: 0.03 }, t);
+        },
+        press(tl, sel, t) {
+          tl.fromTo(sel, { opacity: 0, y: 12, scale: 0.92 }, { opacity: 1, y: 0, scale: 1, duration: 0.22, ease: "power3.out" }, t - 0.28);
+          tl.to(sel, { y: 5, boxShadow: "0 0 0 rgba(0,0,0,.65)", duration: 0.05, ease: "power2.in" }, t - 0.04);
+          tl.to(sel, { y: 0, boxShadow: "0 5px 0 rgba(0,0,0,.65), 0 14px 32px rgba(0,0,0,.45)", duration: 0.14, ease: "power2.out" }, t + 0.03);
+        },
+        spin(tl, sel, from, to) {
+          tl.fromTo(sel, { rotation: 0 }, { rotation: ((to - from) / 0.9) * 360, duration: to - from, ease: "none", transformOrigin: "50% 50%" }, from);
+        },
+        type(tl, sel, text, t, per) {
+          const o = { n: 0 };
+          tl.fromTo(
+            o,
+            { n: 0 },
+            {
+              n: text.length,
+              duration: text.length * per,
+              ease: "none",
+              onUpdate: () => {
+                const el = document.querySelector(sel);
+                if (el) el.textContent = text.slice(0, Math.round(o.n));
+              }
+            },
+            t
+          );
+        },
+        animateEq(tl, selector, start, dur) {
+          const base = [18, 30, 44, 24, 50, 36, 22, 52, 40, 28, 46, 32, 22, 42, 28, 18];
+          const bars = Array.from(document.querySelectorAll(selector));
+          if (!bars.length) return;
+          const clock = { t: 0 };
+          tl.fromTo(
+            clock,
+            { t: 0 },
+            {
+              t: dur,
+              duration: dur,
+              ease: "none",
+              onUpdate: () => {
+                for (let i = 0; i < bars.length; i++) {
+                  const b = base[i % base.length];
+                  const wave = 0.56 + 0.48 * Math.sin(clock.t * 6.2 + i * 0.65);
+                  bars[i].style.height = Math.max(6, Math.round(b * wave)) + "px";
+                }
+              }
+            },
+            start
+          );
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <!-- Exact SF Symbol & Reflex Icon Library -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="i-tray" viewBox="0 0 24 24"><path d="M4.5 5A2.5 2.5 0 0 0 2 7.5v9A2.5 2.5 0 0 0 4.5 19h15a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 19.5 5h-15Zm0 1.8h15a.7.7 0 0 1 .7.7v5.5h-4.6a.9.9 0 0 0-.8.5l-.8 1.5h-4l-.8-1.5a.9.9 0 0 0-.8-.5H3.8V7.5a.7.7 0 0 1 .7-.7Z"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 5C6.5 5 2.2 8.4 1 12c1.2 3.6 5.5 7 11 7s9.8-3.4 11-7c-1.2-3.6-5.5-7-11-7Zm0 11.2A4.2 4.2 0 1 1 12 7.8a4.2 4.2 0 0 1 0 8.4Zm0-6.5a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6Z"/></symbol>
+      <symbol id="i-eye-slash" viewBox="0 0 24 24"><path d="M3.2 2 2 3.2l3.1 3.1C3.1 7.8 1.7 9.8 1 12c1.2 3.6 5.5 7 11 7 2.2 0 4.2-.6 5.9-1.5l2.9 2.9 1.2-1.2L3.2 2ZM12 16.2a4.2 4.2 0 0 1-4.2-4.2c0-.7.2-1.4.5-2l5.7 5.7c-.6.3-1.3.5-2 .5Zm0-11.2c-1.5 0-2.9.3-4.2.8l1.6 1.6c.8-.4 1.7-.6 2.6-.6 4.1 0 7.4 2.4 8.8 5.2-.6 1.3-1.6 2.5-2.9 3.4l1.4 1.4c1.8-1.3 3.1-3 3.7-4.8C21.8 8.4 17.5 5 12 5Z"/></symbol>
+      <symbol id="i-chev-up" viewBox="0 0 24 24"><path d="M6.4 15.3 12 9.7l5.6 5.6 1.4-1.4-7-7-7 7Z"/></symbol>
+      <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6.4 8.7 12 14.3l5.6-5.6 1.4 1.4-7 7-7-7Z"/></symbol>
+      <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m15.3 4.3 1.4 1.4L10.4 12l6.3 6.3-1.4 1.4L7.6 12Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4Z"/></symbol>
+      <symbol id="i-speaker-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4.2V4.8L8 9H4Zm11.7 3 2.8-2.8-1.2-1.2-2.8 2.8-2.8-2.8-1.2 1.2 2.8 2.8-2.8 2.8 1.2 1.2 2.8-2.8 2.8 2.8 1.2-1.2-2.8-2.8Z"/></symbol>
+      <symbol id="i-speaker-on" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4.2V4.8L7 9H3Zm12.4-.5-1.2 1.2a3.3 3.3 0 0 1 0 4.6l1.2 1.2a5 5 0 0 0 0-7Zm2.7-2.7-1.2 1.2a7 7 0 0 1 0 10l1.2 1.2a8.8 8.8 0 0 0 0-12.4Z"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 4h7v2H7.4l4.3 4.3-1.4 1.4L6 7.4V11H4V4Zm16 16h-7v-2h3.6l-4.3-4.3 1.4-1.4 4.3 4.3V13h2v7Z"/></symbol>
+      <symbol id="i-arrow-ur" viewBox="0 0 24 24"><path d="M7 5h12v12h-2.4V9.1l-9.9 9.9-1.7-1.7 9.9-9.9H7V5Z"/></symbol>
+      <symbol id="i-bubble-fill" viewBox="0 0 24 24"><path d="M12 3C6.8 3 2.5 6.8 2.5 11.4c0 2.1.9 4.1 2.4 5.5L3.6 21l4.7-1.6c1.1.3 2.4.5 3.7.5 5.2 0 9.5-3.8 9.5-8.5S17.2 3 12 3Z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M9.6 17.2 4.4 12l1.6-1.6 3.6 3.6 8.4-8.4 1.6 1.6Z"/></symbol>
+      <symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm4.6 6.3-6 6.1-3.2-3.1-1.4 1.4 4.6 4.5 7.4-7.5Z"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm0 1.8a7.7 7.7 0 1 1 0 15.4 7.7 7.7 0 0 1 0-15.4Zm-.9 2.9h1.8v4.9l3.3 2-1 1.5-4.1-2.5V7.2Z"/></symbol>
+      <symbol id="i-thumbs-down" viewBox="0 0 24 24"><path d="M15 3H6.5a2 2 0 0 0-1.9 1.3l-2.4 6.1A2 2 0 0 0 4 13.1h5.8l-.9 4.6a1.6 1.6 0 0 0 .4 1.4l.9.9 5.5-5.6a2 2 0 0 0 .6-1.4V5a2 2 0 0 0-1.3-2Zm3 0h3v10h-3V3Z"/></symbol>
+      <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v9l4.5-4.5 3.8 3.8 2.7-2.7L20 16.6V6H4Zm4.5 2a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z"/></symbol>
+      <symbol id="i-photo-add" viewBox="0 0 24 24"><path d="M4 4h11v2H4v10.5l4.2-4.2 3.5 3.5 2.5-2.5 3.8 3.8V13h2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm14 1h2v3h3v2h-3v3h-2v-3h-3V8h3V5ZM8 7.5a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z"/></symbol>
+      <symbol id="i-film" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v2h2V6H4Zm14 0v2h2V6h-2ZM8 6v12h8V6H8Zm-4 4v4h2v-4H4Zm14 0v4h2v-4h-2ZM4 16v2h2v-2H4Zm14 0v2h2v-2h-2Z"/></symbol>
+      <symbol id="i-waveform" viewBox="0 0 24 24"><path d="M11 3h2v18h-2V3ZM7 7h2v10H7V7Zm8 2h2v6h-2V9ZM3 10h2v4H3v-4Zm16-2h2v8h-2V8Z"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm7 1.8V8h4.2L13 3.8ZM8 11h8v1.8H8V11Zm0 4h8v1.8H8V15Z"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8 19.5 12 7 19.2V4.8Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4V5Zm7 0h4v14h-4V5Z"/></symbol>
+      <symbol id="i-arrow-up-circle" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-1 14h2v-5.6l2.3 2.3 1.4-1.4L12 6.6 7.3 11.3l1.4 1.4L11 10.4V16Z"/></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 1.5c.5 4.9 2.6 7.9 9.5 10.5-6.9 2.6-9 5.6-9.5 10.5-.5-4.9-2.6-7.9-9.5-10.5C9.4 9.4 11.5 6.4 12 1.5Z"/></symbol>
+      <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 2.5v17.2l4.3-4.1 2.8 6.4 3-1.3-2.8-6.3h6Z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+    </svg>
+
+    <div id="root" data-composition-id="main" data-start="0" data-duration="48.61" data-width="1920" data-height="1080">
+      <!-- Track 1: 9 continuous beat-locked scenes (92 BPM, 1 bar = 2.6087 s) -->
+      <div id="opener" data-composition-id="opener" data-composition-src="compositions/opener.html"
+        data-start="0" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="chaos" data-composition-id="chaos" data-composition-src="compositions/chaos.html"
+        data-start="5.22" data-duration="5.21" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="hook" data-composition-id="hook" data-composition-src="compositions/hook.html"
+        data-start="10.43" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="stories-hud" data-composition-id="stories-hud" data-composition-src="compositions/stories-hud.html"
+        data-start="15.65" data-duration="7.83" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="comments" data-composition-id="comments" data-composition-src="compositions/comments.html"
+        data-start="23.48" data-duration="7.82" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="audio-prompt" data-composition-id="audio-prompt" data-composition-src="compositions/audio-prompt.html"
+        data-start="31.30" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="phone-sync" data-composition-id="phone-sync" data-composition-src="compositions/phone-sync.html"
+        data-start="36.52" data-duration="5.22" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="claim" data-composition-id="claim" data-composition-src="compositions/claim.html"
+        data-start="41.74" data-duration="2.61" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="end" data-composition-id="end" data-composition-src="compositions/end.html"
+        data-start="44.35" data-duration="4.26" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+
+      <!-- Track 2: 92 BPM Lyria 3.5 jazzhop score (soft solo piano intro 0.00-10.43 s -> beat drop 10.43 s -> chorus 31.30 s -> solo piano outro 41.74-48.61 s) -->
+      <audio id="bgm-score" class="clip" src="assets/score.wav" data-start="0" data-duration="48.61" data-track-index="2" data-volume="0.92"></audio>
+
+      <!-- Track 3: Dry UI foley placed 1 frame after each visual hit, strictly non-overlapping -->
+      <audio id="sfx-opener-tab" class="clip" src="assets/sfx/card_glide.wav" data-start="2.70" data-duration="0.65" data-track-index="3" data-volume="0.45"></audio>
+      <audio id="sfx-chaos-collapse" class="clip" src="assets/sfx/card_glide.wav" data-start="7.86" data-duration="0.65" data-track-index="3" data-volume="0.72"></audio>
+      <audio id="sfx-chaos-badge" class="clip" src="assets/sfx/jev_lock.wav" data-start="8.60" data-duration="0.80" data-track-index="3" data-volume="0.82"></audio>
+      <audio id="sfx-hook-in" class="clip" src="assets/sfx/card_glide.wav" data-start="10.46" data-duration="0.65" data-track-index="3" data-volume="0.72"></audio>
+      <audio id="sfx-hook-j" class="clip" src="assets/sfx/opt_tap.wav" data-start="12.51" data-duration="0.50" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-story-adv" class="clip" src="assets/sfx/opt_tap.wav" data-start="17.37" data-duration="0.48" data-track-index="3" data-volume="0.84"></audio>
+      <audio id="sfx-hud-hide" class="clip" src="assets/sfx/cam_toggle.wav" data-media-start="0.12" data-start="18.74" data-duration="0.45" data-track-index="3" data-volume="0.90"></audio>
+      <audio id="sfx-story-3" class="clip" src="assets/sfx/opt_tap.wav" data-start="21.30" data-duration="0.48" data-track-index="3" data-volume="0.84"></audio>
+      <audio id="sfx-comments-open" class="clip" src="assets/sfx/card_glide.wav" data-start="24.82" data-duration="0.65" data-track-index="3" data-volume="0.72"></audio>
+      <audio id="sfx-attach" class="clip" src="assets/sfx/opt_tap.wav" data-start="27.64" data-duration="0.48" data-track-index="3" data-volume="0.84"></audio>
+      <audio id="sfx-send" class="clip" src="assets/sfx/ui_approve.wav" data-start="28.88" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-audio-in" class="clip" src="assets/sfx/card_glide.wav" data-start="31.36" data-duration="0.65" data-track-index="3" data-volume="0.68"></audio>
+      <audio id="sfx-prompt-snap" class="clip" src="assets/sfx/opt_tap.wav" data-start="33.94" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-prompt-ans" class="clip" src="assets/sfx/ui_approve.wav" data-start="35.27" data-duration="0.48" data-track-index="3" data-volume="0.90"></audio>
+      <audio id="sfx-phone-in" class="clip" src="assets/sfx/card_glide.wav" data-start="36.60" data-duration="0.65" data-track-index="3" data-volume="0.70"></audio>
+      <audio id="sfx-doc-open" class="clip" src="assets/sfx/ui_approve.wav" data-start="38.54" data-duration="0.48" data-track-index="3" data-volume="0.88"></audio>
+      <audio id="sfx-claim" class="clip" src="assets/sfx/jev_lock.wav" data-start="41.77" data-duration="0.80" data-track-index="3" data-volume="0.85"></audio>
+      <audio id="sfx-end" class="clip" src="assets/sfx/jev_lock.wav" data-start="44.38" data-duration="0.80" data-track-index="3" data-volume="0.85"></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

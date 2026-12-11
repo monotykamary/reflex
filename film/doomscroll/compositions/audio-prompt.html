@@ -1,0 +1,323 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #ap-cam { position: absolute; inset: 0; }
+
+    /* Hero InboxView right-of-center: unzoomed wrapper at exact canvas px, zoom on inner shell */
+    #ap-wrap {
+      position: absolute; left: 1140px; top: 86px;
+    }
+    #ap-inbox { zoom: 1.26; }
+
+    #ap-cur { position: absolute; left: 0; top: 0; width: 22px; height: 22px; opacity: 0; z-index: 25; }
+
+    /* Pending resolution pill (InboxView.swift:2104-2112) — sits cleanly above overlay */
+    #ap-pending {
+      position: absolute; left: 16px; right: 70px; bottom: 56px; z-index: 12;
+      display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 99px;
+      background: rgba(24, 52, 38, 0.94); border: 1px solid rgba(64, 209, 135, 0.45);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+      font-size: 12.5px; font-weight: 600; color: #ffffff; opacity: 0;
+    }
+    #ap-pending .ic { font-size: 14px; color: var(--done); }
+
+    /* Left-column copy + tactile keycaps */
+    #ap-l1, #ap-l2 { left: 164px; top: 344px; text-align: left; }
+    #ap-l2 { opacity: 0; }
+    #ap-sub1, #ap-sub2 { left: 168px; top: 500px; width: 700px; }
+    #ap-sub2 { opacity: 0; }
+    #ap-key-j { left: 168px; top: 618px; opacity: 0; }
+    #ap-key-1 { left: 168px; top: 618px; opacity: 0; }
+    #ap-key-hint1, #ap-key-hint2 { left: 266px; top: 646px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="audio-prompt" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="ap-cam">
+      <div class="line say" id="ap-l1">
+        <span class="m"><span class="w">Scrub</span></span> <span class="m"><span class="w">audio</span></span><br />
+        <span class="m"><span class="w">in</span></span> <span class="m"><span class="w">the</span></span> <span class="m"><span class="w">feed.</span></span>
+      </div>
+      <div class="sub" id="ap-sub1">16-bar equalizer and hairline scrubber on every take.</div>
+
+      <div class="line say" id="ap-l2">
+        <span class="m"><span class="w">Answer</span></span> <span class="m"><span class="w">blockers</span></span><br />
+        <span class="m"><span class="w">in</span></span> <span class="m"><span class="w">one</span></span> <span class="m"><span class="w">key.</span></span>
+      </div>
+      <div class="sub" id="ap-sub2">Press 1, 2, or 3 without switching windows.</div>
+
+      <div class="key" id="ap-key-j">J</div>
+      <div class="key-cap-hint" id="ap-key-hint1">Next reel</div>
+
+      <div class="key" id="ap-key-1">1</div>
+      <div class="key-cap-hint" id="ap-key-hint2">Approve migration</div>
+
+      <div id="ap-wrap">
+        <div class="inbox-shell" id="ap-inbox">
+          <!-- Floating Header -->
+          <div class="ib-head">
+            <div class="ib-tabs">
+              <div class="ib-tab active">For You <span class="cnt" id="ap-fy-cnt">4</span></div>
+              <div class="ib-tab">All <span class="cnt">7</span></div>
+              <div class="ib-tab">Resolved <span class="cnt" id="ap-res-cnt">11</span></div>
+            </div>
+            <div class="ib-sp"></div>
+            <div class="ib-counter">
+              <span id="ap-pos">2/4</span>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-up"/></svg></div>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-down"/></svg></div>
+            </div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-eye-slash"/></svg></div>
+            <div class="ib-circle"><svg class="ic"><use href="#i-x"/></svg></div>
+          </div>
+
+          <!-- Vertical Track: Reel 2 (Audio EQ) stacked above Reel 3 (Live Blocking Prompt) -->
+          <div id="ap-track" style="position:relative; width:460px; height:1440px;">
+            <!-- REEL 2: Audio Preview Reel -->
+            <div class="reel-card">
+              <div class="audio-stage">
+                <div class="audio-ext">WAV · AUDIO</div>
+                <div class="audio-eq" id="ap-eq">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <div class="audio-play"><svg class="ic"><use href="#i-pause"/></svg></div>
+                <div class="audio-meta">
+                  <div class="audio-name">score-v2.wav</div>
+                  <div class="audio-time" id="ap-atime">0:11 / 0:36</div>
+                </div>
+              </div>
+
+              <div class="r-rail">
+                <div class="r-mcap adaptive">
+                  <div class="r-mbtn active"><svg class="ic"><use href="#i-speaker-on"/></svg></div>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico avatar adaptive">
+                    <img src="assets/logos/codex.png" alt="Codex" />
+                    <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                  </div>
+                  <span class="r-lbl adaptive">Open</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-bubble-fill"/></svg></div>
+                  <span class="r-lbl adaptive">Reply</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-check"/></svg></div>
+                  <span class="r-lbl adaptive">Done</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-clock"/></svg></div>
+                  <span class="r-lbl adaptive">Snooze</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-thumbs-down"/></svg></div>
+                  <span class="r-lbl adaptive">Less</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-x"/></svg></div>
+                  <span class="r-lbl adaptive">Skip</span>
+                </div>
+              </div>
+
+              <div class="r-overlay adaptive">
+                <div class="r-copy">
+                  <div class="r-author">
+                    <span class="r-handle">@codex</span>
+                    <span class="r-kind review-a">Review</span>
+                    <span class="r-ago adaptive">4m</span>
+                  </div>
+                  <div class="r-sub adaptive">sound-engine · MacBook Pro · Mastered</div>
+                  <div class="r-title">92 BPM mastering pass (-15.0 LUFS)</div>
+                  <div class="r-desc adaptive">Normalized stem mix to -1.5 dBTP ceiling and trimmed bar-1 silence.</div>
+                  <div class="r-strip">
+                    <div class="r-chip adaptive"><svg class="ic"><use href="#i-waveform"/></svg><span>score-v2.wav</span></div>
+                  </div>
+                </div>
+                <div class="r-comp adaptive">
+                  <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                  <div class="r-comp-txt">Reply on score-v2.wav…</div>
+                  <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+                </div>
+              </div>
+
+              <!-- Expanding bottom hairline scrubber (FeedMediaView.swift:911-975) -->
+              <div class="r-scrub">
+                <div class="r-scrub-time" id="ap-stime" data-layout-allow-overlap>0:19 / 0:36</div>
+                <div class="r-scrub-track" id="ap-strack">
+                  <div class="r-scrub-fill" id="ap-sfill"></div>
+                  <div class="r-scrub-thumb" id="ap-sthumb"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- REEL 3: Live Blocking Prompt (LivePromptReelCard, InboxView.swift:2032-2228) -->
+            <div class="reel-card">
+              <div class="prompt-bg"></div>
+
+              <div class="r-rail" style="bottom:22px; gap:10px;">
+                <div class="r-btn">
+                  <div class="r-ico avatar adaptive">
+                    <img src="assets/logos/claude.png" alt="Claude" />
+                  </div>
+                  <span class="r-lbl adaptive">Open</span>
+                </div>
+                <div class="r-btn">
+                  <div class="r-ico adaptive"><svg class="ic"><use href="#i-x"/></svg></div>
+                  <span class="r-lbl adaptive">Skip</span>
+                </div>
+              </div>
+
+              <div class="r-overlay adaptive" style="padding-bottom:16px;">
+                <div class="r-copy">
+                  <div class="r-author">
+                    <span class="r-handle">claude · api</span>
+                    <span class="r-kind need">Needs you</span>
+                    <span class="r-udot"></span>
+                  </div>
+                  <div class="r-title" style="margin-top:4px;">Migrate feed_events to WAL checkpointing?</div>
+                  <div class="r-desc adaptive" style="margin-top:2px;">
+                    Ready to apply the index migration on <span class="r-code">box-api</span> before tagging <span class="r-code">v0.1.194</span>. All 14 CRDT merge laws pass locally.
+                  </div>
+                  <div class="prompt-pre">PRAGMA journal_mode = WAL;
+PRAGMA synchronous  = NORMAL;
+CREATE INDEX idx_feed_ts ON feed(updated_at);</div>
+                </div>
+
+                <div class="p-opts" id="ap-opts">
+                  <div class="p-opt" id="ap-opt1"><span class="p-key">1</span><span>Run migration + tests</span></div>
+                  <div class="p-opt"><span class="p-key">2</span><span>Keep in-memory buffer</span></div>
+                  <div class="p-opt"><span class="p-key">3</span><span>Skip for this release</span></div>
+                </div>
+              </div>
+
+              <div id="ap-pending">
+                <svg class="ic"><use href="#i-check-circle"/></svg>
+                <span>Sent 1 to claude · api — Resolved</span>
+              </div>
+            </div>
+          </div>
+
+          <svg id="ap-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // 0.00 s: Audio Reel snaps in from bottom + Headline 1 rises
+    tl.fromTo("#ap-inbox", { opacity: 0, y: 24, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.44, ease: "expo.out" }, 0.0);
+    RF.lineIn(tl, "#ap-l1", 0.08);
+    tl.fromTo("#ap-sub1", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.40, ease: "expo.out" }, 0.30);
+
+    // 16-bar blue-violet equalizer alive for Audio Reel half
+    RF.animateEq(tl, "#ap-eq i", 0, 2.9);
+
+    // 0.45 s: Cursor glides down to bottom-edge ReelScrubBar, expands 2.5px -> 5px with thumb + timecode, drags 32% -> 58%!
+    tl.fromTo("#ap-sfill", { width: "26%" }, { width: "32%", duration: 0.60, ease: "none" }, 0);
+    tl.fromTo("#ap-sthumb", { x: 138 }, { x: 138, duration: 0.01 }, 0);
+    tl.fromTo("#ap-stime", { x: 138 }, { x: 138, duration: 0.01 }, 0);
+    tl.fromTo("#ap-cur", { opacity: 0, x: 240, y: 580 }, { opacity: 1, x: 152, y: 709, duration: 0.48, ease: "power3.inOut" }, 0.34);
+
+    // Hover & drag expand scrubber
+    tl.to("#ap-strack", { height: 5, backgroundColor: "rgba(255,255,255,0.30)", duration: 0.16, ease: "power2.out" }, 0.80);
+    tl.to("#ap-sthumb", { opacity: 1, duration: 0.14 }, 0.80);
+    tl.to("#ap-stime", { opacity: 1, duration: 0.16 }, 0.82);
+
+    // Scrub smoothly across bar (32% -> 58%, x: 138 -> 251, time 0:11 -> 0:21)
+    tl.to("#ap-cur", { x: 265, duration: 0.92, ease: "power2.inOut" }, 0.96);
+    tl.to("#ap-sfill", { width: "58%", duration: 0.92, ease: "power2.inOut" }, 0.96);
+    tl.to("#ap-sthumb", { x: 251, duration: 0.92, ease: "power2.inOut" }, 0.96);
+    tl.to("#ap-stime", { x: 251, duration: 0.92, ease: "power2.inOut" }, 0.96);
+    const scTime = { s: 11 };
+    tl.fromTo(
+      scTime,
+      { s: 11 },
+      {
+        s: 21,
+        duration: 0.92,
+        ease: "power2.inOut",
+        onUpdate: () => {
+          const str = "0:" + String(Math.round(scTime.s)).padStart(2, "0") + " / 0:36";
+          const a = document.getElementById("ap-atime");
+          const b = document.getElementById("ap-stime");
+          if (a) a.textContent = str;
+          if (b) b.textContent = str;
+        }
+      },
+      0.96
+    );
+    // Release scrub bar
+    tl.to("#ap-strack", { height: 2.5, backgroundColor: "rgba(255,255,255,0.22)", duration: 0.16 }, 1.98);
+    tl.to(["#ap-sthumb", "#ap-stime", "#ap-cur"], { opacity: 0, duration: 0.16 }, 1.98);
+
+    // 2.61 s (Bar 12 downbeat, global 28.70 s): J presses -> snaps vertically to Reel 3 (Live Blocking Prompt)
+    RF.lineOut(tl, "#ap-l1", 2.30);
+    tl.to("#ap-sub1", { opacity: 0, filter: "blur(6px)", duration: 0.18, ease: "power2.in" }, 2.32);
+
+    RF.press(tl, "#ap-key-j", 2.61);
+    tl.fromTo("#ap-key-hint1", { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.20 }, 2.38);
+    tl.to(["#ap-key-j", "#ap-key-hint1"], { opacity: 0, duration: 0.16 }, 3.12);
+
+    tl.fromTo("#ap-track", { y: 0 }, { y: -720, duration: 0.54, ease: "power4.out" }, 2.63);
+    const posState = { n: 2 };
+    tl.fromTo(
+      posState,
+      { n: 2 },
+      {
+        n: 3,
+        duration: 0.02,
+        onUpdate: () => {
+          const el = document.getElementById("ap-pos");
+          if (el) el.textContent = Math.round(posState.n) + "/4";
+        }
+      },
+      2.78
+    );
+
+    // Beat 2 headline rises cleanly
+    RF.lineIn(tl, "#ap-l2", 2.74);
+    tl.fromTo("#ap-sub2", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.40, ease: "expo.out" }, 2.98);
+
+    // 3.94 s (global 30.03 s): Tactile keycap 1 presses -> approves migration & updates counts (For You 4->3, Resolved 11->12)!
+    RF.press(tl, "#ap-key-1", 3.94);
+    tl.fromTo("#ap-key-hint2", { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.22 }, 3.70);
+    tl.to("#ap-opt1", { backgroundColor: "rgba(255,176,33,0.22)", borderColor: "rgba(255,176,33,0.65)", scale: 0.98, duration: 0.08, yoyo: true, repeat: 1 }, 3.95);
+    tl.to("#ap-opts", { opacity: 0, y: 8, duration: 0.22, ease: "power2.in" }, 4.08);
+    tl.fromTo("#ap-pending", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.28, ease: "expo.out" }, 4.18);
+
+    const cntState = { done: 0 };
+    tl.fromTo(
+      cntState,
+      { done: 0 },
+      {
+        done: 1,
+        duration: 0.02,
+        onUpdate: () => {
+          const f = document.getElementById("ap-fy-cnt");
+          const r = document.getElementById("ap-res-cnt");
+          if (cntState.done > 0.5) {
+            if (f) f.textContent = "3";
+            if (r) r.textContent = "12";
+          } else {
+            if (f) f.textContent = "4";
+            if (r) r.textContent = "11";
+          }
+        }
+      },
+      4.20
+    );
+
+    // Clean exit into phone-sync
+    RF.lineOut(tl, "#ap-l2", 4.78);
+    tl.to(["#ap-sub2", "#ap-key-1", "#ap-key-hint2"], { opacity: 0, filter: "blur(6px)", duration: 0.20, ease: "power2.in" }, 4.80);
+    tl.to("#ap-inbox", { opacity: 0, x: -30, filter: "blur(6px)", duration: 0.26, ease: "power2.in" }, 4.88);
+
+    window.__timelines["audio-prompt"] = tl;
+  </script>
+</template>

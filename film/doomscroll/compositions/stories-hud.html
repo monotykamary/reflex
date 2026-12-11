@@ -1,0 +1,249 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    #sh-cam { position: absolute; inset: 0; }
+
+    /* Hero InboxView right-of-center: unzoomed wrapper at exact canvas px, zoom on inner shell */
+    #sh-wrap {
+      position: absolute; left: 1140px; top: 86px;
+    }
+    #sh-inbox { zoom: 1.26; }
+
+    /* 3-slide carousel layers inside InboxView */
+    .sh-slide { position: absolute; inset: 0; overflow: hidden; background: #060609; }
+    .sh-slide img {
+      position: absolute; left: -4%; top: -4%; width: 108%; height: 108%;
+      object-fit: cover; display: block;
+    }
+    #sh-slide2 { opacity: 0; }
+    #sh-slide3 { opacity: 0; }
+
+    /* Slide-specific chip labels swapping in place */
+    .sh-chip-swap { position: relative; height: 22px; display: flex; align-items: center; gap: 6px; }
+    #sh-strip1, #sh-strip2, #sh-strip3 { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; }
+    #sh-strip2, #sh-strip3 { opacity: 0; }
+
+    .sh-ph-swap { position: relative; flex: 1; height: 18px; overflow: hidden; }
+    .sh-ph-swap span {
+      position: absolute; left: 0; top: 0; font-size: 12.5px; color: rgba(255, 255, 255, 0.54); white-space: nowrap;
+    }
+    #sh-ph2, #sh-ph3 { opacity: 0; }
+
+    /* Floating cursor inside zoomed InboxView */
+    #sh-cur { position: absolute; left: 0; top: 0; width: 22px; height: 22px; opacity: 0; z-index: 25; }
+
+    /* Left-column headlines & tactile H keycap */
+    #sh-l1, #sh-l2 { left: 164px; top: 344px; text-align: left; }
+    #sh-l2 { opacity: 0; }
+    #sh-sub1, #sh-sub2 { left: 168px; top: 500px; width: 720px; }
+    #sh-sub2 { opacity: 0; }
+    #sh-key-h { left: 168px; top: 618px; opacity: 0; }
+    #sh-key-hint { left: 266px; top: 646px; opacity: 0; }
+  </style>
+
+  <div id="root" data-composition-id="stories-hud" data-width="1920" data-height="1080">
+    <div class="ground"></div>
+
+    <div id="sh-cam">
+      <!-- Beat 1 Copy -->
+      <div class="line say" id="sh-l1">
+        <span class="m"><span class="w">Stories</span></span> <span class="m"><span class="w">autoplay</span></span><br />
+        <span class="m"><span class="w">across</span></span> <span class="m"><span class="w">builds.</span></span>
+      </div>
+      <div class="sub" id="sh-sub1">Auto-advances across renders and slide notes.</div>
+
+      <!-- Beat 2 Copy -->
+      <div class="line say" id="sh-l2">
+        <span class="m"><span class="w">Hide</span></span> <span class="m"><span class="w">the</span></span> <span class="m"><span class="w">HUD</span></span><br />
+        <span class="m"><span class="w">anytime.</span></span>
+      </div>
+      <div class="sub" id="sh-sub2">Edge-to-edge full-bleed review, even on bright frames.</div>
+
+      <!-- Tactile H keycap -->
+      <div class="key" id="sh-key-h">H</div>
+      <div class="key-cap-hint" id="sh-key-hint">Toggle Hide HUD</div>
+
+      <div id="sh-wrap">
+        <div class="inbox-shell" id="sh-inbox">
+          <!-- Floating Header: left tabs & counter hide when hudHidden=true, eye button stays! -->
+          <div class="ib-head">
+            <div class="ib-tabs sh-hud">
+              <div class="ib-tab active">For You <span class="cnt">4</span></div>
+              <div class="ib-tab">All <span class="cnt">7</span></div>
+              <div class="ib-tab">Resolved <span class="cnt">11</span></div>
+            </div>
+            <div class="ib-sp"></div>
+            <div class="ib-counter sh-hud">
+              <span>1/4</span>
+              <div class="ib-mini dim"><svg class="ic"><use href="#i-chev-up"/></svg></div>
+              <div class="ib-mini"><svg class="ic"><use href="#i-chev-down"/></svg></div>
+            </div>
+            <div class="ib-circle" id="sh-hud-btn">
+              <svg class="ic" id="sh-ico-hide" style="position:absolute"><use href="#i-eye-slash"/></svg>
+              <svg class="ic" id="sh-ico-show" style="position:absolute;opacity:0"><use href="#i-eye"/></svg>
+            </div>
+            <div class="ib-circle sh-hud"><svg class="ic"><use href="#i-x"/></svg></div>
+          </div>
+
+          <div class="reel-card cinema">
+            <!-- 3 Full-Bleed Portrait Slides -->
+            <div class="sh-slide" id="sh-slide1"><img id="sh-img1" src="assets/media/slide1-hero.jpg" alt="Slide 1" /></div>
+            <div class="sh-slide" id="sh-slide2"><img id="sh-img2" src="assets/media/slide2-terrain.jpg" alt="Slide 2" /></div>
+            <div class="sh-slide" id="sh-slide3"><img id="sh-img3" src="assets/media/slide3-light.jpg" alt="Slide 3" /></div>
+
+            <!-- Instagram Stories Top Progress Bar (always stays visible even in Hide HUD!) -->
+            <div class="story-bar">
+              <div class="story-seg"><div class="story-fill" id="sh-seg1"></div></div>
+              <div class="story-seg has-note"><div class="story-fill" id="sh-seg2"></div><i class="story-dot"></i></div>
+              <div class="story-seg"><div class="story-fill" id="sh-seg3"></div></div>
+            </div>
+
+            <!-- Right-side Action Rail -->
+            <div class="r-rail sh-hud">
+              <div class="r-mcap">
+                <div class="r-mbtn"><svg class="ic"><use href="#i-speaker-off"/></svg></div>
+                <div class="r-mbtn"><svg class="ic"><use href="#i-expand"/></svg></div>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico avatar">
+                  <img src="assets/logos/claude.png" alt="Claude" />
+                  <span class="r-pip"><svg class="ic"><use href="#i-arrow-ur"/></svg></span>
+                </div>
+                <span class="r-lbl">Open</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico">
+                  <svg class="ic"><use href="#i-bubble-fill"/></svg>
+                  <span class="r-bdg">1</span>
+                </div>
+                <span class="r-lbl">1</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-check"/></svg></div>
+                <span class="r-lbl">Done</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-clock"/></svg></div>
+                <span class="r-lbl">Snooze</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-thumbs-down"/></svg></div>
+                <span class="r-lbl">Less</span>
+              </div>
+              <div class="r-btn">
+                <div class="r-ico"><svg class="ic"><use href="#i-x"/></svg></div>
+                <span class="r-lbl">Skip</span>
+              </div>
+            </div>
+
+            <!-- Bottom Cinema Overlay -->
+            <div class="r-overlay sh-hud">
+              <div class="r-copy">
+                <div class="r-author">
+                  <span class="r-handle">@claude</span>
+                  <span class="r-kind review-c">Review</span>
+                  <span class="r-ago">2m</span>
+                </div>
+                <div class="r-sub">shader-lab · studio · Render ready</div>
+                <div class="r-title">Glass prism refraction loop + terrain study</div>
+                <div class="r-desc">Exported 3 lighting passes with updated caustic index and contour shadows.</div>
+
+                <div class="sh-chip-swap">
+                  <div id="sh-strip1">
+                    <div class="r-chip"><svg class="ic"><use href="#i-film"/></svg><span>prism-loop.mp4</span><span class="div">1/3</span></div>
+                    <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                  </div>
+                  <div id="sh-strip2">
+                    <div class="r-chip"><svg class="ic"><use href="#i-photo"/></svg><span>terrain-v2.png</span><span class="div">2/3</span></div>
+                    <div class="r-note-pill"><svg class="ic"><use href="#i-bubble-fill"/></svg><span>1</span></div>
+                    <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                  </div>
+                  <div id="sh-strip3">
+                    <div class="r-chip"><svg class="ic"><use href="#i-photo"/></svg><span>studio-light.png</span><span class="div">3/3</span></div>
+                    <div class="r-chip"><svg class="ic"><use href="#i-doc"/></svg><span>SPEC.md</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="r-comp">
+                <div class="r-comp-ico"><svg class="ic"><use href="#i-photo-add"/></svg></div>
+                <div class="sh-ph-swap">
+                  <span id="sh-ph1">Reply on 1/3 · prism-loop.mp4…</span>
+                  <span id="sh-ph2">Reply on 2/3 · terrain-v2.png…</span>
+                  <span id="sh-ph3">Reply on 3/3 · studio-light.png…</span>
+                </div>
+                <div class="r-comp-send"><svg class="ic"><use href="#i-arrow-up-circle"/></svg></div>
+              </div>
+            </div>
+          </div>
+
+          <svg id="sh-cur" viewBox="0 0 24 24"><use href="#i-cursor"/></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const RF = window.RF;
+
+    // 0.00 s: InboxView arrives cleanly + Beat 1 headline rises
+    tl.fromTo("#sh-inbox", { opacity: 0, y: 18, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.48, ease: "expo.out" }, 0.0);
+    RF.lineIn(tl, "#sh-l1", 0.10);
+    tl.fromTo("#sh-sub1", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 0.34);
+
+    // Segment 1 fills to 100% -> auto-advances cleanly to Slide 2 (terrain-v2.png) at t=1.68 s (global 12.11 s)
+    tl.fromTo("#sh-img1", { scale: 1.0 }, { scale: 1.05, duration: 1.75, ease: "none" }, 0.0);
+    tl.fromTo("#sh-seg1", { width: "36%" }, { width: "100%", duration: 1.66, ease: "none" }, 0.0);
+
+    tl.fromTo("#sh-slide2", { opacity: 0 }, { opacity: 1, duration: 0.24, ease: "power2.out" }, 1.68);
+    tl.to("#sh-strip1", { opacity: 0, duration: 0.14 }, 1.68);
+    tl.fromTo("#sh-strip2", { opacity: 0, x: 8 }, { opacity: 1, x: 0, duration: 0.20, ease: "power2.out" }, 1.74);
+    tl.to("#sh-ph1", { opacity: 0, duration: 0.12 }, 1.68);
+    tl.fromTo("#sh-ph2", { opacity: 0 }, { opacity: 1, duration: 0.16 }, 1.74);
+    tl.fromTo("#sh-img2", { scale: 1.0 }, { scale: 1.05, duration: 4.1, ease: "none" }, 1.68);
+    tl.fromTo("#sh-seg2", { width: "0%" }, { width: "100%", duration: 3.92, ease: "none" }, 1.70);
+
+    // 2.60 s: Swap headline to "Hide the HUD anytime." + H keycap + cursor clicks eye.slash at t=3.06 s (global 13.49 s)
+    RF.lineOut(tl, "#sh-l1", 2.45);
+    tl.to("#sh-sub1", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 2.48);
+    RF.lineIn(tl, "#sh-l2", 2.72);
+    tl.fromTo("#sh-sub2", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "expo.out" }, 2.98);
+
+    RF.press(tl, "#sh-key-h", 3.06);
+    tl.fromTo("#sh-key-hint", { opacity: 0, x: -6 }, { opacity: 1, x: 0, duration: 0.22, ease: "power3.out" }, 2.82);
+
+    // Cursor enters briefly onto eye.slash button at (400, 28)
+    tl.fromTo("#sh-cur", { opacity: 0, x: 350, y: 90 }, { opacity: 1, x: 400, y: 28, duration: 0.44, ease: "power3.inOut" }, 2.58);
+    tl.to("#sh-hud-btn", { scale: 0.9, duration: 0.05, yoyo: true, repeat: 1 }, 3.05);
+
+    // Hide HUD mode activates cleanly: header pills, action rail, bottom scrim & composer fade away,
+    // and the eye button glides +32px right into the trailing slot (matching InboxView.swift's `if !hideChrome { close }`)!
+    tl.to(".sh-hud", { opacity: 0, duration: 0.24, ease: "power2.out" }, 3.08);
+    tl.to("#sh-ico-hide", { opacity: 0, duration: 0.12 }, 3.08);
+    tl.to("#sh-ico-show", { opacity: 1, duration: 0.14 }, 3.10);
+    tl.to("#sh-hud-btn", { x: 32, backgroundColor: "rgba(0,0,0,0.48)", opacity: 0.65, duration: 0.24, ease: "power2.out" }, 3.08);
+    tl.to("#sh-cur", { opacity: 0, duration: 0.18 }, 3.36);
+
+    // Hold breathtaking pure full-bleed terrain-v2.png for 2.1 s, then advance to bright daylight Slide 3 + restore HUD!
+    tl.fromTo("#sh-slide3", { opacity: 0 }, { opacity: 1, duration: 0.28, ease: "power2.out" }, 5.62);
+    tl.fromTo("#sh-img3", { scale: 1.0 }, { scale: 1.04, duration: 2.2, ease: "none" }, 5.62);
+    tl.fromTo("#sh-seg3", { width: "0%" }, { width: "54%", duration: 2.1, ease: "none" }, 5.64);
+    tl.to("#sh-strip2", { opacity: 0, duration: 0.12 }, 5.62);
+    tl.fromTo("#sh-strip3", { opacity: 0 }, { opacity: 1, duration: 0.16 }, 5.68);
+    tl.to("#sh-ph2", { opacity: 0, duration: 0.12 }, 5.62);
+    tl.fromTo("#sh-ph3", { opacity: 0 }, { opacity: 1, duration: 0.16 }, 5.68);
+
+    // Restore HUD on Slide 3: eye button glides cleanly back to x: 0 as close button returns!
+    tl.to(".sh-hud", { opacity: 1, duration: 0.26, ease: "power2.out" }, 5.88);
+    tl.to("#sh-ico-show", { opacity: 0, duration: 0.12 }, 5.88);
+    tl.to("#sh-ico-hide", { opacity: 1, duration: 0.14 }, 5.90);
+    tl.to("#sh-hud-btn", { x: 0, backgroundColor: "rgba(24,25,31,0.80)", opacity: 1, duration: 0.24, ease: "power2.out" }, 5.88);
+
+    // Clean exit of copy ONLY — InboxView stays rock-steady on screen for seamless carry into comments.html!
+    RF.lineOut(tl, "#sh-l2", 7.42);
+    tl.to(["#sh-sub2", "#sh-key-h", "#sh-key-hint"], { opacity: 0, filter: "blur(6px)", duration: 0.22, ease: "power2.in" }, 7.44);
+
+    window.__timelines["stories-hud"] = tl;
+  </script>
+</template>
