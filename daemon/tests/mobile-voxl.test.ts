@@ -1911,6 +1911,356 @@ describe('web client runtime boot smoke tests', () => {
     expect(posEl.textContent).toBe('2/2')
   })
 
+  test('web/app.js and web/styles.css keep all sub-tab counts visible and restore For You reading position after exiting or reloading', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const html = readFileSync(join(webDir, 'index.html'), 'utf8')
+    const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
+    const code = readFileSync(join(webDir, 'app.js'), 'utf8')
+
+    // Never hide inactive tab counts (.reel-tabs button[aria-pressed="false"] .cnt) on narrow mobile widths
+    expect(css).not.toContain('.reel-tabs button[aria-pressed="false"] .cnt')
+    expect(css).toMatch(/\.reel-feed\s*\{[^}]*position:\s*relative;/s)
+
+    const feedPayload = {
+      ok: true,
+      rev: 3,
+      open: 1,
+      forYou: [
+        {
+          id: 'p_open1',
+          createdAt: Date.now() - 1000,
+          updatedAt: Date.now() - 1000,
+          author: 'a1',
+          authorName: 'a1',
+          kind: 'decision',
+          title: 'Open item',
+          body: 'Needs review',
+          urgency: 'normal',
+          forYou: true,
+          status: 'open',
+          media: [],
+          replies: [],
+        },
+      ],
+      all: [
+        {
+          id: 'p_open1',
+          createdAt: Date.now() - 1000,
+          updatedAt: Date.now() - 1000,
+          author: 'a1',
+          authorName: 'a1',
+          kind: 'decision',
+          title: 'Open item',
+          body: 'Needs review',
+          urgency: 'normal',
+          forYou: true,
+          status: 'open',
+          media: [],
+          replies: [],
+        },
+      ],
+      resolved: [
+        {
+          id: 'p_res1',
+          createdAt: Date.now() - 5000,
+          updatedAt: Date.now() - 5000,
+          author: 'r1',
+          authorName: 'r1',
+          kind: 'review',
+          title: 'Resolved one',
+          body: 'Done 1',
+          status: 'resolved',
+          media: [],
+          replies: [],
+        },
+        {
+          id: 'p_res2',
+          createdAt: Date.now() - 6000,
+          updatedAt: Date.now() - 6000,
+          author: 'r2',
+          authorName: 'r2',
+          kind: 'review',
+          title: 'Resolved two',
+          body: 'Done 2',
+          status: 'resolved',
+          media: [],
+          replies: [],
+        },
+        {
+          id: 'p_res3',
+          createdAt: Date.now() - 7000,
+          updatedAt: Date.now() - 7000,
+          author: 'r3',
+          authorName: 'r3',
+          kind: 'review',
+          title: 'Resolved three',
+          body: 'Done 3',
+          status: 'resolved',
+          media: [],
+          replies: [],
+        },
+      ],
+    }
+
+    const storage = new Map<string, string>([['reflex.token', 'tok-pos-123']])
+
+    const bootInstance = async () => {
+      const els = new Map<string, any>()
+      for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+        els.set(m[1]!, makeStubEl(m[1]!))
+      }
+      const docEl = makeStubEl('html', 'html')
+      const bodyEl = makeStubEl('body', 'body')
+      const headEl = makeStubEl('head', 'head')
+      const metaTheme = makeStubEl('meta-theme', 'meta')
+      const docListeners: Record<string, Array<(e: any) => void>> = {}
+      const ioCallbacks: Array<(entries: any[]) => void> = []
+      const fireIo = (entries: any[]) => ioCallbacks[ioCallbacks.length - 1]?.(entries)
+
+      const makeReelStub = (id: string, offsetTop: number) => {
+        const r: any = makeStubEl(`reel_${id}`, 'article')
+        r.classList.add('reel')
+        r.dataset.reelId = id
+        r.dataset.postId = id
+        r.dataset.mediaSig = '[]'
+        r.offsetTop = offsetTop
+        r.remove = () => {
+          const i = currentReels.indexOf(r)
+          if (i >= 0) currentReels.splice(i, 1)
+        }
+        return r
+      }
+
+      const openReels = [makeReelStub('p_open1', 0)]
+      const resReels = [makeReelStub('p_res1', 0), makeReelStub('p_res2', 844), makeReelStub('p_res3', 1688)]
+      const allReelsById = new Map<string, any>([...openReels, ...resReels].map((r) => [r.dataset.reelId, r]))
+      let currentReels: any[] = []
+
+      const trackListeners: Record<string, Array<(e: any) => void>> = {}
+      const posEl = makeStubEl('feedPos', 'span')
+      const feedTopEl = makeStubEl('feedTop', 'div')
+      const feedHeaderEl = makeStubEl('feedHeader', 'div')
+      const feedStageEl = makeStubEl('feedStage', 'div')
+      feedStageEl.querySelector = (sel: string) => (sel === '#feedPos' ? posEl : null)
+
+      const trackEl: any = makeStubEl('feedTrack', 'div')
+      trackEl.scrollTop = 0
+      trackEl.clientHeight = 844
+      trackEl.parentElement = feedStageEl
+      trackEl.scrollTo = ({top}: {top: number}) => {
+        trackEl.scrollTop = top
+      }
+      trackEl.addEventListener = (ev: string, fn: (e: any) => void) => {
+        ;(trackListeners[ev] ??= []).push(fn)
+      }
+      trackEl.dispatch = (ev: string) => {
+        for (const fn of trackListeners[ev] || []) fn({target: trackEl})
+      }
+      Object.defineProperty(trackEl, 'children', {get: () => currentReels})
+      trackEl.insertBefore = (el: any, ref: any) => {
+        const existingIdx = currentReels.indexOf(el)
+        if (existingIdx >= 0) currentReels.splice(existingIdx, 1)
+        const refIdx = ref ? currentReels.indexOf(ref) : -1
+        if (refIdx >= 0) currentReels.splice(refIdx, 0, el)
+        else currentReels.push(el)
+      }
+      trackEl.querySelectorAll = (sel: string) => (sel === '.reel' ? [...currentReels] : [])
+      trackEl.querySelector = (sel: string) => {
+        if (sel === '.reel') return currentReels[0] || null
+        for (const [id, r] of allReelsById.entries()) {
+          if (sel.includes(id)) return r
+        }
+        return null
+      }
+
+      const shell = els.get('shell')!
+      let rawShellHtml = ''
+      Object.defineProperty(shell, 'innerHTML', {
+        get: () => rawShellHtml,
+        set: (v: string) => {
+          rawShellHtml = String(v)
+          // Sync stubbed reels whenever #feedTrack is freshly mounted from HTML
+          const ids = [...rawShellHtml.matchAll(/data-reel-id="([^"]+)"/g)].map((m) => m[1]!)
+          currentReels = ids.map((id) => allReelsById.get(id)).filter(Boolean)
+          trackEl.scrollTop = 0
+        },
+        configurable: true,
+      })
+      shell.querySelector = (sel: string) => {
+        if (sel === '#feedTrack') return rawShellHtml.includes('id="feedTrack"') ? trackEl : null
+        if (sel === '#feedStage') return rawShellHtml.includes('id="feedStage"') ? feedStageEl : null
+        if (sel === '#feedTop') return rawShellHtml.includes('id="feedTop"') ? feedTopEl : null
+        if (sel === '#feedHeader') return rawShellHtml.includes('id="feedHeader"') ? feedHeaderEl : null
+        return null
+      }
+      shell.querySelectorAll = (sel: string) => trackEl.querySelectorAll(sel)
+
+      class FakeIntersectionObserver {
+        constructor(cb: (entries: any[]) => void) {
+          ioCallbacks.push(cb)
+        }
+        observe() {}
+        disconnect() {}
+      }
+
+      const ctx: any = {
+        console,
+        URLSearchParams,
+        URL,
+        Set,
+        Map,
+        Promise,
+        Date,
+        Math,
+        JSON,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        RegExp,
+        Error,
+        parseInt,
+        encodeURIComponent,
+        decodeURIComponent,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
+        performance: {now: () => 0},
+        IntersectionObserver: FakeIntersectionObserver,
+        location: {
+          protocol: 'https:',
+          hostname: 'example.ts.net',
+          origin: 'https://example.ts.net',
+          pathname: '/',
+          search: '',
+          hash: '#feed',
+          href: 'https://example.ts.net/#feed',
+        },
+        history: {state: null, pushState() {}, replaceState() {}},
+        navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Linux; Android 15) Chrome/134.0 Mobile', clipboard: {}},
+        localStorage: {
+          getItem: (k: string) => storage.get(k) ?? null,
+          setItem: (k: string, v: string) => storage.set(k, String(v)),
+          removeItem: (k: string) => storage.delete(k),
+        },
+        matchMedia: () => ({matches: false, media: '', addEventListener() {}, removeEventListener() {}}),
+        fetch: async (url: string) => {
+          if (String(url).includes('/api/feed')) {
+            return {status: 200, ok: true, json: async () => feedPayload}
+          }
+          return {
+            status: 200,
+            ok: true,
+            json: async () => ({ok: true, herdr: true, agents: [], inbox: [], pending: [], receipts: [], desktops: []}),
+          }
+        },
+        WebSocket: class {
+          addEventListener() {}
+          close() {}
+        },
+        document: {
+          documentElement: docEl,
+          body: bodyEl,
+          head: headEl,
+          activeElement: null,
+          fullscreenElement: null,
+          hidden: false,
+          getElementById(id: string) {
+            const found = els.get(id)
+            if (!found) throw new Error(`Missing DOM id referenced by app.js: #${id}`)
+            return found
+          },
+          querySelector(sel: string) {
+            if (sel.includes('theme-color')) return metaTheme
+            return null
+          },
+          querySelectorAll: () => [],
+          createElement(tag: string) {
+            const el: any = makeStubEl('', tag)
+            Object.defineProperty(el, 'firstElementChild', {
+              get() {
+                const m = String(el.innerHTML || '').match(/data-reel-id="([^"]+)"/)
+                return (m && allReelsById.get(m[1]!)) || makeStubEl('', 'div')
+              },
+            })
+            return el
+          },
+          addEventListener(ev: string, fn: (e: any) => void) {
+            ;(docListeners[ev] ??= []).push(fn)
+          },
+          removeEventListener() {},
+        },
+        visualViewport: {height: 844, offsetTop: 0, addEventListener() {}},
+        innerWidth: 360,
+        innerHeight: 844,
+        addEventListener() {},
+        removeEventListener() {},
+        open: () => null,
+      }
+      ctx.window = ctx
+      ctx.self = ctx
+      ctx.globalThis = ctx
+
+      vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+      await new Promise((r) => setTimeout(r, 40))
+      return {shell, trackEl, posEl, feedHeaderEl, docListeners, fireIo, resReels}
+    }
+
+    const app1 = await bootInstance()
+
+    // 1. Before entering Resolved, all three tab counts are rendered in the header
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('For You <span class="cnt">1</span>')
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('All <span class="cnt">1</span>')
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('Resolved <span class="cnt">3</span>')
+
+    // 2. Switch to Resolved and scroll down to p_res2 (2/3, offsetTop 844)
+    const clickTarget = (sel: string, dataset: Record<string, string>) => {
+      const el: any = {dataset, closest: (q: string) => (q === sel ? el : null)}
+      return el
+    }
+    const click = async (docListeners: any, target: any) => {
+      for (const fn of docListeners.click || []) {
+        await fn({target, stopPropagation() {}, preventDefault() {}})
+      }
+    }
+
+    await click(app1.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
+    expect(app1.posEl.textContent).toBe('1/3')
+
+    app1.trackEl.scrollTop = 844
+    app1.fireIo([{target: app1.resReels[1], isIntersecting: true, intersectionRatio: 0.95}])
+    expect(app1.posEl.textContent).toBe('2/3')
+
+    // 3. Exit For You (Back -> Agents) and come back to For You -> restores Resolved @ p_res2!
+    await click(app1.docListeners, clickTarget('[data-feed-back]', {feedBack: ''}))
+    await click(app1.docListeners, clickTarget('[data-tab]', {tab: 'feed'}))
+
+    expect(app1.trackEl.scrollTop).toBe(844)
+    expect(app1.posEl.textContent).toBe('2/3')
+    // Spurious initial IntersectionObserver tick reporting reel #1 during mount is ignored!
+    app1.fireIo([{target: app1.resReels[0], isIntersecting: true, intersectionRatio: 1}])
+    expect(app1.posEl.textContent).toBe('2/3')
+
+    // 4. User touches & scrolls to p_res3 (3/3) -> immediately honored and persisted
+    app1.trackEl.dispatch('touchstart')
+    app1.trackEl.scrollTop = 1688
+    app1.fireIo([{target: app1.resReels[2], isIntersecting: true, intersectionRatio: 0.95}])
+    expect(app1.posEl.textContent).toBe('3/3')
+
+    // 5. Cold reload (new VM reusing localStorage) boots straight back into Resolved @ p_res3!
+    const app2 = await bootInstance()
+    expect(app2.trackEl.scrollTop).toBe(1688)
+    expect(app2.posEl.textContent).toBe('3/3')
+
+    // 6. Tapping the already-active Resolved sub-tab pill scrolls cleanly back to top (1/3)
+    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
+    expect(app2.trackEl.scrollTop).toBe(0)
+    expect(app2.posEl.textContent).toBe('1/3')
+  })
+
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')
@@ -5703,6 +6053,343 @@ describe('web client runtime boot smoke tests', () => {
     ctrl.setOptimisticEcho(false)
     ctrl.sendInput('i')
     expect(overlayEl.hidden).toBe(true)
+
+    ctrl.destroy()
+  })
+
+  test('web/optimistic-echo.js + web/term.js open keyboard only when tapping the TUI editor area while preserving copy/scroll elsewhere', async () => {
+    const webDir = resolve(import.meta.dir, '../../web')
+    const echoCode = readFileSync(join(webDir, 'optimistic-echo.js'), 'utf8')
+    const termCode = readFileSync(join(webDir, 'term.js'), 'utf8')
+    const appCode = readFileSync(join(webDir, 'app.js'), 'utf8')
+    expect(appCode).toContain('onRequestKeyboard: () => {')
+
+    const makeScreen = (
+      lines: string[],
+      opts: {
+        cols?: number
+        isAlternate?: boolean
+        isScrolledUp?: boolean
+        cursorHidden?: boolean
+        cursorX?: number
+        cursorY?: number
+        bgRows?: Record<number, string>
+        mutedRows?: number[]
+        fakeCursor?: {row: number; col: number}
+      } = {},
+    ) => {
+      const cols = opts.cols ?? 60
+      const rows = lines.length
+      const mutedSet = new Set(opts.mutedRows || [])
+      return {
+        cols,
+        rows,
+        themeBgHex: '#1a1b26',
+        isAlternate: !!opts.isAlternate,
+        isScrolledUp: !!opts.isScrolledUp,
+        cursorHidden: !!opts.cursorHidden,
+        cursorX: opts.cursorX ?? 0,
+        cursorY: opts.cursorY ?? 0,
+        getRowText: (r: number) => (lines[r] ?? '').padEnd(cols, ' '),
+        getCell: (r: number, c: number) => {
+          const text = lines[r] ?? ''
+          const ch = c < text.length ? text[c]! : ' '
+          return {
+            ch,
+            isInverse: !!(opts.fakeCursor && opts.fakeCursor.row === r && opts.fakeCursor.col === c),
+            isDim: mutedSet.has(r) && ch !== ' ',
+            isMuted: mutedSet.has(r) && ch !== ' ',
+            bgHex: opts.bgRows?.[r] ?? null,
+          }
+        },
+      }
+    }
+
+    const unitCtx: any = {window: {}, self: {}, globalThis: {}, console, Math, Map, Set, Array, Object, Number, String, Boolean, RegExp, parseInt}
+    unitCtx.window = unitCtx
+    unitCtx.self = unitCtx
+    unitCtx.globalThis = unitCtx
+    vm.runInNewContext(echoCode, unitCtx, {filename: 'web/optimistic-echo.js'})
+    const {findTuiEditorRange} = unitCtx.ReflexOptimisticEcho
+
+    // 1. Claude Code rule-sandwiched box (with transcript above and status bar below)
+    const claudeLines = [
+      ...Array(14).fill('⏺ Done! Output line to copy.'),
+      '────────────────────────────────────────────────────────────',
+      '❯ Try "fix typecheck errors"                                ',
+      '────────────────────────────────────────────────────────────',
+      '  ⏵⏵ bypass permissions on · esc to interrupt               ',
+    ]
+    expect(findTuiEditorRange(makeScreen(claudeLines, {cursorHidden: true}))).toEqual({top: 14, bottom: 16})
+    // Scrolled up in history -> NEVER opens keyboard
+    expect(findTuiEditorRange(makeScreen(claudeLines, {isScrolledUp: true}))).toBeNull()
+
+    // 2. Pi rule-sandwiched empty editor box (even while agent is streaming with cursor hidden)
+    const piLines = [
+      ...Array(14).fill('Some streaming agent response text'),
+      '────────────────────────────────────────────────────────────',
+      '                                                            ',
+      '─── esc to abort ───────────────────────────────────────────',
+      '  ~/repo · sonnet                                           ',
+    ]
+    expect(findTuiEditorRange(makeScreen(piLines, {cursorHidden: true}))).toEqual({top: 14, bottom: 16})
+
+    // 3. OpenCode / Amp left-accent shaded card near bottom
+    const openCodeLines = [
+      ...Array(14).fill('Transcript line'),
+      '┃ Ask anything...                                           ',
+      '┃                                                           ',
+      '┃ Build · claude-sonnet-4                                   ',
+      '  ctrl+p commands                                           ',
+    ]
+    expect(
+      findTuiEditorRange(
+        makeScreen(openCodeLines, {
+          cursorHidden: true,
+          bgRows: {14: '#24283b', 15: '#24283b', 16: '#24283b'},
+          mutedRows: [14],
+        }),
+      ),
+    ).toEqual({top: 14, bottom: 16})
+
+    // 4. Codex shaded card near bottom (no ┃ accent, distinct card bg + › prompt)
+    const codexLines = [
+      ...Array(15).fill('Agent reply above'),
+      '  › Implement feature                                       ',
+      '                                                            ',
+      '  ? for shortcuts · 100% left                               ',
+    ]
+    expect(
+      findTuiEditorRange(
+        makeScreen(codexLines, {
+          cursorHidden: true,
+          bgRows: {15: '#2a2e3f', 16: '#2a2e3f'},
+          mutedRows: [15],
+        }),
+      ),
+    ).toEqual({top: 15, bottom: 16})
+
+    // 5. Permission choice menu is rejected (NOT a text editor)
+    const menuLines = [
+      ...Array(13).fill('Bash(rm -rf foo)'),
+      '────────────────────────────────────────────────────────────',
+      '❯ 1. Yes                                                    ',
+      '  2. No                                                     ',
+      '────────────────────────────────────────────────────────────',
+    ]
+    expect(findTuiEditorRange(makeScreen(menuLines, {cursorHidden: true}))).toBeNull()
+
+    // 6. Alternate-screen vim NORMAL / less pager rejected
+    const vimLines = [...Array(17).fill('const x = 1;'), '-- NORMAL --                                          1,1 Top']
+    expect(findTuiEditorRange(makeScreen(vimLines, {isAlternate: true, cursorY: 5, cursorX: 2}))).toBeNull()
+
+    // 7. Plain shell active prompt line opens only on the prompt row (not transcript rows above)
+    const shellLines = [
+      'npm test',
+      '106 pass, 0 fail',
+      '$ git status',
+      '',
+    ]
+    expect(findTuiEditorRange(makeScreen(shellLines, {cursorY: 2, cursorX: 12}))).toEqual({top: 2, bottom: 3})
+
+    // 8. End-to-end ReflexTerminal touch integration:
+    //    tap inside editor -> onRequestKeyboard(); tap transcript -> no keyboard;
+    //    tap URL -> opens URL without keyboard; long-press -> selects & copies without keyboard;
+    //    desktop mouse -> ignored by touch layer.
+    const screenLines = [
+      'Visit https://example.com/docs for info                     ',
+      'Output line that user may want to copy                      ',
+      'Another transcript line                                     ',
+      '────────────────────────────────────────────────────────────',
+      '❯                                                           ',
+      '────────────────────────────────────────────────────────────',
+      '  status bar                                                ',
+    ]
+    const touchListeners: Record<string, Array<(e: any) => void>> = {}
+    const makeEl = () => {
+      const el: any = {
+        style: {},
+        children: [] as any[],
+        classList: {add() {}, remove() {}, toggle() {}},
+        getBoundingClientRect: () => ({left: 0, top: 0, width: 480, height: 140}),
+        appendChild(c: any) {
+          this.children.push(c)
+          return c
+        },
+        setPointerCapture() {},
+        addEventListener(ev: string, fn: (e: any) => void) {
+          ;(touchListeners[ev] ??= []).push(fn)
+        },
+      }
+      return el
+    }
+
+    let selectedRange: {col: number; row: number; len: number} | null = null
+    let selectionText = ''
+    let copiedText = ''
+    let openedUrl = ''
+    let keyboardRequests = 0
+    let fakeNow = 1000
+
+    class FakeTerminal {
+      cols = 60
+      rows = screenLines.length
+      options: any = {fontSize: 12}
+      modes = {mouseTrackingMode: 'none'}
+      parser = {registerCsiHandler: () => {}}
+      buffer = {
+        active: {
+          type: 'normal',
+          viewportY: 0,
+          baseY: 0,
+          cursorX: 2,
+          cursorY: 4,
+          length: screenLines.length,
+          getLine: (y: number) => ({
+            translateToString: () => screenLines[y] ?? '',
+            getCell: (c: number) => ({
+              getChars: () => (screenLines[y] ?? '')[c] ?? ' ',
+              isInverse: () => false,
+              isDim: () => false,
+              isBgRGB: () => false,
+              isBgPalette: () => false,
+              isFgDefault: () => true,
+            }),
+          }),
+        },
+      }
+      _core = {_renderService: {dimensions: {css: {cell: {width: 8, height: 20}}}}}
+      open() {}
+      loadAddon() {}
+      onData() {}
+      onScroll() {}
+      onTitleChange() {}
+      hasSelection() {
+        return selectionText.length > 0
+      }
+      clearSelection() {
+        selectedRange = null
+        selectionText = ''
+      }
+      select(col: number, row: number, len: number) {
+        selectedRange = {col, row, len}
+        selectionText = (screenLines[row] ?? '').slice(col, col + len)
+      }
+      getSelection() {
+        return selectionText
+      }
+      dispose() {}
+    }
+
+    const touchEl = makeEl()
+    const mountEl = makeEl()
+    const stageEl = makeEl()
+    const termCtx: any = {
+      console,
+      Math,
+      Map,
+      Set,
+      Array,
+      Object,
+      Number,
+      String,
+      Boolean,
+      RegExp,
+      Promise,
+      parseInt,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      performance: {now: () => fakeNow},
+      location: {protocol: 'https:', host: 'example.ts.net', hostname: 'example.ts.net'},
+      navigator: {
+        clipboard: {
+          writeText: async (txt: string) => {
+            copiedText = txt
+          },
+        },
+      },
+      open: (u: string) => {
+        openedUrl = u
+        return null
+      },
+      ResizeObserver: class {
+        observe() {}
+        disconnect() {}
+      },
+      Terminal: FakeTerminal,
+      WebSocket: class {
+        addEventListener() {}
+        close() {}
+      },
+      document: {
+        visibilityState: 'visible',
+        createElement: () => makeEl(),
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    }
+    termCtx.window = termCtx
+    termCtx.self = termCtx
+    termCtx.globalThis = termCtx
+
+    vm.runInNewContext(echoCode, termCtx, {filename: 'web/optimistic-echo.js'})
+    vm.runInNewContext(termCode, termCtx, {filename: 'web/term.js'})
+
+    const ctrl = new termCtx.ReflexTerminal({
+      stageEl,
+      mountEl,
+      touchEl,
+      getThemeTuple: () => ['#1a1b26', '#c0caf5', '#15161e '.repeat(16).trim()],
+      onRequestKeyboard: () => {
+        keyboardRequests++
+      },
+    })
+
+    const fireTouch = (ev: string, x: number, y: number, pointerType = 'touch', pointerId = 1) => {
+      for (const fn of touchListeners[ev] || []) {
+        fn({pointerId, pointerType, button: 0, clientX: x, clientY: y, preventDefault() {}})
+      }
+    }
+
+    // Tap transcript row 1 (y = 25 -> row 1): must NOT open keyboard
+    fireTouch('pointerdown', 40, 25)
+    fireTouch('pointerup', 40, 25)
+    expect(keyboardRequests).toBe(0)
+
+    // Tap URL on row 0 (col ~10 -> x = 80, y = 10): opens URL, must NOT open keyboard
+    fireTouch('pointerdown', 80, 10)
+    fireTouch('pointerup', 80, 10)
+    expect(openedUrl).toBe('https://example.com/docs')
+    expect(keyboardRequests).toBe(0)
+
+    // Tap inside TUI editor row 4 (y = 85 -> row 4): MUST open keyboard!
+    fireTouch('pointerdown', 80, 85)
+    fireTouch('pointerup', 80, 85)
+    expect(keyboardRequests).toBe(1)
+
+    // Tap on top border of TUI editor row 3 (y = 65 -> row 3): MUST open keyboard!
+    fireTouch('pointerdown', 80, 65)
+    fireTouch('pointerup', 80, 65)
+    expect(keyboardRequests).toBe(2)
+
+    // Desktop mouse click on row 4: ignored by touch layer -> must NOT open keyboard!
+    fireTouch('pointerdown', 80, 85, 'mouse')
+    fireTouch('pointerup', 80, 85, 'mouse')
+    expect(keyboardRequests).toBe(2)
+
+    // Long-press (380ms) + drag on transcript row 1 -> selects & copies text, must NOT open keyboard!
+    fireTouch('pointerdown', 0, 25, 'touch', 2)
+    await new Promise((r) => setTimeout(r, 410))
+    fireTouch('pointermove', 48, 25, 'touch', 2)
+    fireTouch('pointerup', 48, 25, 'touch', 2)
+    await new Promise((r) => setTimeout(r, 15))
+    expect(selectedRange).not.toBeNull()
+    expect(copiedText).toBe('Output ')
+    expect(keyboardRequests).toBe(2)
 
     ctrl.destroy()
   })
