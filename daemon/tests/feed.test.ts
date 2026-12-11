@@ -1230,4 +1230,314 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
       d.close()
     }
   })
+
+  test('busy replies on passive open posts survive PreToolUse hints, coalesce with zero cooldown, and skip duplicate flush if popped early', async () => {
+    const dir = mkTmp()
+    let now = 4_000_000
+    let status: Agent['status'] = 'working'
+    const prompts: Array<{pane: string; text: string}> = []
+
+    const rt = new FeedRuntime({
+      home: '/Users/tom',
+      data: dir,
+      selfHost: 'air',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => [mkAgent({pane: 't1', name: 'video-worker', kind: 'claude', cwd: '/Users/tom/VCS/trazo', status})],
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        prompts.push({pane, text})
+        return true
+      },
+    })
+    runtimes.push(rt)
+
+    // Open PASSIVE post (previously silently dropped on idle nudge because source !== 'explicit' && status === 'open')
+    const passivePost = await rt.createPost({
+      title: 'Draft preview clip ready',
+      body: 'Rendered preview frame.',
+      kind: 'review',
+      source: 'passive',
+      authorPane: 't1',
+      mentions: ['user'],
+    })
+
+    // 1. User replies while t1 is working -> queued directly (never interrupts mid-turn)
+    const r1 = await rt.replyToPost(passivePost.id, {author: 'user', body: 'Hold off on rendering v3', resolve: false, via: 'ui'})
+    expect(r1.ok).toBe(true)
+    if (r1.ok) {
+      expect(r1.delivered).toBe(false)
+      expect(r1.queued).toBe(true)
+    }
+    expect(prompts).toHaveLength(0)
+
+    // 2. Simulate Claude PreToolUse consuming the lightweight hook hint mid-turn (clears pendingHint!)
+    const hint = rt.consumeHookHint('t1')
+    expect(hint.hint).toContain('reflex feed')
+
+    // 3. Second rapid user reply 1s later while still working -> coalesced with reply #1
+    now += 1_000
+    const r2 = await rt.replyToPost(passivePost.id, {author: 'user', body: 'Also bump fps to 24', resolve: false, via: 'ui'})
+    expect(r2.ok).toBe(true)
+    expect(prompts).toHaveLength(0)
+
+    // 4. Agent transitions to idle just 1s later (zero 15s cooldown wait!) -> flushes ACTUAL reply payloads directly
+    now += 1_000
+    status = 'idle'
+    rt.onPolled([mkAgent({pane: 't1', name: 'video-worker', kind: 'claude', cwd: '/Users/tom/VCS/trazo', status: 'idle'})])
+    await new Promise((r) => setTimeout(r, 15))
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]!.pane).toBe('t1')
+    expect(prompts[0]!.text).toContain('<reflex-feed reply to=')
+    expect(prompts[0]!.text).toContain('Hold off on rendering v3')
+    expect(prompts[0]!.text).toContain('Also bump fps to 24')
+    expect(prompts[0]!.text).not.toContain('Run `reflex feed` to read')
+    expect(rt.findPost(passivePost.id)?.replies.every((r) => r.delivered)).toBe(true)
+
+    // 5. If the agent DOES pop its feed mid-turn before going idle, onPolled MUST NOT double-deliver!
+    status = 'working'
+    rt.onPolled([mkAgent({pane: 't1', name: 'video-worker', kind: 'claude', cwd: '/Users/tom/VCS/trazo', status: 'working'})])
+    await rt.replyToPost(passivePost.id, {author: 'user', body: 'Read this via CLI', resolve: false, via: 'ui'})
+    const popped = rt.popAgentFeed('t1')
+    expect(popped.items.map((i) => i.id)).toContain(passivePost.id)
+    status = 'idle'
+    now += 2_000
+    rt.onPolled([mkAgent({pane: 't1', name: 'video-worker', kind: 'claude', cwd: '/Users/tom/VCS/trazo', status: 'idle'})])
+    await new Promise((r) => setTimeout(r, 15))
+    expect(prompts).toHaveLength(1) // Still 1 — never double-delivered!
+  })
+
+  test('agent-to-agent replies deliver instantly when ready, flush on idle when busy, continue two-way threads, and auto-resume closed sessions within cap', async () => {
+    const dir = mkTmp()
+    let now = 5_000_000
+    let agents: Agent[] = [
+      mkAgent({pane: 't1', name: 'author-bot', kind: 'claude', cwd: '/Users/tom/VCS/reflex', status: 'idle', session: 'sess-author'}),
+      mkAgent({pane: 't2', name: 'reviewer-bot', kind: 'codex', cwd: '/Users/tom/VCS/reflex', status: 'working', session: 'sess-reviewer'}),
+    ]
+    const prompts: Array<{pane: string; text: string}> = []
+    const resumes: Array<{authorPane: string; authorSession: string; authorKind: string; promptText: string}> = []
+    let nextPaneNum = 90
+
+    const rt = new FeedRuntime({
+      home: '/Users/tom',
+      data: dir,
+      selfHost: 'air',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => agents,
+      resumePostSession: async (req) => {
+        resumes.push({
+          authorPane: req.authorPane,
+          authorSession: req.authorSession,
+          authorKind: req.authorKind,
+          promptText: req.promptText,
+        })
+        return {ok: true, pane: `t${nextPaneNum++}`, session: req.authorSession}
+      },
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        prompts.push({pane, text})
+        return true
+      },
+    })
+    runtimes.push(rt)
+
+    const post = await rt.createPost({
+      title: 'Auth refactor ready',
+      body: 'Please verify token handling.',
+      kind: 'review',
+      authorPane: 't1',
+    })
+
+    // 1. Agent B replies to ready Agent A -> INSTANT delivery with from/pane attributes (0 polls!)
+    const bReply = await rt.replyToPost(post.id, {
+      author: 't2',
+      body: 'Found race condition in refreshToken()',
+      resolve: false,
+      via: 'agent',
+    })
+    expect(bReply.ok).toBe(true)
+    if (bReply.ok) {
+      expect(bReply.delivered).toBe(true)
+      expect(bReply.resumed).toBe(false)
+      expect(bReply.pane).toBe('t1')
+    }
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]!.pane).toBe('t1')
+    expect(prompts[0]!.text).toContain('from="codex · reviewer-bot"')
+    expect(prompts[0]!.text).toContain('pane="t2"')
+    expect(prompts[0]!.text).toContain('Found race condition in refreshToken()')
+
+    // 2. Agent A replies back on its OWN post while thread participant Agent B (t2) is busy -> queued direct, flushed on idle!
+    const aReply = await rt.replyToPost(post.id, {
+      author: 't1',
+      body: 'Good catch — can you patch refreshToken() too?',
+      resolve: false,
+      via: 'agent',
+    })
+    expect(aReply.ok).toBe(true)
+    if (aReply.ok) {
+      expect(aReply.delivered).toBe(false)
+      expect(aReply.queued).toBe(true)
+      expect(aReply.pane).toBe('t2')
+    }
+    expect(prompts).toHaveLength(1) // Still 1 while t2 is busy
+
+    agents = [
+      agents[0]!,
+      {...agents[1]!, status: 'idle'},
+    ]
+    now += 1_000
+    rt.onPolled(agents)
+    await new Promise((r) => setTimeout(r, 15))
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]!.pane).toBe('t2')
+    expect(prompts[1]!.text).toContain('from="claude · author-bot"')
+    expect(prompts[1]!.text).toContain('Good catch — can you patch refreshToken() too?')
+
+    // 3. Thread participant Agent B closes -> Agent A replies on its own post -> AUTO-RESUMES Agent B!
+    agents = [agents[0]!] // t2 closed
+    now += 35_000
+    const aReplyClosed = await rt.replyToPost(post.id, {
+      author: 't1',
+      body: 'Also add a regression test for concurrent refresh.',
+      resolve: false,
+      via: 'agent',
+    })
+    expect(aReplyClosed.ok).toBe(true)
+    if (aReplyClosed.ok) {
+      expect(aReplyClosed.delivered).toBe(true)
+      expect(aReplyClosed.resumed).toBe(true)
+      expect(aReplyClosed.pane).toBe('t90')
+    }
+    expect(resumes).toHaveLength(1)
+    expect(resumes[0]!.authorSession).toBe('sess-reviewer')
+    expect(resumes[0]!.authorKind).toBe('codex')
+    expect(resumes[0]!.promptText).toContain('Also add a regression test for concurrent refresh.')
+
+    // 4. Bounded per-post cap on agent-triggered auto-resumes (MAX_AGENT_AUTO_RESUMES_PER_POST = 4):
+    //    We already used 1 on this post. Now close Agent A and have Agent B (t90) send 4 more replies across close cycles:
+    //    3 more auto-resumes succeed (total = 4), the 5th stays bounded (no resume!), while a USER reply STILL resumes!
+    agents = [mkAgent({pane: 't90', name: 'reviewer-bot', kind: 'codex', cwd: '/Users/tom/VCS/reflex', status: 'idle', session: 'sess-reviewer'})]
+    for (let i = 0; i < 3; i++) {
+      now += 35_000 // expire recentlyResumedPanes boot window so target is offline again
+      const r = await rt.replyToPost(post.id, {author: 't90', body: `Ping author #${i + 2}`, resolve: false, via: 'agent'})
+      expect(r.ok && r.resumed).toBe(true)
+    }
+    expect(resumes).toHaveLength(FP.MAX_AGENT_AUTO_RESUMES_PER_POST)
+
+    // 5th agent reply while offline -> over per-post cap -> MUST NOT auto-resume!
+    now += 35_000
+    const capped = await rt.replyToPost(post.id, {author: 't90', body: 'Over cap ping', resolve: false, via: 'agent'})
+    expect(capped.ok).toBe(true)
+    if (capped.ok) {
+      expect(capped.resumed).toBe(false)
+      expect(capped.delivered).toBe(false)
+    }
+    expect(resumes).toHaveLength(FP.MAX_AGENT_AUTO_RESUMES_PER_POST)
+
+    // User reply on the same post STILL auto-resumes immediately (human always overrides agent cap)!
+    const userOverride = await rt.replyToPost(post.id, {author: 'user', body: 'Human override: resume and finish', resolve: false, via: 'ui'})
+    expect(userOverride.ok).toBe(true)
+    if (userOverride.ok) {
+      expect(userOverride.resumed).toBe(true)
+      expect(userOverride.delivered).toBe(true)
+    }
+    expect(resumes).toHaveLength(FP.MAX_AGENT_AUTO_RESUMES_PER_POST + 1)
+  })
+
+  test('cross-Mac agent-to-agent replies auto-resume closed sessions and flush busy sessions via mergeRemoteSync', async () => {
+    const dirAir = mkTmp()
+    const dirMini = mkTmp()
+    let now = 6_000_000
+    let airAgents: Agent[] = [
+      mkAgent({pane: 't10', name: 'air-lead', kind: 'claude', cwd: '/Users/tom/VCS/reflex', status: 'idle', session: 'sess-air-10'}),
+    ]
+    const miniAgents: Agent[] = [
+      mkAgent({pane: 't20', name: 'mini-worker', kind: 'codex', cwd: '/Users/tom/VCS/reflex', status: 'idle', session: 'sess-mini-20'}),
+    ]
+    const airPrompts: Array<{pane: string; text: string}> = []
+    const airResumes: Array<{authorSession: string; promptText: string}> = []
+
+    const rtAir = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirAir,
+      selfHost: 'air',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => airAgents,
+      peers: () => [{name: 'mini', host: 'mini', state: 'connected'}],
+      resumePostSession: async (req) => {
+        airResumes.push({authorSession: req.authorSession, promptText: req.promptText})
+        return {ok: true, pane: 't95', session: req.authorSession}
+      },
+      callDecision: async () => '',
+      prompt: async (pane, text) => {
+        airPrompts.push({pane, text})
+        return true
+      },
+    })
+    const rtMini = new FeedRuntime({
+      home: '/Users/tom',
+      data: dirMini,
+      selfHost: 'mini',
+      enableDecisionModel: false,
+      now: () => now,
+      agents: () => miniAgents,
+      peers: () => [{name: 'air', host: 'air', state: 'connected'}],
+      resumePostSession: async () => ({ok: false, error: 'air temporarily unreachable'}),
+      callDecision: async () => '',
+      prompt: async () => false,
+    })
+    runtimes.push(rtAir, rtMini)
+
+    const p = await rtAir.createPost({title: 'Cross-Mac task', body: 'Need mini benchmark.', kind: 'review', authorPane: 't10'})
+    rtMini.mergeRemoteSync({fromHost: 'air', fromName: 'air', toName: 'mini', posts: rtAir.exportSyncPosts()})
+
+    // Close t10 on air; mini's agent replies while air is unreachable -> synced later -> air auto-resumes t10 as t95!
+    airAgents = []
+    const miniReply1 = await rtMini.replyToPost(p.id, {
+      author: 't20',
+      body: 'Benchmark done: p99 dropped 40%',
+      resolve: false,
+      via: 'agent',
+    })
+    expect(miniReply1.ok).toBe(true)
+
+    rtAir.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', toName: 'air', posts: rtMini.exportSyncPosts()})
+    await new Promise((r) => setTimeout(r, 20))
+    expect(airResumes).toHaveLength(1)
+    expect(airResumes[0]!.authorSession).toBe('sess-air-10')
+    expect(airResumes[0]!.promptText).toContain('from="codex · mini-worker"')
+    expect(airResumes[0]!.promptText).toContain('pane="mini/t20"')
+    expect(airResumes[0]!.promptText).toContain('Benchmark done: p99 dropped 40%')
+    expect(rtAir.findPost(p.id)?.authorPane).toBe('t95')
+
+    // Sync rebound pane + delivery receipt back to mini
+    rtMini.mergeRemoteSync({fromHost: 'air', fromName: 'air', toName: 'mini', posts: rtAir.exportSyncPosts()})
+    expect(rtMini.findPost(p.id)?.authorPane).toBe('air/t95')
+    expect(rtMini.findPost(p.id)?.replies[0]?.delivered).toBe(true)
+
+    // Now t95 is live & working on air; mini sends a 2nd agent reply -> queued direct on air -> flushes full payload on idle!
+    now += 35_000
+    airAgents = [mkAgent({pane: 't95', name: 'air-lead', kind: 'claude', cwd: '/Users/tom/VCS/reflex', status: 'working', session: 'sess-air-10'})]
+    rtAir.onPolled(airAgents)
+    await rtMini.replyToPost(p.id, {
+      author: 't20',
+      body: 'Also uploaded flamegraph CSV',
+      resolve: false,
+      via: 'agent',
+    })
+    rtAir.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', toName: 'air', posts: rtMini.exportSyncPosts()})
+    expect(airPrompts).toHaveLength(0)
+
+    airAgents = [{...airAgents[0]!, status: 'idle'}]
+    now += 1_000
+    rtAir.onPolled(airAgents)
+    await new Promise((r) => setTimeout(r, 15))
+    expect(airPrompts).toHaveLength(1)
+    expect(airPrompts[0]!.pane).toBe('t95')
+    expect(airPrompts[0]!.text).toContain('Also uploaded flamegraph CSV')
+    expect(airPrompts[0]!.text).toContain('from="codex · mini-worker"')
+  })
 })

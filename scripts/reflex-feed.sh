@@ -364,7 +364,17 @@ if sub == "reply":
         raise SystemExit("reflex feed reply <id> <text> [--choice KEY] [--image PATH] [--media PATH] [--slide N/M] [--keep-open]")
     post_id = pos[0]
     text = " ".join(pos[1:]).strip()
+    reply_kind, reply_profile = parse_profile_kind(env_profile)
     req = {"op": "reply", "id": post_id, "body": text, "pane": pane}
+    if pane:
+        if env_cwd:
+            req["cwd"] = env_cwd
+        if reply_kind:
+            req["authorKind"] = reply_kind
+        if reply_profile:
+            req["authorProfile"] = reply_profile
+        if env_session:
+            req["authorSession"] = env_session
     if choice_key:
         req["choiceKey"] = choice_key
     if images:
@@ -388,6 +398,8 @@ if sub == "reply":
             delivered = f" (resumed session{pane_note} & delivered)"
         elif resp.get("delivered"):
             delivered = " (delivered to agent)"
+        elif resp.get("queued"):
+            delivered = " (queued — will deliver when agent is idle)"
         else:
             delivered = ""
         print(f"replied to {post_id}{delivered}")
