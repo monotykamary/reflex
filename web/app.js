@@ -3544,6 +3544,16 @@
       feedMuted = Boolean(targetVid.muted)
       syncFeedMuteUi()
     }
+    if (targetVid) {
+      const slide = targetVid.closest?.('.feed-slide')
+      if (slide) slide.classList?.toggle('paused', Boolean(targetVid.paused))
+      const reel = targetVid.closest?.('.reel')
+      if (reel) {
+        const postId = reel.dataset?.postId || saved?.postId || ''
+        const idx = Number.isFinite(saved?.slideIdx) ? saved.slideIdx : feedCarouselIdx.get(postId) || 0
+        syncReelActiveSlideUi(reel, idx, {preservePlayback: true})
+      }
+    }
     syncViewport()
     const track = $('shell')?.querySelector?.('#feedTrack')
     if (track) {
@@ -3560,16 +3570,19 @@
       }
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restoreLater)
       feedFsRestoreTimers.push(setTimeout(restoreLater, 180))
+      feedFsRestoreTimers.push(setTimeout(restoreLater, 450))
       feedFsRestoreTimers.push(
         setTimeout(() => {
           restoreLater()
           if (feedRenderDeferredAfterFs && !isActiveFeedVideoFullscreen() && activeTab === 'feed') {
+            feedFullscreenGraceUntil = 0
             feedRenderDeferredAfterFs = false
             render(true)
           }
-        }, 450),
+        }, 820),
       )
     } else if (feedRenderDeferredAfterFs && activeTab === 'feed') {
+      feedFullscreenGraceUntil = 0
       feedRenderDeferredAfterFs = false
       render(true)
     }

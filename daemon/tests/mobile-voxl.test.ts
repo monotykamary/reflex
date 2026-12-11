@@ -1768,8 +1768,16 @@ describe('web client runtime boot smoke tests', () => {
         for (const fn of carListeners[ev] || []) fn({target: carousel})
       }
 
+      const seek: any = makeStubEl('', 'input')
+      seek.value = '0'
+      const vfill: any = makeStubEl('', 'div')
+      const vtime: any = makeStubEl('', 'span')
+
       reel.querySelector = (sel: string) => {
         if (sel === '[data-feed-carousel]') return carousel
+        if (sel === '.reel-seek') return seek
+        if (sel === '[data-reel-vfill]') return vfill
+        if (sel === '[data-reel-vtime]') return vtime
         if (sel === 'video' || sel === 'video.feed-video') return vid
         return null
       }
@@ -1778,7 +1786,7 @@ describe('web client runtime boot smoke tests', () => {
         if (sel === 'video.feed-video' || sel === 'video') return [vid]
         return []
       }
-      return {reel, vid, slide0, carousel, slides}
+      return {reel, vid, slide0, carousel, slides, seek, vfill, vtime}
     }
 
     const r1 = makeInteractiveReel('p_vid1', 'p_vid1', 0, 'std', true)
@@ -2040,6 +2048,8 @@ describe('web client runtime boot smoke tests', () => {
     expect(r1.vid.paused).toBe(false)
     expect(r1.carousel.scrollLeft).toBe(0)
 
+    // Scrubbing inside fullscreen and exiting syncs inline scrubber, timecode, and paused badge immediately
+    r1.vid.currentTime = 26
     // 2. Exit fullscreen -> viewport restores, track realigns to Reel 1, and grace window blocks spurious jumps
     ctx.visualViewport.height = 844
     ctx.document.fullscreenElement = null
@@ -2047,6 +2057,10 @@ describe('web client runtime boot smoke tests', () => {
     expect(trackEl.classList.contains('video-fs')).toBe(false)
     expect(docEl.style.getPropertyValue('--vvh')).toBe('844px')
     expect(trackEl.scrollTop).toBe(0)
+    expect(r1.seek.value).toBe('650')
+    expect(r1.vfill.style.width).toBe('65%')
+    expect(r1.vtime.textContent).toBe('0:26 / 0:40')
+    expect(r1.slide0.classList.contains('paused')).toBe(false)
 
     // Spurious IntersectionObserver event during post-exit rotation animation is ignored
     fireIo([{target: r2.reel, isIntersecting: true, intersectionRatio: 0.9}])
