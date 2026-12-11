@@ -268,6 +268,7 @@
   let feedDrafts = {}
   let feedAttachments = {} // draftKey -> Array<{path, url, name}>
   let feedSending = new Set()
+  let feedOpening = new Set()
   let feedExpanded = new Set()
   let feedRepliesOpen = new Set()
   let feedCarouselIdx = new Map() // postId -> active horizontal slide index
@@ -964,6 +965,76 @@
     }
   }
 
+  const RESUMABLE_FEED_HARNESSES = new Set(['claude', 'agy', 'pi', 'pi-fabric', 'codex', 'opencode', 'amp', 'grok'])
+
+  function sameSessionId(a, b) {
+    if (!a || !b) return false
+    return a === b || a.endsWith(`_${b}.jsonl`) || b.endsWith(`_${a}.jsonl`)
+  }
+
+  function findLiveAgentForPost(post) {
+    if (!post) return null
+    const agents = state?.agents || []
+    if (post.authorPane) {
+      const byPane = agents.find((a) => a.pane === post.authorPane)
+      if (byPane) return byPane
+    }
+    const sid = String(post.authorSession || '').trim()
+    if (!sid) return null
+    const targetMachine = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+    return agents.find((a) => machineOf(a) === targetMachine && sameSessionId(a.session, sid)) || null
+  }
+
+  function isPostAuthorLive(post) {
+    const live = findLiveAgentForPost(post)
+    if (!live) return false
+    const mach = post.machine || machineOf(live)
+    return !mach || machineOnlineState(mach) !== 'offline'
+  }
+
+  function isPostAuthorResumable(post) {
+    if (!post) return false
+    const kind = String(post.authorKind || '').trim().toLowerCase()
+    if (!post.cwd || !RESUMABLE_FEED_HARNESSES.has(kind)) return false
+    if (kind === 'amp' && !String(post.authorSession || '').trim()) return false
+    return true
+  }
+
+  async function openFeedPostAuthor(postId) {
+    const post = findFeedPostById(postId)
+    if (!post) return
+    const live = findLiveAgentForPost(post)
+    if (live) {
+      const mach = post.machine || machineOf(live)
+      if (!mach || machineOnlineState(mach) !== 'offline') {
+        openSession(live.pane)
+        return
+      }
+    }
+    if (feedOpening.has(postId)) return
+    feedOpening.add(postId)
+    render(true)
+    toast(`Resuming ${post.authorName || post.authorKind || 'session'}…`)
+    try {
+      const res = await api('/api/feed/open', {id: postId})
+      feedOpening.delete(postId)
+      if (res?.ok && res.pane) {
+        post.authorPane = res.pane
+        void refreshState()
+        void refreshFeed(true)
+        openSession(res.pane)
+        render(true)
+      } else {
+        toast(res?.error || 'Could not resume session', {bad: true})
+        render(true)
+      }
+    } catch {
+      feedOpening.delete(postId)
+      toast('Could not resume session', {bad: true})
+      render(true)
+    }
+  }
+
   async function replyToFeedPost(postId, text, choiceKey = '', opts = {}) {
     const body = String(text || '').trim()
     const post = findFeedPostById(postId)
@@ -1005,9 +1076,16 @@
       if (!res?.ok) {
         toast(res?.error || 'Could not send reply', {bad: true})
       } else if (shouldResolve) {
+        if (post && res.pane) post.authorPane = res.pane
         applyLocalPostStatus(postId, 'resolved')
-        toast(res.delivered ? 'Reply sent to agent' : 'Reply saved')
+        if (res.resumed) {
+          void refreshState()
+          toast('Resumed session & sent reply', res.pane ? {pane: res.pane} : {})
+        } else {
+          toast(res.delivered ? 'Reply sent to agent' : 'Reply saved')
+        }
       } else {
+        if (post && res.pane) post.authorPane = res.pane
         appendLocalPostReply(postId, {
           id: `r_local_${Date.now()}`,
           at: Date.now(),
@@ -1025,7 +1103,15 @@
           ? `${mediaCount && mediaCount > 1 && mediaIndex ? `${mediaIndex}/${mediaCount} · ` : ''}${leaf(mediaDisplayPath)}`
           : ''
         const imgNote = imagePaths.length > 0 ? ` (+${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'})` : ''
-        toast(slideLbl ? `Sent on ${slideLbl}${imgNote}` : res.delivered ? `Reply sent to agent${imgNote}` : `Reply saved${imgNote}`)
+        if (res.resumed) {
+          void refreshState()
+          toast(
+            slideLbl ? `Resumed & sent on ${slideLbl}${imgNote}` : `Resumed session & sent reply${imgNote}`,
+            res.pane ? {pane: res.pane} : {},
+          )
+        } else {
+          toast(slideLbl ? `Sent on ${slideLbl}${imgNote}` : res.delivered ? `Reply sent to agent${imgNote}` : `Reply saved${imgNote}`)
+        }
       }
       await refreshFeed(true)
       render(true)
@@ -2681,6 +2767,7 @@
 
   const REEL_ICONS = {
     open: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>`,
+    resume: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
     reply: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
     check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
     clock: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`,
@@ -2737,6 +2824,8 @@
       authorName: post.authorName || post.author,
       authorKind: post.authorKind,
       authorPane: post.authorPane,
+      authorLive: isPostAuthorLive(post),
+      opening: feedOpening.has(post.id),
       project: post.project,
       machine: post.machine,
       userUrgency: post.userUrgency || post.urgency || post.userTier,
@@ -2872,10 +2961,17 @@
     const ts = post.updatedAt || post.at || post.createdAt || Date.now()
 
     const railBtns = []
-    if (post.authorPane) {
-      railBtns.push(`<button type="button" class="reel-rbtn avatar" data-open="${esc(post.authorPane)}" title="Open terminal" aria-label="Open terminal">
-        <span class="reel-ricon">${authorLogo || `<span class="reel-av-char">${esc(authorName.slice(0, 1).toUpperCase())}</span>`}<span class="reel-open-pip">${REEL_ICONS.open}</span></span>
-        <span class="reel-rlabel">Open</span>
+    const authorLive = isPostAuthorLive(post)
+    const authorResumable = !authorLive && isPostAuthorResumable(post)
+    const isOpening = feedOpening.has(post.id)
+    if (post.authorPane || authorResumable) {
+      const btnTitle = isOpening ? 'Resuming session…' : authorResumable ? 'Resume session' : 'Open terminal'
+      const btnLabel = isOpening ? 'Resuming' : authorResumable ? 'Resume' : 'Open'
+      const pipCls = authorResumable ? 'reel-open-pip resume' : 'reel-open-pip'
+      const pipIcon = authorResumable ? REEL_ICONS.resume : REEL_ICONS.open
+      railBtns.push(`<button type="button" class="reel-rbtn avatar${isOpening ? ' opening' : ''}" data-feed-open="${esc(post.id)}" title="${btnTitle}" aria-label="${btnTitle}"${isOpening ? ' disabled' : ''}>
+        <span class="reel-ricon">${authorLogo || `<span class="reel-av-char">${esc(authorName.slice(0, 1).toUpperCase())}</span>`}<span class="${pipCls}">${pipIcon}</span></span>
+        <span class="reel-rlabel">${btnLabel}</span>
       </button>`)
     }
     railBtns.push(`<button type="button" class="reel-rbtn${repliesOpen ? ' active' : ''}" data-reel-thread="${esc(post.id)}" title="${replies.length ? `Comments (${replies.length}) · C` : 'Comments (C)'}" aria-label="Comments">
@@ -3531,7 +3627,7 @@
     if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
     if (docReaderOpen || ($('docReader') && !$('docReader').hidden)) return true
     const postId = reel?.dataset?.postId || ''
-    if (postId && (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId))) return true
+    if (postId && (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId) || feedOpening.has(postId))) return true
     if (document.activeElement?.closest?.('[data-feed-reply-form]')) return true
     return false
   }
@@ -5880,6 +5976,16 @@
         syncFeedHudClass()
         return
       }
+      if (e.key === 'Enter') {
+        const track = $('shell')?.querySelector?.('#feedTrack')
+        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const pid = activeReel?.dataset?.postId
+        if (pid) {
+          e.preventDefault()
+          void openFeedPostAuthor(pid)
+          return
+        }
+      }
       if (e.key === 'c' || e.key === 'C') {
         const track = $('shell')?.querySelector?.('#feedTrack')
         const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
@@ -6199,6 +6305,11 @@
     const lbImg = target.closest('[data-lightbox-src]')
     if (lbImg) {
       openMediaLightbox(lbImg.dataset.lightboxSrc, lbImg.dataset.lightboxCap || '')
+      return
+    }
+    const fOpen = target.closest('[data-feed-open]')
+    if (fOpen) {
+      void openFeedPostAuthor(fOpen.dataset.feedOpen)
       return
     }
     const fChoice = target.closest('[data-feed-choice]')

@@ -36,6 +36,7 @@ import {
 import * as FP from './feed-policy.ts'
 import type {AgentDeliveryState, ExplicitTarget, FeedKind, FeedMedia, FeedPostStatus, FeedUrgency} from './feed-policy.ts'
 import {paneMachine} from './folders.ts'
+import {sameSession} from './hc.ts'
 import type {Agent} from './model.ts'
 import type {DecisionOpts} from './route.ts'
 import {trim} from './str.ts'
@@ -74,6 +75,8 @@ export type FeedPost = {
   authorName: string
   authorKind: string
   authorProfile?: string
+  authorSession?: string
+  resumedAt?: number
   cwd: string
   project: string
   machine: string
@@ -146,11 +149,32 @@ export type FeedPeerInfo = {
   temporary?: boolean
 }
 
+export type ResumePostSessionRequest = {
+  postId: string
+  authorPane: string
+  authorName: string
+  authorKind: string
+  authorProfile: string
+  authorSession: string
+  cwd: string
+  machine: string
+  promptText: string
+}
+
+export type ResumePostSessionResult =
+  | {ok: true; pane: string; session?: string}
+  | {ok: false; error: string}
+
 export type FeedHost = {
   home: string
   data: string
   selfHost?: string
   agents: () => Agent[]
+  sessionForPane?: (pane: string) => string
+  isPaneLive?: (pane: string) => Promise<boolean>
+  isMachineDown?: (machine: string) => boolean
+  wakeMachine?: (machine: string, pane?: string) => Promise<boolean>
+  resumePostSession?: (req: ResumePostSessionRequest) => Promise<ResumePostSessionResult>
   peers?: () => FeedPeerInfo[]
   syncPeer?: (peerName: string, payloadJson: string) => Promise<string>
   callDecision: (line: string, max: number, timeoutMs: number) => Promise<string>
@@ -170,6 +194,7 @@ export type CreatePostInput = {
   authorName?: string
   authorKind?: string
   authorProfile?: string
+  authorSession?: string
   cwd?: string
   machine?: string
   mentions?: string[]
@@ -196,6 +221,7 @@ const MAX_SYNC_POSTS = 60
 const PEER_SYNC_DEBOUNCE_MS = 350
 const PEER_SYNC_INTERVAL_MS = 20_000
 const DECISION_TIMEOUT_MS = 12_000
+const RECENT_RESUME_BOOT_MS = 25_000
 
 const BROADCAST_MENTIONS = new Set(['all', '*', 'everyone', 'team', 'agents'])
 
@@ -471,6 +497,8 @@ export class FeedRuntime {
   private inFlightPassive = new Set<string>()
   private inFlightResolve = new Set<string>()
   private inFlightPeerSync = new Set<string>()
+  private inFlightResumes = new Map<string, Promise<ResumePostSessionResult>>()
+  private recentlyResumedPanes = new Map<string, {at: number; session: string; machine: string}>()
   private selfAliases = new Set<string>()
   private pendingPersist: ReturnType<typeof setTimeout> | null = null
   private pendingPeerSync: ReturnType<typeof setTimeout> | null = null
@@ -653,6 +681,12 @@ export class FeedRuntime {
           authorName: typeof req.authorName === 'string' ? req.authorName : undefined,
           authorKind: typeof req.authorKind === 'string' ? req.authorKind : undefined,
           authorProfile: typeof req.authorProfile === 'string' ? req.authorProfile : undefined,
+          authorSession:
+            typeof req.authorSession === 'string'
+              ? req.authorSession
+              : typeof req.session === 'string'
+                ? req.session
+                : undefined,
           cwd: typeof req.cwd === 'string' ? req.cwd : undefined,
           machine: typeof req.machine === 'string' ? req.machine : undefined,
           mentions: Array.isArray(req.mentions) ? req.mentions.map(String) : undefined,
@@ -684,6 +718,11 @@ export class FeedRuntime {
         if (!post) return {ok: false, error: `post ${id} not found`}
         return {ok: true, post}
       }
+      case 'open': {
+        const id = typeof req.id === 'string' ? req.id.trim() : ''
+        const res = await this.openPostSession(id)
+        return res.ok ? {ok: true, post: res.post, pane: res.pane, resumed: res.resumed} : {ok: false, error: res.error}
+      }
       case 'reply': {
         const id = typeof req.id === 'string' ? req.id.trim() : ''
         const body = typeof req.body === 'string' ? req.body : ''
@@ -710,7 +749,9 @@ export class FeedRuntime {
           mediaCount,
           via: author === 'user' ? 'cli' : 'agent',
         })
-        return res.ok ? {ok: true, post: res.post, delivered: res.delivered} : {ok: false, error: res.error}
+        return res.ok
+          ? {ok: true, post: res.post, delivered: res.delivered, resumed: res.resumed, ...(res.pane ? {pane: res.pane} : {})}
+          : {ok: false, error: res.error}
       }
       case 'resolve': {
         const id = typeof req.id === 'string' ? req.id.trim() : ''
@@ -838,6 +879,8 @@ export class FeedRuntime {
     const authorName = input.authorName || authorAgent?.name || (authorPane ? authorPane : 'user')
     const authorKind = input.authorKind || authorAgent?.kind || (authorPane ? 'agent' : 'user')
     const authorProfile = input.authorProfile || authorAgent?.profile || undefined
+    const authorSession =
+      (input.authorSession || authorAgent?.session || (authorPane ? this.host.sessionForPane?.(authorPane) : '') || '').trim() || undefined
     const kind = normalizeKind(input.kind)
     const rawTitle = trim(input.title)
     const body = (input.body ?? '').trim()
@@ -893,6 +936,7 @@ export class FeedRuntime {
       authorName,
       authorKind,
       ...(authorProfile ? {authorProfile} : {}),
+      ...(authorSession ? {authorSession} : {}),
       cwd,
       project,
       machine,
@@ -931,6 +975,205 @@ export class FeedRuntime {
     return post
   }
 
+  // ---------------------------------------------------------------------------
+  // Author session lookup, pane rebinding, open-or-resume, and reply-or-resume
+  // ---------------------------------------------------------------------------
+
+  private findLiveAgentForPost(post: FeedPost, agents: readonly Agent[] = this.host.agents()): Agent | undefined {
+    if (post.authorPane) {
+      const byPane = agents.find((a) => a.pane === post.authorPane)
+      if (byPane) return byPane
+    }
+    const sid = (post.authorSession ?? '').trim()
+    if (!sid) return undefined
+    const targetMachine = post.machine || (post.authorPane ? paneMachine(post.authorPane) : '')
+    return agents.find((a) => {
+      if (paneMachine(a.pane) !== targetMachine) return false
+      const liveSid = a.session || this.host.sessionForPane?.(a.pane) || ''
+      return Boolean(liveSid && sameSession(liveSid, sid))
+    })
+  }
+
+  private isRecentlyResumed(pane: string): boolean {
+    if (!pane) return false
+    const entry = this.recentlyResumedPanes.get(pane)
+    if (!entry) return false
+    if (this.now() - entry.at > RECENT_RESUME_BOOT_MS) {
+      this.recentlyResumedPanes.delete(pane)
+      return false
+    }
+    return true
+  }
+
+  private canResumePost(post: FeedPost): boolean {
+    if (!this.host.resumePostSession) return false
+    if (!post.cwd || !FP.isResumableFeedHarness(post.authorKind)) return false
+    if (post.authorKind.trim().toLowerCase() === 'amp' && !(post.authorSession ?? '').trim()) return false
+    return true
+  }
+
+  private resumeKeyForPost(post: FeedPost): string {
+    const m = post.machine || (post.authorPane ? paneMachine(post.authorPane) : '')
+    const sid = (post.authorSession ?? '').trim()
+    if (sid) return `${m}|s:${sid}`
+    if (post.authorPane) return `${m}|p:${post.authorPane}`
+    return `${m}|id:${post.id}`
+  }
+
+  private rebindAuthorPane(post: FeedPost, oldPane: string, newPane: string, session?: string, propagate = true) {
+    if (!newPane) return
+    const now = this.now()
+    const targetMachine = post.machine || (oldPane ? paneMachine(oldPane) : paneMachine(newPane))
+    const resolvedSession = (session || post.authorSession || '').trim()
+    let touched = false
+    for (const p of this.posts) {
+      const samePane = Boolean(oldPane && p.authorPane === oldPane)
+      const sameSid = Boolean(resolvedSession && p.authorSession && sameSession(p.authorSession, resolvedSession) && p.machine === targetMachine)
+      if (p.id === post.id || samePane || sameSid) {
+        if (p.authorPane !== newPane) {
+          p.authorPane = newPane
+          p.resumedAt = Math.max(now, (p.resumedAt ?? 0) + 1)
+          p.updatedAt = Math.max(p.updatedAt, now)
+          touched = true
+        }
+        if (resolvedSession && !p.authorSession) {
+          p.authorSession = resolvedSession
+          touched = true
+        }
+      }
+    }
+    if (oldPane && oldPane !== newPane) {
+      const oldRec = this.agentFeeds.get(oldPane)
+      if (oldRec) {
+        oldRec.queue.delete(post.id)
+        if (oldRec.queue.size === 0) this.agentFeeds.delete(oldPane)
+      }
+    }
+    if (touched) this.bumpRev(propagate)
+  }
+
+  private formatUserReplyPrompt(post: FeedPost, reply: FeedReply, choicePrefix = ''): string {
+    const slideAttr = reply.mediaIndex
+      ? ` slide="${reply.mediaIndex}${reply.mediaCount ? `/${reply.mediaCount}` : ''}"`
+      : ''
+    const mediaAttr = reply.mediaDisplayPath ? ` media="${reply.mediaDisplayPath.replace(/"/g, "'")}"` : ''
+    const pathAttr = reply.mediaPath ? ` path="${reply.mediaPath.replace(/"/g, "'")}"` : ''
+    const imgs = Array.isArray(reply.images) ? reply.images : []
+    const imgSuffix =
+      imgs.length > 0
+        ? (reply.body || choicePrefix ? ' ' : '') + imgs.map((p) => `[image: ${p}]`).join(' ')
+        : ''
+    return `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${reply.body}${imgSuffix}</reflex-feed>`
+  }
+
+  private async runCoalescedResume(
+    post: FeedPost,
+    promptText: string,
+  ): Promise<{res: ResumePostSessionResult; joinedExisting: boolean}> {
+    const key = this.resumeKeyForPost(post)
+    const existing = this.inFlightResumes.get(key)
+    if (existing) {
+      const res = await existing
+      return {res, joinedExisting: true}
+    }
+    const resumeFn = this.host.resumePostSession
+    if (!resumeFn) {
+      return {res: {ok: false, error: 'session resume is not available'}, joinedExisting: false}
+    }
+    const oldPane = post.authorPane
+    const targetMachine = post.machine || (oldPane ? paneMachine(oldPane) : '')
+    let p!: Promise<ResumePostSessionResult>
+    p = (async (): Promise<ResumePostSessionResult> => {
+      try {
+        const res = await resumeFn({
+          postId: post.id,
+          authorPane: oldPane,
+          authorName: post.authorName,
+          authorKind: post.authorKind,
+          authorProfile: post.authorProfile ?? '',
+          authorSession: post.authorSession ?? '',
+          cwd: post.cwd,
+          machine: targetMachine,
+          promptText,
+        })
+        if (res.ok && res.pane) {
+          const resolvedSession = (res.session || post.authorSession || '').trim()
+          this.recentlyResumedPanes.set(res.pane, {
+            at: this.now(),
+            session: resolvedSession,
+            machine: targetMachine,
+          })
+          this.rebindAuthorPane(post, oldPane, res.pane, resolvedSession)
+        }
+        return res
+      } catch (err) {
+        return {ok: false, error: String((err as Error)?.message ?? err)}
+      } finally {
+        if (this.inFlightResumes.get(key) === p) this.inFlightResumes.delete(key)
+      }
+    })()
+    this.inFlightResumes.set(key, p)
+    const res = await p
+    return {res, joinedExisting: false}
+  }
+
+  async openPostSession(
+    id: string,
+  ): Promise<{ok: true; post: FeedPost; pane: string; resumed: boolean} | {ok: false; error: string}> {
+    const post = this.findPost(id)
+    if (!post) return {ok: false, error: `post ${id} not found`}
+
+    const targetMachine = post.machine || (post.authorPane ? paneMachine(post.authorPane) : '')
+    const key = this.resumeKeyForPost(post)
+    const inFlight = this.inFlightResumes.get(key)
+    if (inFlight) {
+      const res = await inFlight
+      if (res.ok) return {ok: true, post, pane: res.pane, resumed: true}
+    }
+
+    if (targetMachine && this.host.isMachineDown?.(targetMachine)) {
+      await this.host.wakeMachine?.(targetMachine, post.authorPane).catch(() => false)
+    }
+
+    let target = this.findLiveAgentForPost(post)
+    if (target && !this.isRecentlyResumed(target.pane) && this.host.isPaneLive) {
+      const alive = await this.host.isPaneLive(target.pane).catch(() => true)
+      if (!alive) target = undefined
+    }
+
+    const livePane = target?.pane || (post.authorPane && this.isRecentlyResumed(post.authorPane) ? post.authorPane : '')
+    const liveState: FP.FeedSessionLiveState = target
+      ? Core.isReady(target.status)
+        ? 'ready'
+        : 'busy'
+      : livePane
+        ? 'busy'
+        : 'offline'
+
+    const action = FP.decideFeedSessionAction({
+      intent: 'open',
+      liveState,
+      hasResumableTarget: this.canResumePost(post),
+    })
+
+    if (action === 'attach' && livePane) {
+      if (livePane !== post.authorPane) {
+        this.rebindAuthorPane(post, post.authorPane, livePane, target?.session || post.authorSession)
+      }
+      return {ok: true, post, pane: livePane, resumed: false}
+    }
+
+    if (action === 'resume') {
+      const {res} = await this.runCoalescedResume(post, '')
+      if (res.ok) {
+        return {ok: true, post, pane: res.pane, resumed: true}
+      }
+      return {ok: false, error: res.error || 'could not resume session'}
+    }
+
+    return {ok: false, error: 'session is closed and cannot be resumed'}
+  }
+
   async replyToPost(
     id: string,
     params: {
@@ -945,7 +1188,7 @@ export class FeedRuntime {
       mediaCount?: number
       via: FeedReply['via']
     },
-  ): Promise<{ok: true; post: FeedPost; delivered: boolean} | {ok: false; error: string}> {
+  ): Promise<{ok: true; post: FeedPost; delivered: boolean; resumed: boolean; pane?: string} | {ok: false; error: string}> {
     const post = this.findPost(id)
     if (!post) return {ok: false, error: `post ${id} not found`}
 
@@ -1035,37 +1278,115 @@ export class FeedRuntime {
     }
 
     let delivered = false
-    // Deliver reply back to the owning agent (or thread participants) cleanly!
-    if (params.author === 'user' && post.authorPane) {
-      const target = agents.find((a) => a.pane === post.authorPane)
+    let resumed = false
+    let activePane: string | undefined
+    // Deliver reply back to the owning agent (or resume & continue if the session is down)!
+    if (params.author === 'user' && (post.authorPane || this.canResumePost(post))) {
       const choicePrefix = params.choiceKey && chosenLabel ? `[option ${params.choiceKey}: ${chosenLabel}] ` : ''
-      const slideAttr = reply.mediaIndex
-        ? ` slide="${reply.mediaIndex}${reply.mediaCount ? `/${reply.mediaCount}` : ''}"`
-        : ''
-      const mediaAttr = reply.mediaDisplayPath ? ` media="${reply.mediaDisplayPath.replace(/"/g, "'")}"` : ''
-      const pathAttr = reply.mediaPath ? ` path="${reply.mediaPath.replace(/"/g, "'")}"` : ''
-      const imgSuffix =
-        replyImages.length > 0
-          ? (replyBody || choicePrefix ? ' ' : '') + replyImages.map((p) => `[image: ${p}]`).join(' ')
-          : ''
-      const msg = `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${replyBody}${imgSuffix}</reflex-feed>`
-      // Clear prior seen/nudged markers so repeated per-story replies on the same
-      // open post ALWAYS re-enqueue and notify the agent even when busy mid-turn.
-      const rec = this.ensureAgentFeed(post.authorPane)
-      rec.seen.delete(post.id)
-      rec.nudged.delete(post.id)
+      const msg = this.formatUserReplyPrompt(post, reply, choicePrefix)
       const queueReason = reply.mediaDisplayPath
         ? `user reply on ${reply.mediaIndex && reply.mediaCount ? `${reply.mediaIndex}/${reply.mediaCount} ` : ''}${reply.mediaDisplayPath}`
         : 'user reply'
-      this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
-      if (target && Core.isReady(target.status)) {
-        delivered = await this.host.prompt(post.authorPane, msg).catch(() => false)
+
+      const targetMachine = post.machine || (post.authorPane ? paneMachine(post.authorPane) : '')
+      const inFlight = this.inFlightResumes.get(this.resumeKeyForPost(post))
+      if (inFlight) {
+        await inFlight.catch(() => ({ok: false as const, error: 'resume failed'}))
+      }
+
+      if (targetMachine && this.host.isMachineDown?.(targetMachine)) {
+        await this.host.wakeMachine?.(targetMachine, post.authorPane).catch(() => false)
+      }
+
+      let target = this.findLiveAgentForPost(post)
+      const recentPane = !target && post.authorPane && this.isRecentlyResumed(post.authorPane) ? post.authorPane : ''
+      let liveState: FP.FeedSessionLiveState = target
+        ? Core.isReady(target.status)
+          ? 'ready'
+          : 'busy'
+        : recentPane
+          ? 'busy'
+          : 'offline'
+
+      let action = FP.decideFeedSessionAction({
+        intent: 'reply',
+        liveState,
+        hasResumableTarget: this.canResumePost(post),
+      })
+
+      if (action === 'prompt' && target) {
+        activePane = target.pane
+        if (target.pane !== post.authorPane) {
+          this.rebindAuthorPane(post, post.authorPane, target.pane, target.session || post.authorSession)
+        }
+        const rec = this.ensureAgentFeed(target.pane)
+        rec.seen.delete(post.id)
+        rec.nudged.delete(post.id)
+        this.enqueueForAgent(target.pane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
+        delivered = await this.host.prompt(target.pane, msg).catch(() => false)
         if (delivered) {
           reply.delivered = true
           rec.queue.delete(post.id)
           rec.nudged.add(post.id)
           rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
+        } else if (this.host.isPaneLive && this.canResumePost(post)) {
+          // If the pane exited just before the next poll cycle, seamlessly fall back to resume & continue.
+          const alive = await this.host.isPaneLive(target.pane).catch(() => true)
+          if (!alive) {
+            rec.queue.delete(post.id)
+            target = undefined
+            liveState = 'offline'
+            action = FP.decideFeedSessionAction({
+              intent: 'reply',
+              liveState,
+              hasResumableTarget: true,
+            })
+          }
         }
+      }
+
+      if (action === 'enqueue') {
+        const targetPane = target?.pane || recentPane || post.authorPane
+        if (targetPane) {
+          activePane = targetPane
+          if (target && target.pane !== post.authorPane) {
+            this.rebindAuthorPane(post, post.authorPane, target.pane, target.session || post.authorSession)
+          }
+          const rec = this.ensureAgentFeed(targetPane)
+          rec.seen.delete(post.id)
+          rec.nudged.delete(post.id)
+          this.enqueueForAgent(targetPane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
+        }
+      } else if (action === 'resume') {
+        const {res, joinedExisting} = await this.runCoalescedResume(post, msg)
+        if (res.ok) {
+          activePane = res.pane
+          const rec = this.ensureAgentFeed(res.pane)
+          if (!joinedExisting) {
+            delivered = true
+            resumed = true
+            reply.delivered = true
+            rec.queue.delete(post.id)
+            rec.nudged.add(post.id)
+            rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
+          } else {
+            // Another concurrent resume was already launched without this reply's text;
+            // enqueue on the newly resumed pane so it delivers once idle.
+            rec.seen.delete(post.id)
+            rec.nudged.delete(post.id)
+            this.enqueueForAgent(res.pane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
+          }
+        } else if (post.authorPane) {
+          const rec = this.ensureAgentFeed(post.authorPane)
+          rec.seen.delete(post.id)
+          rec.nudged.delete(post.id)
+          this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
+        }
+      } else if (action === 'none' && post.authorPane) {
+        const rec = this.ensureAgentFeed(post.authorPane)
+        rec.seen.delete(post.id)
+        rec.nudged.delete(post.id)
+        this.enqueueForAgent(post.authorPane, post, 20000, 'urgent', queueReason, true, post.status !== 'open')
       }
     } else if (params.author !== 'user') {
       // Agent replied on a thread: notify author (if different) and user if relevant.
@@ -1078,7 +1399,7 @@ export class FeedRuntime {
     }
 
     this.bumpRev()
-    return {ok: true, post, delivered}
+    return {ok: true, post, delivered, resumed, ...(activePane ? {pane: activePane} : {})}
   }
 
   resolvePost(id: string, by: string, note = ''): FeedPost | undefined {
@@ -1568,11 +1889,36 @@ export class FeedRuntime {
   onPolled(agents: readonly Agent[]) {
     const now = this.now()
     const livePanes = new Set<string>()
+    let sessionMetadataUpdated = false
 
     for (const a of agents) {
       livePanes.add(a.pane)
+      this.recentlyResumedPanes.delete(a.pane)
       const rec = this.ensureAgentFeed(a.pane)
       rec.lastSeenAliveAt = now
+
+      // Backfill authorSession on posts whose author pane didn't have a session id yet at post time.
+      const sid = (a.session || this.host.sessionForPane?.(a.pane) || '').trim()
+      if (sid) {
+        const aMachine = paneMachine(a.pane)
+        for (const p of this.posts) {
+          if (!p.authorSession && p.authorPane === a.pane) {
+            p.authorSession = sid
+            sessionMetadataUpdated = true
+          } else if (
+            p.authorSession &&
+            p.authorPane !== a.pane &&
+            p.machine === aMachine &&
+            sameSession(p.authorSession, sid) &&
+            !agents.some((other) => other.pane === p.authorPane)
+          ) {
+            // Session was manually resumed in another pane: rebind post seamlessly.
+            p.authorPane = a.pane
+            p.resumedAt = Math.max(now, (p.resumedAt ?? 0) + 1)
+            sessionMetadataUpdated = true
+          }
+        }
+      }
 
       const prev = this.prevAgentStatus.get(a.pane)
       this.prevAgentStatus.set(a.pane, a.status)
@@ -1614,12 +1960,21 @@ export class FeedRuntime {
       }
     }
 
+    // GC expired recent-resume boot entries
+    for (const [pane, entry] of this.recentlyResumedPanes) {
+      if (now - entry.at > RECENT_RESUME_BOOT_MS) this.recentlyResumedPanes.delete(pane)
+    }
+
     // GC long-gone agent queues
     for (const [pane, rec] of this.agentFeeds) {
       if (!livePanes.has(pane) && now - rec.lastSeenAliveAt > AGENT_GC_MS) {
         this.agentFeeds.delete(pane)
         this.prevAgentStatus.delete(pane)
       }
+    }
+
+    if (sessionMetadataUpdated) {
+      this.schedulePersist()
     }
   }
 
@@ -1798,6 +2153,18 @@ export class FeedRuntime {
         changed = true
       }
 
+      // Adopt discovered authorSession and newer resumed authorPane across peer Macs
+      if (!local.authorSession && remote.authorSession) {
+        local.authorSession = remote.authorSession
+        changed = true
+      }
+      if (remote.authorPane && remote.authorPane !== local.authorPane && (remote.resumedAt ?? 0) > (local.resumedAt ?? 0)) {
+        local.authorPane = remote.authorPane
+        local.resumedAt = remote.resumedAt
+        local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
+        changed = true
+      }
+
       // Snooze LWW while open
       if (local.status === 'open' && (remote.snoozedUntil ?? 0) > (local.snoozedUntil ?? 0)) {
         local.snoozedUntil = remote.snoozedUntil
@@ -1827,20 +2194,57 @@ export class FeedRuntime {
           local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
           changed = true
 
-          // If a peer Mac recorded an undelivered user reply (because our local agent was busy),
-          // enqueue it here on the owning Mac so the agent gets pinged when it goes idle (even if post is resolved).
-          if (newlyAddedUserReplies.length > 0 && local.authorPane && this.ownsPane(local.authorPane)) {
+          // If a peer Mac recorded an undelivered user reply (because our local agent was busy or offline),
+          // deliver, enqueue, or resume & continue here on the owning Mac (even if post is resolved).
+          if (newlyAddedUserReplies.length > 0 && (local.authorPane || this.canResumePost(local)) && (!local.authorPane || this.ownsPane(local.authorPane))) {
             const latest = newlyAddedUserReplies[newlyAddedUserReplies.length - 1]!
-            const rec = this.ensureAgentFeed(local.authorPane)
-            rec.seen.delete(local.id)
-            rec.nudged.delete(local.id)
+            const target = this.findLiveAgentForPost(local)
+            const recentPane = !target && local.authorPane && this.isRecentlyResumed(local.authorPane) ? local.authorPane : ''
+            const liveState: FP.FeedSessionLiveState = target
+              ? Core.isReady(target.status)
+                ? 'ready'
+                : 'busy'
+              : recentPane
+                ? 'busy'
+                : 'offline'
+            const action = FP.decideFeedSessionAction({
+              intent: 'reply',
+              liveState,
+              hasResumableTarget: this.canResumePost(local),
+            })
             const queueReason = latest.mediaDisplayPath
               ? `user reply on ${latest.mediaIndex && latest.mediaCount ? `${latest.mediaIndex}/${latest.mediaCount} ` : ''}${latest.mediaDisplayPath}`
               : 'user reply'
-            this.enqueueForAgent(local.authorPane, local, 20000, 'urgent', queueReason, true, local.status !== 'open')
-            const ag = this.host.agents().find((a) => a.pane === local.authorPane)
-            if (ag && Core.isReady(ag.status)) {
-              this.deliverIdleNudge(ag, rec)
+            if (action === 'resume') {
+              const choiceOpt = latest.choiceKey ? local.options.find((o) => o.key === latest.choiceKey) : undefined
+              const choicePrefix = latest.choiceKey && choiceOpt ? `[option ${latest.choiceKey}: ${choiceOpt.label}] ` : ''
+              const msg = this.formatUserReplyPrompt(local, latest, choicePrefix)
+              void this.runCoalescedResume(local, msg).then(({res, joinedExisting}) => {
+                if (!res.ok) return
+                const rec = this.ensureAgentFeed(res.pane)
+                if (!joinedExisting) {
+                  latest.delivered = true
+                  rec.queue.delete(local.id)
+                  rec.nudged.add(local.id)
+                  rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
+                  this.bumpRev(true)
+                } else {
+                  rec.seen.delete(local.id)
+                  rec.nudged.delete(local.id)
+                  this.enqueueForAgent(res.pane, local, 20000, 'urgent', queueReason, true, local.status !== 'open')
+                }
+              })
+            } else {
+              const paneTarget = target?.pane || recentPane || local.authorPane
+              if (paneTarget) {
+                const rec = this.ensureAgentFeed(paneTarget)
+                rec.seen.delete(local.id)
+                rec.nudged.delete(local.id)
+                this.enqueueForAgent(paneTarget, local, 20000, 'urgent', queueReason, true, local.status !== 'open')
+                if (action === 'prompt' && target) {
+                  this.deliverIdleNudge(target, rec)
+                }
+              }
             }
           }
         }
@@ -2058,6 +2462,7 @@ export class FeedRuntime {
         authorName: a.name,
         authorKind: a.kind,
         authorProfile: a.profile || undefined,
+        authorSession: a.session || this.host.sessionForPane?.(a.pane) || undefined,
         cwd: a.cwd,
         machine,
         mentions: decision.forUser ? ['user'] : [],

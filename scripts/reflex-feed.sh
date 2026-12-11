@@ -33,12 +33,13 @@ DATA_DIR="${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}"
 SOCK="${REFLEX_FEED_SOCKET:-$DATA_DIR/feed.sock}"
 PANE_ENV="${HC_TERMINAL_ID:-${HERDR_PANE_ID:-}}"
 PROFILE_ENV="${REFLEX_HARNESS_PROFILE:-}"
+SESSION_ENV="${CLAUDE_SESSION_ID:-${REFLEX_SESSION_ID:-}}"
 
-exec python3 - "$CMD" "$SOCK" "$PANE_ENV" "$PROFILE_ENV" "$PWD" "$@" <<'PY'
+exec python3 - "$CMD" "$SOCK" "$PANE_ENV" "$PROFILE_ENV" "$PWD" "$SESSION_ENV" "$@" <<'PY'
 import datetime, json, os, socket, sys
 
-cmd, sock_path, env_pane, env_profile, env_cwd = sys.argv[1:6]
-args = sys.argv[6:]
+cmd, sock_path, env_pane, env_profile, env_cwd, env_session = sys.argv[1:7]
+args = sys.argv[7:]
 
 def usage():
     print(
@@ -86,7 +87,7 @@ if cmd == "post":
         if args[_j] in ("-h", "--help"):
             _post_help = True
             break
-        if args[_j] in ("--body", "-b", "--kind", "-k", "--for", "--mention", "--option", "-o", "--media", "--artifact", "-m", "--tag", "-t", "--thread", "--supersedes", "--pane", "--cwd", "--machine", "--name", "--harness"):
+        if args[_j] in ("--body", "-b", "--kind", "-k", "--for", "--mention", "--option", "-o", "--media", "--artifact", "-m", "--tag", "-t", "--thread", "--supersedes", "--pane", "--cwd", "--machine", "--name", "--harness", "--session"):
             _j += 2
             continue
         _j += 1
@@ -190,13 +191,14 @@ if cmd == "post":
     machine = ""
     author_name = ""
     author_kind, author_profile = parse_profile_kind(env_profile)
+    author_session = env_session
 
     i = 0
     while i < len(args):
         a = args[i]
         if a == "--json":
             as_json = True
-        elif a in ("--body", "-b", "--kind", "-k", "--for", "--mention", "--option", "-o", "--media", "--artifact", "-m", "--tag", "-t", "--thread", "--supersedes", "--pane", "--cwd", "--machine", "--name", "--harness"):
+        elif a in ("--body", "-b", "--kind", "-k", "--for", "--mention", "--option", "-o", "--media", "--artifact", "-m", "--tag", "-t", "--thread", "--supersedes", "--pane", "--cwd", "--machine", "--name", "--harness", "--session"):
             if i + 1 >= len(args):
                 raise SystemExit(f"reflex post: {a} requires a value")
             val = args[i + 1]
@@ -231,6 +233,8 @@ if cmd == "post":
                 author_name = val.strip()
             elif a == "--harness":
                 author_kind = val.strip()
+            elif a == "--session":
+                author_session = val.strip()
         elif a.startswith("-"):
             raise SystemExit(f"reflex post: unknown option {a!r}")
         else:
@@ -261,6 +265,8 @@ if cmd == "post":
         req["authorKind"] = author_kind
     if author_profile:
         req["authorProfile"] = author_profile
+    if author_session:
+        req["authorSession"] = author_session
     if thread_id:
         req["threadId"] = thread_id
     if supersedes:
@@ -294,6 +300,21 @@ if sub == "show":
         print(json.dumps(resp, indent=2))
     else:
         print_post(resp["post"], full=True)
+    sys.exit(0)
+
+if sub == "open":
+    as_json = "--json" in rest
+    ids = [a for a in rest if not a.startswith("-")]
+    if not ids:
+        raise SystemExit("reflex feed open <id>")
+    resp = query({"op": "open", "id": ids[0]})
+    if not resp.get("ok"):
+        raise SystemExit(f"reflex feed open: {resp.get('error', 'failed')}")
+    if as_json:
+        print(json.dumps(resp, indent=2))
+    else:
+        verb = "resumed" if resp.get("resumed") else "live"
+        print(f"{verb}: {resp.get('pane', '')}")
     sys.exit(0)
 
 if sub == "reply":
@@ -362,7 +383,13 @@ if sub == "reply":
     if as_json:
         print(json.dumps(resp, indent=2))
     else:
-        delivered = " (delivered to agent)" if resp.get("delivered") else ""
+        if resp.get("resumed"):
+            pane_note = f" in {resp['pane']}" if resp.get("pane") else ""
+            delivered = f" (resumed session{pane_note} & delivered)"
+        elif resp.get("delivered"):
+            delivered = " (delivered to agent)"
+        else:
+            delivered = ""
         print(f"replied to {post_id}{delivered}")
     sys.exit(0)
 

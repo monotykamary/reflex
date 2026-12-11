@@ -18,7 +18,8 @@ import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
-import {FeedRuntime} from './feed-runtime.ts'
+import * as FP from './feed-policy.ts'
+import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
 import {sameBlockedPrompt} from './gate.ts'
 import {GateRuntime} from './gate-runtime.ts'
@@ -434,6 +435,14 @@ export class Daemon {
       home: cfg.home,
       data: cfg.data,
       agents: () => this.rawAgents,
+      sessionForPane: (pane) => {
+        const live = this.rawAgents.find((a) => a.pane === pane)
+        return live?.session || this.gate.cachedSessionForPane(pane) || ''
+      },
+      isPaneLive: (pane) => this.probePaneLive(pane),
+      isMachineDown: (machine) => this.isMachineDownNow(machine),
+      wakeMachine: (machine, pane) => this.wakeMachineAndRefresh(machine, pane),
+      resumePostSession: (req) => this.resumeFeedPostSession(req),
       peers: () => this.coreMachines,
       syncPeer: (peerName, payloadJson) => this.syncFeedWithPeer(peerName, payloadJson),
       callDecision: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
@@ -576,9 +585,15 @@ export class Daemon {
     }
   }
 
+  isMachineDownNow(machine: string): boolean {
+    if (!machine) return false
+    if (this.lastDownMachines.has(machine) || this.pausedMachines.has(machine)) return true
+    return this.coreMachines.some((c) => c.name === machine && c.state !== 'connected')
+  }
+
   async ensureMachineAwake(machine: string, pane = ''): Promise<void> {
     if (!machine) return
-    if (!this.lastDownMachines.has(machine) && !this.pausedMachines.has(machine)) return
+    if (!this.isMachineDownNow(machine)) return
     const r = await Link.wake(this.cfg.link, machine)
     if (!r.ok) return
     this.pausedMachines.delete(machine)
@@ -592,6 +607,39 @@ export class Daemon {
         await Host.sleep(250)
       }
     }
+  }
+
+  async wakeMachineAndRefresh(machine: string, pane = ''): Promise<boolean> {
+    if (!machine) return false
+    if (!this.isMachineDownNow(machine)) return true
+    await this.ensureMachineAwake(machine, pane)
+    if (this.cfg.backend !== 'herdr' && !isEmpty(this.cfg.core)) {
+      const listed = await Hc.listAgents(this.cfg.core, this.cfg.home)
+      if (listed.ok) {
+        const other = this.rawAgents.filter((a) => !Term.core(a.pane))
+        this.rawAgents = [...listed.v.agents, ...other]
+        this.coreMachines = listed.v.machines
+        this.lastDownMachines = new Set(listed.v.down)
+      }
+    }
+    return !this.isMachineDownNow(machine)
+  }
+
+  async probePaneLive(pane: string): Promise<boolean> {
+    if (!pane) return false
+    if (Term.core(pane) && this.cfg.backend !== 'herdr' && !isEmpty(this.cfg.core)) {
+      const g = await Hc.call(this.cfg.core, 'terminal.get', Js.obj([Js.kv('terminal', Js.str(pane))]), 3000)
+      if (g.ok) {
+        return Js.textAt(g.v, 'state') !== 'finished' && !isEmpty(Hc.kindOf(g.v))
+      }
+      const msg = g.msg.toLowerCase()
+      if (msg.includes('not_found') || msg.includes('not found') || msg.includes('no terminal') || msg.includes('exited') || msg.includes('finished')) {
+        return false
+      }
+      // Transient transport/timeout error: treat as still live so we don't spawn duplicates.
+      return true
+    }
+    return this.rawAgents.some((a) => a.pane === pane)
   }
 
   private republishUi() {
@@ -800,24 +848,114 @@ export class Daemon {
 
   // Attaching to a running background session takes no first prompt: the
   // request is sent once it is up, as to any live session.
-  async resumeOn(c: boolean, id: number, m: string, cwd: string, kind: string, session: string, mode: string, text: string, profile: string): Promise<Res<string>> {
+  async resumePaneOn(
+    c: boolean,
+    id: number,
+    m: string,
+    cwd: string,
+    kind: string,
+    session: string,
+    mode: string,
+    text: string,
+    profile: string,
+  ): Promise<Res<{pane: string; detail: string}>> {
     const args = R.resumeArgs(kind, mode, session)
     if (c) {
       // A resumed (or attached) session keeps its id; a fork's is new and
       // comes to light later (Claude's own session file).
       // (Pinned: it comes back in the profile it was saved in, your own included.)
-      if (mode !== 'attach') return this.coreRun(id, m, cwd, kind, mode === 'fork' ? '' : session, args, text, profile, true)
+      if (mode !== 'attach') {
+        const name = agentName(id, Host.randomU32())
+        const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, mode === 'fork' ? '' : session, args, text, profile, true, this.cfg.home)
+        if (!a.ok) return a
+        await this.recordUse(!isEmpty(trim(text)), cwd)
+        return Js.done({pane: a.v, detail: 'started ' + name + ' in ' + a.v})
+      }
       const name = agentName(id, Host.randomU32())
       const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, '', profile, true, this.cfg.home)
       if (!a.ok) return a
-      return this.resumed(isEmpty(text), this.cfg.core, m, cwd, name, a.v, text, Js.done(Js.NULL))
+      const res = await this.resumed(isEmpty(text), this.cfg.core, m, cwd, name, a.v, text, Js.done(Js.NULL))
+      return res.ok ? Js.done({pane: a.v, detail: res.v}) : res
     }
     const sock = Herdr.atOf(this.cfg.sock, machinesDir(this.cfg), m)
     const w = await Herdr.newWorkspace(sock, Ix.pathOn(cwd), Core.baseName(cwd))
     if (!w.ok) return w
     const name = agentName(id, Host.randomU32())
     const st = await Herdr.startAgentArgs(sock, name, kind, w.v, args)
-    return this.resumed(isEmpty(text), sock, m, cwd, name, w.v, text, st)
+    const res = await this.resumed(isEmpty(text), sock, m, cwd, name, w.v, text, st)
+    return res.ok ? Js.done({pane: Term.paneOn(m, w.v), detail: res.v}) : res
+  }
+
+  async resumeOn(c: boolean, id: number, m: string, cwd: string, kind: string, session: string, mode: string, text: string, profile: string): Promise<Res<string>> {
+    const r = await this.resumePaneOn(c, id, m, cwd, kind, session, mode, text, profile)
+    return r.ok ? Js.done(r.v.detail) : r
+  }
+
+  async resumeFeedPostSession(req: ResumePostSessionRequest): Promise<ResumePostSessionResult> {
+    const kind = req.authorKind.trim().toLowerCase()
+    const rawPath = Ix.pathOn(req.cwd).trim()
+    if (!FP.isResumableFeedHarness(kind) || !rawPath) {
+      return {ok: false, error: `cannot resume ${req.authorKind || 'session'} without a resumable harness and folder`}
+    }
+    const m = req.machine || Herdr.machine(req.authorPane) || Ix.machineOf(req.cwd)
+    const place = m ? `${m}:${rawPath}` : rawPath
+    const normPath = (p: string) => p.replace(/^\/private\/tmp(\/|$)/, '/tmp$1').replace(/\/+$/, '')
+
+    // Check stopped terminals in herdr-core (lost to restart/crash) and saved sessions.tsv.
+    let stoppedPaneToClose = ''
+    let stoppedSession = ''
+    if (req.authorPane && this.cfg.backend !== 'herdr' && !isEmpty(this.cfg.core)) {
+      try {
+        const rawStopped = await Hc.listStopped(this.cfg.core, this.activeRestartingPanes())
+        const parsed = JSON.parse(rawStopped) as {ok?: boolean; stopped?: Array<{pane?: string; session?: string}>}
+        const st = parsed.stopped?.find((x) => x.pane === req.authorPane)
+        if (st) {
+          stoppedPaneToClose = st.pane || ''
+          stoppedSession = (st.session || '').trim()
+        }
+      } catch {}
+    }
+
+    const pasts = await this.readPasts().catch(() => [] as P.Past[])
+    let session = (req.authorSession || stoppedSession || '').trim()
+    let mode = 'resume'
+
+    const modeForPast = (p: P.Past): string => (p.state === 'running' ? 'attach' : p.state === 'elsewhere' ? 'fork' : 'resume')
+
+    if (session) {
+      const matched = pasts.find((p) => p.agent === kind && Ix.machineOf(p.cwd) === m && Hc.sameSession(p.id, session))
+      if (matched) mode = modeForPast(matched)
+    } else {
+      const wantPath = normPath(rawPath)
+      const candidates = pasts.filter(
+        (p) => p.agent === kind && Ix.machineOf(p.cwd) === m && normPath(Ix.pathOn(p.cwd)) === wantPath,
+      )
+      const exactProfile = candidates.find((p) => (p.profile || '') === (req.authorProfile || ''))
+      const best = exactProfile ?? candidates[0]
+      if (best) {
+        session = best.id
+        mode = modeForPast(best)
+      } else if (kind !== 'amp') {
+        mode = 'continue'
+      } else {
+        return {ok: false, error: 'no saved amp thread id to resume'}
+      }
+    }
+
+    await this.ensureMachineAwake(m)
+    const id = (Host.randomU32() % 90000) + 10000
+    const r = await this.resumePaneOn(await this.useCore(m), id, m, place, kind, session, mode, req.promptText, req.authorProfile)
+    if (!r.ok) return {ok: false, error: r.msg}
+
+    if (stoppedPaneToClose) {
+      void Term.closePane(at(this.cfg, stoppedPaneToClose), Term.bare(stoppedPaneToClose)).catch(() => {})
+    }
+    if (!isEmpty(trim(req.promptText))) {
+      this.gate.noteUserTurn(r.v.pane, req.promptText)
+      this.noteAction(r.v.pane)
+    }
+    this.wakePoller(true)
+    return {ok: true, pane: r.v.pane, ...(session ? {session} : {})}
   }
 
   async perform(id: number, label: string, a: Action): Promise<Res<string>> {
@@ -1655,6 +1793,10 @@ export class Daemon {
         const res = await this.feed.handleSocketRequest({...parsed, op: 'post'})
         return ok(JSON.stringify(res))
       }
+      case '/api/feed/open': {
+        const res = await this.feed.openPostSession(t('id'))
+        return ok(JSON.stringify(res))
+      }
       case '/api/feed/reply': {
         let parsed: Record<string, unknown> = {}
         try {
@@ -1669,9 +1811,10 @@ export class Daemon {
         const images: string[] = []
         for (const p of rawImages) {
           // If the reply targets an agent on a remote machine and the attached image is
-          // a local upload (e.g. from Web/Mobile /api/upload), copy it to that machine so
-          // the remote agent can read the image path natively.
+          // a local upload (e.g. from Web/Mobile /api/upload), wake the machine if paused
+          // and copy it there so the remote agent can read the image path natively.
           if (existingPost?.machine && !parsed.imagesOnTarget && existsSync(p)) {
+            await this.ensureMachineAwake(existingPost.machine)
             const copied = await this.copyLocalImageToMachine(p, existingPost.machine)
             images.push(copied ?? p)
           } else {
@@ -2286,6 +2429,7 @@ const ENDPOINTS = new Set([
   '/api/decision/ping',
   '/api/feed',
   '/api/feed/post',
+  '/api/feed/open',
   '/api/feed/reply',
   '/api/feed/resolve',
   '/api/feed/dismiss',

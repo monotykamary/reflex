@@ -3973,6 +3973,12 @@ html.feed-mode #feedTop {
   display: grid;
   place-items: center;
 }
+.reel-open-pip.resume {
+  background: #f09424;
+}
+.reel-rbtn.avatar.opening .reel-ricon {
+  opacity: 0.65;
+}
 
 .reel-rbdg {
   position: absolute;
