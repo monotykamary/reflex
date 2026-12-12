@@ -3,14 +3,21 @@ import Foundation
 extension ItemInfo {
     var isActionableAsk: Bool { kind == "ask" && !options.isEmpty }
 
+    var isQueuedCodexQuestion: Bool {
+        isActionableAsk && options.count == 1 && options.first?.action.key == "shift-left"
+    }
+
     // Focusing a terminal acknowledges passive notices, never a pending choice.
     func clearsOnFocus(of focusedPane: String) -> Bool {
         !focusedPane.isEmpty && pane == focusedPane && kind != "route" && !isActionableAsk
     }
 
     // Redraws and edits can generate new item IDs for the same prompt.
-    func shouldSurface(seen: Set<Int>, lastAsked: Date?, now: Date) -> Bool {
-        isActionableAsk && !seen.contains(id) && now.timeIntervalSince(lastAsked ?? .distantPast) > 10
+    func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
+        guard isActionableAsk else { return false }
+        // A queue can already be present when Reflex restarts mid-turn.
+        guard let seen else { return isQueuedCodexQuestion }
+        return !seen.contains(id) && (isQueuedCodexQuestion || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }
 }
 
@@ -74,7 +81,7 @@ final class Asks: ObservableObject {
     func load(_ item: ItemInfo, agent: AgentInfo?) async {
         // A pane with no question any more: its last one is not shown again.
         forget(keeping: Set(Store.shared.state.inbox.filter { $0.kind == "ask" }.map(\.pane)))
-        if detail[item.pane]?.item == item.id { return }
+        if item.isQueuedCodexQuestion || detail[item.pane]?.item == item.id { return }
         let screen = await Client.local.pane(item.pane, lines: 30)
         var url: URL?
         if let a = agent, a.kind == "claude", !a.session.isEmpty {

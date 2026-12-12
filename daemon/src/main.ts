@@ -975,7 +975,8 @@ export class Daemon {
         // into the composer or a different question after this one closes.
         if (a.expectedQuestion) {
           const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
-          if (!live.ok || Core.codexQuestion(live.v, a.pane)?.body !== a.expectedQuestion)
+          const parse = a.key === 'shift-left' ? Core.queuedCodexQuestion : Core.codexQuestion
+          if (!live.ok || parse(live.v, a.pane)?.body !== a.expectedQuestion)
             return Js.fail(1, 'Codex question is no longer active')
         }
         this.noteAction(a.pane)

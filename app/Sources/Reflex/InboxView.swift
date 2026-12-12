@@ -264,7 +264,7 @@ struct InboxView: View {
             LivePromptReelCard(
                 item: item,
                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }) ?? "",
-                reply: reply(item),
+                reply: item.isQueuedCodexQuestion ? item.body : reply(item),
                 now: nowMs,
                 pending: store.state.pending.first { $0.item == item.id },
                 answer: { store.answer(item: item, key: $0) },
@@ -545,7 +545,9 @@ struct InboxView: View {
                 }
             }
         case "r":
-            if case .post(let p) = currentReel {
+            if case .live(let item) = currentReel, item.isQueuedCodexQuestion {
+                store.answer(item: item, key: "r")
+            } else if case .post(let p) = currentReel {
                 if model.hudHidden {
                     withAnimation(Motion.micro) { model.hudHidden = false }
                 }

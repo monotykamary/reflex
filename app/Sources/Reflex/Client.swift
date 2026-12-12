@@ -971,23 +971,21 @@ final class Store: ObservableObject {
 
         let ids = Set(next.inbox.map(\.id))
         let now = Date()
-        defer {
-            for i in next.inbox where i.isActionableAsk { askedAt[i.pane] = now }
-            askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 60 }
-        }
-        if let seen = seenItems {
-            if let fresh = next.inbox.first(where: { $0.shouldSurface(seen: seen, lastAsked: askedAt[$0.pane], now: now) }) {
-                peek = fresh
-                peekClear?.cancel()
-                peekClear = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(6))
-                    if !Task.isCancelled { self?.peek = nil }
-                }
+        if let fresh = next.inbox.first(where: { $0.shouldSurface(seen: seenItems, lastAsked: askedAt[$0.pane], now: now) }) {
+            peek = fresh
+            peekClear?.cancel()
+            peekClear = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { self?.peek = nil }
             }
-            seenItems = seen.union(ids)
-        } else {
-            seenItems = ids
         }
+        seenItems = seenItems?.union(ids) ?? ids
+        // Review opens the actual menu. Give that menu its own popup even
+        // when the user clicked near the end of the queue card's six seconds.
+        for i in next.inbox where i.isActionableAsk {
+            askedAt[i.pane] = i.isQueuedCodexQuestion ? nil : now
+        }
+        askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 60 }
         if let p = peek, !ids.contains(p.id) { peek = nil }
     }
 

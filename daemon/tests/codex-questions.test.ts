@@ -18,8 +18,37 @@ const screen = `• Working (14m 12s · esc to interrupt)
 
   enter submit   ^] skip   ⇧⇥ main prompt
 `
+const queue = `• Working (25s • esc to interrupt)
+
+• Queued follow-up inputs
+  ? 2 questions · 12s
+    ⇧← to answer
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra default · ~/project
+  ← for agents · ? for shortcuts`
+
 const agent: Agent = {pane: 't1', name: '', kind: 'codex', status: 'working', cwd: '/w', title: '', seq: 3, session: '', screen, parent: '', profile: ''}
 const poll = (s: State, a: Agent) => Core.step(s, {m: 'polled', agents: [a], ok: true}).state
+
+test('queued questions offer review once, then become answerable without a duplicate card', () => {
+  const queued = poll(emptyState(0), {...agent, screen: queue})
+  const review = queued.inbox[0]!
+  expect(review.body).toBe('Codex has 2 questions for you.')
+  expect(review.opts.map(o => o.key)).toEqual(['r'])
+  expect(poll(queued, {...agent, screen: queue.replace('12s', '1m 3s')}).inbox).toEqual(queued.inbox)
+  const single = poll(queued, {...agent, screen: queue.replace('2 questions · 12s', '1 question')})
+  expect(single.inbox.map(i => i.body)).toEqual(['Codex has a question for you.'])
+  const expanded = poll(single, agent)
+  expect(expanded.inbox).toHaveLength(1)
+  expect(expanded.inbox[0]!.opts.map(o => o.key)).toEqual(['1', '2', '3'])
+  expect(poll(queued, {...agent, screen: 'Working'}).inbox).toEqual([])
+  expect(poll(emptyState(0), {...agent, kind: 'pi', screen: queue}).inbox).toEqual([])
+  for (const text of [queue.replace('⇧←', '⇧→'), queue.replace('›', ' '), queue.replace('• Queued', 'Queued'), queue + '\n' + screen]) {
+    expect(Core.queuedCodexQuestion(text, 't1')).toBeUndefined()
+  }
+})
 
 test('working Codex asks once, replaces identical choices for a new question and still reports completion', () => {
   const first = poll(poll(emptyState(0), {...agent, screen: ''}), agent)
@@ -77,6 +106,12 @@ test('read only the visible Codex pane and recheck the question before sending a
     visible = screen
     expect((await daemon.perform(2, '', action)).ok).toBe(true)
     expect(presses).toEqual([{terminal: 't1', keys: ['2']}])
+    const review = poll(emptyState(0), {...agent, screen: queue}).inbox[0]!.opts[0]!.action
+    expect((await daemon.perform(3, '', review)).ok).toBe(false)
+    visible = queue
+    expect((await daemon.perform(4, '', action)).ok).toBe(false)
+    expect((await daemon.perform(5, '', review)).ok).toBe(true)
+    expect(presses).toEqual([{terminal: 't1', keys: ['2']}, {terminal: 't1', keys: ['shift+left']}])
   } finally {
     daemon.close()
     server.close()

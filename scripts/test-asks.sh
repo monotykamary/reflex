@@ -124,6 +124,12 @@ check(ItemInfo(kind: "ready").clearsOnFocus(of: "t1"), "kept completion notice")
 check(!ItemInfo(kind: "ready").clearsOnFocus(of: "t2"), "cleared another pane")
 check(!ItemInfo().shouldSurface(seen: [], lastAsked: nil, now: now), "popup without options")
 
+let queued = ItemInfo(options: [OptionInfo(key: "r", label: "Review question", action: ActionInfo(key: "shift-left"))])
+check(queued.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost queue on restart")
+check(!approval.shouldSurface(seen: nil, lastAsked: nil, now: now), "replayed ordinary alert")
+check(queued.shouldSurface(seen: [], lastAsked: now, now: now), "queue hidden by redraw delay")
+check(!queued.shouldSurface(seen: [queued.id], lastAsked: now, now: now), "duplicate queue popup")
+
 // 1. agy command permission with earlier numbered prose in scrollback
 let agyScreen = """
 Why option B loses badly on cost
