@@ -11,6 +11,7 @@ import {
   summarizeTurnTitle,
 } from '../src/feed-decision.ts'
 import * as FP from '../src/feed-policy.ts'
+import {readCodexFinalAnswer} from '../src/context.ts'
 import {cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
 import * as Host from '../src/host.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
@@ -248,6 +249,59 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     runtimes.push(rt2)
     expect(rt2.findPost(post.id)?.status).toBe('resolved')
     expect(rt2.findPost(post.id)?.replies).toHaveLength(1)
+  })
+
+  test('Codex passive cards preserve original Markdown instead of terminal tool logs and flattened tables', async () => {
+    const home = mkTmp()
+    const session = crypto.randomUUID()
+    const dir = join(home, '.reflex', 'profiles', 'codex', 'work', 'codex', 'sessions', '2026', '12', '12')
+    mkdirSync(dir, {recursive: true})
+    const answer = [
+      '**Verified on all four Reflex machines.**',
+      '',
+      '| Machine | Prompt loaded | Content matches |',
+      '|---|---|---|',
+      '| MacBook Air | ✅ | ✅ |',
+      '| workbench | ✅ | ✅ |',
+      '',
+      'Should we keep `AGENTS.md` on all four machines?',
+    ].join('\n')
+    writeFileSync(join(dir, 'rollout-' + session + '.jsonl'), JSON.stringify({
+      timestamp: new Date().toISOString(), type: 'event_msg', payload: {type: 'task_complete', last_agent_message: answer},
+    }))
+    const a = mkAgent({pane: 't1', kind: 'codex', profile: 'work', session})
+    const rt = new FeedRuntime({
+      home, data: home, agents: () => [a], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+    })
+    runtimes.push(rt)
+    rt.onPolled([a])
+    rt.onPolled([{...a, status: 'idle', screen: '• Ran hc exec --on workbench\n• Verified on all four Reflex machines.\nMachine   Prompt loaded   Content matches\nWorked for 2m 25s'}])
+    for (let i = 0; i < 50 && !rt.userFeedSnapshot().forYou.length; i++) await Bun.sleep(10)
+    const post = rt.userFeedSnapshot().forYou[0]
+    expect(post?.body).toBe(answer)
+    expect(post?.title).toBe('Should we keep AGENTS.md on all four machines?')
+  })
+
+  test('Codex final answers require the right session and a recent, finished turn', async () => {
+    const home = mkTmp()
+    const session = crypto.randomUUID()
+    const dir = join(home, '.codex', 'sessions')
+    mkdirSync(dir, {recursive: true})
+    const now = Date.now()
+    const timestamp = new Date(now).toISOString()
+    const final = JSON.stringify({timestamp, type: 'response_item', payload: {
+      type: 'message', role: 'assistant', phase: 'final_answer', content: [{type: 'output_text', text: '**Done**'}],
+    }})
+    const path = join(dir, 'rollout-' + session + '.jsonl')
+    writeFileSync(path, final)
+    expect(await readCodexFinalAnswer(home, '', session, now)).toBe('**Done**')
+    expect(await readCodexFinalAnswer(home, '', '', now)).toBeNull()
+    expect(await readCodexFinalAnswer(home, '', crypto.randomUUID(), now)).toBeNull()
+    expect(await readCodexFinalAnswer(home, '', session, now + 180_000)).toBeNull()
+    for (const payload of [{type: 'task_started'}, {type: 'turn_aborted'}, {type: 'agent_message', phase: 'commentary', message: 'working'}]) {
+      writeFileSync(path, final + '\n' + JSON.stringify({timestamp, type: 'event_msg', payload}))
+      expect(await readCodexFinalAnswer(home, '', session, now)).toBeNull()
+    }
   })
 
   test('passive extraction captures unresolved turns non-duplicatively and explicit post supersedes passive', async () => {
