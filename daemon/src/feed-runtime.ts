@@ -17,6 +17,7 @@ import {createServer, type Server, type Socket} from 'node:net'
 import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
+import {readCodexFinalAnswer} from './context.ts'
 import * as Core from './core.ts'
 import {
   buildFeedScoreRequest,
@@ -2979,27 +2980,31 @@ export class FeedRuntime {
     if (/For You feed is clear\.|This alert still shows nothing for me to read/i.test(a.screen.slice(-900))) {
       return
     }
-    const turnText = cleanTurnBody(a.screen)
-    if (turnText.length < 28) return
-    const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)
-    const sameTurnSig = sig === rec.lastTurnSig
-    if (hasRecentExplicitPost || sameTurnSig) return
-
-    const machine = paneMachine(a.pane)
-    const project = projectNameForCwd(a.cwd, machine)
-    const rawMedia = FP.extractMediaPaths(turnText, a.cwd, machine, [], this.host.home)
-    const media = filterExtractedMedia(rawMedia, [], a.cwd, machine, this.host.home)
-
-    const existingOpen = this.posts.filter(
-      (p) => p.status === 'open' && (p.authorPane === a.pane || (project && p.project === project && now - p.at < 30 * 60_000)),
-    )
-    const mediaPaths = media.map((m) => m.path)
-    const tokenDuplicate = existingOpen.some((p) =>
-      FP.isContentDuplicate(`${p.title}\n${p.body}`, turnText, p.media.map((m) => m.path), mediaPaths),
-    )
-
+    if (hasRecentExplicitPost) return
     this.inFlightPassive.add(a.pane)
     try {
+      const machine = paneMachine(a.pane)
+      const session = a.session || this.host.sessionForPane?.(a.pane) || ''
+      const markdown = a.kind === 'codex' && !machine && session
+        ? await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
+        : null
+      const turnText = markdown ?? cleanTurnBody(a.screen)
+      if (turnText.length < 28) return
+      const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)
+      if (sig === rec.lastTurnSig) return
+
+      const project = projectNameForCwd(a.cwd, machine)
+      const rawMedia = FP.extractMediaPaths(turnText, a.cwd, machine, [], this.host.home)
+      const media = filterExtractedMedia(rawMedia, [], a.cwd, machine, this.host.home)
+
+      const existingOpen = this.posts.filter(
+        (p) => p.status === 'open' && (p.authorPane === a.pane || (project && p.project === project && now - p.at < 30 * 60_000)),
+      )
+      const mediaPaths = media.map((m) => m.path)
+      const tokenDuplicate = existingOpen.some((p) =>
+        FP.isContentDuplicate(`${p.title}\n${p.body}`, turnText, p.media.map((m) => m.path), mediaPaths),
+      )
+
       let judgments = passiveHeuristicJudgments(turnText, media, tokenDuplicate)
       // Cheap local pre-filter + per-pane cooldown: never burn Decisions API calls
       // on routine finished turns ("Tests passed", "Watcher re-armed", etc.) that
@@ -3043,7 +3048,8 @@ export class FeedRuntime {
 
       if (!decision.create) return
 
-      const cleanedBody = clipTurnBodyTail(turnText, 1600)
+      // Terminal clipping removes short first lines and can orphan table rows.
+      const cleanedBody = markdown ? markdown.slice(0, 16_000) : clipTurnBodyTail(turnText, 1600)
       await this.createPost({
         title: summarizeTurnTitle(cleanedBody || turnText, project, decision.kind, media),
         body: cleanedBody,
@@ -3053,7 +3059,7 @@ export class FeedRuntime {
         authorName: a.name,
         authorKind: a.kind,
         authorProfile: a.profile || undefined,
-        authorSession: a.session || this.host.sessionForPane?.(a.pane) || undefined,
+        authorSession: session || undefined,
         cwd: a.cwd,
         machine,
         mentions: decision.forUser ? ['user'] : [],

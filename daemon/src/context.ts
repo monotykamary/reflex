@@ -1045,6 +1045,35 @@ function codexAssistantText(row: Record<string, unknown>): string | null {
   return null
 }
 
+// Feed cards need the original Markdown. Never guess the session by cwd here:
+// several Codex panes can finish in the same checkout at once.
+export async function readCodexFinalAnswer(home: string, profile: string, session: string, now: number): Promise<string | null> {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(session)) return null
+  const path = await findCodexTranscript(home, profile, session, '')
+  if (!path || !path.endsWith(session + '.jsonl')) return null
+  const tail = await readTail(path)
+  if (!tail) return null
+
+  // A cached pane id can outlive its session. Only accept a recent final
+  // answer, and never walk back through an unfinished or aborted turn.
+  for (const row of parseJsonLines(tail).reverse()) {
+    const p = row.payload as Record<string, unknown> | undefined
+    if (!p) continue
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+    if (!Number.isFinite(at) || Math.abs(now - at) > 120_000) return null
+    if (row.type === 'event_msg') {
+      if (p.type === 'task_complete') {
+        return typeof p.last_agent_message === 'string' ? p.last_agent_message.trim() || null : null
+      }
+      if (p.type === 'task_started' || p.type === 'turn_aborted' || p.type === 'user_message') return null
+    }
+    if (row.type === 'response_item' || (row.type === 'event_msg' && p.type === 'agent_message')) {
+      return p.phase === 'final_answer' ? codexAssistantText(row) : null
+    }
+  }
+  return null
+}
+
 function parseCodexQuestionOutput(questionsById: Map<string, string>, rawOutput: unknown): string[] {
   const parsed = parseJsonValue(rawOutput)
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
