@@ -281,8 +281,24 @@ export function codexQuestion(screen: string, pane: string) {
   return {body, opts}
 }
 
+// Before the menu has focus Codex shows only a count and a navigation
+// shortcut. Ignore the changing timer and require the live composer below it.
+export function queuedCodexQuestion(screen: string, pane: string) {
+  if (!screen.includes('⇧← to answer')) return
+  const rows = lines(screen.trimEnd()).map(s => s.trim()).filter(Boolean)
+  const start = rows.lastIndexOf('• Queued follow-up inputs')
+  if (start < 0 || rows.length - start > 9 || rows[start + 2] !== '⇧← to answer' || !/^›(?:\s|$)/.test(rows[start + 3] ?? '')) return
+  const count = /^\? ([1-9]\d*) questions?(?: · (?:\d+[hms] ?)+)?$/.exec(rows[start + 1] ?? '')?.[1]
+  if (!count) return
+  const body = count === '1' ? 'Codex has a question for you.' : `Codex has ${count} questions for you.`
+  // A distinct shortcut prevents a stale Review click from choosing option 1.
+  const opts: Opt[] = [{key: 'r', label: count === '1' ? 'Review question' : 'Review questions',
+    action: {type: 'press', pane, key: 'shift-left', expectedQuestion: body}}]
+  return {body, opts}
+}
+
 export const probesCodex = (a: Agent) => a.kind === 'codex' && isWorking(a.status)
-const asyncAsk = (a: Agent) => probesCodex(a) ? codexQuestion(a.screen, a.pane) : undefined
+const asyncAsk = (a: Agent) => probesCodex(a) ? codexQuestion(a.screen, a.pane) ?? queuedCodexQuestion(a.screen, a.pane) : undefined
 
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
 // prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.

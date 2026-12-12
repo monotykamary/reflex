@@ -376,7 +376,13 @@ final class EdgeReveal {
 
     /// A new question: open the rail where it is anchored, like a notification.
     func surface() {
-        guard enabled(), !RailModel.shared.visible, let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) else { return }
+        guard enabled() else { return }
+        // The choices may replace a Review card just before its hold expires.
+        if RailModel.shared.visible {
+            holdUntil = max(holdUntil, now + 6)
+            return
+        }
+        guard let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) else { return }
         show(on: s, y: y, hold: 6)
     }
 }
