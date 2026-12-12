@@ -1,5 +1,19 @@
 import Foundation
 
+extension ItemInfo {
+    var isActionableAsk: Bool { kind == "ask" && !options.isEmpty }
+
+    // Focusing a terminal acknowledges passive notices, never a pending choice.
+    func clearsOnFocus(of focusedPane: String) -> Bool {
+        !focusedPane.isEmpty && pane == focusedPane && kind != "route" && !isActionableAsk
+    }
+
+    // Redraws and edits can generate new item IDs for the same prompt.
+    func shouldSurface(seen: Set<Int>, lastAsked: Date?, now: Date) -> Bool {
+        isActionableAsk && !seen.contains(id) && now.timeIntervalSince(lastAsked ?? .distantPast) > 10
+    }
+}
+
 // What a blocked agent is asking, for the question card. Claude writes the
 // call it is waiting on (AskUserQuestion, or a tool that needs your OK) to its
 // session file before it asks, so the card reads the whole question, each

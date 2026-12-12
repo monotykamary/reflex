@@ -512,7 +512,7 @@ final class Store: ObservableObject {
             // `herdr`: whether your agents can be reached (herdr-core, or herdr).
             // Without herdr-core installed, sessions start in herdr: keep it up.
             if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
-            // Whatever arrives for the session you are looking at, you have seen.
+            // Acknowledge passive notices for the focused session.
             if let pane = watching() { seen(pane) }
             if !connected { connected = true }
         } catch {
@@ -970,20 +970,13 @@ final class Store: ObservableObject {
         lastPending = next.pending
 
         let ids = Set(next.inbox.map(\.id))
-        // A question already on screen comes back as a new item whenever its
-        // choices change, and typing an answer into its free-text row changes
-        // them each keystroke. Only a pane's first question in a while, from
-        // a session you are not typing in, surfaces at the edge.
-        let now = Date(), front = watching()
-        let quiet = { (i: ItemInfo) in
-            i.pane != front && now.timeIntervalSince(self.askedAt[i.pane] ?? .distantPast) > 10
-        }
+        let now = Date()
         defer {
-            for i in next.inbox where i.kind == "ask" && !i.options.isEmpty { askedAt[i.pane] = now }
+            for i in next.inbox where i.isActionableAsk { askedAt[i.pane] = now }
             askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 60 }
         }
         if let seen = seenItems {
-            if let fresh = next.inbox.first(where: { !seen.contains($0.id) && $0.kind == "ask" && !$0.options.isEmpty && quiet($0) }) {
+            if let fresh = next.inbox.first(where: { $0.shouldSurface(seen: seen, lastAsked: askedAt[$0.pane], now: now) }) {
                 peek = fresh
                 peekClear?.cancel()
                 peekClear = Task { [weak self] in
@@ -1001,17 +994,12 @@ final class Store: ObservableObject {
     /// The session whose terminal has the keys, if any (set by the app).
     var watching: () -> String? = { nil }
 
-    private func clears(_ item: ItemInfo, _ pane: String) -> Bool {
-        !pane.isEmpty && item.pane == pane && item.kind != "route"
-    }
-
-    /// You opened this session: its notifications are read. (Jev's routing
-    /// questions are not the session's, and stay. While a paused sandbox is
-    /// still down or resuming, keep its inbox items until it is actually back.)
+    /// Keep questions available in the rail and Inbox, and leave a paused
+    /// sandbox's notices alone until it is actually back.
     func seen(_ pane: String) {
         let m = Machines.machine(of: pane)
         if !m.isEmpty, BoatLifetime.shared.isDown(m) || BoatLifetime.shared.resuming.contains(m) { return }
-        let ids = state.inbox.filter { clears($0, pane) }.map(\.id)
+        let ids = state.inbox.filter { $0.clearsOnFocus(of: pane) }.map(\.id)
         dismiss(ids)
     }
 
