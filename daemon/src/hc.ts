@@ -397,9 +397,13 @@ export function uuid(a: number, b: number, c: number, d: number): string {
   return s.slice(0, 8) + '-' + s.slice(8, 12) + '-4' + s.slice(13, 16) + '-8' + s.slice(17, 20) + '-' + s.slice(20, 32)
 }
 
-// Codex runs its commands in a shared daemon unless told not to (outside
-// this terminal, unseen), and inline mode preserves scrollback + optimistic typing.
-const cmdOf = (kind: string) => (kind === 'codex' ? ['codex', '--no-daemon', '--no-alt-screen'] : [kind])
+// A shared Codex daemon can still own the thread after its TUI closes.
+// Let resume (including --last) reconnect to it. Keep new sessions local
+// to the terminal so Reflex can observe their commands.
+function cmdOf(kind: string, args: string[]): string[] {
+  if (kind !== 'codex') return [kind]
+  return args[0] === 'resume' ? ['codex', '--no-alt-screen'] : ['codex', '--no-daemon', '--no-alt-screen']
+}
 
 // A first prompt on the command line. agy (1.5) takes one only after -i
 // (--prompt-interactive) and refuses a bare one, leaving a shell behind.
@@ -407,7 +411,7 @@ const promptOf = (kind: string, text: string): string[] => (isEmpty(trim(text)) 
 
 // The agent's command line: its command, how to bring its session back (or
 // the id to start one with), then the request as its first prompt.
-export const argv = (kind: string, args: string[], text: string): string[] => [...cmdOf(kind), ...args, ...promptOf(kind, text)]
+export const argv = (kind: string, args: string[], text: string): string[] => [...cmdOf(kind, args), ...args, ...promptOf(kind, text)]
 
 // Through the profile runner where the machine has one (`reflex profile run
 // SPEC ARGS...`: the profile named, or for a bare kind that machine's default
