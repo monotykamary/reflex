@@ -47,17 +47,6 @@ test('a launch goes through the profile runner, labelled with its profile', () =
   expect(argv.slice(4)).toEqual(['sh', '-c', Hc.PROFILE_RUNNER, 'claude[tom]', '--session-id', 's1', 'hi'])
   expect(Js.textOf(Js.path(['labels', 'reflex.kind'], run))).toBe('claude')
   expect(Js.textOf(Js.path(['labels', 'reflex.profile'], run))).toBe('tom')
-  // A bare kind: the machine's default profile for it, if any; codex keeps its flags.
-  expect(Hc.profiled('codex', '', Hc.argv('codex', ['resume', 'x'], ''))).toEqual([
-    'sh',
-    '-c',
-    Hc.PROFILE_RUNNER,
-    'codex',
-    '--no-daemon',
-    '--no-alt-screen',
-    'resume',
-    'x',
-  ])
   // agy takes its first prompt only after -i; a bare one is refused.
   expect(Hc.argv('agy', [], 'hi')).toEqual(['agy', '-i', 'hi'])
   expect(Hc.argv('agy', ['--conversation', 'c1'], 'hi')).toEqual(['agy', '--conversation', 'c1', '-i', 'hi'])
@@ -71,6 +60,17 @@ test('a launch goes through the profile runner, labelled with its profile', () =
   const far = Js.asList(Js.get(json(Hc.pRun('/bin/zsh', 'n', 'box', '/w', 'pi', '', Hc.profiled('pi', 'ann', ['pi']), 'ann')), 'argv')).map(Js.textOf)
   expect(far.slice(0, 2)).toEqual(['sh', '-c'])
   expect(far.slice(4)).toEqual(['sh', '-c', Hc.PROFILE_RUNNER, 'pi[ann]'])
+})
+
+test('Codex resumes can reuse the shared writer while new sessions stay in the terminal', () => {
+  const args = R.resumeArgs('codex', 'resume', 'x')
+  expect(Hc.profiled('codex', 'tom', Hc.argv('codex', args, 'go on'), true)).toEqual([
+    'sh', '-c', Hc.PROFILE_RUNNER, 'codex[tom]', '--no-alt-screen', 'resume', 'x', 'go on',
+  ])
+  expect(Hc.argv('codex', R.resumeArgs('codex', 'continue', ''), '')).toEqual(['codex', '--no-alt-screen', 'resume', '--last'])
+  expect(Hc.profiled('codex', '', Hc.argv('codex', [], 'resume'))).toEqual([
+    'sh', '-c', Hc.PROFILE_RUNNER, 'codex', '--no-daemon', '--no-alt-screen', 'resume',
+  ])
 })
 
 test('the runner: reflex profile run SPEC ARGS where reflex is, else the harness itself', async () => {
