@@ -112,6 +112,18 @@ func makeItem(_ opts: [(String, String)], body: String = "") -> ItemInfo {
     ItemInfo(body: body, options: opts.map { OptionInfo(key: $0.0, label: $0.1) })
 }
 
+// A focused Codex terminal still gets a card and retains it across refreshes.
+let approval = makeItem([("1", "Yes, proceed (y)"), ("2", "No (esc)")])
+let now = Date()
+check(!approval.clearsOnFocus(of: approval.pane), "focus dismissed a live approval")
+check(approval.shouldSurface(seen: [], lastAsked: nil, now: now), "missing approval popup")
+check(!approval.shouldSurface(seen: [approval.id], lastAsked: nil, now: now), "repeat popup")
+check(!approval.shouldSurface(seen: [], lastAsked: now, now: now), "redraw popup")
+check(!ItemInfo(kind: "route").clearsOnFocus(of: "t1"), "dismissed routing question")
+check(ItemInfo(kind: "ready").clearsOnFocus(of: "t1"), "kept completion notice")
+check(!ItemInfo(kind: "ready").clearsOnFocus(of: "t2"), "cleared another pane")
+check(!ItemInfo().shouldSurface(seen: [], lastAsked: nil, now: now), "popup without options")
+
 // 1. agy command permission with earlier numbered prose in scrollback
 let agyScreen = """
 Why option B loses badly on cost
