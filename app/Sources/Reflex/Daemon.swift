@@ -242,7 +242,10 @@ final class Daemon: ObservableObject {
             p.standardError = h
         }
         p.terminationHandler = { [weak self] proc in
-            Task { @MainActor in self?.exited(proc.terminationStatus) }
+            Task { @MainActor in
+                guard let self, self.process === proc else { return }
+                self.exited(proc.terminationStatus)
+            }
         }
         do {
             try p.run()

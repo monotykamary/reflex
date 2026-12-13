@@ -38,12 +38,13 @@ parts = [
     "enum Machines {\n    " + extract_func(src / "Machines.swift", "static func remoteSocketsCommand(session: String) -> String") + "\n}\n",
     "enum MachineSetup {\n    " + extract_func(src / "MachineSetup.swift", "nonisolated static func probeCommand(core: Bool) -> String") + "\n}\n",
     "enum Attachments {\n    " + extract_func(src / "Attachments.swift", "static func uploadCommand(_ name: String) -> String") + "\n}\n",
-    "enum RemoteIndex {\n    " + extract_func(src / "RemoteIndex.swift", "static func sshCommand(_ command: String) -> String") + "\n}\n",
+    "enum RemoteIndex {\n    " + extract_func(src / "RemoteIndex.swift", "static func sshArgument(") + "\n    " + extract_func(src / "RemoteIndex.swift", "static func sshCommand(_ command: String) -> String") + "\n}\n",
     r'''
 let outDir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SSH_TEST_OUT"]!)
 let cmds: [String: String] = [
     "remote_default": Machines.remoteSocketsCommand(session: "default"),
     "remote_named": Machines.remoteSocketsCommand(session: "work"),
+    "remote_special": Machines.remoteSocketsCommand(session: #"a'b\c"#),
     "probe_core": MachineSetup.probeCommand(core: true),
     "probe_herdr": MachineSetup.probeCommand(core: false),
     "upload": Attachments.uploadCommand("image-1234abcd.png"),
@@ -95,6 +96,7 @@ for sh in shells:
 
     assert '"socket"' in run_cmd(cmds["remote_default"]), sh
     assert '"socket"' in run_cmd(cmds["remote_named"]), sh
+    assert '"socket"' in run_cmd(cmds["remote_special"]), sh
     assert run_cmd(cmds["probe_core"]).strip() == "herdr-yes", sh
     assert run_cmd(cmds["probe_herdr"]).strip() == "herdr-yes", sh
     uploaded = run_cmd(cmds["upload"], stdin=b"hello-img").strip()

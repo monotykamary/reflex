@@ -57,9 +57,7 @@ final class HerdrMove: ObservableObject {
         let allowed = crossMachine ? Self.crossMachineKinds : Self.resumableKinds
         if !allowed.contains(a.kind) { return .kind }
         if a.session.isEmpty { return .noSession }
-        if crossMachine {
-            // To another machine, from wherever it is: through this Mac.
-        } else if a.remote && !reachable.contains(a.machine) {
+        if !crossMachine && a.remote && !reachable.contains(a.machine) {
             return .machine
         }
         return ["idle", "done"].contains(a.status) ? .ready : .busy
