@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
             constructor(url,opts) {
               super(url,{...opts,serverCertificateHashes:[{algorithm:'sha-256',
                 value:Uint8Array.from(atob(pin),c=>c.charCodeAt(0))}]})
-              if (url.endsWith('/term')) stats.primary++
+              if (url.endsWith('/term')) { stats.primary++; window.primary = this }
               this.ready.then(()=>stats.ready=true,e=>console.log(String(e)))
             }
             get datagrams() {
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
             term,pane:'t1',getToken:()=>'',getStreamMode:()=> 'auto',_unicode11:true,
             computeFittedGrid:()=>({cols:40,rows:12}),onConnectionChange(){},onStateChange(){},
             getThemeTuple:()=>['#000000','#ffffff'],_applyLayout(){},_emitScrollState(){},
-            _nerdFontRequested:true,replaySeq:0
+            onToast(){stats.warned=true},_nerdFontRequested:true,replaySeq:0
           })
           ctrl._connect()
           ctrl.ws.addEventListener('message',e=>{
@@ -133,7 +133,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         page.evaluate("ctrl.sendInput('wait')")
         page.wait_for_function("term.buffer.active.getLine(3).translateToString(true)==='$ wait'",timeout=3000)
         assert page.evaluate('stats.ws === 0')
-        assert page.evaluate('!stats.httpFinished')
+        page.wait_for_function('!!ctrl._resume',timeout=1500)
+        assert page.evaluate('ctrl._input.sent === 1 && ctrl._input.ack === 0')
+        page.evaluate('primary.close()')
+        page.wait_for_function('stats.primary === 2 && ctrl.connected && !!ctrl._resume',timeout=4500)
+        page.evaluate("ctrl.sendInput('wait')")
+        page.wait_for_function("term.buffer.active.getLine(3).translateToString(true)==='$ wait'",timeout=3000)
+        page.wait_for_function('!ctrl._inputCheck && ctrl._input.ack === 1',timeout=2000)
+        assert page.evaluate('!stats.warned && !stats.httpFinished && stats.ws === 0')
+        print('resumed while HTTP stalled',page.evaluate('stats'),flush=True)
         page.evaluate("fetch('/resume').then(r=>r.text())")
         relay.terminate()
         relay.wait(timeout=5)

@@ -9,6 +9,9 @@
 //   forwards input/keys/control cleanly over the same WebSocket protocol.
 
 import type {ServerWebSocket} from 'bun'
+import {InputReceipts} from './input-receipts.ts'
+import {ActiveGrid} from './active-grid.ts'
+import {mintTicket,revokeTicket} from './term-ticket.ts'
 import {PaintLane} from './paint-lane.ts'
 import {spinnerEnvelope} from './spinner.ts'
 import {gzipSync} from 'node:zlib'
@@ -49,15 +52,16 @@ type ClientMsg =
   | {type: 'take'; cols?: number; rows?: number}
   | {type: 'release'}
   | {type: 'resize'; cols: number; rows: number}
-  | {type: 'input'; data: string}
+  | {type: 'input'; data: string; seq?: number}
+  | {type: 'input-check'; token: string}
   | {type: 'query-reply'; data: string}
-  | {type: 'keys'; key: string}
+  | {type: 'keys'; key: string; seq?:number}
   | {type: 'scroll'; direction: 'up' | 'down'; lines?: number}
   | {type: 'display'; bg?: string; fg?: string; cursor?: string}
-  | {type: 'ping' | 'interact'}
+  | {type: 'ping' | 'interact' | 'renew'}
   | {type: 'applied'; id: number}
   | {type: 'resync'}
-  | {type: 'visibility'; view: View; motion?: boolean; split?: boolean; repair?: boolean}
+  | {type: 'visibility'; view: View; grid?:boolean; motion?: boolean; split?: boolean; repair?: boolean}
 
 const clampCols = (n: number | undefined, fallback = 80) => Math.max(20, Math.min(400, Math.floor(n || fallback)))
 const clampRows = (n: number | undefined, fallback = 24) => Math.max(5, Math.min(200, Math.floor(n || fallback)))
@@ -116,6 +120,11 @@ export class TermWsSession {
     }
   }
 
+  private gridCapable = false
+  private activeGrid?: ActiveGrid
+  private receipts?: InputReceipts
+  private renewals: string[] = []
+  private renewed = 0
   private screen?: ScreenStream
   private split = false
   private repair = false
@@ -257,6 +266,7 @@ export class TermWsSession {
   private resetDelivery() {
     clearTimeout(this.cutover)
     this.cutover = undefined
+    this.activeGrid = undefined
     this.lane?.close()
     this.lane = undefined
     clearTimeout(this.flushTimer)
@@ -327,7 +337,10 @@ export class TermWsSession {
       return
     }
     if (Term.core(this.pane)) {
-      if (this.env.stream === 'v1' || this.env.stream === 'screen-v1') this.sendJson({type: 'stream', version: 1, codec: this.env.gzip ? 'gzip' : 'identity'})
+      if (this.env.stream === 'v1' || this.env.stream === 'screen-v1') {
+        this.receipts = new InputReceipts(this.pane)
+        this.sendJson({type:'stream',version:1,codec:this.env.gzip ? 'gzip' : 'identity', grid:true, input:this.receipts.token})
+      }
       await this.startCore()
     } else {
       await this.startHerdr()
@@ -424,6 +437,10 @@ export class TermWsSession {
       const rows = parsed.params.data?.rows
       if (typeof cols !== 'number' || typeof rows !== 'number' || cols <= 0 || rows <= 0) continue
 
+      if (cols !== this.ptyCols || rows !== this.ptyRows) {
+        this.activeGrid?.invalidate()
+        this.flushRaw()
+      }
       // Our own resize echo: update pty dims cleanly without demoting phone.
       if (this.ownership.owner === 'phone' && ((cols === this.phoneCols && rows === this.phoneRows) || this.wasAskedByUs(cols, rows))) {
         this.ptyCols = cols
@@ -505,6 +522,7 @@ export class TermWsSession {
     this.stream = project ? null : next!
     prev?.close()
     this.resetDelivery()
+    if (active && this.env.stream === 'screen-v1') this.activeGrid = new ActiveGrid(c,r)
     this.beginReplay(c, r)
     this.pushState()
     if (project) {
@@ -554,7 +572,10 @@ export class TermWsSession {
     }
     next!.start({
       consume: this.env.stream === 'v1' || this.env.stream === 'screen-v1' ? (bytes, done) => {
-        if (this.stream === next && !this.closed) raw(bytes, done)
+        if (this.stream === next && !this.closed) {
+          const projected = this.activeGrid?.update(bytes)
+          raw(this.gridCapable && projected ? projected : bytes, done)
+        }
       } : undefined,
       onData: (bytes) => {
         if (this.stream !== next || this.closed) return
@@ -679,7 +700,38 @@ export class TermWsSession {
     }
     if (!msg || typeof msg !== 'object') return
     if (this.env.observerOnly && !['applied', 'visibility', 'interact', 'resync', 'ping'].includes(msg.type)) return
+    if (msg.type === 'input-check' && typeof msg.token === 'string' && this.receipts) {
+      const seq = await InputReceipts.check(msg.token,this.pane)
+      this.sendJson({type:'input-status',token:msg.token,seq})
+      return
+    }
+    if ((msg.type === 'input' || msg.type === 'keys') && msg.seq !== undefined && this.receipts) {
+      const value = msg.type === 'input' ? msg.data : msg.key
+      if (typeof value !== 'string' || !value.length) return
+      const receipt = this.receipts.submit(msg.seq,Buffer.byteLength(value),async()=>{
+        if (this.closed) throw Error('disconnected')
+        if (msg.type === 'input') await this.handleUserInput(new TextEncoder().encode(msg.data), true)
+        else await this.press(msg.key,true)
+      })
+      if (!receipt || await receipt < msg.seq) return this.disconnect(4004,'input sequence lost')
+      this.sendJson({type:'input-ack',seq:msg.seq})
+      return
+    }
     switch (msg.type) {
+      case 'renew': {
+        if (this.renewed && Date.now()-this.renewed < 4000) return
+        this.renewed = Date.now()
+        const next = mintTicket(new URLSearchParams({
+          pane:this.pane, cols:String(this.phoneCols), rows:String(this.phoneRows),
+          stream:this.env.stream ?? '', codec:this.env.gzip ? 'gzip' : 'identity',
+        }),40000)
+        if (next) {
+          this.renewals.push(next.ticket)
+          if (this.renewals.length > 2) revokeTicket(this.renewals.shift()!)
+          this.sendJson({type:'resume', cols:this.phoneCols, rows:this.phoneRows, ...next})
+        }
+        return
+      }
       case 'interact':
         if (this.env.observerOnly) this.interact()
         return
@@ -709,6 +761,7 @@ export class TermWsSession {
         this.screen?.resync()
         return
       case 'visibility':
+        this.gridCapable = msg.grid === true
         this.split = msg.split === true
         this.repair = this.split && msg.repair === true
         if (!this.split && this.lane) {
@@ -777,6 +830,8 @@ export class TermWsSession {
           this.ownership = stepSizeOwnership(this.ownership, 'phone_passive_refit')
           return
         }
+        this.activeGrid?.invalidate()
+        this.flushRaw()
         this.ownership = stepSizeOwnership(this.ownership, 'phone_grid_resize')
         this.ptyCols = c
         this.ptyRows = r
@@ -810,12 +865,7 @@ export class TermWsSession {
         return
 
       case 'keys':
-        this.interact()
-        if (typeof msg.key === 'string' && msg.key.length > 0) {
-          this.env.noteAction(this.pane)
-          const sock = Term.at(this.env.herdrSock, this.env.coreSock, this.env.machinesDir, this.pane)
-          await Term.press(sock, Term.bare(this.pane), msg.key)
-        }
+        if (typeof msg.key === 'string' && msg.key.length > 0) await this.press(msg.key)
         return
 
       case 'scroll': {
@@ -842,7 +892,15 @@ export class TermWsSession {
     }
   }
 
-  private async handleUserInput(bytes: Uint8Array) {
+  private async press(key:string, checked = false) {
+    this.interact()
+    this.env.noteAction(this.pane)
+    const sock = Term.at(this.env.herdrSock, this.env.coreSock, this.env.machinesDir, this.pane)
+    const result = await Term.press(sock, Term.bare(this.pane), key)
+    if (checked && !result.ok) throw Error("input rejected")
+  }
+
+  private async handleUserInput(bytes: Uint8Array, checked = false) {
     this.interact()
     this.env.noteAction(this.pane)
     if (Term.core(this.pane)) {
@@ -850,7 +908,7 @@ export class TermWsSession {
       // If observing/following a Mac window, keep Mac's size unless user explicitly
       // clicks "Fit to phone" — send keystrokes directly via a clean write!
       if (this.stream && this.ownership.owner === 'phone') {
-        this.stream.write(bytes)
+        if (this.stream.write(bytes) === false && checked) throw Error("input disconnected")
       } else {
         // Send literal text through Link/herdr-core without resizing the Mac window!
         const text = new TextDecoder().decode(bytes)
@@ -859,7 +917,8 @@ export class TermWsSession {
           // Standalone daemon fallback (no Reflex.app link.sock): claim cleanly and write.
           this.ownership = stepSizeOwnership(this.ownership, 'phone_user_input')
           await this.attachCore(true, this.phoneCols, this.phoneRows)
-          this.stream?.write(bytes)
+          const sent = this.stream?.write(bytes)
+          if (checked && !sent) throw Error("input disconnected")
         }
       }
     } else {
@@ -899,6 +958,7 @@ export class TermWsSession {
   close() {
     if (this.closed) return
     this.closed = true
+    this.receipts?.stop()
     this.resetDelivery()
     this.clearReplayTimer()
     this.ownership = stepSizeOwnership(this.ownership, 'phone_close')

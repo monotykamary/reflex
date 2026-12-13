@@ -34,8 +34,9 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         sock.bind(('127.0.0.1', 0))
         addr = '127.0.0.1:' + str(sock.getsockname()[1])
     c, s, other = [run(e, binary, 'init') for e in (client, server, stranger)]
-    run(server, binary, 'allow', 'test', c)
-    run(client, binary, 'pair', 'mock', addr, s)
+    card = run(server,binary,'invite','test',c,'127.0.0.1:1,'+addr)
+    assert card.startswith(b'reflex://')
+    run(client,binary,'pair','mock',card)
     run(client, binary, 'pair', 'wrong', addr, other)
     run(stranger, binary, 'pair', 'mock', addr, s)
     session = server['HC_SESSION']

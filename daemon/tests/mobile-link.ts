@@ -2,6 +2,7 @@
 import {CoreChannel, type CoreStreamClient} from '../src/core-stream.ts'
 import {terminalTicket} from '../src/term-ticket.ts'
 import {bindPaint} from '../src/paint-lane.ts'
+import {InputReceipts} from '../src/input-receipts.ts'
 import {TermWsSession} from '../src/term-ws.ts'
 
 type Peer = {side?: boolean, binding?: ReturnType<typeof bindPaint>, send?: (s:string) => void, session?: TermWsSession, attempt: number, done?: boolean}
@@ -45,7 +46,21 @@ const server = Bun.serve<Peer>({
         gzip:test !== 'baseline' && test !== 'quic', stream:'screen-v1'
       })
       // Bypass live pane discovery. Mirror the greeting from TermWsSession.start().
-      ws.sendText(JSON.stringify({type:'stream',version:1,codec:'gzip'}))
+      if (test === 'quic') {
+        session['receipts'] = new InputReceipts('t1')
+        session['handleUserInput'] = async bytes => {
+          session['interact']()
+          channel._got(0,bytes)
+        }
+        // Lose one application receipt. Reconnection must check the
+        // dispatch counter without re-sending the keystrokes.
+        const sendControl = session['sendJson'].bind(session)
+        session['sendJson'] = msg => {
+          if (attempt === 1 && msg.type === 'input-ack') return
+          sendControl(msg)
+        }
+      }
+      ws.sendText(JSON.stringify({type:'stream',version:1,codec:'gzip',input:session['receipts']?.token}))
       const active = test === 'active' || test === 'baseline' || test === 'idle'
       await session['attachCore'](active,40,12)
       const send = (s: string) => channel._got(0,new TextEncoder().encode(s))
@@ -105,7 +120,7 @@ const server = Bun.serve<Peer>({
           }
           return
         }
-        if (msg.type === 'input') {
+        if (msg.type === 'input' && msg.seq === undefined) {
           ws.data.session?.['interact']()
           ws.data.send(msg.data)
           return

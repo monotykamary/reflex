@@ -37,7 +37,7 @@ func hello(r *bufio.Reader, w io.Writer) (bool, error) {
 	return false, err
 }
 
-func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
+func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstream *inlet) error {
 	r := bufio.NewReaderSize(output, 65536)
 	if framed, err := hello(r, control); !framed || err != nil {
 		return err
@@ -91,7 +91,10 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
 	}
 	var rpc uint64
 	var sent [lanes + 1]uint64
+	var previous [lanes + 1][3]uint64
 	terminals := map[uint32]bool{}
+	v2 := conn.ConnectionState().TLS.NegotiatedProtocol == alpn
+	bases := history{}
 	var packed bytes.Buffer
 	encoder, _ := flate.NewWriter(&packed, flate.BestSpeed)
 	for {
@@ -125,15 +128,24 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
 			rpc++
 			if kind == 0 && n <= 1<<20 {
 				var reply struct {
+					ID     json.RawMessage
 					Result struct {
 						Channel  uint32
 						Terminal map[string]any
 					}
 				}
-				if json.Unmarshal(body, &reply) == nil && reply.Result.Channel != 0 {
+				validReply := json.Unmarshal(body, &reply) == nil
+				if validReply && reply.Result.Channel == 0 && upstream != nil {
+					upstream.bind(reply.ID, 0, false)
+				}
+				if validReply && reply.Result.Channel != 0 {
 					// Drain the previous generation before delivering a reused channel ID.
+					if upstream != nil {
+						upstream.bind(reply.ID, reply.Result.Channel, reply.Result.Terminal != nil)
+					}
 					previous := 1 + reply.Result.Channel%lanes
 					dependency = sent[previous]<<4 | uint64(previous)
+					delete(bases, reply.Result.Channel)
 					delete(terminals, reply.Result.Channel)
 					if reply.Result.Terminal != nil && len(terminals) < 64 {
 						terminals[reply.Result.Channel] = true
@@ -141,13 +153,36 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
 				}
 			}
 		} else if kind == 2 {
+			if upstream != nil {
+				upstream.bind(nil, ch, false)
+			}
+			delete(bases, ch)
 			delete(terminals, ch)
+		}
+		if kind == 0 && ch != 0 && upstream != nil {
+			skip, err := upstream.replace(ch, body, r)
+			if err != nil {
+				return err
+			}
+			if skip {
+				continue
+			}
 		}
 		sent[lane]++
 		le.PutUint64(data, dependency)
 		// Independent DEFLATE blocks, only on terminal DATA. A shorter wire
 		// length indicates compression. Never share history with files or RPC.
-		if kind == 0 && terminals[ch] && n >= 256 && n <= 1<<20 {
+		var flags uint32
+		if v2 && kind == 0 && terminals[ch] && n >= 32 && n <= maxRedraw && bytes.Contains(body, []byte("\x1b[")) {
+			flags = redrawBase
+			patch := redraw(bases[ch], body)
+			bases[ch] = bytes.Clone(body)
+			if len(patch) > 0 && len(patch) < len(body)/2 {
+				flags = redrawDiff
+				data = append(data[:21], patch...)
+			}
+		}
+		if flags != redrawDiff && kind == 0 && terminals[ch] && n >= 256 && n <= 1<<20 {
 			packed.Reset()
 			encoder.Reset(&packed)
 			if _, err := encoder.Write(body); err != nil {
@@ -160,7 +195,23 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
 				data = append(data[:21], packed.Bytes()...)
 			}
 		}
-		le.PutUint32(data[8:], uint32(len(data)-21))
+		le.PutUint32(data[8:], flags|uint32(len(data)-21))
+		// A nonzero tag reuses the preceding lane header. Always fence on
+		// channel, RPC dependency and original length, even for identical data.
+		if v2 && lane != 0 {
+			key := [3]uint64{dependency, uint64(ch), uint64(n)}
+			if flags == redrawDiff && key == previous[lane] && len(data)-21 <= 255 {
+				data = bytes.Clone(data[20:])
+				data[0] = byte(len(data) - 1)
+			} else {
+				data = append([]byte{0}, data...)
+			}
+			if flags != 0 {
+				previous[lane] = key
+			} else {
+				previous[lane] = [3]uint64{}
+			}
+		}
 		for n := 0; n < len(data); n += 1024 {
 			select {
 			case budget <- struct{}{}:
@@ -177,6 +228,7 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
 }
 
 type sink struct {
+	v2 bool
 	sync.Mutex
 	writer  io.Writer
 	changed *sync.Cond
@@ -210,21 +262,54 @@ func (s *sink) emit(lane byte, seq uint64, data []byte) error {
 	return nil
 }
 func (s *sink) read(r io.Reader, lane byte) error {
+	bases := history{}
+	var previous [21]byte
 	for {
 		var h [21]byte
-		if _, err := io.ReadFull(r, h[:]); err != nil {
+		if s.v2 && lane != 0 {
+			var tag [1]byte
+			if _, err := io.ReadFull(r, tag[:]); err != nil {
+				if err == io.EOF {
+					return nil
+				}
+				return err
+			}
+			if tag[0] != 0 {
+				if le.Uint32(previous[8:])&redrawMask == 0 {
+					return invalid
+				}
+				h = previous
+				le.PutUint32(h[8:], redrawDiff|uint32(tag[0]))
+			} else if _, err := io.ReadFull(r, h[:]); err != nil {
+				return invalid
+			}
+			previous = h
+		} else if _, err := io.ReadFull(r, h[:]); err != nil {
 			if err == io.EOF {
 				return nil
 			}
 			return err
 		}
 		seq, wire, ch, n := le.Uint64(h[:]), le.Uint32(h[8:]), le.Uint32(h[12:]), le.Uint32(h[17:])
+		flags := wire & redrawMask
+		wire &^= redrawMask
+		if flags != 0 && (!s.v2 || flags == redrawMask || n > maxRedraw || n < 32 || ch == 0 || h[16] != 0) {
+			return invalid
+		}
 		if wire > n || n > maxFrame || ch == 0 && lane != 0 || ch != 0 && byte(1+ch%lanes) != lane {
 			return invalid
 		}
 		data := make([]byte, 9+int(n))
 		copy(data, h[12:])
-		if wire == n {
+		if flags == redrawDiff {
+			patch := make([]byte, wire)
+			if _, err := io.ReadFull(r, patch); err != nil {
+				return err
+			}
+			if err := restore(bases[ch], patch, data[9:]); err != nil {
+				return err
+			}
+		} else if wire == n {
 			if _, err := io.ReadFull(r, data[9:]); err != nil {
 				return err
 			}
@@ -246,6 +331,16 @@ func (s *sink) read(r io.Reader, lane byte) error {
 				return invalid
 			}
 		}
+		if h[16] == 2 {
+			delete(bases, ch)
+		}
+		if flags != 0 {
+			if bases[ch] == nil && len(bases) >= 64 {
+				clear(bases)
+				return invalid
+			}
+			bases[ch] = data[9:]
+		}
 		if err := s.emit(lane, seq, data); err != nil {
 			return err
 		}
@@ -256,7 +351,7 @@ func receiveFrames(conn *quic.Conn, control *quic.Stream, stdout io.Writer) erro
 	if framed, err := hello(r, stdout); !framed || err != nil {
 		return err
 	}
-	s := &sink{writer: stdout}
+	s := &sink{writer: stdout, v2: conn.ConnectionState().TLS.NegotiatedProtocol == alpn}
 	s.changed = sync.NewCond(&s.Mutex)
 	defer func() { s.Lock(); s.failed = true; s.changed.Broadcast(); s.Unlock() }()
 	done := make(chan error, lanes+1)

@@ -29,8 +29,8 @@
     socket.readyState = 0
     const abort = new AbortController()
     let transport, writer, deadline, heartbeat, pending = 0
-    let last = Date.now()
-    const wake = () => { last = Date.now() }
+    let last = Date.now(), usedResume = false, renewAt = 0
+    const wake = () => { last = Date.now(); renewAt = 0 }
     socket.close = () => {
       if (socket.readyState === 3) return
       socket.readyState = 3
@@ -43,7 +43,9 @@
     }
     const fail = () => {
       if (socket.readyState === 3) return
-      controller._quicRetry = Date.now() + 30000
+      if (socket.readyState === 0 ? !usedResume : !controller._resume || controller._resume.until <= Date.now()) {
+        controller._quicRetry = Date.now() + 30000
+      }
       if (socket.readyState === 0) {
         socket.close()
         if (controller.ws === socket) {
@@ -73,15 +75,21 @@
     async function start() {
       const target = new URL(url)
       target.searchParams.delete('t')
-      const response = await fetch(target.pathname + target.search, {
-        method:'POST', signal:abort.signal, redirect:'error',
-        headers:token ? {Authorization:'Bearer ' + token} : {},
-      })
-      if (response.status === 204) relayDisabled = true
-      if (response.status !== 200) return fail()
-      clearTimeout(deadline)
-      deadline = setTimeout(fail, 1800)
-      const {ticket, endpoint} = await response.json()
+      let offer = controller._resume
+      controller._resume = null
+      if (!offer || offer.pane !== controller.pane || offer.until <= Date.now() ||
+          offer.query !== target.search) {
+        const response = await fetch(target.pathname + target.search, {
+          method:'POST', signal:abort.signal, redirect:'error',
+          headers:token ? {Authorization:'Bearer ' + token} : {},
+        })
+        if (response.status === 204) relayDisabled = true
+        if (response.status !== 200) return fail()
+        clearTimeout(deadline)
+        deadline = setTimeout(fail, 1800)
+        offer = await response.json()
+      } else usedResume = true
+      const {ticket, endpoint} = offer
       if (abort.signal.aborted) return
       transport = new WebTransport(endpoint, {allowPooling:false})
       transport.closed.then(fail, fail)
@@ -115,10 +123,16 @@
       socket.readyState = 1
       socket.dispatchEvent(new Event('open'))
       if (abort.signal.aborted) return
+      const renew = () => {
+        if (Date.now() < renewAt) return
+        renewAt = Date.now()+10000
+        try { socket.send('{"type":"renew"}') } catch { fail() }
+      }
+      renew()
       heartbeat = setInterval(() => {
         if (document.hidden) return
         if (Date.now()-last > 8000) fail()
-        else write(new Uint8Array(4))
+        else if (write(new Uint8Array(4))) renew()
       }, 2000)
       while (!abort.signal.aborted) {
         const header = new DataView((await read(4)).buffer).getUint32(0)
@@ -129,7 +143,15 @@
         last = Date.now()
         if (!header) continue
         const data = header >>> 31 ? body.buffer : new TextDecoder().decode(body)
-        socket.dispatchEvent(new MessageEvent('message',{data}))
+        if (typeof data === 'string' && data.startsWith('{"type":"resume",')) {
+          const offer = JSON.parse(data)
+          if (offer.endpoint === endpoint && controller.ws === socket) {
+            const query = new URL(target.href)
+            query.searchParams.set('cols', String(offer.cols))
+            query.searchParams.set('rows', String(offer.rows))
+            controller._resume = {ticket:offer.ticket, endpoint, pane:controller.pane, query:query.search, until:Date.now()+30000}
+          }
+        } else socket.dispatchEvent(new MessageEvent('message',{data}))
         write(new Uint8Array(4).fill(255))
       }
     }
@@ -730,6 +752,9 @@
       this.closed = true
       this.connected = false
       this.pane = ''
+      this._resume = null
+      this._input = null
+      this._inputCheck = null
       this._cursorHidden = false
       this._hasOutput = false
       this._echo?.reset()
@@ -764,6 +789,7 @@
       const mode = this.getStreamMode()
       const split = (mode === 'auto' || mode === 'split') && this._unicode11 !== false
       this._split = split
+      this._gridFence = false
       if (mode !== 'raw') {
         params.set('stream', mode === 'bytes' || this._unicode11 === false ? 'v1' : 'screen-v1')
         if (typeof DecompressionStream === 'function') params.set('codec', 'gzip')
@@ -898,7 +924,24 @@
         }
         if (msg.type === 'stream' && msg.version === 1) {
           version = 1
+          this._gridFence = msg.grid === true
+          const prior = this._input
+          if (prior && prior.sent > prior.ack) {
+            if (this._inputCheck || !msg.input) this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad:true})
+            this._inputCheck = msg.input ? {token:prior.token,sent:prior.sent} : null
+          }
+          this._input = msg.input ? {socket:ws, token:msg.input, sent:0, ack:0} : null
+          if (this._inputCheck && this._input) this._send({type:'input-check',token:this._inputCheck.token})
           this._sendView()
+          return
+        }
+        if (msg.type === 'input-ack' && this._input?.socket === ws) {
+          if (Number.isSafeInteger(msg.seq) && msg.seq <= this._input.sent) this._input.ack = Math.max(this._input.ack,msg.seq)
+          return
+        }
+        if (msg.type === 'input-status' && this._inputCheck && msg.token === this._inputCheck.token) {
+          if (msg.seq !== this._inputCheck.sent) this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad:true})
+          this._inputCheck = null
           return
         }
         if (msg.type === 'paint' && split && !paint && typeof msg.ticket === 'string') {
@@ -954,6 +997,15 @@
         if (msg.type === 'motion') return animate(msg)
         if (msg.type === 'replay-start' || msg.type === 'closed') closePaint()
         if (['replay-start', 'state', 'closed', 'error'].includes(msg.type)) stopMotion()
+        if (msg.type === 'state' && this._gridFence && msg.owner === 'phone' &&
+            (this.term.cols !== msg.ptyCols || this.term.rows !== msg.ptyRows)) {
+          // Drain old-width paints before accepting a narrower grid.
+          return new Promise(resolve => this.term.write('', resolve)).then(() => {
+            if (this.ws !== ws || this.closed) return
+            this.term.resize(msg.ptyCols, msg.ptyRows)
+            this._handleControl(msg)
+          })
+        }
         if (msg.type === 'replay-start') {
           epoch++
           recovering = false
@@ -1088,14 +1140,16 @@
     _sendView() {
       const view = document.hidden ? 'hidden' : document.hasFocus() ? 'visible' : 'background'
       if (view !== 'visible') this._stopMotion?.()
-      this._send({type: 'visibility', view, split: this._split || undefined, repair: this._split || undefined, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
+      this._send({type: 'visibility', view, grid:this._gridFence || undefined, split: this._split || undefined, repair: this._split || undefined, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
     }
 
     _send(obj) {
       if (['input', 'keys', 'take', 'resize', 'release', 'scroll'].includes(obj.type)) this._stopMotion?.()
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
       try {
-        this.ws.send(JSON.stringify(obj))
+        const input = this._input?.socket === this.ws && (obj.type === 'input' || obj.type === 'keys') ? this._input : null
+        this.ws.send(JSON.stringify(input ? {...obj,seq:input.sent+1} : obj))
+        if (input) input.sent++
         return true
       } catch {
         return false
@@ -1180,7 +1234,7 @@
         const {cols, rows} = this.computeFittedGrid()
         if (this.term.cols !== cols || this.term.rows !== rows) {
           this._echo?.reset()
-          this.term.resize(cols, rows)
+          if (!this._gridFence) this.term.resize(cols, rows)
         }
         if (cols !== this.ptyCols || rows !== this.ptyRows) {
           this.ptyCols = cols

@@ -17,7 +17,7 @@
 //     password/secret prompts, numbered choice menus, and mid-line real text.
 //   - Never overwrites right-side box borders (│ ┃ ║) or right-aligned hints.
 //   - Silent RTT probe on local links -> zero visual change on fast localhost.
-//   - Watchdog (1200 ms) + cooldown (5000 ms) clears any unconfirmed prediction
+//   - Watchdog (1200–2400 ms) + cooldown (5000 ms) clears any unconfirmed prediction
 //     on silent/no-echo prompts or command-mode programs.
 
 (() => {
@@ -690,7 +690,10 @@
       }
       if (this.pending.length === 0) return
       const oldest = this.pending[0].sentAt
-      const delay = Math.max(40, WATCHDOG_MS - (this.now() - oldest))
+      // Allow up to three measured round trips on slow links. Keep a
+      // strict upper bound for unconfirmed input and silent prompts.
+      const budget = Math.min(2400, Math.max(WATCHDOG_MS, 3 * (this.emaRttMs || 0)))
+      const delay = Math.max(40, budget - (this.now() - oldest))
       this.watchdogId = this.setTimer(() => {
         this.watchdogId = null
         if (this.pending.length > 0) {
