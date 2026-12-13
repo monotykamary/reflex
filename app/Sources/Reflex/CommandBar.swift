@@ -489,7 +489,7 @@ final class CommandModel: ObservableObject {
 
     /// The index just finished: ask again, the answer may change.
     func indexReady() {
-        guard !request.isEmpty, phase == .typing else { return }
+        guard hasDraft, phase == .typing else { return }
         jevText = ""
         answers = [:]
         schedule()
@@ -535,7 +535,8 @@ final class CommandModel: ObservableObject {
     }
 
     /// The words are worth a Jev call.
-    private var wantsJev: Bool { commandQuery == nil && machineQuery == nil && mode == .ask && request.count >= 3 }
+    private var imageRouting: Bool { !attachments.isEmpty && Settings.shared.routeWithImages }
+    private var wantsJev: Bool { commandQuery == nil && machineQuery == nil && mode == .ask && (request.count >= 3 || imageRouting) }
 
     /// Whose folders the list offers: "@work"'s; for a request, this Mac's
     /// (new work starts here unless you name a Mac); a search finds every Mac's.
@@ -554,8 +555,11 @@ final class CommandModel: ObservableObject {
         asking = gen
         thinking = true
         let key = answerKey(words, h)
+        let urls = imageRouting ? attachments.map(\.url) : []
         Task { [weak self] in
-            let r = try? await Client.local.candidates(words, harness: h, machine: m)
+            let images = urls.isEmpty ? [] : await Attachments.previews(urls)
+            let current = self?.generation == gen && (images.isEmpty || Settings.shared.routeWithImages)
+            let r = current ? try? await Client.local.candidates(words, harness: h, machine: m, images: images) : nil
             guard let self else { return }
             self.asking = nil
             if let r, r.ok {
@@ -598,7 +602,8 @@ final class CommandModel: ObservableObject {
     /// Answers are for the words, the harness, the machine and the sessions that were live.
     private func answerKey(_ words: String, _ h: String?) -> String {
         let panes = Store.shared.state.agents.map(\.pane).sorted().joined(separator: ",")
-        return [h ?? "", machine ?? "", panes, words].joined(separator: "\u{1}")
+        let images = imageRouting ? attachments.map { $0.id.uuidString }.joined(separator: ",") : ""
+        return [Settings.shared.jevProvider, images, h ?? "", machine ?? "", panes, words].joined(separator: "\u{1}")
     }
 
     /// Jev is sure enough to act on ⏎ without a look at the list.
@@ -658,7 +663,7 @@ final class CommandModel: ObservableObject {
     var pick: String? {
         guard mode == .ask else { return nil }
         if machine == nil, newForced || (keywordHit && !request.isEmpty) { return "new" }
-        guard !request.isEmpty, jevText == request, let r = jev else { return nil }
+        guard !request.isEmpty || imageRouting, jevText == request, let r = jev else { return nil }
         // No Jev (not set up, or not answering): the local index's top folder,
         // when your words name it; otherwise you choose.
         guard r.ok else { return localNamed.map { "f:" + $0 } }
@@ -893,8 +898,8 @@ final class CommandModel: ObservableObject {
             if let a = selected?.agent { openPane(a.pane); close() }
             return
         }
-        guard !request.isEmpty else { return }
-        if !userPicked && (thinking || wantsJev && jevText != request) {
+        guard !request.isEmpty || !attachments.isEmpty else { return }
+        if !userPicked && (thinking || wantsJev && (jev == nil || jevText != request)) {
             // ⏎ is the pause: no waiting out the rest of it.
             sendWhenReady = true
             if debounce != nil { debounce?.cancel(); debounce = nil; askJev() }
@@ -1275,6 +1280,7 @@ enum StatusWord {
 // MARK: - View
 
 struct CommandBar: View {
+    @ObservedObject private var routingSettings = Settings.shared
     @ObservedObject var model: CommandModel
     @ObservedObject var store = Store.shared
     @ObservedObject var archive = SessionArchive.shared
@@ -1317,6 +1323,8 @@ struct CommandBar: View {
         // with it and then slide back.
         .animation(model.listScrolled ? nil : Motion.pick(Motion.swap, reduce: reduce), value: model.jevStamp)
         .animation(Motion.pick(Motion.swap, reduce: reduce), value: model.phase)
+        .onChange(of: routingSettings.decisionImages) { _, _ in model.indexReady() }
+        .onChange(of: routingSettings.jevProvider) { _, _ in model.indexReady() }
         .onChange(of: model.focusTick) { _, _ in focused = true; listCaret = nil }
         .onChange(of: store.state.folders > 0) { _, ready in if ready { model.indexReady() } }
         .onChange(of: archive.sessions.map(\.id)) { _, _ in model.resettle() }
@@ -1405,7 +1413,9 @@ struct CommandBar: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
                 }
-                .help(a.url.lastPathComponent + " — goes to the agent with your request (× or ⌫ removes it)")
+                .help(a.url.lastPathComponent + (routingSettings.routeWithImages
+                    ? " — previews may go to the decision model while you type. The agent receives the original."
+                    : " — goes to the selected agent. Routing uses text only."))
                 .transition(.surface(reduce: reduce))
             }
         }

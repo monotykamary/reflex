@@ -22,6 +22,38 @@ Invitations carry the server certificate and up to four addresses. They contain 
 
 Use the default machine setting in the app. For existing wrapper routes the next connection picks up pairing. A provider route uses `instabox-BOX_ID` or `boat-BOX_ID`. A plain SSH registration needs migration. The existing wrapper needs local Python 3. An unpaired, offline or unsupported route may still run over SSH. A pin mismatch or session rejection stops the direct attempt without running an SSH command. Set `REFLEX_LINK_BYTES=1` in the dialing helper's environment to force v1 for exact byte capture. A browser's Bytes setting controls the browser hop only.
 
+## Sandbox provisioning
+
+For a new Linux template use `reflex machine new --no-link`. Install the
+[official Tailscale package](https://tailscale.com/download/linux) without
+starting or signing in to tailscaled. Check user systemd and passwordless
+sudo for the enrollment commands. Save only a clean template. Reflex checks
+for credentials and known machine state before saving or forking. A lane
+uses a new machine and project sync if that check fails. Review custom images
+and custom Tailscale state locations separately.
+
+For unattended creation, configure an executable at
+`~/.reflex/link/enroll` on the controlling Mac. It receives the provider
+target (for example `instabox-m_example`) and machine name as separate
+arguments. Use it to enforce your enrollment policy and print one short-lived,
+[single-use auth key](https://tailscale.com/docs/features/access-control/auth-keys)
+on stdout. Keep provisioner credentials on the Mac. Use ephemeral nodes for
+disposable machines only. The hook runs for new machines or an explicit
+`reflex machine link NAME` when sign-in is needed. It never runs on resume.
+Omit it to keep enrollment manual. Use `--no-link` to skip it for one creation.
+
+The bundled app deploys the appropriate Linux amd64 or arm64 binary, exchanges
+public certificates through the connected provider session, and starts
+`reflex-link.service` under user systemd on the sandbox's Tailscale IPv4
+address, UDP 47825. Allow private UDP between the paired machines. Verify
+the negotiated version with `reflex link probe instabox-ID` or
+`reflex link probe boat-ID`. The fresh registration reconnects after a
+successful probe. Existing connections keep their current transport until
+reconnect. A probe verifies reachability independently of the active hc path.
+Mesh sharing preserves each Mac's own wrapper and requires its own pairing.
+An existing unmanaged service must be paired manually. Retire the device
+and its pins on permanent removal.
+
 ## Outbound-only machines
 
 This optional relay requires outgoing UDP from both endpoints. Use an isolated identity directory on a third, reachable host. Give each device pair a dedicated listener. Keep the relay directory separate from any server granting hc access. The relay terminates the outer QUIC connections. The endpoints authenticate the inner machine session directly. The relay can observe addresses, traffic sizes and timing.
@@ -47,20 +79,33 @@ On the laptop run `reflex link path relay listen 47827`. Pair mini with `127.0.0
 
 ## Machine wire protocol
 
-The TLS ALPN preference is `reflex-hc/5`, `reflex-hc/4`, `reflex-hc/3`, `reflex-hc/2`, then `reflex-hc/1`. The client initiates a bidirectional stream with a one-byte session-name length and that many ASCII bytes. The server sends `READY` on an exact match. Byte 1 from the client commits to one fixed hc process. The client forwards its normal hc hello and input on that stream. The server forwards the newline-terminated hello unchanged. Nonframed sessions continue verbatim.
+The TLS ALPN preference is `reflex-hc/6`, `reflex-hc/5`, `reflex-hc/4`, `reflex-hc/3`, `reflex-hc/2`, then `reflex-hc/1`. The client initiates a bidirectional stream with a one-byte session-name length and that many ASCII bytes. The server sends `READY` on an exact match. Byte 1 from the client commits to one fixed hc process. The client forwards its normal hc hello and input on that stream. The server forwards the newline-terminated hello unchanged. Nonframed sessions continue verbatim.
 
 Framed traffic uses the bidirectional stream for RPC replies and eight server-initiated unidirectional streams for other outputs. Each starts with its one-byte lane number, 1 through 8. A nonzero channel maps to 1 + (channel modulo 8). Integers below are little endian.
 
 | Full record field | Width | Meaning |
 | --- | ---: | --- |
 | Dependency | 8 | Preceding RPC count for data. For an attach reply, the low four bits name the lane and the remainder counts records to drain before reuse. |
-| Wire length and flags | 4 | Low 27 bits in v5 or 30 bits in older versions count payload bytes. Bit 30 establishes a redraw base. Bit 31 refers to the prior base. V3 reserves both bits together for state repairs and barriers. |
+| Wire length and flags | 4 | Low 27 bits in v5 and v6 or 30 bits in older versions count payload bytes. Bit 30 establishes a redraw base. Bit 31 refers to the prior base. V3 reserves both bits together for state repairs and barriers. |
 | Original hc header | 9 | Channel u32, kind u8, uncompressed length u32 |
 | Payload | variable | Literal, shorter independent DEFLATE block, v2 delta or v5 resource reference |
 
 V2 data lanes prefix a full record with zero. A nonzero prefix instead gives the length of a delta using the previous redraw header on that lane. The channel, RPC dependency and reconstructed length must be unchanged. A delta contains the IEEE CRC32 of the reconstructed frame body, an unsigned varint suffix length copied from the end of the old body, then pairs of unsigned varint copy and literal lengths followed by the literal bytes. Copies use the same offset in both bodies. The suffix is excluded from the loop. No compression dictionaries are shared across terminals. Bad lengths, missing state or checksum failure terminate the connection.
 
 The v2 sender may omit a queued, complete, synchronized alternate-screen redraw only when the next buffered frame covers the same locations with an explicit rendition reset. Multi-cell runs require a full clear. Ambiguous modes, split control sequences, observer attachments, interaction, resizing and unsupported glyphs bypass supersession. A separate writer returns the omitted credit to hc. Other traffic stays ordered. This is deliberately a subset of terminal emulation. It does not reconstruct arbitrary interactive TUIs from a complete remote VT model.
+
+### V6 compact screen updates
+
+V6 inherits V5. On state datagrams of at least 128 bytes, the sender tries
+raw DEFLATE on the bytes after the mode. It sets bit 7 of modes 0–2 only
+when this saves more than 16 bytes. Each packet has a fresh dictionary.
+The receiver rejects trailing data and expansion past the 1,000-byte limit.
+Reliable repairs retain their original form.
+
+For v6 receipts, the first unsigned varint is `(channel << 3) | (count - 1)`
+and the second is the first generation. A run covers one to eight consecutive
+applied generations. A gap or channel change starts a new run. Receivers
+account for every generation separately. Earlier versions use individual pairs.
 
 ### V5 terminal graphics
 
@@ -98,7 +143,7 @@ Datagrams begin with three unsigned varints for lane epoch, generation and chann
 
 The receiver accepts a datagram only after delivering its exact reliable lane baseline and matching channel. The epoch is the reliable record count. Generations increase across the connection. Duplicates and delayed updates from prior epochs are ignored. After 85 ms of quiet, before ordered output, or at stream end, the sender writes the latest unacknowledged update on the reliable lane. That record has both flag bits set, zero dependency and zero original length. Its payload contains the epoch and generation as two u64 values, channel and output length as two u32 values, then mode 0 or mode 1 with full ANSI delimiters for mode 1. A zero-payload barrier retires an epoch before channel reuse. Only the barrier advances the reliable count.
 
-One reverse unidirectional stream carries ordered receipts as pairs of unsigned varints for channel and generation. The receiver flushes after eight receipts, 36 ms of quiet or 128 ms from the first receipt, whichever comes first. A receipt confirms a write to the local hc consumer. Each receipt refunds only the skipped generations and the difference between original and delivered bytes. Normal hc credits cover delivered bytes. A missing receipt never causes input replay.
+One reverse unidirectional stream carries ordered receipts as pairs of unsigned varints for channel and generation. The receiver flushes after eight receipts, 36 ms of quiet (18 ms when arrivals are at least 24 ms apart) or 128 ms from the first receipt, whichever comes first. A receipt confirms a write to the local hc consumer. Each receipt refunds only the skipped generations and the difference between original and delivered bytes. Normal hc credits cover delivered bytes. A missing receipt never causes input replay.
 
 ### Traffic tuning
 
@@ -113,6 +158,26 @@ Link uses the minimum QUIC datagram size by default, avoiding padded path discov
 The model handles bounded alternate screens up to 16,384 cells, cursor addressing and movement, insertions, deletions, scrolling, SGR, erasure, ASCII, common spinner glyphs and selected double-width CJK characters. Shell output, queries, unsupported private modes, unsupported graphemes, ambiguous controls and incomplete paints travel in order. Projection pauses during incompatible modes. A detected resize disables projection until reattachment. The emulator can normalize printed spaces and erased blanks. Selection, reflow and extension-specific state can differ between clients. Input and focus changes keep delivery reliable for 300 ms. An external resize that produces no attach, resize frame or subscribed size event cannot be detected by the helper. Applications requiring exact raw output can set `REFLEX_LINK_BYTES=1` on the dialing helper to force v1.
 
 This is a screen model for compatible active paints. It cannot recover arbitrary terminal state after a connection is destroyed. A fresh attachment relies on hc replay. Screen updates can supersede one another across datagram loss, while the initial baseline, commands, queries and barriers still depend on reliable delivery.
+
+## V6 loopback measurements
+
+Median IP bytes across three two-second Linux loopback runs, including both
+directions and transport headers. The fixture draws 28 rows at 60 Hz on a
+110 × 34 terminal. The first workload changes a build counter. The second
+also rotates the repeating letters on rows 4, 9, 15 and 22. These counts
+exclude setup, VPN overhead and the browser hop.
+
+| Workload | V5 | V6 | V6 paints delivered |
+| --- | ---: | ---: | ---: |
+| Counter | 12,983 | 12,720 | 120/120 |
+| Counter and four changing rows | 62,214 | 30,599 | 120/120 |
+
+V6 batch `20261213-185012-zjohsy` saved about 51% on the four-row case.
+Packet count stayed near 207. One run had a 58.7 ms gap between reads.
+These measurements establish byte savings, not a latency improvement.
+The earlier comparison measured 21,040 bytes for compressed OpenSSH and
+27,555 for Mosh on that workload. The older payload-only results below
+use a different counter.
 
 ## Reproduce the comparison
 

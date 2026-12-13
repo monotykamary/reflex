@@ -218,3 +218,31 @@ for line in sys.stdin:
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+test('Ask sends bounded inline previews with state references only to vision providers', () => {
+  const data = '/9j/2Q=='
+  const items = ['/tmp/private', 'https://example.org', '/9j/!!!!', '/9j/' + 'A'.repeat(524288), ...Array(6).fill(data)]
+    .map(v => ({t: 'str' as const, v}))
+  for (const provider of ['typesafe', 'subq', 'gemini', 'openai', 'vercel', 'openrouter', 'unknown']) {
+    const opts = decisionOpts({jevProvider: provider, jevLongContext: false})
+    expect(R.previews({t: 'arr', items}, provider)).toEqual([])
+    const images = R.previews({t: 'arr', items: items.slice(4)}, provider)
+    const line = (pics?: string[]) => R.request('fix', '/', [], [], [], '', opts, pics)
+    expect(line([])).toBe(line())
+    expect(line()).not.toContain('attachment-')
+    expect(R.previews(undefined, provider)).toEqual([])
+    if (['vercel', 'openrouter', 'unknown'].includes(provider)) {
+      expect(line(images)).toBe(line())
+      continue
+    }
+    const {op, request} = JSON.parse(line(images))
+    expect(op).toBe('decide')
+    expect(request.provider).toBe(provider)
+    expect(request.images).toHaveLength(4)
+    for (let n = 1; n <= 4; n++) {
+      const ref = 'attachment-' + n
+      expect(request.state).toContain(ref)
+      expect(request.images[n-1]).toEqual({ref, mimeType: 'image/jpeg', data})
+    }
+  }
+})

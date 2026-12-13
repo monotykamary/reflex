@@ -139,7 +139,7 @@ func config(path string, peers []string, server bool) (*tls.Config, error) {
 	if len(peers) == 0 {
 		return nil, errors.New("no trusted peers")
 	}
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
+	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{compactProtocol, semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
 	if server {
 		conf.ClientAuth = tls.RequireAndVerifyClientCert
 		conf.ClientCAs = pool

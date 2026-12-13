@@ -164,16 +164,24 @@ func (in *inlet) feedback(ctx context.Context, c *wire) {
 		return
 	}
 	r := bufio.NewReader(s)
+	compact := c.Conn.ConnectionState().TLS.NegotiatedProtocol == compactProtocol
 	for {
 		ch, err := binary.ReadUvarint(r)
+		count := uint64(1)
+		if compact {
+			count += ch & 7
+			ch >>= 3
+		}
 		if err != nil || ch == 0 || ch > 1<<32-1 {
 			break
 		}
 		id, err := binary.ReadUvarint(r)
-		if err != nil || id == 0 {
+		if err != nil || id == 0 || id+count-1 < id {
 			break
 		}
-		in.applied(uint32(ch), id)
+		for i := range count {
+			in.applied(uint32(ch), id+i)
+		}
 	}
 	if ctx.Err() == nil {
 		c.CloseWithError(2, "state receipts ended")
@@ -412,6 +420,7 @@ func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) erro
 			return invalid
 		}
 	}
+	compact := c.Conn.ConnectionState().TLS.NegotiatedProtocol == compactProtocol
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -419,15 +428,14 @@ func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) erro
 		if lowDataPace() > 0 {
 			hold, maxDelay = lowDataReceiptHold, lowDataReceiptMaxDelay
 		}
-		var batch []byte
-		var deadline time.Time
+		var batch [receiptMaxBatch][12]byte
+		var deadline, lastReceipt time.Time
 		var count int
 		timer := time.NewTimer(time.Hour)
 		defer timer.Stop()
 		var tick <-chan time.Time
 		appendReceipt := func(a [12]byte) {
-			batch = binary.AppendUvarint(batch, uint64(le.Uint32(a[:])))
-			batch = binary.AppendUvarint(batch, le.Uint64(a[4:]))
+			batch[count] = a
 			count++
 		}
 		drain := func() {
@@ -445,13 +453,21 @@ func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) erro
 			case <-ctx.Done():
 				return
 			case a := <-receipts:
-				if len(batch) == 0 {
-					deadline = time.Now().Add(maxDelay)
+				now := time.Now()
+				// At slower cadences, return the receipt within the transport
+				// ACK window instead of waiting for another paint.
+				quiet := hold
+				if !lastReceipt.IsZero() && now.Sub(lastReceipt) >= 24*time.Millisecond {
+					quiet = lowDataReceiptHold
+				}
+				lastReceipt = now
+				if count == 0 {
+					deadline = now.Add(maxDelay)
 					tick = timer.C
 				}
 				appendReceipt(a)
 				drain()
-				if wait := min(hold, time.Until(deadline)); count < receiptMaxBatch && wait > 0 {
+				if wait := min(quiet, time.Until(deadline)); count < receiptMaxBatch && wait > 0 {
 					timer.Reset(wait)
 					continue
 				}
@@ -460,13 +476,12 @@ func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) erro
 			}
 			timer.Stop()
 			tick = nil
-			if _, err := stream.Write(batch); err != nil {
+			if _, err := stream.Write(packReceipts(batch[:count], compact)); err != nil {
 				if ctx.Err() == nil {
 					c.CloseWithError(2, "state receipt")
 				}
 				return
 			}
-			batch = batch[:0]
 			count = 0
 		}
 	}()
@@ -477,7 +492,12 @@ func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) erro
 			if e != nil {
 				return
 			}
-			p, e = unpackState(p)
+			if compact {
+				p, e = expandPaint(p)
+			}
+			if e == nil {
+				p, e = unpackState(p)
+			}
 			s.Lock()
 			if e == nil && !s.failed {
 				e = s.applyState(p, false)

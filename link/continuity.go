@@ -13,9 +13,11 @@ import (
 	quic "github.com/quic-go/quic-go"
 )
 
+const compactProtocol = "reflex-hc/6"
 const semanticProtocol = "reflex-hc/5"
 
-func resumable(p string) bool { return p == semanticProtocol || p == resumeProtocol }
+func semanticState(p string) bool { return p == compactProtocol || p == semanticProtocol }
+func resumable(p string) bool     { return semanticState(p) || p == resumeProtocol }
 
 const resumeProtocol = "reflex-hc/4"
 const window = 256 << 10

@@ -69,7 +69,11 @@ cp build/reflexd "$app/Contents/Resources/reflexd"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
 cp build/reflex-keys.js "$app/Contents/Resources/scripts/reflex-keys.js"
 (cd link && CGO_ENABLED=0 go build -trimpath -o ../build/reflex-link .)
-cp build/reflex-link scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
+for arch in amd64 arm64; do
+  (cd link && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../build/reflex-link-linux-$arch" .)
+  gzip -nc "build/reflex-link-linux-$arch" > "$app/Contents/Resources/scripts/reflex-link-linux-$arch.gz"
+done
+cp build/reflex-link scripts/reflex-provision.sh scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
 cp -R web/. "$app/Contents/Resources/web/"
 mkdir -p "$app/Contents/Resources/logos"
 cp app/Resources/logos/*.png "$app/Contents/Resources/logos/"

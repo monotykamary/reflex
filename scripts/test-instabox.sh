@@ -86,7 +86,7 @@ esac
 EOF
 chmod +x "$W/bin/"*
 
-rx() { W="$W" REFLEX_DATA="$W/data" PATH="$W/bin:$PATH" sh "$HERE/reflex.sh" "$@" 2>>"$W/err"; }
+rx() { HOME="$W/mac" W="$W" REFLEX_DATA="$W/data" PATH="$W/bin:$PATH" sh "$HERE/reflex.sh" "$@" 2>>"$W/err"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; printf '  want: %s\n  got:  %s\n' "$2" "$3"; fail=1; fi; }
 now=$(date +%s)
@@ -184,4 +184,73 @@ check "BUSY_PROBE: idle agy/opencode/amp/grok under herdr-core are idle" none "$
 check "BUSY_PROBE: genuine build under herdr-core terminal is busy" 1 "$(busy_eval '10 1 3500 alice ? herdr-core serve
 20 10 3000 alice pts/0 -zsh
 21 20 50 alice pts/0 cargo test' | head -n 1)"
+
+# A clean template stays unpaired, even with a provisioner configured.
+mkdir -p "$W/mac/.reflex/link" "$W/app"
+cp "$HERE/reflex.sh" "$HERE/reflex-stream" "$HERE/reflex-provision.sh" "$W/app/"
+cat > "$W/mac/.reflex/link/enroll" <<'KEY'
+#!/bin/sh
+echo "$1" >> "$W/enrolled"
+echo tskey-auth-test-only
+KEY
+cat > "$W/bin/sudo" <<'SUDO'
+#!/bin/sh
+[ "$1" = -n ] && shift
+exec "$@"
+SUDO
+cat > "$W/bin/systemctl" <<'UNIT'
+#!/bin/sh
+echo "$*" >> "$W/units"
+UNIT
+cat > "$W/bin/tailscale" <<'TS'
+#!/bin/sh
+case "$1" in
+  ip) cat "$HOME/ip" ;;
+  up) [ "$(cat)" = tskey-auth-test-only ] || exit 1
+      echo "$*" >> "$W/units"
+      echo 100.65.2.3 > "$HOME/ip" ;;
+esac
+TS
+cat > "$W/app/reflex-link" <<'LINK'
+#!/bin/sh
+d="$HOME/.reflex/link"
+mkdir -p "$d/allowed" "$d/routes"
+case "$1" in
+  init) echo fake-cert ;;
+  pair) echo "$3" > "$d/routes/$2.json" ;;
+  allow) echo "\"$3\"" > "$d/allowed/$2.json" ;;
+  probe) [ -f "$d/routes/$2.json" ] || exit 1
+         echo "$2" >> "$W/probes"
+         exit "${PROBE_EXIT:-0}" ;;
+esac
+LINK
+chmod +x "$W/mac/.reflex/link/enroll" "$W/app/reflex-link" "$W/bin/"*
+gzip -c "$W/app/reflex-link" > "$W/app/reflex-link-linux-amd64.gz"
+cp "$W/app/reflex-link-linux-amd64.gz" "$W/app/reflex-link-linux-arm64.gz"
+HERE="$W/app"
+echo running > "$W/state"
+rx machine new --no-link >/dev/null
+check "template does not enroll" no "$([ -e "$W/enrolled" ] && echo yes || echo no)"
+rx machine new >/dev/null
+route=instabox-m_abcdefghijklmnop
+check "provision once" "$route" "$(cat "$W/enrolled")"
+check "private listener" 1 "$(grep -c 'serve 100.65.2.3:47825' "$W/box/.config/systemd/user/reflex-link.service")"
+check "provider alias pinned" 100.65.2.3:47825 "$(cat "$W/mac/.reflex/link/routes/$route.json")"
+check "fresh machine verified" "$route" "$(cat "$W/probes")"
+rx machine link instabox-abcdefgh || { cat "$W/err"; exit 1; }
+rx machine resume instabox-abcdefgh >/dev/null
+check "no re-enrollment" "$route" "$(cat "$W/enrolled")"
+check "verified on resume" 3 "$(grep -c "$route" "$W/probes")"
+check "no key in logs or service" no "$(grep -q tskey-auth-test-only "$W/units" "$W/err" "$W/calls" && echo yes || echo no)"
+PROBE_EXIT=75 rx machine resume instabox-abcdefgh >/dev/null || fail=1
+if PROBE_EXIT=1 rx machine resume instabox-abcdefgh >/dev/null; then echo "FAIL pin mismatch"; fail=1; fi
+echo '{"inputs":[]}' > "$W/manifest"
+if rx snapshot instabox-abcdefgh --manifest "$W/manifest"; then echo "FAIL snapshot"; fail=1; fi
+check "refuse enrolled snapshots" 1 "$(grep -c 'free of credentials' "$W/err")"
+# A bare private-network-looking address must not authorize a listener.
+echo '192.168.0.1' > "$W/wb/ip"
+if rx machine link workbench; then echo "FAIL non-tailnet listener"; fail=1; fi
+check "reject non-tailnet listener" 1 "$(grep -c 'no private Tailscale' "$W/err")"
+check "no new device for existing IP" "$route" "$(cat "$W/enrolled")"
+check "wrapper uses the receiving Mac's path" 1 "$(rx machine stream-via 'boat ssh bx_test' | grep -c "$W/app/reflex-stream.*boat ssh bx_test")"
 exit $fail

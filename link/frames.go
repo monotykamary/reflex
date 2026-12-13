@@ -83,7 +83,11 @@ func sendFrames(conn *wire, control io.ReadWriter, output io.Reader, upstream *i
 				defer w.(io.Closer).Close()
 			}
 			if state && i > 0 {
-				err := upstream.writeStateLane(conn.Context(), conn.SendDatagram, w, q, func(data []byte) {
+				send := conn.SendDatagram
+				if conn.Conn.ConnectionState().TLS.NegotiatedProtocol == compactProtocol {
+					send = func(p []byte) error { return conn.SendDatagram(compressPaint(p)) }
+				}
+				err := upstream.writeStateLane(conn.Context(), send, w, q, func(data []byte) {
 					for n := 0; n < len(data); n += 1024 {
 						<-budget
 					}
@@ -125,7 +129,7 @@ func sendFrames(conn *wire, control io.ReadWriter, output io.Reader, upstream *i
 	var previous [lanes + 1][3]uint64
 	terminals := map[uint32]bool{}
 	v2 := modern(conn.Conn)
-	semantic := conn.Conn.ConnectionState().TLS.NegotiatedProtocol == semanticProtocol
+	semantic := semanticState(conn.Conn.ConnectionState().TLS.NegotiatedProtocol)
 	var resources [lanes + 1]resourceSlot
 	bases := history{}
 	var packed bytes.Buffer
@@ -507,7 +511,7 @@ func receiveFrames(conn *wire, control io.ReadWriter, stdout io.Writer) error {
 	if framed, err := hello(r, stdout); !framed || err != nil {
 		return err
 	}
-	s := &sink{semantic: conn.Conn.ConnectionState().TLS.NegotiatedProtocol == semanticProtocol, writer: stdout, v2: modern(conn.Conn)}
+	s := &sink{semantic: semanticState(conn.Conn.ConnectionState().TLS.NegotiatedProtocol), writer: stdout, v2: modern(conn.Conn)}
 	s.changed = sync.NewCond(&s.Mutex)
 	if stateEnabled(conn.Conn) {
 		ctx, cancel := context.WithCancel(conn.Context())

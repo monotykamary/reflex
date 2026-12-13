@@ -62,10 +62,11 @@ struct Client {
     /// Jev's live ranking for the Ask bar's list. Dry: nothing is sent.
     /// Jev's ranking; `machine` ("@work") keeps it to that Mac's sessions,
     /// folders and earlier sessions.
-    func candidates(_ text: String, harness: String?, machine: String? = nil) async throws -> CandidatesResponse {
+    func candidates(_ text: String, harness: String?, machine: String? = nil, images: [String] = []) async throws -> CandidatesResponse {
         var body: [String: Any] = ["text": text, "memory": await Memory.shared.context(for: text)]
         if let harness { let (k, profile) = Profiles.split(harness); body["harness"] = k; body["profile"] = profile }
         if let machine { body["machine"] = machine }
+        if !images.isEmpty { body["images"] = images }
         return try await post("/api/candidates", body, as: CandidatesResponse.self)
     }
 

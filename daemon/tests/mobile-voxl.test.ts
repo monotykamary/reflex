@@ -4081,12 +4081,14 @@ describe('web client runtime boot smoke tests', () => {
         const method = init?.method || 'GET'
         const body = init?.body ? JSON.parse(init.body) : undefined
         fetched.push({path, method, body})
+        if (path === '/api/upload') return {ok: true, status: 200, json: async () => ({ok: true, path: '/tmp/paste.jpg'})}
         if (path === '/api/config') {
           return {
             status: 200,
             ok: true,
             json: async () => ({
               ok: true,
+              decisionImages: true,
               harness: 'agy[tom]',
               defaultMachine: 'mini',
               choices: ['claude[tom]', 'agy[tom]', 'pi', 'opencode'],
@@ -4266,6 +4268,34 @@ describe('web client runtime boot smoke tests', () => {
       profile: 'tom',
       machine: '.',
     })
+    // A paste carries a preview only while its attachment remains in this draft.
+    ctx.FileReader = class {
+      result = 'data:image/jpeg;base64,/9j/2Q=='
+      onload?: () => void
+      readAsDataURL() { this.onload?.() }
+    }
+    ctx.createImageBitmap = async () => ({width: 1600, height: 800})
+    ctx.document.createElement = (tag: string) => tag === 'canvas'
+      ? {getContext: () => ({drawImage() {}}), toDataURL: () => 'data:image/jpeg;base64,/9j/2Q=='}
+      : makeStubEl('', tag)
+    for (const fn of askText._listeners.paste ?? []) fn({
+      clipboardData: {files: [{type: 'image/jpeg'}], getData: () => ''}, preventDefault() {},
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    const lastRank = () => fetched.filter(f => f.path === '/api/candidates').at(-1)?.body
+    expect(lastRank().images).toEqual(['/9j/2Q=='])
+    expect(lastRank().text).toContain('/tmp/paste.jpg')
+    storage.set('reflex.askImages', '0')
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(lastRank().images).toBeUndefined()
+    storage.set('reflex.askImages', '1')
+    askText.value = 'fix the failure'
+    for (const fn of askText._listeners.input ?? []) fn({})
+    askText.value = 'read /tmp/paste.jpg'
+    for (const fn of askText._listeners.input ?? []) fn({})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(lastRank().images).toBeUndefined()
   })
 
   test('web mobile UI supports selecting and autocompleting machines across Ask bar, + New Session, and Resume Recent', async () => {
