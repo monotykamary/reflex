@@ -107,13 +107,13 @@ export class CoreChannel {
   }
 
   private send(kind: number, payload: Uint8Array) {
-    if (this.channel === 0 || this.ended) return
-    this.client._send(this.channel, kind, payload)
+    if (this.channel === 0 || this.ended) return false
+    return this.client._send(this.channel, kind, payload)
   }
 
   write(data: Uint8Array | string) {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
-    this.send(FRAME_DATA, bytes)
+    return this.send(FRAME_DATA, bytes)
   }
 
   resize(cols: number, rows: number) {
@@ -397,7 +397,7 @@ export class CoreStreamClient {
 
   /** @internal */
   _send(channel: number, kind: number, payload: Uint8Array) {
-    if (!this.stdin) return
+    if (!this.stdin) return false
     const frame = new Uint8Array(9 + payload.byteLength)
     const dv = new DataView(frame.buffer)
     dv.setUint32(0, channel >>> 0, true)
@@ -407,8 +407,9 @@ export class CoreStreamClient {
     try {
       this.stdin.write(frame)
       void this.stdin.flush()
+      return true
     } catch {
-      // reader loop handles disconnect
+      return false // reader loop handles disconnect
     }
   }
 

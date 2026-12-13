@@ -29,11 +29,11 @@ import (
 	quic "github.com/quic-go/quic-go"
 )
 
-const alpn = "reflex-hc/1"
+const alpn = "reflex-hc/2"
 
 var validName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,199}$")
 var unavailable = errors.New("direct link unavailable before commit")
-var usage = errors.New("usage: reflex-link init | allow NAME CLIENT_CERT | pair TARGET IP:PORT SERVER_CERT | serve IP:PORT [SESSION] | dial TARGET [SESSION] | probe TARGET [SESSION]")
+var usage = errors.New("usage: reflex-link init | allow NAME CLIENT_CERT | invite NAME CLIENT_CERT HOST:PORT[,HOST:PORT] | pair TARGET INVITE | pair TARGET HOST:PORT SERVER_CERT | serve IP:PORT [SESSION] | dial TARGET [SESSION] | probe TARGET [SESSION] | relay IP:PORT LEFT RIGHT | path RELAY listen|forward PORT")
 
 type identity struct {
 	Certificate string
@@ -138,7 +138,7 @@ func config(path string, peers []string, server bool) (*tls.Config, error) {
 	if len(peers) == 0 {
 		return nil, errors.New("no trusted peers")
 	}
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{alpn}, MinVersion: tls.VersionTLS13}
+	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{alpn, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
 	if server {
 		conf.ClientAuth = tls.RequireAndVerifyClientCert
 		conf.ClientCAs = pool
@@ -191,6 +191,9 @@ func run(args []string) error {
 		}
 		return initIdentity(id)
 	}
+	if args[0] == "relay" || args[0] == "path" {
+		return pathCommand(args, id, dir)
+	}
 	if len(args) < 2 {
 		return usage
 	}
@@ -200,24 +203,53 @@ func run(args []string) error {
 	}
 	route := filepath.Join(dir, "routes", name+".json")
 	session := ""
-	if len(args) == 3 && args[0] != "allow" {
+	if len(args) == 3 && args[0] != "allow" && args[0] != "pair" {
 		session = args[2]
 		if !validName.MatchString(session) {
 			return usage
 		}
 	}
 	switch args[0] {
-	case "pair":
+	case "invite":
 		if len(args) != 4 {
 			return usage
 		}
-		if err = address(args[2]); err != nil {
+		if _, err = candidates(args[3]); err != nil {
 			return err
 		}
-		if _, err = public(args[3]); err != nil {
+		if _, err = public(args[2]); err != nil {
 			return err
 		}
-		return save(route, endpoint{args[2], args[3]})
+		var own identity
+		if err = load(id, &own); err != nil {
+			return err
+		}
+		if err = save(filepath.Join(dir, "allowed", name+".json"), args[2]); err != nil {
+			return err
+		}
+		card, _ := json.Marshal(endpoint{Address: args[3], Certificate: own.Certificate})
+		fmt.Println("reflex://" + b64.EncodeToString(card))
+		return nil
+	case "pair":
+		var peer endpoint
+		switch {
+		case len(args) == 4:
+			peer = endpoint{args[2], args[3]}
+		case len(args) == 3 && strings.HasPrefix(args[2], "reflex://"):
+			card, e := b64.DecodeString(strings.TrimPrefix(args[2], "reflex://"))
+			if e != nil || json.Unmarshal(card, &peer) != nil {
+				return usage
+			}
+		default:
+			return usage
+		}
+		if _, err = candidates(peer.Address); err != nil {
+			return err
+		}
+		if _, err = public(peer.Certificate); err != nil {
+			return err
+		}
+		return save(route, peer)
 	case "allow":
 		if len(args) != 3 {
 			return usage
@@ -261,6 +293,9 @@ func run(args []string) error {
 		conf, err := config(id, []string{peer.Certificate}, false)
 		if err != nil {
 			return err
+		}
+		if os.Getenv("REFLEX_LINK_BYTES") == "1" {
+			conf.NextProtos = []string{"reflex-hc/1"}
 		}
 		return dial(peer.Address, session, conf, args[0] == "probe")
 	}
@@ -367,14 +402,24 @@ func handle(conn *quic.Conn, session, bin string) {
 	}
 	wake := context.AfterFunc(childCtx, func() { output.Close(); input.Close() })
 	defer wake()
+	var upstream *inlet
+	if conn.ConnectionState().TLS.NegotiatedProtocol == alpn {
+		upstream = newInlet(input)
+		upstream.fail = stop
+	}
 	go func() {
-		_, err := io.Copy(input, control)
+		var err error
+		if upstream != nil {
+			err = upstream.pump(control)
+		} else {
+			_, err = io.Copy(input, control)
+		}
 		input.Close()
 		if err != nil {
 			stop()
 		}
 	}()
-	err = sendFrames(conn, control, output)
+	err = sendFrames(conn, control, output, upstream)
 	if err != nil {
 		stop()
 	}
@@ -404,7 +449,7 @@ func precommit(err error) error {
 func dial(addr, session string, conf *tls.Config, probe bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
 	defer cancel()
-	conn, err := quic.DialAddr(ctx, addr, conf, options())
+	conn, err := connect(ctx, addr, conf)
 	if err != nil {
 		return precommit(err)
 	}
@@ -426,7 +471,7 @@ func dial(addr, session string, conf *tls.Config, probe bool) error {
 		return errors.New("server rejected session")
 	}
 	if probe {
-		fmt.Println("reflex-hc/1 ready")
+		fmt.Println(conn.ConnectionState().TLS.NegotiatedProtocol, "ready")
 		return nil
 	}
 	// Once committed, never fall through to SSH or replay buffered input.

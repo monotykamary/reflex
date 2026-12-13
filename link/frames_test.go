@@ -66,7 +66,10 @@ func TestDuplex(t *testing.T) {
 	for range 3 {
 		frame(0, 0, []byte(`{"result":{"channel":1,"terminal":{}}}`))
 		for i := range 1000 {
-			frame(1, 0, bytes.Repeat([]byte{byte(i)}, 2048))
+			b := bytes.Repeat([]byte("abcd"), 512)
+			copy(b, []byte("\x1b[1;1H"))
+			b[1024] = byte(i)
+			frame(1, 0, b)
 		}
 		frame(1, 2, []byte("done"))
 	}
@@ -92,7 +95,7 @@ func TestDuplex(t *testing.T) {
 			return
 		}
 		if _, e = io.ReadFull(stream, make([]byte, 1)); e == nil {
-			e = sendFrames(c, stream, bytes.NewReader(input.Bytes()))
+			e = sendFrames(c, stream, bytes.NewReader(input.Bytes()), nil)
 		}
 		stream.Close()
 		result <- e
@@ -168,5 +171,99 @@ func TestDuplex(t *testing.T) {
 	t.Log("dropped packets", drops.Load(), "recovered bytes", out.Len())
 	if !bytes.Equal(input.Bytes(), out.Bytes()) {
 		t.Fatal("corrupted data", out.Len())
+	}
+}
+
+// Change the externally visible client UDP port during a live ordered stream.
+// Use real QUIC path validation. No reconnect or replacement hc child.
+func TestRebind(t *testing.T) {
+	id := filepath.Join(t.TempDir(), "id")
+	if err := initIdentity(id); err != nil {
+		t.Fatal(err)
+	}
+	var ident identity
+	if err := load(id, &ident); err != nil {
+		t.Fatal(err)
+	}
+	server, _ := config(id, []string{ident.Certificate}, true)
+	client, _ := config(id, []string{ident.Certificate}, false)
+	listener, err := quic.ListenAddr("127.0.0.1:0", server, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	udp := func() *net.UDPConn {
+		s, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	front := udp()
+	paths := [2]*net.UDPConn{udp(), udp()}
+	var peer atomic.Pointer[net.UDPAddr]
+	var active atomic.Int32
+	addr := listener.Addr().(*net.UDPAddr)
+	go func() {
+		var p [65536]byte
+		for {
+			n, from, e := front.ReadFromUDP(p[:])
+			if e != nil {
+				return
+			}
+			peer.Store(from)
+			paths[active.Load()].WriteToUDP(p[:n], addr)
+		}
+	}()
+	for i, path := range paths {
+		go func() {
+			var p [65536]byte
+			for {
+				n, _, e := path.ReadFromUDP(p[:])
+				if e != nil {
+					return
+				}
+				if int(active.Load()) == i {
+					front.WriteToUDP(p[:n], peer.Load())
+				}
+			}
+		}()
+	}
+	go func() {
+		conn, e := listener.Accept(ctx)
+		if e != nil {
+			return
+		}
+		s, e := conn.AcceptStream(ctx)
+		if e != nil {
+			return
+		}
+		io.Copy(s, s)
+	}()
+	conn, err := connect(ctx, "127.0.0.1:1,"+front.LocalAddr().String(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseWithError(0, "done")
+	stream, err := conn.OpenStreamSync(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	stream.SetDeadline(deadline)
+	for i := range 32 {
+		if i == 10 {
+			active.Store(1)
+		}
+		if _, err = stream.Write([]byte{byte(i)}); err != nil {
+			t.Fatal(i, err)
+		}
+		var b [1]byte
+		if _, err = io.ReadFull(stream, b[:]); err != nil || b[0] != byte(i) {
+			t.Fatal(i, err, b)
+		}
 	}
 }
