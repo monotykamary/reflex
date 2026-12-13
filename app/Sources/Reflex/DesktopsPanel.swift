@@ -152,6 +152,13 @@ struct DesktopsCard: View {
 
             Divider().opacity(0.35)
 
+            if model.items.contains(where: { !$0.local && $0.os != "linux" }) {
+                Text("On each remote Mac, run Reflex and install voxl in Setup. Allow Screen Recording for video and Accessibility for control. Phone Remote can stay off.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // Setup & Permissions
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -194,7 +201,7 @@ struct DesktopsCard: View {
                         setupRow(
                             ok: false,
                             title: "Screen Recording",
-                            detail: "Allow Reflex to capture this display",
+                            detail: "If missing, use + to add /Applications/Reflex.app",
                             actionTitle: "Allow…"
                         ) { o.openScreenRecordingSettings() }
                     }
@@ -387,7 +394,19 @@ private struct DesktopMachineRow: View {
         } else if let model = desktop.model, !model.isEmpty, !desktop.local {
             bits.append(model)
         } else {
-            bits.append(desktop.local ? "This Mac" : "Ready")
+            bits.append(desktop.local ? "This Mac" : "Connected")
+        }
+        if !desktop.local && desktop.os != "linux" {
+            if let relay = desktop.relayAvailable {
+                bits.append(relay ? "Reflex relay" : "SSH fallback")
+            } else {
+                bits.append("Relay unchecked")
+            }
+            if let installed = desktop.voxlInstalled {
+                bits.append(installed ? "voxl installed" : "Install voxl")
+            } else {
+                bits.append("voxl unchecked")
+            }
         }
         if let mic = desktop.micDevice, !mic.isEmpty {
             bits.append(mic)

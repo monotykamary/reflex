@@ -368,6 +368,7 @@ export type DesktopStatus = {
   phase: VoxlLifecycleState['phase']
   viewers: number
   readOnly: boolean
+  relayAvailable: boolean | null
   voxlInstalled: boolean | null
   voxlVersion: string
   errorCode: DesktopErrorCode
@@ -513,6 +514,14 @@ export function findInstaboxBinary(home: string): string | null {
   return null
 }
 
+// hc may wrap an SSH alias or Instabox transport in Reflex Stream.
+export function desktopTarget(raw: string): string {
+  if (!raw.includes(' reflex-stream ')) return raw
+  const ssh = / \/usr\/bin\/ssh -T -o BatchMode=yes -o ConnectTimeout=15 ((?:[\w][\w.-]*@)?[\w][\w.-]*)$/.exec(raw)
+  const box = / (instabox ssh [\w.-]+ --)$/.exec(raw)
+  return ssh?.[1] ?? box?.[1] ?? ''
+}
+
 export function parseInstaboxTarget(target: string): string | null {
   const m = /^instabox\s+ssh\s+([a-zA-Z0-9._-]+)(?:\s+--)?$/.exec(target.trim())
   return m ? m[1]! : null
@@ -558,12 +567,12 @@ function randomSecret(): string {
   return randomBytes(16).toString('hex')
 }
 
-export function classifyStderr(text: string): {code: DesktopErrorCode; message: string; accessibilityWarning: boolean} {
+export function classifyStderr(text: string, machine = 'this Mac'): {code: DesktopErrorCode; message: string; accessibilityWarning: boolean} {
   const accessibilityWarning = /Accessibility permission is missing/i.test(text)
   if (/VOXL_ERR:not_installed/i.test(text)) {
     return {
       code: 'not_installed',
-      message: 'voxl is not installed on this Mac (brew install x264 opus pkgconf esbuild && cargo install voxl-server).',
+      message: `voxl is not installed on ${machine} (brew install x264 opus pkgconf esbuild && cargo install voxl-server).`,
       accessibilityWarning,
     }
   }
@@ -580,7 +589,7 @@ export function classifyStderr(text: string): {code: DesktopErrorCode; message: 
     return {
       code: 'screen_recording_denied',
       message:
-        'Screen Recording permission is missing. Allow Reflex (and voxl if listed) in System Settings → Privacy & Security → Screen & System Audio Recording, then retry.',
+        `Screen Recording permission is missing on ${machine}. Run Reflex there and allow it in System Settings → Privacy & Security → Screen & System Audio Recording. If missing, use + to add /Applications/Reflex.app, then reopen it.`,
       accessibilityWarning,
     }
   }
@@ -692,13 +701,32 @@ export const REMOTE_VOXL_LAUNCHER = [
 // relay to the remote Mac's own reflexd (/desktop/this-mac/*), inheriting
 // Reflex.app's macOS Screen Recording & Accessibility TCC permissions rather
 // than spawning voxl under sshd-keygen-wrapper.
-const REMOTE_REFLEXD_RELAY_PROBE = [
+const REMOTE_RELAY_CHECK = [
   'set -u',
   'port=$(defaults read dev.reflex.app port 2>/dev/null || echo 47823)',
   'case "$port" in ""|*[!0-9]*) port=47823 ;; esac',
   'health=$(curl -fsS -m 1 "http://127.0.0.1:$port/api/health" 2>/dev/null || true)',
   'case "$health" in *\'"reflexd"\'*) ;; *) exit 1 ;; esac',
-  'tok=$(cat "$HOME/Library/Application Support/Reflex/token" 2>/dev/null || true)',
+  'dir="$HOME/Library/Application Support/Reflex"',
+  'case "$health" in',
+  '  *\'"desktopRelay":true\'*) file="$dir/desktop-relay" ;;',
+  '  *\'"desktopRelay"\'*) exit 1 ;;',
+  '  *) file="$dir/token" ;;', // Compatibility with older Phone Remote installations.
+  'esac',
+  '[ -s "$file" ] || exit 1',
+]
+
+const REMOTE_DESKTOP_STATUS = [
+  '[ "$(uname -s)" = Darwin ] || exit 1',
+  'PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  'if command -v voxl >/dev/null; then echo VOXL=yes; else echo VOXL=no; fi',
+  ...REMOTE_RELAY_CHECK,
+  'echo RELAY=yes',
+].join('\n') + '\n'
+
+const REMOTE_REFLEXD_RELAY_PROBE = [
+  ...REMOTE_RELAY_CHECK,
+  'tok=$(cat "$file")',
   '[ -n "$tok" ] || exit 1',
   'printf "PORT=%s\\nTOKEN=%s\\n" "$port" "$tok"',
 ].join('\n') + '\n'
@@ -713,6 +741,7 @@ export class VoxlManager {
   private localNameCache: string | null = null
   private localVersionCache: {checkedAt: number; installed: boolean; version: string} | null = null
   private localServeCache: {checkedAt: number; port: number; url: string | null} | null = null
+  private relayAvailable = new Map<string, boolean>()
   private remoteProbeCache = new Map<string, {checkedAt: number; installed: boolean; version: string; os: 'macos' | 'linux' | 'unknown'; model: string}>()
   private remoteDirectCache = new Map<string, {checkedAt: number; baseUrl: string}>()
   private settings: VoxlStreamSettings = {...DEFAULT_VOXL_SETTINGS}
@@ -840,11 +869,11 @@ export class VoxlManager {
       if (r.ok) {
         for (const m of Js.asList(Js.get(r.v, 'machines'))) {
           const name = Js.textAt(m, 'name')
-          const target = Js.textAt(m, 'target') || Js.textAt(m, 'host')
+          const target = desktopTarget(Js.textAt(m, 'target') || Js.textAt(m, 'host'))
           const state = Js.textAt(m, 'state')
           const host = Js.textAt(m, 'host') || target
           const temp = Js.asBool(Js.get(m, 'temporary'))
-          if (!name || seen.has(name) || !MACHINE_ID_RE.test(name)) continue
+          if (!target || !name || seen.has(name) || !MACHINE_ID_RE.test(name)) continue
           const boxId = parseInstaboxTarget(target)
           if (boxId) {
             if (name.startsWith('sc-') || name.startsWith('lane-')) continue
@@ -946,7 +975,7 @@ export class VoxlManager {
     const expiresAt = String(Date.now() + 60_000)
     const r = await Host.run(
       '/usr/bin/ssh',
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', target, '--', '/bin/sh', '-s', '--', grant, expiresAt],
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '--', target, '/bin/sh', '-s', '--', grant, expiresAt],
       REMOTE_DIRECT_LAUNCH_SCRIPT,
       65536,
       6000,
@@ -966,10 +995,31 @@ export class VoxlManager {
     return {baseUrl, grant}
   }
 
+  // The card polls every three seconds. Check setup off the request path,
+  // without starting capture or returning any credential during discovery.
+  private checkedSetup = new Map<string, number>()
+
+  private async checkSetup(m: DesktopMachine) {
+    const now = Date.now()
+    if (now - (this.checkedSetup.get(m.id) ?? 0) < 30_000) return
+    this.checkedSetup.set(m.id, now)
+    const r = await Host.run('/usr/bin/ssh',
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '--', m.target, '/bin/sh', '-s'],
+      REMOTE_DESKTOP_STATUS, 4096, 5000)
+    if (!r.ok || !/^VOXL=(yes|no)$/m.test(r.v.out)) {
+      this.relayAvailable.delete(m.id)
+      this.remoteProbeCache.delete(m.id)
+      return
+    }
+    this.relayAvailable.set(m.id, /^RELAY=yes$/m.test(r.v.out))
+    this.remoteProbeCache.set(m.id, {checkedAt: now, installed: /^VOXL=yes$/m.test(r.v.out), version: '', os: 'macos', model: ''})
+  }
+
   async listStatus(): Promise<DesktopStatus[]> {
     const machines = await this.discoverMachines()
     const localInfo = await this.localVoxlInfo()
     return machines.map((m) => {
+      if (!m.local && m.online && m.os !== 'linux' && m.target) void this.checkSetup(m)
       const e = this.entries.get(m.id)
       const remoteCache = !m.local ? this.remoteProbeCache.get(m.id) : undefined
       const directBase = !m.local ? this.remoteDirectCache.get(m.id)?.baseUrl : undefined
@@ -984,6 +1034,7 @@ export class VoxlManager {
         phase: e?.state.phase ?? 'stopped',
         viewers: e?.state.viewers ?? 0,
         readOnly: e?.readOnly ?? false,
+        relayAvailable: m.online ? this.relayAvailable.get(m.id) ?? null : null,
         voxlInstalled: m.local ? localInfo.installed : (remoteCache ? remoteCache.installed : null),
         voxlVersion: m.local ? localInfo.version : (remoteCache?.version ?? ''),
         errorCode: e?.errorCode ?? '',
@@ -1156,6 +1207,7 @@ export class VoxlManager {
       // runs under Reflex.app's macOS Screen Recording & Accessibility TCC
       // permissions (rather than sshd-keygen-wrapper). Instabox runs Linux X11 directly.
       const relay = isInstabox ? null : await this.probeRemoteReflexd(entry.target)
+      if (!isInstabox) this.relayAvailable.set(entry.machineId, !!relay)
       if (relay) {
         remoteRelay = true
         secret = relay.token
@@ -1250,7 +1302,7 @@ export class VoxlManager {
       if (entry.proc !== proc) return
       entry.proc = null
       entry.stdin = null
-      const diag = classifyStderr(entry.stderrTail)
+      const diag = classifyStderr(entry.stderrTail, entry.local ? 'this Mac' : entry.machineId)
       entry.accessibilityWarning = diag.accessibilityWarning
       if (entry.state.phase === 'starting' || entry.state.phase === 'running') {
         entry.state = stepVoxlLifecycle(entry.state, 'process_exit')
@@ -1277,7 +1329,7 @@ export class VoxlManager {
     const deadline = Date.now() + 15_000
     while (Date.now() < deadline) {
       if (entry.proc !== proc) {
-        const diag = classifyStderr(entry.stderrTail)
+        const diag = classifyStderr(entry.stderrTail, entry.local ? 'this Mac' : entry.machineId)
         const code = diag.code || entry.errorCode || 'start_failed'
         const msg = diag.message || entry.errorMessage || 'voxl exited during startup.'
         return {ok: false, code, error: msg}
@@ -1303,7 +1355,9 @@ export class VoxlManager {
               return {ok: true, port: localPort, secret, prefix: upstreamPrefix}
             }
             const errCode: DesktopErrorCode = body.code || 'start_failed'
-            const errMsg = body.error || `Remote Reflex could not start voxl on ${entry.machineId}.`
+            const errMsg = errCode === 'screen_recording_denied'
+              ? classifyStderr('Screen Recording permission is missing', entry.machineId).message
+              : body.error ? `${entry.machineId}: ${body.error}` : `Remote Reflex could not start voxl on ${entry.machineId}.`
             if (errCode === 'not_installed') {
               this.remoteProbeCache.set(entry.machineId, {checkedAt: Date.now(), installed: false, version: '', os: 'macos', model: ''})
             }
@@ -1315,7 +1369,7 @@ export class VoxlManager {
           if (res.ok) {
             if (entry.proc !== proc) break
             entry.state = stepVoxlLifecycle(entry.state, 'healthy')
-            const diag = classifyStderr(entry.stderrTail)
+            const diag = classifyStderr(entry.stderrTail, entry.local ? 'this Mac' : entry.machineId)
             entry.accessibilityWarning = diag.accessibilityWarning
             if (entry.local) {
               keepMacDisplayAwakeForPid(proc.pid)
@@ -1331,7 +1385,7 @@ export class VoxlManager {
       await Host.sleep(150)
     }
 
-    const diag = classifyStderr(entry.stderrTail)
+    const diag = classifyStderr(entry.stderrTail, entry.local ? 'this Mac' : entry.machineId)
     const code = diag.code || 'start_failed'
     const msg = diag.message || 'Timed out waiting for voxl to become ready on loopback.'
     this.stop(entry.machineId)
@@ -1343,7 +1397,7 @@ export class VoxlManager {
   private async probeRemoteReflexd(target: string): Promise<{port: number; token: string} | null> {
     const r = await Host.run(
       '/usr/bin/ssh',
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', target, '--', '/bin/sh', '-s'],
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '--', target, '/bin/sh', '-s'],
       REMOTE_REFLEXD_RELAY_PROBE,
       8192,
       5000,

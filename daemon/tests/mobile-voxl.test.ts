@@ -1,5 +1,6 @@
-import {afterEach, describe, expect, test} from 'bun:test'
-import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import * as Term from '../src/term.ts'
+import {spyOn, afterEach, describe, expect, test} from 'bun:test'
+import {statSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import vm from 'node:vm'
@@ -22,6 +23,7 @@ import {
 } from '../src/voxl-policy.ts'
 import {
   classifyStderr,
+  desktopTarget,
   DEFAULT_VOXL_SETTINGS,
   normalizeMachineId,
   normalizeVoxlSettings,
@@ -507,6 +509,15 @@ process.on('SIGTERM', () => {
       expect(deskHtml).toContain('Mock Voxl')
       expect(deskHtml).toContain('<script defer src="/voxl-overlay.js"></script>')
       expect(deskHtml.split('/voxl-overlay.js').length - 1).toBe(1)
+
+      d.enableDesktopRelay()
+      const relayHeaders = {Authorization: 'Bearer ' + readFileSync(join(dataDir, 'desktop-relay'), 'utf8')}
+      const relayStart = await fetch(`${base}/api/desktops/start`, {
+        method: 'POST', headers: relayHeaders, body: JSON.stringify({machine: 'this-mac', readOnly: false}),
+      })
+      expect(await relayStart.json()).toEqual({ok: true})
+      const relayPage = await fetch(`${base}/desktop/this-mac/`, {headers: relayHeaders})
+      expect(await relayPage.text()).toContain('Mock Voxl')
 
       const overlayRes = await fetch(`${base}/voxl-overlay.js`)
       expect(overlayRes.status).toBe(200)
@@ -6843,4 +6854,57 @@ describe('web client runtime boot smoke tests', () => {
     wExtreme.pushTone(16000, 0.25)
     expect(wExtreme.proc.avail).toBe(wExtreme.proc.target)
   })
+})
+
+test('routing starts all reads together and keeps input order on timeout', async () => {
+  const d = new Daemon(makeCfg(makeTempDir('seen-'), makeTempDir('web-')))
+  activeDaemons.push(d)
+  const agents = ['t1', 't2', 'mini/t3'].map((pane) => ({
+    pane, name: '', kind: 'pi', status: 'idle' as const, cwd: '', title: '', seq: 0,
+    session: '', screen: '', parent: '', profile: '',
+  }))
+  let release!: () => void
+  const first = new Promise<void>((resolve) => { release = resolve })
+  const read = spyOn(Term, 'readPane').mockImplementation(async (_, pane) => {
+    if (pane === 't1') await first
+    return pane === 't2' ? {ok: false, code: 1, msg: 'timeout'} : {ok: true, v: pane}
+  })
+  try {
+    const pending = d.readSeen(agents)
+    expect(read).toHaveBeenCalledTimes(3)
+    release()
+    expect((await pending).map(x => x.recent)).toEqual(['t1', '', 'mini/t3'])
+  } finally {
+    release()
+    read.mockRestore()
+  }
+})
+
+test('desktop transport handles wrapped targets and names the Mac on permission failure', () => {
+  const wrapper = "sh -c 'exec ...' reflex-stream /path/helper "
+  expect(desktopTarget(wrapper + '/usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=15 mini')).toBe('mini')
+  expect(desktopTarget(wrapper + 'instabox ssh m_123 --')).toBe('instabox ssh m_123 --')
+  expect(desktopTarget(wrapper + 'unexpected')).toBe('')
+  const denial = classifyStderr('declined TCC', 'mini')
+  expect(denial.message).toContain('mini')
+  expect(denial.message).toContain('/Applications/Reflex.app')
+})
+
+test('desktop relay rotates a private key independent of Phone Remote and denies general API access', async () => {
+  const data = makeTempDir('relay-')
+  const d = new Daemon(makeCfg(data, makeTempDir('web-')))
+  activeDaemons.push(d)
+  const server = d.startServer(0, '127.0.0.1')
+  activeServers.push(server)
+  d.enableDesktopRelay()
+  const file = join(data, 'desktop-relay')
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+  const headers = {Authorization: 'Bearer ' + readFileSync(file, 'utf8')}
+  const base = 'http://127.0.0.1:' + server.port
+  const stats = () => fetch(base + '/api/desktops/stats?machine=this-mac', {headers})
+  expect((await stats()).status).toBe(200)
+  expect((await fetch(base + '/api/state', {headers})).status).toBe(403)
+  expect((await fetch(base + '/api/desktops/start', {headers, method: 'POST', body: '{"machine":"other"}'})).status).toBe(403)
+  d.enableDesktopRelay()
+  expect((await stats()).status).toBe(401)
 })
