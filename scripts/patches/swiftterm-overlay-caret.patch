@@ -1,0 +1,16 @@
+--- a/Sources/SwiftTerm/Mac/MacTerminalView.swift
++++ b/Sources/SwiftTerm/Mac/MacTerminalView.swift
+@@ -301,5 +301,13 @@
+     var cellDimension: CellDimension!
+     var caretView: CaretView!
++
++    /// Suppress the AppKit caret without changing the terminal's cursor mode.
++    /// The view may be detached and reattached as output scrolls or changes DECTCEM.
++    public func setCaretCoveredByOverlay(_ covered: Bool) {
++        guard !useMetalRenderer, let caretView, caretView.isHidden != covered else { return }
++        caretView.isHidden = covered
++    }
++
+     var _fontSmoothing: Bool = true
+     var _lineSpacing: CGFloat = 1.0
+     public var terminal: Terminal!

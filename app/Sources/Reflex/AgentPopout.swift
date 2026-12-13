@@ -913,6 +913,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
     private func renderEchoOverlay(_ state: EchoOverlayState?) {
         guard let state, !state.text.isEmpty else {
             echoOverlay?.isHidden = true
+            setCaretCoveredByOverlay(false)
             return
         }
         let overlay: OptimisticEchoOverlay
@@ -950,6 +951,9 @@ final class AgentTerminalView: LocalProcessTerminalView {
             background: bgColor,
             caret: caretColor
         )
+        // SwiftTerm may reattach the native caret above us on partial echoes.
+        // Only the prediction owns the visible cursor until the echo settles.
+        setCaretCoveredByOverlay(state.showCaret)
         overlay.isHidden = false
     }
 

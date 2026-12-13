@@ -160,6 +160,36 @@ final class InlineEmulationTests: TerminalDelegate {
     }
 
     @MainActor
+    @Test func predictionHidesOnlyTheAppKitCaretAcrossRedraws() {
+        _ = NSApplication.shared
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))
+        let terminal = view.getTerminal()
+        view.feed(text: "› ")
+        view.setCaretCoveredByOverlay(true)
+        #expect(view.caretView.isHidden)
+        #expect(!terminal.cursorHidden)
+
+        // Partial acknowledgements can hide and reattach the native caret.
+        view.feed(text: "\u{1b}[?25lasd\u{1b}[?25h")
+        #expect(view.caretView.superview === view)
+        #expect(view.caretView.isHidden)
+        #expect(!terminal.cursorHidden)
+        view.setCaretCoveredByOverlay(false)
+        #expect(!view.caretView.isHidden)
+        #expect(view.caretView.superview === view)
+
+        // Clearing a prediction must also respect a TUI's hidden cursor.
+        view.setCaretCoveredByOverlay(true)
+        view.feed(text: "\u{1b}[?25l")
+        view.setCaretCoveredByOverlay(false)
+        #expect(terminal.cursorHidden)
+        #expect(view.caretView.superview == nil)
+        view.feed(text: "\u{1b}[?25h")
+        #expect(view.caretView.superview === view)
+        #expect(!view.caretView.isHidden)
+    }
+
+    @MainActor
     @Test func wideRightHalfOverwriteRendersNewGlyphInTerminalView() {
         _ = NSApplication.shared
         let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 120))
