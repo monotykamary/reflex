@@ -1,11 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
 
-// Images pasted or dropped into the Ask bar. Jev never sees them — routing
-// is by your words — but the agent does: each image is a PNG file whose
-// path rides along with the prompt, and every agent can read an image by
-// its path (Claude Code: "Read 1 file", then it describes it).
+import ImageIO
 
+// Routing receives bounded previews. Agent delivery uses the original files.
 struct Attachment: Identifiable, Equatable {
     let id = UUID()
     let url: URL
@@ -15,6 +13,24 @@ struct Attachment: Identifiable, Equatable {
 }
 
 enum Attachments {
+    // Decode only the first frame, and re-encode without file metadata.
+    static func previews(_ urls: [URL]) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            urls.prefix(4).compactMap { url -> String? in
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                               kCGImageSourceCreateThumbnailWithTransform: true,
+                               kCGImageSourceThumbnailMaxPixelSize: 1024] as CFDictionary
+                guard url.isFileURL, let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(src, 0, options) else { return nil }
+                let data = NSMutableData()
+                guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+                CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+                guard CGImageDestinationFinalize(dest), data.length <= 384 * 1024 else { return nil }
+                return (data as Data).base64EncodedString()
+            }
+        }.value
+    }
+
     /// Per-user temporary folder (private to you; macOS clears it in time).
     static var folder: URL {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("Reflex", isDirectory: true)

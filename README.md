@@ -68,7 +68,7 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 | `⇧⏎` or `⌥⏎` | Insert a newline in multi-line requests (`Tab` / `⌃N` / `⌃P` pick rows) |
 | `/claude`, `/codex`, `/pi`, `/pi-fabric`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
 | `@work`, `@mini`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
-| Paste or drop images | Your decision model routes on your text; images are copied over SSH when needed and delivered directly to the agent |
+| Paste or drop images | Supported decision models receive previews while you type. The selected agent receives the original attachments. Disable previews in Settings → Routing → Use images for routing. |
 
 ---
 
@@ -154,8 +154,8 @@ Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `feed-policy.ts`, `s
 
 - **Authenticated everywhere**: every `/api/*` and WebSocket call requires a bearer token or `HttpOnly; SameSite=Lax` session cookie. The Mac app generates a fresh token per launch; phones pair via a 10-minute one-time QR code (never embedding permanent tokens in URLs), and remote direct-tab launches use 60-second single-use `?g=` grants atomically unlinked on first read.
 - **Private by default**: phone and desktop remotes bind over your private **Tailscale** WireGuard tailnet with automatic Tailscale Serve HTTPS. Local Wi-Fi is opt-in only with an explicit warning.
-- **Zero telemetry, local data**: routing memory (`memory.json`), session index (`sessions.tsv`), and pasted images stay on your Mac.
-- **Transparent model context**: System 1 routing sends only your text and a short candidate summary (never images). Run `POST /api/explain` to inspect the exact payload.
+- **Zero telemetry, local data**: Reflex stores routing memory and the session index locally. Remote agents receive the files attached to their requests.
+- **Transparent model context**: Ask sends your text and candidate context. By default TypeSafe, SubQ, Gemini and OpenAI also receive up to four JPEG previews (1024 px, 384 KiB each) while you type, even before submission. Turn off **Use images for routing** on the Mac for text-only decisions across clients, or disable it just for this browser under **Settings → Ask**. `POST /api/explain` shows text context only.
 
 ---
 

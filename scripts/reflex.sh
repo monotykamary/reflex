@@ -4,7 +4,8 @@
 # your template the first time.
 #
 #   reflex machine new [--provider boat|instabox] [--template | --from SNAPSHOT]
-#                      [--type T] [--name N]   (instabox's T: VCPUSxGB, "8x16")
+#                      [--type T] [--name N] [--no-link]   (instabox's T: VCPUSxGB, "8x16")
+#   reflex machine link NAME       pair a connected sandbox over Tailscale
 #   reflex machine rm NAME          reflex machine ls
 #   reflex machine extend NAME SECONDS | state NAME | resume NAME
 #   reflex machine lapse NAME       an instabox box past its time, no window
@@ -15,7 +16,7 @@
 #   reflex machine off NAME         now: stopped (programs end, its disk stays)
 #   reflex lane new NAME [--repo DIR] [--branch B] [--base REF] [--from M]
 #                  [--size VxG]     a box of its own for one worktree: a fork of
-#                                   M (an instabox box: its disk in seconds, every
+#                                   M (a clean Instabox box with every
 #                                   repo and build as they are), else a new box
 #                                   with the repo; the worktree made there on B
 #                                   (lane/NAME) from REF. Prints the machine
@@ -126,6 +127,8 @@ jget() {
     exit 1 unless defined $v;
     print ref $v ? JSON::PP->new->canonical->encode($v) : $v;' "$@"
 }
+
+. "$HERE/reflex-provision.sh"
 
 # Machines
 # --------
@@ -255,6 +258,7 @@ machine_new() {
   while [ $# -gt 0 ]; do
     case $1 in
       --provider) PROVIDER=$2; shift 2 ;;
+      --no-link) no_link=1; shift ;;
       --template) tmpl=1; shift ;;
       --from) from=$2; shift 2 ;;
       --type) type=$2; shift 2 ;;
@@ -310,6 +314,16 @@ machine_new() {
   echo "$name"
 }
 
+stream_via() (
+  via=$1
+  if [ "${REFLEX_STREAM:-compressed}" != raw ] && [ -x "$HERE/reflex-stream" ]; then
+    # A saved route must survive a moved app or missing local Python.
+    _relay='helper=$1; shift; if [ -x "$helper" ] && python3 -I -c "import zlib" 2>/dev/null; then exec python3 -I "$helper" "$@"; fi; exec "$@"'
+    via="sh -c $(q "$_relay") reflex-stream $(q "$HERE/reflex-stream") $via"
+  fi
+  printf %s "$via"
+)
+
 # A box or sandbox just made, as a machine of herdr-core's: Reflex's record of
 # it, connected, its time set, the skill there, your other Macs told.
 machine_join() { # machine_join NAME ID VIA FROM TTL
@@ -318,11 +332,7 @@ machine_join() { # machine_join NAME ID VIA FROM TTL
   say "Adding $id to herdr-core as $name..."
   # (A sandbox just ready can take a while to answer ssh.)
   a=0
-  if [ "${REFLEX_STREAM:-compressed}" != raw ] && [ -x "$HERE/reflex-stream" ]; then
-    # A saved route must survive a moved app or missing local Python.
-    _relay='helper=$1; shift; if [ -x "$helper" ] && python3 -I -c "import zlib" 2>/dev/null; then exec python3 -I "$helper" "$@"; fi; exec "$@"'
-    via="sh -c $(q "$_relay") reflex-stream $(q "$HERE/reflex-stream") $via"
-  fi
+  via=$(stream_via "$via")
   until r=$(hc machine add --via "$via" --name "$name" --temp --install --json 2>&1); do
     a=$((a + 1))
     if [ $a -ge 4 ]; then
@@ -342,6 +352,23 @@ machine_join() { # machine_join NAME ID VIA FROM TTL
     sleep 1
   done
   [ "$(provider_of_id "$id")" = instabox ] && { rsh_in "$name" "set -- $ttl; $UNTIL" >/dev/null 2>&1 || true; }
+  # Bootstrap only new machines under an explicit enrollment policy.
+  # Reconnect this fresh registration before any terminals or transfers.
+  if [ "${no_link:-0}" = 0 ] && [ -x "$LINK_HOME/enroll" ] && [ "${REFLEX_STREAM:-compressed}" != raw ] && [ -x "$HERE/reflex-stream" ]; then
+    probe_link "$name" "$id" || die "Cannot verify the saved Link route for $name"
+    if provision_link "$name" "$id"; then
+      hc machine rm "$name" >/dev/null || die "could not reconnect $name over Link"
+      hc machine add --via "$via" --name "$name" --temp --install --json >/dev/null || die "could not reconnect $name"
+      i=0
+      until connected "$name"; do
+        i=$((i + 1))
+        [ $i -lt 90 ] || die "$name didn't reconnect (hc machine ls)"
+        sleep 1
+      done
+    else
+      say "$name remains on provider transport. Retry with reflex machine link $name"
+    fi
+  fi
   # This version of the skill (a template keeps the one it was built with).
   skill install --on "$name" >/dev/null 2>&1 || say "the reflex skill isn't on $name: reflex skill install --on $name"
   # (Your other Macs see its sessions too.)
@@ -618,7 +645,13 @@ machine_state() { # machine_state NAME: the service's word for it (running, idle
   esac
   echo
 }
-machine_resume() { # machine_resume NAME [--type T]: running (at that size) and connected again
+machine_resume() (
+  resume_provider "$@" >/dev/null || exit 1
+  probe_link "$1" "$_sid" || exit 1
+  echo "$1"
+)
+
+resume_provider() { # machine_resume NAME [--type T]: running (at that size) and connected again
   sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
   _id=$_sid
   _rt=""; [ "${2:-}" = --type ] && _rt=${3:-}
@@ -815,6 +848,15 @@ mesh_sync() {
     while IFS="$(printf '\t')" read -r _do _n _via _temp; do
       case $_do in
         add)
+          # Let the receiving Mac resolve its own bundled helper path.
+          case $_via in
+            *"instabox ssh "*|*"boat ssh "*)
+              case $_via in
+                *" relay") ;;
+                *) _wrapped=$(rsh "$p" "PATH=\"\$HOME/.local/bin:\$PATH\" reflex machine stream-via $(q "$_via")" 2>/dev/null || true)
+                   [ -z "$_wrapped" ] || _via=$_wrapped ;;
+              esac ;;
+          esac
           rsh "$p" "export PATH=\"\$HOME/.local/bin:\$PATH\"; hc machine rm $(q "$_n") >/dev/null 2>&1; hc machine add --via $(q "$_via") --name $(q "$_n") $_temp --install --json >/dev/null 2>&1 && mkdir -p \"$SHARED\" && echo $(q "$_me") > \"$SHARED/\"$(q "$_n")" >/dev/null 2>&1 \
             && say "$p reaches $_n now" || say "couldn't share $_n with $p" ;;
         mark)
@@ -849,9 +891,9 @@ machine_ls() {
 # One worktree, one box. A lead agent gives each piece of work a machine of
 # its own instead of one more worktree beside its own: the work can't step on
 # another's files, CPUs or memory, and the lead's machine stays light. A lane
-# made from an instabox box is a fork of it (its disks copied on its host in
+# made from a clean Instabox box is a fork of it (its disks copied on its host in
 # seconds: every repository, dependency and build already there, at the same
-# paths); from a Mac or a boat sandbox it's a new box with the repository
+# paths). Other sources, including enrolled boxes, use a new box with the repository
 # copied. It pauses itself after 10 idle minutes (instabox's own), costing
 # only its disk, and resumes in seconds. What each box is lives on it
 # (metadata reflex=lane and lane=NAME; ~/.reflex/lane says where its work
@@ -918,6 +960,10 @@ lane_new() {
   if [ -n "$_wsrc" ] && [ -z "$_lb" ]; then _lb=$_wbr; else _wsrc=""; _lb=${_lb:-lane/$_ln}; fi
   [ -n "$_lb" ] || die "$_lr is a worktree on no branch: name one (--branch B)"
   _srcbox=$(box_of "$SRC" || true)
+  if [ -n "$_srcbox" ] && ! clean_identity "$SRC"; then
+    say "Using a clean sandbox and sync to avoid cloning credentials or machine identity"
+    _srcbox=""
+  fi
   if [ -n "$_srcbox" ]; then
     sz=$(instabox_size "$_lsz") || exit 1
     say "Forking $SRC ($_srcbox) as $m..."
@@ -1181,7 +1227,8 @@ $1"; shift ;;
 # A local file to a new temp file there, gzipped; its path there. In
 # pieces: hc takes at most 8 MB on stdin.
 send() {
-  gzip -c "$2" > "$T/send.gz"
+  if [ "${3:-}" = gzip ]; then cat "$2" > "$T/send.gz"
+  else gzip -c "$2" > "$T/send.gz"; fi
   _sr=$(rsh "$1" 'mktemp "${TMPDIR:-/tmp}/reflex.XXXXXX"') || die "can't reach $1"
   rm -f "$T"/piece.*
   split -b 7000000 "$T/send.gz" "$T/piece."
@@ -1499,9 +1546,7 @@ snapshot() {
   ours "$m" || die "$m isn't a sandbox Reflex made"
   jget inputs < "$manifest" >/dev/null || die "the manifest has no \"inputs\" (the files here the setup was built from)"
   PROVIDER=$(provider_of_id "$(boat_id "$m")")
-  if rsh "$m" 'test -e "$HOME/.reflex/creds"' >/dev/null 2>&1; then
-    die "$m has your logins on it (reflex creds): build the template on a machine without them"
-  fi
+  clean_identity "$m" || die "Cannot verify $m is free of credentials, Link and Tailscale identity. Build a fresh template with machine new --no-link"
   id=$(boat_id "$m")
   # shellcheck disable=SC2046
   h=$(hashes $(jget inputs < "$manifest" | perl -MJSON::PP -0777 -e 'print join "\n", @{decode_json(<STDIN>)}'))
@@ -1811,6 +1856,7 @@ skill() {
     done
     # And this command, for `reflex home` there.
     # ($_self, not $0: run as ~/.local/bin/reflex, $0's name isn't the script's)
+    put "$m" "$HERE/reflex-provision.sh" .local/bin/reflex-provision.sh
     put "$m" "$HERE/$(basename "$_self")" .local/bin/reflex
     rsh "$m" 'chmod 755 "$HOME/.local/bin/reflex"' >/dev/null
     # And reflex-keys, which receives the logins the holder keeps current.
@@ -2294,6 +2340,11 @@ case $cmd in
   machine)
     sub=${1:-}; [ $# -gt 0 ] && shift
     case $sub in
+      stream-via) stream_via "$1" ;;
+      link)
+        [ $# -eq 1 ] && sandbox_info "$1" || die "machine link NAME (a managed sandbox)"
+        provision_link "$1" "$_sid" || die "couldn't verify Link for $1"
+        say "Link verified. Already connected sessions keep their transport until reconnect." ;;
       new) machine_new "$@" ;; rm) machine_rm "$@" ;; ls) machine_ls ;;
       unshare) machine_unshare "$@" ;;
       extend) machine_extend "$@" ;; state) machine_state "$@" ;; resume) machine_resume "$@" ;; busy) machine_busy "$@" ;;
@@ -2301,7 +2352,7 @@ case $cmd in
       lapse) machine_lapse "$@" ;;
       pause) [ $# -eq 1 ] || die "machine pause NAME"; machine_sleep "$1" pause ;;
       off) [ $# -eq 1 ] || die "machine off NAME"; machine_sleep "$1" off ;;
-      *) die "machine new|rm|ls|extend|state|resume|pause|off|lapse|busy|hold|terminals|sessions" ;;
+      *) die "machine new|link|rm|ls|extend|state|resume|pause|off|lapse|busy|hold|terminals|sessions" ;;
     esac ;;
   lane) lane "$@" ;;
   where) where "$@"; echo ;;

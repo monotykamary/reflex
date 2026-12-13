@@ -29,6 +29,15 @@ final class Settings: ObservableObject {
     /// say so: plain HTTP there, and its token can type into your agents.
     @Published var remoteLAN: Bool { didSet { d.set(remoteLAN, forKey: "remoteLAN") } }
     @Published var jevProvider: String { didSet { d.set(jevProvider, forKey: "jevProvider") } }
+    @Published var decisionImages: Bool {
+        didSet {
+            d.set(decisionImages, forKey: "decisionImages")
+            Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine, decisionImages: decisionImages)
+        }
+    }
+    var routeWithImages: Bool {
+        decisionImages && ["typesafe", "subq", "gemini", "openai"].contains(jevProvider)
+    }
     @Published var jevLongContext: Bool { didSet { d.set(jevLongContext, forKey: "jevLongContext") } }
     @Published var jevCredentialCommand: String { didSet { d.set(jevCredentialCommand, forKey: "jevCredentialCommand") } }
     @Published var herdrSession: String { didSet { d.set(herdrSession, forKey: "herdrSession") } }
@@ -112,6 +121,7 @@ final class Settings: ObservableObject {
         remote = d.bool(forKey: "remote")
         remoteLAN = d.bool(forKey: "remoteLAN")
         jevProvider = d.string(forKey: "jevProvider") ?? "typesafe"
+        decisionImages = d.object(forKey: "decisionImages") as? Bool ?? true
         jevLongContext = d.bool(forKey: "jevLongContext")
         jevCredentialCommand = d.string(forKey: "jevCredentialCommand") ?? ""
         herdrSession = d.string(forKey: "herdrSession") ?? ""
@@ -143,7 +153,7 @@ final class Settings: ObservableObject {
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
         Settings.writeFolders(extraFolders)
-        Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine)
+        Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine, decisionImages: decisionImages)
     }
 
     /// Light, dark, or whatever macOS is using. (Agent terminals keep their
@@ -188,7 +198,7 @@ final class Settings: ObservableObject {
 
     /// Persists the Mac's default harness/profile, target machine, and signed-in
     /// harness choices for reflexd and the remote web UI.
-    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil) {
+    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil) {
         var payload: [String: Any] = [:]
         if let existing = try? Data(contentsOf: daemonSettingsFile),
            let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
@@ -196,6 +206,7 @@ final class Settings: ObservableObject {
         }
         payload["harness"] = harness
         payload["defaultMachine"] = defaultMachine
+        if let decisionImages { payload["decisionImages"] = decisionImages }
         if let choices { payload["choices"] = choices }
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             try? data.write(to: daemonSettingsFile, options: .atomic)

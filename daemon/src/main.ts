@@ -185,6 +185,7 @@ export function resolveHarnessSpec(stored: string, choices: readonly string[], d
 }
 
 export type DaemonSettingsFile = {
+  decisionImages?: boolean
   harness?: string
   defaultMachine?: string
   choices?: string[]
@@ -198,6 +199,7 @@ export function readDaemonSettings(dataDir: string): DaemonSettingsFile {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
     const out: DaemonSettingsFile = {}
+    if (typeof raw.decisionImages === 'boolean') out.decisionImages = raw.decisionImages
     if (typeof raw.harness === 'string' && trim(raw.harness)) out.harness = trim(raw.harness)
     if (typeof raw.defaultMachine === 'string') out.defaultMachine = trim(raw.defaultMachine)
     if (Array.isArray(raw.choices)) {
@@ -214,6 +216,7 @@ export function readDaemonSettings(dataDir: string): DaemonSettingsFile {
 }
 
 export type ClientConfig = {
+  decisionImages: boolean
   harness: string
   defaultMachine: string
   choices: string[]
@@ -1327,6 +1330,7 @@ export class Daemon {
       defaultMachine,
       choices,
       defaults,
+      decisionImages: saved.decisionImages !== false && R.supportsImages(decisionOpts(this.cfg).provider),
       machines: [...machines],
       machineStates,
     }
@@ -1363,7 +1367,7 @@ export class Daemon {
   // Jev's ranking of every candidate, live, for the Ask bar's list. Dry.
   // A harness with a profile: only that profile's agents and sessions; a
   // bare harness: any of the harness's.
-  async candidates(text: string, harness: string, memory: string, machine: string, profile: string): Promise<string> {
+  async candidates(text: string, harness: string, memory: string, machine: string, profile: string, attachments?: J): Promise<string> {
     const ctx = this.context()
     if (!ctx) return '{"ok":false,"error":"no context"}'
     const c = this.cfg
@@ -1377,9 +1381,15 @@ export class Daemon {
     const seen = await this.readSeen(scopeAgents(machine, ctx.agents).filter(mine).slice(0, 12))
     const cands = Ix.rank(text, scopeFolders(machine, ctx.folders), 8)
     const pasts = P.rank(text, P.harness(hKind, scopePasts(machine, await this.readPasts()), hProf), 5)
-    const line = R.request(text, c.home, seen, cands, pasts, memory, decisionOpts(c))
+    const opts = decisionOpts(c)
+    const images = clientCfg.decisionImages ? R.previews(attachments, opts.provider) : []
+    const rank = (pics: string[]) => this.jev(R.request(text, c.home, seen, cands, pasts, memory, opts, pics), 4194304, 65000)
     const t0 = Host.nowMs()
-    const out = await this.jev(line, 4194304, 65000)
+    let out = await rank(images)
+    // Older Fabric versions and some provider configurations reject images.
+    if (images.length && text && !R.response(out).ok && /image|multimodal|unsupported request field|unknown request field/i.test(out)) {
+      out = await rank([])
+    }
     const t1 = Host.nowMs()
     const dflt = isEmpty(hKind) ? (remoteScope ? R.splitSpec(clientCfg.harness).kind : clientCfg.harness) : spec(hKind, hProf)
     return R.candidatesOutput(out, text, c.home, dflt, c.threshold, seen, cands, pasts, (t1 - t0) >>> 0, clientCfg.defaults, explicitProfile)
@@ -1710,7 +1720,7 @@ export class Daemon {
         return ok(await this.route(isTrue(t('dry')), t('text'), h, t('memory'), t('machine'), clientCfg.defaults, !isEmpty(reqProf)))
       }
       case '/api/candidates':
-        return ok(await this.candidates(t('text'), t('harness'), t('memory'), t('machine'), t('profile')))
+        return ok(await this.candidates(t('text'), t('harness'), t('memory'), t('machine'), t('profile'), Js.get(body, 'images')))
       case '/api/explain':
         return ok(await this.explain(t('text'), t('memory'), t('machine')))
       case '/api/send':

@@ -38,8 +38,27 @@ A stale one is rebuilt from scratch in the same way.
 ## 2. Build the template
 
 ```sh
-NAME=$(reflex machine new)    # a fresh instabox box, added to herdr-core
+NAME=$(reflex machine new --no-link)    # clean template builder
 ```
+
+For Link over Tailscale, install the official Tailscale package on the clean Linux
+template and check that user systemd works. Keep tailscaled stopped and disabled
+during template creation. Do not sign in, pair Link or include enrollment keys,
+machine identities, routes or grants in the snapshot. If the builder already
+has an identity, start from a new clean image. Never log out a working machine
+to make a template.
+
+After saving the template, use ordinary `reflex machine new --template` for
+work. If the Mac has a configured `~/.reflex/link/enroll` executable, Reflex
+requests a fresh one-time Tailscale key, installs the Linux helper, pairs this
+Mac and probes Link. Otherwise use provider access until the user authorizes
+sign-in. For an already enrolled sandbox, use `reflex machine link NAME`.
+Reuse the same machine and pins on resume or transfer. Do not enroll again.
+A successful hc command alone can mean provider fallback. Check the negotiated
+version with `reflex link probe instabox-ID` or `reflex link probe boat-ID`
+and report any fallback. Stop on a pin mismatch. Pair additional Macs only
+with authorization. A disk fork can copy the parent's identity before it boots,
+so use a clean machine and project sync for signed-in sources.
 
 Make the new machine work like this one for the user's agents. **Read here,
 change only there.** Work out what to do from what is on this Mac, and keep a
@@ -219,10 +238,10 @@ reflex lane new alg-b --repo ~/VCS/gdp-wired-alg-b          # that worktree itse
 reflex lane new perf --repo ~/VCS/gdp-wired --branch fix/x --base origin/main --size 16x32
 ```
 
-It prints the machine (`lane-NAME`) and the worktree's path there. On an
-instabox box the lane is a fork of it, so every repository, dependency and
-build is already there at the same paths, in seconds; from a Mac it's a new
-box with the repository copied. From a box with no instabox login, the Reflex
+It prints the machine (`lane-NAME`) and the worktree's path there. A clean
+Instabox source can fork with repositories and dependencies in place.
+For signed-in or unverifiable sources, Macs and Boat, Reflex creates a new
+box and copies the repository. Check any dependencies outside the repository. From a box with no instabox login, the Reflex
 that moved you makes it, with its own. At most 10 lanes are up at once.
 
 A lane is a machine, not one worktree: start a few agents there, each in a

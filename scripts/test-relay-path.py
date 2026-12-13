@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as d, ExitStack() as children:
     start('server','path','relay','forward',link)
     start('client','path','relay','listen',entry)
     for i in range(3):
-        assert b'reflex-hc/5 ready' in run('client','probe','test')
+        assert b'reflex-hc/6 ready' in run('client','probe','test')
         data=b'hello\n'+os.urandom(262144)+b'!'
         assert run('client','dial','test',input=data)==data
     print('outbound relay: three probes, three 256 KiB transfers intact')

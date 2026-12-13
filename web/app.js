@@ -822,13 +822,19 @@
       const res = await api('/api/config')
       if (res && res.ok) {
         lastConfigRefreshAt = Date.now()
+        const visionChanged = serverConfig.decisionImages !== (res.decisionImages === true)
         serverConfig = {
+          decisionImages: res.decisionImages === true,
           harness: typeof res.harness === 'string' && res.harness.trim() ? res.harness.trim() : serverConfig.harness,
           defaultMachine: typeof res.defaultMachine === 'string' ? res.defaultMachine.trim() : '',
           choices: Array.isArray(res.choices) && res.choices.length ? res.choices : serverConfig.choices,
           defaults: res.defaults && typeof res.defaults === 'object' ? res.defaults : {},
           machines: Array.isArray(res.machines) ? res.machines : [],
           machineStates: res.machineStates && typeof res.machineStates === 'object' ? res.machineStates : {},
+        }
+        if (visionChanged && askImages.size) {
+          clearAskCandidates()
+          scheduleAskCandidates()
         }
         if (!selectedHarnessManual || !effectiveHarnessChoices().includes(selectedHarness)) {
           selectedHarness = effectiveDefaultHarness()
@@ -2381,6 +2387,12 @@
       `<button type="button" class="theme" data-set-term="${esc(name)}" aria-pressed="${themeName === name}"><span class="swatch" style="background:${t[0]};color:${t[2].split(' ')[4]}">Aa</span><span>${esc(label)}</span></button>`
 
     let h = renderTopBar()
+    h += `<div class="section"><div class="label">Ask</div><div class="group">
+      <div class="pref-row"><div><b>Use images for routing</b><span>${serverConfig.decisionImages
+        ? 'Send up to four previews to the decision model while typing on this device.'
+        : 'Text only. Check the decision model and routing settings on your Mac.'}</span></div>
+        <button type="button" class="btn sm" data-ask-images aria-pressed="${useAskImages()}" ${serverConfig.decisionImages ? '' : 'disabled'}>${useAskImages() ? 'On' : 'Off'}</button>
+      </div></div></div>`
     h += `<div class="section"><div class="label">Appearance</div><div class="group" style="padding:14px">
       <div class="seg">${[
         ['system', 'System'],
@@ -5138,8 +5150,25 @@
     return {text, harness, profile, machine, payload}
   }
 
+  // Only files attached to this draft can produce evidence. Typed paths never do.
+  const askImages = new Map()
+  const useAskImages = () => serverConfig.decisionImages === true && store.get('reflex.askImages', '1') !== '0'
+  async function askPreview(file) {
+    let image
+    try {
+      image = await createImageBitmap(file)
+      const scale = Math.min(1, 1024 / Math.max(image.width, image.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+      const jpeg = canvas.toDataURL('image/jpeg', 0.78).split(',')[1]
+      return jpeg && jpeg.length <= 524288 ? jpeg : null
+    } catch { return null } finally { image?.close?.() }
+  }
+
   function askCacheKey(rawText) {
-    return `${askMachine}\0${askHarness}\0${rawText}`
+    return `${useAskImages()}\0${askMachine}\0${askHarness}\0${rawText}`
   }
 
   function detectAskTrigger(raw, cursor) {
@@ -5456,6 +5485,12 @@
     const {payload} = resolveAskPayload(rawText)
     const cacheKey = askCacheKey(rawText)
     try {
+      if (useAskImages() && askImages.size) {
+        const previews = await Promise.all([...askImages].filter(([path]) => rawText.includes(path)).map(([, preview]) => preview))
+        if (seq !== askCandSeq || cacheKey !== askCacheKey(rawText)) return null
+        const images = previews.filter(Boolean)
+        if (images.length) payload.images = images
+      }
       const res = await api('/api/candidates', payload)
       if (seq !== askCandSeq) return null
       askCandLoading = false
@@ -5494,6 +5529,7 @@
   async function executeCandidateAction(action, label) {
     if (!action || !action.type) return false
     const clean = String(label || '').replace(/^→\s*/, '')
+    askImages.clear()
     askText.value = ''
     askHarness = ''
     askMachine = effectiveDefaultMachineScope()
@@ -5650,6 +5686,7 @@
   })
 
   askText.addEventListener('input', () => {
+    for (const path of askImages.keys()) if (!askText.value.includes(path)) askImages.delete(path)
     if (askText.value !== askAcDismissedKey) askAcDismissedKey = ''
     askPickerMode = ''
     if (tryPromoteTrailingDirective()) {
@@ -5734,11 +5771,22 @@
   $('askFile').onchange = async (e) => {
     const file = e.target.files?.[0]
     e.target.value = ''
+    await attachAskImage(file)
+  }
+  askText.addEventListener('paste', (e) => {
+    if (e.clipboardData?.getData('text/plain')) return
+    const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'))
+    if (!files.length) return
+    e.preventDefault()
+    void (async () => { for (const file of files) await attachAskImage(file) })()
+  })
+  async function attachAskImage(file) {
     if (!file) return
     toast('Uploading image…', {sticky: true})
     try {
       const path = await uploadImageFile(file)
       if (path) {
+        if (askImages.size < 4 && useAskImages()) askImages.set(path, askPreview(file))
         askText.value = (askText.value ? askText.value.trimEnd() + ' ' : '') + path + ' '
         autosizeAsk()
         askSend.disabled = !resolveAskPayload(askText.value).text
@@ -6567,6 +6615,13 @@
     }
 
     // Settings controls
+    if (target.closest('[data-ask-images]')) {
+      store.set('reflex.askImages', useAskImages() ? '0' : '1')
+      clearAskCandidates()
+      scheduleAskCandidates()
+      render()
+      return
+    }
     const setApp = target.closest('[data-set-appearance]')
     if (setApp) {
       appearance = setApp.dataset.setAppearance

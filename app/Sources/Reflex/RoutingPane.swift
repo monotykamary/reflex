@@ -271,6 +271,10 @@ struct RoutingPane: View {
             }
             .padding(.vertical, 4)
 
+            Toggle(isOn: $s.decisionImages) {
+                RowLabel("Use images for routing",
+                         "While you type, Ask sends up to four image previews to supported decision models. Turn off for text-only routing. The selected agent still receives the originals.")
+            }
             if s.jevProvider == "typesafe" {
                 Toggle(isOn: $s.jevLongContext) {
                     RowLabel("Extended context (262k)",

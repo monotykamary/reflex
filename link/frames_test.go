@@ -36,7 +36,7 @@ func TestReattach(t *testing.T) {
 	}
 }
 func TestDuplex(t *testing.T) {
-	for _, p := range []string{semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"} {
+	for _, p := range []string{compactProtocol, semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"} {
 		t.Run(p, func(t *testing.T) { testDuplex(t, p) })
 	}
 }

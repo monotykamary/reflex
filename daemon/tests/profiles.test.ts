@@ -255,7 +255,7 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
     )
 
     const jev = join(dir, 'jev')
-    writeFileSync(jev, `#!/bin/sh\ncat > /dev/null\necho banner\necho '{"ok":true,"result":{"answers":{"folder":{"choice":"f0","probabilities":{"f0":1.0}}}}}'\n`)
+    writeFileSync(jev, `#!/bin/sh\ncat > "${dir}/decision.json"\necho banner\necho '{"ok":true,"result":{"answers":{"folder":{"choice":"f0","probabilities":{"f0":1.0}}}}}'\n`)
     chmodSync(jev, 0o755)
 
     const cfg: Cfg = {
@@ -299,6 +299,12 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
       defaults: {agy: 'tom', claude: 'tom'},
     })
 
+    expect(c1.decisionImages).toBe(true)
+    const capture = () => JSON.parse(readFileSync(join(dir, 'decision.json'), 'utf8')).request
+    const paste = {text: 'fix this', images: ['/9j/2Q==']}
+    await post('/api/candidates', paste)
+    expect(capture().images).toEqual([{ref: 'attachment-1', data: '/9j/2Q==', mimeType: 'image/jpeg'}])
+
     // /api/candidates with "cursor" in prompt inherits agy[tom] (never picks cursor!)
     const cand = await post('/api/candidates', {text: 'Help me remove the cursor capture logic'})
     expect(cand.harness).toBe('agy')
@@ -316,8 +322,12 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
     expect(spSpec.action).toMatchObject({type: 'spawn', kind: 'agy', profile: 'tom'})
 
     // Updating settings.json to bare 'agy' resolves to 'agy[tom]' live via ~/.reflex/profiles/defaults
-    writeFileSync(join(data, 'settings.json'), JSON.stringify({harness: 'agy', defaultMachine: ''}))
+    writeFileSync(join(data, 'settings.json'), JSON.stringify({harness: 'agy', defaultMachine: '', decisionImages: false}))
     const c2 = await get('/api/config')
+    expect(c2.decisionImages).toBe(false)
+    await post('/api/candidates', paste)
+    expect(capture().images).toBeUndefined()
+    expect(capture().state).not.toContain('attachment-1')
     expect(c2.harness).toBe('agy[tom]')
     expect(c2.defaultMachine).toBe('')
     expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'pi-fabric', 'opencode'])
