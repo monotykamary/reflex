@@ -314,6 +314,11 @@ machine_join() { # machine_join NAME ID VIA FROM TTL
   say "Adding $id to herdr-core as $name..."
   # (A sandbox just ready can take a while to answer ssh.)
   a=0
+  if [ "${REFLEX_STREAM:-compressed}" != raw ] && [ -x "$HERE/reflex-stream" ]; then
+    # A saved route must survive a moved app or missing local Python.
+    _relay='helper=$1; shift; if [ -x "$helper" ] && python3 -I -c "import zlib" 2>/dev/null; then exec python3 -I "$helper" "$@"; fi; exec "$@"'
+    via="sh -c $(q "$_relay") reflex-stream $(q "$HERE/reflex-stream") $via"
+  fi
   until r=$(hc machine add --via "$via" --name "$name" --temp --install --json 2>&1); do
     a=$((a + 1))
     if [ $a -ge 4 ]; then

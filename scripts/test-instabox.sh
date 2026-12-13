@@ -96,14 +96,15 @@ name=$(rx machine new --provider instabox --type 8x16) || { cat "$W/err"; exit 1
 check "named after its id" instabox-abcdefgh "$name"
 check "the size asked for, 15m idle pause on" \
   "create --json --auto-suspend 15m --meta reflex=1 --vcpus 8 --mem-mib 16384 --name reflex-" "$(grep '^create' "$W/calls" | sed 's/reflex-[0-9a-f]*$/reflex-/')"
-check "reached over instabox ssh" 1 "$(grep -c 'machine add --via instabox ssh m_abcdefghijklmnop -- --name instabox-abcdefgh --temp' "$W/calls")"
+check "reached over instabox ssh" 1 "$(grep -c 'machine add --via sh -c .*reflex-stream.* instabox ssh m_abcdefghijklmnop -- --name instabox-abcdefgh --temp' "$W/calls")"
 check "its record" m_abcdefghijklmnop "$(sed -n 1p "$W/data/boat/machines/instabox-abcdefgh")"
 u=$(cat "$W/box/.reflex/until"); left=$((u - now))
 check "15m time on a regular box" yes "$([ $left -ge 890 ] && [ $left -le 910 ] && echo yes || echo "no ($left)")"
 
 # 1b. Free-plan spec_not_allowed fallback omits --auto-suspend and still succeeds.
 : > "$W/calls"
-name_free=$(FREE_PLAN=1 rx machine new --provider instabox) || { cat "$W/err"; exit 1; }
+name_free=$(REFLEX_STREAM=raw FREE_PLAN=1 rx machine new --provider instabox) || { cat "$W/err"; exit 1; }
+check "raw opt-out uses the direct provider" 1 "$(grep -c 'machine add --via instabox ssh m_abcdefghijklmnop -- --name instabox-abcdefgh --temp' "$W/calls")"
 check "free plan fallback creates box" instabox-abcdefgh "$name_free"
 check "free plan fallback retried without --auto-suspend" 1 "$(grep -c '^create --json --meta reflex=1 --name reflex-' "$W/calls")"
 

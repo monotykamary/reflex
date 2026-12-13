@@ -9,7 +9,7 @@ Task {
         let list = try await link.call("terminal.list", [:])
         check((list["terminals"] as? [Any])?.count == 1, "framed call: terminal.list")
         let s = try await link.attach("echo", cols: 70, rows: 20, history: 100)
-        s.start(data: { d in got.append(d) }, closed: { why in print("closed:", why) })
+        s.start(refreshInterval: { 1.0 / 60 }, data: { d in got.append(d) }, closed: { why in print("closed:", why) })
         try await Task.sleep(nanoseconds: 800_000_000)
         check(String(decoding: got, as: UTF8.self).contains("ready"), "first paint has the screen")
         s.write(Data("hello\r".utf8))

@@ -310,6 +310,10 @@ final class CoreStream: @unchecked Sendable {
     /// Main queue only.
     private var ended = false
     private var onData: ((Data) -> Void)?
+    private var refreshInterval: (() -> TimeInterval)?
+    private var pendingOutput = Data()
+    private var lastDelivery = -Double.infinity
+    private var scheduled = false
     private var onClose: ((String) -> Void)?
 
     fileprivate init(link: CoreLink) { self.link = link }
@@ -317,8 +321,10 @@ final class CoreStream: @unchecked Sendable {
     /// `data`: the program's output (credited back once it returns).
     /// `closed`: why it ended — "exited", "killed", "lost" (the program, or
     /// our line to the core: reattach once it is back), "detached".
-    func start(data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {
+    func start(refreshInterval: (() -> TimeInterval)? = nil,
+               data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {
         lock.lock()
+        self.refreshInterval = refreshInterval
         onData = data
         onClose = closed
         started = true
@@ -341,19 +347,40 @@ final class CoreStream: @unchecked Sendable {
         case .data:
             DispatchQueue.main.async { [self] in
                 guard !ended else { return }
-                onData?(payload)
-                send(.credit, Data(le32: UInt32(payload.count)))
+                pendingOutput.append(payload)
+                let delay = lastDelivery + (refreshInterval?() ?? 0) - ProcessInfo.processInfo.systemUptime
+                if delay <= 0 || pendingOutput.count >= 65536 {
+                    flushOutput()
+                } else if !scheduled {
+                    scheduled = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        self?.scheduled = false
+                        self?.flushOutput()
+                    }
+                }
             }
         case .close:
             let reason = (try? JSONSerialization.jsonObject(with: payload) as? [String: Any])?["reason"] as? String
             DispatchQueue.main.async { [self] in
                 guard !ended else { return }
+                flushOutput()
                 ended = true
                 onClose?(reason ?? "detached")
             }
         default:
             break
         }
+    }
+
+    // Coalesce calls into SwiftTerm, preserving every byte and returning
+    // credit only after consumption. Events and first paints stay immediate.
+    private func flushOutput() {
+        guard !ended, !pendingOutput.isEmpty else { return }
+        let bytes = pendingOutput
+        pendingOutput = Data()
+        lastDelivery = ProcessInfo.processInfo.systemUptime
+        onData?(bytes)
+        send(.credit, Data(le32: UInt32(bytes.count)))
     }
 
     private func send(_ kind: CoreLink.Kind, _ payload: Data) {

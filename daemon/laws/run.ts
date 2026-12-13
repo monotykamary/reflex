@@ -9,11 +9,12 @@ import type {Row} from './kit.ts'
 import {run} from './kit.ts'
 import {entries as routing} from './routing.ts'
 import {entries as size} from './size.ts'
+import {entries as stream} from './stream.ts'
 import {entries as undo} from './undo.ts'
 import {entries as voxl} from './voxl.ts'
 
 export function allRows(): Row[] {
-  return [...undo, ...inbox, ...routing, ...gate, ...feed, ...size, ...voxl].flatMap(run)
+  return [...undo, ...inbox, ...routing, ...gate, ...feed, ...size, ...stream, ...voxl].flatMap(run)
 }
 
 if (import.meta.main) {
