@@ -48,9 +48,25 @@ enum FeedMarkdown {
         return false
     }
 
+    // Passive posts derive their title from the body. Prefer the original rich
+    // text (including links) when the first visible line already says it.
+    static func displayTitle(_ rawTitle: String, body: String, source: String) -> String {
+        let title = cleanTitle(rawTitle, body: body)
+        guard source == "passive", !title.isEmpty, let first = parseBlocks(body).first else { return title }
+        let opening: String
+        switch first {
+        case .heading(let text): opening = text
+        case .paragraph(let lines), .quote(let lines): opening = lines.first ?? ""
+        case .list(let items): opening = items.first?.text ?? ""
+        default: return title
+        }
+        if opening == title { return "" }
+        return inline(opening).characters.elementsEqual(inline(title).characters) ? "" : title
+    }
+
     /// Cleans a post title for display; if a legacy passive post captured a TUI
     /// box-drawing banner as its title, falls back to the first clean line of body.
-    static func displayTitle(_ rawTitle: String, body: String) -> String {
+    private static func cleanTitle(_ rawTitle: String, body: String) -> String {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && !isNoiseDivider(trimmed) {
             return trimmed

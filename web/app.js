@@ -2480,6 +2480,18 @@
     return false
   }
 
+  function feedDisplayTitle(rawTitle, body, source) {
+    const title = cleanDisplayTitle(rawTitle, body)
+    if (source !== 'passive' || !title) return title
+    const first = parseMdBlocks(body || '')[0]
+    if (!first) return title
+    const opening = first.type === 'heading' ? first.text : first.type === 'list' ? first.items[0]?.text : first.lines?.[0]
+    if (!opening) return title
+    // Compare escaped text after removing only the markup emitted by the renderer.
+    const visible = (s) => renderInlineMd(s).replace(/<[^>]*>/g, '')
+    return opening === title || visible(opening) === visible(title) ? '' : title
+  }
+
   function cleanDisplayTitle(rawTitle, body) {
     const t = String(rawTitle || '').trim()
     if (t && !isMdNoiseDivider(t)) return t
@@ -3207,7 +3219,7 @@
       </div>`
 
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
-    const displayTitle = cleanDisplayTitle(post.title, bodyText)
+    const displayTitle = feedDisplayTitle(post.title, bodyText, post.source)
 
     return `<div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
       <div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">

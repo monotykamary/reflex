@@ -1314,7 +1314,7 @@ private struct FeedReelCard: View {
 
     @ViewBuilder
     private func copyBlock(stageH: CGFloat) -> some View {
-        let displayTitle = FeedMarkdown.displayTitle(post.title, body: post.body)
+        let displayTitle = FeedMarkdown.displayTitle(post.title, body: post.body, source: post.source)
         let maxBodyHeight: CGFloat = hasMedia ? 220 : max(320, stageH - 245)
         let content = VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
