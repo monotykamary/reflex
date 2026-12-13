@@ -1111,7 +1111,7 @@ final class Onboarding: ObservableObject {
                 }
                 withAnimation(Motion.arrive) { trial = next }
             } catch {
-                withAnimation(Motion.enter) { trial = .failed("reflexd is not answering yet") }
+                withAnimation(Motion.enter) { trial = .failed(Daemon.shared.unreachableReason) }
             }
         }
     }
@@ -1285,7 +1285,7 @@ final class Onboarding: ObservableObject {
                 let r = try await Client.local.post("/api/jev/ping", [:], as: R.self)
                 withAnimation(Motion.enter) { ping = r.ok ? .ok(r.ms ?? 0) : .failed(Onboarding.plain(r.error)) }
             } catch {
-                withAnimation(Motion.enter) { ping = .failed("reflexd is not answering yet") }
+                withAnimation(Motion.enter) { ping = .failed(Daemon.shared.unreachableReason) }
             }
         }
     }
