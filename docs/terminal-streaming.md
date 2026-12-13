@@ -17,7 +17,7 @@ Both machines need Reflex Link. The Mac app builds it with Go 1.26 or later. On 
 
 Pairing refuses to overwrite files. Stop the listener before removing a revoked peer's file from `allowed/`, then restart to reload trust. To replace an endpoint, move its file out of `routes/` and pair again. Certificates last three years. Rotate before expiration.
 
-The negotiated `reflex-hc/3`, `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. A disconnected active link ends the attachment. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
+The negotiated `reflex-hc/5`, `reflex-hc/4`, `reflex-hc/3`, `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. V5 adds [per-lane graphics caching](reflex-link.md#v5-terminal-graphics). V4 and V5 can replace a lost connection while both helpers retain the attachment and all reliable stream positions agree. See [connection replacement](reflex-link.md#v4-connection-replacement). Older versions end the attachment on disconnect. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
 
 Channel zero and client input each retain their order on a bidirectional QUIC stream. Eight independent output streams carry complete hc frames by channel number. Each output frame waits for earlier RPCs. A new attach reply waits for older data and close on its assigned lane. The receiver writes whole frames to the core and preserves byte credit. Only recognized terminal DATA can use independent DEFLATE blocks. Files, control and input remain literal. Frames are limited to 16 MiB. Channels sharing a lane, the core pipes, bounded queues and shared network congestion can still impose backpressure. A full UDP outage pauses delivery until recovery or the 12-second idle timeout.
 
@@ -209,3 +209,14 @@ uv run --with playwright --with aioquic==1.3.0 --with websockets==15.0.1 python 
 After a macOS release build, run `sh scripts/test-native-observer.sh`, `sh scripts/test-observer-paint.sh`, `sh scripts/test-size-ownership.sh` and `sh scripts/test-corelink.sh`. The native observer fixture exercises a real URLSession client and SwiftTerm against a synthetic PTY.
 
 For cellular validation, keep an active shell and a following TUI visible on separate devices. Type a unique short line while moving from Wi-Fi to cellular and back. Check the echoed line and final screen against the controlling device. Repeat with UDP unavailable, then take over and resize. Record confirmation delay, reconnections, duplicate text, stale rows and any size bounce. The automated fixtures do not exercise a cellular radio or live carrier handoff.
+
+### Mobile power and diagnostics
+
+A hidden page stops terminal heartbeat timers, clears typing predictions and releases its screen wake lock. When the browser exposes battery information, an unplugged device at 20% or less also suspends cursor blinking, local motion prediction and the wake lock. Charging or returning above 20% restores normal behavior. The terminal still sends input and processes ordered output.
+
+Run `window.reflexStreamStats()` in the web console while a pane is open. The counters reset when another pane opens. The returned snapshot contains no terminal text, input bytes or tokens.
+
+- Divide `payloadBytes` by `elapsedMs / 1000` for average received binary bytes per second including packet headers and excluding transport overhead. `packets` counts arrivals before decompression.
+- `parsed` counts completed tracked parser writes. Divide `parseQueueMs` by that count for average queue and parsing time. GPU presentation is outside this measurement.
+- `inputAckMs` measures the first outstanding sequenced input through its cumulative acknowledgment. Actual PTY echo can arrive later. `reconnectMs` measures socket close through replacement open and includes time spent offline or hidden.
+- `daemonCpuPercent` measures CPU time across the entire daemon between two heartbeat replies. One busy core is 100%. Unavailable samples remain null. The browser stores these counters in memory only.

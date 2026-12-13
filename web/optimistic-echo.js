@@ -24,17 +24,30 @@
   const RTT_THRESHOLD_MS = 45
   const RTT_FAST_SKIP_MS = 25
   const RTT_STALE_MS = 10_000
+  const MAX_RTT_SAMPLE_MS = 5_000
   const BURST_IDLE_MS = 400
   const EMA_ALPHA = 0.3
   const WATCHDOG_MS = 1_200
+  const WATCHDOG_MAX_MS = 2_400
+  const MAX_SPAN_AGE_MS = 6_000
   const FREEZE_MAX_MS = 400
+  const FREEZE_CAP_MS = 1_200
   const COOLDOWN_MS = 5_000
   const POPPED_TTL_MS = 600
+  const POPPED_MAX_TTL_MS = 2_000
   const MAX_PENDING = 64
 
-  const PASSWORD_RE =
-    /\b(?:password|passphrase|passcode|pin|secret|token|otp|verification\s+code|enter\s+(?:key|pass))(?:\s*[:?>]?\s*$|\s+(?:for|of)\s+[^\r\n]{1,80}[:?>]\s*$)/i
-  const MENU_ROW_RE = /(?:^\s*(?:[│┃║▎▌]\s*)?[❯>▸•›]\s*\d+[.)]\s|\[[yYnN]\/[yYnN]\]\s*$|\([yYnN]\/[yYnN]\)\s*$)/
+  const SENSITIVE_TERM =
+    '(?:password|passphrase|passcode|pin|secret(?:\\s+access)?(?:\\s+key)?|api[\\s_-]?key|access[\\s_-]?key|private[\\s_-]?key|signing[\\s_-]?key|recovery[\\s_-]?(?:key|code)|token|otp|totp|(?:2fa|mfa|auth(?:entication|orization)?|verification|security|one[-\\s]?time|6[-\\s]?digit)\\s+code|enter\\s+(?:key|pass))'
+  const PASSWORD_DELIM_RE = new RegExp(
+    `\\b${SENSITIVE_TERM}(?:\\s*(?:(?:for|of)\\s+[^\\r\\n]{1,80}|\\([^)\\r\\n]{1,60}\\)|\\[[^\\]\\r\\n]{1,40}\\])?\\s*[:?>]\\s*$)`,
+    'i',
+  )
+  const PASSWORD_BARE_RE = new RegExp(`\\b${SENSITIVE_TERM}\\s*$`, 'i')
+  const PROMPT_CHROME_ONLY_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%#›:]\s*)?$/
+  const MASK_CHARS = new Set(['*', '•', '●'])
+  const MENU_ROW_RE =
+    /(?:^\s*(?:[│┃║▎▌]\s*)?[❯>▸•›]\s*\d+[.)]\s|\[(?:[yYnN]\/[yYnN]|yes\/no)\]\s*$|\((?:[yYnN]\/[yYnN]|yes\/no)\)\s*$|\bpress\s+(?:any\s+key|enter)\b)/i
   const PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%#]|›)\s/
   const ALT_PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%]|›)\s/
   const TUI_EDITOR_PROMPT_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯›>])(?:\s|$)/
@@ -44,7 +57,10 @@
   const RULE_GLYPH_RE = /[─━═╌┄▀▄]/g
   const VIM_STATUS_RE = /(?:--\s*(?:NORMAL|VISUAL|REPLACE|SELECT)\b|\b\d+,\d+(?:-\d+)?\s+(?:Top|Bot|All|\d+%)\s*$)/
   const PAGER_STATUS_RE = /^(?::|lines\s+\d+|Manual page|\(END\)|byte\s+\d+)/
+  const NANO_STATUS_RE = /\^G\s+(?:Get\s+)?Help\b|\^X\s+Exit\b/
+  const EMACS_MODELINE_RE = /^-[A-Z?:*-]{3,}[:-]/
   const HTOP_RE = /F1Help.*F10Quit|^\s*PID\s+USER\s+/
+  const ROW_SHIFT_OFFSETS = [-1, 1, -2, 2, -3, 3, -4, 4]
   const BORDER_CHARS = new Set(['│', '┃', '║', '▏', '▕', '┤', '╡', '╢', '╣', '┐', '┘', '╮', '╯'])
 
   function isSingleCellPrintable(chunk) {
@@ -155,11 +171,19 @@
   }
 
   function looksLikePagerOrEditor(screen) {
-    const bottomStart = Math.max(0, screen.rows - 2)
+    const bottomStart = Math.max(0, screen.rows - 3)
     for (let r = bottomStart; r < screen.rows; r++) {
       const t = screen.getRowText(r).trim()
       if (!t) continue
-      if (VIM_STATUS_RE.test(t) || PAGER_STATUS_RE.test(t) || HTOP_RE.test(t)) return true
+      if (
+        VIM_STATUS_RE.test(t) ||
+        PAGER_STATUS_RE.test(t) ||
+        HTOP_RE.test(t) ||
+        NANO_STATUS_RE.test(t) ||
+        EMACS_MODELINE_RE.test(t)
+      ) {
+        return true
+      }
     }
     const topEnd = Math.min(screen.rows, 6)
     for (let r = 0; r < topEnd; r++) {
@@ -225,14 +249,24 @@
     return false
   }
 
+  function matchesSensitiveText(text) {
+    if (!text) return false
+    return PASSWORD_DELIM_RE.test(text) || PASSWORD_BARE_RE.test(text)
+  }
+
   function isSensitivePrompt(screen, row, col) {
     const line = screen.getRowText(row)
     const before = line.slice(0, col)
-    if (PASSWORD_RE.test(before)) return true
+    if (matchesSensitiveText(before)) return true
     if (MENU_ROW_RE.test(line)) return true
-    if (before.trim().length === 0 && row > 0) {
-      const prev = screen.getRowText(row - 1)
-      if (PASSWORD_RE.test(prev)) return true
+    if (PROMPT_CHROME_ONLY_RE.test(before) && row > 0) {
+      for (let up = 1; up <= 2 && row - up >= 0; up++) {
+        const prev = screen.getRowText(row - up)
+        const trimmed = prev.trim()
+        if (!trimmed || isRuleLine(prev)) continue
+        if (matchesSensitiveText(prev)) return true
+        break
+      }
     }
     return false
   }
@@ -581,7 +615,7 @@
     if (!screen.cursorHidden && !preferFake) {
       return {row: screen.cursorY, col: screen.cursorX}
     }
-    for (const dr of [0, -1, 1, -2, 2]) {
+    for (const dr of [0, ...ROW_SHIFT_OFFSETS]) {
       const r = preferredRow + dr
       if (r < 0 || r >= screen.rows) continue
       const found = findIsolatedCursorCol(screen, r)
@@ -609,13 +643,16 @@
 
       this.anchor = null
       this.pending = [] // Array<{ch: string, sentAt: number}>
-      this.recentlyPopped = [] // Array<{col: number, ch: string, at: number}>
-      this.silentProbe = null // {row, col, ch, origCh, sentAt} | null
+      this.recentlyPopped = [] // Array<{row: number, col: number, ch: string, at: number}>
+      this.silentProbe = null // {row, col, ch, origCh, sentAt, prefixStart, prefixBeforeCol, hadRuleAbove} | null
+      this.probePending = false
       this.frozen = false
       this.suspended = false
+      this.disposed = false
       this.emaRttMs = null
       this.jitterMs = 0
       this.lastRttSampleMs = 0
+      this.lastProgressMs = 0
       this.lastInputMs = -1_000_000
       this.cooldownUntilMs = 0
       this.consecutiveMismatches = 0
@@ -624,6 +661,7 @@
     }
 
     configure({enabled, isRemote} = {}) {
+      if (this.disposed) return
       if (typeof enabled === 'boolean') {
         this.enabled = enabled
         if (!enabled) this.reset()
@@ -668,28 +706,32 @@
       }
     }
 
-    _clearPrediction() {
+    _clearPrediction(keepPopped = false) {
       this._cancelTimers()
       const had = this.anchor !== null || this.pending.length > 0
       this.anchor = null
       this.pending = []
-      this.recentlyPopped = []
+      if (!keepPopped) this.recentlyPopped = []
       this.frozen = false
+      this.lastProgressMs = 0
       if (had) this._emitRender()
     }
 
     reset() {
-      this._clearPrediction()
+      this._clearPrediction(false)
       this.silentProbe = null
+      this.probePending = false
       this.suspended = false
     }
 
     // Sample only a confirmed cell. A transport ACK may precede PTY echo
-    // by another machine hop. Expire old estimates across idle periods.
+    // by another machine hop. Expire old estimates across idle periods and
+    // clamp extreme sleep/resume gaps so estimates stay bounded.
     _recordEcho(rtt, now) {
+      const clamped = Math.min(MAX_RTT_SAMPLE_MS, Math.max(0, Number.isFinite(rtt) ? rtt : 0))
       const prev = now - this.lastRttSampleMs > RTT_STALE_MS ? null : this.emaRttMs
-      this.jitterMs = prev === null ? 0 : 0.75 * this.jitterMs + 0.25 * Math.abs(rtt - prev)
-      this.emaRttMs = nextEma(prev, rtt)
+      this.jitterMs = prev === null ? 0 : 0.75 * this.jitterMs + 0.25 * Math.abs(clamped - prev)
+      this.emaRttMs = nextEma(prev, clamped)
       this.lastRttSampleMs = now
     }
 
@@ -697,21 +739,35 @@
       return (this.emaRttMs || 0) + 2 * this.jitterMs
     }
 
-    _rearmWatchdog() {
-      if (this.watchdogId !== null) {
-        this.clearTimer(this.watchdogId)
-        this.watchdogId = null
+    _poppedTtlMs() {
+      return Math.min(POPPED_MAX_TTL_MS, Math.max(POPPED_TTL_MS, Math.round(2 * this._echoBudget())))
+    }
+
+    _prunePopped(now) {
+      if (this.recentlyPopped.length === 0) return
+      const ttl = this._poppedTtlMs()
+      this.recentlyPopped = this.recentlyPopped.filter((p) => now - p.at <= ttl)
+      if (this.recentlyPopped.length > MAX_PENDING) {
+        this.recentlyPopped = this.recentlyPopped.slice(-MAX_PENDING)
       }
-      if (this.pending.length === 0) return
+    }
+
+    _rearmWatchdog() {
+      this._cancelTimers()
+      if (this.disposed || !this.enabled || this.pending.length === 0) return
+      const now = this.now()
       const oldest = this.pending[0].sentAt
-      // Allow up to three measured round trips on slow links. Keep a
-      // strict upper bound for unconfirmed input and silent prompts.
-      const budget = Math.min(2400, Math.max(WATCHDOG_MS, 3 * this._echoBudget()))
-      const delay = Math.max(40, budget - (this.now() - oldest))
+      // Allow up to three measured round trips since the last confirmed char
+      // so slow chunked/partial echoes keep draining, while enforcing both a
+      // per-stall ceiling (2400 ms) and a hard per-char ceiling (6000 ms).
+      const progressBudget = Math.min(WATCHDOG_MAX_MS, Math.max(WATCHDOG_MS, Math.round(3 * this._echoBudget())))
+      const progressBase = Math.max(oldest, this.lastProgressMs || oldest)
+      const deadline = Math.min(progressBase + progressBudget, oldest + MAX_SPAN_AGE_MS)
+      const delay = Math.min(WATCHDOG_MAX_MS, Math.max(40, deadline - now))
       this.watchdogId = this.setTimer(() => {
         this.watchdogId = null
-        if (this.pending.length > 0) {
-          this._clearPrediction()
+        if (!this.disposed && this.pending.length > 0) {
+          this._clearPrediction(false)
           this.cooldownUntilMs = this.now() + COOLDOWN_MS
         }
       }, delay)
@@ -730,17 +786,18 @@
     }
 
     onInput(chunk) {
-      if (!this.enabled || !chunk) return
+      if (this.disposed || !this.enabled || !chunk) return
       const now = this.now()
       const burstStart = now - this.lastInputMs > BURST_IDLE_MS
       if (burstStart && this.pending.length === 0 && !this.frozen) {
         this.suspended = false
+        this.probePending = false
       }
       this.lastInputMs = now
 
       // If frozen after Enter, a new keystroke discards the old frozen span cleanly.
       if (this.frozen) {
-        this._clearPrediction()
+        this._clearPrediction(false)
       }
 
       // Optimistic Backspace while unconfirmed predictions are pending.
@@ -748,9 +805,12 @@
         if (this.pending.length > 0 && this.anchor) {
           const popped = this.pending.pop()
           const poppedCol = this.anchor.col + this.pending.length
-          this.recentlyPopped.push({col: poppedCol, ch: popped.ch, at: now})
+          this.recentlyPopped.push({row: this.anchor.row, col: poppedCol, ch: popped.ch, at: now})
+          this._prunePopped(now)
           if (this.pending.length === 0) {
-            this._clearPrediction()
+            // Preserve recentlyPopped across backspace-to-empty so a rapid
+            // retype before the delayed pre-backspace echo arrives doesn't mismatch.
+            this._clearPrediction(true)
           } else {
             this._rearmWatchdog()
             this._emitRender()
@@ -758,6 +818,8 @@
           return
         }
         this.silentProbe = null
+        this.probePending = false
+        this.recentlyPopped = []
         this.suspended = true
         return
       }
@@ -766,17 +828,17 @@
       // arrives so typed text doesn't vanish for one RTT before submitting.
       if (isEnter(chunk)) {
         this.silentProbe = null
+        this.probePending = false
+        this.recentlyPopped = []
         if (this.pending.length > 0 && this.anchor) {
           this.frozen = true
           this.suspended = true
-          if (this.watchdogId !== null) {
-            this.clearTimer(this.watchdogId)
-            this.watchdogId = null
-          }
+          this._cancelTimers()
+          const freezeDelay = Math.min(FREEZE_CAP_MS, Math.max(FREEZE_MAX_MS, Math.round(this._echoBudget() + 80)))
           this.freezeId = this.setTimer(() => {
             this.freezeId = null
-            if (this.frozen) this._clearPrediction()
-          }, Math.min(1200, Math.max(FREEZE_MAX_MS, this._echoBudget() + 80)))
+            if (!this.disposed && this.frozen) this._clearPrediction(false)
+          }, freezeDelay)
           this._emitRender()
         } else {
           this.suspended = true
@@ -788,7 +850,8 @@
       // multi-char paste/IME chunk suspends prediction until PTY output resyncs.
       if (isControl(chunk) || !isSingleCellPrintable(chunk)) {
         this.silentProbe = null
-        this._clearPrediction()
+        this.probePending = false
+        this._clearPrediction(false)
         this.suspended = true
         return
       }
@@ -812,24 +875,63 @@
       if (!this._shouldPredictImmediately(now)) {
         // Probe each new burst so a fast-to-slow handoff doesn't have to
         // wait ten seconds for the last fast sample to expire.
-        if (burstStart && chunk !== ' ') {
+        if (burstStart && chunk === ' ') {
+          this.probePending = true
+        } else if ((burstStart || this.probePending) && !this.silentProbe && chunk !== ' ') {
+          this.probePending = false
           this.silentProbe = {
             row: anchor.row,
             col: anchor.col,
             ch: chunk,
             origCh: anchor.origCells[0]?.ch ?? ' ',
             sentAt: now,
+            prefixStart: anchor.prefixStart,
+            prefixBeforeCol: anchor.prefixBeforeCol,
+            hadRuleAbove: anchor.hadRuleAbove,
           }
         }
         return
       }
 
       this.silentProbe = null
+      this.probePending = false
       this.anchor = anchor
       this.pending = [{ch: chunk, sentAt: now}]
-      this.recentlyPopped = []
+      this._prunePopped(now)
+      this.recentlyPopped = this.recentlyPopped.filter((p) => p.row === anchor.row)
+      this.lastProgressMs = now
       this._rearmWatchdog()
       this._emitRender()
+    }
+
+    _trackRowShift(screen, state) {
+      if (!state) return false
+      if (state.prefixBeforeCol) {
+        const curPrefix = screen.getRowText(state.row).slice(state.prefixStart, state.col)
+        if (curPrefix === state.prefixBeforeCol) return true
+        for (const dr of ROW_SHIFT_OFFSETS) {
+          const r = state.row + dr
+          if (r < 0 || r >= screen.rows) continue
+          if (screen.getRowText(r).slice(state.prefixStart, state.col) === state.prefixBeforeCol) {
+            state.row = r
+            return true
+          }
+        }
+        return false
+      }
+      if (state.hadRuleAbove) {
+        if (state.row > 0 && isRuleLine(screen.getRowText(state.row - 1))) return true
+        for (const dr of ROW_SHIFT_OFFSETS) {
+          const r = state.row + dr
+          if (r <= 0 || r >= screen.rows) continue
+          if (isRuleLine(screen.getRowText(r - 1))) {
+            state.row = r
+            return true
+          }
+        }
+        return false
+      }
+      return true
     }
 
     _reconcileSilentProbe(screen, now) {
@@ -839,13 +941,17 @@
         this.silentProbe = null
         return
       }
+      if (!this._trackRowShift(screen, p) || isSensitivePrompt(screen, p.row, p.col)) {
+        this.silentProbe = null
+        return
+      }
       const cell = screen.getCell(p.row, p.col)
       const ch = cellChar(cell)
-      if (ch === p.ch && (p.origCh !== p.ch || !isCellMuted(cell))) {
+      if (ch === p.ch && !isCellMuted(cell)) {
         const rtt = Math.max(0, now - p.sentAt)
         this._recordEcho(rtt, now)
         this.silentProbe = null
-      } else if (ch !== p.origCh) {
+      } else if (ch !== p.origCh && !isCellMuted(cell)) {
         this.silentProbe = null
       }
     }
@@ -853,35 +959,18 @@
     _trackPromptRowShift(screen) {
       const a = this.anchor
       if (!a) return false
-      if (a.prefixBeforeCol) {
-        const curPrefix = screen.getRowText(a.row).slice(a.prefixStart, a.col)
-        if (curPrefix === a.prefixBeforeCol) return true
-        for (const dr of [-1, 1, -2, 2]) {
-          const r = a.row + dr
-          if (r < 0 || r >= screen.rows) continue
-          if (screen.getRowText(r).slice(a.prefixStart, a.col) === a.prefixBeforeCol) {
-            a.row = r
-            return true
-          }
+      const oldRow = a.row
+      if (!this._trackRowShift(screen, a)) return false
+      if (a.row !== oldRow && this.recentlyPopped.length > 0) {
+        for (const p of this.recentlyPopped) {
+          if (p.row === oldRow) p.row = a.row
         }
-        return false
-      }
-      if (a.hadRuleAbove) {
-        if (a.row > 0 && isRuleLine(screen.getRowText(a.row - 1))) return true
-        for (const dr of [-1, 1, -2, 2]) {
-          const r = a.row + dr
-          if (r <= 0 || r >= screen.rows) continue
-          if (isRuleLine(screen.getRowText(r - 1))) {
-            a.row = r
-            return true
-          }
-        }
-        return false
       }
       return true
     }
 
     onOutputApplied() {
+      if (this.disposed) return
       const now = this.now()
       const screen = this.readScreen()
 
@@ -890,7 +979,7 @@
       }
 
       if (this.frozen) {
-        this._clearPrediction()
+        this._clearPrediction(false)
         this.suspended = false
         return
       }
@@ -901,25 +990,31 @@
       }
 
       if (!screen || screen.isScrolledUp || (screen.isAlternate && looksLikePagerOrEditor(screen))) {
-        this._clearPrediction()
+        this._clearPrediction(false)
         this.suspended = false
         return
       }
 
       if (!this._trackPromptRowShift(screen)) {
-        this._clearPrediction()
+        this._clearPrediction(false)
         this.suspended = false
         return
       }
 
       const a = this.anchor
+      if (isSensitivePrompt(screen, a.row, a.col)) {
+        this._clearPrediction(false)
+        this.suspended = false
+        return
+      }
+
       const liveCursor = locateLiveCursor(screen, a.row, a.wasFakeCursor)
-      this.recentlyPopped = this.recentlyPopped.filter((p) => now - p.at <= POPPED_TTL_MS)
+      this._prunePopped(now)
 
       // Determine how many leading pending chars are confirmed in the live buffer.
-      // For spaces, require proof that the cursor moved past that cell OR a later
-      // non-space pending char was confirmed (so pre-existing blank cells never
-      // falsely confirm an un-echoed space).
+      // For spaces and muted/ghost cells (e.g. zsh-autosuggestions / placeholders),
+      // require proof that the cursor moved past that cell so pre-existing blanks
+      // or dim inline suggestions never falsely confirm un-echoed input.
       const charConfirmedAt = (idx) => {
         const c = a.col + idx
         if (c >= screen.cols) return false
@@ -932,8 +1027,11 @@
         if (expected === ' ') {
           return cursorPast(liveCursor, a.row, c)
         }
+        if (isCellMuted(cell)) {
+          return cursorPast(liveCursor, a.row, c)
+        }
         if (sameAsOrig) {
-          return cursorPast(liveCursor, a.row, c) || (!isCellMuted(cell) && !!orig?.isMuted)
+          return cursorPast(liveCursor, a.row, c) || !!orig?.isMuted
         }
         return true
       }
@@ -956,19 +1054,32 @@
         const sampleSentAt = this.pending[confirmed - 1].sentAt
         const rtt = Math.max(0, now - sampleSentAt)
         this._recordEcho(rtt, now)
+        this.lastProgressMs = now
         this.consecutiveMismatches = 0
 
         a.col += confirmed
         a.maxLen = Math.max(0, a.maxLen - confirmed)
         a.placeholderClearCols = Math.max(0, a.placeholderClearCols - confirmed)
         a.origCells.splice(0, confirmed)
+        if (a.placeholderClearCols > 0) {
+          let hasPlaceholder = false
+          const limit = Math.min(screen.cols, a.col + a.placeholderClearCols)
+          for (let c = a.col; c < limit; c++) {
+            const cell = screen.getCell(a.row, c)
+            if (!isBlank(cell) && isCellMuted(cell)) {
+              hasPlaceholder = true
+              break
+            }
+          }
+          if (!hasPlaceholder) a.placeholderClearCols = 0
+        }
         const rowText = screen.getRowText(a.row)
         a.prefixStart = Math.max(0, a.col - 8)
         a.prefixBeforeCol = rowText.slice(a.prefixStart, a.col)
         this.pending.splice(0, confirmed)
 
         if (this.pending.length === 0) {
-          this._clearPrediction()
+          this._clearPrediction(false)
           this.suspended = false
         } else {
           this._rearmWatchdog()
@@ -983,6 +1094,18 @@
       const headCell = screen.getCell(a.row, a.col)
       const headActual = cellChar(headCell)
       const headOrig = a.origCells[0]
+      const headExpected = this.pending[0].ch
+
+      // Masked secret echo (* or •) when plaintext was predicted: stop immediately
+      // and enter cooldown on the very first keystroke so no further chars flash.
+      if (MASK_CHARS.has(headActual) && !MASK_CHARS.has(headExpected) && !isCellMuted(headCell)) {
+        this._clearPrediction(false)
+        this.suspended = false
+        this.cooldownUntilMs = now + COOLDOWN_MS
+        this.consecutiveMismatches = 0
+        return
+      }
+
       const headUnchanged =
         headOrig &&
         headActual === headOrig.ch &&
@@ -995,18 +1118,27 @@
       }
 
       // Check if headActual is just a transient echo of a char we optimistically backspaced.
-      if (this.recentlyPopped.some((p) => p.col === a.col && p.ch === headActual)) {
+      if (this.recentlyPopped.some((p) => p.row === a.row && p.col === a.col && p.ch === headActual)) {
         return
       }
 
-      // If placeholder text disappeared into a blank space while we wait for our char,
-      // only treat non-blank unexpected chars as mismatch.
-      if (headActual === ' ' && headOrig && headOrig.ch !== ' ' && headOrig.isMuted) {
+      // After a partial echo, a TUI moves its fake cursor (inverse or cursor bg)
+      // onto a blank cell at a.col, or clears a muted placeholder to blank.
+      // Keep waiting unless the live cursor clearly retreated left/off-row.
+      if (headActual === ' ' && headOrig && (headOrig.ch === ' ' || headOrig.isMuted)) {
+        if (!liveCursor || (liveCursor.row === a.row && liveCursor.col >= a.col)) {
+          return
+        }
+      }
+
+      // Dim/muted inline autosuggestion ahead of the cursor (zsh/fish/TUI ghost text):
+      // do not treat as a mismatch while our real char has not echoed yet.
+      if (isCellMuted(headCell) && !cursorPast(liveCursor, a.row, a.col)) {
         return
       }
 
       // True mismatch (autocomplete, mode switch, vim command, etc.): clear cleanly.
-      this._clearPrediction()
+      this._clearPrediction(false)
       this.suspended = false
       this.consecutiveMismatches++
       if (this.consecutiveMismatches >= 2) {
@@ -1016,6 +1148,8 @@
     }
 
     dispose() {
+      this.disposed = true
+      this.enabled = false
       this.reset()
     }
   }

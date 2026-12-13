@@ -139,7 +139,7 @@ func config(path string, peers []string, server bool) (*tls.Config, error) {
 	if len(peers) == 0 {
 		return nil, errors.New("no trusted peers")
 	}
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{alpn, v2Protocol, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
+	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
 	if server {
 		conf.ClientAuth = tls.RequireAndVerifyClientCert
 		conf.ClientCAs = pool
@@ -169,7 +169,18 @@ func address(s string) error {
 	return err
 }
 func options() *quic.Config {
-	return &quic.Config{EnableDatagrams: true, HandshakeIdleTimeout: 2 * time.Second, MaxIdleTimeout: 12 * time.Second, KeepAlivePeriod: 3 * time.Second, MaxIncomingStreams: 1, MaxIncomingUniStreams: lanes}
+	// State packets fit within the minimum QUIC path MTU. Avoid sending
+	// padded discovery probes on short terminal connections. Bulk transfers
+	// may benefit from negotiating larger packets on both peers.
+	return &quic.Config{
+		DisablePathMTUDiscovery: os.Getenv("REFLEX_LINK_PMTUD") != "1",
+		EnableDatagrams:         true,
+		HandshakeIdleTimeout:    2 * time.Second,
+		MaxIdleTimeout:          12 * time.Second,
+		KeepAlivePeriod:         3 * time.Second,
+		MaxIncomingStreams:      1,
+		MaxIncomingUniStreams:   lanes,
+	}
 }
 func run(args []string) error {
 	home, err := os.UserHomeDir()
@@ -337,6 +348,7 @@ func serve(addr, session string, conf *tls.Config) error {
 	}
 	defer listener.Close()
 	fmt.Fprintln(os.Stderr, "reflex-link listening", listener.Addr())
+	reg := &registry{entries: make(map[capability]parked)}
 	slots := make(chan struct{}, 32)
 	for {
 		conn, err := listener.Accept(ctx)
@@ -349,14 +361,19 @@ func serve(addr, session string, conf *tls.Config) error {
 		select {
 		case slots <- struct{}{}:
 			active.Add(1)
-			go func() { defer active.Done(); defer func() { <-slots }(); handle(conn, session, bin) }()
+			go func() { defer active.Done(); defer func() { <-slots }(); handle(ctx, reg, conn, session, bin) }()
 		default:
 			conn.CloseWithError(1, "busy")
 		}
 	}
 }
-func handle(conn *quic.Conn, session, bin string) {
-	defer conn.CloseWithError(0, "finished")
+func handle(parent context.Context, reg *registry, conn *quic.Conn, session, bin string) {
+	owned := true
+	defer func() {
+		if owned {
+			conn.CloseWithError(0, "finished")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(conn.Context(), 5*time.Second)
 	defer cancel()
 	control, err := conn.AcceptStream(ctx)
@@ -377,11 +394,32 @@ func handle(conn *quic.Conn, session, bin string) {
 		return
 	}
 	var commit [1]byte
-	if _, err = io.ReadFull(control, commit[:]); err != nil || commit[0] != 1 {
+	if _, err = io.ReadFull(control, commit[:]); err != nil {
+		return
+	}
+	v4 := resumable(conn.ConnectionState().TLS.NegotiatedProtocol)
+	if v4 && commit[0] == 2 {
+		var token capability
+		if _, err = io.ReadFull(control, token[:]); err == nil && reg.claim(token, replacement{conn, control}) {
+			owned = false
+		}
+		return
+	}
+	if commit[0] != 1 {
 		return
 	}
 	control.SetDeadline(time.Time{})
-	childCtx, stop := context.WithCancel(conn.Context())
+	w := plain(conn)
+	var pipe io.ReadWriteCloser = control
+	if v4 {
+		w, err = retained(parent, replacement{conn, control}, reg, "", session, nil)
+		if err != nil {
+			return
+		}
+		defer w.CloseWithError(0, "finished")
+		pipe = logical{w, 0}
+	}
+	childCtx, stop := context.WithCancel(w.Context())
 	defer stop()
 	args := []string{"connect"}
 	if session != "" {
@@ -416,28 +454,28 @@ func handle(conn *quic.Conn, session, bin string) {
 	go func() {
 		var err error
 		if upstream != nil {
-			err = upstream.pump(control)
+			err = upstream.pump(pipe)
 		} else {
-			_, err = io.Copy(input, control)
+			_, err = io.Copy(input, pipe)
 		}
 		input.Close()
 		if err != nil {
 			stop()
 		}
 	}()
-	err = sendFrames(conn, control, output, upstream)
+	err = sendFrames(w, pipe, output, upstream)
 	if err != nil {
 		stop()
 	}
 	status := child.Wait()
 	if err != nil || status != nil {
-		conn.CloseWithError(2, "hc ended")
+		w.CloseWithError(2, "hc ended")
 		return
 	}
-	control.Close()
+	pipe.Close()
 	// QUIC close is not a delivery fence. The receiver closes after all FINs.
 	select {
-	case <-conn.Context().Done():
+	case <-w.Context().Done():
 	case <-time.After(15 * time.Second):
 	}
 }
@@ -485,13 +523,24 @@ func dial(addr, session string, conf *tls.Config, probe bool) error {
 		return err
 	}
 	control.SetDeadline(time.Time{})
-	go func() {
-		_, err := io.Copy(control, os.Stdin)
+	w := plain(conn)
+	var pipe io.ReadWriteCloser = control
+	if resumable(conn.ConnectionState().TLS.NegotiatedProtocol) {
+		w, err = retained(context.Background(), replacement{conn, control}, nil, addr, session, conf)
 		if err != nil {
-			conn.CloseWithError(2, "input failed")
+			return err
+		}
+		defer w.CloseWithError(0, "finished")
+		pipe = logical{w, 0}
+	}
+
+	go func() {
+		_, err := io.Copy(pipe, os.Stdin)
+		if err != nil {
+			w.CloseWithError(2, "input failed")
 			return
 		}
-		control.Close()
+		pipe.Close()
 	}()
-	return receiveFrames(conn, control, os.Stdout)
+	return receiveFrames(w, pipe, os.Stdout)
 }

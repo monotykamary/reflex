@@ -332,7 +332,7 @@ export function stabilizeBlockedAgent(
 export type WsData =
   | {kind: 'state'}
   | {kind: 'paint'; deadline?: ReturnType<typeof setTimeout>; binding?: ReturnType<typeof bindPaint>}
-  | {kind: 'term'; observerOnly?: boolean; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
+  | {kind: 'term'; continuity?: boolean; handshake?: ReturnType<typeof setTimeout>; observerOnly?: boolean; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
   | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
   | {kind: 'cam-local'; role: CamRole}
   | {kind: 'cam-remote'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
@@ -2115,7 +2115,7 @@ export class Daemon {
         if (server.upgrade(req, {data: {kind: 'term', observerOnly: true, stream: 'screen-v1', gzip: false, pane, cols, rows}})) return undefined
         return new Response('Upgrade failed', {status: 400})
       }
-      if (server.upgrade(req, {data: {kind: 'term', gzip: url.searchParams.get('codec') === 'gzip', stream: url.searchParams.get('stream') ?? '', pane, cols, rows}})) return undefined
+      if (server.upgrade(req, {data: {kind: 'term', continuity: url.searchParams.get('continuity') === '1', gzip: url.searchParams.get('codec') === 'gzip', stream: url.searchParams.get('stream') ?? '', pane, cols, rows}})) return undefined
       return new Response('Upgrade failed', {status: 400})
     }
 
@@ -2283,7 +2283,7 @@ export class Daemon {
           }
           if (d.kind === 'term') {
             const session = new TermWsSession(ws, d.pane, d.cols, d.rows, {
-              stream: d.stream, gzip: d.gzip, observerOnly: d.observerOnly,
+              continuity: d.continuity, stream: d.stream, gzip: d.gzip, observerOnly: d.observerOnly,
               coreSock: this.cfg.core,
               herdrSock: this.cfg.sock,
               machinesDir: machinesDir(this.cfg),
@@ -2293,7 +2293,13 @@ export class Daemon {
               ensureAwake: (machine, pane) => this.ensureMachineAwake(machine, pane),
             })
             d.session = session
-            void session.start()
+            if (d.continuity) d.handshake = setTimeout(() => {
+              d.handshake = undefined
+              d.session?.close()
+              d.session = undefined
+              ws.close(4003, 'continuation timeout')
+            }, 5000)
+            else void session.start()
             return
           }
           if (d.kind === 'voxl') {
@@ -2334,7 +2340,11 @@ export class Daemon {
             return
           }
           if (d.kind === 'term' && d.session) {
-            void d.session.onMessage(message)
+            if (d.handshake) {
+              clearTimeout(d.handshake)
+              d.handshake = undefined
+              d.session = d.session.continueOrStart(message)
+            } else void d.session.onMessage(message)
             return
           }
           if (d.kind === 'voxl' && d.bridge) {
@@ -2361,7 +2371,8 @@ export class Daemon {
             return
           }
           if (d.kind === 'term' && d.session) {
-            d.session.close()
+            clearTimeout(d.handshake)
+            d.session.detach()
             d.session = undefined
             return
           }

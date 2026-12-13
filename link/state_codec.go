@@ -10,18 +10,20 @@ import (
 // Compact only the unreliable transport. The ordered repair record keeps
 // its independent full header and is decoded without datagram history.
 func packState(p []byte) []byte {
-	out := binary.AppendUvarint(nil, le.Uint64(p))
+	out := make([]byte, 0, len(p))
+	out = binary.AppendUvarint(out, le.Uint64(p))
 	out = binary.AppendUvarint(out, le.Uint64(p[8:]))
 	out = binary.AppendUvarint(out, uint64(le.Uint32(p[16:])))
 	if p[stateHeader] == 1 {
 		// Mode 1 drops the invariant synchronized-paint delimiters. Mode 2
-		// also factors out the two CUPs of a single dirty run.
+		// also factors out the leading and trailing CUPs around any delta
+		// body (including styled, ECH, or multi-run edits).
 		body, ok := paintBody(p[stateHeader+1:])
 		if ok {
 			first := cup.FindSubmatch(body)
 			if first != nil {
 				tail := body[len(first[0]):]
-				if pos := bytes.IndexByte(tail, 27); pos >= 0 {
+				if pos := bytes.LastIndexByte(tail, 27); pos >= 0 {
 					last := cup.FindSubmatch(tail[pos:])
 					if last != nil && len(last[0]) == len(tail)-pos {
 						out = append(out, 2)

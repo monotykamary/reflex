@@ -28,7 +28,7 @@ export function mintTicket(source: URLSearchParams, ttl = 15000) {
   if (tickets.size >= 512) return
   const ticket = crypto.randomUUID()
   const params = new URLSearchParams()
-  for (const name of ['pane','cols','rows','stream','codec']) {
+  for (const name of ['pane','cols','rows','stream','codec','continuity']) {
     const value = source.get(name)
     if (value !== null) params.set(name,value)
   }

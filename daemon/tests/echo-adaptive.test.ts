@@ -1,0 +1,450 @@
+import {expect, test} from 'bun:test'
+import {readFileSync} from 'node:fs'
+import {join, resolve} from 'node:path'
+import vm from 'node:vm'
+
+function loadEchoApi() {
+  const webDir = resolve(import.meta.dir, '../../web')
+  const code = readFileSync(join(webDir, 'optimistic-echo.js'), 'utf8')
+  const ctx: any = {
+    console,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    performance: {now: () => 0},
+  }
+  ctx.window = ctx
+  ctx.self = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(code, ctx, {filename: 'web/optimistic-echo.js'})
+  return ctx.ReflexOptimisticEcho
+}
+
+function makeGrid(cols = 80, rows = 24) {
+  const cells = Array.from({length: rows}, () =>
+    Array.from({length: cols}, () => ({
+      ch: ' ',
+      isInverse: false,
+      isDim: false,
+      isMuted: false,
+      bgHex: null as string | null,
+    })),
+  )
+  const screen: any = {
+    cols,
+    rows,
+    themeBgHex: '#1a1b26',
+    isAlternate: false,
+    isScrolledUp: false,
+    cursorHidden: false,
+    cursorX: 0,
+    cursorY: 0,
+    getCell(r: number, c: number) {
+      if (r < 0 || r >= rows || c < 0 || c >= cols) {
+        return {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+      }
+      return cells[r]![c]!
+    },
+    getRowText(r: number) {
+      if (r < 0 || r >= rows) return ''
+      return cells[r]!.map((cell) => cell.ch).join('')
+    },
+    put(
+      r: number,
+      c: number,
+      text: string,
+      opts: {isInverse?: boolean; isDim?: boolean; isMuted?: boolean; bgHex?: string | null} = {},
+    ) {
+      const chars = Array.from(text)
+      for (let i = 0; i < chars.length && c + i < cols; i++) {
+        cells[r]![c + i] = {
+          ch: chars[i]!,
+          isInverse: !!opts.isInverse,
+          isDim: !!opts.isDim,
+          isMuted: !!(opts.isDim || opts.isMuted),
+          bgHex: opts.bgHex ?? null,
+        }
+      }
+    },
+    clearRow(r: number) {
+      for (let c = 0; c < cols; c++) {
+        cells[r]![c] = {ch: ' ', isInverse: false, isDim: false, isMuted: false, bgHex: null}
+      }
+    },
+  }
+  return screen
+}
+
+function makeHarness(opts: {isRemote?: boolean; enabled?: boolean} = {}) {
+  const api = loadEchoApi()
+  let nowMs = 1000
+  let nextTimerId = 1
+  const timers = new Map<number, {at: number; delay: number; fn: () => void}>()
+  const scheduledDelays: number[] = []
+  let maxConcurrentTimers = 0
+  const screen = makeGrid(80, 24)
+  const renders: any[] = []
+
+  const echo = new api.OptimisticEcho({
+    enabled: opts.enabled ?? true,
+    isRemote: opts.isRemote ?? true,
+    readScreen: () => screen,
+    onRender: (s: any) => renders.push(s),
+    now: () => nowMs,
+    setTimer: (fn: () => void, ms: number) => {
+      const id = nextTimerId++
+      scheduledDelays.push(ms)
+      timers.set(id, {at: nowMs + ms, delay: ms, fn})
+      if (timers.size > maxConcurrentTimers) maxConcurrentTimers = timers.size
+      return id
+    },
+    clearTimer: (id: number) => {
+      timers.delete(id)
+    },
+  })
+
+  const advance = (ms: number) => {
+    nowMs += ms
+    let fired = true
+    while (fired) {
+      fired = false
+      for (const [id, t] of Array.from(timers.entries())) {
+        if (t.at <= nowMs) {
+          timers.delete(id)
+          t.fn()
+          fired = true
+        }
+      }
+    }
+  }
+
+  return {
+    api,
+    echo,
+    screen,
+    renders,
+    timers,
+    scheduledDelays,
+    advance,
+    getNow: () => nowMs,
+    getMaxConcurrentTimers: () => maxConcurrentTimers,
+  }
+}
+
+test('delayed partial echoes drain cleanly past WATCHDOG_MS without false cooldown, then expire boundedly on stall', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ ')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 2
+
+  const word = 'abcdefghij'
+  for (const ch of word) {
+    h.echo.onInput(ch)
+    h.advance(20)
+  }
+  expect(h.echo.getOverlayState()?.text).toBe(word)
+
+  // First partial echo arrives after 700 ms; subsequent chars trickle every 300 ms
+  // (total > 2600 ms, exceeding WATCHDOG_MS and WATCHDOG_MAX_MS from keystroke 0).
+  h.advance(700)
+  for (let i = 0; i < 6; i++) {
+    h.screen.put(5, 2 + i, word[i]!)
+    h.screen.cursorX = 3 + i
+    h.echo.onOutputApplied()
+    expect(h.echo.getOverlayState()?.text).toBe(word.slice(i + 1))
+    expect(h.echo.getOverlayState()?.col).toBe(3 + i)
+    h.advance(300)
+  }
+
+  // If echoes stall completely now, watchdog must still fire within 2400 ms and enter cooldown.
+  h.advance(2450)
+  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.timers.size).toBe(0)
+
+  h.echo.onInput('z')
+  expect(h.echo.getOverlayState()).toBeNull()
+})
+
+test('fake inverse cursor after partial echo survives intervening spinner ticks and multi-row shifts', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.isAlternate = true
+  h.screen.cursorHidden = true
+  h.screen.put(15, 0, '─'.repeat(60))
+  h.screen.put(16, 0, '❯ ')
+  h.screen.put(16, 2, ' ', {isInverse: true})
+  h.screen.put(17, 0, '─'.repeat(60))
+
+  h.echo.onInput('h')
+  h.echo.onInput('e')
+  h.echo.onInput('y')
+  expect(h.echo.getOverlayState()?.text).toBe('hey')
+
+  // Partial echo 'h' arrives AND prompt shifts down by 4 rows (16 -> 20) with fake inverse cursor at col 3.
+  h.advance(140)
+  h.screen.clearRow(15)
+  h.screen.clearRow(16)
+  h.screen.clearRow(17)
+  h.screen.put(19, 0, '─'.repeat(60))
+  h.screen.put(20, 0, '❯ h')
+  h.screen.put(20, 3, ' ', {isInverse: true})
+  h.screen.put(21, 0, '─'.repeat(60))
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toEqual({row: 20, col: 3, text: 'ey', clearCols: 3, showCaret: true, bgHex: null})
+
+  // Multiple spinner ticks arrive while fake inverse cursor sits on blank col 3: must NOT mismatch!
+  for (let tick = 0; tick < 4; tick++) {
+    h.advance(40)
+    h.screen.put(10, 0, `✻ Working ${tick}`)
+    h.echo.onOutputApplied()
+    expect(h.echo.getOverlayState()?.text).toBe('ey')
+  }
+
+  // Remaining 'ey' echoes -> cleanly clears with zero mismatch cooldown.
+  h.screen.put(20, 3, 'ey')
+  h.screen.put(20, 5, ' ', {isInverse: true})
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.echo.consecutiveMismatches).toBe(0)
+})
+
+test('muted inline autosuggestions neither falsely confirm un-echoed input nor cause false mismatches', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ ')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 2
+
+  // Case 1: autosuggestion matches what user typed ("git s"), only "g" actually echoed.
+  for (const ch of 'git s') h.echo.onInput(ch)
+  h.advance(160)
+  h.screen.put(5, 2, 'g')
+  h.screen.put(5, 3, 'it status', {isMuted: true})
+  h.screen.cursorX = 3
+  h.echo.onOutputApplied()
+  // Only 'g' confirmed; 'it s' must stay predicted instead of collapsing into dim ghost text.
+  expect(h.echo.getOverlayState()).toEqual({row: 5, col: 3, text: 'it s', clearCols: 5, showCaret: true, bgHex: null})
+  expect(h.echo.emaRttMs).toBe(160)
+
+  // Case 2: user typed "grep" while shell suggests muted "it status" ahead of cursor -> no mismatch wipe!
+  h.echo.reset()
+  h.screen.clearRow(5)
+  h.screen.put(5, 0, '$ ')
+  h.screen.cursorX = 2
+  for (const ch of 'grep') h.echo.onInput(ch)
+  h.advance(150)
+  h.screen.put(5, 2, 'g')
+  h.screen.put(5, 3, 'it status', {isMuted: true})
+  h.screen.cursorX = 3
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()?.text).toBe('rep')
+
+  // Extra frame before 'rep' arrives: dim 'i' at col 3 is still not a mismatch.
+  h.advance(50)
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()?.text).toBe('rep')
+  expect(h.echo.consecutiveMismatches).toBe(0)
+
+  // Real non-muted 'rep' arrives -> confirms and clears.
+  h.screen.put(5, 3, 'rep')
+  h.screen.cursorX = 6
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+})
+
+test('delayed backspace-to-empty retype (a⌫b) suppresses late pre-backspace echo across high RTT', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ ')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 2
+
+  // Establish a high-RTT estimate (800 ms) so popped TTL adapts above 600 ms.
+  h.echo.onInput('x')
+  h.advance(800)
+  h.screen.put(5, 2, 'x')
+  h.screen.cursorX = 3
+  h.echo.onOutputApplied()
+  expect(h.echo.emaRttMs).toBe(800)
+
+  // Type 'a', immediately backspace to empty, then type 'b'.
+  h.echo.onInput('a')
+  h.echo.onInput('\x7f')
+  expect(h.echo.getOverlayState()).toBeNull()
+  h.echo.onInput('b')
+  expect(h.echo.getOverlayState()?.text).toBe('b')
+
+  // Delayed pre-backspace 'a' arrives 800 ms later -> suppressed, NOT a mismatch!
+  h.advance(800)
+  h.screen.put(5, 3, 'a')
+  h.screen.cursorX = 4
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()?.text).toBe('b')
+  expect(h.echo.consecutiveMismatches).toBe(0)
+
+  // Server processes backspace + 'b' -> settles cleanly.
+  h.advance(100)
+  h.screen.put(5, 3, 'b')
+  h.screen.cursorX = 4
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+})
+
+test('sensitive prompts, masked echo, and non-typing screens stay blocked without blocking normal shell commands', () => {
+  const api = loadEchoApi()
+
+  // Expanded sensitive prompts must all block anchoring.
+  const sensitiveCases = [
+    'Enter passphrase (empty for no passphrase): ',
+    'AWS Secret Access Key [None]: ',
+    'Enter your OpenAI API key: ',
+    '2FA code: ',
+    'Enter MFA code: ',
+    '6-digit code: ',
+    'Recovery key: ',
+    'Confirm? [yes/no] ',
+    'Press any key to continue',
+    '❯ Password ',
+    '$ Enter passphrase ',
+  ]
+  for (const prompt of sensitiveCases) {
+    const s = makeGrid(80, 24)
+    s.put(5, 0, prompt)
+    s.cursorY = 5
+    s.cursorX = prompt.length
+    expect(api.findTypingAnchor(s)).toBeNull()
+  }
+
+  // Multi-line TUI password modal (prompt chrome "│ > " below "│ Enter API key:").
+  {
+    const s = makeGrid(80, 24)
+    s.put(18, 0, '╭' + '─'.repeat(40) + '╮')
+    s.put(19, 0, '│ Enter API key:')
+    s.put(20, 0, '│ > ')
+    s.put(21, 0, '╰' + '─'.repeat(40) + '╯')
+    s.cursorY = 20
+    s.cursorX = 4
+    expect(api.findTypingAnchor(s)).toBeNull()
+  }
+
+  // Normal shell commands without sensitive prompt endings still anchor cleanly.
+  for (const cmd of ['$ git status ', '$ echo hello ']) {
+    const s = makeGrid(80, 24)
+    s.put(5, 0, cmd)
+    s.cursorY = 5
+    s.cursorX = cmd.length
+    expect(api.findTypingAnchor(s)).not.toBeNull()
+  }
+
+  // Masked echo ('*' or '•') on an unrecognized prompt immediately clears AND cools down on keystroke 1.
+  {
+    const h = makeHarness({isRemote: true})
+    h.screen.put(5, 0, 'Input: ')
+    h.screen.cursorY = 5
+    h.screen.cursorX = 7
+    h.echo.onInput('s')
+    expect(h.echo.getOverlayState()?.text).toBe('s')
+    h.screen.put(5, 7, '•')
+    h.screen.cursorX = 8
+    h.echo.onOutputApplied()
+    expect(h.echo.getOverlayState()).toBeNull()
+    // Next secret character must NOT flash (immediate cooldown on first masked mismatch).
+    h.echo.onInput('e')
+    expect(h.echo.getOverlayState()).toBeNull()
+  }
+
+  // Dynamic password prompt appearing mid-prediction immediately clears overlay.
+  {
+    const h = makeHarness({isRemote: true})
+    h.screen.put(5, 0, '$ ')
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+    h.echo.onInput('a')
+    expect(h.echo.getOverlayState()?.text).toBe('a')
+    h.screen.clearRow(5)
+    h.screen.put(4, 0, 'Password:')
+    h.screen.put(5, 0, '$ ')
+    h.echo.onOutputApplied()
+    expect(h.echo.getOverlayState()).toBeNull()
+  }
+
+  // nano / emacs alt-screen editors remain blocked.
+  {
+    const nano = makeGrid(80, 24)
+    nano.isAlternate = true
+    nano.put(20, 0, '> quoted line')
+    nano.put(22, 0, '^G Get Help  ^O Write Out  ^W Where Is  ^K Cut Text')
+    nano.put(23, 0, '^X Exit      ^R Read File')
+    nano.cursorY = 20
+    nano.cursorX = 2
+    expect(api.findTypingAnchor(nano)).toBeNull()
+  }
+})
+
+test('silent probe handles leading space, ignores muted cells, tracks row shifts, and clamps RTT spikes', () => {
+  const h = makeHarness({isRemote: false})
+  h.screen.put(10, 0, '❯ ')
+  h.screen.cursorY = 10
+  h.screen.cursorX = 2
+
+  // Leading space arms probePending; next non-space char arms silentProbe cleanly.
+  h.echo.onInput(' ')
+  h.screen.cursorX = 3
+  h.echo.onInput('a')
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Muted ghost 'a' must NOT falsely trigger silentProbe RTT measurement.
+  h.advance(10)
+  h.screen.put(10, 3, 'a', {isMuted: true})
+  h.echo.onOutputApplied()
+  expect(h.echo.emaRttMs).toBeNull()
+
+  // Row shifts down by 3 rows and real non-muted 'a' arrives after 120 ms total.
+  h.advance(110)
+  h.screen.clearRow(10)
+  h.screen.put(13, 0, '❯  a')
+  h.screen.cursorY = 13
+  h.screen.cursorX = 4
+  h.echo.onOutputApplied()
+  expect(h.echo.emaRttMs).toBe(120)
+
+  // Next keystroke now predicts immediately because measured RTT > RTT_THRESHOLD_MS.
+  h.echo.onInput('b')
+  expect(h.echo.getOverlayState()?.text).toBe('b')
+})
+
+test('timers remain strictly bounded (<=1 concurrent, clamped delays) and dispose prevents zombie timers', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ ')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 2
+
+  for (const ch of 'testing bounded timers') {
+    h.echo.onInput(ch)
+    expect(h.timers.size).toBeLessThanOrEqual(1)
+  }
+  h.echo.onInput('\x7f')
+  expect(h.timers.size).toBeLessThanOrEqual(1)
+  h.echo.onInput('\r')
+  expect(h.timers.size).toBe(1)
+
+  for (const d of h.scheduledDelays) {
+    expect(d).toBeGreaterThanOrEqual(40)
+    expect(d).toBeLessThanOrEqual(2400)
+  }
+  expect(h.getMaxConcurrentTimers()).toBe(1)
+
+  // dispose clears active timer and ignores any subsequent calls.
+  h.echo.dispose()
+  expect(h.timers.size).toBe(0)
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  h.echo.configure({enabled: true})
+  h.echo.onInput('x')
+  h.echo.onOutputApplied()
+  expect(h.timers.size).toBe(0)
+  expect(h.echo.getOverlayState()).toBeNull()
+})

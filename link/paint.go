@@ -17,6 +17,7 @@ import (
 // self-contained alternate-screen paint already followed by another paint
 // to exactly the same cells. Anything ambiguous remains an ordered byte stream.
 type viewport struct {
+	pace         deliveryPace
 	Cols, Rows   int
 	Terminal     string
 	facts        bool
@@ -228,6 +229,7 @@ func (in *inlet) pump(src io.Reader) error {
 		} else if v := in.views[ch]; v != nil {
 			switch head[4] {
 			case 0, 4:
+				v.pace = deliveryPace{}
 				v.interactive = time.Now().Add(300 * time.Millisecond)
 			case 2:
 				v.forget()
