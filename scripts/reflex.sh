@@ -777,8 +777,11 @@ mesh_sync() {
         # (Shared with this Mac by another: that one shares it.)
         next if -e "$ENV{HOME}/Library/Application Support/Reflex/boat/shared/$m->{name}";
         my $t = $theirs{$m->{name}};
-        my ($id) = ($m->{target} // "") =~ /^\S*boat ssh (bx_\w+)$/;
-        my ($ib) = ($m->{target} // "") =~ /^\S*instabox ssh (m_\w+) --$/;
+        # Recognize the direct provider behind a Reflex compression wrapper.
+        my $target = $m->{target} // "";
+        $target =~ s/^sh -c .* reflex-stream .*? (?=\S*(?:boat|instabox) ssh )//;
+        my ($id) = $target =~ /^\S*boat ssh (bx_\w+)$/;
+        my ($ib) = $target =~ /^\S*instabox ssh (m_\w+) --$/;
         # A sandbox it reaches through this Mac, now that it has a boat (or
         # instabox) login: directly (it stays reachable with this Mac off).
         my $own = $id ? $ENV{PB} : $ib ? $ENV{PI} : "";

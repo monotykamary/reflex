@@ -3,6 +3,7 @@
 
 RS2 records are a big-endian uint32 length (high bit = DEFLATE), then
 that many bytes. Each compressed block includes a 4-byte channel number.
+A D record copies the unchanged prefix and suffix of an ANSI redraw.
 Only terminal DATA may refer to a previous block, never control or files.
 """
 import base64
@@ -14,7 +15,7 @@ import sys
 import zlib
 
 ENCODER = r"""
-import json, os, signal, struct, subprocess, sys
+import json, os, signal, struct, subprocess, sys, time
 try:
     import zlib
 except ImportError:
@@ -26,6 +27,22 @@ out.write(b'RS2Z')
 out.flush()
 history = {}
 terminals = set()
+# Avoid spending a core on noise or small repaints on a fast local link.
+# SSH_CONNECTION is only a hint. Never use it to decide what is safe to pack.
+def local_link():
+    fields = os.environ.get('SSH_CONNECTION', '').split()
+    if len(fields) != 4:
+        return False
+    import ipaddress
+    try:
+        a,b = [ipaddress.ip_address(fields[i].split('%')[0]) for i in (0,2)]
+        return a.is_private and b in ipaddress.ip_network((a, 24 if a.version == 4 else 64), strict=False)
+    except ValueError:
+        return False
+
+local = local_link()
+floor = 1024 if local else 256
+retry = {}
 raw = bytearray()
 
 def flush_raw():
@@ -34,14 +51,52 @@ def flush_raw():
         out.write(raw)
         raw.clear()
 
+def repaint(previous, data):
+    # Reuse the exact ANSI bytes around a small changed region. Works even
+    # across a UTF-8 or CSI boundary, with no guesses about cell widths.
+    # A partial read, resize, or dense repaint can always use DEFLATE.
+    n = min(len(previous), len(data))
+    if n < 512 or abs(len(previous)-len(data)) > 32 or b'\x1b[' not in data:
+        return None
+    if previous == data:
+        return b'D' + struct.pack('>HHI', n, 0, zlib.adler32(data))
+    if not data.startswith(previous[:256]) and not data.endswith(previous[-256:]):
+        return None
+    lo, hi = 0, n
+    while lo < hi:
+        mid = (lo+hi+1)//2
+        if data.startswith(previous[:mid]):
+            lo = mid
+        else:
+            hi = mid-1
+    # Copy a small literal gap, then the remainder of the prior paint.
+    tail = max(0, len(data)-lo-16)
+    if tail > n-lo or (tail and not data.endswith(previous[-tail:])):
+        return None
+    return b'D' + struct.pack('>HHI', lo, tail, zlib.adler32(data)) + data[lo:len(data)-tail]
+
 def record(data, channel=0):
     if not data:
         return
-    if channel and len(data) >= 128:
+    if channel and len(data) >= floor:
+        # Bound the probe interval by time AND bytes. A terminal that changes
+        # from noisy output to a TUI should quickly resume compression.
+        now = time.monotonic()
+        until, budget = retry.get(channel, (0,0))
+        if now < until and budget > 0:
+            retry[channel] = (until, budget-len(data))
+            raw.extend(data)
+            return
+        retry.pop(channel, None)
         previous = history.get(channel, b'')
-        codec = zlib.compressobj(2, zdict=previous)
-        packed = codec.compress(data) + codec.flush()
-        if len(packed) + 4 < len(data):
+        packed = repaint(previous, data)
+        if packed is None:
+            codec = zlib.compressobj(2, zdict=previous)
+            packed = codec.compress(data) + codec.flush()
+        saved = len(data) - len(packed) - 4
+        if saved < len(data) // (4 if local else 16):
+            retry[channel] = (now+0.25, 65536)
+        elif saved > 0:
             flush_raw()
             out.write(struct.pack('>II', 0x80000000 | (len(packed)+4), channel))
             out.write(packed)
@@ -51,6 +106,7 @@ def record(data, channel=0):
 
 def forget(channel):
     terminals.discard(channel)
+    retry.pop(channel, None)
     if history.pop(channel, None) is not None:
         flush_raw()
         out.write(struct.pack('>II', 0x80000004, channel))
@@ -166,10 +222,19 @@ def decode(source, output):
                 continue
             if channel not in history and len(history) >= 64:
                 raise ValueError('too many dictionaries')
-            codec = zlib.decompressobj(zdict=history.get(channel, b''))
-            data = codec.decompress(data[4:], 65537)
-            if len(data) > 65536 or not codec.eof or codec.unused_data:
-                raise ValueError('invalid compressed record')
+            base = history.get(channel, b'')
+            if data[4:5] == b'D':
+                prefix, suffix, check = struct.unpack('>HHI', data[5:13])
+                if not base or prefix + suffix > len(base) or len(data) > 29:
+                    raise ValueError('invalid repaint range')
+                data = base[:prefix] + data[13:] + base[len(base)-suffix:]
+                if zlib.adler32(data) != check:
+                    raise ValueError('invalid repaint base')
+            else:
+                codec = zlib.decompressobj(zdict=base)
+                data = codec.decompress(data[4:], 65537)
+                if len(data) > 65536 or not codec.eof or codec.unused_data:
+                    raise ValueError('invalid compressed record')
             history[channel] = data[-32768:]
         output.write(data)
         output.flush()

@@ -388,7 +388,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                     self.freshScreen()
                 }
                 guard self.paintStream === s else { return }
-                self.view.feedOutput(ArraySlice([UInt8](d)))
+                self.view.feedObserver(ArraySlice([UInt8](d)))
                 self.screened = true
             }, closed: { [weak self, weak s] _ in
                 guard let self, let s else { return }
@@ -935,6 +935,10 @@ final class AgentTerminalView: LocalProcessTerminalView {
     /// (DA/DSR/OSC/DECRQM). Never user input and never allowed to steal size.
     var onTerminalResponse: ((ArraySlice<UInt8>) -> Void)?
     private var feeding = false
+
+    func feedObserver(_ bytes: ArraySlice<UInt8>) {
+        ObserverPaint.apply(bytes, to: getTerminal()) { feedOutput(bytes) }
+    }
 
     func feedOutput(_ bytes: ArraySlice<UInt8>) {
         if !bytes.isEmpty { hasScreenOutput = true }
