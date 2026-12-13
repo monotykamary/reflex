@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reflex Link — Reflex Docs</title>
+<meta name="description" content="Pair two Macs with Reflex Link, test the direct connection, and learn how terminal updates, reconnects and SSH fallback work.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>06 · Fleet</span><span class="pill teal">Terminal protocol · v6</span></div>
+    <h1>Reflex Link</h1>
+    <p class="lead">Say you start a build on a Mac mini and follow it from your laptop. Reflex Link carries your keystrokes to the mini and brings the terminal output back. If your Wi-Fi drops briefly, you can often pick up where you left off.</p>
+
+    <h2 id="when-to-use">Do I need to set it up?</h2>
+    <p>If SSH already works for you, you can keep using it. Pair your machines if you want Reflex to try a direct connection first. This is especially useful when an agent redraws the same screen over and over.</p>
+    <ul>
+      <li><strong>Another Mac.</strong> Follow the steps below. The <strong>Prefer Reflex Link with SSH fallback</strong> setting tells Reflex which connection to try first. You still need to pair the Macs.</li>
+      <li><strong>A managed sandbox.</strong> Reflex can set up Link when it creates the sandbox. For an existing sandbox, run <code>reflex machine link NAME</code> on your Mac with the sandbox’s name. See <a class="u" href="/docs/sandboxes/">Sandboxes &amp; Lanes</a> for setup.</li>
+      <li><strong>Your phone.</strong> <a class="u" href="/docs/phone-and-desktops/">Connect the phone to your Mac</a> as usual. Your Mac handles the Link connection to the machine running the agent.</li>
+    </ul>
+
+    <h2 id="pair">Pair two Macs</h2>
+    <p>In this example, you type on <strong>laptop</strong> and run agents on <strong>mini</strong>. Both Macs need Reflex and <code>herdr-core</code>. They need to reach each other over a private network such as your home LAN or Tailscale.</p>
+    <div class="callout warn">
+      <strong class="c-title">Before you pair</strong>
+      <p>The laptop will be able to run programs as your user on the mini. Only pair machines you trust. Verify the public certificate and invitation over a channel you already trust, such as an existing SSH connection. Keep <code>~/.reflex/link/identity.json</code> on its own machine.</p>
+    </div>
+
+    <h3 id="identity">1. Get each Mac’s public certificate</h3>
+    <p>Run this once in Terminal on each Mac. It prints a public certificate. Copy the laptop’s output for the next step.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Both Macs</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex link init</code></pre>
+    </div>
+
+    <h3 id="invite">2. Invite the laptop from the mini</h3>
+    <p>Replace <code>LAPTOP_CERT</code> with the laptop’s public certificate. Replace <code>192.168.1.25</code> in both commands with the mini’s private IP address. The first command grants access and prints a <code>reflex://</code> invitation. Copy that entire line back to the laptop.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Mac mini</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex link invite laptop LAPTOP_CERT 192.168.1.25:47825
+reflex link serve 192.168.1.25:47825</code></pre>
+    </div>
+    <p>Leave the second command running. It listens for connections on UDP port 47825. If the listener is already running, restart it after inviting a new machine.</p>
+
+    <h3 id="verify">3. Pair and test the connection</h3>
+    <p>On the laptop, replace the quoted example with the invitation you received. Use the exact SSH target you enter in Reflex. If you normally connect to <code>alex@mini</code>, use that in place of <code>mini</code> in both commands.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Laptop</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex link pair mini 'reflex://PUBLIC_INVITATION'
+reflex link probe mini</code></pre>
+    </div>
+    <p><code>reflex-hc/6 ready</code> means the two Macs can connect using Link v6. An older version followed by <code>ready</code> also means the test passed. The probe checks a new connection. It can’t tell you which connection an open terminal is using.</p>
+
+    <h3 id="connect">4. Connect in Reflex</h3>
+    <p>On your laptop, go to <strong>Settings → Machines</strong>, enter <code>mini</code>, and leave <strong>Prefer Reflex Link with SSH fallback</strong> on. Click <strong>Test</strong> to check SSH, then <strong>Add</strong>. See <a class="u" href="/docs/machines/#add-mac">Other Macs</a> if the SSH test fails.</p>
+    <p>If you already added the mini with that setting on, Reflex will try Link on the next connection. A machine added with plain <code>hc machine add</code> stays on SSH until you register it through Reflex with the setting enabled.</p>
+
+    <h2 id="how-it-works">What travels over the network?</h2>
+    <p>Reflex Link uses QUIC, a network protocol that can carry several streams over one encrypted connection. Each Mac checks the other’s certificate against the one it saved during pairing.</p>
+    <p>Imagine a build log with a progress counter at the bottom. Most of the screen stays the same. Link can send just the changed cells, reuse an image the other Mac already has, and acknowledge up to eight consecutive updates at once. On a busy connection it can skip intermediate redraws while keeping keystrokes in order.</p>
+    <p>Predictive typing happens on your device. The gray, dotted letters in the <a class="u" href="/#reflex-link">Reflex Link film</a> show what you just typed while the remote terminal catches up. They become solid when the other end confirms them.</p>
+
+    <h2 id="recovery">What if Wi-Fi drops?</h2>
+    <p>After a short interruption, the two Macs compare how much data each received. If they still have the same session and their records agree, Link resumes from that point. If you’re unsure whether a command ran, check the terminal before sending it again.</p>
+    <p>When starting a new connection, Reflex can fall back to SSH if the direct path is unavailable. Over SSH, Reflex can still compress terminal output. If a certificate doesn’t match or the remote machine rejects the session, Reflex stops instead of trying SSH.</p>
+
+    <h2 id="troubleshooting">If it won’t connect</h2>
+    <ul>
+      <li><strong>SSH works but the probe times out.</strong> Check that <code>reflex link serve</code> is still running on the mini, that its private IP hasn’t changed, and that the laptop can reach UDP port 47825 on that address.</li>
+      <li><strong>The probe works but the terminal still uses SSH.</strong> Compare the paired name with the SSH target, including any username. Check how you added the machine in step 4.</li>
+      <li><strong>Pairing reports “file exists.”</strong> Reflex won’t overwrite a saved pairing. If you already paired these Macs, try the probe first. For a changed address or certificate, verify the machine’s identity before <a class="u" href="https://github.com/monotykamary/reflex/blob/main/docs/terminal-streaming.md#direct-machine-connection">replacing the saved route</a>.</li>
+    </ul>
+
+    <h2 id="measurements">How much data does it save?</h2>
+    <p>It depends on how much of the screen changes. We replayed 120 terminal updates in two seconds on one Linux machine. The table shows the median traffic in both directions over three runs, including network headers.</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th scope="col">What changed</th><th scope="col">Link v5</th><th scope="col">Link v6</th></tr></thead>
+        <tbody>
+          <tr><td>One counter</td><td>12,983 bytes</td><td>12,720 bytes</td></tr>
+          <tr><td>Counter and four rows</td><td>62,214 bytes</td><td>30,599 bytes</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Link v6 delivered all 120 updates in both tests. It used about half as much data as v5 when four rows changed, and almost the same amount for the counter alone. This test measures traffic. It doesn’t measure how quickly a keystroke appears on your screen.</p>
+    <p>For comparison, earlier runs of the four-row test measured 21,040 bytes for compressed OpenSSH and 27,555 for Mosh. Both used fewer bytes than Link v6 in that case. The <a class="u" href="https://github.com/monotykamary/reflex/blob/main/docs/reflex-link.md#v6-loopback-measurements">engineering reference</a> covers the test setup, protocol details, and other workloads.</p>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

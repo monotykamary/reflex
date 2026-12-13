@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Other Macs &amp; Remote Sessions — Reflex Docs</title>
-<meta name="description" content="Connect your other Macs to Reflex with herdr-core over SSH, scope requests with @machine, move sessions between Macs, and use reflex home.">
+<meta name="description" content="Connect your other Macs to Reflex with Reflex Link or SSH, scope requests with @machine, move sessions between Macs, and use reflex home.">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/docs/docs.css">
 </head>
@@ -39,9 +39,10 @@
       <li><strong>Asleep or off the tailnet</strong> (supports Tailscale userspace SSH via <code>ProxyCommand tailscale nc %h %p</code> in <code>~/.ssh/config</code>).</li>
       <li><strong><code>herdr-core</code> missing</strong> on the remote Mac (install with <code>curl -fsSL https://releases.herdr.dev/core/install.sh | sh</code>).</li>
     </ul>
-    <p>Once green, click <strong>Add</strong>. Reflex saves the machine with <code>hc machine add &lt;host&gt;</code> — <code>herdr-core</code> dials it natively over your own SSH config with no extra tunnel daemon to install on the other Mac, and its terminals appear as <code>studio/t7</code>.</p>
+    <p>When the test passes, leave <strong>Prefer Reflex Link with SSH fallback</strong> on and click <strong>Add</strong>. Your remote terminals appear as <code>studio/t7</code> in Reflex. You can start using them over SSH right away.</p>
+    <p>To use a direct connection, <a class="u" href="/docs/reflex-link/#pair">pair the two Macs with Reflex Link</a>. The next connection tries Link first. The <strong>Test</strong> button checks SSH, so use <a class="u" href="/docs/reflex-link/#verify">the Link probe</a> to check the direct path.</p>
     <div class="code-block">
-      <div class="code-head"><span>Or add from the terminal directly</span><button type="button" data-copy>Copy</button></div>
+      <div class="code-head"><span>SSH-only alternative</span><button type="button" data-copy>Copy</button></div>
       <pre><code>hc machine add studio</code></pre>
     </div>
 
@@ -59,7 +60,7 @@
     </ul>
 
     <h2 id="moving">4. Moving live sessions between Macs</h2>
-    <p>Click the <strong>box button</strong> in any Claude, pi, or Codex terminal header to move a live session between this Mac, any other connected Mac, or a cloud sandbox (Instabox or Boat) — or use <strong>Settings → Machines → Move every session</strong> to migrate an entire Mac when retiring hardware.</p>
+    <p>Click the <strong>box button</strong> in any Claude, pi, pi-fabric, or Codex terminal header to move a live session between this Mac, any other connected Mac, or a cloud sandbox (Instabox or Boat) — or use <strong>Settings → Machines → Move every session</strong> to migrate an entire Mac when retiring hardware.</p>
     <p>Your agent lists any extra repos, worktrees, or loose files its work depends on (<code>reflex move self --to NAME PATH...</code>), Reflex syncs everything through this Mac to identical <code>~</code> paths, closes the old turn cleanly, and resumes the exact conversation in the same window.</p>
 
     <h2 id="reflex-home">5. Reaching home with <code>reflex home</code> &amp; <code>reflex on</code></h2>

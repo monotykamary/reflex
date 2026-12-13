@@ -6,10 +6,11 @@
     { group: "Start Here", step: "03", title: "For You Feed & Comments", path: "/docs/feed/", desc: "Reels-style feed, Stories autoplay, Hide HUD, slide comments, reflex post & phone doc reader." },
     { group: "Safety & Fleet", step: "04", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
     { group: "Safety & Fleet", step: "05", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex home." },
-    { group: "Safety & Fleet", step: "06", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
-    { group: "Safety & Fleet", step: "07", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
-    { group: "Remote & Upgrade", step: "08", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, BlackHole mic & Reflex Camera." },
-    { group: "Remote & Upgrade", step: "09", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
+    { group: "Safety & Fleet", step: "06", title: "Reflex Link", path: "/docs/reflex-link/", desc: "Pair machines, test direct QUIC connections, and understand SSH fallback, terminal recovery and v6 compression." },
+    { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
+    { group: "Safety & Fleet", step: "08", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
+    { group: "Remote & Upgrade", step: "09", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, BlackHole mic & Reflex Camera." },
+    { group: "Remote & Upgrade", step: "10", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
   ];
 
   const norm = (p) => (p.endsWith("/") ? p : p + "/").replace(/index\.html\/$/, "");
@@ -109,10 +110,14 @@
 
   const renderResults = (q = "") => {
     const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    filtered = PAGES.filter((p) => {
-      const hay = `${p.title} ${p.desc} ${p.group} ${p.path}`.toLowerCase();
-      return terms.every((t) => hay.includes(t));
-    });
+    // Rank whole words above partial matches (e.g. QUIC before Quickstart).
+    const searchText = (p) => `${p.title} ${p.desc} ${p.group} ${p.path}`.toLowerCase();
+    const score = (p) => {
+      const words = searchText(p).split(/\W+/);
+      return terms.filter((term) => words.includes(term)).length;
+    };
+    filtered = PAGES.filter((p) => terms.every((term) => searchText(p).includes(term)));
+    if (terms.length) filtered.sort((a, b) => score(b) - score(a));
     sel = 0;
     results.innerHTML = filtered.length
       ? filtered
@@ -125,28 +130,45 @@
   };
 
   const openSearch = () => {
+    closeNav();
     modal.classList.add("open");
     input.value = "";
     renderResults("");
-    setTimeout(() => input.focus(), 10);
+    input.focus();
   };
   const closeSearch = () => modal.classList.remove("open");
+
+  // Close overlays before following a link, including same-page navigation.
+  // A page restored from the back/forward cache retains its previous DOM.
+  const closeOverlays = () => { closeSearch(); closeNav(); };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("a[href]")) closeOverlays();
+  });
+  window.addEventListener("pagehide", closeOverlays);
 
   document.getElementById("search-trigger")?.addEventListener("click", openSearch);
   modal.addEventListener("click", (e) => { if (e.target === modal) closeSearch(); });
   input.addEventListener("input", () => renderResults(input.value));
   input.addEventListener("keydown", (e) => {
     const rows = [...results.querySelectorAll("a.sr-item")];
-    if (e.key === "Escape") { closeSearch(); return; }
     if (!rows.length) return;
     if (e.key === "ArrowDown") { e.preventDefault(); sel = (sel + 1) % rows.length; }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = (sel - 1 + rows.length) % rows.length; }
-    else if (e.key === "Enter") { e.preventDefault(); location.href = rows[sel].getAttribute("href"); return; }
+    else if (e.key === "Enter") { e.preventDefault(); rows[sel].click(); return; }
     rows.forEach((r, i) => r.classList.toggle("sel", i === sel));
   });
 
   window.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    if (e.key === "Escape") {
+      if (modal.classList.contains("open")) {
+        e.preventDefault();
+        closeSearch();
+        document.getElementById("search-trigger")?.focus();
+      } else if (document.body.classList.contains("nav-open")) {
+        closeNav();
+        menuBtn?.focus();
+      }
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       modal.classList.contains("open") ? closeSearch() : openSearch();
     } else if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? "")) {
