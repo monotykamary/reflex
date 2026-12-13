@@ -354,8 +354,8 @@ final class Machines: @unchecked Sendable {
         if session.isEmpty || session == "default" {
             return "sh -c '\(path); herdr status server --json'"
         }
-        let clean = session.filter { $0 != "'" && $0 != "\\" }
-        return "sh -c '\(path); herdr --session \"$1\" status server --json' _ '\(clean)'"
+        // Keep the exact session name in a positional argument in both sh and fish.
+        return "sh -c '\(path); herdr --session \"$1\" status server --json' _ \(RemoteIndex.sshArgument(session))"
     }
 
     /// Where the machine's herdr listens, from its own `herdr status server`

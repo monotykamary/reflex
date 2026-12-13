@@ -202,6 +202,10 @@ final class RemoteIndex: @unchecked Sendable {
 
     /// Wrap a POSIX command in `sh -c` so non-POSIX remote login shells (fish, csh) parse it.
     static func sshCommand(_ command: String) -> String {
+        "sh -c " + sshArgument(command)
+    }
+
+    static func sshArgument(_ command: String) -> String {
         var out = ""
         for ch in command {
             switch ch {
@@ -210,7 +214,7 @@ final class RemoteIndex: @unchecked Sendable {
             default: out.append(ch)
             }
         }
-        return "sh -c '\(out)'"
+        return "'\(out)'"
     }
 
     /// stdout of `command` run on `target` with `input` on its stdin, if it

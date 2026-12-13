@@ -43,7 +43,10 @@ enum HerdrApp {
         var line = try JSONSerialization.data(withJSONObject: payload)
         line.append(0x0a)
         let reply = try UnixLine.exchange(socket ?? socketPath(HerdrCore.environment()), line, timeout: timeout)
-        return (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+        guard let response = try JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        return response
     }
 
     /// Machine name prefix of a `herdr-core` address (`"box/t7"` -> `"box"`, `"t7"` -> nil).
