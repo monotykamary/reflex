@@ -1,0 +1,1 @@
+[{"name":"film","cmd":"bash render.sh","timeout":900,"cpu":8,"memory":12000}]

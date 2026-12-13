@@ -1,0 +1,126 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Reflex Link · Keep your place</title>
+<link rel="stylesheet" href="assets/keys.css">
+<script src="assets/gsap.min.js"></script>
+<script src="assets/keyboard.js"></script>
+<link rel="stylesheet" href="assets/components.css">
+<style>
+@font-face{font-family:SF;src:url(assets/SFNS.ttf);font-weight:1 1000}
+@font-face{font-family:GM;src:url(assets/GeistMono.ttf);font-weight:100 900}
+*{box-sizing:border-box}
+body{margin:0;background:#08090c;color:#ededef;--blue:#5c8cff;--ov:#303138;--ov2:#44454c;--edge:#ffffff12;--sans:SF;--mono:GM;font:500 32px SF}
+main,section{position:absolute;inset:0;width:1920px;height:1080px;overflow:hidden}
+main{background:radial-gradient(ellipse,#101218,#08090c 78%)}
+section,.center{display:flex;flex-direction:column;align-items:center;justify-content:center}
+h1,h2,p{margin:0}h1,h2{clip-path:inset(-14% -5% -14% -5%);font-weight:700;letter-spacing:-.045em;line-height:1.06}
+h1{font-size:116px;text-align:center}h2{font-size:84px}
+b{font-weight:inherit;color:var(--blue)}p{font-size:36px;line-height:1.32;color:#b2b3ba;letter-spacing:-.016em;margin-top:30px}
+label,.row{display:flex;align-items:center;gap:18px}
+label{font:600 30px SF;color:#c4c5ca;margin-bottom:34px;letter-spacing:-.02em}
+label img{width:56px}u{position:relative;text-decoration:none}u i{position:absolute;bottom:0;left:0;width:100%;height:6px;background:var(--blue);border-radius:6px;transform-origin:left}
+.left{position:absolute;left:146px;width:744px;top:0;height:100%;display:flex;justify-content:center;flex-direction:column}
+.right{position:absolute;left:930px;width:828px}
+small{font:500 26px GM;color:#a9abbb}em{font-style:normal;color:#93d9b4}
+#bridge{width:1450px;height:300px;margin-top:75px;display:flex;align-items:center;justify-content:space-between}
+.machine{width:240px;font-size:32px;gap:24px}
+.machine svg{width:180px;height:150px;fill:#18191e;stroke:#d4d7e0;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+#lanes{width:900px;margin-bottom:60px}
+.track{height:2px;background:#5c8cff4a;margin:19px 0;position:relative;transform-origin:left}
+.packet{position:absolute;width:52px;height:10px;top:-4px;border-radius:6px;background:#80abff;box-shadow:0 0 20px #4783ffb0}
+#phone{position:absolute;scale:1.2;left:1111px;width:402px;height:812px;padding:18px 12px;background:#101116;border:6px solid #36373d;border-radius:55px;box-shadow:0 30px 95px #0009}
+#phone:after{content:"";position:absolute;bottom:9px;left:133px;width:126px;height:5px;background:#eee;border-radius:8px}
+#keys{position:absolute;bottom:32px;left:6px;right:6px}
+#receipt{display:flex;gap:9px;margin:34px 0 18px}
+#receipt span,#group{background:#203256;color:#98baff;border:1px solid #4969ac;font:500 24px GM;padding:10px 14px;border-radius:12px}
+#group{display:inline-block}
+#photo{width:808px;height:594px;border-radius:26px;object-fit:cover}
+#photos{overflow:hidden;height:620px;display:flex;align-items:center;gap:18px}
+#photos img{flex-shrink:0;width:256px;height:510px;object-fit:cover;border-radius:20px}
+#photos img:nth-child(2){object-position:50% 30%}
+#cache{display:flex;gap:16px;justify-content:center;align-items:center}
+#cache span{font:500 24px GM;border:1px solid #5c8cff80;border-radius:12px;padding:12px 18px;background:#17233e;color:#aac5ff}
+#feed{width:460px;zoom:1.32;left:795px;font:500 13px SF;--blocked:#ffb021}
+.ic{width:1em;height:1em;fill:currentColor;display:block}
+#feed .p-key{color:#ffb021;font:700 11px GM}
+#feed .r-overlay{bottom:0}
+#queue,#choices{display:flex;flex-direction:column;gap:8px}
+#queue{position:absolute;left:16px;right:16px;bottom:16px}
+#feed .r-title{font-size:13px}
+#phone button{border:0;background:none;color:inherit;font:inherit;padding:0}
+#phone .bar{margin:5px -12px 0;font-size:13px;--green:#84ce9a;--chrome:#15161a}
+#phone .bar .title-btn{padding:4px 6px}
+#phone .bar .kbd-toggle{background:var(--ov)}
+#sTitle{font-weight:650;color:white}
+#sGlyph i{display:block;border-radius:50%;background:var(--blue);margin:2px}
+#fabric{border-radius:12px}
+.mask,.word{display:inline-block;vertical-align:top}
+.mask{overflow:hidden;padding:.15em .065em;margin:-.15em -.065em}
+#graphics .right{width:804px}
+#cache span{flex:1;text-align:center}
+#end img{width:240px;margin-bottom:36px}
+#end h1{font-size:96px}#end p{font-size:32px}#end small{font:500 28px SF;margin-top:18px;color:#909198}
+</style>
+<link rel="stylesheet" href="assets/xterm-6.0.0.css">
+<link rel="stylesheet" href="assets/mac.css">
+<link rel="stylesheet" href="assets/echo.css">
+<link rel="stylesheet" href="terminals.css">
+<script src="assets/xterm-6.0.0.js"></script>
+<script src="assets/session.js"></script>
+<main data-composition-id="link" data-width="1920" data-height="1080" data-duration="48.60">
+<div id="slot-icons"></div>
+<section id="open">
+<label><img src="assets/icon.png">Reflex</label>
+<h1 style="font-size:94px">What if your remote terminal<br>felt <b><u>local?<i></i></u></b></h1>
+<p>Even on your phone.</p>
+</section>
+<section id="link">
+<h1>Reflex <b>Link</b></h1>
+<p>A direct terminal connection for paired machines</p>
+<div id="bridge">
+<div class="machine center"><svg viewBox="0 0 180 150"><rect x="18" y="16" width="144" height="100" rx="9"/><path d="M5 124h170l-8 8H13z"/><path stroke="#5c8cff" d="m49 49 16 15-16 15m28 0h28"/></svg>Your Mac</div>
+<div id="lanes"></div>
+<div class="machine center"><svg viewBox="0 0 180 150"><rect x="14" y="20" width="152" height="50" rx="12"/><rect x="14" y="81" width="152" height="50" rx="12"/><path stroke="#5c8cff" d="M35 45h5m-5 61h5"/><path d="M111 45h32m-32 61h32"/></svg>Remote host</div>
+</div>
+<small>Direct QUIC connection · 8 output streams</small>
+</section>
+<section id="mobile">
+<div class="left"><label><img id="fabric" src="assets/fabric.png">pi-fabric · Our agent runtime for Pi</label><h2>See each key<br><b>as you type.</b></h2><p>Predictive typing shows your input<br>while the remote echo catches up.</p></div>
+<div id="phone">
+<div id="status"><span>9:41</span><div id="camera"></div><span>100%</span></div>
+<div id="slot-chrome"></div>
+<div id="mobileTerm"><div class="screen"></div></div>
+<div id="keys"></div></div>
+</section>
+<section id="compact">
+<div class="left"><label>Reflex Link　/　v6</label><h2>Smaller screen<br><b>updates.</b></h2><p>Link compresses screen changes<br>when it saves space.</p><p id="explain">One receipt can confirm up to eight<br>updates in a row.</p></div>
+<div class="right"><div class="popout"><div class="screen"></div></div><div id="receipt"></div><div id="group">1 receipt　·　8 updates</div></div>
+</section>
+<section id="graphics">
+<div class="left"><h2>One image.<br><b>Three placements.</b></h2><p>Link can reuse cached graphics<br>when the terminal redraws.</p><p id="ref">A short reference replaces the image data.</p></div>
+<div class="right"><div id="photos"><img src="assets/slide2-terrain.jpg"><img src="assets/slide2-terrain.jpg"><img src="assets/slide2-terrain.jpg"></div><div id="cache"><span>image data</span><span>reference</span><span>reference</span></div></div>
+</section>
+<section id="recover">
+<div class="left"><h2>Wi-Fi drops.</h2><h2 id="resume" style="font-size:76px"><b>Link picks up<br>where you left off.</b></h2><p id="positions">When both sides agree on the<br>last update, the session resumes.</p></div>
+<div class="right"><div class="popout"><div class="screen"></div></div></div>
+</section>
+<section id="answer">
+<div class="left"><h2>Better support<br>for <b>Codex.</b></h2><p>Review queued questions and<br>answer them right in For You.</p></div>
+<div class="right inbox-shell" id="feed">
+<div id="slot-header"></div>
+<div class="reel-card"><div class="prompt-bg"></div><div id="slot-rail"></div>
+<div class="r-overlay adaptive">
+<div id="queue"><div class="r-copy"><div class="r-author"><span class="r-handle">codex · terrain</span><span class="r-kind need">Needs you</span><span class="r-udot"></span></div>
+<div class="r-title">Codex has a question for you.</div></div>
+<div class="p-opts"><div class="p-opt"><span class="p-key">r</span><span>Review question</span></div></div></div>
+<div id="choices"><div class="r-copy"><div class="r-author"><span class="r-handle">codex · terrain</span><span class="r-kind need">Needs you</span><span class="r-udot"></span></div>
+<div class="r-title">Which crop should I use for the homepage?</div></div>
+<div class="p-opts"><div class="p-opt"><span class="p-key">1</span><span>Use the close-up</span></div><div class="p-opt"><span class="p-key">2</span><span>Keep the wide shot</span></div><div class="p-opt"><span class="p-key">3</span><span>Other</span></div></div></div>
+</div></div></div></section>
+<section id="claim"><h1>Go remote.</h1><h1><b>Keep your place.</b></h1></section>
+<section id="end"><img src="assets/icon.png"><h1>reflex.farm</h1><p>Reflex 0.1.213　·　Reflex Link v6</p><small>Free and open source · for Mac</small></section>
+</main>
+<script src="assets/components.js"></script>
+<script src="assets/mac.js"></script>
+<script src="terminals.js"></script>
+<script src="motion.js"></script>

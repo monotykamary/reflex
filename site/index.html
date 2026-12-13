@@ -41,9 +41,9 @@
 
 <header class="hero">
   <div class="wrap">
-    <a class="hero-badge fade" href="#feed">
+    <a class="hero-badge fade" href="#reflex-link">
       <i class="dot" aria-hidden="true"></i>
-      <span><strong data-version>v0.1.194</strong> · New: Doomscroll your agents’ progress in the For You feed →</span>
+      <span><strong data-version>v0.1.213</strong> · Watch Reflex Link in action →</span>
     </a>
     <img class="icon fade" style="--d:40" src="assets/icon-512.png" alt="Reflex">
     <h1 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h1>
@@ -79,7 +79,7 @@
       </div>
       <div class="stage-prog" aria-hidden="true"><i id="film-bar" data-stage-bar></i></div>
     </div>
-    <div class="stage-note fade" style="--d:360">Reflex overview film · <a class="u" href="#feed">watch the new For You feed film</a> · <a class="u" href="/film/launch.html">original live-coded launch film</a></div>
+    <div class="stage-note fade" style="--d:360">Reflex overview film · <a class="u" href="#feed">For You feed film</a> · <a class="u" href="/film/launch.html">original live-coded launch film</a></div>
 
     <!-- Real harness & System 1 provider logos -->
     <div class="eco-strip fade" style="--d:400" aria-label="Supported harnesses and System 1 routing providers">
@@ -347,11 +347,36 @@
   </div>
 </section>
 
+<section id="reflex-link">
+  <div class="wrap">
+    <div class="kicker fade">Reflex Link <span class="tag teal">Terminal protocol · v6</span></div>
+    <h2 class="rise">Go remote. Keep your place.</h2>
+    <p class="sub fade">Reflex Link connects paired machines directly over QUIC. It sends compact screen updates, reuses terminal images, and can resume your session after a brief disconnect. Watch a <b>pi-fabric</b> session from your phone and Mac.</p>
+
+    <div class="stage fade" data-stage data-stage-title="Reflex Link film">
+      <video id="reflex-link-film" src="assets/reflex-link.mp4" poster="assets/reflex-link-poster.jpg" muted loop playsinline preload="none" aria-label="Reflex Link film"></video>
+      <div class="stage-ui">
+        <button type="button" class="stage-btn primary" data-stage-sound aria-label="Watch Reflex Link film with sound">
+          <svg class="ic-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
+          <svg class="ic-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span data-stage-sound-label>Watch with sound</span>
+        </button>
+        <button type="button" class="stage-btn sq" data-stage-toggle aria-label="Pause Reflex Link film">
+          <svg class="ic-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg class="ic-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><path d="M7 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 7 5.2Z"/></svg>
+        </button>
+      </div>
+      <div class="stage-prog" aria-hidden="true"><i data-stage-bar></i></div>
+    </div>
+    <div class="stage-note fade">Reflex Link · 49 seconds · <a class="u" href="https://github.com/monotykamary/reflex/blob/main/docs/reflex-link.md">Read the protocol guide</a></div>
+  </div>
+</section>
+
 <section id="machines">
   <div class="wrap">
     <div class="kicker fade">Multi-machine &amp; cloud <span class="tag teal">Other Macs · Sandboxes · Lanes</span></div>
     <h2 class="rise">Every Mac and cloud sandbox in one rail.</h2>
-    <p class="sub fade">Bring your other Macs in over SSH via <code>herdr-core</code>, or click the move button in a terminal header to move a live Claude, pi, or Codex session to a cloud sandbox (like <a class="u" href="https://instabox.sh">Instabox</a> or Boat) — conversation, repos, worktrees, and files intact.</p>
+    <p class="sub fade">Connect your other Macs through Reflex Link or SSH, or click the move button in a terminal header to move a live Claude, pi, pi-fabric, or Codex session to a cloud sandbox (like <a class="u" href="https://instabox.sh">Instabox</a> or Boat) — conversation, repos, worktrees, and files intact.</p>
 
     <div class="split">
       <div class="points">

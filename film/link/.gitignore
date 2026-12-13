@@ -1,0 +1,6 @@
+assets/
+renders/
+node_modules/
+frames/
+mix.filter
+mix.txt

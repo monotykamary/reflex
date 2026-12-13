@@ -25,7 +25,7 @@
   );
   document.querySelectorAll(".rise, .fade").forEach((el) => io.observe(el));
 
-  // Interactive video stages (hero relaunch film + For You doomscroll film).
+  // Interactive video stages. Videos with preload="none" start loading on first play.
   // Muted autoplay loop when visible, unmute + restart on click, single unmuted stage at a time, paused off-screen.
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stages = [];

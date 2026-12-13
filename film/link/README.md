@@ -1,0 +1,9 @@
+# Reflex Link · Keep your place
+
+Watch the [published film](../../site/assets/reflex-link.mp4) or, with local assets prepared, open [preview.html](preview.html) and press Space. The scene menu jumps between beats. Use the slider for fine adjustments. The paused player shows the opening title before playing the full entrance.
+
+The HTML composition and GSAP timeline live in index.html and motion.js. Run `bash prepare.sh` to refresh local assets from the Doomscroll working directory, the sibling pi-fabric repo and the Reflex web keyboard. The score, typefaces, artwork and effects are local assets excluded from Git. Keep the original ElevenLabs Music v2.5 instrumental in assets/sunny-side.mp3. The 48.6-second track was commissioned at 92 BPM for this edit.
+
+The Linux render job in `jobs.json` runs `render.sh` from the prepared project with Node, npm and FFmpeg installed. It writes the 1080p master and review images to `$SUPERCOMPUTER_OUTPUT_DIR` or `renders/`. Only the web encode and poster go into `site/assets/`.
+
+The terrain project, sample exchange and tool results are fixtures. session.ts generates terminal rows with the sibling pi-fabric repo’s compact tool renderer, Fabric widget, and Pi message, editor and footer components. Both layouts replay those ANSI rows in the xterm.js build shipped with Reflex. The mobile header and Code Keys use the web client source. The desktop window is an HTML recreation based on AgentPopout.swift and the relaunch film. The numbered receipts are a separate explanatory graphic. The stream diagram represents the separate Mac-to-host connection described in [Reflex Link](../../docs/reflex-link.md). Terrain repetitions illustrate cache references for eligible payloads. Recovery assumes both endpoints retain the attachment and agree on stream positions. The [Codex question fixture](../../daemon/tests/codex-questions.test.ts) supplies the review and answer interaction in the final Inbox scene.

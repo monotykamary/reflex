@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reflex Link · Preview</title>
+<style>
+body{margin:0;background:#08090c;color:#ededef;font:16px system-ui}
+iframe{position:absolute;width:1920px;height:1080px;border:0;transform-origin:top left;pointer-events:none}
+footer{position:fixed;bottom:0;left:0;right:0;display:flex;gap:15px;padding:14px;align-items:center;background:#14151a}
+input{min-width:40px;flex:1;accent-color:#5c8cff}
+button,select{font:inherit;color:inherit;background:#252933;padding:9px 15px;border-radius:9px;border:0;cursor:pointer}
+button{background:#3362e8;min-width:95px}
+time{font-variant-numeric:tabular-nums}
+@media(max-width:680px){select{width:95px}footer{gap:5px;padding:6px}time{font-size:11px}}
+</style>
+<iframe title="Reflex Link" src="index.html"></iframe>
+<audio preload="auto" src="assets/sunny-side.mp3"></audio>
+<footer><button disabled>Play</button><input aria-label="Position" type="range" min="0" max="48.60" step=".01" value="0"><time>0:00 / 0:49</time>
+<select aria-label="Scene"><option>Opening</option><option>Reflex Link</option><option>pi-fabric · Typing</option><option>Screen updates</option><option>Graphics</option><option>Reconnect</option><option>Codex · For You</option><option>Claim</option><option>End card</option></select></footer>
+<script>
+const el=x=>document.querySelector(x)
+const screenFrame=el('iframe'), score=el('audio'), play=el('button'), range=el('input'), scene=el('select')
+score.volume=.81
+function resize(){
+  const h=innerHeight-el('footer').offsetHeight
+  const scale=Math.min(innerWidth/1920,h/1080)
+  screenFrame.style.transform='translate('+(innerWidth-1920*scale)/2+'px,'+(h-1080*scale)/2+'px) scale('+scale+')'
+}
+resize()
+onresize=resize
+const starts=[0,8,16,28,36,48,56,64,68].map(x=>x*60/92)
+let last=-1
+function draw(){
+  const t=score.currentTime
+  screenFrame.contentWindow.postMessage({time:t},'*')
+  range.value=t
+  scene.selectedIndex=starts.filter(x=>x<=t).length-1
+  el('time').textContent='0:'+String(Math.floor(t)).padStart(2,'0')+' / 0:49'
+  last=t
+}
+function tick(){if(!score.paused){draw();requestAnimationFrame(tick)}}
+window.addEventListener('message',e=>{
+  if(e.source!==screenFrame.contentWindow)return
+  if(e.data==='ready'){play.disabled=false;screenFrame.contentWindow.postMessage({time:1.8},'*')}
+})
+play.onclick=()=>score.paused?score.play():score.pause()
+score.onplay=()=>{play.textContent='Pause';tick()}
+score.onpause=()=>{play.textContent='Play';draw()}
+score.onended=()=>{play.textContent='Replay';screenFrame.contentWindow.postMessage({time:47},'*')}
+function seek(t){score.currentTime=t;draw()}
+range.oninput=()=>seek(+range.value)
+scene.onchange=()=>seek(starts[scene.selectedIndex]+.06)
+onkeydown=e=>{
+  if(e.code==='Space'){e.preventDefault();play.click()}
+  if(e.target===document.body&&['ArrowLeft','ArrowRight'].includes(e.code))seek(Math.max(0,score.currentTime+(e.code==='ArrowLeft'?-3:3)))
+}
+</script>
