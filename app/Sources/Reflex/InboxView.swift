@@ -164,20 +164,10 @@ struct InboxView: View {
                 if reels.isEmpty {
                     emptyStage
                 } else {
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(reels) { entry in
-                                reelRow(entry)
-                                    .frame(width: InboxView.width, height: stageHeight)
-                                    .id(entry.id)
-                            }
-                        }
-                        .scrollTargetLayout()
+                    ReelPager(items: reels, width: InboxView.width, height: stageHeight, position: $activeReelId) {
+                        entry, nearby in
+                        reelRow(entry, nearby: nearby)
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $activeReelId)
-                    .frame(width: InboxView.width, height: stageHeight)
                 }
 
                 floatingHeader(scrollProxy: scrollProxy)
@@ -256,10 +246,12 @@ struct InboxView: View {
     }
 
     @ViewBuilder
-    private func reelRow(_ entry: InboxReelItem) -> some View {
+    private func reelRow(_ entry: InboxReelItem, nearby: Bool) -> some View {
         let resolvedActiveId: String = activeReelId ?? reels.first?.id ?? ""
         let isActive = entry.id == resolvedActiveId
         switch entry {
+        case .live where !nearby:
+            EmptyView()
         case .live(let item):
             LivePromptReelCard(
                 item: item,
@@ -273,6 +265,7 @@ struct InboxView: View {
             )
         case .post(let post):
             FeedReelCard(
+                nearby: nearby,
                 post: post,
                 now: nowMs,
                 isActive: isActive,
@@ -610,6 +603,7 @@ private struct ReelBackdrop: View {
 // MARK: - TikTok / Instagram Reels Feed Card (Adaptive Light/Dark + Cinema Media)
 
 private struct FeedReelCard: View {
+    let nearby: Bool
     let post: FeedPostInfo
     let now: Int
     let isActive: Bool
@@ -758,7 +752,15 @@ private struct FeedReelCard: View {
 
     private var ago: String { agoString(post.updatedAt) }
 
+    // Keep drafts and per-slide state on the card while unloading distant
+    // media, Markdown and native controls.
     var body: some View {
+        if nearby {
+            stage.transition(.identity)
+        }
+    }
+
+    private var stage: some View {
         GeometryReader { geo in
             let stageH = max(480, geo.size.height)
             let sheetH = round(stageH * (hasMedia ? 0.62 : 0.72))
