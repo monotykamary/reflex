@@ -419,6 +419,11 @@ export class Daemon {
       data: cfg.data,
       agents: () => this.rawAgents,
       machines: () => this.knownMachineNames,
+      remoteExec: async (machine, line) => {
+        const params = Js.obj([Js.kv('on', Js.str(machine)), Js.kv('line', Js.str(line)), Js.kv('timeout', '3')])
+        const res = await Hc.call(this.cfg.core, 'machine.exec', params, 3500)
+        return res.ok && Js.asU32(Js.get(res.v, 'code'), 1) === 0 ? Js.textAt(res.v, 'stdout') : ''
+      },
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       decisionOpts: decisionOpts(cfg),
       press: async (pane, key) => {

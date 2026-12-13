@@ -8,7 +8,8 @@ import {appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileS
 import {createServer, type Server, type Socket} from 'node:net'
 import {dirname, join} from 'node:path'
 import * as Core from './core.ts'
-import {normalizeProfile} from './context.ts'
+import {normalizeProfile, readUserGlobalRules} from './context.ts'
+import {remoteCodexIntent, type RemoteExec} from './remote-codex.ts'
 import {paneMachine} from './folders.ts'
 import {
   analyzeScreenPrompt,
@@ -78,6 +79,7 @@ export type GateHost = {
   data: string
   agents: () => Agent[]
   machines?: () => string[]
+  remoteExec?: RemoteExec
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
   decisionOpts?: DecisionOpts
   press: (pane: string, key: string) => Promise<boolean>
@@ -1512,7 +1514,7 @@ export class GateRuntime {
 
   private matchesPrompt(a: Agent, promptSig: string): boolean {
     const cur = Core.findAgent(this.host.agents(), a.pane)
-    if (!cur) return false
+    if (!cur || cur.kind !== a.kind || cur.profile !== a.profile || cur.session !== a.session || cur.cwd !== a.cwd) return false
     const curOptsList = Core.options(cur.screen, cur.pane)
     const curOptsSig = Core.optsSig(curOptsList)
     const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList)) : ''
@@ -1591,7 +1593,26 @@ export class GateRuntime {
     const st0 = this.paneState(a.pane)
     const away = this.isAway()
     const optsSig = Core.optsSig(opts)
-    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, undefined, this.host.decisionOpts)
+    // A remote path or an empty session must never resolve to a recent
+    // transcript on the controller Mac. Re-read on every prompt so a restart
+    // or pane reuse cannot silently carry an earlier authorization forward.
+    let context
+    if (req.machine && req.harness === 'codex') {
+      const run = this.host.remoteExec
+      const uniquePane = !this.host.agents().some(other =>
+        other.pane !== a.pane && paneMachine(other.pane) === req.machine &&
+        other.kind === a.kind && other.cwd === req.cwd && normalizeProfile(other.profile) === req.profile)
+      const intent = run && this.cfg.mode === 'intent' && !st0.vetoed && this.ownsPane(a.pane) &&
+        (a.session || uniquePane) && !checkHardNever(req.command).blocked
+        ? await remoteCodexIntent(req, run) : undefined
+      if (intent) req.session = intent.session
+      context = {
+        userMessages: intent?.messages ?? [],
+        verified: !!intent,
+        userGlobalRules: await readUserGlobalRules(this.host.home, req.harness, req.profile),
+      }
+    }
+    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, context, this.host.decisionOpts)
     this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)
 
     if (!this.matchesPrompt(a, promptSig)) {
