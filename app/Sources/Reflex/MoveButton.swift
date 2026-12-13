@@ -43,7 +43,7 @@ struct MoveButton: View {
     @ViewBuilder private func items(_ a: AgentInfo) -> some View {
         switch move.readiness(a, to: Boat.key) {
         case .kind:
-            Text("Reflex resumes claude, pi, pi-fabric and codex, not \(a.kind)")
+            Text("Moving across machines supports claude, pi, pi-fabric and codex")
         case .noSession:
             Text("Reflex doesn't know this session's id yet")
         default:
