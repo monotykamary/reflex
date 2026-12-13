@@ -264,7 +264,7 @@ struct InboxView: View {
             LivePromptReelCard(
                 item: item,
                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }) ?? "",
-                reply: item.isQueuedCodexQuestion ? item.body : reply(item),
+                reply: (item.isQueuedCodexQuestion || item.isCodexFolderAccess) ? item.body : reply(item),
                 now: nowMs,
                 pending: store.state.pending.first { $0.item == item.id },
                 answer: { store.answer(item: item, key: $0) },

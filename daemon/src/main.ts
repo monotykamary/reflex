@@ -975,9 +975,19 @@ export class Daemon {
         // into the composer or a different question after this one closes.
         if (a.expectedQuestion) {
           const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
-          const parse = a.key === 'shift-left' ? Core.queuedCodexQuestion : Core.codexQuestion
-          if (!live.ok || parse(live.v, a.pane)?.body !== a.expectedQuestion)
-            return Js.fail(1, 'Codex question is no longer active')
+          const folderChoice = a.folderChoice
+          if (folderChoice) {
+            const menu = live.ok ? Core.codexFolderAccess(live.v, a.pane) : undefined
+            if (!menu || menu.body !== a.expectedQuestion) return Js.fail(1, 'Codex folder access prompt changed')
+            // The cursor may have moved during the undo window.
+            const choice = menu.opts.find(o => o.key === folderChoice)
+            if (choice?.action.type !== 'press') return Js.fail(1, 'Missing folder choice')
+            a = choice.action
+          } else {
+            const parse = a.key === 'shift-left' ? Core.queuedCodexQuestion : Core.codexQuestion
+            if (!live.ok || parse(live.v, a.pane)?.body !== a.expectedQuestion)
+              return Js.fail(1, 'Codex question is no longer active')
+          }
         }
         this.noteAction(a.pane)
         return okDetail(await Term.press(at(c, a.pane), Term.bare(a.pane), a.key), 'pressed ' + a.key)
@@ -1033,7 +1043,7 @@ export class Daemon {
   }
 
   async screens(cur: Agent[], prev: Agent[], skipMachines: ReadonlySet<string> = new Set()): Promise<Agent[]> {
-    // Probe working Codex panes concurrently so a remote read doesn't
+    // Probe starting and working Codex panes concurrently so a remote read doesn't
     // add a round trip per session to every reconciliation poll.
     return Promise.all(cur.map(async (a) => {
       const m = Herdr.machine(a.pane)
@@ -1041,7 +1051,7 @@ export class Daemon {
       const p = Core.findAgent(prev, a.pane)
       if (Core.probesCodex(a)) {
         const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'visible', 0)
-        return {...a, screen: textOr(r, p?.status === 'working' ? p.screen : '')}
+        return {...a, screen: textOr(r, p?.status === a.status ? p.screen : '')}
       }
       if (!wantsScreen(p, a)) return a
       const detect = a.status === 'blocked' || (p !== undefined && Core.isBlocked(p.status) && a.status === 'working')
