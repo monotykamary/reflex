@@ -1227,18 +1227,29 @@ final class Onboarding: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    @Published private(set) var hasSavedKey = Settings.hasJevKey(for: Settings.shared.jevProvider)
     private var restartTask: Task<Void, Never>?
+
+    func refreshKeyStatus() {
+        hasSavedKey = Settings.hasJevKey(for: Settings.shared.jevProvider)
+    }
+
+    nonisolated static func keyFieldPrompt(hasKey: Bool, provider: String) -> String {
+        hasKey ? "Replace saved \(provider) API key" : "Paste a \(provider) API key"
+    }
 
     func saveKey(_ key: String) {
         let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !k.isEmpty else { return }
         Settings.jevKey = k
         Settings.shared.jevCredentialCommand = ""
+        refreshKeyStatus()
         restartAndTest()
     }
 
     func removeKey() {
         Settings.jevKey = nil
+        refreshKeyStatus()
         restartAndTest()
     }
 
@@ -1513,14 +1524,28 @@ struct OnboardingView: View {
                     GlassAction(model.ping == .testing ? "Testing…" : "Test") { model.test() }
                 }
                 if !pingOK {
-                    HStack {
-                        SecureField("Paste a \(Onboarding.providerName(settings.jevProvider)) API key", text: $key)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .rayPill(Capsule())
-                            .onSubmit { model.saveKey(key); key = "" }
-                        GlassAction("Save") { model.saveKey(key); key = "" }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            SecureField(Onboarding.keyFieldPrompt(hasKey: model.hasSavedKey, provider: Onboarding.providerName(settings.jevProvider)), text: $key)
+                                .textFieldStyle(.plain)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .rayPill(Capsule())
+                                .onSubmit {
+                                    guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                                    model.saveKey(key); key = ""
+                                }
+                            GlassAction("Save") { model.saveKey(key); key = "" }
+                                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if model.hasSavedKey {
+                            Label("\(Onboarding.providerName(settings.jevProvider)) API key saved in Keychain", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Tone.done)
+                                .padding(.leading, 4)
+                        }
                     }
+                    .onAppear { model.refreshKeyStatus() }
+                    .onChange(of: settings.jevProvider) { _, _ in key = ""; model.refreshKeyStatus() }
                 }
             }
         case .projects:
