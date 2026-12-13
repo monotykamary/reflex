@@ -27,7 +27,11 @@ enum HerdrCore {
     static func isCore(_ pane: String) -> Bool { true }
 }
 
-@MainActor final class TestWindow { var isKeyWindow = true }
+@MainActor final class TestWindow {
+    enum Visibility { case visible }
+    var occlusionState: Set<Visibility> = [.visible]
+    var isKeyWindow = true
+}
 @MainActor final class AgentTerminalView {
     let window: TestWindow? = TestWindow()
     var ownGrid: (cols: Int, rows: Int)
@@ -46,6 +50,7 @@ enum HerdrCore {
     func feedOutput(_ text: String) { feed(text: text) }
     func resetKeys() {}
     func feed(byteArray: ArraySlice<UInt8>) { frames.append(String(decoding: byteArray, as: UTF8.self)) }
+    func feedObserver(_ bytes: ArraySlice<UInt8>) { feedOutput(bytes) }
     func feedOutput(_ bytes: ArraySlice<UInt8>) {
         feed(byteArray: bytes)
         if emitQueryReplyOnFeed {
@@ -144,7 +149,7 @@ enum HerdrCore {
         self.core = core; self.cols = cols; self.rows = rows
         self.paintCols = cols; self.paintRows = rows; self.observe = observe
     }
-    func start(data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {
+    func start(refreshInterval: (() -> TimeInterval)? = nil, data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {
         onData = data; onClose = closed
         if !subscription && !holdFrame { Task { @MainActor in paint() } }
     }

@@ -255,7 +255,17 @@ enum CoreMachines {
             // Short-lived ones only when Reflex made them (a boat machine):
             // other tools' task sandboxes stay theirs.
             guard let name = m["name"] as? String, (m["temporary"] as? Bool) != true || madeByReflex(name) || sharedByReflex(name) else { return nil }
-            return Machine(name: name, target: m["target"] as? String ?? m["host"] as? String ?? "",
+            // The relay is an hc transport detail. Open In and machine cards
+            // still need the original SSH alias, never a shell command.
+            var target = m["target"] as? String ?? m["host"] as? String ?? ""
+            if target.contains(" reflex-stream "),
+               let split = target.range(of: " /usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=15 ", options: .backwards) {
+                let alias = String(target[split.upperBound...])
+                if alias.range(of: #"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"#, options: .regularExpression) != nil {
+                    target = alias
+                }
+            }
+            return Machine(name: name, target: target,
                            state: m["state"] as? String ?? "", why: m["why"] as? String ?? "",
                            version: m["version"] as? String ?? "", temporary: m["temporary"] as? Bool == true,
                            host: m["host"] as? String ?? "")

@@ -33,6 +33,44 @@ class Relay(unittest.TestCase):
         with self.assertRaises(ValueError):
             module['decode'](io.BytesIO(wire[4:-1]), io.BytesIO())
 
+    def test_adaptive_probe_and_channel_reset(self):
+        module = runpy.run_path(str(helper))
+        def frame(ch, data, kind=0):
+            return struct.pack('<IBI', ch, kind, len(data)) + data
+        def attach(ch):
+            return frame(0, b'{"result":{"channel":%d,"terminal":{}}}' % ch)
+        data = b'{"result":{"framed":true}}\n' + attach(1) + attach(2)
+        data += frame(1, os.urandom(2048)) + frame(1, b'x'*1024)
+        data += frame(2, b'y'*1024) + frame(1,b'',2) + attach(1) + frame(1,b'z'*1024)
+        data += frame(2,b'q'*512)
+        wire = subprocess.check_output(['python3','-I','-c',module['ENCODER'],'cat'],
+            input=data, env=dict(os.environ, SSH_CONNECTION='192.168.1.2 1 192.168.1.3 22'), timeout=5)
+        self.assertIn(b'x'*512, wire)
+        self.assertNotIn(b'y'*512, wire)
+        self.assertNotIn(b'z'*512, wire)
+        self.assertIn(b'q'*512, wire)
+        decoded = io.BytesIO()
+        module['decode'](io.BytesIO(wire[4:]),decoded)
+        self.assertEqual(decoded.getvalue(),data)
+
+    def test_sparse_repaint(self):
+        module = runpy.run_path(str(helper))
+        def f(ch, data):
+            return struct.pack('<IBI',ch,0,len(data)) + data
+        start = b'{"result":{"framed":true}}\n' + f(0,b'{"result":{"channel":1,"terminal":{}}}')
+        a = b'\x1b[H' + b'a'*600 + b'\xf0\x9f\x98\x80' + b'b'*600
+        b = a.replace(b'\x80', b'\x82')
+        data = start + f(1,a) + f(1,b) + f(1,b)
+        wire = subprocess.check_output(['python3','-I','-c',module['ENCODER'],'cat'],input=data,timeout=5)
+        self.assertIn(b'\0\0\0\1D',wire)
+        out = io.BytesIO()
+        module['decode'](io.BytesIO(wire[4:]),out)
+        self.assertEqual(out.getvalue(), data)
+        broken = bytearray(wire)
+        broken[broken.index(b'\0\0\0\1D')+9] ^= 1
+        with self.assertRaises(ValueError):
+            module['decode'](io.BytesIO(broken[4:]),io.BytesIO())
+
     def test_binary_and_exit(self):
         payload = os.urandom(300000) + bytes(300000)
         result = subprocess.run([helper, 'sh', '-c', "printf \"it's\\n\"; cat; exit 13"],
