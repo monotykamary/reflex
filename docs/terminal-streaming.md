@@ -17,7 +17,7 @@ Both machines need Reflex Link. The Mac app builds it with Go 1.26 or later. On 
 
 Pairing refuses to overwrite files. Stop the listener before removing a revoked peer's file from `allowed/`, then restart to reload trust. To replace an endpoint, move its file out of `routes/` and pair again. Certificates last three years. Rotate before expiration.
 
-The negotiated `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. A disconnected active link ends the attachment. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
+The negotiated `reflex-hc/3`, `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. A disconnected active link ends the attachment. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
 
 Channel zero and client input each retain their order on a bidirectional QUIC stream. Eight independent output streams carry complete hc frames by channel number. Each output frame waits for earlier RPCs. A new attach reply waits for older data and close on its assigned lane. The receiver writes whole frames to the core and preserves byte credit. Only recognized terminal DATA can use independent DEFLATE blocks. Files, control and input remain literal. Frames are limited to 16 MiB. Channels sharing a lane, the core pipes, bounded queues and shared network congestion can still impose backpressure. A full UDP outage pauses delivery until recovery or the 12-second idle timeout.
 
@@ -55,6 +55,14 @@ Select **Connection → Terminal stream** in web settings and reopen the termina
 - **Raw** requests the original unframed WebSocket stream. Legacy herdr and older clients keep that format.
 
 Auto and Single track the cost of visible patches separately for each observer. After at least 120 patches, Reflex switches that observer to Bytes if uncompressed patch payloads exceed the original PTY bytes by both 25% and 8 KiB or more. Reflex samples at most 480 patches and starts a new sample on a snapshot or background delivery. Both counts exclude headers and gzip. Visibility changes reset the sample even when a hidden tab receives no paints. A switch requires one fresh replay and holds until the socket reconnects. Short bursts and compressible raw input can still favor Bytes.
+
+### Active browser recovery
+
+The daemon tracks printable ASCII cells, their SGR styling and cursor position across bounded, synchronized alternate-screen paints. It joins writes within the normal output batch. Absolute cursor moves, overlapping edits and default-background erases can all contribute to one update. A complete screen erase establishes the baseline for recovery. Until that point, Reflex can shorten known text spans but cannot replace the screen.
+
+For a hidden viewer or one with four outstanding packets, the daemon can retain the latest compatible state and release the original PTY credits. It sends one replacement screen on recovery or before forwarding an ordered event such as a terminal query. Repairs clear the alternate buffer and restore the cursor without resetting the emulator or switching buffers. Unsupported modes, wrapping, complex text, incomplete batches and size changes end projection for the attachment. This browser model runs independently of the [v3 source-side VT model](reflex-link.md#v3-screen-synchronization). V3 can also supersede paints before they cross the machine link. Other interactive output stays ordered.
+
+Typing predictions learn from confirmed terminal cells. A silent probe on each eligible new burst can pick up changes in delay even while a previous fast estimate is fresh. The estimate includes variation in echo time, expires after ten seconds, and caps the Enter overlay at 1.2 seconds and unconfirmed text at 2.4 seconds.
 
 ## Mac observers
 

@@ -583,7 +583,7 @@ struct RoutingPane: View {
                     Text("5 s").tag(5000)
                 } label: {
                     RowLabel("TUI undo delay",
-                             "Wait before pressing one-time Yes on terminal prompts (Codex and unhooked panes). Hooked harnesses answer immediately.")
+                             "Wait before pressing one-time Yes on fallback terminal prompts. Hook decisions apply immediately.")
                 }
                 .onChange(of: s.gateUndoMs) { Task { await store.syncGateConfig() } }
 
@@ -695,7 +695,9 @@ struct RoutingPane: View {
 
     private var codexChip: some View {
         let hooked = onboarding.gateHooks.codex == "hook"
-        let tone = hooked ? Tone.done : Tone.working
+        let latest = store.gateStatus?.recent.filter { $0.harness == "codex" }.max { $0.at < $1.at }
+        let fallback = latest?.source == "tui"
+        let tone = hooked && !fallback ? Tone.done : Tone.working
         return Button {
             if hooked {
                 onboarding.uninstallGateHooks(["codex"])
@@ -709,7 +711,7 @@ struct RoutingPane: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                     .fixedSize()
-                Text(hooked ? "Hook" : "TUI")
+                Text(hooked ? (fallback ? "Last TUI" : latest?.source == "hook" ? "Last hook" : "Installed") : "TUI")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
                     .fixedSize()
@@ -727,7 +729,7 @@ struct RoutingPane: View {
         .disabled(onboarding.gateHooksBusy)
         .help(
             hooked
-                ? "Codex PermissionRequest hook installed (covers main & subagent prompts). Click to remove and use TUI fallback."
+                ? "Codex PermissionRequest hook installed. Recent decisions show whether each prompt used the hook or TUI fallback. Click to remove."
                 : "Using Reflex's TUI prompt watcher for Codex. Click to install Codex's native PermissionRequest hook (~/.codex/hooks.json)."
         )
     }

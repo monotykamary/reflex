@@ -31,3 +31,63 @@ test('active paints converge with unchanged cursor and following relative output
   source.dispose()
   viewer.dispose()
 })
+
+test('styled partial paints, overwrites, erases and repair converge without losing primary history',async()=>{
+  const grid = new ActiveGrid(40,6)
+  const src = new Terminal({cols:40,rows:6,allowProposedApi:true})
+  const dst = new Terminal({cols:40,rows:6,allowProposedApi:true})
+  const write = (t:Terminal,b:Uint8Array|string)=>new Promise<void>(resolve=>t.write(b,resolve))
+  const dump = (t:Terminal)=>{
+    const b=t.buffer.active
+    return [b.cursorX,b.cursorY,...Array.from({length:240},(_,i)=>{
+      const cell=b.getLine(Math.floor(i/40))!.getCell(i%40)!
+      return [cell.getChars(),cell.getFgColor(),cell.getBgColor(),cell.isBold()]
+    })]
+  }
+  const paint = (s:string)=>'\x1b[?2026h\x1b[m'+s+'\x1b[m\x1b[?2026l'
+  try {
+    for(const text of ['shell', '\x1b[?1049h'+paint('\x1b[2J\x1b[H\x1b[1;31m'+'a'.repeat(36)),
+      paint('\x1b[3;4Hkeep')+paint('\x1b[1;5Hchange\x1b[1;6Hx'),
+      paint('\x1b[1;8H\x1b[K\x1b[1;15H\x1b[48;5;55mred'),
+      paint('\x1b[2J\x1b[5;2Hlast\x1b[H')]) {
+      const data=Buffer.from(text)
+      await Promise.all([write(src,data),write(dst,grid.update(data))])
+      expect(dump(dst)).toEqual(dump(src))
+      if(text==='shell') continue
+      await write(dst,'\x1b[Hcorrupt\x1b[6;20Hjunk')
+      await write(dst,grid.snapshot()!)
+      expect(dump(dst)).toEqual(dump(src))
+    }
+    const query=Buffer.from(paint('\x1b[H\x1b[6n'))
+    expect(grid.update(query)).toEqual(query)
+    expect(grid.snapshot()).toBeUndefined()
+    await write(dst,'\x1b[?1049l')
+    expect(dst.buffer.active.getLine(0)?.translateToString(true)).toBe('shell')
+  } finally { src.dispose(); dst.dispose() }
+})
+
+test('a partial alternate screen cannot authorize a destructive repair',()=>{
+  const grid = new ActiveGrid(40,6)
+  grid.update(Buffer.from('\x1b[32m$ \x1b[m'))
+  grid.update(Buffer.from('\x1b[?1049h\x1b[?2026h\x1b[m\x1b[Hpartial\x1b[m\x1b[?2026l'))
+  expect(grid.snapshot()).toBeUndefined()
+  const clear=Buffer.from('\x1b[?2026h\x1b[m\x1b[2J\x1b[Hcomplete\x1b[m\x1b[?2026l')
+  expect(grid.update(clear)).toEqual(clear)
+  expect(grid.snapshot()?.toString()).toContain('complete')
+})
+
+test('batched shell boundaries preserve projection and reject hidden mode changes',()=>{
+  const frame='\x1b[?2026h\x1b[m\x1b[2J\x1b[Hactive\x1b[m\x1b[?2026l'
+  const grid = new ActiveGrid(40,6)
+  const start=Buffer.from('prompt\r\n\x1b[?1049h'+frame)
+  expect(grid.update(start)).toEqual(start)
+  expect(grid.ready).toBe(true)
+  const end=Buffer.from(frame+'\x1b[?1049l$ ')
+  expect(grid.update(end)).toEqual(end)
+  expect(grid.ready).toBe(false)
+  grid.update(start)
+  expect(grid.ready).toBe(true)
+  grid.update(Buffer.from('\x1b[4h\x1b[?1049l'))
+  grid.update(start)
+  expect(grid.ready).toBe(false)
+})

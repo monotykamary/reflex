@@ -35,7 +35,11 @@ def producer(framed):
     if framed:
         sys.stdin.buffer.readline()
         print('{"result":{"framed":true}}',flush=True)
-        emit(b'{"result":{"channel":1,"terminal":{}}}',0)
+        header = sys.stdin.buffer.read(9)
+        ch, kind, length = struct.unpack('<IBI', header)
+        request = json.loads(sys.stdin.buffer.read(length))
+        assert ch == kind == 0 and request['method'] == 'terminal.attach'
+        emit(b'{"id":1,"result":{"channel":1,"terminal":{}}}',0)
     emit(b'\x1b[?1049hREADYTEST')
     time.sleep(1)
     start = time.monotonic()
@@ -194,8 +198,15 @@ def bench(binary,tmp):
                 assert b'listening' in listener.stderr.readline()
                 p = launch(binary,'dial','peer',env=c,stdout=sp.PIPE,stdin=sp.PIPE)
                 p.stdin.write(b'{"params":{"framed":true}}\n')
+                request = b'{"id":1,"method":"terminal.attach","params":{"terminal":"t1","cols":110,"rows":34}}'
+                p.stdin.write(struct.pack('<IBI', 0, 0, len(request)) + request)
                 p.stdin.flush()
-                measure(name,p.stdout.fileno(),count)
+                try:
+                    measure(name,p.stdout.fileno(),count)
+                except Exception:
+                    if select.select([listener.stderr],[],[],.2)[0]:
+                        print(listener.stderr.read1(2048),file=sys.stderr)
+                    raise
 
 
 if __name__=='__main__':

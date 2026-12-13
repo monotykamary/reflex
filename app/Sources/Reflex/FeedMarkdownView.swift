@@ -892,16 +892,18 @@ struct FeedMarkdownView: View {
                         }
                     }
                 }
+                // Decorate the intrinsic grid, not the full-width scroll viewport.
+                .fixedSize(horizontal: true, vertical: true)
+                .background(
+                    onDark ? Color.black.opacity(0.28) : Color.primary.opacity(0.02),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(onDark ? Color.white.opacity(0.16) : Color.primary.opacity(0.12), lineWidth: 0.7)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .background(
-                onDark ? Color.black.opacity(0.28) : Color.primary.opacity(0.02),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(onDark ? Color.white.opacity(0.16) : Color.primary.opacity(0.12), lineWidth: 0.7)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .padding(.bottom, isLast ? 0 : 8)
 
         case .rule:

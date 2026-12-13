@@ -36,6 +36,12 @@ func TestReattach(t *testing.T) {
 	}
 }
 func TestDuplex(t *testing.T) {
+	for _, p := range []string{alpn, v2Protocol, "reflex-hc/1"} {
+		t.Run(p, func(t *testing.T) { testDuplex(t, p) })
+	}
+}
+
+func testDuplex(t *testing.T, protocol string) {
 	id := filepath.Join(t.TempDir(), "id")
 	if err := initIdentity(id); err != nil {
 		t.Fatal(err)
@@ -46,7 +52,8 @@ func TestDuplex(t *testing.T) {
 	}
 	server, _ := config(id, []string{ident.Certificate}, true)
 	client, _ := config(id, []string{ident.Certificate}, false)
-	listener, err := quic.ListenAddr("127.0.0.1:0", server, options())
+	client.NextProtos = []string{protocol}
+	listener, err := quic.ListenAddr("127.0.0.1:0", server, serverOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
