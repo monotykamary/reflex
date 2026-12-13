@@ -29,8 +29,36 @@ const queue = `• Working (25s • esc to interrupt)
   GPT-6.3-Astra default · ~/project
   ← for agents · ? for shortcuts`
 
+const folder = `  Folder access
+  /Users/test/pi-fabric
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.
+  Your trust decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back · ^c quit
+`
+const movedFolder = folder.replace('› 1.', '  1.').replace('  2.', '› 2.')
+
 const agent: Agent = {pane: 't1', name: '', kind: 'codex', status: 'working', cwd: '/w', title: '', seq: 3, session: '', screen, parent: '', profile: ''}
 const poll = (s: State, a: Agent) => Core.step(s, {m: 'polled', agents: [a], ok: true}).state
+
+test('Codex folder access before the first status surfaces once and clears when resolved', () => {
+  const starting = {...agent, status: 'unknown' as const, screen: folder}
+  const first = poll(emptyState(0), starting)
+  expect(first.inbox[0]?.body).toContain('/Users/test/pi-fabric')
+  expect(first.inbox[0]?.opts.map(o => o.label)).toEqual(['Trust and continue', 'Back to Agent Command Center'])
+  expect(poll(first, {...starting, screen: movedFolder}).inbox).toEqual(first.inbox)
+  expect(poll(first, {...starting, screen: ''}).inbox).toEqual([])
+  expect(poll(first, agent).inbox).toHaveLength(1)
+  expect(poll(first, {...starting, status: 'working'}).inbox).toEqual([])
+  expect(poll(emptyState(0), {...starting, kind: 'pi'}).inbox).toEqual([])
+  for (const text of [folder.replace('›', ' '), folder + '› Composer', folder.replace('Folder access', ''), screen, queue]) {
+    expect(poll(emptyState(0), {...starting, screen: text}).inbox).toEqual([])
+  }
+})
 
 test('queued questions offer review once, then become answerable without a duplicate card', () => {
   const queued = poll(emptyState(0), {...agent, screen: queue})
@@ -112,6 +140,18 @@ test('read only the visible Codex pane and recheck the question before sending a
     expect((await daemon.perform(4, '', action)).ok).toBe(false)
     expect((await daemon.perform(5, '', review)).ok).toBe(true)
     expect(presses).toEqual([{terminal: 't1', keys: ['2']}, {terminal: 't1', keys: ['shift+left']}])
+    visible = folder
+    const starting = {...working, status: 'unknown' as const}
+    const [startup] = await daemon.screens([starting], [starting])
+    const [trust, back] = poll(emptyState(0), startup!).inbox[0]!.opts
+    visible = folder.replace('pi-fabric', 'another-folder')
+    expect((await daemon.perform(6, '', trust!.action)).ok).toBe(false)
+    expect(presses).toHaveLength(2)
+    visible = movedFolder
+    expect((await daemon.perform(7, '', trust!.action)).ok).toBe(true)
+    expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['up', 'enter']})
+    expect((await daemon.perform(8, '', back!.action)).ok).toBe(true)
+    expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['esc']})
   } finally {
     daemon.close()
     server.close()

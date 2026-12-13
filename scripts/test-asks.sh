@@ -130,6 +130,12 @@ check(!approval.shouldSurface(seen: nil, lastAsked: nil, now: now), "replayed or
 check(queued.shouldSurface(seen: [], lastAsked: now, now: now), "queue hidden by redraw delay")
 check(!queued.shouldSurface(seen: [queued.id], lastAsked: now, now: now), "duplicate queue popup")
 
+let folder = makeItem([("1", "Trust and continue"), ("2", "Back to Agent Command Center")],
+                      body: "Trust this folder?\n/Users/test/pi-fabric\nYour trust decision will be saved.")
+check(folder.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost folder prompt at startup")
+check(!folder.shouldSurface(seen: [folder.id], lastAsked: nil, now: now), "repeated folder popup")
+check(Asks.fromScreen(folder, folder.body)?.code == "/Users/test/pi-fabric", "missing trust path")
+
 // 1. agy command permission with earlier numbered prose in scrollback
 let agyScreen = """
 Why option B loses badly on cost

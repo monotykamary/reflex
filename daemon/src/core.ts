@@ -297,8 +297,35 @@ export function queuedCodexQuestion(screen: string, pane: string) {
   return {body, opts}
 }
 
-export const probesCodex = (a: Agent) => a.kind === 'codex' && isWorking(a.status)
-const asyncAsk = (a: Agent) => probesCodex(a) ? codexQuestion(a.screen, a.pane) ?? queuedCodexQuestion(a.screen, a.pane) : undefined
+// Codex paints the folder decision before reporting its first terminal state.
+// Require the entire live menu and footer so a past decision cannot be replayed.
+export function codexFolderAccess(screen: string, pane: string) {
+  if (!screen.includes('Folder access')) return
+  const rows = lines(screen.trimEnd()).map(s => s.trim()).filter(Boolean)
+  const start = rows.lastIndexOf('Folder access')
+  const first = rows.at(-3) ?? ''
+  const second = rows.at(-2) ?? ''
+  if (start < 0 || !/^enter continue\s*·\s*esc back\s*·\s*\^c quit$/.test(rows.at(-1) ?? '')) return
+  if (!/^(?:› )?1\. Trust and continue$/.test(first) || !/^(?:› )?2\. Back to Agent Command Center$/.test(second)) return
+  if (first.startsWith('›') === second.startsWith('›')) return
+  const question = rows.findIndex((row, i) => i > start && row.startsWith('Trust this folder?'))
+  if (question <= start + 1 || question >= rows.length - 3) return
+  const path = rows.slice(start + 1, question).join('')
+  if (!path.startsWith('/') || path.includes('…')) return
+  const body = 'Trust this folder?\n' + path + '\n' + rows.slice(question, -3).join(' ').slice('Trust this folder?'.length).trim()
+  const opts: Opt[] = [
+    {key: '1', label: 'Trust and continue', action: {type: 'press', pane, key: first.startsWith('›') ? 'enter' : 'up enter', folderChoice: '1', expectedQuestion: body}},
+    {key: '2', label: 'Back to Agent Command Center', action: {type: 'press', pane, key: 'escape', folderChoice: '2', expectedQuestion: body}},
+  ]
+  return {body, opts}
+}
+
+export const probesCodex = (a: Agent) => a.kind === 'codex' && (isWorking(a.status) || a.status === 'unknown')
+const asyncAsk = (a: Agent) => {
+  if (!probesCodex(a)) return
+  if (a.status === 'unknown') return codexFolderAccess(a.screen, a.pane)
+  return codexQuestion(a.screen, a.pane) ?? queuedCodexQuestion(a.screen, a.pane)
+}
 
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
 // prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.
