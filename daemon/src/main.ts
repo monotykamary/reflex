@@ -9,7 +9,7 @@
 
 import type {ServerWebSocket} from 'bun'
 import {createHash, randomBytes} from 'node:crypto'
-import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
+import {renameSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
@@ -1239,9 +1239,11 @@ export class Daemon {
   // -----------------
 
   async readSeen(xs: Agent[]): Promise<R.Seen[]> {
-    const out: R.Seen[] = []
-    for (const a of xs) out.push({agent: a, recent: textOr(await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'recent_unwrapped', 40), '')})
-    return out
+    // Callers cap the batch at twelve. Preserve ranking even when panes time out.
+    return Promise.all(xs.map(async (agent) => ({
+      agent,
+      recent: textOr(await Term.readPane(at(this.cfg, agent.pane), Term.bare(agent.pane), 'recent_unwrapped', 40), ''),
+    })))
   }
 
   // Earlier sessions the app found (sessions.tsv), the most relevant few.
@@ -1792,7 +1794,7 @@ export class Daemon {
         void (isTrue(t('machines')) ? this.remerge() : this.reindex()).catch(() => {})
         return ok('{"ok":true}')
       case '/api/health':
-        return ok('{"ok":true,"service":"reflexd"}')
+        return ok(JSON.stringify({ok: true, service: 'reflexd', desktopRelay: !!this.relayKey}))
       case '/api/pair':
         return this.pair(t('code'))
       case '/api/jev/ping':
@@ -2039,6 +2041,19 @@ export class Daemon {
     }
   }
 
+  private relayKey = ''
+
+  // Only the GUI daemon publishes this capability. Rotate after binding so a
+  // failed second launch cannot replace the running instance's credential.
+  enableDesktopRelay() {
+    const key = randomBytes(32).toString('hex')
+    const file = join(this.cfg.data, 'desktop-relay')
+    const tmp = file + '.' + randomBytes(8).toString('hex')
+    writeFileSync(tmp, key, {flag: 'wx', mode: 0o600})
+    renameSync(tmp, file)
+    this.relayKey = key
+  }
+
   authenticateRequest(req: Request): {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean; viaQueryToken: boolean} {
     const url = new URL(req.url)
     const authHeader = req.headers.get('authorization') ?? ''
@@ -2059,6 +2074,21 @@ export class Daemon {
     const url = new URL(req.url)
     const pathname = url.pathname
     const auth = this.authenticateRequest(req)
+
+    // SSH relay credentials never grant general API access or a session cookie.
+    if (this.relayKey && Http.sameSecret(req.headers.get('authorization') ?? '', 'Bearer ' + this.relayKey)) {
+      if (pathname === '/api/desktops/start' && req.method === 'POST') {
+        const body = Js.read(await req.text())
+        if (!body.ok || Js.textAt(body.v, 'machine') !== 'this-mac') return new Response(null, {status: 403})
+        const res = await this.voxl.ensureStarted('this-mac', {readOnly: isTrue(Js.textAt(body.v, 'readOnly')), resetBackoff: true})
+        return Response.json(res.ok ? {ok: true} : {ok: false, code: res.code, error: res.error})
+      }
+      if (pathname === '/api/desktops/stats' && req.method === 'GET' && url.searchParams.get('machine') === 'this-mac') {
+        return Response.json(await this.voxl.stats('this-mac'))
+      }
+      if (!pathname.startsWith('/desktop/this-mac/')) return new Response(null, {status: 403})
+      auth.authenticated = true
+    }
 
     // One-time grant bootstrap redirect: GET /?g=<32hex> or /desktop/<m>/?g=<32hex>
     // atomically consumes the single-use grant, sets an HttpOnly session cookie,
@@ -2740,6 +2770,9 @@ async function main() {
     process.stderr.write('reflexd: cannot listen on ' + cfg.bind + ':' + showU32(cfg.port) + ': ' + String((err as Error).message) + '\n')
     d.close()
     process.exit(1)
+  }
+  if (process.platform === 'darwin' && Host.env('REFLEX_EXIT_WITH_PARENT', '') === '1') {
+    try { d.enableDesktopRelay() } catch { process.stderr.write('reflexd: desktop relay credential unavailable\n') }
   }
   const start = Host.nowMs()
   print(readyLine(cfg))

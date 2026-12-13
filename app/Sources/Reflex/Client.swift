@@ -239,6 +239,7 @@ struct Client {
         var phase: String
         var viewers: Int
         var readOnly: Bool?
+        var relayAvailable: Bool?
         var voxlInstalled: Bool?
         var voxlVersion: String?
         var errorCode: String?
