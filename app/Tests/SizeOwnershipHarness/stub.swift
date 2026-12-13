@@ -157,6 +157,7 @@ enum HerdrCore {
         guard !closed else { return }
         onData?(Data("paint \(paintCols)x\(paintRows)".utf8))
     }
+    func prioritize() {}
     func facts(_ facts: [String: Any]) {}
     func resize(cols: Int, rows: Int) {
         self.cols = cols; self.rows = rows
@@ -173,4 +174,11 @@ enum HerdrCore {
             } else { core.owner = nil; core.setSize(200, 120) }
         }
     }
+}
+
+// Exercise the direct observer fallback when the local daemon is absent.
+@MainActor final class NativeObserver {
+    init?(pane: String, cols: Int, rows: Int) { return nil }
+    func start(interval: @escaping () -> TimeInterval, paint: @escaping (Data, Bool) -> Void, failed: @escaping () -> Void) {}
+    func close() {}
 }

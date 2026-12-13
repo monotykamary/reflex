@@ -107,6 +107,10 @@ while [ -L "$_self" ]; do
   case $_l in /*) _self=$_l ;; *) _self=$(dirname "$_self")/$_l ;; esac
 done
 HERE=$(cd "$(dirname "$_self")" && pwd -P)
+if [ "${1:-}" = link ]; then
+  shift
+  exec "${REFLEX_LINK_BIN:-$HERE/reflex-link}" "$@"
+fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/reflex.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 

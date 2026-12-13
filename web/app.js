@@ -117,8 +117,8 @@
   let kbdRepeat = store.get('reflex.repeat', '1') !== '0'
   let kbdDynamicZones = store.get('reflex.dynamicZones', '1') !== '0'
   let streamMode = qs.get('stream') || store.get('reflex.stream', 'auto')
-  if (!['auto', 'screen', 'bytes', 'raw'].includes(streamMode)) streamMode = 'auto'
-  if (streamMode === 'screen') streamMode = 'auto'
+  if (!['auto', 'split', 'single', 'screen', 'bytes', 'raw'].includes(streamMode)) streamMode = 'auto'
+  if (streamMode === 'screen' || streamMode === 'split') streamMode = 'auto'
   let optimisticEcho = store.get('reflex.echo', '1') !== '0'
   let scaleObserver = store.get('reflex.scaleObs', '1') !== '0'
 
@@ -2444,8 +2444,8 @@
 
     h += `<div class="section"><div class="label">Connection</div><div class="group">
       <div class="pref-row">
-        <div><b>Terminal stream</b><span>Auto sends changed rows for compatible full-screen apps. Bytes preserves terminal controls. Raw uses the legacy stream. Applies on next connection.</span></div>
-        <button type="button" class="btn sm" data-stream-mode-cycle>${{auto: 'Auto', bytes: 'Bytes', raw: 'Raw'}[streamMode]}</button>
+        <div><b>Terminal stream</b><span>Auto separates screen updates on compatible connections. Single keeps one socket. Bytes preserves terminal controls. Raw uses the legacy stream. Applies on next connection.</span></div>
+        <button type="button" class="btn sm" data-stream-mode-cycle>${{auto: 'Auto', single: 'Single', bytes: 'Bytes', raw: 'Raw'}[streamMode]}</button>
       </div>
       <div class="pref-row"><div><b>Origin</b><span>${esc(location.origin)} (${location.protocol === 'https:' ? 'HTTPS secure context' : location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'Local secure context' : 'HTTP — enable Tailscale HTTPS'})</span></div></div>
       <div class="pref-row signout-row">
@@ -6637,7 +6637,7 @@
       return
     }
     if (target.closest('[data-stream-mode-cycle]')) {
-      streamMode = {auto: 'bytes', bytes: 'raw', raw: 'auto'}[streamMode]
+      streamMode = {auto: 'single', single: 'bytes', bytes: 'raw', raw: 'auto'}[streamMode]
       store.set('reflex.stream', streamMode)
       render()
       return

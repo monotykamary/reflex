@@ -57,6 +57,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             if self.core {
                 BoatLifetime.shared.noteActivity(on: Machines.machine(of: self.pane))
                 if self.sizedElsewhere { self.takeSize() }
+                self.stream?.prioritize()
+                self.paintStream?.prioritize()
                 self.stream?.write(Data(data))
                 return true
             }
@@ -65,7 +67,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             return true
         }
         view.onTerminalResponse = { [weak self] data in
-            guard let self, self.core, !self.sizedElsewhere, self.screened else { return }
+            guard let self, self.core, !self.sizedElsewhere, self.projection == nil, self.screened else { return }
             self.stream?.write(Data(data))
         }
         view.onResize = { [weak self] cols, rows in
@@ -79,6 +81,10 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         view.onFocus = { [weak self] on in
             guard let self else { return }
             if on, self.sizedElsewhere { return self.takeSize() }
+            if on {
+                self.stream?.prioritize()
+                self.paintStream?.prioritize()
+            }
             self.stream?.focus(on)
         }
         view.onLink = { [weak self] url, at in self?.link = url.map { ($0, at) } }
@@ -126,6 +132,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     /// The interactive stream stays open across paints. Reattaching it to
     /// refresh a screen would make this machine the last active viewer again.
     private var stream: CoreStream?
+    private var projection: NativeObserver?
+    private var openingProjection: NativeObserver?
     private var paintStream: CoreStream?
     private var openingPaint: CoreStream?
     private var paintRevision = 0
@@ -201,7 +209,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                 self.sizing.painted()
                 self.screened = false
                 s.start(refreshInterval: { [weak self] in self?.outputInterval ?? 0 }, data: { [weak self] d in
-                    guard let self, self.paintStream == nil else { return }
+                    guard let self, self.paintStream == nil, self.projection == nil else { return }
                     if !self.screened {
                         let first = Date().timeIntervalSince(began)
                         if first > 1 { NSLog("Reflex: %@ showed its screen %.1f s after attaching began", pane, first) }
@@ -335,6 +343,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         cancelPaint()
         let own = view.ownGrid
         sizedElsewhere = false
+        projection?.close()
+        projection = nil
         stream.facts(display())
         sizing.ask(cols: own.cols, rows: own.rows)
         stream.resize(cols: own.cols, rows: own.rows)
@@ -347,6 +357,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         stepping?.cancel()
         stepping = nil
         paintRevision += 1
+        openingProjection?.close()
+        openingProjection = nil
         openingPaint?.close()
         openingPaint = nil
     }
@@ -361,11 +373,46 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     /// even an attach at our current size can steal ownership from a newer
     /// viewer on another machine. Only replace the displayed stream when its
     /// first paint arrives; late paints cannot undo a newer size decision.
-    private func swap(follow size: (cols: Int, rows: Int)? = nil) {
+    private func swap(follow size: (cols: Int, rows: Int)? = nil, direct: Bool = false) {
         guard core, attached, let control = stream else { return }
         let own = view.ownGrid
         let cols = size?.cols ?? own.cols, rows = size?.rows ?? own.rows
         let display = display(), pane = pane, revision = paintRevision
+        // Only followers may use synthesized rows. The current owner
+        // must see all terminal queries and the original byte stream.
+        if size != nil, !direct, let observer = NativeObserver(pane: pane, cols: cols, rows: rows) {
+            openingProjection?.close()
+            openingProjection = observer
+            observer.start(interval: { [weak self] in self?.outputInterval ?? 0 }, paint: { [weak self, weak observer] bytes, reset in
+                guard let self, let observer, self.attached, self.stream === control else { return }
+                if self.openingProjection === observer && self.paintRevision == revision {
+                    self.openingProjection = nil
+                    self.projection?.close()
+                    self.projection = observer
+                    self.paintStream?.close()
+                    self.paintStream = nil
+                    self.sizing.painted()
+                    withAnimation(Motion.enter) { self.sizedElsewhere = size != nil }
+                    self.view.pin(size)
+                }
+                guard self.projection === observer else { return }
+                if reset { self.freshScreen() }
+                self.view.feedObserver(ArraySlice([UInt8](bytes)))
+                self.screened = true
+            }, failed: { [weak self, weak observer] in
+                guard let self, let observer, self.attached, self.stream === control else { return }
+                if self.openingProjection === observer {
+                    self.openingProjection = nil
+                    guard self.paintRevision == revision else { return }
+                } else if self.projection === observer {
+                    self.projection = nil
+                    guard self.openingProjection == nil, self.openingPaint == nil,
+                          self.sizedElsewhere, self.paintRevision == revision else { return }
+                } else { return }
+                self.swap(follow: size, direct: true)
+            })
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self, self.attached, self.stream === control, self.paintRevision == revision else { return }
             guard let s = try? await CoreLink.shared.attach(pane, cols: cols, rows: rows, history: 2000,
@@ -380,6 +427,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                     guard self.openingPaint === s, self.paintRevision == revision else { return }
                     first = false
                     self.paintStream?.close()
+                    self.projection?.close()
+                    self.projection = nil
                     self.paintStream = s
                     self.openingPaint = nil
                     self.sizing.painted()
@@ -400,6 +449,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
 
     private func endFacts() {
         cancelPaint()
+        projection?.close()
+        projection = nil
         paintStream?.close()
         paintStream = nil
         sizedElsewhere = false

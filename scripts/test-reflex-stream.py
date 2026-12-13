@@ -11,6 +11,26 @@ helper = Path(__file__).with_name('reflex-stream')
 
 
 class Relay(unittest.TestCase):
+    def test_paired_routes(self):
+        from unittest.mock import patch
+        command = """sh -c 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x "$p" ] || { echo "herdr-core is not installed here" >&2; exit 127; }; HC_SESSION=demo exec "$p" connect'"""
+        direct = runpy.run_path(str(helper))['direct']
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, REFLEX_LINK_DIR=d):
+            routes = Path(d)/'routes'
+            routes.mkdir()
+            for args, target in [(['/usr/bin/ssh','-T','mini'],'mini'),
+                                 (['instabox','ssh','m_1','--'],'instabox-m_1'),
+                                 (['boat','ssh','bx_2'],'boat-bx_2')]:
+                (routes/(target+'.json')).touch()
+                with patch('subprocess.Popen') as launch:
+                    for result in (0,1,75):
+                        launch.return_value.wait.return_value = result
+                        self.assertEqual(direct(args,command), None if result==75 else result)
+                        self.assertEqual(launch.call_args.args[0][1:],['dial',target,'demo'])
+                    self.assertEqual(direct(args,'cmd /d /c test'),1)
+                    self.assertIsNone(direct(args,command.replace('connect','connect && false')))
+                    self.assertEqual(launch.call_count,3)
+
     def test_channel_isolation_and_reuse(self):
         module = runpy.run_path(str(helper))
         def frame(channel, payload, kind=0):
@@ -70,6 +90,57 @@ class Relay(unittest.TestCase):
         broken[broken.index(b'\0\0\0\1D')+9] ^= 1
         with self.assertRaises(ValueError):
             module['decode'](io.BytesIO(broken[4:]),io.BytesIO())
+
+    def test_tiny_slots(self):
+        module = runpy.run_path(str(helper))
+        def f(ch, data, kind=0):
+            return struct.pack('<IBI',ch,kind,len(data)) + data
+        def attach(ch):
+            return f(0,b'{"result":{"channel":%d,"terminal":{}}}' % ch)
+        start = b'{"result":{"framed":true}}\n' + attach(1) + attach(2)
+        payload = b'\x1b[5;1H' + '✻'.encode() + b'status '*14
+        data = start + f(1,payload)*5 + f(2,payload) + f(9,payload)
+        data += f(1,b'',2) + attach(1) + f(1,payload)
+        data += b''.join(f(i%2+1,payload + str(i).encode()) for i in range(100))
+        wire = subprocess.check_output(['python3','-I','-c',module['ENCODER'],'cat'],input=data,timeout=5)
+        self.assertEqual(wire.count(payload), 4)
+        out = io.BytesIO()
+        module['decode'](io.BytesIO(wire[4:]),out)
+        self.assertEqual(out.getvalue(), data)
+        for invalid in (b'\x40', b'\x60\x00', b'\x20'+bytes(5)):
+            with self.assertRaises(ValueError):
+                module['decode'](io.BytesIO(invalid),io.BytesIO())
+
+    def test_slot_isolation_and_fragmented_header(self):
+        module = runpy.run_path(str(helper))
+        def f(ch, data, kind=0):
+            return struct.pack('<IBI',ch,kind,len(data)) + data
+        def attach(ch):
+            return f(0,b'{"result":{"channel":%d,"terminal":{}}}' % ch)
+        start = b'{"result":{"framed":true}}\n' + attach(1) + attach(2)
+        prefix = b'\x1b[H' + '✻'.encode()
+        a = prefix + b'a'*80
+        b = prefix + b'b'*80
+        noisy = b''.join(f(2,b+bytes([i])) for i in range(40))
+        data = start + f(1,a) + noisy + f(1,a) + f(1,b) + f(1,a+b'1')
+        data += f(1,b'{"reason":"exited"}',2) + f(0,b'{"result":{"channel":1}}') + f(1,a)
+        data += f(2,prefix+b'z'*249) + f(2,prefix+b'z'*248) + f(2,prefix+b'x'*6)
+        data += f(2,b'incomplete terminal frame')[:-7]
+        # Force every header AND payload to cross read boundaries.
+        encoder = module['ENCODER'].replace('os.read(p.stdout.fileno(), 65536)', 'os.read(p.stdout.fileno(), 1)')
+        wire = subprocess.check_output(['python3','-I','-c',encoder,'cat'],input=data,timeout=5)
+        # The second copy is slot 0. After CLOSE non-terminal bytes
+        # travel as individual raw records, not a contiguous third copy.
+        self.assertEqual(wire.count(a),1)
+        self.assertIn(b'\x40',wire)
+        self.assertIn(b''.join(struct.pack('>IB',1,v) for v in a),wire)
+        out = io.BytesIO()
+        module['decode'](io.BytesIO(wire[4:]),out)
+        self.assertEqual(out.getvalue(),data)
+        for bad in (b'\x80\0\0\1x', b'\x80\0\0\5\0\0\0\1D', b'\x60\x20',
+                    b'\x20\0\0\0\1\x0c'+b'a'*12+b'\x60\0\x0c\x01\0'):
+            with self.assertRaises(ValueError):
+                module['decode'](io.BytesIO(bad),io.BytesIO())
 
     def test_binary_and_exit(self):
         payload = os.urandom(300000) + bytes(300000)

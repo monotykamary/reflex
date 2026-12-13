@@ -1,0 +1,297 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/flate"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"sync"
+
+	quic "github.com/quic-go/quic-go"
+)
+
+// One ordered RPC stream and eight independent output streams. A frame
+// carries the count of preceding RPCs so attach always precedes first data.
+const lanes = 8
+const maxFrame = 16 << 20
+
+var le = binary.LittleEndian
+var invalid = errors.New("invalid Reflex frame")
+
+func hello(r *bufio.Reader, w io.Writer) (bool, error) {
+	line, err := r.ReadSlice('\n')
+	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+		return false, err
+	}
+	if _, err = w.Write(line); err != nil {
+		return false, err
+	}
+	var h struct{ Result struct{ Framed bool } }
+	if json.Unmarshal(line, &h) == nil && h.Result.Framed {
+		return true, nil
+	}
+	_, err = io.Copy(w, r)
+	return false, err
+}
+
+func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader) error {
+	r := bufio.NewReaderSize(output, 65536)
+	if framed, err := hello(r, control); !framed || err != nil {
+		return err
+	}
+	var queues [lanes + 1]chan []byte
+	var wg sync.WaitGroup
+	defer func() {
+		if queues[0] != nil {
+			conn.CloseWithError(2, "aborted")
+		}
+		defer wg.Wait()
+		for _, q := range queues {
+			if q != nil {
+				close(q)
+			}
+		}
+	}()
+	// Bound queued payload memory even for bursts of large file frames.
+	budget := make(chan struct{}, 32768)
+	for i := range queues {
+		var w io.Writer = control
+		if i > 0 {
+			s, err := conn.OpenUniStreamSync(conn.Context())
+			if err != nil {
+				return err
+			}
+			if _, err = s.Write([]byte{byte(i)}); err != nil {
+				return err
+			}
+			w = s
+		}
+		q := make(chan []byte, 8192)
+		queues[i] = q
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i > 0 {
+				defer w.(io.Closer).Close()
+			}
+			for data := range q {
+				_, err := w.Write(data)
+				for n := 0; n < len(data); n += 1024 {
+					<-budget
+				}
+				if err != nil {
+					conn.CloseWithError(2, "write failed")
+					return
+				}
+			}
+		}()
+	}
+	var rpc uint64
+	var sent [lanes + 1]uint64
+	terminals := map[uint32]bool{}
+	var packed bytes.Buffer
+	encoder, _ := flate.NewWriter(&packed, flate.BestSpeed)
+	for {
+		var header [9]byte
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			if err != io.EOF {
+				return err
+			}
+			for i, q := range queues {
+				close(q)
+				queues[i] = nil
+			}
+			wg.Wait()
+			return conn.Context().Err()
+		}
+		ch, kind, n := le.Uint32(header[:]), header[4], le.Uint32(header[5:])
+		if n > maxFrame {
+			return invalid
+		}
+		data := make([]byte, 21+int(n))
+		copy(data[12:], header[:])
+		body := data[21:]
+		if _, err := io.ReadFull(r, body); err != nil {
+			return err
+		}
+		lane := 1 + ch%lanes
+		dependency := rpc
+		if ch == 0 {
+			dependency = 0
+			lane = 0
+			rpc++
+			if kind == 0 && n <= 1<<20 {
+				var reply struct {
+					Result struct {
+						Channel  uint32
+						Terminal map[string]any
+					}
+				}
+				if json.Unmarshal(body, &reply) == nil && reply.Result.Channel != 0 {
+					// Drain the previous generation before delivering a reused channel ID.
+					previous := 1 + reply.Result.Channel%lanes
+					dependency = sent[previous]<<4 | uint64(previous)
+					delete(terminals, reply.Result.Channel)
+					if reply.Result.Terminal != nil && len(terminals) < 64 {
+						terminals[reply.Result.Channel] = true
+					}
+				}
+			}
+		} else if kind == 2 {
+			delete(terminals, ch)
+		}
+		sent[lane]++
+		le.PutUint64(data, dependency)
+		// Independent DEFLATE blocks, only on terminal DATA. A shorter wire
+		// length indicates compression. Never share history with files or RPC.
+		if kind == 0 && terminals[ch] && n >= 256 && n <= 1<<20 {
+			packed.Reset()
+			encoder.Reset(&packed)
+			if _, err := encoder.Write(body); err != nil {
+				return err
+			}
+			if err := encoder.Close(); err != nil {
+				return err
+			}
+			if packed.Len() < len(body) {
+				data = append(data[:21], packed.Bytes()...)
+			}
+		}
+		le.PutUint32(data[8:], uint32(len(data)-21))
+		for n := 0; n < len(data); n += 1024 {
+			select {
+			case budget <- struct{}{}:
+			case <-conn.Context().Done():
+				return conn.Context().Err()
+			}
+		}
+		select {
+		case queues[lane] <- data:
+		case <-conn.Context().Done():
+			return conn.Context().Err()
+		}
+	}
+}
+
+type sink struct {
+	sync.Mutex
+	writer  io.Writer
+	changed *sync.Cond
+	counts  [lanes + 1]uint64
+	ended   [lanes + 1]bool
+	failed  bool
+}
+
+func (s *sink) emit(lane byte, seq uint64, data []byte) error {
+	s.Lock()
+	defer s.Unlock()
+	var dep byte
+	if lane == 0 {
+		dep = byte(seq & 15)
+		seq >>= 4
+		if dep > lanes || dep == 0 && seq != 0 {
+			return invalid
+		}
+	}
+	for seq > s.counts[dep] && !s.ended[dep] && !s.failed {
+		s.changed.Wait()
+	}
+	if s.failed || seq > s.counts[dep] {
+		return invalid
+	}
+	if _, err := s.writer.Write(data); err != nil {
+		return err
+	}
+	s.counts[lane]++
+	s.changed.Broadcast()
+	return nil
+}
+func (s *sink) read(r io.Reader, lane byte) error {
+	for {
+		var h [21]byte
+		if _, err := io.ReadFull(r, h[:]); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		seq, wire, ch, n := le.Uint64(h[:]), le.Uint32(h[8:]), le.Uint32(h[12:]), le.Uint32(h[17:])
+		if wire > n || n > maxFrame || ch == 0 && lane != 0 || ch != 0 && byte(1+ch%lanes) != lane {
+			return invalid
+		}
+		data := make([]byte, 9+int(n))
+		copy(data, h[12:])
+		if wire == n {
+			if _, err := io.ReadFull(r, data[9:]); err != nil {
+				return err
+			}
+		} else {
+			if n > 1<<20 || ch == 0 || h[16] != 0 {
+				return invalid
+			}
+			buf := make([]byte, wire)
+			if _, err := io.ReadFull(r, buf); err != nil {
+				return err
+			}
+			br := bytes.NewReader(buf)
+			decoder := flate.NewReader(br)
+			_, err := io.ReadFull(decoder, data[9:])
+			var extra [1]byte
+			count, end := decoder.Read(extra[:])
+			decoder.Close()
+			if err != nil || count != 0 || end != io.EOF || br.Len() != 0 {
+				return invalid
+			}
+		}
+		if err := s.emit(lane, seq, data); err != nil {
+			return err
+		}
+	}
+}
+func receiveFrames(conn *quic.Conn, control *quic.Stream, stdout io.Writer) error {
+	r := bufio.NewReaderSize(control, 65536)
+	if framed, err := hello(r, stdout); !framed || err != nil {
+		return err
+	}
+	s := &sink{writer: stdout}
+	s.changed = sync.NewCond(&s.Mutex)
+	defer func() { s.Lock(); s.failed = true; s.changed.Broadcast(); s.Unlock() }()
+	done := make(chan error, lanes+1)
+	read := func(reader io.Reader, lane byte) {
+		err := s.read(reader, lane)
+		s.Lock()
+		s.ended[lane] = true
+		if err != nil {
+			s.failed = true
+			conn.CloseWithError(2, "invalid stream")
+		}
+		s.changed.Broadcast()
+		s.Unlock()
+		done <- err
+	}
+	go read(r, 0)
+	for i := 1; i <= lanes; i++ {
+		stream, err := conn.AcceptUniStream(conn.Context())
+		if err != nil {
+			return err
+		}
+		go func() {
+			var id [1]byte
+			if _, err := io.ReadFull(stream, id[:]); err != nil || uint64(id[0]) != uint64(stream.StreamID())/4+1 || id[0] > lanes {
+				conn.CloseWithError(2, "invalid lane")
+				done <- invalid
+				return
+			}
+			read(stream, id[0])
+		}()
+	}
+	for range lanes + 1 {
+		if err := <-done; err != nil {
+			return err
+		}
+	}
+	return nil
+}

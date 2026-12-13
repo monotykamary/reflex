@@ -597,3 +597,365 @@ test('an ACK for a replaced snapshot releases earlier raw credit without unlocki
     expect(kinds).toEqual([0,1,1,2])
   } finally {session.close()}
 })
+
+test('outage: spinner cannot queue six paints or block an input echo', async () => {
+  const {frames, screen, write} = fixture()
+  try {
+    await write('\x1b[?1049h\x1b[H✻ Puzzling...\x1b[4;3H')
+    await Bun.sleep(50)
+    screen.ack(1)
+    for (const glyph of '✽✶✳✢✣✻✽✶✳') {
+      await write('\x1b[H' + glyph + '\x1b[4;3H')
+      await Bun.sleep(30)
+    }
+    expect(frames.length).toBe(2)
+    await write('wait')
+    await Bun.sleep(60)
+    expect(frames.length).toBe(3)
+    expect(frames[2]!.ansi).toContain('wait')
+    expect(frames[2]!.ansi).toContain('✳')
+  } finally { screen.dispose() }
+})
+
+test('a learned cycle yields to a non-spinner update before the lease expires', async () => {
+  const {frames, screen, write} = fixture()
+  const hints: string[] = []
+  screen.motion = (_, m) => hints.push(m.glyphs)
+  try {
+    await write('\x1b[?1049h\x1b[H✻ Puzzling...\x1b[4;3H')
+    await Bun.sleep(70)
+    screen.ack(1)
+    for (const glyph of '✽✶✻✽✶✻✽✶') {
+      await write('\x1b[H' + glyph + '\x1b[4;3H')
+      await Bun.sleep(100)
+      screen.ack(frames.length)
+    }
+    expect(hints).toEqual(['✽✶✻'])
+    expect(frames.length).toBe(7)
+    await write('done')
+    await Bun.sleep(60)
+    expect(frames.at(-1)?.ansi).toContain('done')
+    expect(frames.at(-1)?.ansi).toContain('✶')
+  } finally { screen.dispose() }
+})
+
+test('active spinner stalled ACK: batch, interrupt, decode exact bytes, retire exact credits', async () => {
+  const packets: Uint8Array[] = []
+  const session = new TermWsSession({sendBinary(p: Uint8Array) {return packets.push(p)}} as unknown as ServerWebSocket<unknown>,
+    't1',40,6,{coreSock:'',herdrSock:'',machinesDir:'',linkSock:'',noteAction(){},
+      stream:'v1',gzip:true,coreStream:{} as CoreStreamClient})
+  const writes: string[] = []
+  let credits = 0
+  const send = (s: string) => {
+    writes.push(s)
+    session['queueRaw'](new TextEncoder().encode(s), () => credits++)
+  }
+  try {
+    for (const glyph of '✻✽✶✳✢✣✻✽✶✳') {
+      send('\x1b[?2026h\x1b[2;1H\x1b[38;2;215;119;87m'+glyph+' Puzzling...\x1b[m\x1b[4;3H\x1b[?2026l')
+      await Bun.sleep(12)
+    }
+    expect(packets.length).toBe(1)
+    send('wait')
+    await Bun.sleep(30)
+    expect(packets.length).toBe(2)
+    expect(packets[1]![0]).toBe(128)
+    expect(packets.map(p=>new TextDecoder().decode(p[0] === 128 ? Bun.gunzipSync(p.slice(9)) : p.slice(9))).join('')).toBe(writes.join(''))
+    expect(credits).toBe(0)
+    await session.onMessage('{"type":"applied","id":2}')
+    expect(credits).toBe(writes.length)
+  } finally { session.close() }
+})
+
+test('spinner learns through a delayed ACK across wraps and yields immediately to input', async () => {
+  const {frames, screen, write} = fixture()
+  const hints: string[] = []
+  screen.motion = (_, m) => hints.push(m.glyphs)
+  try {
+    await write('\x1b[?1049h\x1b[H✻ Puzzling...\x1b[4;3H')
+    await Bun.sleep(70)
+    // Leave the initial snapshot outstanding for more than two cycles.
+    for (const [i,glyph] of [...'✽✶✻✽✶✻✽'].entries()) {
+      await write('\x1b[H' + glyph + '\x1b[4;3H')
+      // ACK midway through the last tick. Keep the source at 10 Hz.
+      await Bun.sleep(i === 6 ? 45 : 100)
+    }
+    expect(frames.length).toBe(1)
+    screen.ack(1)
+    await Bun.sleep(55)
+    expect(hints).toEqual(['✶✻✽'])
+    screen.ack(2)
+    await write('\x1b[H✶\x1b[4;3H')
+    await Bun.sleep(80)
+    expect(frames.length).toBe(2)
+    screen['interval'] = 250
+    screen.interact()
+    await write('wait')
+    await Bun.sleep(50)
+    expect(frames.at(-1)?.ansi).toContain('wait')
+    expect(frames.map(p=>p.ansi).join('')).toContain('✶')
+  } finally { screen.dispose() }
+})
+
+test('buffer pressure coalesces 50 updates until drain and slow ACK reserves an echo slot', async () => {
+  const {frames, screen, write} = fixture()
+  let buffered = true
+  screen.buffered = () => buffered
+  try {
+    await write('\x1b[?1049hstart')
+    await Bun.sleep(35)
+    for (let i = 0; i < 50; i++) await write('\x1b[Htick-' + i)
+    await Bun.sleep(35)
+    expect(frames.length).toBe(1)
+    buffered = false
+    screen.drain()
+    await Bun.sleep(40)
+    expect(frames.length).toBe(2)
+    expect(frames[1]?.ansi).toContain('49')
+    await Bun.sleep(210)
+    screen.ack(2)
+    await write('\x1b[Hbusy')
+    await Bun.sleep(80)
+    await write('\x1b[Hnext')
+    await Bun.sleep(80)
+    expect(frames.length).toBe(3)
+    screen.interact()
+    await write('\x1b[Hecho')
+    await Bun.sleep(40)
+    expect(frames.length).toBe(4)
+    expect(frames[3]?.ansi).toContain('echo')
+  } finally { screen.dispose() }
+})
+
+test('paint ticket binds once and a dropped send recovers without aborting the primary', async () => {
+  const {PaintLane, bindPaint} = await import('../src/paint-lane.ts')
+  let recovered = 0, rejected = 0
+  const lane = new PaintLane(() => recovered++, () => {})
+  const ticket = lane.offer()
+  const ws = {sendBinary: () => 0, close() { throw Error('gone') }} as unknown as ServerWebSocket<unknown>
+  const other = {close() { rejected++ }} as unknown as ServerWebSocket<unknown>
+  try {
+    expect(bindPaint(ws, ticket)).toBeDefined()
+    expect(bindPaint(other, ticket)).toBeUndefined()
+    expect(rejected).toBe(1)
+    expect(lane.send(1, new Uint8Array(), 1)).toBe(false)
+    expect(lane.send(2, new Uint8Array(), 0)).toBe(true)
+    await Promise.resolve()
+    expect(recovered).toBe(1)
+    expect(lane.supersede()).toEqual([2])
+    expect(lane.send(3, new Uint8Array(), 0)).toBe(false)
+  } finally { lane.close() }
+})
+
+test('primary snapshot overtakes a blocked side inflater and discards stale patches', async () => {
+  const vm = await import('node:vm')
+  const sockets: Socket[] = []
+  const writes: number[] = []
+  const sent: string[] = []
+  let finish!: (bytes: ArrayBuffer) => void
+  const blocked = new Promise<ArrayBuffer>(resolve => { finish = resolve })
+  class Socket {
+    static OPEN = 1
+    readyState = 1
+    listeners = new Map<string, (ev: {data: unknown}) => void>()
+    constructor() { sockets.push(this) }
+    addEventListener(name: string, fn: (ev: {data: unknown}) => void) { this.listeners.set(name, fn) }
+    send(text: string) { sent.push(text) }
+    close() { this.readyState = 3 }
+    message(data: unknown) { this.listeners.get('message')!({data}) }
+  }
+  const ctx = {window: {} as any, location: {protocol: 'https:', host: 'example.org'},
+    document: {hasFocus: () => true}, setTimeout, clearTimeout, URL, URLSearchParams, WebSocket: Socket,
+    Blob, Response: class { arrayBuffer() { return blocked } }, DecompressionStream, clearInterval,
+    ArrayBuffer, Uint8Array, DataView}
+  vm.runInNewContext(await Bun.file(import.meta.dir + '/../../web/term.js').text(), ctx)
+  const ctrl = Object.assign(Object.create(ctx.window.ReflexTerminal.prototype), {
+    pane: 't1', getToken: () => '', getStreamMode: () => 'split', onConnectionChange() {},
+    computeFittedGrid: () => ({cols: 40, rows: 6}), _nerdFontRequested: true,
+    term: {write(bytes: Uint8Array, cb?: () => void) { writes.push(...bytes); cb?.() }}
+  })
+  ctrl._connect()
+  const main = sockets[0]!
+  main.message('{"type":"stream","version":1}')
+  main.message(Uint8Array.of(1,1,0,0,0,0,0,0,0,41).buffer)
+  main.message('{"type":"paint","ticket":"example"}')
+  const side = sockets[1]!
+  side.message(Uint8Array.of(130,2,0,0,0,1,0,0,0,...Bun.gzipSync(Uint8Array.of(42))).buffer)
+  await Bun.sleep(5)
+  main.message(Uint8Array.of(1,3,0,0,0,0,0,0,0,43).buffer)
+  expect(writes).toEqual([41,43])
+  finish(Uint8Array.of(42).buffer)
+  side.message(Uint8Array.of(2,4,0,0,0,2,0,0,0,44).buffer)
+  await Bun.sleep(20)
+  expect(writes).toEqual([41,43])
+  expect(sent.some(m => m.includes('resync'))).toBe(false)
+  expect(sent.at(-1)).toBe('{"type":"applied","id":3}')
+  ctrl._closePaint()
+  expect(side.readyState).toBe(3)
+})
+
+test('one repair converges from every side prefix including reverted rows and modes', async () => {
+  const frames: {bytes: Uint8Array, repair: boolean, full: boolean}[] = []
+  let side = false
+  const screen = new ScreenStream(40, 6,
+    (bytes, full, _, repair) => frames.push({bytes, full, repair}), () => {}, () => {})
+  screen.splitPending = () => side
+  const emit = async (s: string) => {
+    await new Promise<void>(done => screen.write(new TextEncoder().encode(s), done))
+    await Bun.sleep(45)
+  }
+  try {
+    await emit('\x1b[?1049h\x1b[Hstart\x1b[5;1Hunchanged\x1b[4;1H$ ')
+    screen.ack(1)
+    side = true
+    await emit('\x1b[H\x1b[31m界red\x1b[m\x1b[?25l\x1b[?2004h')
+    await emit('\x1b[2;1H\x1b[44msecond\x1b[m')
+    await emit('\x1b[Hstart\x1b[?25h\x1b[?2004l')
+    expect(frames.length).toBe(4)
+    screen.visibility('hidden')
+    await emit('\x1b[4;3Hwait')
+    screen.resync(true)
+    screen.visibility('visible')
+    await Bun.sleep(50)
+    const repair = frames[4]!
+    expect(repair.repair).toBe(true)
+    expect(repair.full).toBe(false)
+    expect(new TextDecoder().decode(repair.bytes)).not.toContain('unchanged')
+    for (let count = 1; count <= 4; count++) {
+      const viewer = new Terminal({cols: 40, rows: 6, allowProposedApi: true})
+      try {
+        for (const f of [...frames.slice(0, count), repair]) {
+          await new Promise<void>(done => viewer.write(f.bytes, done))
+        }
+        const buf = viewer.buffer.active
+        expect(buf.getLine(0)?.translateToString(true)).toBe('start')
+        expect(buf.getLine(1)?.translateToString(true)).toBe('second')
+        expect(buf.getLine(1)?.getCell(0)?.getBgColor()).toBe(4)
+        expect(buf.getLine(3)?.translateToString(true)).toBe('$ wait')
+        expect(buf.getLine(4)?.translateToString(true)).toBe('unchanged')
+        expect([buf.cursorX,buf.cursorY]).toEqual([6,3])
+        expect(viewer.modes.bracketedPasteMode).toBe(false)
+      } finally { viewer.dispose() }
+    }
+    expect(screen.ack(4)).toBe(false)
+    expect(screen.ack(5)).toBe(true)
+    await emit('\x1b[H' + 'a'.repeat(45))
+    screen.resync(true)
+    await Bun.sleep(45)
+    expect(frames.at(-1)?.full).toBe(true)
+    expect(frames.at(-1)?.repair).toBe(false)
+  } finally { screen.dispose() }
+})
+
+test('Auto probes with one patch, then caps unacknowledged wire bytes and retires stalled sockets', async () => {
+  const {PaintLane, bindPaint} = await import('../src/paint-lane.ts')
+  const lane = new PaintLane(() => {}, () => {})
+  let stopped = 0
+  const ws = {sendBinary: () => 1, getBufferedAmount: () => 0, terminate() { stopped++ }} as unknown as ServerWebSocket<unknown>
+  try {
+    expect(bindPaint(ws,lane.offer())).toBeDefined()
+    lane.send(1,new Uint8Array(30),0)
+    expect(lane.buffered).toBe(true)
+    lane.ack(1)
+    lane.send(2,new Uint8Array(512),0)
+    expect(lane.buffered).toBe(false)
+    lane.send(3,new Uint8Array(512),1)
+    expect(lane.buffered).toBe(true)
+    lane.ack(2)
+    await Bun.sleep(35)
+    expect(lane.buffered).toBe(true)
+    expect(lane.supersede()).toEqual([3])
+    expect(stopped).toBe(1)
+    expect(lane.send(4,new Uint8Array(30),0)).toBe(false)
+  } finally { lane.close() }
+})
+
+test('after input a cosmetic tick cannot take the last slow-link echo slot', async () => {
+  const {screen,frames,write} = fixture()
+  try {
+    await write('\x1b[?1049h\x1b[H✻\x1b[4;1H$ ')
+    await Bun.sleep(255)
+    screen.ack(1)
+    expect(screen.slowLink).toBe(true)
+    await write('\x1b[H✽\x1b[4;3H')
+    await Bun.sleep(65)
+    expect(frames.length).toBe(2)
+    screen.interact()
+    await write('\x1b[H✶\x1b[4;3H')
+    await Bun.sleep(45)
+    expect(frames.length).toBe(2)
+    await write('wait')
+    await Bun.sleep(45)
+    expect(frames.length).toBe(3)
+    expect(frames[2]?.ansi).toContain('wait')
+    expect(frames[2]?.ansi).toContain('✶')
+  } finally { screen.dispose() }
+})
+
+test('explicit resync upgrades an outstanding repair exactly once', async () => {
+  const {screen,frames,write} = fixture()
+  try {
+    await write('\x1b[?1049hfirst')
+    await Bun.sleep(50)
+    screen.ack(1)
+    screen.splitPending = () => true
+    await write(' next')
+    await Bun.sleep(50)
+    screen.resync(true)
+    await Bun.sleep(50)
+    expect(frames[2]?.full).toBe(false)
+    screen.resync()
+    screen.resync()
+    await Bun.sleep(50)
+    expect(frames.length).toBe(4)
+    expect(frames[3]?.full).toBe(true)
+    expect(screen.ack(3)).toBe(false)
+    expect(screen.ack(4)).toBe(true)
+  } finally { screen.dispose() }
+})
+
+test('datagram recovery waits behind large streams, resets on progress and retires repeated loss', async () => {
+  const {PaintLane, bindPaint} = await import('../src/paint-lane.ts')
+  let stopped = 0
+  const ws = {sendBinary: () => 1, getBufferedAmount: () => 0, terminate() { stopped++ }} as unknown as ServerWebSocket<unknown>
+  const lane = new PaintLane(() => {}, () => {})
+  try {
+    expect(bindPaint(ws,'h3:' + lane.offer())).toBeDefined()
+    for (let id = 1; id <= 7; id++) {
+      expect(lane.send(id, new Uint8Array(id === 2 ? 1001 : 45), 0)).toBe(true)
+      if (id === 2) expect(lane.buffered).toBe(true)
+      if (id === 1 || id === 4) lane.ack(id)
+      else lane.supersede()
+      expect(stopped).toBe(id === 7 ? 1 : 0)
+    }
+  } finally { lane.close() }
+})
+
+test('native observer cannot claim size, send raw input, keys or terminal replies', async () => {
+  const attaches: boolean[] = []
+  const writes: number[] = []
+  const core = {
+    _send(_: number, kind: number) { writes.push(kind) },
+    _forget() {},
+    async attach(_: string, c: number, r: number, options: {observe: boolean}) {
+      expect([c,r]).toEqual([40,12])
+      attaches.push(options.observe)
+      const channel = new CoreChannel(core as unknown as CoreStreamClient)
+      channel.channel = 1
+      return channel
+    }
+  }
+  const session = new TermWsSession({sendText() {}} as unknown as ServerWebSocket<unknown>,'t1',40,12,{
+    observerOnly:true,stream:'screen-v1',coreSock:'',herdrSock:'',machinesDir:'',linkSock:'',
+    coreStream:core as unknown as CoreStreamClient,noteAction(){ throw Error('observer action') }
+  })
+  try {
+    await session.start()
+    for (const type of ['take','resize','release','input','query-reply','keys','scroll','display']) {
+      await session.onMessage(JSON.stringify({type,cols:88,rows:30,data:'a',key:'enter'}))
+    }
+    await session.onMessage(Uint8Array.of(65))
+    expect(attaches).toEqual([true])
+    expect(writes).toEqual([])
+  } finally { session.close() }
+})

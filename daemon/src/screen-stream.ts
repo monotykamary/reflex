@@ -1,7 +1,8 @@
 // Read-only alternate screens. The PTY still has exactly one query responder.
 // Only the latest parsed grid is sampled. Never skip bytes on the parser side.
 import {Terminal, type IBufferCell} from '@xterm/headless'
-import {syncStart, bypassParser, schedulePaint} from './stream-policy.ts'
+import {isSpinnerCell, Spinner, type Motion} from './spinner.ts'
+import {echoReserve, repairAllowed, paintBlocked, deferSpinner, syncStart, bypassParser, schedulePaint} from './stream-policy.ts'
 import {Utf8Boundary} from './utf8-boundary.ts'
 import {Unicode11Addon} from '@xterm/addon-unicode11'
 
@@ -363,11 +364,46 @@ export class ScreenSource {
 
 export class ScreenStream {
   private last?: Grid
+  private readonly spinner = new Spinner()
+  private observed?: Grid
+  private updatedAt = 0
+  private checkpoint?: ReturnType<typeof setTimeout>
+  motion?: (id: number, hint: Motion) => void
+
+  buffered?: () => boolean
+  splitPending?: () => boolean
+  private readonly sizes = new Map<number, number>()
+  // Remember only which rows could differ at each unacknowledged
+  // side base. A missed A → B → A change still requires repainting A.
+  private readonly touched = new Map<number, number[]>()
+  private repairRows?: Set<number>
+  private slow = false
+
+  get slowLink() { return this.slow }
+  drain() { this.rearm() }
+
+  private interactiveUntil = 0
+  private awaitingInputUpdate = false
+
+  interact() {
+    this.resetMotion()
+    this.interactiveUntil = performance.now() + 300
+    this.awaitingInputUpdate = true
+    this.rearm()
+  }
+
+  private resetMotion() {
+    clearTimeout(this.checkpoint)
+    this.checkpoint = undefined
+    this.observed = undefined
+    this.spinner.reset()
+  }
   private dirty = false
   private waitingForSync = false
   private timer?: ReturnType<typeof setTimeout>
   private readonly pending = new Map<number, number>()
   private recovering = false
+  private repairing = false
   private sentAt = 0
   private interval = 1000 / 60
   private view: View = 'visible'
@@ -375,7 +411,7 @@ export class ScreenStream {
   private readonly subscriber: Subscriber
 
   constructor(cols: number, rows: number,
-    private readonly send: (bytes: Uint8Array, full: boolean) => number,
+    private readonly send: (bytes: Uint8Array, full: boolean, final: boolean, repair: boolean) => number,
     raw: Subscriber['raw'], fallback: Subscriber['fallback'],
     readonly source = new ScreenSource(cols, rows),
     close: Subscriber['close'] = () => {}) {
@@ -383,16 +419,26 @@ export class ScreenStream {
       // DATA and CLOSE can arrive together before the display timer fires.
       // Flush a complete final grid, never a partial synchronized redraw.
       clearTimeout(this.timer)
-      if (!this.disposed && this.dirty && this.source.snapshot()) this.paint()
+      // A close on the primary socket can overtake the final side paint.
+      if (this.splitPending?.()) {
+        this.last = undefined
+        this.repairRows = undefined
+        this.dirty = true
+      }
+      if (!this.disposed && this.dirty && this.source.snapshot()) this.paint(true)
       close(reason)
     }, update: () => {
+      const afterInput = this.awaitingInputUpdate
+      this.awaitingInputUpdate = false
+      this.updatedAt = performance.now()
       this.dirty = true
       // If a scheduled paint met an open synchronized update, capture
       // its completion before the next redraw can erase the grid.
       if (this.waitingForSync && !source.syncDelay) {
         clearTimeout(this.timer)
         this.paint()
-      } else this.schedule()
+      } else if (afterInput) this.rearm()
+      else this.schedule()
     }}
     source.viewers.add(this.subscriber)
     if (source.ready) this.subscriber.update()
@@ -401,6 +447,7 @@ export class ScreenStream {
   write(bytes: Uint8Array, done: () => void) { this.source.write(bytes, done) }
 
   visibility(view: View) {
+    this.resetMotion()
     this.view = view
     this.rearm()
   }
@@ -409,23 +456,37 @@ export class ScreenStream {
     const sent = this.pending.get(id)
     if (sent === undefined) return false
     this.recovering = false
+    this.repairing = false
     for (const current of this.pending.keys()) {
       this.pending.delete(current)
+      this.sizes.delete(current)
+      this.touched.delete(current)
       if (current === id) break
     }
     // Ordered WebSocket writes allow a chain of up to six deltas. Pace
     // against measured parser RTT without waiting a full RTT per frame.
-    const target = Math.min(250, Math.max(1000 / 60, (performance.now() - sent) / 5))
+    const rtt = performance.now() - sent
+    this.slow = rtt >= 200 || (this.slow && rtt > 120)
+    const target = Math.min(250, Math.max(1000 / 60, rtt / 5))
     this.interval += (target - this.interval) * 0.25
     this.rearm()
     return true
   }
 
-  resync() {
-    if (!this.source.ready || this.recovering) return
+  resync(allowRepair = false) {
+    // A client reporting a missing base needs a full snapshot even if
+    // an optional repair is already in flight. Allow one upgrade only.
+    if (!this.source.ready || (this.recovering && (allowRepair || !this.repairing))) return
+    this.resetMotion()
     this.recovering = true
+    const eligible = repairAllowed(allowRepair, this.pending.size > 0 && !!this.splitPending?.(),
+      this.touched.size === this.pending.size, !this.last || this.last.wrapped.some(Boolean))
+    this.repairing = eligible.repair
+    this.repairRows = eligible.repair ? new Set([...this.touched.values()].flat()) : undefined
     this.pending.clear()
-    this.last = undefined
+    this.sizes.clear()
+    this.touched.clear()
+    if (!this.repairRows) this.last = undefined
     this.dirty = true
     this.rearm()
   }
@@ -440,8 +501,15 @@ export class ScreenStream {
   private schedule() {
     // After resync only the replacement snapshot may be in flight. The
     // session watchdog disconnects a visible client if it never answers.
+    let bytes = 0
+    for (const size of this.sizes.values()) bytes += size
+    // Keep one extra slot for an echo on a slow but writable primary.
+    const {reserve} = echoReserve(!this.awaitingInputUpdate, performance.now() < this.interactiveUntil,
+      this.pending.size === 1, !!this.splitPending?.())
+    const blocked = paintBlocked(this.pending.size > 0, this.pending.size >= 6,
+      this.slow && !reserve, !!this.buffered?.(), bytes >= 8192).blocked
     const plan = schedulePaint(!this.disposed && this.source.ready, this.dirty, !!this.timer,
-      this.view === 'hidden', this.pending.size >= 6, this.recovering, this.pending.size > 0)
+      this.view === 'hidden', blocked, this.recovering, this.pending.size > 0)
     if (plan.watchdog) {
       const oldest = this.pending.values().next().value!
       this.timer = setTimeout(() => {
@@ -452,10 +520,12 @@ export class ScreenStream {
     }
     if (!plan.paint) return
     const delay = this.view === 'thumbnail' ? 333 : this.view === 'background' ? 67 : 0
-    this.timer = setTimeout(() => this.paint(), Math.max(0, this.sentAt + Math.max(delay, this.interval) - performance.now()))
+    const now = performance.now()
+    const pace = this.recovering || now < this.interactiveUntil ? 0 : Math.max(delay, this.interval)
+    this.timer = setTimeout(() => this.paint(), Math.max(0, this.sentAt + pace - now))
   }
 
-  private paint() {
+  private paint(final = false) {
     this.timer = undefined
     if (this.disposed || !this.source.ready) return
     const grid = this.source.snapshot()
@@ -465,19 +535,84 @@ export class ScreenStream {
       return
     }
     this.dirty = false
-    const changes = encodeRows(grid, this.last, this.source.term.cols)
-    const modes = this.last?.modes === grid.modes ? '' : grid.modes
+    const previous = this.last
+    let repair = this.repairRows
+    this.repairRows = undefined
+    if (repair && grid.wrapped.some(Boolean)) {
+      repair = undefined
+      this.repairing = false
+      this.last = undefined
+    }
+    let changes = ''
+    if (repair && previous) {
+      changes = '\x1b[m'
+      // Every changed row is cleared and written from column zero.
+      // No sparse patch may assume which prefix reached the browser.
+      for (let y = 0; y < grid.rows.length; y++) {
+        const row = grid.rows[y]!
+        if (repair.has(y) || previous.rows[y] !== row) {
+          changes += cup(y) + '\x1b[K' + compressRuns(row) + (row.includes('\x1b') ? '\x1b[m' : '')
+        }
+      }
+    } else changes = encodeRows(grid, this.last, this.source.term.cols)
+    const modes = !repair && this.last?.modes === grid.modes ? '' : grid.modes
+    const now = performance.now()
+    const priority = now < this.interactiveUntil
+    // Learn from source revisions even when an ACK stalls or the spinner
+    // wraps to the last transmitted glyph. ACKs and checkpoints are not ticks.
+    const prev = this.observed ?? this.last
+    if (grid !== prev) {
+      const tick = prev === this.last ? changes : encodeRows(grid, prev, this.source.term.cols)
+      if (tick || prev?.modes !== grid.modes || prev?.cursor !== grid.cursor) {
+        this.spinner.sample(!priority && prev?.cursor === grid.cursor && prev.modes === grid.modes ? tick : '', this.updatedAt)
+      }
+      this.observed = grid
+    }
     if (!changes && !modes && grid.cursor === this.last?.cursor) return
+    const cosmetic = !modes && this.last?.cursor === grid.cursor &&
+      (priority ? isSpinnerCell(changes) : this.spinner.matches(changes))
+    if (cosmetic && !priority && !final && now < this.spinner.until) {
+      // This timer is separate from the display timer. Other changes must
+      // always be allowed to interrupt local playback immediately.
+      this.dirty = true
+      this.checkpoint ??= setTimeout(() => {
+        this.checkpoint = undefined
+        this.rearm()
+      }, Math.ceil(this.spinner.until - now))
+      return
+    }
+    clearTimeout(this.checkpoint)
+    this.checkpoint = undefined
+    if (deferSpinner(cosmetic, this.pending.size > 0, this.recovering, final).hold) {
+      // A single outstanding paint is enough. Retain the newest grid and
+      // re-evaluate on ACK or the next write (including input echoes).
+      this.dirty = true
+      return
+    }
     const full = !this.last
     const ansi = (full ? '\x18\x1bc\x1b[?1049h' : '') + '\x1b[?2026h' + changes + grid.cursor + modes + '\x1b[?2026l'
     this.last = grid
     this.sentAt = performance.now()
-    this.pending.set(this.send(new TextEncoder().encode(ansi), full), this.sentAt)
+    const payload = new TextEncoder().encode(ansi)
+    const id = this.send(payload, full, final, !!repair)
+    if (!id || this.disposed) return
+    this.sizes.set(id, payload.length + 9)
+    this.pending.set(id, this.sentAt)
+    if (this.splitPending?.() && previous && !previous.wrapped.some(Boolean) && !grid.wrapped.some(Boolean)) {
+      const rows: number[] = []
+      for (let y = 0; y < grid.rows.length; y++) if (previous.rows[y] !== grid.rows[y]) rows.push(y)
+      this.touched.set(id, rows)
+    }
+    if (!final && !priority && cosmetic && this.motion && this.view === 'visible' && id) {
+      const hint = this.spinner.learn(now)
+      if (hint) this.motion(id, hint)
+    }
   }
 
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.resetMotion()
     clearTimeout(this.timer)
     this.source.remove(this.subscriber)
   }

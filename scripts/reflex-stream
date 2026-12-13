@@ -4,8 +4,12 @@
 RS2 records are a big-endian uint32 length (high bit = DEFLATE), then
 that many bytes. Each compressed block includes a 4-byte channel number.
 A D record copies the unchanged prefix and suffix of an ANSI redraw.
+Tiny complete ANSI frames can also use a single-byte slot tag (see tiny).
 Only terminal DATA may refer to a previous block, never control or files.
 """
+import os
+import re
+from pathlib import Path
 import base64
 import signal
 import shlex
@@ -46,6 +50,10 @@ retry = {}
 raw = bytearray()
 
 def flush_raw():
+    while len(raw) > 65536:
+        out.write(struct.pack('>I', 65536))
+        out.write(raw[:65536])
+        del raw[:65536]
     if raw:
         out.write(struct.pack('>I', len(raw)))
         out.write(raw)
@@ -104,10 +112,61 @@ def record(data, channel=0):
             return
     raw.extend(data)
 
+# Raw and compressed lengths start with 00 and 80 respectively. Reserve
+# 20..3f for a complete frame, 40..5f for exact replay and 60..7f for a
+# short edit. Each entry includes the hc channel. Never wait for a read or
+# omit a DATA frame: both would interfere with input and byte credit.
+# Only tiny ANSI animation candidates. Keep distinct LRU histories per
+# terminal, borrowing from the largest cache first when all slots are used.
+slots = {}
+owners = {}
+glyphs = tuple(g.encode() for g in '✻✽✶✳✢✣⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏')
+
+def tiny(ch, data):
+    if b'\x1b[' not in data or not any(g in data for g in glyphs):
+        record(struct.pack('<IBI', ch, 0, len(data)) + data)
+        return
+    flush_raw()
+    cache = owners.setdefault(ch, {})
+    if data in cache:
+        hit = cache.pop(data)
+        cache[data] = hit
+        out.write(bytes([0x40 + hit]))
+        return
+    if len(cache) >= 10 or len(slots) == 32:
+        victim = cache if len(cache) >= 10 else max(owners.values(), key=len)
+        slot = victim[next(iter(victim))]
+    else:
+        slot = next(i for i in range(32) if i not in slots)
+    encoded = struct.pack('>BIB', 0x20+slot, ch, len(data)) + data
+    for prev, base in reversed(cache.items()):
+        # Common prefix and suffix around a changed glyph or counter.
+        limit = min(len(prev), len(data))
+        first = 0
+        while first < limit and data[first] == prev[first]:
+            first += 1
+        suffix = 0
+        while suffix < limit-first and data[-1-suffix] == prev[-1-suffix]:
+            suffix += 1
+        change = data[first:len(data)-suffix]
+        if len(change) <= 16 and len(change)+5 < len(encoded):
+            encoded = bytes([0x60+slot, base, first, suffix, len(change)]) + change
+            if len(change) <= 1:
+                break
+    out.write(encoded)
+    if slot in slots:
+        old, value = slots[slot]
+        del owners[old][value]
+    slots[slot] = (ch,data)
+    cache[data] = slot
+
 def forget(channel):
     terminals.discard(channel)
     retry.pop(channel, None)
-    if history.pop(channel, None) is not None:
+    cached = owners.pop(channel, {})
+    for slot in cached.values():
+        del slots[slot]
+    if history.pop(channel, None) is not None or cached:
         flush_raw()
         out.write(struct.pack('>II', 0x80000004, channel))
 
@@ -122,11 +181,12 @@ def result(data):
 # Only classify channels positively identified by an attach reply.
 hello = bytearray()
 header = bytearray()
+small = None
 reply = None
 remaining = 0
 passthrough = False
 def encode(data):
-    global hello, remaining, reply, channel, kind, passthrough
+    global hello, remaining, reply, channel, kind, passthrough, small
     pos = 0
     if hello is not None:
         nl = data.find(b'\n')
@@ -144,10 +204,15 @@ def encode(data):
             chunk = data[pos:pos+9-len(header)]
             header.extend(chunk)
             pos += len(chunk)
-            record(chunk)
             if len(header) < 9:
                 return
             channel, kind, remaining = struct.unpack('<IBI', header)
+            # hc consumes whole frames. Hold at most 9 + 255 bytes for a
+            # candidate, never wait for another frame, flush fragments at EOF.
+            if kind == 0 and channel in terminals and 12 <= remaining <= 255:
+                small = bytearray()
+            else:
+                record(header)
             header.clear()
             if kind == 2:
                 forget(channel)
@@ -157,6 +222,12 @@ def encode(data):
         chunk = data[pos:pos+remaining]
         pos += len(chunk)
         remaining -= len(chunk)
+        if small is not None:
+            small.extend(chunk)
+            if not remaining:
+                tiny(channel, bytes(small))
+                small = None
+            continue
         record(chunk, channel if kind == 0 and channel in terminals else 0)
         if reply is not None:
             reply.extend(chunk)
@@ -183,6 +254,10 @@ try:
         encode(data)
         flush_raw()
         out.flush()
+    if small is not None:
+        record(struct.pack('<IBI', channel, kind, len(small)+remaining) + small)
+    record(header)
+    flush_raw()
     out.write(bytes(4))
     out.flush()
     sys.exit(p.wait())
@@ -207,8 +282,31 @@ def read_exact(source, size):
 
 def decode(source, output):
     history = {}
+    slots = {}
     while True:
-        word, = struct.unpack('>I', read_exact(source, 4))
+        tag = read_exact(source, 1)[0]
+        if 0x20 <= tag < 0x80:
+            slot = tag & 31
+            if tag < 0x40:
+                channel, size = struct.unpack('>IB', read_exact(source, 5))
+                payload = read_exact(source, size)
+            else:
+                base = slot if tag < 0x60 else read_exact(source, 1)[0]
+                if base not in slots:
+                    raise ValueError('missing tiny frame')
+                channel, payload = slots[base]
+                if tag >= 0x60:
+                    first, suffix, count = read_exact(source, 3)
+                    if first+suffix > len(payload) or count > 16:
+                        raise ValueError('bad tiny edit')
+                    payload = payload[:first] + read_exact(source, count) + payload[len(payload)-suffix:]
+            if not channel or not 12 <= len(payload) <= 255:
+                raise ValueError('invalid tiny frame')
+            slots[slot] = (channel, payload)
+            output.write(struct.pack('<IBI', channel, 0, len(payload)) + payload)
+            output.flush()
+            continue
+        word, = struct.unpack('>I', bytes([tag]) + read_exact(source, 3))
         if word == 0:
             return
         size = word & 0x7fffffff
@@ -216,14 +314,19 @@ def decode(source, output):
             raise ValueError('invalid record length')
         data = read_exact(source, size)
         if word >> 31:
+            if size < 4:
+                raise ValueError('short channel record')
             channel, = struct.unpack('>I', data[:4])
             if size == 4:
                 history.pop(channel, None)
+                slots = {i: entry for i,entry in slots.items() if entry[0] != channel}
                 continue
             if channel not in history and len(history) >= 64:
                 raise ValueError('too many dictionaries')
             base = history.get(channel, b'')
             if data[4:5] == b'D':
+                if size < 13:
+                    raise ValueError('short repaint')
                 prefix, suffix, check = struct.unpack('>HHI', data[5:13])
                 if not base or prefix + suffix > len(base) or len(data) > 29:
                     raise ValueError('invalid repaint range')
@@ -283,12 +386,58 @@ def stop(signum, frame):
     raise SystemExit(128 + signum)
 
 
+def direct(transport, command):
+    provider = Path(transport[0]).name
+    if provider in ('boat', 'instabox') and transport[1:2] == ['ssh'] and len(transport) >= 3:
+        target = provider + '-' + transport[2]
+    elif provider == 'ssh':
+        target = transport[-1]
+    else:
+        return None
+    if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,199}', target):
+        return None
+    root = Path(os.getenv('REFLEX_LINK_DIR') or Path.home() / '.reflex/link')
+    if not (root / 'routes' / (target + '.json')).is_file():
+        return None
+    # hc can retry the Windows probe after a rejected Unix connection.
+    if command.startswith('cmd /d /c'):
+        return 1
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return None
+    prefix = ('p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; '
+              '[ -x "$p" ] || { echo "herdr-core is not installed here" >&2; exit 127; }; ')
+    if len(args) != 3 or args[:2] != ['sh', '-c'] or not args[2].startswith(prefix):
+        return None
+    match = re.fullmatch(r'(?:HC_SESSION=([a-zA-Z0-9_.-]+) )?exec "\$p" connect', args[2][len(prefix):])
+    if not match:
+        return None
+    helper = os.getenv('REFLEX_LINK_BIN', str(Path(__file__).resolve().with_name('reflex-link')))
+    try:
+        proc = subprocess.Popen([helper, 'dial', target] + ([match[1]] if match[1] else []))
+    except (FileNotFoundError, PermissionError):
+        return None
+    try:
+        status = proc.wait()
+        return None if status == 75 else status
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         sys.exit('usage: reflex-stream TRANSPORT [ARG ...] REMOTE-COMMAND')
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     try:
-        sys.exit(relay(sys.argv[1:-1], sys.argv[-1]))
+        status = direct(sys.argv[1:-1], sys.argv[-1])
+        sys.exit(relay(sys.argv[1:-1], sys.argv[-1]) if status is None else status)
     except (OSError, ValueError, struct.error, zlib.error) as error:
         sys.exit('reflex-stream: ' + str(error))

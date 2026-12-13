@@ -1,5 +1,5 @@
 import {bool, fun, nat, rule, when} from 'gdp-wired'
-import {bypassParser, preferBytes, schedulePaint, syncStart} from '../src/stream-policy.ts'
+import {keepQuic, echoReserve, repairAllowed, sideRoute, sidePressure, paintBlocked, deferSpinner, bypassParser, preferBytes, schedulePaint, syncStart} from '../src/stream-policy.ts'
 import type {Entry} from './kit.ts'
 
 const area = 'Terminal streaming'
@@ -48,7 +48,125 @@ const cost = costRule()
 const waitForSamples = (r: typeof cost) => r.law('short bursts cannot cause a reattach',
   ({samples}) => [samples.lt(120)], ({switchToBytes}) => switchToBytes.not())
 
+const motionRule = (stall = false) => fun('spinner delivery')
+  .inputs({cosmetic: bool, outstanding: bool, replay: bool, final: bool})
+  .returns(({cosmetic,outstanding,replay,final}) => ({
+    hold: stall ? outstanding : cosmetic.and(outstanding).and(replay.or(final).not())
+  }))
+const motion = motionRule()
+const urgent = (r: typeof motion) => r.law('input, replay and final output bypass animation waits',
+  ({cosmetic,replay,final}) => [cosmetic.not().or(replay).or(final)], ({hold}) => hold.not())
+
+const pressureRule = (ignoreDrain = false) => fun('observer pressure')
+  .inputs({outstanding: bool, full: bool, slow: bool, buffered: bool, overBudget: bool})
+  .returns(({outstanding,full,slow,buffered,overBudget}) => ({
+    blocked: outstanding.and(full.or(slow).or(overBudget).or(ignoreDrain ? full : buffered))
+  }))
+const pressure = pressureRule()
+const drain = (p: typeof pressure) => p.law('wait for drain behind buffered paints',
+  ({outstanding,buffered}) => [outstanding,buffered], ({blocked}) => blocked)
+
+const routing = (cross = false) => fun('side delivery')
+  .inputs({bound: bool, primaryPending: bool, sidePending: bool, priority: bool})
+  .returns(({bound, primaryPending, sidePending, priority}) => ({
+    side: bound.and(cross ? bound : primaryPending.not()).and(sidePending.or(priority.not()))
+  }))
+const lane = routing()
+const ordered = (r: typeof lane) => r.law('primary dependencies cannot cross sockets',
+  ({primaryPending}) => [primaryPending], ({side}) => side.not())
+
+const budgetRule = (ignore = false) => fun('side window')
+  .inputs({outstanding: bool, fast: bool, aged: bool, large: bool, full: bool, priority: bool, buffered: bool})
+  .returns(({outstanding,fast,aged,large,full,priority,buffered}) => ({
+    pause: outstanding.and(fast.not().or(aged).or(ignore ? full : large).or(full).or(priority).or(buffered))
+  }))
+const budget = budgetRule()
+const capped = (r: typeof budget) => r.law('stop at the shared byte limit',
+  ({outstanding,large}) => [outstanding,large], ({pause}) => pause)
+
+const repairRule = (unsafe = false) => fun('row repair')
+  .inputs({negotiated: bool, pending: bool, covered: bool, wrapped: bool})
+  .returns(({negotiated,pending,covered,wrapped}) => ({
+    repair: negotiated.and(pending).and(unsafe ? pending : covered).and(wrapped.not())
+  }))
+const repair = repairRule()
+const complete = (r: typeof repair) => r.law('unknown intermediate rows require a full snapshot',
+  ({covered}) => [covered.not()], ({repair}) => repair.not())
+
+const reserveRule = (stale = false) => fun('interactive reserve')
+  .inputs({fresh: bool, interactive: bool, one: bool, side: bool})
+  .returns(({fresh,interactive,one,side}) => ({
+    reserve: interactive.and(stale ? interactive : fresh).and(one).and(side.not())
+  }))
+const slot = reserveRule()
+const freshOnly = (r: typeof slot) => r.law('pre-input grid cannot consume echo reserve',
+  ({fresh}) => [fresh.not()], ({reserve}) => reserve.not())
+
+const retryRule = (forever = false) => fun('QUIC recovery')
+  .inputs({datagrams: bool, connected: bool, buffered: bool, exhausted: bool})
+  .returns(({datagrams,connected,buffered,exhausted}) => ({
+    keep: datagrams.and(connected).and(buffered.not()).and(forever ? connected : exhausted.not())
+  }))
+const retry = retryRule()
+const finite = (r: typeof retry) => r.law('repeated losses retire the side lane',
+  ({exhausted}) => [exhausted], ({keep}) => keep.not())
+
 export const entries: Entry[] = [
+  {area, decisions: [finite(retry),
+    retry.law('only a writable datagram lane can survive repair', ({datagrams,connected,buffered}) =>
+      [datagrams.not().or(connected.not()).or(buffered)], ({keep}) => keep.not()),
+    retry.law('isolated loss permits another attempt', ({datagrams,connected,buffered,exhausted}) =>
+      [datagrams,connected,buffered.not(),exhausted.not()], ({keep}) => keep)],
+    broken: [{what: 'retry forever on a dead link', decision: finite(retryRule(true))}],
+    held: [{against: 'keepQuic', exhaustive: true, run: () =>
+      retry.compare(s => keepQuic(s.datagrams,s.connected,s.buffered,s.exhausted))}]},
+  {area, decisions: [ordered(lane),
+    lane.law('only bound observers can use the side socket', ({bound}) => [bound.not()], ({side}) => side.not()),
+    lane.law('a side chain stays together', ({bound,primaryPending,sidePending}) =>
+      [bound,primaryPending.not(),sidePending], ({side}) => side),
+    lane.law('new interactive chain starts on primary', ({priority,sidePending}) =>
+      [priority,sidePending.not()], ({side}) => side.not())],
+    broken: [{what: 'route across primary dependencies', decision: ordered(routing(true))}],
+    held: [{against: 'sideRoute', exhaustive: true, run: () =>
+      lane.compare(s => sideRoute(s.bound,s.primaryPending,s.sidePending,s.priority))}]},
+  {area, decisions: [capped(budget),
+    budget.law('first paint starts immediately', ({outstanding}) => [outstanding.not()], ({pause}) => pause.not()),
+    budget.law('cold, aging, full, interactive and buffered chains must wait',
+      ({outstanding,fast,aged,full,priority,buffered}) =>
+        [outstanding,fast.not().or(aged).or(full).or(priority).or(buffered)], ({pause}) => pause)],
+    broken: [{what: 'ignore shared byte budget', decision: capped(budgetRule(true))}],
+    held: [{against: 'sidePressure', exhaustive: true, run: () =>
+      budget.compare(s => sidePressure(s.outstanding,s.fast,s.aged,s.large,s.full,s.priority,s.buffered))}]},
+  {area, decisions: [complete(repair),
+    repair.law('unnegotiated or wrapped grids require a snapshot', ({negotiated,wrapped,pending}) =>
+      [negotiated.not().or(wrapped).or(pending.not())], ({repair}) => repair.not()),
+    repair.law('use complete unwrapped coverage', ({negotiated,pending,covered,wrapped}) =>
+      [negotiated,pending,covered,wrapped.not()], ({repair}) => repair)],
+    broken: [{what: 'repair incomplete row history', decision: complete(repairRule(true))}],
+    held: [{against: 'repairAllowed', exhaustive: true, run: () =>
+      repair.compare(s => repairAllowed(s.negotiated,s.pending,s.covered,s.wrapped))}]},
+  {area, decisions: [freshOnly(slot),
+    slot.law('only one outstanding primary paint qualifies', ({interactive,one,side}) =>
+      [interactive.not().or(one.not()).or(side)], ({reserve}) => reserve.not())],
+    broken: [{what: 'spend reserve on stale grid', decision: freshOnly(reserveRule(true))}],
+    held: [{against: 'echoReserve', exhaustive: true, run: () =>
+      slot.compare(s => echoReserve(s.fresh,s.interactive,s.one,s.side))}]},
+  {area, decisions: [drain(pressure),
+    pressure.law('first paint can start', ({outstanding}) => [outstanding.not()], ({blocked}) => blocked.not()),
+    pressure.law('bound slow and oversized chains', ({outstanding,slow,full,overBudget}) =>
+      [outstanding,slow.or(full).or(overBudget)], ({blocked}) => blocked)],
+    broken: [{what: 'ignore socket pressure', decision: drain(pressureRule(true))}],
+    held: [{against: 'paintBlocked', exhaustive: true, run: () =>
+      pressure.compare(s => paintBlocked(s.outstanding,s.full,s.slow,s.buffered,s.overBudget))}]},
+  {area, decisions: [urgent(motion),
+    motion.law('never wait on ordinary updates or an empty window',
+      ({cosmetic,outstanding}) => [cosmetic.and(outstanding).not()], ({hold}) => hold.not()),
+    motion.law('do not pile up cosmetic frames',
+      ({cosmetic,outstanding,replay,final}) =>
+        [cosmetic,outstanding,replay.not(),final.not()], ({hold}) => hold)],
+    broken: [{what: 'queue an input echo behind an outstanding animation', decision: urgent(motionRule(true))}],
+    held: [{against: 'deferSpinner', exhaustive: true, run: () =>
+      motion.compare(s => deferSpinner(s.cosmetic,s.outstanding,s.replay,s.final))}]},
   {area, decisions: [waitForSamples(cost),
     cost.law('avoid reattach below the replay allowance',
       ({input,output}) => [output.lt(input.plus(8192))], ({switchToBytes}) => switchToBytes.not()),

@@ -56,7 +56,21 @@ final class MachineSetup: ObservableObject {
         phase = .testing
         let env = Daemon.shared.childEnvironment()
         let core = core
+        let link = compress && compressionRoute != nil
+            ? Bundle.main.path(forResource: "reflex-link", ofType: nil, inDirectory: "scripts") : nil
         Task {
+            if let link {
+                let root = env["REFLEX_LINK_DIR"] ?? NSHomeDirectory() + "/.reflex/link"
+                if FileManager.default.fileExists(atPath: root + "/routes/" + target + ".json") {
+                    let result = await Blocking.run { Self.run(env, link, ["probe", target]) }
+                    if result.status != 75 {
+                        guard self.target == target else { return }
+                        self.phase = .tested(result.status == 0 ? .ready(herdr: true) :
+                            .other("Reflex Link rejected the connection. Check the pairing and session."))
+                        return
+                    }
+                }
+            }
             // -v: whether it got as far as signing in tells "Remote Login
             // allows only some users" from "nothing answers SSH there".
             let look = core ? "{ command -v herdr-core || command -v hc; } >/dev/null" : "command -v herdr >/dev/null"
@@ -190,10 +204,10 @@ struct AddMachineView: View {
                     .disabled(!ready)
             }
             if setup.compressionRoute != nil {
-                Toggle("Compress output over SSH", isOn: $setup.compress)
+                Toggle("Prefer Reflex Link with SSH fallback", isOn: $setup.compress)
                     .controlSize(.small)
                     .disabled(setup.phase == .adding)
-                    .help("Compresses terminal output with Python 3 when available on both machines. Otherwise the original stream passes through.")
+                    .help("Uses QUIC for paired machines and compressed SSH when a direct route is unavailable.")
             }
             if let a = setup.advice {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
