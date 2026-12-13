@@ -1,0 +1,14 @@
+[
+  ["passive", "Done. All seven PRs are resolved.", "Done. All seven PRs are resolved.\n\n- **Closed** #254", ""],
+  ["passive", "Reflex 0.1.208 (build 680) is released and deployed.", "**[Reflex 0.1.208 (build 680)](https://example.org/208) is released and deployed.**", ""],
+  ["passive", "Reflex 0.1.209 is released and deployed.", "**[Reflex 0.1.209](https://example.org/209) is released and deployed.**", ""],
+  ["passive", "Release ready", "\n## Release `ready`\n\nDetails", ""],
+  ["passive", "Release ready", "- **Release ready**", ""],
+  ["passive", "Release ready", "> Release ready", ""],
+  ["passive", "Release ready", "Release ready tomorrow", "Release ready"],
+  ["passive", "Release ready", "Intro\n\n## Release ready", "Release ready"],
+  ["passive", "Release ready", "```\nRelease ready\n```", "Release ready"],
+  ["passive", "Release ready", "", "Release ready"],
+  ["explicit", "Release ready", "Release ready", "Release ready"],
+  ["passive", "────────", "Release ready", ""]
+]
