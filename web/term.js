@@ -18,6 +18,181 @@
 //   - Screen Wake Lock while viewing
 
 (() => {
+  // Keep the same event interface as a terminal WebSocket. A one-use
+  // capability binds two ordered WebTransport streams. No input is
+  // accepted until the daemon has redeemed it and returned READY.
+  let relayDisabled = false
+  function terminalSocket(url, token, controller) {
+    if (relayDisabled || !window.isSecureContext || typeof WebTransport !== 'function' ||
+        Date.now() < (controller._quicRetry || 0)) return new WebSocket(url)
+    const socket = new EventTarget()
+    socket.readyState = 0
+    const abort = new AbortController()
+    let transport, writer, deadline, heartbeat, pending = 0
+    let last = Date.now()
+    const wake = () => { last = Date.now() }
+    socket.close = () => {
+      if (socket.readyState === 3) return
+      socket.readyState = 3
+      clearTimeout(deadline)
+      clearInterval(heartbeat)
+      document.removeEventListener('visibilitychange',wake)
+      abort.abort()
+      try { transport?.close() } catch {}
+      queueMicrotask(() => socket.dispatchEvent(new Event('close')))
+    }
+    const fail = () => {
+      if (socket.readyState === 3) return
+      controller._quicRetry = Date.now() + 30000
+      if (socket.readyState === 0) {
+        socket.close()
+        if (controller.ws === socket) {
+          controller.ws = null
+          controller._connect()
+        }
+      } else socket.close()
+    }
+    function write(bytes) {
+      if (pending + bytes.length > 2 ** 21) {
+        fail()
+        return false
+      }
+      pending += bytes.length
+      writer.write(bytes).then(() => { pending -= bytes.length }, fail)
+      return true
+    }
+    socket.send = text => {
+      if (socket.readyState !== 1) throw Error("terminal is disconnected")
+      const body = new TextEncoder().encode(text)
+      if (body.length > 2 ** 20) throw Error('input too large')
+      const packet = new Uint8Array(body.length + 4)
+      new DataView(packet.buffer).setUint32(0, body.length)
+      packet.set(body, 4)
+      if (!write(packet)) throw Error("terminal queue full")
+    }
+    async function start() {
+      const target = new URL(url)
+      target.searchParams.delete('t')
+      const response = await fetch(target.pathname + target.search, {
+        method:'POST', signal:abort.signal, redirect:'error',
+        headers:token ? {Authorization:'Bearer ' + token} : {},
+      })
+      if (response.status === 204) relayDisabled = true
+      if (response.status !== 200) return fail()
+      clearTimeout(deadline)
+      deadline = setTimeout(fail, 1800)
+      const {ticket, endpoint} = await response.json()
+      if (abort.signal.aborted) return
+      transport = new WebTransport(endpoint, {allowPooling:false})
+      transport.closed.then(fail, fail)
+      await transport.ready
+      writer = (await transport.createUnidirectionalStream()).getWriter()
+      await writer.write(new TextEncoder().encode(ticket))
+      const {value:stream} = await transport.incomingUnidirectionalStreams.getReader().read()
+      if (!stream) return fail()
+      const reader = stream.getReader()
+      let chunk = new Uint8Array(), offset = 0
+      async function read(n) {
+        const result = new Uint8Array(n)
+        for (let pos = 0; pos < n;) {
+          if (offset === chunk.length) {
+            const {value,done} = await reader.read()
+            if (done) throw Error('terminal stream ended')
+            chunk = value
+            offset = 0
+          }
+          const count = Math.min(n-pos, chunk.length-offset)
+          result.set(chunk.subarray(offset,offset+count),pos)
+          pos += count
+          offset += count
+        }
+        return result
+      }
+      if ((await read(1))[0] !== 82 || abort.signal.aborted) return fail()
+      clearTimeout(deadline)
+      wake()
+      document.addEventListener("visibilitychange",wake)
+      socket.readyState = 1
+      socket.dispatchEvent(new Event('open'))
+      if (abort.signal.aborted) return
+      heartbeat = setInterval(() => {
+        if (document.hidden) return
+        if (Date.now()-last > 8000) fail()
+        else write(new Uint8Array(4))
+      }, 2000)
+      while (!abort.signal.aborted) {
+        const header = new DataView((await read(4)).buffer).getUint32(0)
+        const size = header & 0x7fffffff
+        if (size > 8 << 20) throw Error('terminal frame too large')
+        const body = await read(size)
+        if (abort.signal.aborted) return
+        last = Date.now()
+        if (!header) continue
+        const data = header >>> 31 ? body.buffer : new TextDecoder().decode(body)
+        socket.dispatchEvent(new MessageEvent('message',{data}))
+        write(new Uint8Array(4).fill(255))
+      }
+    }
+    deadline = setTimeout(fail, 1800)
+    start().catch(fail)
+    return socket
+  }
+
+  // Disposable patches travel separately. Input, replay
+  // fences, snapshots, repairs and acknowledgments stay on the primary.
+  async function openQuic(endpoint, ticket, lane, deliver) {
+    const transport = new WebTransport(endpoint, {requireUnreliable: true, allowPooling: false})
+    lane.close = () => {
+      try { transport.close() } catch {}
+    }
+    transport.closed.then(lane.ended, lane.ended)
+    const deadline = setTimeout(lane.close, 1500)
+    try {
+      await transport.ready
+      const stream = await transport.createUnidirectionalStream()
+      const writer = stream.getWriter()
+      lane.committed = true
+      await writer.write(new TextEncoder().encode(ticket))
+      await writer.close()
+    } finally { clearTimeout(deadline) }
+
+    const datagrams = transport.datagrams.readable.getReader()
+    const streams = transport.incomingUnidirectionalStreams.getReader()
+    const emit = bytes => deliver({data: bytes[0] === 123
+      ? new TextDecoder().decode(bytes) : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)})
+    async function pump(reader, reliable) {
+      for (;;) {
+        const {value, done} = await reader.read()
+        if (done) return
+        if (!reliable) emit(value)
+        else {
+          const chunks = []
+          let length = 0
+          const stream = value.getReader()
+          const timer = setTimeout(lane.close, 3000)
+          try {
+            for (;;) {
+              const part = await stream.read()
+              if (part.done) break
+              length += part.value.byteLength
+              if (length > 8 * 1024 * 1024) throw Error('oversized paint')
+              chunks.push(part.value)
+            }
+          } finally { clearTimeout(timer) }
+          const bytes = new Uint8Array(length)
+          let offset = 0
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+          emit(bytes)
+        }
+      }
+    }
+    try { await Promise.race([pump(datagrams, false), pump(streams, true)]) }
+    finally { lane.close() }
+  }
+
   const QUERY_REPLY_RE =
     /^(?:\x1b\[[?>=]?[0-9;]*[cRn]|(?:\x1b\[[0-9;]+R)+|\x1b\]1[012];[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[?>]?[0-9;]*\$y|\x1bP[01]\+r[^\x1b]*\x1b\\|\x1b\[[?>]?[0-9;]*u)$/
 
@@ -550,6 +725,8 @@
     }
 
     close() {
+      this._closePaint?.()
+      this._stopMotion?.()
       this.closed = true
       this.connected = false
       this.pane = ''
@@ -574,6 +751,7 @@
     _connect() {
       if (this.closed || !this.pane || document.hidden) return
       clearTimeout(this.reconnectTimer)
+      this._closePaint?.()
       if (this.ws) {
         try {
           this.ws.close()
@@ -584,6 +762,8 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const params = new URLSearchParams({pane: this.pane, cols: String(cols), rows: String(rows)})
       const mode = this.getStreamMode()
+      const split = (mode === 'auto' || mode === 'split') && this._unicode11 !== false
+      this._split = split
       if (mode !== 'raw') {
         params.set('stream', mode === 'bytes' || this._unicode11 === false ? 'v1' : 'screen-v1')
         if (typeof DecompressionStream === 'function') params.set('codec', 'gzip')
@@ -593,9 +773,42 @@
       const url = `${proto}//${location.host}/ws/term?${params.toString()}`
       this.onConnectionChange(false, 'connecting')
 
-      const ws = new WebSocket(url)
+      const ws = terminalSocket(url, tok, this)
       let version = 0, base = 0, recovering = false, epoch = 0
       let ackTimer = null, applied = 0
+      // Local motion is a short, reversible prediction. Only substitute
+      // a known spinner glyph in a server-generated single-cell delta.
+      // Restore its exact base in xterm's FIFO before any subsequent data.
+      let candidate = null, timer = null, predicted = false
+      const stopMotion = this._stopMotion = () => {
+        clearTimeout(timer)
+        timer = null
+        if (predicted && candidate && this.ws === ws) this.term.write(candidate)
+        candidate = null
+        predicted = false
+      }
+      const motionAllowed = () => !document.hidden && document.hasFocus() &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false
+      const animate = msg => {
+        if (!candidate || timer !== null || recovering || msg.base !== base || !motionAllowed() ||
+            typeof msg.glyphs !== 'string' || !/^[✻✽✶✳✢✣⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]{3,10}$/.test(msg.glyphs) ||
+            !Number.isInteger(msg.ms) || msg.ms < 45 || msg.ms > 250) return
+        const frame = new TextDecoder().decode(candidate)
+        const parts = /^(\x1b\[\?2026h\x1b\[[0-9;]*H(?:\x1b\[[0-9;:]*m)?)(.)((?:\x1b\[m)?\x1b\[[0-9;]*H\x1b\[\?2026l)$/.exec(frame)
+        if (!parts || parts[2] !== msg.glyphs.at(-1)) return
+        const start = performance.now()
+        let busy = false
+        const tick = () => {
+          const elapsed = performance.now() - start
+          if (elapsed >= 1200 || this.closed || this.ws !== ws || !motionAllowed()) return stopMotion()
+          timer = setTimeout(tick, Math.min(1200 - elapsed, msg.ms))
+          if (busy || applied !== base) return
+          const i = Math.max(0, Math.round(elapsed / msg.ms) - 1) % msg.glyphs.length
+          predicted = busy = true
+          this.term.write(parts[1] + msg.glyphs[i] + parts[3], () => { busy = false })
+        }
+        timer = setTimeout(tick, msg.ms)
+      }
       const acknowledge = id => {
         applied = id
         ackTimer ??= setTimeout(() => {
@@ -621,23 +834,43 @@
         }, 25000)
       })
 
-      const receive = (ev) => {
+      let paint = null
+      const closePaint = this._closePaint = () => {
+        const old = paint
+        paint = null
+        old?.close()
+      }
+      const receive = (ev, side = null) => {
+        // Only a patch on the current replay's socket with the exact
+        // current base can advance the grid. A primary snapshot makes
+        // the entire delayed chain obsolete, including its motion hints.
+        if (side) {
+          if (side !== paint || recovering || !base) return
+          if (ev.data instanceof ArrayBuffer) {
+            if (ev.data.byteLength < 9 || new Uint8Array(ev.data)[0] !== 2 ||
+                new DataView(ev.data).getUint32(5, true) !== base) return
+          } else {
+            try { if (JSON.parse(ev.data).type !== 'motion') return } catch { return }
+          }
+        }
         if (this.ws !== ws || this.closed) return
         if (ev.data instanceof ArrayBuffer) {
+          stopMotion()
           let bytes = new Uint8Array(ev.data)
           let id = 0
           if (version === 1) {
-            if (bytes.length < 9 || bytes[0] > 2) return ws.close(4001, 'invalid terminal packet')
+            if (bytes.length < 9 || bytes[0] > (split ? 3 : 2)) return ws.close(4001, 'invalid terminal packet')
             const header = new DataView(ev.data)
             id = header.getUint32(1, true)
             if (bytes[0] === 1) recovering = false
-            if (bytes[0] === 2 && recovering) return
-            if (bytes[0] === 2 && (!base || header.getUint32(5, true) !== base)) {
+            if (bytes[0] >= 2 && recovering) return
+            if (bytes[0] >= 2 && (!base || (bytes[0] === 2 && header.getUint32(5, true) !== base))) {
               recovering = true
               this._send({type: 'resync'})
               return
             }
             if (bytes[0]) base = id
+            if (bytes[0] === 2 && bytes.length <= 160) candidate = bytes.subarray(9)
             bytes = bytes.subarray(9)
           }
           this._hasOutput = true
@@ -668,6 +901,59 @@
           this._sendView()
           return
         }
+        if (msg.type === 'paint' && split && !paint && typeof msg.ticket === 'string') {
+          const target = new URL(url)
+          target.search = '?paint=1'
+          if (tok) target.searchParams.set('t', tok)
+          const receiver = lane => {
+            // A slow inflater on the optional socket must never block
+            // primary recovery. Validate the base again after decompression.
+            let paints = Promise.resolve()
+            return event => {
+              paints = paints.then(async () => {
+                if (lane !== paint || this.ws !== ws || this.closed) return
+                if (event.data instanceof ArrayBuffer && event.data.byteLength >= 9 &&
+                    new Uint8Array(event.data)[0] === 130) {
+                  if (new DataView(event.data).getUint32(5, true) !== base) return
+                  return receive(await inflate(event), lane)
+                }
+                return receive(event, lane)
+              }).catch(() => {
+                if (paint === lane) closePaint()
+              })
+            }
+          }
+          const fallback = () => {
+            if (this.ws !== ws || this.closed || paint) return
+            try {
+              const lane = paint = new WebSocket(target.href)
+              lane.binaryType = 'arraybuffer'
+              lane.addEventListener('open', () => {
+                if (lane === paint && this.ws === ws) lane.send(msg.ticket)
+                else lane.close()
+              })
+              lane.addEventListener('message', receiver(lane))
+              lane.addEventListener('close', () => {
+                if (lane === paint) paint = null
+              })
+            } catch { closePaint() }
+          }
+          if (typeof WebTransport === 'function' && msg.quic?.startsWith('https://') && window.isSecureContext) {
+            const lane = paint = {close() {}, ended() {
+              if (paint !== lane) return
+              paint = null
+              // A ticket can be redeemed only once. If QUIC already
+              // bound it, the daemon falls back to the primary directly.
+              if (!lane.committed) fallback()
+            }}
+            const deliver = receiver(lane)
+            openQuic(msg.quic, msg.ticket, lane, deliver).catch(() => lane.close()).finally(lane.ended)
+          } else fallback()
+          return
+        }
+        if (msg.type === 'motion') return animate(msg)
+        if (msg.type === 'replay-start' || msg.type === 'closed') closePaint()
+        if (['replay-start', 'state', 'closed', 'error'].includes(msg.type)) stopMotion()
         if (msg.type === 'replay-start') {
           epoch++
           recovering = false
@@ -682,10 +968,19 @@
         this._handleControl(msg)
       }
 
+      const inflate = async ev => {
+        const stream = new Blob([ev.data.slice(9)]).stream().pipeThrough(new DecompressionStream('gzip'))
+        const payload = await new Response(stream).arrayBuffer()
+        const packet = new Uint8Array(9 + payload.byteLength)
+        packet.set(new Uint8Array(ev.data, 0, 9))
+        packet[0] &= 127
+        packet.set(new Uint8Array(payload), 9)
+        return {data: packet.buffer}
+      }
       // Keep replay boundaries, snapshots and deltas ordered across an
       // asynchronous inflater. Uncompressed traffic stays synchronous.
       let decoding = null, decodeFailed = false
-      ws.addEventListener('message', (ev) => {
+      ws.addEventListener('message', ev => {
         if (this.ws !== ws || this.closed) return
         const compressed = version === 1 && ev.data instanceof ArrayBuffer && ev.data.byteLength &&
           (new Uint8Array(ev.data)[0] & 128)
@@ -700,13 +995,7 @@
         const job = (decoding || Promise.resolve()).then(async () => {
           if (this.ws !== ws || this.closed || decodeFailed) return
           if (!compressed) return receive(ev)
-          const stream = new Blob([ev.data.slice(9)]).stream().pipeThrough(new DecompressionStream('gzip'))
-          const payload = await new Response(stream).arrayBuffer()
-          const packet = new Uint8Array(9 + payload.byteLength)
-          packet.set(new Uint8Array(ev.data, 0, 9))
-          packet[0] &= 127
-          packet.set(new Uint8Array(payload), 9)
-          return receive({data: packet.buffer})
+          return receive(await inflate(ev))
         }).catch(() => {
           decodeFailed = true
           ws.close(4004, 'invalid compressed terminal packet')
@@ -719,6 +1008,8 @@
         // A close event can overtake decompression of already received
         // frames. Keep their socket identity until the queue drains.
         if (decoding) await decoding
+        closePaint()
+        stopMotion()
         if (this.ws !== ws) return
         this.ws = null
         this.connected = false
@@ -796,10 +1087,12 @@
 
     _sendView() {
       const view = document.hidden ? 'hidden' : document.hasFocus() ? 'visible' : 'background'
-      this._send({type: 'visibility', view})
+      if (view !== 'visible') this._stopMotion?.()
+      this._send({type: 'visibility', view, split: this._split || undefined, repair: this._split || undefined, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
     }
 
     _send(obj) {
+      if (['input', 'keys', 'take', 'resize', 'release', 'scroll'].includes(obj.type)) this._stopMotion?.()
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
       try {
         this.ws.send(JSON.stringify(obj))
@@ -811,6 +1104,7 @@
 
     sendInput(data) {
       if (!data) return
+      this._stopMotion?.()
       if (this.connected && !this.inReplay && this._hasOutput) {
         this._echo?.onInput(data)
       }

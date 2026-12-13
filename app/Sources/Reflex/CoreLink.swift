@@ -314,6 +314,7 @@ final class CoreStream: @unchecked Sendable {
     private var pendingOutput = Data()
     private var lastDelivery = -Double.infinity
     private var scheduled = false
+    private var interactiveUntil = -Double.infinity
     private var onClose: ((String) -> Void)?
 
     fileprivate init(link: CoreLink) { self.link = link }
@@ -349,7 +350,7 @@ final class CoreStream: @unchecked Sendable {
                 guard !ended else { return }
                 pendingOutput.append(payload)
                 let delay = lastDelivery + (refreshInterval?() ?? 0) - ProcessInfo.processInfo.systemUptime
-                if delay <= 0 || pendingOutput.count >= 65536 {
+                if delay <= 0 || pendingOutput.count >= 65536 || ProcessInfo.processInfo.systemUptime < interactiveUntil {
                     flushOutput()
                 } else if !scheduled {
                     scheduled = true
@@ -369,6 +370,16 @@ final class CoreStream: @unchecked Sendable {
             }
         default:
             break
+        }
+    }
+
+    // A focus or keystroke can arrive while an occluded window has
+    // a 200 ms paint timer armed. Drain on the UI queue in byte order.
+    func prioritize() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.ended else { return }
+            self.interactiveUntil = ProcessInfo.processInfo.systemUptime + 0.3
+            self.flushOutput()
         }
     }
 

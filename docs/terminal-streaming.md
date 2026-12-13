@@ -2,44 +2,132 @@
 
 Reflex has two independent connection settings. Neither changes the running program or replaces its PTY.
 
-## Machine connection
+## Direct machine connection
 
-Compression is on by default when adding a compatible SSH alias in Settings → Machines or creating a new Instabox or Boat machine through Reflex. Existing registrations stay unchanged. Uncheck **Compress output over SSH** or use `REFLEX_STREAM=raw reflex machine new` for a direct connection. Use an SSH config alias for nonstandard ports or IPv6 addresses.
+A paired route tries Reflex Link first. The local core passes its normal machine traffic to the bundled helper. The remote helper listens on an explicit UDP address and runs a fixed `hc connect` for one session. This works without a running SSH server once the route is paired and the remote core is installed. A peer with access to this session can run programs as the serving user. Pair only trusted devices.
+
+Both machines need Reflex Link. The Mac app builds it with Go 1.26 or later. On a Linux sandbox build it with `(cd link && CGO_ENABLED=0 go build -o "$HOME/.local/bin/reflex-link" .)` and use `reflex-link` wherever the examples say `reflex link`. Choose an address reachable directly from the client, such as a private network address. A provider that exposes only an SSH gateway needs an additional UDP route for this to work.
+
+1. Run `reflex link init` on each machine. It prints a public certificate. Exchange and verify those strings through an independently trusted channel. Keep each machine's private `~/.reflex/link/identity.json` local.
+2. On the remote machine run `reflex link allow laptop CLIENT_CERT`, then `reflex link serve 192.0.2.10:47825`. Replace the address with the remote machine's actual interface address. Keep the listener under a supervisor as the intended user with hc on PATH.
+3. On the client run `reflex link pair mini 192.0.2.10:47825 SERVER_CERT`, then `reflex link probe mini`. Use the exact SSH target including any user prefix, or `instabox-m_...` or `boat-bx_...` for a provider machine. For a named hc session, append its name to both serve and probe.
+4. Add the target with **Prefer Reflex Link with SSH fallback** enabled. Existing machine registrations using the bundled reflex-stream wrapper pick up the pairing on reconnect. Plain SSH registrations still need to be migrated. New provider provisioning and administrative shell commands may still use the provider CLI or SSH.
+
+Pairing refuses to overwrite files. Stop the listener before removing a revoked peer's file from `allowed/`, then restart to reload trust. To replace an endpoint, move its file out of `routes/` and pair again. Certificates last three years. Rotate before expiration.
+
+The `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. A disconnected active link ends the attachment. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
+
+Channel zero and client input each retain their order on a bidirectional QUIC stream. Eight independent output streams carry complete hc frames by channel number. Each output frame waits for earlier RPCs. A new attach reply waits for older data and close on its assigned lane. The receiver writes whole frames to the core and preserves byte credit. Only recognized terminal DATA can use independent DEFLATE blocks. Files, control and input remain literal. Frames are limited to 16 MiB. Channels sharing a lane, the core pipes, bounded queues and shared network congestion can still impose backpressure. A full UDP outage pauses delivery until recovery or the 12-second idle timeout.
+
+Run `cd link && go test ./...` for loss and channel-reuse coverage. From the repository root run `python3 scripts/test-machine-link.py build/reflex-link` with hc installed for an isolated machine registration, real remote execution, rejected peer tests and an SSH tripwire.
+
+## SSH fallback
+
+Compression is on by default when adding a compatible SSH alias in Settings → Machines or creating a new Instabox or Boat machine through Reflex. Existing registrations stay unchanged. Uncheck **Prefer Reflex Link with SSH fallback** or use `REFLEX_STREAM=raw reflex machine new` for a direct connection. Use an SSH config alias for nonstandard ports or IPv6 addresses.
 
 The saved route falls back to the original transport if the app helper is missing or local Python 3 with zlib is unavailable. A small remote encoder travels in the command. It executes the requested shell command once, passes stdin and stderr through unchanged and leaves no installed files. A remote without Python 3 or zlib returns `RS2R` followed by the original bytes. A broken stream fails closed without trying the remote command again.
 
-`RS2Z` wraps stdout in records with a big-endian 32-bit length. A zero length ends the stream. A set high bit means the payload starts with the channel id and continues with DEFLATE data. A channel id alone clears that dictionary. The encoder recognizes the framed hc hello and terminal attach replies. It uses a separate dictionary of up to 32 KiB per terminal (at most 64), drops it on close or reuse, and sends unrecognized channels, control messages and file traffic literally. Blocks under 128 bytes and blocks that would expand also pass through literally. The relay reproduces every byte. Compression can reveal repeated data through sizes within the same terminal. Use the direct route for sensitive workloads.
+The local decoder ships its matching encoder over SSH for each connection. The encoder recognizes framed hc hello and terminal attach replies. All hc frames, including their channel numbers, lengths and byte credit, are restored in order. Control, files and unknown channels stay literal.
+
+After `RS2Z`, the first byte distinguishes the following records.
+
+| Lead byte | Meaning |
+| --- | --- |
+| `00` | Big-endian uint32 length including this lead byte in the length field, then literal bytes. Zero terminates the stream. |
+| `80` | Same length field with bit 31 set, then a big-endian channel id and compressed content. A channel id alone clears all its history. |
+| `20–3f` | Store and emit a tiny terminal DATA frame. The low five bits select a slot. The next fields are a big-endian channel id, a one-byte payload length and the payload. |
+| `40–5f` | Replay the exact frame in the selected slot. |
+| `60–7f` | Store and emit an edit in the selected slot. Four bytes give the base slot, preserved prefix and suffix lengths, and literal length. Append that many literal bytes between the two preserved ranges. |
+
+Larger updates use DEFLATE or a `D` edit with a prefix, suffix and Adler-32 check against the reconstructed bytes. The dictionary is bounded to 32 KiB per terminal across up to 64 terminals. The normal threshold is 256 bytes, raised to 1,024 on likely local networks. Low savings trigger a temporary backoff.
+
+Tiny frames are a separate path for 12–255 byte ANSI updates containing a recognized spinner character. The encoder assembles a split hc header and candidate payload before choosing a representation. It never waits for a following frame. It searches only the same terminal's history, up to ten slots per channel and 32 total, evicting from the largest cache first under contention. Close and channel reuse clear history. Repetition may be observable through compressed sizes. Use the direct route for sensitive workloads.
 
 ## Phone connection
 
-Select **Connection → Terminal stream** in web settings and reopen the terminal. Query parameters `?stream=bytes` and `?stream=raw` override the saved mode for one page.
+Select **Connection → Terminal stream** in web settings and reopen the terminal. Query parameters `?stream=single`, `?stream=bytes` and `?stream=raw` override the saved mode for one page.
 
-- **Auto** is the default. Active viewers and primary buffers get ordered PTY bytes. Compatible alternate-screen observers share a headless xterm when the pane, dimensions, display facts and core match. Each viewer tracks its own outstanding updates. Unsupported controls such as mouse tracking, OSC 8 links, inline graphics and cursor styling select the byte path. Returning to the shell or losing compatibility after a snapshot requests a fresh paint before detaching the observer. If that fails, the browser reconnects.
+- **Auto** is the default. Visible observers can use a second authenticated WebSocket for screen updates. Active viewers and primary buffers get ordered PTY bytes. Compatible alternate-screen observers share a headless xterm when the pane, dimensions, display facts and core match. Each viewer tracks its own outstanding updates. Unsupported controls such as mouse tracking, OSC 8 links, inline graphics and cursor styling select the byte path. Returning to the shell or losing compatibility after a snapshot requests a fresh paint before detaching the observer. If that fails, the browser reconnects.
+- **Single** keeps projection and flow control on one WebSocket. Use it to compare performance or avoid a second handshake. The earlier `?stream=split` setting now selects Auto.
 - **Bytes** bypasses projection while retaining compression and flow control. Use it if a TUI depends on unusual controls, complex glyph widths or exact emulator behavior. A grid snapshot cannot represent every side effect or restore previous scrollback.
 - **Raw** requests the original unframed WebSocket stream. Legacy herdr and older clients keep that format.
 
-Auto tracks the cost of visible patches separately for each observer. After at least 120 patches, it switches that observer to Bytes if uncompressed patch payloads exceed the original PTY bytes by both 25% and 8 KiB or more. It samples at most 480 patches and starts a new sample on a snapshot or background delivery. Both counts exclude headers and gzip. Visibility changes reset the sample even when a hidden tab receives no paints. A switch requires one fresh replay and holds until the socket reconnects. Short bursts and compressible raw input can still favor Bytes.
+Auto and Single track the cost of visible patches separately for each observer. After at least 120 patches, Reflex switches that observer to Bytes if uncompressed patch payloads exceed the original PTY bytes by both 25% and 8 KiB or more. Reflex samples at most 480 patches and starts a new sample on a snapshot or background delivery. Both counts exclude headers and gzip. Visibility changes reset the sample even when a hidden tab receives no paints. A switch requires one fresh replay and holds until the socket reconnects. Short bursts and compressible raw input can still favor Bytes.
 
-Mac windows batch SwiftTerm writes at up to 60 Hz focused, 20 Hz visible in the background and 5 Hz occluded. Initial paints, stream end and 64 KiB batches bypass the delay.
+## Mac observers
+
+When a Mac window follows another viewer’s grid, it opens an authenticated `/ws/observe` connection to its loopback daemon. This endpoint always requests a passive core attachment. It ignores user input, resize, takeover and terminal replies. The app keeps the interactive CoreLink for keys, focus and sizing. Active windows and own-size repaints use the original terminal bytes so programs can still receive query responses.
+
+The native client requests uncompressed screen-v1 packets locally. It acknowledges after SwiftTerm parses each paint, checks side bases, restores the authoritative spinner glyph before new output, and clears SwiftTerm’s retained alternate rows before full snapshots. Motion follows the Mac Reduce Motion setting. The app falls back to the direct core observer when the daemon is unavailable, the grid exceeds 400 × 200, or the first paint takes 15 seconds. Set `REFLEX_NATIVE_OBSERVER=0` in the app environment to force the direct observer.
+
+Direct SwiftTerm writes normally batch at 60 Hz focused, 20 Hz visible in the background and 5 Hz occluded. First paints, stream end and 64 KiB batches bypass the delay. Focus and input drain the pending batch and accelerate delivery for 300 ms. The remote machine connection remains a separate hop. A native follower can still receive data on both its control and observer streams.
 
 ## Phone wire format
 
-The client requests `stream=screen-v1` (Auto) or `stream=v1` (Bytes) on `/ws/term`. It decodes packets after the server announces version 1. The nine-byte header carries a kind (0 original bytes, 1 snapshot, 2 patch), a little-endian uint32 id and a little-endian uint32 base id (zero except for patches). With `codec=gzip`, bit 7 of the kind marks an independently compressed payload. Only terminal output of at least 512 bytes is considered and only smaller results are used. Server-wide WebSocket compression stays off.
+The client requests `stream=screen-v1` (Auto and Single) or `stream=v1` (Bytes) on `/ws/term`. It decodes packets after the server announces version 1. The nine-byte header carries a kind (0 original bytes, 1 snapshot, 2 patch, 3 negotiated row repair), a little-endian uint32 id and a little-endian uint32 base id (zero except for patches). With `codec=gzip`, bit 7 of the kind marks an independently compressed payload. Only terminal output of at least 512 bytes is considered and only smaller results are used. Server-wide WebSocket compression stays off.
 
-Raw writes batch for up to 4 ms or 32 KiB. After xterm parses them, the browser sends cumulative `{"type":"applied","id":N}` acknowledgments. The daemon returns the consumed byte count to hc. Mismatched patches request `{"type":"resync"}`. Scheduled updates target up to 60 Hz, slowing as parser RTT rises. Up to six dependent screen packets can be outstanding over the ordered connection. When full, the server keeps parsing and samples the newest state once space opens. After five seconds with a full window and pending changes, the server slows to a 250 ms interval and sends a single recovery snapshot. It waits for acknowledgment before continuing. An ACK from before recovery can still return earlier raw credit. Only an ACK for the new snapshot resumes painting. Hidden observers stop sampling. Visible byte and screen streams with outstanding packets and no ACK progress for 30 seconds reconnect.
+Raw writes normally batch for up to 4 ms or 32 KiB. When gzip is negotiated and an ACK is outstanding, repeated writes matching the same ANSI spinner envelope can accumulate up to the batch limit. The next different output, including a typed echo, schedules a flush even without an ACK. These writes are always delivered in full. After xterm parses them, the browser sends cumulative `{"type":"applied","id":N}` acknowledgments. The daemon returns the consumed byte count to hc. Mismatched patches on the primary socket request `{"type":"resync"}`. Scheduled updates target up to 60 Hz, slowing as parser RTT rises. The server pauses observer updates at six outstanding packets, at 8 KiB of outstanding uncompressed screen data including headers, or while the socket reports backpressure. One packet can cross the byte threshold. A parser acknowledgment taking 200 ms or longer reduces the window to one until a sample at or below 120 ms. During interaction one extra primary paint can carry a new update when the socket and byte budget permit. The server keeps parsing and samples the newest grid on drain or acknowledgment. After five seconds with a full window and pending changes, the server slows to a 250 ms interval and sends a single recovery snapshot. It waits for acknowledgment before continuing. An ACK from before recovery can still return earlier raw credit. Only an ACK for the new snapshot resumes painting. Hidden observers stop sampling. Visible byte and screen streams with outstanding packets and no ACK progress for 30 seconds reconnect.
+
+## Separate observer connection
+
+Auto advertises `visibility.split` and `visibility.repair`. A visible observer with a projected screen can receive a single-use `paint` ticket after replay. An observer with a slow parser acknowledgment stays on one socket until latency improves. The browser connects to `/ws/term?paint=1` with the usual authentication and origin checks and sends the ticket as the first message. The ticket and the unbound socket each expire after 15 seconds. The socket belongs to one observer and one replay. Older servers ignore these capabilities. A failed handshake leaves the existing connection usable.
+
+The primary socket carries input, raw bytes, snapshots, repairs, acknowledgments and session control. Only a chain of projected patches and its motion hints can move to the second socket. The chain starts after all preceding primary packets have been acknowledged. Each socket decodes in order independently. The browser ignores side patches from a previous socket or with a stale base, including after asynchronous decompression.
+
+The side socket sends one patch and waits for its acknowledgment. After a sample under 100 ms it can pipeline up to four patches. The age threshold is 1.5 times the smoothed acknowledgment time, clamped to 20–80 ms. It pauses when the oldest packet reaches this threshold, the unacknowledged packets total at least 1,024 bytes after compression, the socket is buffered or the user interacts. These are per-observer scheduling thresholds. A single patch can cross the byte threshold. Both sockets may still share one proxy or tunnel queue.
+
+On interaction, the deadline for an outstanding side paint is 1.5 times the smoothed acknowledgment time, clamped to 120–350 ms since transmission, with at least 16 ms from input. If it still blocks progress, the daemon retires the side socket for that replay and sends one primary recovery packet. A dropped socket or five seconds without acknowledgment of the oldest side paint also triggers recovery.
+
+For negotiated kind 3, the daemon tracks the rows changed by each unacknowledged side patch. It clears and rewrites the union of those rows and any newly changed rows, then restores the cursor and modes. This works even when a row changed and reverted and only a prefix reached the browser. The new id replaces the previous base. Missing coverage, wrapped lines or a client resync require a full snapshot. The server can upgrade one pending repair to a snapshot, then waits for an acknowledgment. Only projected updates can be superseded. Active PTY bytes, SSH, native Mac rendering and provider tunnels keep their existing ordering.
+
+## HTTP/3 terminal relay
+
+The relay is an opt-in browser transport for installations with a secure browser origin, a certificate trusted by that browser and a directly reachable UDP port. Without a relay, Auto uses WebSockets. The app bundles `scripts/reflex-quic.py`. Running it requires uv and Python 3.11 or newer. The script pins aioquic and websockets.
+
+1. Configure the daemon with `REFLEX_QUIC_URL=https://terminal.example.org:47824/paint`, substituting the relay hostname. The relay and browser UI may have different origins.
+2. Run the relay on the daemon host with `REFLEX_TOKEN` set to the same secret as the daemon in the service environment. Keep the token and TLS key out of command arguments and logs. Supply the exact browser origin, certificate chain and key. The default UDP bind address is loopback. Use an address reachable by the intended viewers.
+3. Run the relay under a service supervisor and restart it after certificate or token rotation. The daemon must accept the relay connection on loopback. A TCP-only reverse proxy cannot serve the UDP endpoint.
+
+```sh
+uv run --script scripts/reflex-quic.py --bind 192.0.2.10 --port 47824 \
+  --local-port 47823 --origin https://terminal.example.org \
+  --cert /path/to/fullchain.pem --key /path/to/privkey.pem
+```
+
+With a configured relay, secure browsers supporting WebTransport try HTTP/3 first. A normal authenticated POST to `/ws/term` mints a single-use ticket for the requested pane and geometry. The relay checks the exact Origin and redeems the ticket within 15 seconds over a loopback WebSocket. The relay uses its own configured token for the loopback connection. The browser sends only the ticket to the relay. The browser accepts input after the relay signals readiness. Two reliable QUIC streams then carry input, acknowledgments, byte output, snapshots and repairs. Active terminals need no remote TCP connection for these messages. Initial page load, ticket acquisition, other UI services and reconnects can still depend on HTTPS over TCP.
+
+Ticket acquisition and WebTransport setup each have a 1.8-second deadline before WebSocket fallback. Once connected, two-second heartbeats detect a silent path after eight seconds without a response. The controller reconnects with a 30-second cooldown on primary QUIC retries. It never replays unconfirmed input. The separate paint connection uses its own capability and can independently fall back to WebSocket.
+
+Patches and motion hints up to 1,000 bytes and within the negotiated limit use QUIC datagrams. Larger paints use a reliable unidirectional stream. The side window pauses at 1,000 outstanding bytes for this transport. A lost datagram can invalidate dependent deltas. The daemon sends a primary repair or snapshot after four times the smoothed acknowledgment time, clamped to 300–1,500 ms. Input can trigger earlier recovery. Successful side acknowledgments reset the failure count. Three consecutive failed chains, a blocked bridge or a dead relay retire the side path. Input and authoritative recovery still require the primary connection. An outage affecting both paths delays confirmation.
+
+## Replaceable motion
+
+Only projected observer grids can discard intermediate states. A single addressed spinner cell with an unchanged cursor and modes may wait for an outstanding paint. New output is compared with the last transmitted grid, so the final glyph and a changed prompt travel together. Input, keys and scrolling interrupt this wait and accelerate display scheduling for 300 ms.
+
+A visible browser with motion enabled requests local playback through `visibility.motion`. After two matching cycles, a `motion` message identifies the base packet, glyph sequence and period. The browser substitutes only the glyph in a validated server-generated patch. Predictions have no packet id or ACK. They expire within 1.2 seconds, restore the authoritative patch before the next write, and stop on input, blur, replay or disconnect. A checkpoint sends any remaining change. Legacy clients keep receiving normal paints.
+
+On SSH and WebSocket fallback routes, queued TCP data cannot be overtaken. The relay sends a reference for each recurring frame, so lower application byte counts do not guarantee fewer SSH packets.
 
 ## Reproduce measurements
 
 ```sh
 MEASURE_MS=5000 bun scripts/measure-stream.ts t1 t2
 python3 scripts/test-reflex-stream.py
+python3 scripts/bench-spinner.py
+uv run --with playwright python scripts/test-spinner-link.py
 uv run --with playwright python scripts/test-mobile-spin.py  # requires Playwright Chromium
 uv run --with aioquic==1.3.0 scripts/bench-stream-quic.py
 ```
 
+The `rate-auto`, `rate-warm` and `rate-single` cases place all downstream WebSocket messages in one simulated queue. After 1.5 seconds offline it drains at 1,000 application bytes per second. A burst changes five rows over twelve frames while styled rows remain unchanged. Input is queued 850 ms into the outage. The test measures time from connectivity returning until the echoed input appears in xterm. The warm case first acknowledges a side patch on the unconstrained link. The fixture counts already queued bytes even if their socket subsequently closes.
+
+The browser fixture also holds binary frames for 1.5 seconds starting at the first patch. It sends input 400 ms into the stall and measures time from input to the synthetic PTY echo in xterm. It compares a single connection, a stalled paint socket, a disconnected paint socket and a stall shared by both sockets. The early-input case sends input about 10 ms into a one-patch stall. These cases inject delivery delays in the browser and do not throttle throughput.
+
+The spinner fixture emits six synthetic redraws per second and checks each restored hc frame before sending the next. The browser fixture drives Chromium and WebKit over loopback. It queues traffic for 1.5 seconds and paces downstream WebSocket application data at 1,000 bytes per second. A synthetic PTY echoes `wait`. It measures the first animation frame with a local overlay separately from the confirmed xterm text after recovery. The baseline disables gzip and the associated active batching. The idle run omits redraws. These are controlled tests, excluding transport headers and cellular radio behavior.
+
 The observer reports aggregate counters only. It separates the first 250 ms of attach traffic and estimates a continuous DEFLATE baseline on subsequent PTY chunks. It does not simulate the RS2 record codec. This excludes hc framing, encryption, and actual network overhead.
 
-The QUIC experiment runs entirely in memory with a fixed 80 ms RTT and seeded packet loss. It compares ordered QUIC stream delivery to independent datagrams with one 512-byte update per tick at 60 Hz. At 0%, 1% and 5% loss, p95 screen age was 50/83/150 ms for ordered delivery and 50/50/83 ms for datagrams in one run. This experiment does not model congestion from large snapshots, fragmentation, patch dependencies or provider UDP availability. Production connections still use the existing secure transports.
+The QUIC outage fixture separates a reliable input and reply stream from disposable, generation-numbered visual updates. It compares ordered delivery to datagrams across a 1.5-second black hole and 2% seeded recovery loss. Its link is not rate limited. The QUIC experiment runs entirely in memory with a fixed 80 ms RTT and seeded packet loss. It compares ordered QUIC stream delivery to independent datagrams with one 512-byte update per tick at 60 Hz. At 0%, 1% and 5% loss, p95 screen age was 50/83/150 ms for ordered delivery and 50/50/83 ms for datagrams in one run. This experiment does not model congestion from large snapshots, fragmentation, patch dependencies or provider UDP availability. The relay above carries actual observer paints. It keeps input on the primary WebSocket.
 
 ## Check for rendering artifacts
 
@@ -73,6 +161,9 @@ Set `STRESS_SEED` to vary the randomized rendering workload. The original seed i
 Run `bun run laws` from `daemon`. The terminal streaming entries in `laws/stream.ts` check the following with gdp-wired.
 
 - The byte fallback requires a sufficient sample and both cost thresholds.
+- A side chain requires a bound socket and no outstanding primary dependencies. The side window pauses under pressure, while the first paint can start immediately.
+- A partial repair requires negotiation, pending side updates, complete row coverage and no wrapped lines.
+- The slow-link reserve requires a fresh update during interaction with exactly one outstanding primary paint. A recognized spinner tick cannot consume that slot.
 - A synchronized redraw records its first start time, ignores repeated starts and releases on end.
 - A raw write cannot use the direct path while an earlier parser callback is queued.
 - Scheduling respects visibility, readiness, pending changes, an existing timer and the six-frame window. An active viewer blocked on that window schedules recovery. While its recovery snapshot is outstanding, the scheduler arms neither a second probe nor a delta.
@@ -94,3 +185,15 @@ One run measured the following total bytes for terminal packets, including the n
 | 500 ms | 864 | 4,485 | 915 | 23,737 |
 
 In this run Auto delivered the last update 76–311 ms after it was produced, compared with 57–266 ms for Bytes. The workload changes a counter on a stable background. Applications that already emit compact styled updates can favor Bytes.
+
+## Field regression checks
+
+Run the browser fixture with Bun dependencies installed in `daemon` and Playwright Chromium installed. It launches a disposable loopback daemon fixture, generates an ephemeral certificate and pins it in the test browser only. It checks primary input and recovery without a browser WebSocket, a real HTTP/3 datagram, a large stream, a deliberately discarded received datagram, relay termination and a reconnect with UDP unavailable.
+
+```sh
+uv run --with playwright --with aioquic==1.3.0 --with websockets==15.0.1 python scripts/test-quic-link.py
+```
+
+After a macOS release build, run `sh scripts/test-native-observer.sh`, `sh scripts/test-observer-paint.sh`, `sh scripts/test-size-ownership.sh` and `sh scripts/test-corelink.sh`. The native observer fixture exercises a real URLSession client and SwiftTerm against a synthetic PTY.
+
+For cellular validation, keep an active shell and a following TUI visible on separate devices. Type a unique short line while moving from Wi-Fi to cellular and back. Check the echoed line and final screen against the controlling device. Repeat with UDP unavailable, then take over and resize. Record confirmation delay, reconnections, duplicate text, stale rows and any size bounce. The automated fixtures do not exercise a cellular radio or live carrier handoff.

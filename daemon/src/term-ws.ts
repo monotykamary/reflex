@@ -9,6 +9,8 @@
 //   forwards input/keys/control cleanly over the same WebSocket protocol.
 
 import type {ServerWebSocket} from 'bun'
+import {PaintLane} from './paint-lane.ts'
+import {spinnerEnvelope} from './spinner.ts'
 import {gzipSync} from 'node:zlib'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
 import * as Hc from './hc.ts'
@@ -22,7 +24,7 @@ import {
   stepSizeOwnership,
   type SizeOwnershipState,
 } from './size-policy.ts'
-import {preferBytes} from './stream-policy.ts'
+import {deferSpinner, preferBytes} from './stream-policy.ts'
 import {Utf8Boundary} from './utf8-boundary.ts'
 import {ScreenSource, ScreenStream, type View} from './screen-stream.ts'
 import * as Term from './term.ts'
@@ -31,6 +33,7 @@ import * as Term from './term.ts'
 const observations = new WeakMap<CoreStreamClient, Map<string, ScreenSource>>()
 
 export type TermWsEnv = {
+  observerOnly?: boolean
   gzip?: boolean
   stream?: string
   coreSock: string
@@ -51,10 +54,10 @@ type ClientMsg =
   | {type: 'keys'; key: string}
   | {type: 'scroll'; direction: 'up' | 'down'; lines?: number}
   | {type: 'display'; bg?: string; fg?: string; cursor?: string}
-  | {type: 'ping'}
+  | {type: 'ping' | 'interact'}
   | {type: 'applied'; id: number}
   | {type: 'resync'}
-  | {type: 'visibility'; view: View}
+  | {type: 'visibility'; view: View; motion?: boolean; split?: boolean; repair?: boolean}
 
 const clampCols = (n: number | undefined, fallback = 80) => Math.max(20, Math.min(400, Math.floor(n || fallback)))
 const clampRows = (n: number | undefined, fallback = 24) => Math.max(5, Math.min(200, Math.floor(n || fallback)))
@@ -114,6 +117,45 @@ export class TermWsSession {
   }
 
   private screen?: ScreenStream
+  private split = false
+  private repair = false
+  private lane?: PaintLane
+  private cutover?: ReturnType<typeof setTimeout>
+  drain() { this.screen?.drain() }
+
+  private offerPaint() {
+    if (!this.split || !this.screen?.source.ready || this.screen.slowLink || this.inReplay || this.view !== 'visible') return
+    const lane: PaintLane = this.lane ??= new PaintLane(() => {
+      if (this.lane === lane && lane.outstanding) this.screen?.resync(this.repair)
+    }, () => this.drain())
+    const ticket = lane.offer()
+    if (ticket) {
+      const endpoint = process.env.REFLEX_QUIC_URL
+      this.sendJson({type: 'paint', ticket, quic: endpoint?.startsWith('https://') ? endpoint : undefined})
+    }
+  }
+
+  private interact() {
+    const delay = this.lane?.interact()
+    this.screen?.interact()
+    if (delay !== undefined) {
+      // Allow the PTY a frame to echo. A stalled chain may be abandoned
+      // only by replacing it with a self-contained primary snapshot.
+      this.cutover ??= setTimeout(() => {
+        this.cutover = undefined
+        if (this.lane?.outstanding) this.screen?.resync(this.repair)
+      }, delay)
+    }
+  }
+
+  private motion = false
+  private enableMotion() {
+    if (this.screen) this.screen.motion = this.motion
+      ? (base, hint) => {
+          const msg = {type: 'motion', base, ...hint}
+          if (!this.lane?.motion(base, JSON.stringify(msg))) this.sendJson(msg)
+        } : undefined
+  }
   private view: View = 'visible'
   private serial = 0
   private base = 0
@@ -129,6 +171,7 @@ export class TermWsSession {
     }
   }
 
+  private envelope?: string
   private chunks: Uint8Array[] = []
   private credits: (() => void)[] = []
   private queued = 0
@@ -142,11 +185,19 @@ export class TermWsSession {
   private queueRaw(bytes: Uint8Array, done: () => void) {
     if (this.closed) return
     if (!bytes.length) return done()
+    // Raw/active sessions keep every byte. During a renderer stall, pack
+    // repeated spinner updates together. The first different write (e.g.
+    // an echo) flushes the batch without waiting for the old ACK.
+    const envelope = this.env.gzip && !this.inReplay ? spinnerEnvelope(bytes) : undefined
+    const repeat = !!envelope && this.envelope === envelope
+    this.envelope = envelope
     this.chunks.push(bytes)
     this.credits.push(done)
     this.queued += bytes.length
     if (this.queued >= 32768) this.flushRaw()
-    else this.flushTimer ??= setTimeout(() => this.flushRaw(), 4)
+    else if (!deferSpinner(repeat, this.pending.size > 0, this.inReplay, false).hold) {
+      this.flushTimer ??= setTimeout(() => this.flushRaw(), 4)
+    }
   }
 
   private flushRaw() {
@@ -163,7 +214,7 @@ export class TermWsSession {
 
   // v1: kind (raw, snapshot, patch), generation and base in little endian.
   // The browser acknowledges only after xterm has parsed the entire write.
-  private packet(bytes: Uint8Array, kind: 0 | 1 | 2, done?: () => void) {
+  private packet(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void) {
     if (this.closed) return 0
     try {
       return this.sendPacket(bytes, kind, done)
@@ -173,7 +224,7 @@ export class TermWsSession {
     }
   }
 
-  private sendPacket(bytes: Uint8Array, kind: 0 | 1 | 2, done?: () => void) {
+  private sendPacket(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void) {
     this.serial = (this.serial + 1) >>> 0 || 1
     // Independent per-packet compression, only for negotiated terminal
     // output. No compression context shared with control, camera or files.
@@ -185,7 +236,11 @@ export class TermWsSession {
     header.setUint32(1, this.serial, true)
     header.setUint32(5, kind === 2 ? this.base : 0, true)
     packet.set(body, 9)
-    if (this.ws.sendBinary(packet) === 0) {
+    if ((kind === 1 || kind === 3) && this.lane) {
+      for (const id of this.lane.supersede()) this.pending.delete(id)
+    }
+    const side = kind === 2 && this.lane?.send(this.serial, packet, this.pending.size)
+    if (!side && this.ws.sendBinary(packet) === 0) {
       this.disconnect(4001, 'terminal stream dropped')
       return 0
     }
@@ -200,11 +255,16 @@ export class TermWsSession {
   }
 
   private resetDelivery() {
+    clearTimeout(this.cutover)
+    this.cutover = undefined
+    this.lane?.close()
+    this.lane = undefined
     clearTimeout(this.flushTimer)
     this.flushTimer = undefined
     this.chunks = []
     this.credits = []
     this.queued = 0
+    this.envelope = undefined
     this.screen?.dispose()
     this.screen = undefined
     this.resetSample = undefined
@@ -256,6 +316,16 @@ export class TermWsSession {
   }
 
   async start() {
+    if (this.env.observerOnly) {
+      // Native windows retain their interactive CoreLink and size subscription.
+      // This separate endpoint can only open a passive channel.
+      if (!Term.core(this.pane)) return this.disconnect(4003, 'core observer required')
+      this.ptyCols = this.phoneCols
+      this.ptyRows = this.phoneRows
+      this.sendJson({type: 'stream', version: 1, codec: 'identity'})
+      await this.attachCore(false, this.ptyCols, this.ptyRows)
+      return
+    }
     if (Term.core(this.pane)) {
       if (this.env.stream === 'v1' || this.env.stream === 'screen-v1') this.sendJson({type: 'stream', version: 1, codec: this.env.gzip ? 'gzip' : 'identity'})
       await this.startCore()
@@ -449,12 +519,13 @@ export class TermWsSession {
         samples = deltaBytes = 0
         start = source.parsedBytes
       }
-      this.screen = new ScreenStream(c, r, (bytes, full) => {
+      this.screen = new ScreenStream(c, r, (bytes, full, final, repair) => {
+        if (final && !full) this.lane?.interact()
         this.flushRaw()
-        const id = this.packet(bytes, full ? 1 : 2)
+        const id = this.packet(bytes, full ? 1 : repair ? 3 : 2)
         // Compare both representations before gzip. Never charge hidden
         // traffic or the initial snapshot to the visible delta sample.
-        if (full || this.view !== 'visible') resetSample()
+        if (full || repair || this.view !== 'visible') resetSample()
         else {
           deltaBytes += bytes.length
           if (++samples < 120) return id
@@ -470,6 +541,9 @@ export class TermWsSession {
         () => {
           if (!this.closed && this.seq === this.screenGeneration && this.screen?.source === source && this.ownership.owner !== 'phone') void this.attachCore(false, c, r, false)
         }, source, ended)
+      this.screen.buffered = () => (this.ws.getBufferedAmount?.() ?? 0) > 0 || !!this.lane?.buffered
+      this.screen.splitPending = () => !!this.lane?.outstanding
+      this.enableMotion()
       this.screen.visibility(this.view)
       next?.start({
         consume: (bytes, done) => source.write(bytes, done),
@@ -592,6 +666,7 @@ export class TermWsSession {
     if (this.closed) return
     // Binary frames from client are raw user terminal input.
     if (typeof raw !== 'string') {
+      if (this.env.observerOnly) return
       const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw)
       await this.handleUserInput(bytes)
       return
@@ -602,8 +677,14 @@ export class TermWsSession {
     } catch {
       return
     }
+    if (!msg || typeof msg !== 'object') return
+    if (this.env.observerOnly && !['applied', 'visibility', 'interact', 'resync', 'ping'].includes(msg.type)) return
     switch (msg.type) {
+      case 'interact':
+        if (this.env.observerOnly) this.interact()
+        return
       case 'applied': {
+        this.lane?.ack(msg.id)
         const screenAck = this.screen?.ack(msg.id)
         if (screenAck || this.pending.has(msg.id)) {
           if (screenAck && this.awaitingSnapshot) {
@@ -617,8 +698,10 @@ export class TermWsSession {
             done?.()
             if (id === msg.id) break
           }
+          if (!this.pending.size && !this.flushTimer && this.queued) this.flushRaw()
           this.watchCredit()
           this.bumpReplayFlush()
+          if (screenAck) this.offerPaint()
         }
         return
       }
@@ -626,12 +709,24 @@ export class TermWsSession {
         this.screen?.resync()
         return
       case 'visibility':
+        this.split = msg.split === true
+        this.repair = this.split && msg.repair === true
+        if (!this.split && this.lane) {
+          const ids = this.lane.supersede()
+          for (const id of ids) this.pending.delete(id)
+          this.lane.close()
+          this.lane = undefined
+          if (ids.length) this.screen?.resync()
+        }
+        this.motion = msg.motion === true
+        this.enableMotion()
         if (this.view !== msg.view && ['visible', 'background', 'thumbnail', 'hidden'].includes(msg.view)) {
           this.resetSample?.()
           this.view = msg.view
           this.watchCredit()
           this.screen?.visibility(msg.view)
         }
+        this.offerPaint()
         return
       case 'ping':
         this.sendJson({type: 'pong'})
@@ -715,6 +810,7 @@ export class TermWsSession {
         return
 
       case 'keys':
+        this.interact()
         if (typeof msg.key === 'string' && msg.key.length > 0) {
           this.env.noteAction(this.pane)
           const sock = Term.at(this.env.herdrSock, this.env.coreSock, this.env.machinesDir, this.pane)
@@ -723,6 +819,7 @@ export class TermWsSession {
         return
 
       case 'scroll': {
+        this.interact()
         const dir = msg.direction === 'up' ? 'up' : 'down'
         const lines = Math.max(1, Math.min(20, Math.floor(msg.lines ?? 3)))
         if (Term.core(this.pane)) {
@@ -746,6 +843,7 @@ export class TermWsSession {
   }
 
   private async handleUserInput(bytes: Uint8Array) {
+    this.interact()
     this.env.noteAction(this.pane)
     if (Term.core(this.pane)) {
       // If we're already the active stream owner, write straight down the stream.

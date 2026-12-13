@@ -68,7 +68,8 @@ cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 cp build/reflexd "$app/Contents/Resources/reflexd"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
 cp build/reflex-keys.js "$app/Contents/Resources/scripts/reflex-keys.js"
-cp scripts/reflex-stream scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
+(cd link && CGO_ENABLED=0 go build -trimpath -o ../build/reflex-link .)
+cp build/reflex-link scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
 cp -R web/. "$app/Contents/Resources/web/"
 mkdir -p "$app/Contents/Resources/logos"
 cp app/Resources/logos/*.png "$app/Contents/Resources/logos/"
@@ -156,5 +157,6 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
 fi
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflexd"
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflex-keys"
+codesign --force --sign - "$app/Contents/Resources/scripts/reflex-link"
 codesign --force --sign - "$app"
 echo "built $app"

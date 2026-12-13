@@ -83,7 +83,73 @@ def measure(datagram, loss, rtt=80):
           statistics.median(ages), statistics.quantiles(ages, n=20)[18], max(ages))
 
 
+def outage(datagrams, seed=42):
+    """A separate reliable input stream and an absolute visual generation.
+    The client treats a reliable reply as an authoritative screen fence.
+    Never cross a generation boundary with a delayed visual update.
+    """
+    peers, first = pair()
+    addresses = [('127.0.0.1', 5000), ('127.0.0.1', 443)]
+    queue = [(40, 0, 1, first)]
+    rng = random.Random(seed)
+    latest = 0
+    sent = 0
+    reply = None
+    received = bytearray()
+    reliable = bytearray()
+    stale = 0
+    # Simulate a black hole from 1.5s to 3s, followed by lossy recovery.
+    for ms in range(10000):
+        now = ms / 1000
+        while queue and queue[0][0] <= ms:
+            _, _, target, data = heapq.heappop(queue)
+            peers[target].receive_datagram(data, addresses[1-target], now)
+        for who, conn in enumerate(peers):
+            if who and ms < 40:
+                continue
+            timer = conn.get_timer()
+            if timer is not None and timer <= now:
+                conn.handle_timer(now)
+            while (event := conn.next_event()) is not None:
+                if isinstance(event, StreamDataReceived) and who == 1:
+                    received.extend(event.data)
+                    if event.end_stream:
+                        assert received == b'wait'
+                        conn.send_stream_data(0,b'wait',end_stream=True)
+                elif isinstance(event, StreamDataReceived) and event.stream_id == 0:
+                    reliable.extend(event.data)
+                    if event.end_stream:
+                        assert reliable == b'wait'
+                        reply = ms - 3000
+                        latest = 10
+                elif isinstance(event, (StreamDataReceived, DatagramFrameReceived)):
+                    for generation in event.data:
+                        if generation > latest:
+                            latest = generation
+                            if ms >= 3000:
+                                stale += 1
+            if who == 0 and ms == 2350:
+                conn.send_stream_data(0, b'wait',end_stream=True)
+            if who == 1 and 1500 <= ms < 3000 and (ms-1500) % 167 == 0:
+                frame = bytes([(ms-1500)//167 + 1])
+                if datagrams:
+                    conn.send_datagram_frame(frame)
+                else:
+                    conn.send_stream_data(1,frame)
+            for data, _ in conn.datagrams_to_send(now):
+                sent += 1
+                if 1500 <= ms < 3000 or (ms >= 3000 and rng.random() < 0.02):
+                    continue
+                heapq.heappush(queue, (ms + 40, sent, 1-who, data))
+    assert reply is not None and latest == 10 and received == reliable == b'wait'
+    if datagrams:
+        assert stale == 0
+    print('datagram' if datagrams else 'ordered', 'outage recovery ms',reply,'obsolete paints',stale)
+
+
 if __name__ == '__main__':
+    for mode in [False, True]:
+        outage(mode)
     for p in [0, .01, .05]:
         for mode in [False, True]:
             measure(mode, p)

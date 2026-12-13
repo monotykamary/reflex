@@ -37,6 +37,8 @@ import * as P from './past.ts'
 import * as R from './route.ts'
 import {isEmpty, lines, orElse, readU32, showU32, trim} from './str.ts'
 import * as Term from './term.ts'
+import {terminalTicket} from './term-ticket.ts'
+import {bindPaint} from './paint-lane.ts'
 import {TermWsSession} from './term-ws.ts'
 import {LOCAL_DESKTOP_ID, normalizeMachineId, VOXL_PRESETS, VoxlManager, type VoxlWsBridge} from './voxl.ts'
 
@@ -329,7 +331,8 @@ export function stabilizeBlockedAgent(
 
 export type WsData =
   | {kind: 'state'}
-  | {kind: 'term'; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
+  | {kind: 'paint'; deadline?: ReturnType<typeof setTimeout>; binding?: ReturnType<typeof bindPaint>}
+  | {kind: 'term'; observerOnly?: boolean; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
   | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
   | {kind: 'cam-local'; role: CamRole}
   | {kind: 'cam-remote'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
@@ -2092,14 +2095,26 @@ export class Daemon {
     }
 
     // WebSocket: real-time terminal streaming (/ws/term?pane=...&cols=...&rows=...)
-    if (pathname === '/ws/term') {
+    if (pathname === '/ws/term' || pathname === '/ws/observe') {
       if (!auth.authenticated || (auth.cookieAuth && !auth.sameOrigin)) {
         return new Response('Unauthorized', {status: auth.authenticated ? 403 : 401})
+      }
+      if (pathname === '/ws/term') {
+        const response = terminalTicket(req, url)
+        if (response) return response
+      }
+      if (url.searchParams.get('paint') === '1') {
+        if (server.upgrade(req, {data: {kind: 'paint'}})) return undefined
+        return new Response('Upgrade failed', {status: 400})
       }
       const pane = url.searchParams.get('pane') ?? ''
       if (!pane) return new Response('Missing pane', {status: 400})
       const cols = Number(url.searchParams.get('cols')) || 80
       const rows = Number(url.searchParams.get('rows')) || 24
+      if (pathname === '/ws/observe') {
+        if (server.upgrade(req, {data: {kind: 'term', observerOnly: true, stream: 'screen-v1', gzip: false, pane, cols, rows}})) return undefined
+        return new Response('Upgrade failed', {status: 400})
+      }
       if (server.upgrade(req, {data: {kind: 'term', gzip: url.searchParams.get('codec') === 'gzip', stream: url.searchParams.get('stream') ?? '', pane, cols, rows}})) return undefined
       return new Response('Upgrade failed', {status: 400})
     }
@@ -2255,6 +2270,10 @@ export class Daemon {
         perMessageDeflate: false,
         open: (ws) => {
           const d = ws.data
+          if (d.kind === 'paint') {
+            d.deadline = setTimeout(() => ws.close(4003, 'paint bind timeout'), 15000)
+            return
+          }
           if (d.kind === 'state') {
             this.stateClients.add(ws)
             try {
@@ -2264,7 +2283,7 @@ export class Daemon {
           }
           if (d.kind === 'term') {
             const session = new TermWsSession(ws, d.pane, d.cols, d.rows, {
-              stream: d.stream, gzip: d.gzip,
+              stream: d.stream, gzip: d.gzip, observerOnly: d.observerOnly,
               coreSock: this.cfg.core,
               herdrSock: this.cfg.sock,
               machinesDir: machinesDir(this.cfg),
@@ -2293,8 +2312,19 @@ export class Daemon {
             })
           }
         },
+        drain: ws => {
+          const d = ws.data
+          if (d.kind === 'term') d.session?.drain()
+          if (d.kind === 'paint') d.binding?.drain()
+        },
         message: (ws, message) => {
           const d = ws.data
+          if (d.kind === 'paint') {
+            clearTimeout(d.deadline)
+            if (d.binding) ws.close(4003, 'read only')
+            else d.binding = bindPaint(ws, message)
+            return
+          }
           if (d.kind === 'state') {
             if (typeof message === 'string' && message.includes('"ping"')) {
               try {
@@ -2321,6 +2351,11 @@ export class Daemon {
         },
         close: (ws) => {
           const d = ws.data
+          if (d.kind === 'paint') {
+            clearTimeout(d.deadline)
+            d.binding?.close()
+            return
+          }
           if (d.kind === 'state') {
             this.stateClients.delete(ws)
             return
