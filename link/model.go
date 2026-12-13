@@ -3,28 +3,31 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"regexp"
-	"strconv"
+	"io"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/parser"
 	vt "github.com/charmbracelet/x/vt"
 )
 
-// A writable PTY has exactly one query responder: the real client. Admit
-// only complete side-effect-free drawing transactions to the shadow VT.
-// Keep the original SGR for each glyph (palette indexes and RGB must not
-// be converted) and track erased cells separately from literal spaces.
-const continuation = "\x01"
-
+// The emulator owns the screen and receives the entire attachment, including
+// primary history and ordered frames. The observer parser only fences effects
+// and modes. It never computes text positions, erases, or rendition.
 type model struct {
-	term     *vt.Emulator
-	cells    []string
-	scratch  []string
-	dirty    []bool
-	cols     int
-	valid    bool
-	complete bool
+	settings                                                  assignments
+	term                                                      *vt.Emulator
+	scan                                                      *ansi.Parser
+	cells                                                     []uv.Cell
+	dirty                                                     []bool
+	cols                                                      int
+	defaultSGR, valid, complete                               bool
+	origin, insert, horizontal, newline, link, graphics, sync bool
+	charset                                                   [4]bool
+	shifted                                                   bool
 }
 
 func (v *viewport) forget() {
@@ -32,6 +35,354 @@ func (v *viewport) forget() {
 		v.model.term.Close()
 		v.model = nil
 	}
+}
+
+func newModel(cols, rows int) *model {
+	t := vt.NewEmulator(cols, rows)
+	t.SetScrollbackSize(0)
+	// Only the user's client answers queries. Closing the reply pipe prevents
+	// a synchronous DA/DSR response from blocking the entire machine link.
+	t.InputPipe().(io.Closer).Close()
+	m := &model{term: t, cols: cols, scan: ansi.NewParser(), cells: make([]uv.Cell, cols*rows), dirty: make([]bool, cols*rows)}
+	m.scan.SetDataSize(4096)
+	m.scan.SetHandler(ansi.Handler{
+		HandleCsi: m.mode,
+		Execute: func(b byte) {
+			if b == 14 || b == 15 {
+				m.shifted = b == 14
+			}
+		},
+		HandleEsc: func(cmd ansi.Cmd) {
+			if cmd.Final() == '8' {
+				m.defaultSGR = false
+			}
+			switch cmd.Intermediate() {
+			case '(', ')', '*', '+':
+				m.charset[cmd.Intermediate()-'('] = cmd.Final() != 'B'
+			case 0:
+				if bytes.IndexByte([]byte("noNO"), cmd.Final()) >= 0 {
+					m.shifted = true
+				}
+				if cmd.Final() == 'c' {
+					m.reset()
+					m.graphics = false
+					m.link = false
+				}
+			}
+		},
+		HandleOsc: func(cmd int, b []byte) {
+			if cmd == 8 {
+				m.link = !bytes.Equal(b, []byte("8;;"))
+			}
+			if cmd == 1337 {
+				m.graphics = true
+			}
+		},
+		HandleApc: func(b []byte) {
+			if len(b) > 0 && b[0] == 'G' {
+				m.graphics = true
+			}
+		},
+		HandleDcs: func(cmd ansi.Cmd, _ ansi.Params, _ []byte) {
+			if cmd.Final() == 'q' && cmd.Intermediate() == 0 {
+				m.graphics = true
+			}
+		},
+	})
+	return m
+}
+func (m *model) reset() {
+	m.settings = nil
+	m.defaultSGR = false
+	m.origin = false
+	m.insert = false
+	m.horizontal = false
+	m.charset = [4]bool{}
+	m.shifted = false
+	m.newline = false
+	m.sync = false
+	m.valid = false
+	m.complete = false
+}
+func (m *model) mode(c ansi.Cmd, p ansi.Params) {
+	if c.Final() == 'm' && c.Prefix() == 0 && c.Intermediate() == 0 {
+		m.defaultSGR = len(p) == 0 || len(p) == 1 && p[0].Param(0) == 0
+	}
+	if c.Final() == 'u' {
+		m.defaultSGR = false
+	}
+	if c.Intermediate() == '!' && c.Final() == 'p' {
+		m.reset()
+		return
+	}
+	if c.Final() != 'h' && c.Final() != 'l' {
+		return
+	}
+	on := c.Final() == 'h'
+	for _, param := range p {
+		n := param.Param(0)
+		if c.Prefix() != '?' {
+			if n == 20 {
+				m.newline = on
+			}
+			if n == 4 {
+				m.insert = on
+			}
+			continue
+		}
+		switch n {
+		case 6:
+			m.origin = on
+		case 69:
+			m.horizontal = on
+		case 2026:
+			m.sync = on
+		case 47, 1047, 1049:
+			m.defaultSGR = false
+			m.complete = false
+			m.valid = false
+		}
+	}
+}
+func (m *model) ready() bool {
+	return m.scan.State() == parser.GroundState && !m.origin && !m.insert && !m.horizontal && !m.newline && !m.shifted && m.charset == [4]bool{} && !m.link && !m.graphics && !m.sync
+}
+
+// A redraw may be synchronized, or explicitly bracketed by rendition
+// resets. A write split across PTY frames is forwarded immediately, but
+// the emulator and the sequence boundary survive until the next write.
+func transaction(p []byte) ([]byte, bool) {
+	if b, ok := paintBody(p); ok {
+		return b, true
+	}
+	for _, start := range [][]byte{[]byte("\x1b[m"), []byte("\x1b[0m")} {
+		if b, ok := bytes.CutPrefix(p, start); ok {
+			for _, end := range [][]byte{[]byte("\x1b[m"), []byte("\x1b[0m")} {
+				if body, ok := bytes.CutSuffix(b, end); ok && len(body) > 0 {
+					return body, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
+// No private modes, queries, OSC, DCS, saved cursors or device-side effects.
+// Leave width-dependent or partial text on the reliable path. Adjacent
+// paints can still use the updated grid.
+func drawBytes(b []byte, complete bool) bool {
+	base := false
+	for len(b) > 0 {
+		if b[0] == 27 {
+			base = false
+			if len(b) < 3 || b[1] != '[' {
+				return false
+			}
+			i := 2
+			for i < len(b) && i < 96 && (b[i] >= '0' && b[i] <= '9' || b[i] == ';' || b[i] == ':') {
+				i++
+			}
+			if i >= len(b) || i == 96 || bytes.IndexByte([]byte("HfABCDEFGd\x60mJKX@PLMST"), b[i]) < 0 {
+				return false
+			}
+			if b[i] != 'm' && (bytes.IndexByte(b[2:i], ':') >= 0 || !complete && bytes.IndexByte([]byte("@PLMST"), b[i]) >= 0) {
+				return false
+			}
+			if b[i] == 'J' && bytes.Contains(b[2:i], []byte("3")) {
+				return false
+			}
+			b = b[i+1:]
+			continue
+		}
+		if b[0] == '\r' || complete && b[0] == '\n' || b[0] == '\b' {
+			base = false
+			b = b[1:]
+			continue
+		}
+		r, n := utf8.DecodeRune(b)
+		if !portable(r) || !base && unicode.IsMark(r) {
+			return false
+		}
+		base = true
+		b = b[n:]
+	}
+	return true
+}
+func portable(r rune) bool {
+	return r >= 32 && r < 127 || r != 0xad && r >= 0xa0 && r <= 0x24f || r >= 0x370 && r <= 0x52f && !unicode.IsMark(r) ||
+		r >= 0x2500 && r <= 0x259f || r >= 0x2800 && r <= 0x28ff || r >= 0x4e00 && r <= 0x9fff ||
+		r >= 0xac00 && r <= 0xd7a3 || r >= 0x3041 && r <= 0x3096 || r >= 0x30a1 && r <= 0x30fa ||
+		r >= 0xff01 && r <= 0xff60 || r >= 0x300 && r <= 0x36f ||
+		bytes.ContainsRune([]byte("✻✽✶✳✢✣"), r)
+}
+
+func (v *viewport) follow(p []byte) {
+	v.paint(p)
+	if v.model != nil {
+		v.model.settings = nil
+	}
+}
+func (v *viewport) paint(p []byte) (delta []byte, full bool) {
+	if len(p) > 1<<20 {
+		v.blocked = true
+		v.forget()
+	}
+	if v.blocked || v.Cols < 2 || v.Rows < 1 || v.Cols*v.Rows > 16384 {
+		return nil, false
+	}
+	// Fail open to original bytes if the optional emulator rejects input.
+	defer func() {
+		if recover() != nil {
+			v.blocked = true
+			v.forget()
+			delta = nil
+			full = false
+		}
+	}()
+	if v.model == nil {
+		v.model = newModel(v.Cols, v.Rows)
+		if v.alt {
+			v.model.term.Write(enter)
+		}
+	}
+	m := v.model
+	body, ok := transaction(p)
+	// A plain paint is safe only when we can restore the pen exactly.
+	// Require an explicitly established default, even on a new attachment.
+	if !ok && m.defaultSGR {
+		body = p
+		if inner, sync := bytes.CutPrefix(p, []byte("\x1b[?2026h")); sync {
+			body, ok = bytes.CutSuffix(inner, []byte("\x1b[?2026l"))
+		} else {
+			ok = true
+		}
+	}
+	eligible := ok && len(p) <= maxRedraw && v.alt && m.ready() && m.drawing(body)
+	for _, b := range p {
+		m.scan.Advance(b)
+	}
+	if _, err := m.term.Write(p); err != nil {
+		v.blocked = true
+		v.forget()
+		return nil, false
+	}
+	v.alt = m.term.IsAltScreen()
+	if !v.alt || !m.ready() {
+		m.valid = false
+		return nil, false
+	}
+	eligible = eligible && m.defaultSGR
+	// ED alone preserves the previous cursor, so replaying it after a lost
+	// generation is only safe when an absolute home follows immediately.
+	full = eligible && (bytes.HasPrefix(body, []byte("\x1b[2J\x1b[H")) || bytes.HasPrefix(body, []byte("\x1b[2J\x1b[1;1H")))
+	ready := m.valid && (!full || m.complete)
+	m.complete = m.complete || full
+	m.valid = m.capture()
+	if !eligible || !ready || !m.valid {
+		return nil, false
+	}
+	return m.render(), full
+}
+
+func (m *model) capture() bool {
+	safe := true
+	for i := range m.cells {
+		c := m.term.CellAt(i%m.cols, i/m.cols)
+		if c == nil {
+			safe = false
+			continue
+		}
+		if !linkSafe(c.Link.Params, c.Link.URL) || c.Width < 0 || c.Width > 2 {
+			safe = false
+		}
+		for j, r := range c.Content {
+			if !portable(r) || j == 0 && unicode.IsMark(r) {
+				safe = false
+			}
+		}
+		if c.Equal(&m.cells[i]) {
+			continue
+		}
+		m.dirty[i] = true
+		if m.cells[i].Width == 2 && i+1 < len(m.cells) {
+			m.dirty[i+1] = true
+		}
+		m.cells[i] = *c
+		if c.Width == 2 && i+1 < len(m.cells) {
+			m.dirty[i+1] = true
+		}
+		if c.Width == 0 && i%m.cols != 0 {
+			m.dirty[i-1] = true
+		}
+
+	}
+	return safe
+}
+
+func (m *model) render() []byte {
+	pos := m.term.CursorPosition()
+	if pos.X >= m.cols-1 {
+		return nil
+	}
+	var out bytes.Buffer
+	out.Write(paintStart)
+	for _, a := range m.settings {
+		out.WriteString(a.seq)
+	}
+	var link uv.Link
+	var style uv.Style
+	last := -2
+	for i := 0; i < len(m.cells); i++ {
+		c := &m.cells[i]
+		if !m.dirty[i] || c.Width == 0 {
+			continue
+		}
+		x := i % m.cols
+		if c.Content == "" || x+c.Width >= m.cols {
+			return nil
+		}
+		if link != c.Link {
+			if !link.IsZero() {
+				out.WriteString("\x1b]8;;\x1b\\")
+			}
+			if !c.Link.IsZero() {
+				fmt.Fprintf(&out, "\x1b]8;%s;%s\x1b\\", c.Link.Params, c.Link.URL)
+			}
+			link = c.Link
+		}
+		if last+1 != i || x == 0 {
+			fmt.Fprintf(&out, "\x1b[%d;%dH", i/m.cols+1, x+1)
+		}
+		if !style.Equal(&c.Style) {
+			if !style.IsZero() {
+				out.WriteString("\x1b[m")
+			}
+			if !c.Style.IsZero() {
+				out.WriteString(c.Style.String())
+			}
+			style = c.Style
+		}
+		if c.Equal(&uv.EmptyCell) {
+			start := i
+			for i+1 < len(m.cells) && (i+1)%m.cols != 0 && m.dirty[i+1] && m.cells[i+1].Equal(&uv.EmptyCell) {
+				i++
+			}
+			fmt.Fprintf(&out, "\x1b[%dX", i-start+1)
+			last = -2
+		} else {
+			out.WriteString(c.Content)
+			last = i + c.Width - 1
+		}
+		if out.Len() > maxStatePacket {
+			return nil
+		}
+	}
+	if !link.IsZero() {
+		out.WriteString("\x1b]8;;\x1b\\")
+	}
+	fmt.Fprintf(&out, "\x1b[%d;%dH", pos.Y+1, pos.X+1)
+	out.Write(paintEnd)
+	return out.Bytes()
 }
 
 func paintBody(p []byte) ([]byte, bool) {
@@ -60,240 +411,6 @@ func paintBody(p []byte) ([]byte, bool) {
 	return b, ok && len(b) > 0
 }
 
-func (v *viewport) paint(p []byte) ([]byte, bool) {
-	body, ok := paintBody(p)
-	if v.blocked || !v.alt || !ok || v.Cols*v.Rows > 16384 {
-		v.forget()
-		v.follow(p)
-		return nil, false
-	}
-
-	full := bytes.HasPrefix(body, []byte("\x1b[2J"))
-	if v.model == nil {
-		t := vt.NewEmulator(v.Cols, v.Rows)
-		t.SetScrollbackSize(0)
-		v.model = &model{term: t, cols: v.Cols, cells: make([]string, v.Cols*v.Rows), dirty: make([]bool, v.Cols*v.Rows), scratch: make([]string, v.Cols*v.Rows)}
-		// The first partial frame is reliable. Untouched cells remain
-		// unknown until explicitly painted or erased.
-		if !full {
-			for i := range v.model.cells {
-				v.model.cells[i] = "\x00"
-			}
-		}
-	}
-	m := v.model
-	delta, ok := m.advance(body, full)
-	if !ok {
-		v.forget()
-		v.follow(p)
-		return nil, false
-	}
-	return delta, full
-}
-
-func (m *model) advance(body []byte, full bool) ([]byte, bool) {
-	// No query, device control, scrolling or margin writes can enter the VT.
-	style := ""
-	x, y := -1, -1
-	next := m.scratch
-	if !full {
-		copy(next, m.cells)
-	} else {
-		clear(next)
-	}
-	text := body
-	if full {
-		text = text[4:]
-	}
-	for len(text) > 0 {
-		if text[0] == 27 {
-			if !bytes.HasPrefix(text, []byte("\x1b[")) {
-				return nil, false
-			}
-			i := 2
-			for i < len(text) && i < 40 && (text[i] >= '0' && text[i] <= '9' || text[i] == ';') {
-				i++
-			}
-			if i >= len(text) || i >= 40 {
-				return nil, false
-			}
-			arg := string(text[2:i])
-			switch text[i] {
-			case 'H', 'f':
-				row, col, found := bytes.Cut(text[2:i], []byte(";"))
-				if len(row) > 4 || len(col) > 4 {
-					return nil, false
-				}
-				r, _ := strconv.Atoi(string(row))
-				c, _ := strconv.Atoi(string(col))
-				if found && bytes.IndexByte(col, ';') >= 0 {
-					return nil, false
-				}
-				x, y = max(c, 1)-1, max(r, 1)-1
-				if x >= m.cols || y >= m.term.Height() {
-					return nil, false
-				}
-			case 'A', 'B', 'C', 'D', 'G', 'd':
-				if x < 0 || len(arg) > 4 || bytes.IndexByte(text[2:i], ';') >= 0 {
-					return nil, false
-				}
-				step, _ := strconv.Atoi(arg)
-				step = max(1, step)
-				switch text[i] {
-				case 'A':
-					y -= step
-				case 'B':
-					y += step
-				case 'C':
-					x += step
-				case 'D':
-					x -= step
-				case 'G':
-					x = step - 1
-				case 'd':
-					y = step - 1
-				}
-				if x < 0 || y < 0 || x >= m.cols || y >= m.term.Height() {
-					return nil, false
-				}
-			case 'm':
-				if arg == "" || arg == "0" {
-					style = ""
-				} else {
-					style += string(text[:i+1])
-					if len(style) > 64 {
-						return nil, false
-					}
-				}
-			case 'K':
-				if y < 0 || style != "" || arg != "" && arg != "0" && arg != "2" {
-					return nil, false
-				}
-				lo := x
-				if arg == "2" {
-					lo = 0
-				}
-				if next[y*m.cols+lo] == continuation {
-					return nil, false
-				}
-				clear(next[y*m.cols+lo : (y+1)*m.cols])
-			default:
-				return nil, false
-			}
-			text = text[i+1:]
-			continue
-		}
-		if x < 0 || x >= m.cols-1 {
-			return nil, false
-		}
-		r, n := utf8.DecodeRune(text)
-		width := 1
-		if (r >= 0x4e00 && r <= 0x9fff) || (r >= 0xac00 && r <= 0xd7a3) || (r >= 0x3041 && r <= 0x3096) || (r >= 0x30a1 && r <= 0x30fa) {
-			width = 2
-		} else if !((r >= 32 && r <= 126) || bytes.ContainsRune([]byte("✻✽✶✳✢✣⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"), r)) {
-			return nil, false
-		}
-		slot := y*m.cols + x
-		// Never cut an existing wide cell or overwrite the wrap margin.
-		if x+width >= m.cols || next[slot] == continuation || next[slot+width] == continuation {
-			return nil, false
-		}
-		if width == 2 {
-			next[slot+1] = continuation
-		}
-		old := m.cells[slot]
-		if len(old) == len(style)+n && old[:len(style)] == style && old[len(style):] == string(text[:n]) {
-			next[slot] = old
-		} else {
-			next[slot] = style + string(text[:n])
-		}
-		x += width
-		text = text[n:]
-	}
-	if x < 0 {
-		return nil, false
-	}
-	if _, err := m.term.Write(append([]byte("\x1b[m"), body...)); err != nil {
-		return nil, false
-	}
-	pos := m.term.CursorPosition()
-	if pos.X != x || pos.Y != y {
-		return nil, false
-	}
-	// Accumulate the union since the reliable baseline, including cells that
-	// changed back. Each packet repairs every possible preceding generation.
-	for i, glyph := range next {
-		if glyph == m.cells[i] {
-			continue
-		}
-		cell := m.term.CellAt(i%m.cols, i/m.cols)
-		if glyph == continuation {
-			m.dirty[i] = true
-			continue
-		}
-		width := 1
-		if (i+1)%m.cols != 0 && next[i+1] == continuation {
-			width = 2
-			m.dirty[i+1] = true
-		}
-		if (cell == nil || cell.Width != width) && glyph != "" {
-			return nil, false
-		}
-		if glyph != "" {
-			r, _ := utf8.DecodeLastRuneInString(glyph)
-			if cell.Content != string(r) {
-				return nil, false
-			}
-		} else if cell != nil && cell.Content != "" && cell.Content != " " {
-			return nil, false
-		}
-		m.dirty[i] = true
-	}
-	wasValid := m.valid && (!full || m.complete)
-	m.complete = m.complete || full
-	m.valid = true
-	m.cells, m.scratch = next, m.cells
-	if !wasValid {
-		return nil, true
-	}
-	var out bytes.Buffer
-	out.Write(paintStart)
-	last := -2
-	current := ""
-	for i, dirty := range m.dirty {
-		if !dirty || next[i] == continuation {
-			continue
-		}
-		if i != last+1 || i%m.cols == 0 {
-			fmt.Fprintf(&out, "\x1b[%d;%dH", i/m.cols+1, i%m.cols+1)
-		}
-		glyph := next[i]
-		if glyph == "" {
-			out.WriteString("\x1b[m\x1b[X")
-			current = ""
-			last = -2
-		} else {
-			_, n := utf8.DecodeLastRuneInString(glyph)
-			attr := glyph[:len(glyph)-n]
-			if current != attr {
-				out.WriteString("\x1b[m" + attr)
-				current = attr
-			}
-			out.WriteString(glyph[len(attr):])
-			last = i
-			if (i+1)%m.cols != 0 && next[i+1] == continuation {
-				last++
-			}
-		}
-		if out.Len() > maxStatePacket {
-			return nil, true
-		}
-	}
-	fmt.Fprintf(&out, "\x1b[%d;%dH", pos.Y+1, pos.X+1)
-	out.Write(paintEnd)
-	return out.Bytes(), true
-}
-
 type anchor struct {
 	ch    uint32
 	epoch uint64
@@ -308,7 +425,7 @@ func (in *inlet) project(a *anchor, id uint64, ch uint32, body []byte) []byte {
 	if v == nil || in.closed {
 		return nil
 	}
-	hadModel := v.model != nil
+	hadModel := v.model != nil && v.model.valid
 	complete := hadModel && v.model.complete
 	delta, full := v.paint(body)
 	if full && !complete {
@@ -320,6 +437,7 @@ func (in *inlet) project(a *anchor, id uint64, ch uint32, body []byte) []byte {
 		defer func() {
 			if a.count == 0 {
 				clear(v.model.dirty)
+				v.model.settings = nil
 			}
 		}()
 	}
@@ -333,7 +451,7 @@ func (in *inlet) project(a *anchor, id uint64, ch uint32, body []byte) []byte {
 	mode := byte(1)
 	payload := delta
 	n := len(delta)
-	if full {
+	if full && len(v.model.settings) == 0 {
 		patch := redraw(a.base, body)
 		if len(patch) > 0 && (n == 0 || len(patch) < n) {
 			payload = patch
@@ -351,56 +469,8 @@ func (in *inlet) project(a *anchor, id uint64, ch uint32, body []byte) []byte {
 	p = le.AppendUint32(p, uint32(n))
 	p = append(p, mode)
 	p = append(p, payload...)
-	v.charges = append(v.charges, charge{id, uint32(len(body)), uint32(n)})
+	v.charges = append(v.charges, charge{id, uint32(len(body)), uint32(n), time.Now()})
 	v.outstanding += uint32(len(body))
 	a.count++
 	return p
-}
-
-// Pass through startup and query traffic in order. Track only controls
-// that do not alter the coordinate system or glyph interpretation. Never
-// search arbitrary control strings for an alternate-buffer escape.
-var harmlessCSI = regexp.MustCompile("^\x1b\\[(?:\\?(?:1|9|12|25|66|1000|1001|1002|1003|1004|1005|1006|1015|1016|1049|2004|2026|2031|2048|9001)[hl]|\\?(?:47|1047)l|!p|=0;1u|3g|[0-9;]*[mHJKGfABCDdX]|[56]n|[>?]?c)")
-var titleOSC = regexp.MustCompile("^\x1b\\](?:0|1|2|7|133);[^\x00-\x1f]*(?:\x07|\x1b\\\\)")
-
-func (v *viewport) follow(p []byte) {
-	for !v.blocked && len(p) > 0 {
-		switch {
-		case bytes.HasPrefix(p, []byte("\x1b]")):
-			osc := titleOSC.Find(p)
-			if osc == nil || !utf8.Valid(osc) {
-				v.blocked = true
-				return
-			}
-			p = p[len(osc):]
-		case bytes.HasPrefix(p, []byte("\x1bH")):
-			p = p[2:] // hc restores tab stops during attach
-		case p[0] == 27:
-			c := harmlessCSI.Find(p)
-			if c == nil {
-				v.blocked = true
-				return
-			}
-			if bytes.Equal(c, enter) {
-				v.alt = true
-			}
-			if bytes.Equal(c, leave) || bytes.Equal(c, []byte("\x1b[?47l")) || bytes.Equal(c, []byte("\x1b[?1047l")) {
-				v.alt = false
-			}
-			p = p[len(c):]
-		case p[0] < 128:
-			if p[0] < 32 && !bytes.ContainsRune([]byte("\r\n\t\a\b\x18"), rune(p[0])) {
-				v.blocked = true
-				return
-			}
-			p = p[1:]
-		default:
-			r, n := utf8.DecodeRune(p)
-			if r == utf8.RuneError || r < 160 {
-				v.blocked = true
-				return
-			}
-			p = p[n:]
-		}
-	}
 }

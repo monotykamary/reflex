@@ -36,7 +36,7 @@ func TestReattach(t *testing.T) {
 	}
 }
 func TestDuplex(t *testing.T) {
-	for _, p := range []string{alpn, v2Protocol, "reflex-hc/1"} {
+	for _, p := range []string{semanticProtocol, resumeProtocol, alpn, v2Protocol, "reflex-hc/1"} {
 		t.Run(p, func(t *testing.T) { testDuplex(t, p) })
 	}
 }
@@ -72,6 +72,10 @@ func testDuplex(t *testing.T, protocol string) {
 	}
 	for range 3 {
 		frame(0, 0, []byte(`{"result":{"channel":1,"terminal":{}}}`))
+		for range 3 {
+			frame(1, 0, append(append([]byte("\x1b_Ga=T,f=100;"), bytes.Repeat([]byte("QUJD"), 512)...), 27, 92))
+			frame(1, 0, []byte("\x07\x1b]52;c;QQ==\x07\x1b[6n"))
+		}
 		for i := range 1000 {
 			b := bytes.Repeat([]byte("abcd"), 512)
 			copy(b, []byte("\x1b[1;1H"))
@@ -102,7 +106,7 @@ func testDuplex(t *testing.T, protocol string) {
 			return
 		}
 		if _, e = io.ReadFull(stream, make([]byte, 1)); e == nil {
-			e = sendFrames(c, stream, bytes.NewReader(input.Bytes()), nil)
+			e = sendFrames(plain(c), stream, bytes.NewReader(input.Bytes()), nil)
 		}
 		stream.Close()
 		result <- e
@@ -161,7 +165,7 @@ func testDuplex(t *testing.T, protocol string) {
 	start.Store(time.Now().UnixNano())
 	stream.Write([]byte{1})
 	var out bytes.Buffer
-	if err = receiveFrames(c, stream, &out); err != nil {
+	if err = receiveFrames(plain(c), stream, &out); err != nil {
 		select {
 		case e := <-result:
 			t.Fatalf("receiver %v server %v bytes %d dropped %d", err, e, out.Len(), drops.Load())
@@ -272,5 +276,46 @@ func TestRebind(t *testing.T) {
 		if _, err = io.ReadFull(stream, b[:]); err != nil || b[0] != byte(i) {
 			t.Fatal(i, err, b)
 		}
+	}
+}
+
+func TestResourceLane(t *testing.T) {
+	body := []byte("\x1b_Ga=T,f=100;" + string(bytes.Repeat([]byte("QUJD"), 1024)) + "\x1b\\")
+	var slot resourceSlot
+	record := func(ch, flags uint32, payload []byte, n int) []byte {
+		h := make([]byte, 22)
+		le.PutUint32(h[9:], flags|uint32(len(payload)))
+		le.PutUint32(h[13:], ch)
+		le.PutUint32(h[18:], uint32(n))
+		return append(h, payload...)
+	}
+	read := func(semantic bool, data ...[]byte) error {
+		s := sink{v2: true, semantic: semantic, writer: io.Discard}
+		s.changed = sync.NewCond(&s.Mutex)
+		return s.read(bytes.NewReader(bytes.Join(data, nil)), 2)
+	}
+	f, _ := slot.send(1, body)
+	seed := record(1, f, body, len(body))
+	if f, _ := slot.send(1+lanes, append([]byte("\x1bP+q"), bytes.Repeat([]byte("x"), 512)...)); f != 0 {
+		t.Fatal("query evicted cache")
+	}
+	flags, ref := slot.send(1, body)
+	hit := record(1, flags, ref, len(body))
+	if flags != resourceRef || len(ref) > 64 || read(true, seed, hit) != nil {
+		t.Fatal("reference", flags, len(ref))
+	}
+	t.Logf("repeated graphic payload %d -> %d bytes", len(body), len(ref))
+	for _, bad := range [][]byte{record(1+lanes, flags, ref, len(body)), record(1, flags|resourceReset, ref, len(body)), record(1, flags|resourceSeed, ref, len(body)), record(1, flags|redrawDiff, ref, len(body))} {
+		if read(true, seed, bad) == nil {
+			t.Fatal("accepted invalid reference")
+		}
+	}
+	if read(false, seed) == nil || read(true, hit) == nil {
+		t.Fatal("unnegotiated or stale cache")
+	}
+	both := bytes.Repeat(body, 2)
+	flags, ref = slot.send(1+lanes, both)
+	if flags != resourceRef|resourceReset || read(true, seed, record(1+lanes, flags, ref, len(both))) != nil {
+		t.Fatal("same-frame reference after lane reuse")
 	}
 }

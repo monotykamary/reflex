@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -13,11 +15,11 @@ import (
 
 func modern(c *quic.Conn) bool {
 	p := c.ConnectionState().TLS.NegotiatedProtocol
-	return p == alpn || p == v2Protocol
+	return resumable(p) || p == alpn || p == v2Protocol
 }
 func stateEnabled(c *quic.Conn) bool {
 	s := c.ConnectionState()
-	return s.TLS.NegotiatedProtocol == alpn && s.SupportsDatagrams.Local && s.SupportsDatagrams.Remote
+	return (resumable(s.TLS.NegotiatedProtocol) || s.TLS.NegotiatedProtocol == alpn) && s.SupportsDatagrams.Local && s.SupportsDatagrams.Remote
 }
 
 // An epoch is the count of reliable frames already delivered on this lane.
@@ -28,9 +30,102 @@ const stateHeader = 24
 const maxStatePacket = 1000
 const settle = 85 * time.Millisecond
 
+const (
+	// quic-go v0.66 does not expose RFC 9000 ACK frequency or max_ack_delay
+	// knobs in quic.Config (hardcoded 25 ms / 2 ack-eliciting packets).
+	// Healthy paths run at full 60 Hz (0 ms steady pacing). Adaptive pacing
+	// engages only under genuine unacked backpressure; steady redraw pacing
+	// is opt-in via REFLEX_LINK_LOW_DATA=1 or REFLEX_LINK_PACE_MS=<ms>.
+	burstWindow      = 150 * time.Millisecond
+	paceStep1        = 25 * time.Millisecond
+	paceStep2        = 50 * time.Millisecond
+	lowDataSteady    = 100 * time.Millisecond
+	maxOptPace       = 250 * time.Millisecond
+	backpressurePace = 40 * time.Millisecond
+	pressureBytes    = 48 << 10
+	pressureCharges  = 28
+	lowDataPressPace = 25 * time.Millisecond
+	lowDataPressByte = 44 << 10
+	lowDataPressChg  = 44
+	coalesceMaxBytes = 4096
+
+	// Healthy 60 Hz batches receipts up to 36 ms quiet / 128 ms max so
+	// reverse STREAM traffic stays dense without changing frame rate.
+	// Opt-in low-data mode uses 18 ms / 22 ms to piggyback inside quic-go's
+	// 25 ms delayed-ACK window on paced datagrams.
+	receiptHold            = 36 * time.Millisecond
+	receiptMaxDelay        = 128 * time.Millisecond
+	lowDataReceiptHold     = 18 * time.Millisecond
+	lowDataReceiptMaxDelay = 22 * time.Millisecond
+	receiptMaxBatch        = 8
+)
+
+func lowDataPace() time.Duration {
+	if raw := os.Getenv("REFLEX_LINK_PACE_MS"); raw != "" {
+		ms, err := strconv.Atoi(raw)
+		if err != nil || ms <= 0 {
+			return 0
+		}
+		return time.Duration(min(ms, int(maxOptPace/time.Millisecond))) * time.Millisecond
+	}
+	if os.Getenv("REFLEX_LINK_LOW_DATA") == "1" {
+		return lowDataSteady
+	}
+	return 0
+}
+
+func optInPace(burst int, steady time.Duration) time.Duration {
+	switch {
+	case steady <= 0 || burst <= 0:
+		return 0
+	case burst == 1:
+		return min(paceStep1, steady)
+	case burst == 2:
+		return min(paceStep2, steady)
+	default:
+		return steady
+	}
+}
+
+func isStateRecord(p []byte) bool {
+	return len(p) >= 22+stateHeader && p[0] == 0 && le.Uint32(p[9:])&redrawMask == redrawMask
+}
+
 type charge struct {
 	id                 uint64
 	original, rendered uint32
+	queued             time.Time
+}
+
+// An applied receipt includes parser and batching time. Require a queue
+// AND a delay longer than the normal receipt window before reducing FPS.
+// Retain the slower cadence briefly across batches to prevent oscillation.
+type deliveryPace struct {
+	interval time.Duration
+	until    time.Time
+}
+
+func (d *deliveryPace) sample(now time.Time, outstanding uint32, charges []charge) time.Duration {
+	var age time.Duration
+	if len(charges) > 0 {
+		age = now.Sub(charges[0].queued)
+	}
+	var target time.Duration
+	switch {
+	case outstanding >= pressureBytes || len(charges) >= pressureCharges:
+		target = backpressurePace
+	case age >= 400*time.Millisecond && (len(charges) >= 10 || outstanding >= 24<<10):
+		target = 33 * time.Millisecond
+	case age >= 220*time.Millisecond && (len(charges) >= 7 || outstanding >= 12<<10):
+		target = 25 * time.Millisecond
+	}
+	if !now.Before(d.until) || target >= d.interval {
+		d.interval = target
+		if target > 0 {
+			d.until = now.Add(300 * time.Millisecond)
+		}
+	}
+	return d.interval
 }
 
 // The reverse uni stream reports every *applied* generation in order. Thus
@@ -63,7 +158,7 @@ func (in *inlet) applied(ch uint32, id uint64) {
 	}
 }
 
-func (in *inlet) feedback(ctx context.Context, c *quic.Conn) {
+func (in *inlet) feedback(ctx context.Context, c *wire) {
 	s, err := c.AcceptUniStream(ctx)
 	if err != nil {
 		return
@@ -88,64 +183,159 @@ func (in *inlet) feedback(ctx context.Context, c *quic.Conn) {
 // Only one latest repair per lane. A quiet tail has a deadline even when
 // every datagram disappears. Ordinary writes and FIN always fence that tail.
 func (in *inlet) writeStateLane(ctx context.Context, send func([]byte) error, w io.Writer, q <-chan []byte, release func([]byte)) error {
+	optPace := lowDataPace()
 	var pending []byte
+	var sent bool
+	var lastSend time.Time
+	var lastCh uint32
+	var burst int
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	var tick <-chan time.Time
-	flush := func() error {
+	flush := func(tail []byte) error {
 		if pending == nil {
-			return nil
+			if len(tail) == 0 {
+				return nil
+			}
+			_, err := w.Write(tail)
+			return err
 		}
 		p := pending
 		pending = nil
+		sent = false
+		timer.Stop()
 		tick = nil
 		in.Lock()
 		v := in.views[le.Uint32(p[13:])]
 		received := v != nil && v.ack >= le.Uint64(p[30:])
 		in.Unlock()
 		if received {
+			if len(tail) == 0 {
+				return nil
+			}
+			_, err := w.Write(tail)
+			return err
+		}
+		if len(tail) > 0 && len(p)+len(tail) <= coalesceMaxBytes {
+			combined := make([]byte, len(p)+len(tail))
+			copy(combined, p)
+			copy(combined[len(p):], tail)
+			_, err := w.Write(combined)
+			return err
+		}
+		if _, err := w.Write(p); err != nil {
+			return err
+		}
+		if len(tail) == 0 {
 			return nil
 		}
-		_, err := w.Write(p)
+		_, err := w.Write(tail)
 		return err
+	}
+	deliver := func() error {
+		if pending == nil {
+			return nil
+		}
+		lastSend = time.Now()
+		burst++
+		sent = true
+		timer.Reset(settle)
+		tick = timer.C
+		if err := send(packState(pending[22:])); err != nil {
+			return flush(nil)
+		}
+		return nil
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick:
-			if err := flush(); err != nil {
+			if !sent {
+				if err := deliver(); err != nil {
+					return err
+				}
+			} else if err := flush(nil); err != nil {
 				return err
 			}
 		case p, ok := <-q:
 			if !ok {
-				return flush()
+				return flush(nil)
 			}
 			release(p)
-			if len(p) >= 22+stateHeader && p[0] == 0 && le.Uint32(p[9:])&redrawMask == redrawMask {
+			if isStateRecord(p) {
+				ch := le.Uint32(p[13:])
 				// A new generation supersedes only this exact channel and epoch.
-				if pending != nil && (le.Uint32(pending[13:]) != le.Uint32(p[13:]) || le.Uint64(pending[22:]) != le.Uint64(p[22:])) {
-					if err := flush(); err != nil {
+				if pending != nil && (le.Uint32(pending[13:]) != ch || le.Uint64(pending[22:]) != le.Uint64(p[22:])) {
+					if err := flush(nil); err != nil {
 						return err
 					}
 				}
-				// Reliable catch-up follows the quiet tail. The sender also
-				// forces a checkpoint after 32 continuous updates.
-				timer.Reset(settle)
-				tick = timer.C
 				pending = p
-				if err := send(packState(p[22:])); err != nil {
-					if err = flush(); err != nil {
+				sent = false
+				now := time.Now()
+				if lastCh != ch || lastSend.IsZero() || now.Sub(lastSend) >= burstWindow {
+					burst = 0
+					lastSend = time.Time{}
+				}
+				lastCh = ch
+				in.Lock()
+				v := in.views[ch]
+				var outstanding uint32
+				var charges int
+				var interactive bool
+				var adaptive time.Duration
+				if v != nil {
+					outstanding = v.outstanding
+					charges = len(v.charges)
+					interactive = now.Before(v.interactive)
+					if interactive {
+						v.pace = deliveryPace{}
+					} else if optPace == 0 {
+						adaptive = v.pace.sample(now, outstanding, v.charges)
+					}
+				}
+				in.Unlock()
+				var pace time.Duration
+				if interactive {
+					burst = 0
+					lastSend = time.Time{}
+				} else if optPace > 0 {
+					pace = optInPace(burst, optPace)
+					if (outstanding >= lowDataPressByte || charges >= lowDataPressChg) && pace > lowDataPressPace {
+						pace = lowDataPressPace
+					}
+				} else {
+					pace = adaptive
+				}
+				if pace == 0 || lastSend.IsZero() || now.Sub(lastSend) >= pace {
+					if err := deliver(); err != nil {
 						return err
 					}
+				} else {
+					timer.Reset(pace - now.Sub(lastSend))
+					tick = timer.C
 				}
 				continue
 			}
-			if err := flush(); err != nil {
+			if err := flush(p); err != nil {
 				return err
 			}
-			if _, err := w.Write(p); err != nil {
-				return err
+			ch := lastCh
+			if len(p) >= 17 && p[0] == 0 {
+				ch = le.Uint32(p[13:])
+			}
+			if ch != 0 {
+				in.Lock()
+				v := in.views[ch]
+				interactive := v != nil && time.Now().Before(v.interactive)
+				in.Unlock()
+				if interactive {
+					burst = 0
+					lastSend = time.Time{}
+				} else if burst > 0 {
+					lastSend = time.Now()
+				}
 			}
 		}
 	}
@@ -203,7 +393,7 @@ func (s *sink) applyState(p []byte, reliable bool) error {
 	return s.receipt(ack)
 }
 
-func (s *sink) startState(ctx context.Context, c *quic.Conn, wg *sync.WaitGroup) error {
+func (s *sink) startState(ctx context.Context, c *wire, wg *sync.WaitGroup) error {
 	stream, err := c.OpenUniStream()
 	if err != nil {
 		return err
@@ -225,26 +415,50 @@ func (s *sink) startState(ctx context.Context, c *quic.Conn, wg *sync.WaitGroup)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		hold, maxDelay := receiptHold, receiptMaxDelay
+		if lowDataPace() > 0 {
+			hold, maxDelay = lowDataReceiptHold, lowDataReceiptMaxDelay
+		}
 		var batch []byte
+		var deadline time.Time
+		var count int
 		timer := time.NewTimer(time.Hour)
 		defer timer.Stop()
 		var tick <-chan time.Time
+		appendReceipt := func(a [12]byte) {
+			batch = binary.AppendUvarint(batch, uint64(le.Uint32(a[:])))
+			batch = binary.AppendUvarint(batch, le.Uint64(a[4:]))
+			count++
+		}
+		drain := func() {
+			for count < receiptMaxBatch {
+				select {
+				case a := <-receipts:
+					appendReceipt(a)
+				default:
+					return
+				}
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case a := <-receipts:
 				if len(batch) == 0 {
-					timer.Reset(36 * time.Millisecond)
+					deadline = time.Now().Add(maxDelay)
 					tick = timer.C
 				}
-				batch = binary.AppendUvarint(batch, uint64(le.Uint32(a[:])))
-				batch = binary.AppendUvarint(batch, le.Uint64(a[4:]))
-				if len(batch) < 32 {
+				appendReceipt(a)
+				drain()
+				if wait := min(hold, time.Until(deadline)); count < receiptMaxBatch && wait > 0 {
+					timer.Reset(wait)
 					continue
 				}
 			case <-tick:
+				drain()
 			}
+			timer.Stop()
 			tick = nil
 			if _, err := stream.Write(batch); err != nil {
 				if ctx.Err() == nil {
@@ -253,6 +467,7 @@ func (s *sink) startState(ctx context.Context, c *quic.Conn, wg *sync.WaitGroup)
 				return
 			}
 			batch = batch[:0]
+			count = 0
 		}
 	}()
 	go func() {

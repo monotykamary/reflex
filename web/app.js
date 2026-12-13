@@ -4469,6 +4469,7 @@
   // ---------- Terminal Session Management ----------
   function ensureTerminalController() {
     if (termCtrl) return termCtrl
+    window.reflexStreamStats = () => termCtrl?.streamStats() ?? null
     termCtrl = new window.ReflexTerminal({
       stageEl: $('termStage'),
       mountEl: $('termMount'),

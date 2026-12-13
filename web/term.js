@@ -30,7 +30,16 @@
     const abort = new AbortController()
     let transport, writer, deadline, heartbeat, pending = 0
     let last = Date.now(), usedResume = false, renewAt = 0
-    const wake = () => { last = Date.now(); renewAt = 0 }
+    const wake = () => {
+      clearInterval(heartbeat)
+      if (document.hidden || socket.readyState !== 1) return
+      last = Date.now()
+      renewAt = 0
+      heartbeat = setInterval(() => {
+        if (Date.now()-last > 8000) fail()
+        else if (write(new Uint8Array(4))) renew()
+      }, 2000)
+    }
     socket.close = () => {
       if (socket.readyState === 3) return
       socket.readyState = 3
@@ -71,6 +80,11 @@
       new DataView(packet.buffer).setUint32(0, body.length)
       packet.set(body, 4)
       if (!write(packet)) throw Error("terminal queue full")
+    }
+    const renew = () => {
+      if (Date.now() < renewAt) return
+      renewAt = Date.now()+10000
+      try { socket.send('{"type":"renew"}') } catch { fail() }
     }
     async function start() {
       const target = new URL(url)
@@ -118,22 +132,12 @@
       }
       if ((await read(1))[0] !== 82 || abort.signal.aborted) return fail()
       clearTimeout(deadline)
+      socket.readyState = 1
       wake()
       document.addEventListener("visibilitychange",wake)
-      socket.readyState = 1
       socket.dispatchEvent(new Event('open'))
       if (abort.signal.aborted) return
-      const renew = () => {
-        if (Date.now() < renewAt) return
-        renewAt = Date.now()+10000
-        try { socket.send('{"type":"renew"}') } catch { fail() }
-      }
-      renew()
-      heartbeat = setInterval(() => {
-        if (document.hidden) return
-        if (Date.now()-last > 8000) fail()
-        else if (write(new Uint8Array(4))) renew()
-      }, 2000)
+      if (!document.hidden) renew()
       while (!abort.signal.aborted) {
         const header = new DataView((await read(4)).buffer).getUint32(0)
         const size = header & 0x7fffffff
@@ -386,7 +390,13 @@
       this._installFontWatch()
       this._installTouch()
       this._installResizeObserver()
+      this._watchPower()
       this._onVisibility = () => {
+        this._heartbeat()
+        if (document.hidden) {
+          this._releaseWakeLock()
+          this._echo?.reset()
+        }
         this._sendView()
         if (!this.closed && document.visibilityState === 'visible') {
           void this._acquireWakeLock()
@@ -397,6 +407,43 @@
       this._onFocusChange = () => this._sendView()
       window.addEventListener?.('focus', this._onFocusChange)
       window.addEventListener?.('blur', this._onFocusChange)
+    }
+
+    // Power events are optional on mobile browsers. Visibility remains
+    // the fallback and never changes reliable input or parser ordering.
+    _watchPower() {
+      const update = this._powerChanged = () => {
+        const low = !!this._battery && !this._battery.charging && this._battery.level <= 0.2
+        if (this._lowPower === low) return
+        this._lowPower = low
+        if (low) this._releaseWakeLock()
+        else if (!this.closed && this.pane) void this._acquireWakeLock()
+        this._sendView()
+      }
+      this._lowPower = false
+      window.navigator?.getBattery?.().then(battery => {
+        if (this._destroyed) return
+        this._battery = battery
+        battery.addEventListener('chargingchange', update)
+        battery.addEventListener('levelchange', update)
+        update()
+      }).catch(() => {})
+    }
+
+    _heartbeat() {
+      clearInterval(this.pingTimer)
+      this.pingTimer = null
+      if (!document.hidden && this.connected && !this.closed) {
+        this.pingTimer = setInterval(() => {
+          if (!document.hidden) this._send({type:'ping'})
+        }, 25000)
+      }
+    }
+
+    streamStats() {
+      const m = this._metrics
+      if (!m) return null
+      return {...m, elapsedMs: Date.now() - m.started, lowPower: !!this._lowPower}
     }
 
     _initXterm() {
@@ -726,6 +773,9 @@
       }
       this.close()
       this.pane = pane
+      this._metrics = {started:Date.now(), packets:0, payloadBytes:0, parsed:0, parseQueueMs:0,
+        inputAckMs:null, reconnects:0, reconnectMs:null, daemonCpuPercent:null}
+      this._lostAt = null
       this.closed = false
       this.owner = 'none'
       this.mode = 'observer'
@@ -747,11 +797,18 @@
     }
 
     close() {
+      if (this._continuity && this.ws?.readyState === WebSocket.OPEN) {
+        this._send({type:'finish'})
+      }
+      if (this.pane) {
+        try { sessionStorage.removeItem('reflex.continuity.' + this.pane) } catch {}
+      }
       this._closePaint?.()
       this._stopMotion?.()
       this.closed = true
       this.connected = false
       this.pane = ''
+      this._continuity = null
       this._resume = null
       this._input = null
       this._inputCheck = null
@@ -791,6 +848,7 @@
       this._split = split
       this._gridFence = false
       if (mode !== 'raw') {
+        params.set('continuity', '1')
         params.set('stream', mode === 'bytes' || this._unicode11 === false ? 'v1' : 'screen-v1')
         if (typeof DecompressionStream === 'function') params.set('codec', 'gzip')
       }
@@ -800,6 +858,8 @@
       this.onConnectionChange(false, 'connecting')
 
       const ws = terminalSocket(url, tok, this)
+      const checkpointKey = 'reflex.continuity.' + this.pane
+      let position = null
       let version = 0, base = 0, recovering = false, epoch = 0
       let ackTimer = null, applied = 0
       // Local motion is a short, reversible prediction. Only substitute
@@ -813,7 +873,7 @@
         candidate = null
         predicted = false
       }
-      const motionAllowed = () => !document.hidden && document.hasFocus() &&
+      const motionAllowed = () => !this._lowPower && !document.hidden && document.hasFocus() &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false
       const animate = msg => {
         if (!candidate || timer !== null || recovering || msg.base !== base || !motionAllowed() ||
@@ -847,19 +907,34 @@
 
       ws.addEventListener('open', () => {
         if (this.ws !== ws || this.closed) return
+        if (mode !== 'raw') {
+          // A lost replay-end can leave a retained parser query-suppressed.
+          // Ask for a complete replay boundary in that case.
+          const prior = this.inReplay || this._continuity?.pending ? null : this._continuity
+          let token = prior?.token
+          try { token ||= sessionStorage.getItem(checkpointKey) } catch {}
+          this._send({type:'continue', token, offset:prior?.offset})
+        }
         this.connected = true
         this.reconnectDelay = 500
         this.onConnectionChange(true, 'live')
         const t = this.getThemeTuple()
         this._send({type: 'display', bg: t[0], fg: t[1], cursor: t[1]})
-        clearInterval(this.pingTimer)
-        this.pingTimer = setInterval(() => {
-          if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
-            this._send({type: 'ping'})
-          }
-        }, 25000)
+        this._heartbeat()
+        if (this._lostAt != null && this._metrics) {
+          this._metrics.reconnects++
+          this._metrics.reconnectMs = Date.now() - this._lostAt
+          this._lostAt = null
+        }
       })
 
+      this._cpuSample = null
+      const countPacket = data => {
+        if (this._metrics && data instanceof ArrayBuffer) {
+          this._metrics.packets++
+          this._metrics.payloadBytes += data.byteLength
+        }
+      }
       let paint = null
       const closePaint = this._closePaint = () => {
         const old = paint
@@ -904,9 +979,18 @@
             this._ensureNerdFontLoaded()
           }
           if (id || (this._echo && !this.inReplay && this._echo.needsReconcile())) {
-            const generation = epoch
+            const generation = epoch, cursor = position, queued = Date.now()
+            if (cursor) cursor.pending++
             this.term.write(bytes, () => {
+              if (cursor && cursor === this._continuity) {
+                cursor.offset += bytes.byteLength
+                cursor.pending--
+              }
               if (generation !== epoch || this.closed || this.ws !== ws) return
+              if (this._metrics) {
+                this._metrics.parsed++
+                this._metrics.parseQueueMs += Math.max(0, Date.now() - queued)
+              }
               if (id) acknowledge(id)
               if (!this.inReplay && this._echo?.needsReconcile()) this._echo.onOutputApplied()
             })
@@ -920,6 +1004,13 @@
         try {
           msg = JSON.parse(ev.data)
         } catch {
+          return
+        }
+        if (msg.type === 'continuity' && version === 1 && typeof msg.token === 'string') {
+          position = this._continuity = {token:msg.token, offset:0, pending:0}
+          // A new page has lost the parser. Only the capability survives,
+          // never the byte offset or any terminal data.
+          try { sessionStorage.setItem(checkpointKey, msg.token) } catch {}
           return
         }
         if (msg.type === 'stream' && msg.version === 1) {
@@ -936,7 +1027,14 @@
           return
         }
         if (msg.type === 'input-ack' && this._input?.socket === ws) {
-          if (Number.isSafeInteger(msg.seq) && msg.seq <= this._input.sent) this._input.ack = Math.max(this._input.ack,msg.seq)
+          const input = this._input
+          if (Number.isSafeInteger(msg.seq) && msg.seq <= input.sent && msg.seq > input.ack) {
+            input.ack = msg.seq
+            if (input.sample && msg.seq >= input.sample.seq) {
+              if (this._metrics) this._metrics.inputAckMs = Math.max(0, Date.now() - input.sample.at)
+              input.sample = null
+            }
+          }
           return
         }
         if (msg.type === 'input-status' && this._inputCheck && msg.token === this._inputCheck.token) {
@@ -955,6 +1053,7 @@
             return event => {
               paints = paints.then(async () => {
                 if (lane !== paint || this.ws !== ws || this.closed) return
+                countPacket(event.data)
                 if (event.data instanceof ArrayBuffer && event.data.byteLength >= 9 &&
                     new Uint8Array(event.data)[0] === 130) {
                   if (new DataView(event.data).getUint32(5, true) !== base) return
@@ -994,6 +1093,13 @@
           } else fallback()
           return
         }
+        if (msg.type === 'pong' && Number.isFinite(msg.cpuMs) && Number.isFinite(msg.uptimeMs)) {
+          const last = this._cpuSample
+          if (last && this._metrics && msg.uptimeMs > last.uptimeMs && msg.cpuMs >= last.cpuMs)
+            this._metrics.daemonCpuPercent = 100 * (msg.cpuMs - last.cpuMs) / (msg.uptimeMs - last.uptimeMs)
+          this._cpuSample = {cpuMs:msg.cpuMs, uptimeMs:msg.uptimeMs}
+          return
+        }
         if (msg.type === 'motion') return animate(msg)
         if (msg.type === 'replay-start' || msg.type === 'closed') closePaint()
         if (['replay-start', 'state', 'closed', 'error'].includes(msg.type)) stopMotion()
@@ -1007,6 +1113,8 @@
           })
         }
         if (msg.type === 'replay-start') {
+          position = this._continuity = null
+          try { sessionStorage.removeItem(checkpointKey) } catch {}
           epoch++
           recovering = false
           base = 0
@@ -1034,6 +1142,7 @@
       let decoding = null, decodeFailed = false
       ws.addEventListener('message', ev => {
         if (this.ws !== ws || this.closed) return
+        countPacket(ev.data)
         const compressed = version === 1 && ev.data instanceof ArrayBuffer && ev.data.byteLength &&
           (new Uint8Array(ev.data)[0] & 128)
         if (!decoding && !compressed) {
@@ -1060,6 +1169,7 @@
         // A close event can overtake decompression of already received
         // frames. Keep their socket identity until the queue drains.
         if (decoding) await decoding
+        if (position && this.ws === ws && !this.closed) await new Promise(resolve => this.term.write('', resolve))
         closePaint()
         stopMotion()
         if (this.ws !== ws) return
@@ -1068,6 +1178,7 @@
         clearTimeout(ackTimer)
         clearInterval(this.pingTimer)
         if (this.closed) return
+        this._lostAt ??= Date.now()
         this.onConnectionChange(false, 'reconnecting')
         if (document.hidden) return
         const wait = this.reconnectDelay
@@ -1139,8 +1250,10 @@
 
     _sendView() {
       const view = document.hidden ? 'hidden' : document.hasFocus() ? 'visible' : 'background'
-      if (view !== 'visible') this._stopMotion?.()
-      this._send({type: 'visibility', view, grid:this._gridFence || undefined, split: this._split || undefined, repair: this._split || undefined, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
+      if (view !== 'visible' || this._lowPower) this._stopMotion?.()
+      const blink = view === 'visible' && !this._lowPower
+      if (this.term?.options && this.term.options.cursorBlink !== blink) this.term.options.cursorBlink = blink
+      this._send({type: 'visibility', view, grid:this._gridFence || undefined, split: this._split || undefined, repair: this._split || undefined, motion: !this._lowPower && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
     }
 
     _send(obj) {
@@ -1149,7 +1262,10 @@
       try {
         const input = this._input?.socket === this.ws && (obj.type === 'input' || obj.type === 'keys') ? this._input : null
         this.ws.send(JSON.stringify(input ? {...obj,seq:input.sent+1} : obj))
-        if (input) input.sent++
+        if (input) {
+          input.sent++
+          input.sample ??= {seq:input.sent, at:Date.now()}
+        }
         return true
       } catch {
         return false
@@ -1595,13 +1711,16 @@
     }
 
     async _acquireWakeLock() {
-      if (!('wakeLock' in navigator) || this.wakeLock) return
+      if (document.hidden || this._lowPower || !('wakeLock' in navigator) || this.wakeLock || this._requestingWake) return
+      this._requestingWake = true
       try {
-        this.wakeLock = await navigator.wakeLock.request('screen')
-        this.wakeLock.addEventListener('release', () => {
-          this.wakeLock = null
+        const lock = await navigator.wakeLock.request('screen')
+        if (document.hidden || this.closed || this._lowPower) return await lock.release()
+        this.wakeLock = lock
+        lock.addEventListener('release', () => {
+          if (this.wakeLock === lock) this.wakeLock = null
         })
-      } catch {}
+      } catch {} finally { this._requestingWake = false }
     }
 
     _releaseWakeLock() {
@@ -1614,6 +1733,8 @@
 
     destroy() {
       this._destroyed = true
+      this._battery?.removeEventListener('chargingchange', this._powerChanged)
+      this._battery?.removeEventListener('levelchange', this._powerChanged)
       this._echo?.dispose()
       this._echo = null
       if (this._echoEl && typeof this._echoEl.remove === 'function') this._echoEl.remove()

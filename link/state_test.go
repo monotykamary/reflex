@@ -133,7 +133,7 @@ func TestStateQUIC(t *testing.T) {
 			done <- invalid
 			return
 		}
-		if e = sendFrames(c, stream, r, in); e == nil {
+		if e = sendFrames(plain(c), stream, r, in); e == nil {
 			e = stream.Close()
 		}
 		done <- e
@@ -149,7 +149,7 @@ func TestStateQUIC(t *testing.T) {
 	}
 	stream.Write([]byte("x"))
 	var output bytes.Buffer
-	go func() { done <- receiveFrames(c, stream, &output) }()
+	go func() { done <- receiveFrames(plain(c), stream, &output) }()
 	go func() {
 		fmt.Fprintln(w, "{\"result\":{\"framed\":true}}")
 		w.Write(hcData(0, []byte("{\"id\":1,\"result\":{\"channel\":1,\"terminal\":{}}}")))
@@ -219,7 +219,7 @@ func TestWideAndModes(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"\x1b[6n", "\x1b[?25h", "\x1b[?2004l", "\x1b[?1049l"} {
-		if d, ok := v.paint([]byte(raw)); ok || d != nil || v.model != nil {
+		if d, ok := v.paint([]byte(raw)); ok || d != nil || v.model == nil {
 			t.Fatal("side effect diverted")
 		}
 	}

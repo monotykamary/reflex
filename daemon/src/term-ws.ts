@@ -10,6 +10,7 @@
 
 import type {ServerWebSocket} from 'bun'
 import {InputReceipts} from './input-receipts.ts'
+import {TerminalContinuity} from './terminal-continuity.ts'
 import {ActiveGrid} from './active-grid.ts'
 import {mintTicket,revokeTicket} from './term-ticket.ts'
 import {PaintLane} from './paint-lane.ts'
@@ -36,6 +37,7 @@ import * as Term from './term.ts'
 const observations = new WeakMap<CoreStreamClient, Map<string, ScreenSource>>()
 
 export type TermWsEnv = {
+  continuity?: boolean
   observerOnly?: boolean
   gzip?: boolean
   stream?: string
@@ -58,7 +60,7 @@ type ClientMsg =
   | {type: 'keys'; key: string; seq?:number}
   | {type: 'scroll'; direction: 'up' | 'down'; lines?: number}
   | {type: 'display'; bg?: string; fg?: string; cursor?: string}
-  | {type: 'ping' | 'interact' | 'renew'}
+  | {type: 'ping' | 'interact' | 'renew' | 'finish'}
   | {type: 'applied'; id: number}
   | {type: 'resync'}
   | {type: 'visibility'; view: View; grid?:boolean; motion?: boolean; split?: boolean; repair?: boolean}
@@ -92,7 +94,7 @@ export class TermWsSession {
   private herdrObs: ReturnType<typeof Bun.spawn> | null = null
 
   constructor(
-    private readonly ws: ServerWebSocket<unknown>,
+    private ws: ServerWebSocket<unknown>,
     readonly pane: string,
     cols: number,
     rows: number,
@@ -102,8 +104,93 @@ export class TermWsSession {
     this.phoneRows = clampRows(rows)
   }
 
+  private continuity?: TerminalContinuity
+  private detached?: ReturnType<typeof setTimeout>
+  private expiry = 0
+  private static parked = new Map<string, TermWsSession>()
+
+  private forgetContinuity() {
+    clearTimeout(this.detached)
+    this.detached = undefined
+    if (this.continuity) TermWsSession.parked.delete(this.continuity.token)
+    this.continuity = undefined
+  }
+
+  // Invoked only by the authenticated /ws/term handler. Retain the exact
+  // core attachment, including its parser and flow control, for a short loss.
+  detach() {
+    if (this.closed || !this.continuity || !this.stream || this.inReplay ||
+        this.ownership.owner !== 'phone' || TermWsSession.parked.size >= 16) return this.close()
+    this.receipts?.stop()
+    clearTimeout(this.watchdog)
+    this.expiry = Date.now() + 60000
+    this.continuity.detach()
+    TermWsSession.parked.set(this.continuity.token, this)
+    this.detached = setTimeout(() => this.close(), 60000)
+    this.detached.unref()
+  }
+
+  // Called synchronously on the first message, before input is enabled.
+  continueOrStart(raw: string | Uint8Array) {
+    let req
+    try { if (typeof raw === 'string' && raw.length <= 512) req = JSON.parse(raw) } catch {}
+    if (req?.type !== 'continue') {
+      this.disconnect(4003, 'expected terminal continuation')
+      return this
+    }
+    const old = TermWsSession.parked.get(req.token)
+    if (old && old.pane === this.pane && old.env.coreStream === this.env.coreStream &&
+        old.env.stream === this.env.stream && old.env.gzip === this.env.gzip &&
+        !this.env.observerOnly && old.continuity && old.expiry > Date.now()) {
+      // A deferred spinner can be waiting on an ACK that was lost with
+      // the old socket. Include it before taking the frozen suffix.
+      old.flushRaw()
+      old.flushGrid()
+      const journal = old.continuity
+      if (!journal || old.closed) {
+        void this.start()
+        return this
+      }
+      const warm = journal.suffix(req.offset)
+      const payload = warm ?? journal.checkpoint()
+      const compatible = old.ptyCols === this.phoneCols && old.ptyRows === this.phoneRows
+      if (payload && compatible && old.stream && old.ownership.owner === 'phone') {
+        old.forgetContinuity()
+        old.ws = this.ws
+        old.view = 'visible'
+        old.renewed = 0
+        old.receipts = new InputReceipts(this.pane)
+        old.announceStream()
+        if (!warm) old.beginReplay(old.ptyCols, old.ptyRows)
+        old.continuity = journal.rotate(payload)
+        old.announceContinuity(!!warm)
+        old.pushState()
+        // Credit is returned exactly once, after the replacement parser
+        // finishes the whole suffix (or immediately for an empty suffix).
+        const credits = [...old.pending.values()]
+        old.pending.clear()
+        const release = () => { for (const done of credits) done?.() }
+        if (payload.length) old.packet(payload, 0, release, true)
+        else release()
+        if (!warm && !payload.length) old.endReplay()
+        return old
+      }
+      old.close()
+    }
+    void this.start()
+    return this
+  }
+
+  private announceStream() {
+    this.sendJson({type:'stream', version:1, codec:this.env.gzip ? 'gzip' : 'identity', grid:true, input:this.receipts?.token})
+  }
+
+  private announceContinuity(warm: boolean) {
+    this.sendJson({type:'continuity', token:this.continuity!.token, warm})
+  }
+
   private sendJson(obj: Record<string, unknown>) {
-    if (this.closed) return
+    if (this.closed || this.detached) return
     try {
       this.ws.sendText(JSON.stringify(obj))
     } catch {
@@ -175,7 +262,7 @@ export class TermWsSession {
 
   private watchCredit() {
     clearTimeout(this.watchdog)
-    if (this.pending.size && this.view !== 'hidden') {
+    if (!this.detached && this.pending.size && this.view !== 'hidden') {
       // A lost client write callback must not stall this channel forever.
       // Reconnect for a fresh paint instead of discarding unconsumed bytes.
       this.watchdog = setTimeout(() => this.disconnect(4002, 'terminal renderer stalled'), 30000)
@@ -248,21 +335,21 @@ export class TermWsSession {
 
   // v1: kind (raw, snapshot, patch), generation and base in little endian.
   // The browser acknowledges only after xterm has parsed the entire write.
-  private packet(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void) {
+  private packet(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void, restored = false) {
     if (this.closed) return 0
     try {
-      return this.sendPacket(bytes, kind, done)
+      return this.sendPacket(bytes, kind, done, restored)
     } catch {
       this.disconnect(4001, 'terminal send failed')
       return 0
     }
   }
 
-  private sendPacket(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void) {
+  private sendPacket(bytes: Uint8Array, kind: 0 | 1 | 2 | 3, done?: () => void, restored = false) {
     this.serial = (this.serial + 1) >>> 0 || 1
     // Independent per-packet compression, only for negotiated terminal
     // output. No compression context shared with control, camera or files.
-    const zip = this.env.gzip && bytes.length >= 512 ? gzipSync(bytes, {level: 2}) : null
+    const zip = !this.detached && this.env.gzip && bytes.length >= 512 ? gzipSync(bytes, {level: 2}) : null
     const body = zip && zip.length < bytes.length ? zip : bytes
     const packet = new Uint8Array(9 + body.length)
     const header = new DataView(packet.buffer)
@@ -274,12 +361,17 @@ export class TermWsSession {
       for (const id of this.lane.supersede()) this.pending.delete(id)
     }
     const side = kind === 2 && this.lane?.send(this.serial, packet, this.pending.size)
-    if (!side && this.ws.sendBinary(packet) === 0) {
+    if (!restored && this.continuity) {
+      // A held repair can be one frame behind the live grid. Only compact
+      // at the matching raw packet boundary.
+      this.continuity.append(bytes, kind === 0 ? this.activeGrid?.checkpoint() : undefined)
+    }
+    if (!this.detached && !side && this.ws.sendBinary(packet) === 0) {
       this.disconnect(4001, 'terminal stream dropped')
       return 0
     }
     if (kind) this.base = this.serial
-    if (kind === 1 && this.inReplay) this.awaitingSnapshot = true
+    if (kind === 1 && this.screen && this.inReplay) this.awaitingSnapshot = true
     // Keep the ordered delivery ledger across screen base changes. A late
     // snapshot ACK can still release raw credit from before projection.
     this.pending.set(this.serial, done)
@@ -289,6 +381,7 @@ export class TermWsSession {
   }
 
   private resetDelivery() {
+    this.forgetContinuity()
     clearTimeout(this.cutover)
     this.cutover = undefined
     this.activeGrid = undefined
@@ -366,7 +459,7 @@ export class TermWsSession {
     if (Term.core(this.pane)) {
       if (this.env.stream === 'v1' || this.env.stream === 'screen-v1') {
         this.receipts = new InputReceipts(this.pane)
-        this.sendJson({type:'stream',version:1,codec:this.env.gzip ? 'gzip' : 'identity', grid:true, input:this.receipts.token})
+        this.announceStream()
       }
       await this.startCore()
     } else {
@@ -465,7 +558,9 @@ export class TermWsSession {
       if (typeof cols !== 'number' || typeof rows !== 'number' || cols <= 0 || rows <= 0) continue
 
       if (cols !== this.ptyCols || rows !== this.ptyRows) {
+        if (this.detached) return this.close()
         this.flushGrid()
+        this.forgetContinuity()
         this.activeGrid?.invalidate()
         this.flushRaw()
       }
@@ -527,6 +622,7 @@ export class TermWsSession {
         return
       }
     }
+    if (this.detached) this.close()
     if (this.closed || this.seq !== mySeq) {
       next?.close()
       return
@@ -539,6 +635,7 @@ export class TermWsSession {
       this.flushRaw()
       this.flushGrid()
       this.stream = null
+      if (this.detached) return this.close()
       this.resetDelivery()
       if (!this.closed) {
         this.endReplay()
@@ -553,6 +650,10 @@ export class TermWsSession {
     this.resetDelivery()
     if (active && this.env.stream === 'screen-v1') this.activeGrid = new ActiveGrid(c,r)
     this.beginReplay(c, r)
+    if (active && this.env.continuity && this.receipts) {
+      this.continuity = new TerminalContinuity()
+      this.announceContinuity(false)
+    }
     this.pushState()
     if (project) {
       observations.set(this.env.coreStream, pool)
@@ -712,7 +813,7 @@ export class TermWsSession {
   }
 
   async onMessage(raw: string | Buffer | Uint8Array) {
-    if (this.closed) return
+    if (this.closed || this.detached) return
     // Binary frames from client are raw user terminal input.
     if (typeof raw !== 'string') {
       if (this.env.observerOnly) return
@@ -736,22 +837,28 @@ export class TermWsSession {
     if ((msg.type === 'input' || msg.type === 'keys') && msg.seq !== undefined && this.receipts) {
       const value = msg.type === 'input' ? msg.data : msg.key
       if (typeof value !== 'string' || !value.length) return
-      const receipt = this.receipts.submit(msg.seq,Buffer.byteLength(value),async()=>{
+      const owner = this.receipts
+      const receipt = owner.submit(msg.seq,Buffer.byteLength(value),async()=>{
         if (this.closed) throw Error('disconnected')
         if (msg.type === 'input') await this.handleUserInput(new TextEncoder().encode(msg.data), true)
         else await this.press(msg.key,true)
       })
-      if (!receipt || await receipt < msg.seq) return this.disconnect(4004,'input sequence lost')
+      const dispatched = await receipt
+      if (this.receipts !== owner || this.detached) return
+      if (!dispatched || dispatched < msg.seq) return this.disconnect(4004,'input sequence lost')
       this.sendJson({type:'input-ack',seq:msg.seq})
       return
     }
     switch (msg.type) {
+      case 'finish':
+        this.close()
+        return
       case 'renew': {
         if (this.renewed && Date.now()-this.renewed < 4000) return
         this.renewed = Date.now()
         const next = mintTicket(new URLSearchParams({
           pane:this.pane, cols:String(this.phoneCols), rows:String(this.phoneRows),
-          stream:this.env.stream ?? '', codec:this.env.gzip ? 'gzip' : 'identity',
+          continuity:this.env.continuity ? '1' : '0', stream:this.env.stream ?? '', codec:this.env.gzip ? 'gzip' : 'identity',
         }),40000)
         if (next) {
           this.renewals.push(next.ticket)
@@ -819,9 +926,11 @@ export class TermWsSession {
         }
         this.offerPaint()
         return
-      case 'ping':
-        this.sendJson({type: 'pong'})
+      case 'ping': {
+        const cpu = process.cpuUsage()
+        this.sendJson({type:'pong', cpuMs: Math.round((cpu.user + cpu.system) / 1000), uptimeMs: Math.round(process.uptime() * 1000)})
         return
+      }
 
       case 'display':
         this.display = {
@@ -869,6 +978,7 @@ export class TermWsSession {
           return
         }
         this.flushGrid()
+        this.forgetContinuity()
         this.activeGrid?.invalidate()
         this.flushRaw()
         this.ownership = stepSizeOwnership(this.ownership, 'phone_grid_resize')

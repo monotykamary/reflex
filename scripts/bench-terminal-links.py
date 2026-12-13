@@ -77,7 +77,7 @@ def port(udp):
 
 @contextlib.contextmanager
 def meter(target, udp):
-    counter = [0,0]
+    counter = [0,0,0,0,0,0]
     stop = threading.Event()
     sock = socket.socket(type=socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
     sock.bind((host,0))
@@ -109,6 +109,10 @@ def meter(target, udp):
                         down = s is server
                         (client if down else server).sendall(buf)
                     counter[int(down)] += len(buf)
+                    if udp:
+                        counter[2+int(down)] += 1
+                        if len(buf) > 1200:
+                            counter[4+int(down)] += len(buf)
     thread = threading.Thread(target=forward,daemon=True)
     thread.start()
     try:
@@ -135,15 +139,21 @@ def measure(name,fd,count):
         if b'FINISHTEST' in data:
             assert baseline
             time.sleep(.15)
-            print(json.dumps(dict(mode=name,frames=frames,up=count[0]-baseline[0],
-                                  down=count[1]-baseline[1])),flush=True)
+            result = dict(mode=name,frames=frames,up=count[0]-baseline[0],down=count[1]-baseline[1])
+            if name in ('mosh','reflex'):
+                result.update(up_datagrams=count[2]-baseline[2],down_datagrams=count[3]-baseline[3])
+                result.update(up_large_bytes=count[4]-baseline[4],down_large_bytes=count[5]-baseline[5])
+            if name == 'reflex':
+                # Decoded paints reaching the fixture, independent of monitor refresh.
+                result.update(delivered_paints=data.count(b'\x1b[?2026h'))
+            print(json.dumps(result),flush=True)
             return
     raise RuntimeError((name,bytes(data[-160:])))
 
 
 def bench(binary,tmp):
     env = dict(os.environ,TERM='xterm-256color',LANG='C.UTF-8',LC_ALL='C.UTF-8')
-    for name in ('ssh','ssh-C','mosh','reflex'):
+    for name in (('reflex',) if '--reflex-only' in sys.argv[2:] else ('ssh','ssh-C','mosh','reflex')):
         udp = name in ('mosh','reflex')
         target = port(udp)
         with meter(target,udp) as (local,count), contextlib.ExitStack() as stack:
