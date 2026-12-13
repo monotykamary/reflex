@@ -129,6 +129,7 @@
       this.onFontSizeChange = opts.onFontSizeChange || (() => {})
       this.onScrollStateChange = opts.onScrollStateChange || (() => {})
       this.onRequestKeyboard = opts.onRequestKeyboard || (() => {})
+      this.getStreamMode = opts.getStreamMode || (() => 'auto')
       this.getToken = opts.getToken || (() => '')
       this.getThemeTuple = opts.getThemeTuple
 
@@ -189,12 +190,16 @@
       this._installTouch()
       this._installResizeObserver()
       this._onVisibility = () => {
+        this._sendView()
         if (!this.closed && document.visibilityState === 'visible') {
           void this._acquireWakeLock()
           if (!this.connected && this.pane) this._connect()
         }
       }
       document.addEventListener('visibilitychange', this._onVisibility)
+      this._onFocusChange = () => this._sendView()
+      window.addEventListener?.('focus', this._onFocusChange)
+      window.addEventListener?.('blur', this._onFocusChange)
     }
 
     _initXterm() {
@@ -218,11 +223,13 @@
 
       this.fitAddon = window.FitAddon ? new window.FitAddon.FitAddon() : null
       if (this.fitAddon) term.loadAddon(this.fitAddon)
+      this._unicode11 = false
       if (window.Unicode11Addon) {
         try {
           const u11 = new window.Unicode11Addon.Unicode11Addon()
           term.loadAddon(u11)
           term.unicode.activeVersion = '11'
+          this._unicode11 = term.unicode.activeVersion === '11'
         } catch {}
       }
 
@@ -266,6 +273,9 @@
 
       // Track DECTCEM cursor visibility (?25h/?25l) without consuming the sequence.
       if (term.parser && typeof term.parser.registerCsiHandler === 'function') {
+        const showCursor = () => { this._cursorHidden = false; return false }
+        term.parser.registerEscHandler?.({final: 'c'}, showCursor)
+        term.parser.registerCsiHandler({intermediates: '!', final: 'p'}, showCursor)
         term.parser.registerCsiHandler({prefix: '?', final: 'l'}, (params) => {
           for (let i = 0; i < params.length; i++) {
             if (params[i] === 25) this._cursorHidden = true
@@ -562,7 +572,7 @@
     }
 
     _connect() {
-      if (this.closed || !this.pane) return
+      if (this.closed || !this.pane || document.hidden) return
       clearTimeout(this.reconnectTimer)
       if (this.ws) {
         try {
@@ -573,12 +583,26 @@
       const {cols, rows} = this.computeFittedGrid()
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const params = new URLSearchParams({pane: this.pane, cols: String(cols), rows: String(rows)})
+      const mode = this.getStreamMode()
+      if (mode !== 'raw') {
+        params.set('stream', mode === 'bytes' || this._unicode11 === false ? 'v1' : 'screen-v1')
+        if (typeof DecompressionStream === 'function') params.set('codec', 'gzip')
+      }
       const tok = this.getToken()
       if (tok) params.set('t', tok)
       const url = `${proto}//${location.host}/ws/term?${params.toString()}`
       this.onConnectionChange(false, 'connecting')
 
       const ws = new WebSocket(url)
+      let version = 0, base = 0, recovering = false, epoch = 0
+      let ackTimer = null, applied = 0
+      const acknowledge = id => {
+        applied = id
+        ackTimer ??= setTimeout(() => {
+          ackTimer = null
+          if (!this.closed && this.ws === ws) this._send({type: 'applied', id: applied})
+        }, 4)
+      }
       ws.binaryType = 'arraybuffer'
       this.ws = ws
 
@@ -597,17 +621,35 @@
         }, 25000)
       })
 
-      ws.addEventListener('message', (ev) => {
+      const receive = (ev) => {
         if (this.ws !== ws || this.closed) return
         if (ev.data instanceof ArrayBuffer) {
-          const bytes = new Uint8Array(ev.data)
+          let bytes = new Uint8Array(ev.data)
+          let id = 0
+          if (version === 1) {
+            if (bytes.length < 9 || bytes[0] > 2) return ws.close(4001, 'invalid terminal packet')
+            const header = new DataView(ev.data)
+            id = header.getUint32(1, true)
+            if (bytes[0] === 1) recovering = false
+            if (bytes[0] === 2 && recovering) return
+            if (bytes[0] === 2 && (!base || header.getUint32(5, true) !== base)) {
+              recovering = true
+              this._send({type: 'resync'})
+              return
+            }
+            if (bytes[0]) base = id
+            bytes = bytes.subarray(9)
+          }
           this._hasOutput = true
           if (!this._nerdFontRequested && hasNerdPuaBytes(bytes)) {
             this._ensureNerdFontLoaded()
           }
-          if (this._echo && !this.inReplay && this._echo.needsReconcile()) {
+          if (id || (this._echo && !this.inReplay && this._echo.needsReconcile())) {
+            const generation = epoch
             this.term.write(bytes, () => {
-              if (!this.closed && !this.inReplay) this._echo?.onOutputApplied()
+              if (generation !== epoch || this.closed || this.ws !== ws) return
+              if (id) acknowledge(id)
+              if (!this.inReplay && this._echo?.needsReconcile()) this._echo.onOutputApplied()
             })
           } else {
             this.term.write(bytes)
@@ -621,16 +663,70 @@
         } catch {
           return
         }
+        if (msg.type === 'stream' && msg.version === 1) {
+          version = 1
+          this._sendView()
+          return
+        }
+        if (msg.type === 'replay-start') {
+          epoch++
+          recovering = false
+          base = 0
+          clearTimeout(ackTimer)
+          ackTimer = null
+          this.inReplay = true
+          return new Promise(resolve => this.term.write('', resolve)).then(() => {
+            if (this.ws === ws && !this.closed) this._handleControl(msg)
+          })
+        }
         this._handleControl(msg)
+      }
+
+      // Keep replay boundaries, snapshots and deltas ordered across an
+      // asynchronous inflater. Uncompressed traffic stays synchronous.
+      let decoding = null, decodeFailed = false
+      ws.addEventListener('message', (ev) => {
+        if (this.ws !== ws || this.closed) return
+        const compressed = version === 1 && ev.data instanceof ArrayBuffer && ev.data.byteLength &&
+          (new Uint8Array(ev.data)[0] & 128)
+        if (!decoding && !compressed) {
+          const fence = receive(ev)
+          if (fence) {
+            decoding = fence
+            fence.then(() => { if (decoding === fence) decoding = null })
+          }
+          return
+        }
+        const job = (decoding || Promise.resolve()).then(async () => {
+          if (this.ws !== ws || this.closed || decodeFailed) return
+          if (!compressed) return receive(ev)
+          const stream = new Blob([ev.data.slice(9)]).stream().pipeThrough(new DecompressionStream('gzip'))
+          const payload = await new Response(stream).arrayBuffer()
+          const packet = new Uint8Array(9 + payload.byteLength)
+          packet.set(new Uint8Array(ev.data, 0, 9))
+          packet[0] &= 127
+          packet.set(new Uint8Array(payload), 9)
+          return receive({data: packet.buffer})
+        }).catch(() => {
+          decodeFailed = true
+          ws.close(4004, 'invalid compressed terminal packet')
+        })
+        decoding = job
+        job.then(() => { if (decoding === job) decoding = null })
       })
 
-      ws.addEventListener('close', () => {
+      ws.addEventListener('close', async () => {
+        // A close event can overtake decompression of already received
+        // frames. Keep their socket identity until the queue drains.
+        if (decoding) await decoding
         if (this.ws !== ws) return
         this.ws = null
         this.connected = false
+        clearTimeout(ackTimer)
         clearInterval(this.pingTimer)
         if (this.closed) return
         this.onConnectionChange(false, 'reconnecting')
+        if (document.hidden) return
         const wait = this.reconnectDelay
         this.reconnectDelay = Math.min(5000, Math.round(this.reconnectDelay * 1.6))
         this.reconnectTimer = setTimeout(() => this._connect(), wait)
@@ -696,6 +792,11 @@
       if (msg.type === 'closed') {
         this.onConnectionChange(false, 'closed')
       }
+    }
+
+    _sendView() {
+      const view = document.hidden ? 'hidden' : document.hasFocus() ? 'visible' : 'background'
+      this._send({type: 'visibility', view})
     }
 
     _send(obj) {
@@ -1177,6 +1278,8 @@
       this._onFontsDone = null
       this.close()
       document.removeEventListener('visibilitychange', this._onVisibility)
+      window.removeEventListener?.('focus', this._onFocusChange)
+      window.removeEventListener?.('blur', this._onFocusChange)
       this._ro?.disconnect()
       try {
         this.webglAddon?.dispose()

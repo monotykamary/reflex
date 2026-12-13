@@ -26,6 +26,7 @@ type PendingCall = {
 
 export type CoreStreamHandlers = {
   onData: (bytes: Uint8Array) => void
+  consume?: (bytes: Uint8Array, credit: () => void) => void
   onClose: (reason: string) => void
 }
 
@@ -34,12 +35,15 @@ export class CoreChannel {
   private buffered: Array<{kind: number; payload: Uint8Array}> = []
   private started = false
   private ended = false
+  private creditBytes = 0
+  private consume?: CoreStreamHandlers['consume']
   private onData?: (bytes: Uint8Array) => void
   private onClose?: (reason: string) => void
 
   constructor(private readonly client: CoreStreamClient) {}
 
   start(handlers: CoreStreamHandlers) {
+    this.consume = handlers.consume
     this.onData = handlers.onData
     this.onClose = handlers.onClose
     this.started = true
@@ -55,16 +59,37 @@ export class CoreChannel {
   }
 
   private deliver(kind: number, payload: Uint8Array) {
+    try {
+      this.deliverFrame(kind, payload)
+    } catch {
+      // A consumer belongs to one channel. Never unwind the shared reader.
+      if (this.ended) return
+      this.close()
+      try { this.onClose?.('consumer failed') } catch {}
+    }
+  }
+
+  private deliverFrame(kind: number, payload: Uint8Array) {
     if (this.ended) return
     if (kind === FRAME_DATA) {
-      try {
-        this.onData?.(payload)
-      } finally {
-        if (!this.ended && payload.byteLength > 0) {
-          const credit = new Uint8Array(4)
-          new DataView(credit.buffer).setUint32(0, payload.byteLength >>> 0, true)
-          this.send(FRAME_CREDIT, credit)
-        }
+      let credited = false
+      const credit = () => {
+        if (credited || this.ended || !payload.byteLength) return
+        credited = true
+        // One cumulative browser ACK can release hundreds of PTY reads.
+        // Flush once per turn, without waiting for a minimum byte count.
+        if (!this.creditBytes) queueMicrotask(() => {
+          if (this.ended) return
+          const buf = new Uint8Array(4)
+          new DataView(buf.buffer).setUint32(0, this.creditBytes, true)
+          this.creditBytes = 0
+          this.send(FRAME_CREDIT, buf)
+        })
+        this.creditBytes += payload.byteLength
+      }
+      if (this.consume) this.consume(payload, credit)
+      else {
+        try { this.onData?.(payload) } finally { credit() }
       }
       return
     }
@@ -258,17 +283,21 @@ export class CoreStreamClient {
     reader: {read(): Promise<{value?: Uint8Array; done: boolean}>},
     initial: Uint8Array,
   ) {
-    let buf = initial
+    // Accumulate split frames with amortized linear copying. Copy out
+    // payloads before reusing the backing store for the next read.
+    let buffer = new Uint8Array(Math.max(65536, initial.length))
+    buffer.set(initial)
+    let start = 0, end = initial.length
     try {
       for (;;) {
-        while (buf.byteLength >= 9) {
-          const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+        while (end - start >= 9) {
+          const dv = new DataView(buffer.buffer, start, 9)
           const channel = dv.getUint32(0, true)
-          const kind = buf[4]!
+          const kind = buffer[start + 4]!
           const len = dv.getUint32(5, true)
-          if (buf.byteLength < 9 + len) break
-          const payload = buf.slice(9, 9 + len)
-          buf = buf.subarray(9 + len)
+          if (end - start < 9 + len) break
+          const payload = buffer.slice(start + 9, start + 9 + len)
+          start += 9 + len
           if (channel === 0) {
             if (kind === FRAME_DATA) this.handleReply(payload)
           } else {
@@ -277,7 +306,17 @@ export class CoreStreamClient {
         }
         const {value, done} = await reader.read()
         if (done || !value) break
-        buf = concatBytes(buf, value)
+        if (start === end) start = end = 0
+        if (end + value.length > buffer.length) {
+          const needed = end - start + value.length
+          const next = needed <= buffer.length ? buffer : new Uint8Array(Math.max(needed, buffer.length * 2))
+          next.set(buffer.subarray(start, end))
+          buffer = next
+          end -= start
+          start = 0
+        }
+        buffer.set(value, end)
+        end += value.length
       }
     } catch {
       // connection dropped
@@ -285,6 +324,7 @@ export class CoreStreamClient {
       if (this.proc === proc) {
         this.proc = null
         this.stdin = null
+        try { proc.kill('SIGTERM') } catch {}
         this.failAll('lost')
       }
     }

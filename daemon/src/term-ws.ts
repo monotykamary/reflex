@@ -9,6 +9,7 @@
 //   forwards input/keys/control cleanly over the same WebSocket protocol.
 
 import type {ServerWebSocket} from 'bun'
+import {gzipSync} from 'node:zlib'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
 import * as Hc from './hc.ts'
 import * as Herdr from './herdr.ts'
@@ -21,9 +22,17 @@ import {
   stepSizeOwnership,
   type SizeOwnershipState,
 } from './size-policy.ts'
+import {preferBytes} from './stream-policy.ts'
+import {Utf8Boundary} from './utf8-boundary.ts'
+import {ScreenSource, ScreenStream, type View} from './screen-stream.ts'
 import * as Term from './term.ts'
 
+// Only share complete alternate screens, scoped to one authenticated core.
+const observations = new WeakMap<CoreStreamClient, Map<string, ScreenSource>>()
+
 export type TermWsEnv = {
+  gzip?: boolean
+  stream?: string
   coreSock: string
   herdrSock: string
   machinesDir: string
@@ -43,6 +52,9 @@ type ClientMsg =
   | {type: 'scroll'; direction: 'up' | 'down'; lines?: number}
   | {type: 'display'; bg?: string; fg?: string; cursor?: string}
   | {type: 'ping'}
+  | {type: 'applied'; id: number}
+  | {type: 'resync'}
+  | {type: 'visibility'; view: View}
 
 const clampCols = (n: number | undefined, fallback = 80) => Math.max(20, Math.min(400, Math.floor(n || fallback)))
 const clampRows = (n: number | undefined, fallback = 24) => Math.max(5, Math.min(200, Math.floor(n || fallback)))
@@ -62,8 +74,12 @@ export class TermWsSession {
   private factsBuf = ''
   private askedSizes: Array<{cols: number; rows: number; at: number}> = []
   private inReplay = false
+  private awaitingSnapshot = false
   private replayTimer: ReturnType<typeof setTimeout> | null = null
   private seq = 0
+  private screenGeneration = 0
+  private bytesPreferred = false
+  private resetSample?: () => void
 
   // legacy herdr process
   private herdrObs: ReturnType<typeof Bun.spawn> | null = null
@@ -97,6 +113,106 @@ export class TermWsSession {
     }
   }
 
+  private screen?: ScreenStream
+  private view: View = 'visible'
+  private serial = 0
+  private base = 0
+  private pending = new Map<number, (() => void) | undefined>()
+  private watchdog?: ReturnType<typeof setTimeout>
+
+  private watchCredit() {
+    clearTimeout(this.watchdog)
+    if (this.pending.size && this.view !== 'hidden') {
+      // A lost client write callback must not stall this channel forever.
+      // Reconnect for a fresh paint instead of discarding unconsumed bytes.
+      this.watchdog = setTimeout(() => this.disconnect(4002, 'terminal renderer stalled'), 30000)
+    }
+  }
+
+  private chunks: Uint8Array[] = []
+  private credits: (() => void)[] = []
+  private queued = 0
+  private flushTimer?: ReturnType<typeof setTimeout>
+
+  private disconnect(code: number, reason: string) {
+    this.close()
+    try { this.ws.close(code, reason) } catch {}
+  }
+
+  private queueRaw(bytes: Uint8Array, done: () => void) {
+    if (this.closed) return
+    if (!bytes.length) return done()
+    this.chunks.push(bytes)
+    this.credits.push(done)
+    this.queued += bytes.length
+    if (this.queued >= 32768) this.flushRaw()
+    else this.flushTimer ??= setTimeout(() => this.flushRaw(), 4)
+  }
+
+  private flushRaw() {
+    clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    if (!this.queued) return
+    const data = this.chunks.length === 1 ? this.chunks[0]! : Buffer.concat(this.chunks, this.queued)
+    const credits = this.credits
+    this.chunks = []
+    this.credits = []
+    this.queued = 0
+    this.packet(data, 0, () => { for (const done of credits) done() })
+  }
+
+  // v1: kind (raw, snapshot, patch), generation and base in little endian.
+  // The browser acknowledges only after xterm has parsed the entire write.
+  private packet(bytes: Uint8Array, kind: 0 | 1 | 2, done?: () => void) {
+    if (this.closed) return 0
+    try {
+      return this.sendPacket(bytes, kind, done)
+    } catch {
+      this.disconnect(4001, 'terminal send failed')
+      return 0
+    }
+  }
+
+  private sendPacket(bytes: Uint8Array, kind: 0 | 1 | 2, done?: () => void) {
+    this.serial = (this.serial + 1) >>> 0 || 1
+    // Independent per-packet compression, only for negotiated terminal
+    // output. No compression context shared with control, camera or files.
+    const zip = this.env.gzip && bytes.length >= 512 ? gzipSync(bytes, {level: 2}) : null
+    const body = zip && zip.length < bytes.length ? zip : bytes
+    const packet = new Uint8Array(9 + body.length)
+    const header = new DataView(packet.buffer)
+    packet[0] = body === bytes ? kind : kind | 128
+    header.setUint32(1, this.serial, true)
+    header.setUint32(5, kind === 2 ? this.base : 0, true)
+    packet.set(body, 9)
+    if (this.ws.sendBinary(packet) === 0) {
+      this.disconnect(4001, 'terminal stream dropped')
+      return 0
+    }
+    if (kind) this.base = this.serial
+    if (kind === 1 && this.inReplay) this.awaitingSnapshot = true
+    // Keep the ordered delivery ledger across screen base changes. A late
+    // snapshot ACK can still release raw credit from before projection.
+    this.pending.set(this.serial, done)
+    if (this.pending.size === 1) this.watchCredit()
+    this.bumpReplayFlush()
+    return this.serial
+  }
+
+  private resetDelivery() {
+    clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    this.chunks = []
+    this.credits = []
+    this.queued = 0
+    this.screen?.dispose()
+    this.screen = undefined
+    this.resetSample = undefined
+    this.pending.clear()
+    clearTimeout(this.watchdog)
+    this.base = 0
+  }
+
   private pushState() {
     this.sendJson({
       type: 'state',
@@ -113,6 +229,7 @@ export class TermWsSession {
   private beginReplay(cols: number, rows: number) {
     this.clearReplayTimer()
     this.inReplay = true
+    this.awaitingSnapshot = false
     this.sendJson({type: 'replay-start', gen: this.ownership.gen, cols, rows})
     // Safety cap: always close the replay window even if the terminal is silent.
     this.replayTimer = setTimeout(() => this.endReplay(), 220)
@@ -121,7 +238,7 @@ export class TermWsSession {
   private bumpReplayFlush() {
     if (!this.inReplay) return
     this.clearReplayTimer()
-    this.replayTimer = setTimeout(() => this.endReplay(), 55)
+    if (!this.pending.size && !this.awaitingSnapshot) this.replayTimer = setTimeout(() => this.endReplay(), 55)
   }
 
   private endReplay() {
@@ -140,6 +257,7 @@ export class TermWsSession {
 
   async start() {
     if (Term.core(this.pane)) {
+      if (this.env.stream === 'v1' || this.env.stream === 'screen-v1') this.sendJson({type: 'stream', version: 1, codec: this.env.gzip ? 'gzip' : 'identity'})
       await this.startCore()
     } else {
       await this.startHerdr()
@@ -253,15 +371,13 @@ export class TermWsSession {
       } else {
         this.ownership = stepSizeOwnership(this.ownership, 'mac_focus')
       }
-      this.pushState()
       // Switch to a clean read-only observer at the other viewer's size so we
       // never fight over size and the browser gets a crisp repaint.
       void this.attachCore(false, cols, rows)
     }
   }
 
-  private async attachCore(active: boolean, cols: number, rows: number) {
-    const mySeq = ++this.seq
+  private async attachCore(active: boolean, cols: number, rows: number, allowScreen = true) {
     const c = clampCols(cols)
     const r = clampRows(rows)
     if (active) {
@@ -269,43 +385,109 @@ export class TermWsSession {
       this.ptyCols = c
       this.ptyRows = r
     }
-    this.pushState()
-    let next: CoreChannel
-    try {
-      next = await this.env.coreStream.attach(this.pane, c, r, {
-        history: 2000,
-        observe: !active,
-        display: this.display,
-      })
-    } catch (err) {
-      if (this.seq === mySeq && !this.closed) {
-        this.sendJson({type: 'error', message: String((err as Error)?.message ?? err)})
-      }
+    const project = allowScreen && !this.bytesPreferred && !active && this.env.stream === 'screen-v1'
+    const pool = observations.get(this.env.coreStream) ?? new Map<string, ScreenSource>()
+    const key = JSON.stringify([this.pane, c, r, this.display])
+    const shared = project ? pool.get(key) : undefined
+    if (shared && shared === this.screen?.source) {
+      this.screenGeneration = ++this.seq
+      this.pushState()
+      this.screen.resync()
       return
+    }
+    const mySeq = ++this.seq
+    let next: CoreChannel | undefined
+    if (!shared) {
+      try {
+        next = await this.env.coreStream.attach(this.pane, c, r, {
+          history: 2000, observe: !active, display: this.display,
+        })
+      } catch (err) {
+        if (this.seq === mySeq && !this.closed) {
+          this.sendJson({type: 'error', message: String((err as Error)?.message ?? err)})
+          // The old channel stays alive until the replacement opens. A
+          // failed transition must never leave the user typing into it.
+          this.disconnect(4003, 'terminal reattach failed')
+        }
+        return
+      }
     }
     if (this.closed || this.seq !== mySeq) {
-      next.close()
+      next?.close()
       return
     }
-    const prev = this.stream
-    this.stream = next
-    prev?.close()
 
+    const utf8 = new Utf8Boundary()
+    const raw = (bytes: Uint8Array, done: () => void) => this.queueRaw(utf8.push(bytes), done)
+    const ended = (reason: string) => {
+      this.queueRaw(utf8.finish(), () => {})
+      this.flushRaw()
+      this.stream = null
+      this.resetDelivery()
+      if (!this.closed) {
+        this.endReplay()
+        this.sendJson({type: 'closed', reason})
+      }
+    }
+    // A screen source owns its observer channel. Never put that channel
+    // into the writable slot, even while a takeover is pending.
+    const prev = this.stream
+    this.stream = project ? null : next!
+    prev?.close()
+    this.resetDelivery()
     this.beginReplay(c, r)
-    next.start({
+    this.pushState()
+    if (project) {
+      observations.set(this.env.coreStream, pool)
+      const source: ScreenSource = shared ?? new ScreenSource(c, r, current => {
+        if (current) pool.set(key, current)
+        else if (pool.get(key) === source) pool.delete(key)
+      }, () => next!.close())
+      this.screenGeneration = mySeq
+      let samples = 0, deltaBytes = 0, start = source.parsedBytes
+      const resetSample = this.resetSample = () => {
+        samples = deltaBytes = 0
+        start = source.parsedBytes
+      }
+      this.screen = new ScreenStream(c, r, (bytes, full) => {
+        this.flushRaw()
+        const id = this.packet(bytes, full ? 1 : 2)
+        // Compare both representations before gzip. Never charge hidden
+        // traffic or the initial snapshot to the visible delta sample.
+        if (full || this.view !== 'visible') resetSample()
+        else {
+          deltaBytes += bytes.length
+          if (++samples < 120) return id
+          if (preferBytes(samples, source.parsedBytes - start, deltaBytes) &&
+              !this.closed && this.seq === this.screenGeneration && this.ownership.owner !== 'phone') {
+            this.bytesPreferred = true
+            void this.attachCore(false, c, r, false)
+          }
+          if (samples >= 480 || deltaBytes <= source.parsedBytes - start) resetSample()
+        }
+        return id
+      }, raw,
+        () => {
+          if (!this.closed && this.seq === this.screenGeneration && this.screen?.source === source && this.ownership.owner !== 'phone') void this.attachCore(false, c, r, false)
+        }, source, ended)
+      this.screen.visibility(this.view)
+      next?.start({
+        consume: (bytes, done) => source.write(bytes, done),
+        onData: () => {},
+        onClose: reason => source.close(reason),
+      })
+      return
+    }
+    next!.start({
+      consume: this.env.stream === 'v1' || this.env.stream === 'screen-v1' ? (bytes, done) => {
+        if (this.stream === next && !this.closed) raw(bytes, done)
+      } : undefined,
       onData: (bytes) => {
         if (this.stream !== next || this.closed) return
         this.sendBinary(bytes)
         this.bumpReplayFlush()
       },
-      onClose: (reason) => {
-        if (this.stream !== next) return
-        this.stream = null
-        if (!this.closed) {
-          this.endReplay()
-          this.sendJson({type: 'closed', reason})
-        }
-      },
+      onClose: reason => { if (this.stream === next) ended(reason) },
     })
   }
 
@@ -421,6 +603,36 @@ export class TermWsSession {
       return
     }
     switch (msg.type) {
+      case 'applied': {
+        const screenAck = this.screen?.ack(msg.id)
+        if (screenAck || this.pending.has(msg.id)) {
+          if (screenAck && this.awaitingSnapshot) {
+            this.awaitingSnapshot = false
+            this.endReplay()
+          }
+          // The browser applies writes in order. Only accept a live id and
+          // retire the FIFO prefix, including across a uint32 wrap.
+          for (const [id, done] of this.pending) {
+            this.pending.delete(id)
+            done?.()
+            if (id === msg.id) break
+          }
+          this.watchCredit()
+          this.bumpReplayFlush()
+        }
+        return
+      }
+      case 'resync':
+        this.screen?.resync()
+        return
+      case 'visibility':
+        if (this.view !== msg.view && ['visible', 'background', 'thumbnail', 'hidden'].includes(msg.view)) {
+          this.resetSample?.()
+          this.view = msg.view
+          this.watchCredit()
+          this.screen?.visibility(msg.view)
+        }
+        return
       case 'ping':
         this.sendJson({type: 'pong'})
         return
@@ -589,6 +801,7 @@ export class TermWsSession {
   close() {
     if (this.closed) return
     this.closed = true
+    this.resetDelivery()
     this.clearReplayTimer()
     this.ownership = stepSizeOwnership(this.ownership, 'phone_close')
     this.stream?.close()

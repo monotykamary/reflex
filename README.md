@@ -87,6 +87,7 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Keep awake** prevents idle sleep while agents are working (releasing automatically on low battery).
 
 ### Terminal-Native `herdr-core` Windows
+- [Terminal streaming](docs/terminal-streaming.md) automatically compresses compatible new machine connections and sends changed rows to phone observers when the terminal supports it.
 - Real **SwiftTerm** terminals streaming directly from `herdr-core` — full 24-bit color, Ghostty light/dark themes, Geist Mono, `⌘`-click OSC 8 and wrapped file links, `⌘V` image path pasting, and familiar Ghostty shortcuts (`⌘⌫`, `⇧⏎`, `⌃⏎`, `⌥↑/↓`).
 - **Zero-contention multi-viewer sizing**: open the same live terminal on multiple Macs and your phone simultaneously; whichever surface you focus, resize, or type in cleanly owns the size, with zero resize flicker.
 - **Seamless updates**: `hc update` restarts `herdr-core` in place without dropping your running agents or windows.

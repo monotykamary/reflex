@@ -200,7 +200,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                 self.stream = s
                 self.sizing.painted()
                 self.screened = false
-                s.start(data: { [weak self] d in
+                s.start(refreshInterval: { [weak self] in self?.outputInterval ?? 0 }, data: { [weak self] d in
                     guard let self, self.paintStream == nil else { return }
                     if !self.screened {
                         let first = Date().timeIntervalSince(began)
@@ -351,6 +351,11 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         openingPaint = nil
     }
 
+    private var outputInterval: TimeInterval {
+        guard let window = view.window, window.occlusionState.contains(.visible) else { return 0.2 }
+        return window.isKeyWindow ? 1.0 / 60 : 1.0 / 20
+    }
+
     /// Refresh from a read-only stream, whether following another window or
     /// repainting our own resize. Never close/reopen the interactive stream:
     /// even an attach at our current size can steal ownership from a newer
@@ -369,7 +374,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
             self.openingPaint?.close()
             self.openingPaint = s
             var first = true
-            s.start(data: { [weak self, weak s] d in
+            s.start(refreshInterval: { [weak self] in self?.outputInterval ?? 0 }, data: { [weak self, weak s] d in
                 guard let self, let s else { return }
                 if first {
                     guard self.openingPaint === s, self.paintRevision == revision else { return }

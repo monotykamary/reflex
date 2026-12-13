@@ -116,6 +116,9 @@
   let kbdPreview = store.get('reflex.preview', '1') !== '0'
   let kbdRepeat = store.get('reflex.repeat', '1') !== '0'
   let kbdDynamicZones = store.get('reflex.dynamicZones', '1') !== '0'
+  let streamMode = qs.get('stream') || store.get('reflex.stream', 'auto')
+  if (!['auto', 'screen', 'bytes', 'raw'].includes(streamMode)) streamMode = 'auto'
+  if (streamMode === 'screen') streamMode = 'auto'
   let optimisticEcho = store.get('reflex.echo', '1') !== '0'
   let scaleObserver = store.get('reflex.scaleObs', '1') !== '0'
 
@@ -444,7 +447,25 @@
     const s = Math.max(0, Math.round(((state?.now ?? Date.now()) - ms) / 1000))
     return s < 10 ? 'now' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'
   }
-  const glyph = (s) => `<span class="g ${s}"><i></i></span>`
+  // A status tick may remount a whole list. Anchor each new CSS animation
+  // to the document timeline so its first visible frame continues the spin.
+  // Keep time out of the HTML signatures (otherwise every tick remounts).
+  let spinQueued = false
+  function syncSpinners() {
+    if (spinQueued || !document.getAnimations || typeof requestAnimationFrame !== 'function') return
+    spinQueued = true
+    requestAnimationFrame(() => {
+      spinQueued = false
+      for (const animation of document.getAnimations()) {
+        if (animation.animationName === 'spin' && animation.startTime !== 0) animation.startTime = 0
+      }
+    })
+  }
+
+  function glyph(s) {
+    if (s === 'working') syncSpinners()
+    return `<span class="g ${s}"><i></i></span>`
+  }
   const chev = `<svg class="chev" viewBox="0 0 8 13" fill="none"><path d="m1.5 1.5 5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
   const xIcon = `<svg width="11" height="11" viewBox="0 0 11 11"><path d="m1.5 1.5 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`
   const machineOf = (a) => a.machine || (a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : '')
@@ -1739,6 +1760,16 @@
     el.dataset.sig = html
   }
 
+  // Titles can change at animation frequency. Keep them out of the list
+  // signature so a title tick never replaces a row or its working indicator.
+  function updateAgentTitles(body, titles) {
+    const nodes = body?.querySelectorAll?.('[data-agent-title]')
+    if (!nodes) return
+    nodes.forEach((node, i) => {
+      if (node.textContent !== titles[i]) node.textContent = titles[i]
+    })
+  }
+
   function renderAgentsParts() {
     const s = state
     const qs = s.inbox.filter(asks)
@@ -1852,6 +1883,7 @@
     sorted.filter((a) => !up(a)).forEach((a) => put(a, 0))
     sorted.forEach((a) => put(a, 0))
 
+    const titles = []
     let bodyHtml = `<div class="section"><div class="label">Agents ${agents.length ? `<span class="n">${agents.length}</span>` : ''}<button type="button" class="act" data-new-session>+ New / Resume</button></div>`
     bodyHtml += agents.length
       ? `<div class="group">` +
@@ -1861,11 +1893,12 @@
             const prof = profileOf(a)
             const hk = baseHarness(a.kind) || a.kind
             const armed = armedClosePane === a.pane
+            titles.push(a.title || `${hk} · ${leaf(a.cwd)}`)
             return `<div class="row agent-row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}" role="button" tabindex="0"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
               ${glyph(norm(a.status))}
               ${harnessLogoTile(a.kind)}
               <div class="text">
-                <div class="t1"><span>${esc(a.title || `${hk} · ${leaf(a.cwd)}`)}</span>${prof ? `<span class="pchip">${esc(prof)}</span>` : ''}${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
+                <div class="t1"><span data-agent-title></span>${prof ? `<span class="pchip">${esc(prof)}</span>` : ''}${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
                 <div class="t2">${esc(hk)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
               </div>
               <button type="button" class="row-close${armed ? ' armed' : ''}" data-close-pane="${esc(a.pane)}" aria-label="${armed ? 'Confirm close session' : 'Close session'}" title="${armed ? 'Tap again to close session' : 'Close session'}">${armed ? 'Close' : xIcon}</button>
@@ -1917,7 +1950,7 @@
       showFilters,
       filtersHtml,
       countText: hasActiveFilter ? `${filtered.length}/${s.agents.length}` : '',
-      bodyHtml,
+      bodyHtml, titles,
     }
   }
 
@@ -1953,6 +1986,7 @@
       if (needsEl) needsEl.dataset.sig = parts.needsHtml
       const bodyEl = q('#agentsBody')
       if (bodyEl) bodyEl.dataset.sig = parts.bodyHtml
+      updateAgentTitles(bodyEl, parts.titles)
       const fEl = q('#agentFilters')
       if (fEl) {
         fEl.dataset.sig = parts.filtersHtml
@@ -2014,7 +2048,9 @@
       }
     }
 
-    setHtmlIfChanged(q('#agentsBody'), parts.bodyHtml)
+    const body = q('#agentsBody')
+    setHtmlIfChanged(body, parts.bodyHtml)
+    updateAgentTitles(body, parts.titles)
   }
 
   function renderDesktopsTab() {
@@ -2407,6 +2443,10 @@
     </div></div>`
 
     h += `<div class="section"><div class="label">Connection</div><div class="group">
+      <div class="pref-row">
+        <div><b>Terminal stream</b><span>Auto sends changed rows for compatible full-screen apps. Bytes preserves terminal controls. Raw uses the legacy stream. Applies on next connection.</span></div>
+        <button type="button" class="btn sm" data-stream-mode-cycle>${{auto: 'Auto', bytes: 'Bytes', raw: 'Raw'}[streamMode]}</button>
+      </div>
       <div class="pref-row"><div><b>Origin</b><span>${esc(location.origin)} (${location.protocol === 'https:' ? 'HTTPS secure context' : location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'Local secure context' : 'HTTP — enable Tailscale HTTPS'})</span></div></div>
       <div class="pref-row signout-row">
         <div><b>Sign out this browser</b><span>Clears local token; scan a fresh QR code on your Mac to pair again.</span></div>
@@ -4436,6 +4476,7 @@
       fontSize,
       scaleObserver,
       optimisticEcho,
+      getStreamMode: () => streamMode,
       getToken: () => token,
       getThemeTuple: () => termTheme(),
       onStateChange: (st) => {
@@ -4490,7 +4531,10 @@
     const a = state?.agents.find((x) => x.pane === openPane)
     $('sTitle').textContent = a ? a.title || `${a.kind} · ${leaf(a.cwd)}` : openPane
     const st = a ? norm(a.status) : 'idle'
-    $('sGlyph').className = 'g ' + st
+    if ($('sGlyph').className !== 'g ' + st) {
+      $('sGlyph').className = 'g ' + st
+      if (st === 'working') syncSpinners()
+    }
     const m = a ? machineOf(a) : ''
     const statusParts = [a ? word[st] : 'Live', m || null, termConn.label === 'reconnecting' ? 'Reconnecting…' : null].filter(Boolean)
     $('sStatus').textContent = statusParts.join(' · ')
@@ -6589,6 +6633,12 @@
       kbdDynamicZones = !kbdDynamicZones
       store.set('reflex.dynamicZones', kbdDynamicZones ? '1' : '0')
       if (!$('kbdSheet').hidden) renderKbdSheet()
+      render()
+      return
+    }
+    if (target.closest('[data-stream-mode-cycle]')) {
+      streamMode = {auto: 'bytes', bytes: 'raw', raw: 'auto'}[streamMode]
+      store.set('reflex.stream', streamMode)
       render()
       return
     }

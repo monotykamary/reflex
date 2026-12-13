@@ -27,6 +27,21 @@ final class MachineSetup: ObservableObject {
     }
 
     @Published var host = ""
+    @Published var compress = true
+
+    // --via needs a separate hc name. Keep hc's native handling of ports,
+    // IPv6 literals and unusual aliases instead of guessing how to split them.
+    var compressionRoute: [String]? {
+        guard core, target.range(of: #"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$"#,
+                                 options: .regularExpression) != nil,
+              let helper = Bundle.main.path(forResource: "reflex-stream", ofType: nil, inDirectory: "scripts"),
+              let name = target.split(separator: "@").last else { return nil }
+        let quoted = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        // Keep the registered route usable after an app move or Python removal.
+        let relay = #"helper=$1; shift; if [ -x "$helper" ] && python3 -I -c "import zlib" 2>/dev/null; then exec python3 -I "$helper" "$@"; fi; exec "$@""#
+        let via = "sh -c '\(relay)' reflex-stream \(quoted) /usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=15 \(target)"
+        return ["machine", "add", "--via", via, "--name", String(name), "--json"]
+    }
     @Published var phase = Phase.idle
 
     private var target: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -59,12 +74,14 @@ final class MachineSetup: ObservableObject {
         let env = core ? HerdrCore.environment() : Daemon.shared.childEnvironment()
         let core = core
         let hc = HerdrCore.binary(env) ?? "hc"
+        let args = (compress ? compressionRoute : nil) ?? ["machine", "add", target, "--json"]
         Task {
-            let r = await Blocking.run { core ? Self.run(env, hc, ["machine", "add", target, "--json"])
+            let r = await Blocking.run { core ? Self.run(env, hc, args)
                 : Self.run(env, "/bin/sh", ["-c", "herdr machine add \"$1\"", "herdr-add", target]) }
             await MainActor.run {
                 if r.status == 0 {
                     self.phase = .added
+                    self.compress = true
                     self.host = ""
                     Machines.shared.refresh()
                     Task { _ = await CoreMachines.list(fresh: 0) }
@@ -171,6 +188,12 @@ struct AddMachineView: View {
                     .buttonStyle(.glassProminent)
                     .tint(Tone.remote)
                     .disabled(!ready)
+            }
+            if setup.compressionRoute != nil {
+                Toggle("Compress output over SSH", isOn: $setup.compress)
+                    .controlSize(.small)
+                    .disabled(setup.phase == .adding)
+                    .help("Compresses terminal output with Python 3 when available on both machines. Otherwise the original stream passes through.")
             }
             if let a = setup.advice {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

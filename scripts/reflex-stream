@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Byte-exact hc --via relay. The remote encoder travels in the command.
+
+RS2 records are a big-endian uint32 length (high bit = DEFLATE), then
+that many bytes. Each compressed block includes a 4-byte channel number.
+Only terminal DATA may refer to a previous block, never control or files.
+"""
+import base64
+import signal
+import shlex
+import struct
+import subprocess
+import sys
+import zlib
+
+ENCODER = r"""
+import json, os, signal, struct, subprocess, sys
+try:
+    import zlib
+except ImportError:
+    os.write(1, b'RS2R')
+    os.execlp('sh', 'sh', '-c', sys.argv[1])
+
+out = sys.stdout.buffer
+out.write(b'RS2Z')
+out.flush()
+history = {}
+terminals = set()
+raw = bytearray()
+
+def flush_raw():
+    if raw:
+        out.write(struct.pack('>I', len(raw)))
+        out.write(raw)
+        raw.clear()
+
+def record(data, channel=0):
+    if not data:
+        return
+    if channel and len(data) >= 128:
+        previous = history.get(channel, b'')
+        codec = zlib.compressobj(2, zdict=previous)
+        packed = codec.compress(data) + codec.flush()
+        if len(packed) + 4 < len(data):
+            flush_raw()
+            out.write(struct.pack('>II', 0x80000000 | (len(packed)+4), channel))
+            out.write(packed)
+            history[channel] = data[-32768:]
+            return
+    raw.extend(data)
+
+def forget(channel):
+    terminals.discard(channel)
+    if history.pop(channel, None) is not None:
+        flush_raw()
+        out.write(struct.pack('>II', 0x80000004, channel))
+
+def result(data):
+    try:
+        value = json.loads(data).get('result')
+        return value if isinstance(value, dict) else {}
+    except (ValueError, AttributeError, RecursionError):
+        return {}
+
+# Track framing without holding up partial reads, even a one-byte prompt.
+# Only classify channels positively identified by an attach reply.
+hello = bytearray()
+header = bytearray()
+reply = None
+remaining = 0
+passthrough = False
+def encode(data):
+    global hello, remaining, reply, channel, kind, passthrough
+    pos = 0
+    if hello is not None:
+        nl = data.find(b'\n')
+        pos = len(data) if nl < 0 else nl+1
+        record(data[:pos])
+        hello.extend(data[:pos])
+        if len(hello) > 65536 or nl >= 0:
+            passthrough = result(hello).get('framed') is not True
+            hello = None
+    if passthrough:
+        record(data[pos:])
+        return
+    while pos < len(data):
+        if not remaining:
+            chunk = data[pos:pos+9-len(header)]
+            header.extend(chunk)
+            pos += len(chunk)
+            record(chunk)
+            if len(header) < 9:
+                return
+            channel, kind, remaining = struct.unpack('<IBI', header)
+            header.clear()
+            if kind == 2:
+                forget(channel)
+            reply = bytearray() if not channel and not kind and remaining <= 1048576 else None
+            if not remaining:
+                continue
+        chunk = data[pos:pos+remaining]
+        pos += len(chunk)
+        remaining -= len(chunk)
+        record(chunk, channel if kind == 0 and channel in terminals else 0)
+        if reply is not None:
+            reply.extend(chunk)
+            if not remaining:
+                r = result(reply)
+                ch = r.get('channel')
+                if type(ch) is int and 0 < ch <= 0xffffffff:
+                    forget(ch)
+                    if isinstance(r.get('terminal'), dict) and len(terminals) < 64:
+                        terminals.add(ch)
+                reply = None
+
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGHUP, stop)
+p = subprocess.Popen(['sh', '-c', sys.argv[1]], stdout=subprocess.PIPE)
+try:
+    while True:
+        data = os.read(p.stdout.fileno(), 65536)
+        if not data:
+            break
+        encode(data)
+        flush_raw()
+        out.flush()
+    out.write(bytes(4))
+    out.flush()
+    sys.exit(p.wait())
+finally:
+    p.stdout.close()
+    if p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+"""
+
+
+def read_exact(source, size):
+    data = source.read(size)
+    if len(data) != size:
+        raise ValueError('truncated Reflex stream')
+    return data
+
+
+def decode(source, output):
+    history = {}
+    while True:
+        word, = struct.unpack('>I', read_exact(source, 4))
+        if word == 0:
+            return
+        size = word & 0x7fffffff
+        if not 0 < size <= 65536:
+            raise ValueError('invalid record length')
+        data = read_exact(source, size)
+        if word >> 31:
+            channel, = struct.unpack('>I', data[:4])
+            if size == 4:
+                history.pop(channel, None)
+                continue
+            if channel not in history and len(history) >= 64:
+                raise ValueError('too many dictionaries')
+            codec = zlib.decompressobj(zdict=history.get(channel, b''))
+            data = codec.decompress(data[4:], 65537)
+            if len(data) > 65536 or not codec.eof or codec.unused_data:
+                raise ValueError('invalid compressed record')
+            history[channel] = data[-32768:]
+        output.write(data)
+        output.flush()
+
+
+def relay(transport, command):
+    # Preserve the one-argument shell contract even for hc install probes.
+    # Never execute the original command twice on negotiation failure.
+    line = shlex.quote(command)
+    # Keep the remote login shell out of POSIX syntax and multiline code.
+    # Positional arguments avoid interpolating the hc command into Python.
+    code = base64.b64encode(ENCODER.encode()).decode()
+    bootstrap = ('if command -v python3 >/dev/null 2>&1; then '
+                 'exec python3 -I -c "import base64,sys;exec(base64.b64decode(sys.argv.pop()))" "$1" "$2"; '
+                 'else printf RS2R; exec sh -c "$1"; fi')
+    remote = "exec sh -c " + shlex.quote(bootstrap) + " relay " + line + " " + code
+    p = subprocess.Popen([*transport, remote], stdout=subprocess.PIPE)
+    try:
+        tag = p.stdout.read(4)
+        if not tag:
+            return p.wait() or 1
+        if tag == b'RS2Z':
+            decode(p.stdout, sys.stdout.buffer)
+        elif tag == b'RS2R':
+            while True:
+                data = p.stdout.read1(65536)
+                if not data:
+                    break
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+        else:
+            raise ValueError('missing Reflex stream handshake')
+        return p.wait()
+    finally:
+        p.stdout.close()
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 3:
+        sys.exit('usage: reflex-stream TRANSPORT [ARG ...] REMOTE-COMMAND')
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    try:
+        sys.exit(relay(sys.argv[1:-1], sys.argv[-1]))
+    except (OSError, ValueError, struct.error, zlib.error) as error:
+        sys.exit('reflex-stream: ' + str(error))

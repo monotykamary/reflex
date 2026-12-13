@@ -6266,7 +6266,15 @@ describe('web client runtime boot smoke tests', () => {
     const overlayEl = mountEl.children[0]!
     expect(overlayEl.className).toBe('term-echo-overlay')
     expect(overlayEl.hidden).toBe(true)
-    expect(csiHandlers.length).toBe(2)
+    const hide = csiHandlers.find(h => h.spec.prefix === '?' && h.spec.final === 'l')!
+    const show = csiHandlers.find(h => h.spec.prefix === '?' && h.spec.final === 'h')!
+    const softReset = csiHandlers.find(h => h.spec.intermediates === '!' && h.spec.final === 'p')!
+    for (const restore of [show, softReset]) {
+      hide.fn([25])
+      expect(ctrl._cursorHidden).toBe(true)
+      restore.fn(restore === show ? [25] : [])
+      expect(ctrl._cursorHidden).toBe(false)
+    }
 
     // Open remote sandbox pane ("boat-1/t1"), simulate open + replay-end
     ctrl.open('boat-1/t1')

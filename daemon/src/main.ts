@@ -329,7 +329,7 @@ export function stabilizeBlockedAgent(
 
 export type WsData =
   | {kind: 'state'}
-  | {kind: 'term'; pane: string; cols: number; rows: number; session?: TermWsSession}
+  | {kind: 'term'; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
   | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
   | {kind: 'cam-local'; role: CamRole}
   | {kind: 'cam-remote'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
@@ -2100,7 +2100,7 @@ export class Daemon {
       if (!pane) return new Response('Missing pane', {status: 400})
       const cols = Number(url.searchParams.get('cols')) || 80
       const rows = Number(url.searchParams.get('rows')) || 24
-      if (server.upgrade(req, {data: {kind: 'term', pane, cols, rows}})) return undefined
+      if (server.upgrade(req, {data: {kind: 'term', gzip: url.searchParams.get('codec') === 'gzip', stream: url.searchParams.get('stream') ?? '', pane, cols, rows}})) return undefined
       return new Response('Upgrade failed', {status: 400})
     }
 
@@ -2264,6 +2264,7 @@ export class Daemon {
           }
           if (d.kind === 'term') {
             const session = new TermWsSession(ws, d.pane, d.cols, d.rows, {
+              stream: d.stream, gzip: d.gzip,
               coreSock: this.cfg.core,
               herdrSock: this.cfg.sock,
               machinesDir: machinesDir(this.cfg),
