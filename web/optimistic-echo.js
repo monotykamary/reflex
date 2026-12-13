@@ -614,6 +614,7 @@
       this.frozen = false
       this.suspended = false
       this.emaRttMs = null
+      this.jitterMs = 0
       this.lastRttSampleMs = 0
       this.lastInputMs = -1_000_000
       this.cooldownUntilMs = 0
@@ -683,6 +684,19 @@
       this.suspended = false
     }
 
+    // Sample only a confirmed cell. A transport ACK may precede PTY echo
+    // by another machine hop. Expire old estimates across idle periods.
+    _recordEcho(rtt, now) {
+      const prev = now - this.lastRttSampleMs > RTT_STALE_MS ? null : this.emaRttMs
+      this.jitterMs = prev === null ? 0 : 0.75 * this.jitterMs + 0.25 * Math.abs(rtt - prev)
+      this.emaRttMs = nextEma(prev, rtt)
+      this.lastRttSampleMs = now
+    }
+
+    _echoBudget() {
+      return (this.emaRttMs || 0) + 2 * this.jitterMs
+    }
+
     _rearmWatchdog() {
       if (this.watchdogId !== null) {
         this.clearTimer(this.watchdogId)
@@ -692,7 +706,7 @@
       const oldest = this.pending[0].sentAt
       // Allow up to three measured round trips on slow links. Keep a
       // strict upper bound for unconfirmed input and silent prompts.
-      const budget = Math.min(2400, Math.max(WATCHDOG_MS, 3 * (this.emaRttMs || 0)))
+      const budget = Math.min(2400, Math.max(WATCHDOG_MS, 3 * this._echoBudget()))
       const delay = Math.max(40, budget - (this.now() - oldest))
       this.watchdogId = this.setTimer(() => {
         this.watchdogId = null
@@ -706,13 +720,13 @@
     _shouldPredictImmediately(now) {
       const rttStale = this.emaRttMs === null || now - this.lastRttSampleMs > RTT_STALE_MS
       if (this.isRemote) {
-        if (this.emaRttMs !== null && !rttStale && this.emaRttMs < RTT_FAST_SKIP_MS) {
+        if (this.emaRttMs !== null && !rttStale && this._echoBudget() < RTT_FAST_SKIP_MS) {
           return false
         }
         return true
       }
       // Local link: stay completely silent unless measured RTT is slow.
-      return this.emaRttMs !== null && this.emaRttMs > RTT_THRESHOLD_MS
+      return !rttStale && this._echoBudget() > RTT_THRESHOLD_MS
     }
 
     onInput(chunk) {
@@ -762,7 +776,7 @@
           this.freezeId = this.setTimer(() => {
             this.freezeId = null
             if (this.frozen) this._clearPrediction()
-          }, FREEZE_MAX_MS)
+          }, Math.min(1200, Math.max(FREEZE_MAX_MS, this._echoBudget() + 80)))
           this._emitRender()
         } else {
           this.suspended = true
@@ -796,9 +810,9 @@
       if (!anchor) return
 
       if (!this._shouldPredictImmediately(now)) {
-        // Silent RTT probe on local links: measures latency without rendering any overlay.
-        const rttStale = this.emaRttMs === null || now - this.lastRttSampleMs > RTT_STALE_MS
-        if (burstStart && rttStale && chunk !== ' ') {
+        // Probe each new burst so a fast-to-slow handoff doesn't have to
+        // wait ten seconds for the last fast sample to expire.
+        if (burstStart && chunk !== ' ') {
           this.silentProbe = {
             row: anchor.row,
             col: anchor.col,
@@ -829,8 +843,7 @@
       const ch = cellChar(cell)
       if (ch === p.ch && (p.origCh !== p.ch || !isCellMuted(cell))) {
         const rtt = Math.max(0, now - p.sentAt)
-        this.emaRttMs = nextEma(this.emaRttMs, rtt)
-        this.lastRttSampleMs = now
+        this._recordEcho(rtt, now)
         this.silentProbe = null
       } else if (ch !== p.origCh) {
         this.silentProbe = null
@@ -942,8 +955,7 @@
       if (confirmed > 0) {
         const sampleSentAt = this.pending[confirmed - 1].sentAt
         const rtt = Math.max(0, now - sampleSentAt)
-        this.emaRttMs = nextEma(this.emaRttMs, rtt)
-        this.lastRttSampleMs = now
+        this._recordEcho(rtt, now)
         this.consecutiveMismatches = 0
 
         a.col += confirmed

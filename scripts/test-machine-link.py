@@ -6,6 +6,8 @@ import shlex
 import socket
 import subprocess as sp
 import sys
+import struct
+import threading
 import tempfile
 
 binary = str(Path(sys.argv[1]).resolve())
@@ -62,10 +64,63 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         assert run(client, 'hc', 'exec', '--on', 'mock', '--', 'printf', 'ready') == b'ready'
         assert not log.exists()
         print('paired hc RPC passed, no SSH')
+        # A real hc attach includes a replay of tab stops and private modes.
+        # Follow it with independent sparse edits, then an ordered query.
+        program = r"""
+import os,time
+os.write(1,b'\x1b[?1049h')
+input()
+time.sleep(.45)
+for i in range(16):
+    os.write(1,b'\x1b[?2026h\x1b[m\x1b[1;1H'+b'a'*55+str(i%10).encode()+b'\x1b[m\x1b[?2026l')
+    time.sleep(.025)
+os.write(1,b'\x1b[6nFINISHED\x1b[?1049l')
+time.sleep(.4)
+"""
+        name = json.loads(run(server,'hc','run','--bg','--no-parent','--no-notify','--json','--','python3','-c',program))['address']
+        with sp.Popen([binary,'dial','mock',session],env=client,stdin=sp.PIPE,stdout=sp.PIPE) as peer:
+            def write_frame(ch,payload):
+                peer.stdin.write(struct.pack('<IBI',ch,0,len(payload))+payload)
+                peer.stdin.flush()
+            timer = threading.Timer(8, peer.terminate)
+            timer.start()
+            try:
+                peer.stdin.write(b'{"jsonrpc":"2.0","id":0,"method":"hello","params":{"framed":true}}\n')
+                peer.stdin.flush()
+                assert json.loads(peer.stdout.readline())['result']['framed']
+                write_frame(0,json.dumps(dict(jsonrpc='2.0',id=1,method='terminal.attach',
+                    params=dict(terminal=name,cols=80,rows=24,history=10))).encode())
+                screen = bytearray()
+                sizes = []
+                while b'FINISHED' not in screen:
+                    header=peer.stdout.read(9)
+                    assert len(header)==9, (sizes,bytes(screen[:480]))
+                    ch,kind,n=struct.unpack('<IBI',header)
+                    payload=peer.stdout.read(n)
+                    if ch==0:
+                        channel=json.loads(payload)['result']['channel']
+                        write_frame(channel,b'\r')
+                    elif ch==channel and kind==0:
+                        screen.extend(payload)
+                        sizes.append(n)
+                # hc can answer DSR locally. The transport test in Go
+                # covers a DSR that actually reaches the link.
+                assert screen.count(b'FINISHED') == 1
+                assert b'\x1b[1;56H5' in screen or b'aaaaa5' in screen
+                assert b'\x1b[1;56H' in screen, (sizes,bytes(screen[:530]))
+                print('live hc screen updates and ordered exit',sizes)
+            finally:
+                timer.cancel()
+                peer.stdin.close()
+                try:
+                    peer.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    peer.terminate()
+                    peer.wait(timeout=3)
     finally:
         run(client, 'hc', 'server', 'stop', ok=False)
         proc.terminate()
-        proc.wait(timeout=6)
+        proc.wait(timeout=16)
         errors = proc.stderr.read()[:400]
         if errors:
             print(errors)

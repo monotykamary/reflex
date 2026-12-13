@@ -94,7 +94,8 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 
 ### Permission Guard (Thin-Wall Intent Policy)
 Stop babysitting routine `bun test` and read-only prompts while staying completely in control:
-- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, and **opencode** (plus a TUI watcher for **Codex**).
+- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
+- For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
 - **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex gate log`.
 

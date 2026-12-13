@@ -5945,6 +5945,25 @@ describe('web client runtime boot smoke tests', () => {
       fast.echo.onInput('b')
       expect(fast.echo.getOverlayState()).toBeNull()
 
+      // A handoff during the fresh 8 ms estimate should react within one
+      // confirmed character, even on a nominally local connection.
+      fast.advance(500)
+      fast.echo.onInput('c')
+      fast.advance(700)
+      fast.screen.put(5, 3, 'c')
+      fast.screen.cursorX = 4
+      fast.echo.onOutputApplied()
+      fast.echo.onInput('d')
+      expect(fast.echo.getOverlayState()?.text).toBe('d')
+      fast.echo.onInput('\r')
+      fast.advance(450)
+      expect(fast.echo.getOverlayState()?.text).toBe('d')
+      fast.advance(800)
+      expect(fast.echo.getOverlayState()).toBeNull()
+      fast.advance(11000)
+      fast.echo.onInput('e')
+      expect(fast.echo.getOverlayState()).toBeNull()
+
       const slow = makeHarness({isRemote: false})
       slow.screen.put(5, 0, '$ ')
       slow.screen.cursorY = 5

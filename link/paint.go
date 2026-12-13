@@ -13,15 +13,22 @@ import (
 	"unicode/utf8"
 )
 
-// The only lossy operation on a machine link is replacing a complete,
+// V2 may replace a complete,
 // self-contained alternate-screen paint already followed by another paint
 // to exactly the same cells. Anything ambiguous remains an ordered byte stream.
 type viewport struct {
 	Cols, Rows   int
+	Terminal     string
+	facts        bool
+	address      string
 	Observe      bool
 	alt, blocked bool
 	interactive  time.Time
 	pending      uint32
+	model        *model
+	outstanding  uint32
+	charges      []charge
+	ack          uint64
 }
 
 var enter = []byte("\x1b[?1049h")
@@ -122,17 +129,18 @@ func (v *viewport) envelope(p []byte) []byte {
 type inlet struct {
 	sync.Mutex
 
-	writeMu  sync.Mutex
-	refund   chan struct{}
-	fail     func()
-	child    io.Writer
-	requests map[string]viewport
-	views    map[uint32]*viewport
-	closed   bool
+	writeMu       sync.Mutex
+	refund        chan struct{}
+	fail          func()
+	child         io.Writer
+	requests      map[string]viewport
+	views         map[uint32]*viewport
+	subscriptions map[uint32]string
+	closed        bool
 }
 
 func newInlet(child io.Writer) *inlet {
-	return &inlet{refund: make(chan struct{}, 1), child: child, requests: map[string]viewport{}, views: map[uint32]*viewport{}}
+	return &inlet{refund: make(chan struct{}, 1), child: child, requests: map[string]viewport{}, views: map[uint32]*viewport{}, subscriptions: map[uint32]string{}}
 }
 
 // Parse the upstream hello and preserve whole-frame writes. A synthesized
@@ -209,6 +217,10 @@ func (in *inlet) pump(src io.Reader) error {
 			}
 			if json.Unmarshal(data[9:], &req) == nil && len(req.ID) > 0 {
 				delete(in.requests, string(req.ID))
+				if req.Method == "events.subscribe" && len(in.requests) < 64 {
+					req.Params.facts = true
+					in.requests[string(req.ID)] = req.Params
+				}
 				if req.Method == "terminal.attach" && len(in.requests) < 64 && req.Params.Cols > 0 && req.Params.Cols < 10000 && req.Params.Rows > 0 && req.Params.Rows < 10000 {
 					in.requests[string(req.ID)] = req.Params
 				}
@@ -218,9 +230,11 @@ func (in *inlet) pump(src io.Reader) error {
 			case 0, 4:
 				v.interactive = time.Now().Add(300 * time.Millisecond)
 			case 2:
+				v.forget()
 				delete(in.views, ch)
 			case 3, 5:
 				v.blocked = true
+				v.forget()
 			}
 		}
 		in.Unlock()
@@ -234,9 +248,17 @@ func (in *inlet) pump(src io.Reader) error {
 func (in *inlet) bind(id json.RawMessage, ch uint32, terminal bool) {
 	in.Lock()
 	defer in.Unlock()
+	if old := in.views[ch]; old != nil {
+		old.forget()
+	}
 	delete(in.views, ch)
+	delete(in.subscriptions, ch)
 	v, ok := in.requests[string(id)]
 	delete(in.requests, string(id))
+	if ok && v.facts && ch != 0 && len(in.subscriptions) < 64 {
+		in.subscriptions[ch] = v.Terminal
+		return
+	}
 	if ok && !v.Observe && terminal && len(in.views) < 64 {
 		in.views[ch] = &v
 	}
@@ -301,4 +323,60 @@ func (in *inlet) refundCredits() error {
 	}
 	_, err := in.child.Write(data)
 	return err
+}
+
+// Another client can resize the same PTY. Never compare against the old
+// geometry after a conflicting attach or a size notification. A split fact
+// cannot be classified safely, so conservatively stop projection.
+func (in *inlet) dimensions(ch uint32, terminal map[string]any) {
+	in.Lock()
+	defer in.Unlock()
+	address, _ := terminal["address"].(string)
+	cols, _ := terminal["cols"].(float64)
+	rows, _ := terminal["rows"].(float64)
+	if v := in.views[ch]; v != nil {
+		v.address = address
+	}
+	if address != "" && cols > 0 && rows > 0 {
+		in.checkSize(address, int(cols), int(rows))
+	}
+}
+
+func (in *inlet) checkSize(addr string, cols, rows int) {
+	for _, v := range in.views {
+		if (addr == "" || v.Terminal == addr || v.address == addr) && (cols != v.Cols || rows != v.Rows) {
+			v.forget()
+			v.blocked = true
+		}
+	}
+}
+func (in *inlet) facts(ch uint32, body []byte) {
+	in.Lock()
+	defer in.Unlock()
+	address, ok := in.subscriptions[ch]
+	if !ok {
+		return
+	}
+	if len(body) > 65536 || !bytes.HasSuffix(body, []byte("\n")) {
+		in.checkSize(address, 0, 0)
+		return
+	}
+	if !bytes.Contains(body, []byte("size")) {
+		return
+	}
+	for line := range bytes.Lines(body) {
+		var event struct {
+			Params struct {
+				Type string
+				Data struct{ Cols, Rows int }
+			}
+		}
+		if json.Unmarshal(line, &event) != nil {
+			in.checkSize(address, 0, 0)
+			return
+		}
+		if event.Params.Type == "size" {
+			in.checkSize(address, event.Params.Data.Cols, event.Params.Data.Rows)
+		}
+	}
 }

@@ -122,6 +122,8 @@ export class TermWsSession {
 
   private gridCapable = false
   private activeGrid?: ActiveGrid
+  private activeRepair = 0
+  private heldGrid?: () => Uint8Array
   private receipts?: InputReceipts
   private renewals: string[] = []
   private renewed = 0
@@ -200,13 +202,21 @@ export class TermWsSession {
     const envelope = this.env.gzip && !this.inReplay ? spinnerEnvelope(bytes) : undefined
     const repeat = !!envelope && this.envelope === envelope
     this.envelope = envelope
+    if (this.queued && this.queued + bytes.length > 65536) this.flushRaw()
     this.chunks.push(bytes)
     this.credits.push(done)
     this.queued += bytes.length
     if (this.queued >= 32768) this.flushRaw()
-    else if (!deferSpinner(repeat, this.pending.size > 0, this.inReplay, false).hold) {
+    else if ((this.gridCapable && !this.inReplay && this.activeGrid?.ready) ||
+      !deferSpinner(repeat, this.pending.size > 0, this.inReplay, false).hold) {
       this.flushTimer ??= setTimeout(() => this.flushRaw(), 4)
     }
+  }
+
+  private flushGrid() {
+    const repair = this.heldGrid
+    this.heldGrid = undefined
+    if (repair) this.activeRepair = this.packet(repair(), 1)
   }
 
   private flushRaw() {
@@ -218,7 +228,22 @@ export class TermWsSession {
     this.chunks = []
     this.credits = []
     this.queued = 0
-    this.packet(data, 0, () => { for (const done of credits) done() })
+    // Interpret the complete ordered batch. This joins split PTY writes and
+    // collapses successive safe paints without dropping any credit callbacks.
+    const canHold = this.gridCapable && !this.inReplay && this.activeGrid?.ready
+    const projected = this.activeGrid?.update(data)
+    const checkpoint = canHold && this.activeGrid?.checkpoint()
+    if (checkpoint && (this.view === 'hidden' || this.pending.size >= 4)) {
+      // The state owns these cells now. Return PTY credit immediately so
+      // obsolete paints never block a query or a change of input mode.
+      this.heldGrid = checkpoint
+      for (const done of credits) done()
+      return
+    }
+    this.flushGrid()
+    this.packet(this.gridCapable && projected ? projected : data, 0, () => {
+      for (const done of credits) done()
+    })
   }
 
   // v1: kind (raw, snapshot, patch), generation and base in little endian.
@@ -267,6 +292,8 @@ export class TermWsSession {
     clearTimeout(this.cutover)
     this.cutover = undefined
     this.activeGrid = undefined
+    this.activeRepair = 0
+    this.heldGrid = undefined
     this.lane?.close()
     this.lane = undefined
     clearTimeout(this.flushTimer)
@@ -438,6 +465,7 @@ export class TermWsSession {
       if (typeof cols !== 'number' || typeof rows !== 'number' || cols <= 0 || rows <= 0) continue
 
       if (cols !== this.ptyCols || rows !== this.ptyRows) {
+        this.flushGrid()
         this.activeGrid?.invalidate()
         this.flushRaw()
       }
@@ -509,6 +537,7 @@ export class TermWsSession {
     const ended = (reason: string) => {
       this.queueRaw(utf8.finish(), () => {})
       this.flushRaw()
+      this.flushGrid()
       this.stream = null
       this.resetDelivery()
       if (!this.closed) {
@@ -573,8 +602,7 @@ export class TermWsSession {
     next!.start({
       consume: this.env.stream === 'v1' || this.env.stream === 'screen-v1' ? (bytes, done) => {
         if (this.stream === next && !this.closed) {
-          const projected = this.activeGrid?.update(bytes)
-          raw(this.gridCapable && projected ? projected : bytes, done)
+          raw(bytes, done)
         }
       } : undefined,
       onData: (bytes) => {
@@ -750,6 +778,7 @@ export class TermWsSession {
             done?.()
             if (id === msg.id) break
           }
+          if (this.pending.size < 4 && this.view !== 'hidden') this.flushGrid()
           if (!this.pending.size && !this.flushTimer && this.queued) this.flushRaw()
           this.watchCredit()
           this.bumpReplayFlush()
@@ -758,9 +787,18 @@ export class TermWsSession {
         return
       }
       case 'resync':
+        if (this.activeGrid && this.gridCapable && !this.inReplay) {
+          this.flushRaw()
+          this.flushGrid()
+          if (!this.pending.has(this.activeRepair)) {
+            const snapshot = this.activeGrid.snapshot()
+            if (snapshot) this.activeRepair = this.packet(snapshot, 1)
+          }
+        }
         this.screen?.resync()
         return
       case 'visibility':
+        if (msg.grid !== true || (msg.view !== 'hidden' && this.pending.size < 4)) this.flushGrid()
         this.gridCapable = msg.grid === true
         this.split = msg.split === true
         this.repair = this.split && msg.repair === true
@@ -830,6 +868,7 @@ export class TermWsSession {
           this.ownership = stepSizeOwnership(this.ownership, 'phone_passive_refit')
           return
         }
+        this.flushGrid()
         this.activeGrid?.invalidate()
         this.flushRaw()
         this.ownership = stepSizeOwnership(this.ownership, 'phone_grid_resize')

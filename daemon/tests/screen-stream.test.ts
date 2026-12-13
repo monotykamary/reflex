@@ -959,3 +959,65 @@ test('native observer cannot claim size, send raw input, keys or terminal replie
     expect(writes).toEqual([])
   } finally { session.close() }
 })
+
+test('active resync flushes split writes then sends one repair until acknowledged',async()=>{
+  const channel = new CoreChannel({_send() {}, _forget() {}} as unknown as CoreStreamClient)
+  channel.channel = 1
+  const packets:Uint8Array[] = []
+  const session = new TermWsSession({
+    sendText() {}, sendBinary(data: Uint8Array) {return packets.push(data)}
+  } as unknown as ServerWebSocket<unknown>, 't1',40,6,{
+    coreSock:'',herdrSock:'',machinesDir:'',linkSock:'',noteAction(){},
+    coreStream:{attach:async () => channel} as unknown as CoreStreamClient,stream:'screen-v1'
+  })
+  try {
+    await session['attachCore'](true,40,6)
+    session['endReplay']()
+    await session.onMessage('{"type":"visibility","view":"visible","grid":true}')
+    for (const s of ['\x1b[?1049h\x1b[?20','26h\x1b[m\x1b[2J\x1b[Hcurrent\x1b[m\x1b[?2026l']) channel._got(0,Buffer.from(s))
+    for(let i=0;i<3;i++) await session.onMessage('{"type":"resync"}')
+    expect(packets.map(b=>b[0])).toEqual([0,1])
+    expect(Buffer.from(packets[1]!.slice(9)).toString()).toContain('current')
+    await session.onMessage('{"type":"applied","id":2}')
+    expect(session['pending'].size).toBe(0)
+    await session.onMessage('{"type":"visibility","view":"hidden","grid":true}')
+    for(let i=0;i<80;i++) {
+      channel._got(0,Buffer.from('\x1b[?2026h\x1b[m\x1b[Hvalue'+i+'\x1b[m\x1b[?2026l'))
+      session['flushRaw']()
+    }
+    expect(packets.length).toBe(2)
+    channel._got(0,Buffer.from('\x1b[6n'))
+    session['flushRaw']()
+    expect(packets.map(b=>b[0])).toEqual([0,1,1,0])
+    expect(Buffer.from(packets[2]!.slice(9)).toString()).toContain('value79')
+    expect(Buffer.from(packets[3]!.slice(9)).toString()).toBe('\x1b[6n')
+  } finally {session.close()}
+})
+
+test('active renderer stall keeps the newest paint across focus changes',async()=>{
+  const packets:Uint8Array[]=[]
+  const session = new TermWsSession({
+    sendText() {}, sendBinary(data: Uint8Array) {return packets.push(data)}
+  } as unknown as ServerWebSocket<unknown>, 't1',40,6,{
+    coreSock:'',herdrSock:'',machinesDir:'',linkSock:'',noteAction(){},
+    coreStream:{} as CoreStreamClient,stream:'screen-v1'
+  })
+  try {
+    const {ActiveGrid}=await import('../src/active-grid.ts')
+    session['activeGrid']=new ActiveGrid(40,6)
+    session['gridCapable']=true
+    let credits=0
+    for(let i=0;i<50;i++) {
+      const frame=(i===0?'\x1b[?1049h':'')+'\x1b[?2026h\x1b[m\x1b[2J\x1b[Htick'+i+'\x1b[m\x1b[?2026l'
+      session['queueRaw'](Buffer.from(frame),()=>{ credits++ })
+      session['flushRaw']()
+      await session.onMessage(JSON.stringify({type:'visibility',view:i%2?'visible':'background',grid:true}))
+    }
+    expect(packets.length).toBe(4)
+    expect(credits).toBe(46)
+    await session.onMessage('{"type":"applied","id":4}')
+    expect(credits).toBe(50)
+    expect(packets.length).toBe(5)
+    expect(Buffer.from(packets[4]!.slice(9)).toString()).toContain('tick49')
+  } finally { session.close() }
+})

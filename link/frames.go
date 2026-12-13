@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,12 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 	if framed, err := hello(r, control); !framed || err != nil {
 		return err
 	}
+	state := upstream != nil && stateEnabled(conn)
+	var anchors [lanes + 1]anchor
+	var generation uint64
+	if state {
+		go upstream.feedback(conn.Context(), conn)
+	}
 	var queues [lanes + 1]chan []byte
 	var wg sync.WaitGroup
 	defer func() {
@@ -77,6 +84,17 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 			if i > 0 {
 				defer w.(io.Closer).Close()
 			}
+			if state && i > 0 {
+				err := upstream.writeStateLane(conn.Context(), conn.SendDatagram, w, q, func(data []byte) {
+					for n := 0; n < len(data); n += 1024 {
+						<-budget
+					}
+				})
+				if err != nil {
+					conn.CloseWithError(2, "state write failed")
+				}
+				return
+			}
 			for data := range q {
 				_, err := w.Write(data)
 				for n := 0; n < len(data); n += 1024 {
@@ -89,11 +107,26 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 			}
 		}()
 	}
+	enqueue := func(lane uint32, data []byte) error {
+		for n := 0; n < len(data); n += 1024 {
+			select {
+			case budget <- struct{}{}:
+			case <-conn.Context().Done():
+				return conn.Context().Err()
+			}
+		}
+		select {
+		case queues[lane] <- data:
+		case <-conn.Context().Done():
+			return conn.Context().Err()
+		}
+		return nil
+	}
 	var rpc uint64
 	var sent [lanes + 1]uint64
 	var previous [lanes + 1][3]uint64
 	terminals := map[uint32]bool{}
-	v2 := conn.ConnectionState().TLS.NegotiatedProtocol == alpn
+	v2 := modern(conn)
 	bases := history{}
 	var packed bytes.Buffer
 	encoder, _ := flate.NewWriter(&packed, flate.BestSpeed)
@@ -126,6 +159,21 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 			dependency = 0
 			lane = 0
 			rpc++
+			// A datagram must never bypass an intervening RPC. Retire all
+			// active epochs. Count the empty barrier on its lane before computing
+			// any channel-reuse dependency, even if the tail was already ACKed.
+			for i, b := range anchors {
+				if b.count > 0 {
+					fence := make([]byte, 22)
+					le.PutUint32(fence[9:], redrawMask)
+					le.PutUint32(fence[13:], b.ch)
+					if err := enqueue(uint32(i), fence); err != nil {
+						return err
+					}
+					sent[i]++
+				}
+			}
+			clear(anchors[:])
 			if kind == 0 && n <= 1<<20 {
 				var reply struct {
 					ID     json.RawMessage
@@ -142,9 +190,13 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 					// Drain the previous generation before delivering a reused channel ID.
 					if upstream != nil {
 						upstream.bind(reply.ID, reply.Result.Channel, reply.Result.Terminal != nil)
+						if state {
+							upstream.dimensions(reply.Result.Channel, reply.Result.Terminal)
+						}
 					}
 					previous := 1 + reply.Result.Channel%lanes
 					dependency = sent[previous]<<4 | uint64(previous)
+					anchors[previous] = anchor{}
 					delete(bases, reply.Result.Channel)
 					delete(terminals, reply.Result.Channel)
 					if reply.Result.Terminal != nil && len(terminals) < 64 {
@@ -159,76 +211,94 @@ func sendFrames(conn *quic.Conn, control *quic.Stream, output io.Reader, upstrea
 			delete(bases, ch)
 			delete(terminals, ch)
 		}
-		if kind == 0 && ch != 0 && upstream != nil {
-			skip, err := upstream.replace(ch, body, r)
-			if err != nil {
-				return err
+		var packet []byte
+		if state && ch != 0 {
+			if kind == 0 && !terminals[ch] {
+				upstream.facts(ch, body)
 			}
-			if skip {
-				continue
+			if kind == 0 && terminals[ch] {
+				generation++
+				packet = upstream.project(&anchors[lane], generation, ch, body)
 			}
-		}
-		sent[lane]++
-		le.PutUint64(data, dependency)
-		// Independent DEFLATE blocks, only on terminal DATA. A shorter wire
-		// length indicates compression. Never share history with files or RPC.
-		var flags uint32
-		if v2 && kind == 0 && terminals[ch] && n >= 32 && n <= maxRedraw && bytes.Contains(body, []byte("\x1b[")) {
-			flags = redrawBase
-			patch := redraw(bases[ch], body)
-			bases[ch] = bytes.Clone(body)
-			if len(patch) > 0 && len(patch) < len(body)/2 {
-				flags = redrawDiff
-				data = append(data[:21], patch...)
+			if packet == nil {
+				anchors[lane] = anchor{}
+				if kind == 0 && terminals[ch] && n <= maxRedraw {
+					anchors[lane] = anchor{ch: ch, epoch: sent[lane] + 1, base: bytes.Clone(body)}
+				}
 			}
 		}
-		if flags != redrawDiff && kind == 0 && terminals[ch] && n >= 256 && n <= 1<<20 {
-			packed.Reset()
-			encoder.Reset(&packed)
-			if _, err := encoder.Write(body); err != nil {
-				return err
+		if packet != nil {
+			// A v3 repair is an out-of-band record. It never changes the v2
+			// header dictionary, lane sequence, or a reuse barrier.
+			data = make([]byte, 22, len(packet)+22)
+			le.PutUint32(data[9:], redrawMask|uint32(len(packet)))
+			le.PutUint32(data[13:], ch)
+			data = append(data, packet...)
+		} else {
+			if !state && kind == 0 && ch != 0 && upstream != nil {
+				skip, err := upstream.replace(ch, body, r)
+				if err != nil {
+					return err
+				}
+				if skip {
+					continue
+				}
 			}
-			if err := encoder.Close(); err != nil {
-				return err
+			sent[lane]++
+			le.PutUint64(data, dependency)
+			// Independent DEFLATE blocks, only on terminal DATA. A shorter wire
+			// length indicates compression. Never share history with files or RPC.
+			var flags uint32
+			if v2 && kind == 0 && terminals[ch] && n >= 32 && n <= maxRedraw && bytes.Contains(body, []byte("\x1b[")) {
+				flags = redrawBase
+				patch := redraw(bases[ch], body)
+				bases[ch] = bytes.Clone(body)
+				if len(patch) > 0 && len(patch) < len(body)/2 {
+					flags = redrawDiff
+					data = append(data[:21], patch...)
+				}
 			}
-			if packed.Len() < len(body) {
-				data = append(data[:21], packed.Bytes()...)
+			if flags != redrawDiff && kind == 0 && terminals[ch] && n >= 256 && n <= 1<<20 {
+				packed.Reset()
+				encoder.Reset(&packed)
+				if _, err := encoder.Write(body); err != nil {
+					return err
+				}
+				if err := encoder.Close(); err != nil {
+					return err
+				}
+				if packed.Len() < len(body) {
+					data = append(data[:21], packed.Bytes()...)
+				}
+			}
+			le.PutUint32(data[8:], flags|uint32(len(data)-21))
+			// A nonzero tag reuses the preceding lane header. Always fence on
+			// channel, RPC dependency and original length, even for identical data.
+			if v2 && lane != 0 {
+				key := [3]uint64{dependency, uint64(ch), uint64(n)}
+				if flags == redrawDiff && key == previous[lane] && len(data)-21 <= 255 {
+					data = bytes.Clone(data[20:])
+					data[0] = byte(len(data) - 1)
+				} else {
+					data = append([]byte{0}, data...)
+				}
+				if flags != 0 {
+					previous[lane] = key
+				} else {
+					previous[lane] = [3]uint64{}
+				}
 			}
 		}
-		le.PutUint32(data[8:], flags|uint32(len(data)-21))
-		// A nonzero tag reuses the preceding lane header. Always fence on
-		// channel, RPC dependency and original length, even for identical data.
-		if v2 && lane != 0 {
-			key := [3]uint64{dependency, uint64(ch), uint64(n)}
-			if flags == redrawDiff && key == previous[lane] && len(data)-21 <= 255 {
-				data = bytes.Clone(data[20:])
-				data[0] = byte(len(data) - 1)
-			} else {
-				data = append([]byte{0}, data...)
-			}
-			if flags != 0 {
-				previous[lane] = key
-			} else {
-				previous[lane] = [3]uint64{}
-			}
-		}
-		for n := 0; n < len(data); n += 1024 {
-			select {
-			case budget <- struct{}{}:
-			case <-conn.Context().Done():
-				return conn.Context().Err()
-			}
-		}
-		select {
-		case queues[lane] <- data:
-		case <-conn.Context().Done():
-			return conn.Context().Err()
+		if err := enqueue(lane, data); err != nil {
+			return err
 		}
 	}
 }
 
 type sink struct {
-	v2 bool
+	v2       bool
+	replicas [lanes + 1]replica
+	receipt  func([12]byte) error
 	sync.Mutex
 	writer  io.Writer
 	changed *sync.Cond
@@ -254,10 +324,20 @@ func (s *sink) emit(lane byte, seq uint64, data []byte) error {
 	if s.failed || seq > s.counts[dep] {
 		return invalid
 	}
-	if _, err := s.writer.Write(data); err != nil {
-		return err
+	if len(data) > 0 {
+		if _, err := s.writer.Write(data); err != nil {
+			return err
+		}
 	}
 	s.counts[lane]++
+	if s.receipt != nil && lane != 0 {
+		b := replica{epoch: s.counts[lane]}
+		if len(data) > 9 && data[4] == 0 && len(data) <= maxRedraw+9 {
+			b.ch = le.Uint32(data)
+			b.base = data[9:]
+		}
+		s.replicas[lane] = b
+	}
 	s.changed.Broadcast()
 	return nil
 }
@@ -283,7 +363,9 @@ func (s *sink) read(r io.Reader, lane byte) error {
 			} else if _, err := io.ReadFull(r, h[:]); err != nil {
 				return invalid
 			}
-			previous = h
+			if le.Uint32(h[8:])&redrawMask != redrawMask {
+				previous = h
+			}
 		} else if _, err := io.ReadFull(r, h[:]); err != nil {
 			if err == io.EOF {
 				return nil
@@ -293,6 +375,34 @@ func (s *sink) read(r io.Reader, lane byte) error {
 		seq, wire, ch, n := le.Uint64(h[:]), le.Uint32(h[8:]), le.Uint32(h[12:]), le.Uint32(h[17:])
 		flags := wire & redrawMask
 		wire &^= redrawMask
+		if flags == redrawMask && s.receipt != nil && lane != 0 {
+			if ch == 0 || wire > maxStatePacket || seq != 0 || n != 0 || h[16] != 0 || lane != byte(1+ch%lanes) {
+				return invalid
+			}
+			if wire == 0 {
+				if err := s.emit(lane, 0, nil); err != nil {
+					return err
+				}
+				continue
+			}
+			if wire <= stateHeader {
+				return invalid
+			}
+			p := make([]byte, wire)
+			if _, err := io.ReadFull(r, p); err != nil {
+				return err
+			}
+			if le.Uint32(p[16:]) != ch {
+				return invalid
+			}
+			s.Lock()
+			err := s.applyState(p, true)
+			s.Unlock()
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if flags != 0 && (!s.v2 || flags == redrawMask || n > maxRedraw || n < 32 || ch == 0 || h[16] != 0) {
 			return invalid
 		}
@@ -351,8 +461,17 @@ func receiveFrames(conn *quic.Conn, control *quic.Stream, stdout io.Writer) erro
 	if framed, err := hello(r, stdout); !framed || err != nil {
 		return err
 	}
-	s := &sink{writer: stdout, v2: conn.ConnectionState().TLS.NegotiatedProtocol == alpn}
+	s := &sink{writer: stdout, v2: modern(conn)}
 	s.changed = sync.NewCond(&s.Mutex)
+	if stateEnabled(conn) {
+		ctx, cancel := context.WithCancel(conn.Context())
+		var wg sync.WaitGroup
+		if err := s.startState(ctx, conn, &wg); err != nil {
+			cancel()
+			return err
+		}
+		defer func() { cancel(); wg.Wait() }()
+	}
 	defer func() { s.Lock(); s.failed = true; s.changed.Broadcast(); s.Unlock() }()
 	done := make(chan error, lanes+1)
 	read := func(reader io.Reader, lane byte) {

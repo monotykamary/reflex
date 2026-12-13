@@ -29,7 +29,8 @@ import (
 	quic "github.com/quic-go/quic-go"
 )
 
-const alpn = "reflex-hc/2"
+const alpn = "reflex-hc/3"
+const v2Protocol = "reflex-hc/2"
 
 var validName = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,199}$")
 var unavailable = errors.New("direct link unavailable before commit")
@@ -138,7 +139,7 @@ func config(path string, peers []string, server bool) (*tls.Config, error) {
 	if len(peers) == 0 {
 		return nil, errors.New("no trusted peers")
 	}
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{alpn, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
+	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}, NextProtos: []string{alpn, v2Protocol, "reflex-hc/1"}, MinVersion: tls.VersionTLS13}
 	if server {
 		conf.ClientAuth = tls.RequireAndVerifyClientCert
 		conf.ClientCAs = pool
@@ -168,7 +169,7 @@ func address(s string) error {
 	return err
 }
 func options() *quic.Config {
-	return &quic.Config{HandshakeIdleTimeout: 2 * time.Second, MaxIdleTimeout: 12 * time.Second, KeepAlivePeriod: 3 * time.Second, MaxIncomingStreams: 1, MaxIncomingUniStreams: lanes}
+	return &quic.Config{EnableDatagrams: true, HandshakeIdleTimeout: 2 * time.Second, MaxIdleTimeout: 12 * time.Second, KeepAlivePeriod: 3 * time.Second, MaxIncomingStreams: 1, MaxIncomingUniStreams: lanes}
 }
 func run(args []string) error {
 	home, err := os.UserHomeDir()
@@ -311,6 +312,13 @@ func main() {
 	}
 }
 
+func serverOptions() *quic.Config {
+	opt := options()
+	// One reverse stream carries v3 state receipts independently of hc stdin.
+	opt.MaxIncomingUniStreams = 1
+	return opt
+}
+
 func serve(addr, session string, conf *tls.Config) error {
 	bin, err := exec.LookPath("herdr-core")
 	if err != nil {
@@ -323,9 +331,7 @@ func serve(addr, session string, conf *tls.Config) error {
 	defer cancel()
 	var active sync.WaitGroup
 	defer active.Wait()
-	opt := options()
-	opt.MaxIncomingUniStreams = -1
-	listener, err := quic.ListenAddr(addr, conf, opt)
+	listener, err := quic.ListenAddr(addr, conf, serverOptions())
 	if err != nil {
 		return err
 	}
@@ -403,7 +409,7 @@ func handle(conn *quic.Conn, session, bin string) {
 	wake := context.AfterFunc(childCtx, func() { output.Close(); input.Close() })
 	defer wake()
 	var upstream *inlet
-	if conn.ConnectionState().TLS.NegotiatedProtocol == alpn {
+	if modern(conn) {
 		upstream = newInlet(input)
 		upstream.fail = stop
 	}

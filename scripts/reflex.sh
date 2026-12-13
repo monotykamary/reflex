@@ -2083,7 +2083,32 @@ profile() {
       # A bare harness bringing a session back starts where that session was
       # saved (your own login or a profile), not in this machine's default.
       case $_spec in *\[*) ;; *) _held=$(prof_session_home "$PH" "$@") && { PN=${_held:-$(prof_adopted "$PH")}; P="$PROFILES/$PH/$PN"; } ;; esac
-      prof_make; prof_exec "$PH" "$@" ;;
+      prof_make
+      # A shared Codex server may have no pane ID (or another pane's ID).
+      # Let local TUI hooks inherit the launching terminal's environment.
+      if [ "$PH" = codex ] && [ -n "${HC_TERMINAL_ID:-}${HERDR_PANE_ID:-}" ]; then
+        _local_tui=1 _value=0 _pos=0
+        for _arg in "$@"; do
+          if [ "$_value" = 1 ]; then _value=0; continue; fi
+          case $_arg in
+            --remote|--remote=*|--no-daemon|-h|--help|-V|--version) _local_tui=0; break ;;
+            -c|-m|-p|-C|-a|-s|-i|--config|--model|--profile|--cd|--ask-for-approval|--sandbox|--image|--add-dir|--enable|--disable) _value=1 ;;
+            --) break ;;
+            -*) ;;
+            *)
+              if [ "$_pos" = 0 ]; then
+                case $_arg in
+                  exec|e|app-server|remote-control|login|logout|mcp|mcp-server|review|help|features|cloud|sandbox|apply|a|completion|debug) _local_tui=0; break ;;
+                esac
+                _pos=1
+              fi ;;
+          esac
+        done
+        if [ "$_local_tui" = 1 ] && codex --help 2>/dev/null | grep -q -- '--no-daemon'; then
+          set -- --no-daemon "$@"
+        fi
+      fi
+      prof_exec "$PH" "$@" ;;
     exec) [ $# -ge 2 ] || die "profile exec SPEC COMMAND..."; prof_parse "$1"; shift; prof_make; prof_exec "$@" ;;
     rm)
       [ $# -eq 2 ] && [ "$2" = --yes ] || die "profile rm SPEC --yes (its login and sessions are deleted)"
