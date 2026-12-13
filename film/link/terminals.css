@@ -1,0 +1,29 @@
+@font-face{font-family:"Reflex Mono";src:url(assets/geist-mono-1.7.0.woff2);font-weight:100 900}
+@font-face{font-family:"Reflex Symbols";src:url(assets/juliamono-symbols-0.63.2.woff2);unicode-range:U+0370-03FF,U+2000-2BFF,U+1F780-1F7FF,U+1FB00-1FBFF}
+#phone{padding:0 12px}
+#status{height:54px;display:grid;grid-template-columns:1fr 111px 1fr;align-items:center;font:650 16px/1 SF}
+#status span{text-align:center}
+#camera{height:30px;border-radius:25px;background:#000}
+#phone .bar{margin-top:0}
+#sGlyph{display:grid;place-items:center}
+#sGlyph i{background:#999ba5}
+#sGlyph.working i{margin:0;background:none;border:1.5px solid #5c8cff3d;border-top-color:#5c8cff}
+#phone:after{left:50%;transform:translateX(-50%)}
+#mobileTerm{margin:0 -12px;background:#1a1b26;position:relative;height:443px;overflow:hidden}
+#mobileTerm .screen{position:absolute;left:6px;right:6px;bottom:6px}
+.popout{width:506px;background:#1a1b26;box-shadow:0 25px 50px #0008;outline:1px solid #ffffff20;border-radius:12px;overflow:hidden;scale:1.69;transform-origin:0 0}
+.popout .screen{margin:4px 4px 6px 10px}
+.popout .tm-hd{padding-left:14px}
+.gl{position:relative;width:10px;height:10px}
+.gl .ring{width:100%;height:100%;display:block}
+.gl .badge{position:absolute;right:-1.6px;top:-1.6px;width:4.2px;height:4.2px;border-radius:50%;background:#29b3c7;outline:.8px solid #1a1b26}
+.popout .chip{border-radius:12px;padding:1.5px 5px;display:flex;align-items:center;gap:3px;font:600 9.5px SF;color:#29b3c7;background:#29b3c721}
+.chip .ic{font-size:8px}
+.popout .tm-st{font-weight:400}
+.popout .tm-actions{gap:8px}
+.popout .tm-ib{padding:0;min-width:14px}
+#compact .right,#recover .right{width:856px;left:920px;height:674px}
+#receipt,#group{position:absolute;top:calc(100% + 35px);left:50%;translate:-50% 0;margin:0;white-space:nowrap}
+#group{bottom:auto}
+#compact .right{margin-top:-55px}
+.screen .xterm .xterm-viewport,.screen .xterm .scrollbar,.screen .xterm .shadow{visibility:hidden}
