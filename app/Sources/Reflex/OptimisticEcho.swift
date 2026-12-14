@@ -727,6 +727,22 @@ final class OptimisticEchoEngine {
         return true
     }
 
+    // A continuation can briefly expose column zero before the editor paints
+    // its margin. Count typed spaces first, then verify every echoed cell.
+    private func editorIndent(_ screen: EchoScreen, at a: EchoAnchor, live: (row: Int, col: Int)?) -> Int {
+        guard a.col == 0, let live, live.row == a.row, live.col > 0, live.col < screen.cols,
+              Self.rowHasPromptContext(screen, row: a.row, allowShellHash: !screen.isAlternate) else { return 0 }
+        var blanks = 0
+        while blanks < live.col && screen.cell(row: a.row, col: blanks).isBlank { blanks += 1 }
+        let indent = blanks - pending.prefix { $0.ch == " " }.count
+        guard indent > 0, live.col - indent <= pending.count else { return 0 }
+        for col in blanks..<live.col {
+            let cell = screen.cell(row: a.row, col: col)
+            guard !cell.isMuted, cell.ch == pending[col - indent].ch else { return 0 }
+        }
+        return indent
+    }
+
     func onOutputApplied() {
         let now = nowMs()
         let screen = readScreen()
@@ -798,23 +814,43 @@ final class OptimisticEchoEngine {
             }
         }
 
+        let indent = editorIndent(screen, at: a, live: liveCursor)
+        if indent > 0, let liveCursor {
+            confirmed = liveCursor.col - indent
+            // Resample bounds, placeholder and background at the real caret.
+            guard let fresh = Self.findTypingAnchor(screen), fresh.row == a.row, fresh.col == liveCursor.col,
+                  pending.count - confirmed <= fresh.maxLen else {
+                clearPrediction()
+                return
+            }
+            recentlyPopped.removeAll()
+            a = fresh
+            anchor = fresh
+            if confirmed == 0 {
+                onRender(overlayState)
+                return
+            }
+        }
+
         if confirmed > 0 {
             let sampleSentAt = pending[confirmed - 1].sentAt
             emaRttMs = nextEma(max(0, now - sampleSentAt))
             lastRttSampleMs = now
             consecutiveMismatches = 0
 
-            a.col += confirmed
-            a.maxLen = max(0, a.maxLen - confirmed)
-            a.placeholderClearCols = max(0, a.placeholderClearCols - confirmed)
-            if confirmed <= a.origCells.count {
-                a.origCells.removeFirst(confirmed)
-            } else {
-                a.origCells.removeAll()
+            if indent == 0 {
+                a.col += confirmed
+                a.maxLen = max(0, a.maxLen - confirmed)
+                a.placeholderClearCols = max(0, a.placeholderClearCols - confirmed)
+                if confirmed <= a.origCells.count {
+                    a.origCells.removeFirst(confirmed)
+                } else {
+                    a.origCells.removeAll()
+                }
+                let rowText = screen.rowText(a.row)
+                a.prefixStart = max(0, a.col - 8)
+                a.prefixBeforeCol = Self.slicePrefix(rowText, start: a.prefixStart, end: a.col)
             }
-            let rowText = screen.rowText(a.row)
-            a.prefixStart = max(0, a.col - 8)
-            a.prefixBeforeCol = Self.slicePrefix(rowText, start: a.prefixStart, end: a.col)
             anchor = a
             pending.removeFirst(confirmed)
 
