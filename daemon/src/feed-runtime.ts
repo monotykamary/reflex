@@ -17,7 +17,7 @@ import {createServer, type Server, type Socket} from 'node:net'
 import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
-import {readCodexFinalAnswer} from './context.ts'
+import {readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
 import * as Core from './core.ts'
 import {
   buildFeedScoreRequest,
@@ -2985,9 +2985,14 @@ export class FeedRuntime {
     try {
       const machine = paneMachine(a.pane)
       const session = a.session || this.host.sessionForPane?.(a.pane) || ''
-      const markdown = a.kind === 'codex' && !machine && session
-        ? await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
-        : null
+      let markdown: string | null = null
+      if (!machine && session) {
+        if (a.kind === 'codex') {
+          markdown = await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
+        } else if (a.kind === 'pi' || a.kind === 'pi-fabric') {
+          markdown = await readPiFinalAnswer(this.host.home, a.kind, a.profile, session, a.cwd, now).catch(() => null)
+        }
+      }
       const turnText = markdown ?? cleanTurnBody(a.screen)
       if (turnText.length < 28) return
       const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)

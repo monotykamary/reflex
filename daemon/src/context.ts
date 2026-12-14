@@ -1206,7 +1206,7 @@ function piFolder(cwd: string): string {
   return '--' + trimmed.replace(/[/\\:]/g, '-') + '--'
 }
 
-async function findPiTranscript(home: string, profile: string, session: string, cwd: string, kind: 'pi' | 'pi-fabric' = 'pi'): Promise<string | null> {
+async function findPiTranscript(home: string, profile: string, session: string, cwd: string, kind: 'pi' | 'pi-fabric' = 'pi', exact = false): Promise<string | null> {
   if (session && isAbsolute(session)) return session
   if (!cwd) return null
   const roots = await harnessRoots(home, kind, profile, join(home, '.pi', 'agent', 'sessions'), [kind, 'sessions'])
@@ -1219,9 +1219,10 @@ async function findPiTranscript(home: string, profile: string, session: string, 
       const entries = await readdir(dir)
       const files = entries.filter((f) => f.endsWith('.jsonl'))
       if (session) {
-        const hit = files.find((f) => f.includes(session))
+        const hit = files.find((f) => exact ? f.endsWith('_' + session + '.jsonl') : f.includes(session))
         if (hit) return join(dir, hit)
       }
+      if (exact) continue
       for (const f of files) {
         const full = join(dir, f)
         try {
@@ -1233,6 +1234,32 @@ async function findPiTranscript(home: string, profile: string, session: string, 
   }
   candidates.sort((a, b) => b.mtime - a.mtime)
   return candidates[0]?.path ?? null
+}
+
+// A feed card must never borrow another pane's most recent session in the same cwd.
+export async function readPiFinalAnswer(
+  home: string, kind: 'pi' | 'pi-fabric', profile: string, session: string, cwd: string, now: number,
+): Promise<string | null> {
+  if (!session || (isAbsolute(session) && !session.endsWith('.jsonl'))) return null
+  const path = await findPiTranscript(home, profile, session, cwd, kind, true)
+  const tail = path && await readTail(path)
+  if (!tail) return null
+
+  // Pi extensions append custom metadata after the answer. Stop at the first
+  // conversation entry, even when it is an unfinished turn or a partial write.
+  for (const line of tail.trimEnd().split('\n').reverse()) {
+    if (!line.trim()) continue
+    const row = parseJsonValue(line) as Record<string, unknown> | null
+    if (row?.type === 'custom') continue
+    if (row?.type !== 'message') return null
+    const msg = row.message as Record<string, unknown> | undefined
+    if (msg?.role !== 'assistant' || msg.stopReason !== 'stop') return null
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+    if (!Number.isFinite(at) || Math.abs(now - at) > 120_000) return null
+    if (Array.isArray(msg.content) && msg.content.some((part) => part?.type === 'toolCall' || part?.type === 'tool_use')) return null
+    return claudeMessageText(msg.content) || null
+  }
+  return null
 }
 
 function piUserText(row: Record<string, unknown>): string | null {

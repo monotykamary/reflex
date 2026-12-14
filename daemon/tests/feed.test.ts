@@ -11,7 +11,7 @@ import {
   summarizeTurnTitle,
 } from '../src/feed-decision.ts'
 import * as FP from '../src/feed-policy.ts'
-import {readCodexFinalAnswer} from '../src/context.ts'
+import {readCodexFinalAnswer, readPiFinalAnswer} from '../src/context.ts'
 import {cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
 import * as Host from '../src/host.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
@@ -280,6 +280,66 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     const post = rt.userFeedSnapshot().forYou[0]
     expect(post?.body).toBe(answer)
     expect(post?.title).toBe('Should we keep AGENTS.md on all four machines?')
+  })
+
+  test('Pi passive cards use the final Markdown table without terminal stats, tools or thinking', async () => {
+    const home = mkTmp()
+    const session = join(home, 'time_' + crypto.randomUUID() + '.jsonl')
+    const answer = [
+      '**Reviewed** after a reload.',
+      '',
+      '| Date | Entry |',
+      '|---|---|',
+      '| Dec 8 | 9432 |',
+      '| Dec 9 | 9433 |',
+      '',
+      'Should I review the new draft too?',
+    ].join('\n')
+    const timestamp = new Date().toISOString()
+    writeFileSync(session, [
+      JSON.stringify({type: 'message', timestamp, message: {role: 'toolResult', content: 'tool logs'}}),
+      JSON.stringify({type: 'message', timestamp, message: {
+        role: 'assistant', stopReason: 'stop', content: [{type: 'thinking', thinking: 'private'}, {type: 'text', text: answer}],
+      }}),
+      JSON.stringify({type: 'custom', timestamp, data: 'stats'}),
+    ].join('\n'))
+    const a = mkAgent({pane: 't1', kind: 'pi', session})
+    const rt = new FeedRuntime({
+      home, data: home, agents: () => [a], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+    })
+    runtimes.push(rt)
+    rt.onPolled([a])
+    rt.onPolled([{...a, status: 'idle', screen: '✓ Tools · 2 calls\n| Date | Entry |\n| Dec 8 | 9432 |\nTPS 361 tok/s'}])
+    for (let i = 0; i < 50 && !rt.userFeedSnapshot().forYou.length; i++) await Bun.sleep(10)
+    const post = rt.userFeedSnapshot().forYou[0]
+    expect(post?.body).toBe(answer)
+    expect(post?.title).toBe('Should I review the new draft too?')
+  })
+
+  test('Pi Fabric requires an exact session and a recent completed assistant message', async () => {
+    const home = mkTmp()
+    const dir = join(home, '.reflex', 'profiles', 'pi-fabric', 'work', 'pi-fabric', 'sessions', '--project--')
+    mkdirSync(dir, {recursive: true})
+    const session = crypto.randomUUID()
+    const path = join(dir, 'time_' + session + '.jsonl')
+    const now = Date.now()
+    const read = (id: string = session, at = now) => readPiFinalAnswer(home, 'pi-fabric', 'work', id, '/project', at)
+    const row = (message: object) => JSON.stringify({type: 'message', timestamp: new Date(now).toISOString(), message})
+    const message = {role: 'assistant', stopReason: 'stop', content: [{type: 'text', text: '**Done**'}]}
+    writeFileSync(path, row(message))
+    expect(await read()).toBe('**Done**')
+    expect(await read('')).toBeNull()
+    expect(await read(session.slice(0, 8))).toBeNull()
+    expect(await read(crypto.randomUUID())).toBeNull()
+    expect(await read(session, now + 180_000)).toBeNull()
+    for (const next of [
+      row({role: 'user'}), row({role: 'toolResult'}), row({...message, stopReason: 'aborted'}),
+      row({...message, stopReason: 'error'}), row({...message, stopReason: 'toolUse'}),
+      row({...message, content: [...message.content, {type: 'toolCall'}]}), '{"type":',
+    ]) {
+      writeFileSync(path, row(message) + '\n' + next)
+      expect(await read()).toBeNull()
+    }
   })
 
   test('Codex final answers require the right session and a recent, finished turn', async () => {
