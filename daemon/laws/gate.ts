@@ -499,7 +499,36 @@ const logRetentionHeld = () =>
     }
   })
 
+const auditFun = (ignoreReminder = false) => fun('permission audit')
+  .inputs({visible: bool, reminder: bool, covered: bool})
+  .returns(({visible, reminder, covered}) => ({
+    record: (ignoreReminder ? visible : visible.or(reminder)).and(covered.not()),
+  }))
+const audit = auditFun()
+const reminderLaw = (f: typeof audit) => f.law('every uncovered reminder gets a record',
+  ({reminder, covered}) => [reminder, covered.not()], ({record}) => record)
+
 export const entries: Entry[] = [
+  {
+    area: 'permission gate',
+    decisions: [
+      reminderLaw(audit),
+      audit.law('visible permissions have a record', ({visible, covered}) => [visible, covered.not()], ({record}) => record),
+      audit.law('no duplicate handoffs', ({covered}) => [covered], ({record}) => record.not()),
+      audit.law('hidden evaluations alone do not escalate', ({visible, reminder}) => [visible.not(), reminder.not()], ({record}) => record.not()),
+    ],
+    broken: [{what: 'only auditing parsed UI prompts', decision: reminderLaw(auditFun(true))}],
+    held: [{against: 'GatePolicy.needsPermissionAudit', exhaustive: true, run() {
+      const decide = audit.compiled()
+      let checked = 0
+      for (const visible of [true, false]) for (const reminder of [true, false]) for (const covered of [true, false]) {
+        if (decide({visible, reminder, covered}).record !== GP.needsPermissionAudit(visible, reminder, covered))
+          return {checked, failure: JSON.stringify({visible, reminder, covered})}
+        checked++
+      }
+      return {checked, exhaustive: true}
+    }}],
+  },
   {
     area: 'permission gate',
     decisions: [

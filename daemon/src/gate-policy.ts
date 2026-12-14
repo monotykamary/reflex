@@ -220,3 +220,9 @@ export function gateLogPriority(activeSession: boolean, verdict: GateVerdict, ra
   if (activeSession) return important ? 3 : 2
   return important ? 1 : 0
 }
+
+// A visible permission or an overdue child reminder needs a human handoff.
+// An approval is never coverage for a prompt that remains on screen.
+export function needsPermissionAudit(visible: boolean, reminder: boolean, covered: boolean): boolean {
+  return (visible || reminder) && !covered
+}

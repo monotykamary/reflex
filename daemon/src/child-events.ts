@@ -37,7 +37,8 @@ export class ChildEvents {
   private early = new Map<string, number>()
   constructor(private publish: (post: CreatePostInput) => void, public grace: number,
               private exits: Set<string> = new Set(),
-              private clearWait?: (key: string) => void) {}
+              private clearWait?: (key: string) => void,
+              private auditWait?: (agent: Agent, command: string, since: number) => void) {}
 
   private emit(h: Child, state: State, reason: string, forUser = false, command = '') {
     if (state.sent) return
@@ -129,7 +130,10 @@ export class ChildEvents {
       if (blocked && (h.kind === 'permission' || prompt?.isPermissionPrompt)) {
         const state = this.observe(pane, 'permission', now, normalizeForPromptSig(prompt?.command || prompt?.reason || ''))
         if (prior?.event === 'permission' && prior !== state) this.clearWait?.(key)
-        if (now - state.since >= this.grace) this.emit(h, state, 'is still waiting for permission', false, prompt?.command)
+        if (!state.sent && now - state.since >= this.grace) {
+          this.auditWait?.(a, prompt?.command || '', state.since)
+          this.emit(h, state, 'is still waiting for permission', false, prompt?.command)
+        }
       } else if ((ready || blocked) && (/^(usage[_ -]?)?limit$|^rate_limit$/i.test(h.stop || h.kind) ||
         /(?:hit|reached|exceeded) (?:your |the )?(?:usage |session |weekly |rate )?limit\b|usage limit reached/i.test(message + ' ' + tail))) {
         this.emit(h, this.observe(pane, 'limit', now), 'stopped at a usage limit')
@@ -140,7 +144,10 @@ export class ChildEvents {
       } else if (blocked && !h.kind) {
         // Some harnesses report blocked before the permission menu paints.
         const state = this.observe(pane, 'permission', now)
-        if (now - state.since >= this.grace) this.emit(h, state, 'is still blocked')
+        if (!state.sent && now - state.since >= this.grace) {
+          this.auditWait?.(a, '', state.since)
+          this.emit(h, state, 'is still blocked')
+        }
       } else if (!ready || message || tail || this.states.get(pane)?.event === 'permission') {
         this.states.delete(pane)
       }

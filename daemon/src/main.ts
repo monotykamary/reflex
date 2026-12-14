@@ -473,6 +473,7 @@ export class Daemon {
       graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '60')),
       this.feed.childExits,
       key => this.feed.clearChildWait(key),
+      (agent, command, since) => this.gate.auditPermission(agent, command, since),
     )
   }
 

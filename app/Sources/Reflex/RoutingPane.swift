@@ -121,7 +121,14 @@ struct RoutingPane: View {
 
     // Permission guard & memory expansion state
     @State private var showAllDecisions = false
-    @State private var deferredOnly = false
+    private enum HistoryFilter: String, CaseIterable {
+        case recent = "Recent", escalated = "Escalated", deferred = "Deferred"
+    }
+    private struct HistoryResponse: Decodable { let events: [GateEventInfo] }
+    @State private var historyFilter = HistoryFilter.recent
+    @State private var history: [GateEventInfo] = []
+    @State private var historyError = false
+    @State private var historyRefresh = 0
     @State private var expandedDecisionID: String?
     @State private var memoryExpanded = false
     @State private var confirmingForget = false
@@ -164,7 +171,6 @@ struct RoutingPane: View {
         }
         .task(id: s.gateMode) {
             await store.syncGateConfig()
-            guard s.gateMode != "off" else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled else { break }
@@ -636,8 +642,8 @@ struct RoutingPane: View {
                 }
                 .padding(.vertical, 2)
 
-                recentDecisionsView
             }
+            recentDecisionsView
         } header: {
             HStack(spacing: 6) {
                 Text("Permission Guard")
@@ -749,42 +755,33 @@ struct RoutingPane: View {
     }
 
     @ViewBuilder private var recentDecisionsView: some View {
-        let allRecent = store.gateStatus?.recent ?? []
-        let deferredCount = allRecent.filter { $0.rawVerdict == "defer" || $0.rawVerdict == "reject_hard" }.count
-        let recent = deferredOnly ? allRecent.filter { $0.rawVerdict == "defer" || $0.rawVerdict == "reject_hard" } : allRecent
+        let latest = store.gateStatus?.recent ?? []
+        let recent = historyFilter == .recent ? latest : history
+        let refreshKey = "\(historyFilter.rawValue)-\(latest.first?.id ?? "")-\(store.gateStatus?.counts?.total ?? 0)-\(historyRefresh)"
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("Recent decisions")
-                    .font(.system(size: 12, weight: .medium))
-                if let total = store.gateStatus?.counts?.total, total > 0 {
-                    Text("\(total)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.07), in: Capsule())
-                        .help("Persisted across restarts for running sessions (agents can inspect via `reflex permissions`)")
-                } else if !allRecent.isEmpty {
-                    Text("\(allRecent.count)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.07), in: Capsule())
-                }
-                if deferredCount > 0 || deferredOnly {
-                    Button {
-                        withAnimation(Motion.micro) { deferredOnly.toggle() }
-                    } label: {
-                        Text(deferredOnly ? "Deferred (\(deferredCount))" : "Deferred only")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(deferredOnly ? Tone.route : .secondary)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background((deferredOnly ? Tone.route : Color.primary).opacity(deferredOnly ? 0.14 : 0.06), in: Capsule())
+                Text("Decisions")
+                    .font(.system(size: 12, weight: .semibold))
+                Picker("History", selection: $historyFilter) {
+                    ForEach(HistoryFilter.allCases, id: \.self) { filter in
+                        Text(filter.rawValue).tag(filter)
                     }
-                    .buttonStyle(.plain)
-                    .help("Show only deferred and blocked decisions (CLI: `reflex permissions deferred`)")
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .onChange(of: historyFilter) {
+                    history = []
+                    historyError = false
+                    showAllDecisions = false
+                    expandedDecisionID = nil
+                }
+                Text("\(recent.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button {
+                    historyRefresh += 1
                     Task { await store.syncGateConfig() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -796,9 +793,8 @@ struct RoutingPane: View {
             }
 
             if recent.isEmpty {
-                Text(deferredOnly
-                     ? "No deferred or blocked decisions in the recent log."
-                     : "No permission prompts evaluated yet. Decisions appear here live and persist for running sessions (`reflex permissions`).")
+                Text(historyError ? "Couldn’t load permission history. Refresh to retry."
+                     : historyFilter == .recent ? "No recent decisions." : "No matching decisions in retained history.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             } else {
@@ -824,6 +820,14 @@ struct RoutingPane: View {
             }
         }
         .padding(.vertical, 2)
+        .task(id: refreshKey) {
+            guard historyFilter != .recent else { return }
+            let verdicts = historyFilter == .escalated ? "ask" : "defer,reject_hard"
+            let result = try? await Client.local.get("/api/gate/log?limit=0&verdict=\(verdicts)", as: HistoryResponse.self)
+            guard !Task.isCancelled else { return }
+            historyError = result == nil
+            history = result?.events.filter { verdicts.split(separator: ",").contains(Substring($0.rawVerdict)) } ?? []
+        }
     }
 
     // MARK: 5. Memory
@@ -1189,6 +1193,7 @@ private struct GateDecisionRow: View {
 
     private var badge: (text: String, tone: Color) {
         let base: (String, Color) = {
+            if event.source == "prompt" { return ("Needs review", Tone.route) }
             switch event.rawVerdict {
             case "approve": return ("Approved", Tone.done)
             case "defer": return ("Deferred", Tone.route)
