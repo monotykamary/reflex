@@ -346,10 +346,21 @@ const asyncAsk = (a: Agent) => {
   return codexQuestion(a.screen, a.pane) ?? codexWrittenQuestion(a.screen) ?? queuedCodexQuestion(a.screen, a.pane)
 }
 
+const queuedInputFooter = /^\s*└\s*Queued\s*·\s*ctrl\+enter to send now\s*$/i
+
+export function endsInQueuedInput(screen: string): boolean {
+  const trimmed = screen.trimEnd()
+  return queuedInputFooter.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1))
+}
+
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
 // prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.
 export function options(screen: string, pane: string): Opt[] {
-  const ls = lines(screen)
+  // Claude's queued input uses the same ❯ and indentation as an arrow
+  // menu. Neither the wrapped draft nor earlier scrollback is actionable.
+  const rows = lines(screen)
+  const queued = rows.findLastIndex(row => queuedInputFooter.test(row))
+  const ls = queued < 0 ? rows : rows.slice(queued + 1)
   const groups = numberedGroups(ls, pane)
   const lastMarked = groups.filter((g) => g.marked).at(-1)
   const lastUnmarked = groups.filter((g) => !g.marked && nonEmptyAfter(ls, g.end) <= 6).at(-1)
@@ -366,6 +377,17 @@ export function options(screen: string, pane: string): Opt[] {
   if (numGroup && (!hb || numGroup.start > hb.idx)) return withNext(numGroup.opts, pane)
   if (hb) return hb.opts
   return []
+}
+
+// Require a live question signal. A question mark in older output, or a
+// numbered list alone, does not turn a blocked pane into a questionnaire.
+export function focusedQuestion(screen: string, opts: readonly Opt[]): boolean {
+  if (!opts.length) return false
+  const rows = lines(screen).map(stripBox).filter(Boolean)
+  if (rows.slice(-5).some(row => /^(?:enter to select|tab\/arrow keys to navigate)\b/i.test(row))) return true
+  if (opts.some(o => o.action.type === 'press' && o.action.key === 'ctrl+k')) return rows.slice(-24).some(row => /has a question\b/i.test(row))
+  const first = rows.findLastIndex(row => row.replace(/^[❯>›▶●]\s*/, '').replace(/^1[.)]\s+/, '') === opts[0]!.label)
+  return first > 0 && /[?？]$/.test(rows[first - 1]!)
 }
 
 // What a question offers, as one string: when it changes while the agent

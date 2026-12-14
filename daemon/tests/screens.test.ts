@@ -14,6 +14,15 @@ import * as R from '../src/route.ts'
 
 const golden = (name: string) => readFileSync(new URL(`./golden/${name}.txt`, import.meta.url), 'utf8')
 
+test('Claude queued input cannot offer arrow choices or revive a stale menu', () => {
+  const draft = '❯ <hc from="peer">Please review\n  documents/handoff.md</hc>\n  └ Queued · ctrl+enter to send now'
+  expect(Core.options(draft, 'p')).toEqual([])
+  const stale = '❯ 1. Yes\n  2. No\n────────────\n' + draft
+  expect(Core.options(stale, 'p')).toEqual([])
+  const question = '\n\nWhich adapter?\n❯ SQLite\n  Postgres'
+  expect(Core.options(stale + question, 'p').map(o => o.label)).toEqual(['SQLite', 'Postgres'])
+})
+
 // Which answers Reflex reads off a blocked agent's screen (Core.options), on
 // screens captured from Claude Code: an arrow menu, a multi-select, the
 // review step, and an idle prompt that must offer nothing.
@@ -183,6 +192,7 @@ test('asks: active permission prompt wins over earlier scrollback prose and stal
     '────────────────────────────────────────────────────────────',
     '  ? for shortcuts',
   ].join('\n')
+  expect(Core.focusedQuestion(agySubagentQuestion, Core.options(agySubagentQuestion, 'p'))).toBe(true)
   expect(Core.options(agySubagentQuestion, 'p').map((o) => [o.key, o.label, o.action.type === 'press' ? o.action.key : ''])).toEqual([
     ['1', 'Answer (ctrl+k)', 'ctrl+k'],
     ['2', 'Manage (alt+j)', 'alt+j'],

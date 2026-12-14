@@ -127,6 +127,7 @@ export function agentOf(t: J): Agent {
     name: orElse(Js.textAt(t, 'name'), Js.textAt(t, 'address')),
     kind: kindOf(t),
     status: statusOf(t),
+    blockKind: Js.textOf(Js.path(['status', 'kind'], t)),
     cwd: cwdOf(t),
     title: untitle(Js.textAt(t, 'title')),
     seq: seqOf(t),
