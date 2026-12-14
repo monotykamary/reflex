@@ -457,7 +457,7 @@ const CLAUDE_BASH_TITLE_RE = /^Bash command(?:\s*\([^)]+\))?$/i
 const CLAUDE_MORE_LINES_RE = /^(?:[…•]\s*)?\+\d+\s+(?:more\s+)?lines?\b|^\d+\s+lines?\s+above\b|\bctrl\+o\b.*\b(?:see more|see the first lines|expand)\b/i
 const CLAUDE_SAFETY_FOOTER_RE = /^(?:[⚠!]\s*)?(?:Claude Code will automatically block this request in\b|Auto mode needs your confirmation\b)/i
 
-function hasPermissionRegion(rawLines: readonly string[]): boolean {
+export function hasPermissionRegion(rawLines: readonly string[]): boolean {
   const lower = rawLines.join('\n').toLowerCase()
   if (PERM_HEADINGS.some((h) => lower.includes(h))) return true
   if (rawLines.some((l) => CLAUDE_BASH_TITLE_RE.test(trim(l)))) return true

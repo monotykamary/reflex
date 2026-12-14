@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {ChildEvents} from '../src/child-events.ts'
 import {DEFAULT_GATE_CONFIG} from '../src/gate.ts'
 import {GateRuntime} from '../src/gate-runtime.ts'
 import * as Host from '../src/host.ts'
@@ -323,6 +324,9 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     await Host.sleep(25)
     expect(republishes).toBeGreaterThan(beforeRepub)
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    expect(rt.queryLog({pane: 't4', verdicts: ['ask']}).events.map(e => e.source)).toEqual(['tui'])
+    expect(rt.queryLog({pane: 't3'}).events).toHaveLength(0)
 
     // A new command with identical options must not inherit the old escalation.
     liveAgents = [{...liveAgents[0]!, seq: 3, screen: safePermScreen}]
@@ -1455,4 +1459,74 @@ test('guard activation backfills a still-open WebFetch once, never a closed card
     expect(presses).toEqual(['t5'])
     expect(JSON.parse(rt.statusJson()).recent[0].command).toBe('WebFetch https://example.org/doc')
   } finally { rt.close(); rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('unparsed child reminders are audited before publishing, once per wait, across restart', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-audit-'))
+  const a: Agent = {pane: 't1', name: 'child', kind: 'codex', status: 'blocked', cwd: dir, title: '',
+    seq: 1, session: 's', screen: 'incomplete', parent: 't0', profile: ''}
+  const host = {
+    home: dir, data: dir, agents: () => [a], callJev: okJev({}),
+    press: async () => false, type: async () => false, prompt: async () => false,
+    postNote: () => {}, postReceipt: () => {},
+  }
+  const rt = new GateRuntime(host)
+  const child = {...a, kind: 'permission', created: '1', message: '', stop: ''}
+  const rows: number[] = []
+  const events = new ChildEvents(() => rows.push(rt.queryLog({verdicts: ['ask']}).events.length),
+    60_000, new Set(), undefined, (agent, command, since) => rt.auditPermission(agent, command, since))
+  try {
+    events.poll([child], [a], 1000)
+    expect(rt.queryLog().events).toHaveLength(0)
+    events.poll([child], [a], 61000)
+    events.poll([child], [a], 62000)
+    expect(rows).toEqual([1])
+    expect(new GateRuntime(host).queryLog().events[0]).toMatchObject({source: 'prompt', verdict: 'ask', session: 's'})
+    a.screen = 'Would you like to run the following command?\n\n$ bun test\n\n› 1. Yes, proceed (y)\n  2. No, cancel (esc)'
+    rt.maskForUi([a])
+    rt.maskForUi([{...a, seq: 2}])
+    expect(rt.queryLog().events).toHaveLength(1)
+    rt.maskForUi([{...a, screen: a.screen.replace('bun test', 'bun run build')}])
+    expect(rt.queryLog().events).toHaveLength(2)
+    rt.onPolled([{...a, status: 'idle'}])
+    rt.maskForUi([a])
+    expect(rt.queryLog().events).toHaveLength(3)
+    rt.maskForUi([{...a, session: 'other', screen: 'Permission required'}])
+    expect(rt.queryLog().events[0]).toMatchObject({source: 'prompt', command: '', session: 'other'})
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('failed automatic approval becomes a single reviewable prompt, even behind 50 approvals', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-press-'))
+  const a: Agent = {pane: 't1', name: 'child', kind: 'codex', status: 'blocked', cwd: dir, title: '',
+    seq: 1, session: 's', parent: '', profile: '',
+    screen: 'Would you like to run the following command?\n\n$ bun test\n\n› 1. Yes, proceed (y)\n  2. No, cancel (esc)'}
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => [a],
+    callJev: okJev({is_permission_prompt: 0.99, harmless_dev_command: 0.96,
+      explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.01, needs_human_judgment: 0.01}),
+    press: async () => false, type: async () => false, prompt: async () => false,
+    postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', undoMs: 0})
+  try {
+    rt.onPolled([a])
+    await Host.sleep(50)
+    expect(rt.maskForUi([a])[0]?.status).toBe('blocked')
+    rt.auditPermission(a, 'bun test', Date.now())
+    expect(rt.queryLog().events.map(e => e.verdict)).toEqual(['ask', 'approve'])
+    for (let i = 0; i < 51; i++) {
+      const hook = Js.read(JSON.stringify({pane: 't2', harness: 'agy', command: 'echo ' + i, cwd: dir}))
+      if (hook.ok) await rt.handleHook(hook.v)
+    }
+    expect(JSON.parse(rt.statusJson()).recent.some((e: {pane: string}) => e.pane === 't1')).toBe(false)
+    expect(JSON.parse(rt.queryLogJson({limit: 0, verdicts: ['ask']})).events).toMatchObject([
+      {source: 'prompt', reason: 'Automatic approval could not be delivered'},
+    ])
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
 })

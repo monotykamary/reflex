@@ -18,6 +18,7 @@ import {
   decisionUsage,
   type DecisionUsage,
   evaluateGate,
+  hasPermissionRegion,
   type GateConfig,
   type GateEvaluation,
   type GateRequest,
@@ -33,6 +34,7 @@ import {
   GATE_LOG_MAX_ENTRIES,
   GATE_LOG_MAX_PER_ACTIVE_SESSION,
   gateLogPriority,
+  needsPermissionAudit,
   type GateMode,
   type GateVerdict,
   type PaneGateState,
@@ -54,7 +56,7 @@ export type GateEvent = {
   cwd: string
   harness: string
   profile?: string
-  source: 'hook' | 'tui'
+  source: 'hook' | 'tui' | 'prompt'
   verdict: GateVerdict
   rawVerdict: GateVerdict
   command: string
@@ -193,7 +195,8 @@ function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | unde
   if (at <= 0) return undefined
   const verdict = parseVerdict(Js.textAt(v, 'verdict'))
   const rawVerdict = parseVerdict(Js.textAt(v, 'rawVerdict'), verdict)
-  const source = Js.textAt(v, 'source') === 'hook' ? 'hook' : 'tui'
+  const src = Js.textAt(v, 'source')
+  const source = src === 'hook' || src === 'prompt' ? src : 'tui'
   const jevNum = numOf(Js.get(v, 'jevMs'))
   const jevMs = jevNum !== undefined ? Math.max(0, Math.floor(jevNum)) : undefined
   const profile = Js.textAt(v, 'profile') || undefined
@@ -317,6 +320,7 @@ export class GateRuntime {
   private paintGrace = new Map<string, number>()
   private unmaskTimers = new Map<string, {until: number; timer: ReturnType<typeof setTimeout>}>()
   private events: GateEvent[] = []
+  private handoffs = new Map<string, {session: string; command: string; id: string}>()
   private eventSeq = 0
   private hasLiveAgents = false
   private lastCompactAt = 0
@@ -445,6 +449,7 @@ export class GateRuntime {
   }
 
   private clearPaneMaskState(pane: string) {
+    this.handoffs.delete(pane)
     this.hookSettledUntil.delete(pane)
     this.tuiBusyUntil.delete(pane)
     this.tuiSettled.delete(pane)
@@ -1274,6 +1279,9 @@ export class GateRuntime {
     for (const a of agents) {
       if (Core.isBlocked(a.status)) blockedPanes.add(a.pane)
     }
+    for (const pane of this.handoffs.keys()) {
+      if (!blockedPanes.has(pane)) this.handoffs.delete(pane)
+    }
     for (const [pane, timer] of this.pendingTimers) {
       if (!blockedPanes.has(pane)) {
         clearTimeout(timer)
@@ -1446,7 +1454,14 @@ export class GateRuntime {
       }
 
       this.inFlight.add(a.pane)
-      void this.evaluateTuiPane(a, opts, promptSig, promptKey, analysis).finally(() => {
+      void this.evaluateTuiPane(a, opts, promptSig, promptKey, analysis).catch(() => {
+        if (this.matchesPrompt(a, promptSig)) {
+          this.tuiBusyUntil.delete(a.pane)
+          this.tuiSettled.delete(a.pane)
+          this.auditPermission(a, analysis.command, undefined, 'Automatic handling failed')
+          this.host.republish?.()
+        }
+      }).finally(() => {
         this.inFlight.delete(a.pane)
         if (this.tuiBusyUntil.get(a.pane)?.promptKey === promptKey) {
           this.tuiBusyUntil.delete(a.pane)
@@ -1455,12 +1470,45 @@ export class GateRuntime {
     }
   }
 
+  // Record the handoff before publishing either surface. Never route an
+  // observation through afterDecision: it cannot grant a press or steer.
+  auditPermission(a: Agent, command: string, reminderSince?: number, failure?: string) {
+    const at = Date.now()
+    const reminder = reminderSince !== undefined
+    const key = normalizeForPromptSig(command)
+    const prior = this.handoffs.get(a.pane)
+    const same = prior?.session === a.session && (!key || !prior.command || key === prior.command)
+    const retained = same && this.events.some(e => e.id === prior.id)
+    // Only a matching human decision can cover this wait. Never borrow
+    // an unrelated parallel hook, a shadow score, or a previous observation.
+    const match = !retained && key && this.events.find(e => e.at >= (reminderSince ?? at) - HOOK_DEDUPE_MS &&
+      e.pane === a.pane && e.session === a.session && e.source !== 'prompt' && !e.shadow &&
+      e.rawVerdict === 'ask' && e.verdict === 'ask' && normalizeForPromptSig(e.command) === key)
+    if (retained && key) prior.command = key
+    if (match) this.handoffs.set(a.pane, {session: a.session, command: key, id: match.id})
+    if (!needsPermissionAudit(!reminder, reminder, retained || Boolean(match))) return
+    const id = `${at}-${++this.eventSeq}`
+    const reason = failure ?? (reminder ? 'Child still blocked after permission grace period'
+      : this.cfg.mode === 'off' ? 'Permission Guard off'
+      : this.cfg.shadow ? 'Shadow mode requires manual review'
+      : !this.ownsPane(a.pane) ? 'Remote permission still pending'
+      : this.inFlight.has(a.pane) ? 'Permission visible while evaluation pending'
+      : this.pendingTimers.has(a.pane) ? 'Approval pending during undo window'
+      : 'Permission still pending in terminal')
+    this.recordEvent({
+      id, at, pane: a.pane, session: a.session, cwd: a.cwd, harness: a.kind, profile: a.profile,
+      source: 'prompt', verdict: 'ask', rawVerdict: 'ask', shadow: false, away: this.isAway(),
+      command: this.cfg.mode === 'off' ? '' : clip(command, COMMAND_LOG_CLIP),
+      reason: command ? reason : reason + ' (command unavailable)',
+    })
+    this.handoffs.set(a.pane, {session: a.session, command: key, id})
+  }
+
   // Returns the agent list to publish to the UI (core.step / /api/state),
   // temporarily masking blocked permission prompts as `working` while the
   // Permission Guard evaluates or settles them so auto-approved prompts never
   // flash in the rail, inbox, dock, or remote views.
   maskForUi(agents: readonly Agent[]): Agent[] {
-    if (this.cfg.mode === 'off' || this.cfg.shadow) return [...agents]
     const now = Date.now()
     const away = this.isAway()
     return agents.map((a) => {
@@ -1469,6 +1517,7 @@ export class GateRuntime {
       const optsSig = Core.optsSig(opts)
       let promptSig = ''
       let promptKey = ''
+      let permissionCommand: string | undefined
       let nonPermPrompt = false
       let hardNever = false
       let remoteEligible = false
@@ -1478,8 +1527,16 @@ export class GateRuntime {
         promptSig = tuiPromptSig(optsSig, analysis)
         promptKey = `${a.seq}|${promptSig}`
         nonPermPrompt = !analysis.isPermissionPrompt
+        if (!nonPermPrompt) permissionCommand = analysis.command
         hardNever = analysis.isPermissionPrompt && checkHardNever(analysis.command).blocked
         remoteEligible = analysis.isPermissionPrompt && !analysis.truncated && Boolean(analysis.oneTimeYesKey)
+      }
+      // A partially painted permission can reach the UI without usable
+      // options. Inspect only the tail, never log raw terminal text.
+      if (opts.length < 2 && hasPermissionRegion(a.screen.split('\n').slice(-10))) permissionCommand = ''
+      if (this.cfg.mode === 'off' || this.cfg.shadow) {
+        if (permissionCommand !== undefined) this.auditPermission(a, permissionCommand)
+        return a
       }
       const esc = this.escalatedPrompts.get(a.pane)
       const escalated = Boolean(
@@ -1534,6 +1591,7 @@ export class GateRuntime {
         escalated,
         pending,
       })
+      if (!mask && permissionCommand !== undefined) this.auditPermission(a, permissionCommand)
       return mask ? {...a, status: 'working'} : a
     })
   }
@@ -1563,7 +1621,12 @@ export class GateRuntime {
       const until = Date.now() + SETTLED_GRACE_MS
       this.tuiSettled.set(a.pane, {promptKey, until})
       this.scheduleUnmask(a.pane, until)
-      void this.host.press(a.pane, key).then((ok) => {
+      void this.host.press(a.pane, key).catch(() => false).then((ok) => {
+        if (!ok && this.matchesPrompt(a, promptSig)) {
+          this.tuiSettled.delete(a.pane)
+          this.auditPermission(a, command, undefined, 'Automatic approval could not be delivered')
+          this.host.republish?.()
+        }
         if (emitReceipt) {
           this.host.postReceipt(`jev approved · ${clip(command || a.kind, 48)}`, ok, reason)
         }
