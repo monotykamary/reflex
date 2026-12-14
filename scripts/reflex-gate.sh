@@ -663,7 +663,7 @@ HARNESS="$SUB"
 
 SOCK="${REFLEX_GATE_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/gate.sock}"
 FEED_SOCK="${REFLEX_FEED_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/feed.sock}"
-[ -S "$SOCK" ] || [ -S "$FEED_SOCK" ] || exit 0
+
 
 PANE="${HC_TERMINAL_ID:-${HERDR_PANE_ID:-}}"
 PROFILE="${REFLEX_HARNESS_PROFILE:-}"
@@ -680,7 +680,7 @@ done
 
 # Pass the script via -c (never a heredoc) so stdin stays attached to the hook payload.
 exec python3 -c '
-import json, os, socket, sys
+import json, os, socket, sys, time
 
 harness, sock_path, feed_sock_path, pane, profile, pre_only_flag = sys.argv[1:7]
 pre_only = pre_only_flag == "1"
@@ -877,27 +877,37 @@ elif harness == "codex":
 else:
     sys.exit(0)
 
+# Keep the original harness request open through a daemon restart. A
+# missing socket or EOF is not a decision. Never replay an answered hook.
 resp = {}
-if os.path.exists(sock_path):
+deadline = time.monotonic() + (1.0 if pre_only else 18.0)
+delay = 0.05
+wire = (json.dumps(req) + "\n").encode("utf-8")
+while time.monotonic() < deadline:
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(18.0)
-        s.connect(sock_path)
-        s.sendall((json.dumps(req) + "\n").encode("utf-8"))
-        chunks = []
-        while True:
-            b = s.recv(65536)
-            if not b:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(max(0.01, deadline - time.monotonic()))
+            s.connect(sock_path)
+            s.sendall(wire)
+            buf = bytearray()
+            while b"\n" not in buf and len(buf) < 1048576:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                s.settimeout(left)
+                b = s.recv(65536)
+                if not b:
+                    break
+                buf.extend(b)
+            if buf.strip():
+                resp = json.loads(buf.split(b"\n", 1)[0])
                 break
-            chunks.append(b)
-            if b"\n" in b:
-                break
-        s.close()
-        line = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", "replace").strip()
-        if line:
-            resp = json.loads(line)
-    except Exception:
-        resp = {}
+    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+        pass
+    except (ValueError, OSError):
+        break
+    time.sleep(max(0, min(delay, deadline - time.monotonic())))
+    delay = min(0.4, delay * 2)
 
 decision = resp.get("decision") or "ask"
 reason = resp.get("reason") or resp.get("summary") or ""

@@ -30,7 +30,20 @@ function feedSocket() {
   return path.join(data, "feed.sock");
 }
 
-function querySocket(sock, payload, timeoutMs = 18000) {
+async function querySocket(sock, payload, timeoutMs = 18000) {
+  // Stay inside the original request lifetime. Feed hints never wait for a restart.
+  const deadline = Date.now() + timeoutMs;
+  let delay = 50;
+  while (Date.now() < deadline) {
+    const result = await queryOnce(sock, payload, Math.max(1, deadline - Date.now()));
+    if (result !== undefined || payload.op === "hint") return result;
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(delay, deadline - Date.now()))));
+    delay = Math.min(400, 2 * delay);
+  }
+  return null;
+}
+
+function queryOnce(sock, payload, timeoutMs) {
   return new Promise((resolve) => {
     let buf = "";
     let settled = false;
@@ -52,10 +65,10 @@ function querySocket(sock, payload, timeoutMs = 18000) {
       }
     });
     s.on("end", () => {
-      if (!buf.trim()) return done(null);
+      if (!buf.trim()) return done(undefined);
       try { done(JSON.parse(buf.trim())); } catch { done(null); }
     });
-    s.on("error", () => done(null));
+    s.on("error", err => done(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(err.code) ? undefined : null));
   });
 }
 
@@ -71,7 +84,6 @@ export default function reflexGate(pi) {
     if (typeof cmd !== "string" || !cmd.trim()) return;
 
     const sock = gateSocket();
-    if (!fs.existsSync(sock)) return;
 
     const sessionId = ctx?.sessionManager?.getSessionId?.() || "";
     const sessionFile = ctx?.sessionManager?.getSessionFile?.() || "";

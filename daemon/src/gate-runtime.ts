@@ -351,6 +351,7 @@ export class GateRuntime {
   }
 
   updateConfig(body: J): GateConfig {
+    const wasPassive = this.cfg.mode === 'off' || this.cfg.shadow
     const t = (k: string) => Js.textAt(body, k)
     const has = (k: string) => Js.get(body, k) !== undefined
     if (has('mode')) this.cfg.mode = parseMode(t('mode'), this.cfg.mode)
@@ -376,6 +377,15 @@ export class GateRuntime {
     }
     if (this.cfg.mode === 'off' || this.cfg.shadow) {
       this.clearAllMaskState()
+      this.host.republish?.()
+    } else if (wasPassive) {
+      // On startup the first terminal snapshot can precede the desktop
+      // configuration. Recheck only live menus, never replay log entries.
+      this.seenPrompts.clear()
+      this.escalatedPrompts.clear()
+      this.tuiEvalStreak.clear()
+      this.hookDecisions.clear()
+      this.onPolled(this.host.agents())
       this.host.republish?.()
     }
     return this.config()
@@ -1274,7 +1284,9 @@ export class GateRuntime {
       if (!blockedPanes.has(pane)) this.seenPrompts.delete(pane)
     }
     for (const pane of this.tuiBusyUntil.keys()) {
-      if (!blockedPanes.has(pane)) this.tuiBusyUntil.delete(pane)
+      // A parallel tool can briefly report working during evaluation.
+      // Keep the original, fingerprint-specific deadline until it finishes.
+      if (!blockedPanes.has(pane) && !this.inFlight.has(pane)) this.tuiBusyUntil.delete(pane)
     }
     for (const pane of this.tuiSettled.keys()) {
       if (!blockedPanes.has(pane)) this.tuiSettled.delete(pane)
@@ -1296,7 +1308,7 @@ export class GateRuntime {
       if (!blockedPanes.has(pane)) this.paintGrace.delete(pane)
     }
     for (const pane of this.unmaskTimers.keys()) {
-      if (!blockedPanes.has(pane) && !this.hookInFlight.has(pane)) this.clearUnmaskTimer(pane)
+      if (!blockedPanes.has(pane) && !this.hookInFlight.has(pane) && !this.inFlight.has(pane)) this.clearUnmaskTimer(pane)
     }
 
     if (this.cfg.mode === 'off') return
@@ -1527,6 +1539,7 @@ export class GateRuntime {
   }
 
   private matchesPrompt(a: Agent, promptSig: string): boolean {
+    if (this.cfg.mode === 'off' || this.cfg.shadow) return false
     const cur = Core.findAgent(this.host.agents(), a.pane)
     if (!cur || cur.kind !== a.kind || cur.profile !== a.profile || cur.session !== a.session || cur.cwd !== a.cwd) return false
     const curOptsList = Core.options(cur.screen, cur.pane)
@@ -1631,6 +1644,9 @@ export class GateRuntime {
 
     if (!this.matchesPrompt(a, promptSig)) {
       this.tuiBusyUntil.delete(a.pane)
+      // Never act on a stale approval. Let the next poll evaluate the
+      // current screen before publishing it, avoiding a one-frame ask.
+      if (ev.verdict === 'approve' && !this.cfg.shadow) return
       if (ev.verdict === 'ask' || this.cfg.shadow) {
         const cur = Core.findAgent(this.host.agents(), a.pane)
         const curSeq = cur && Core.isBlocked(cur.status) ? cur.seq : a.seq

@@ -15,7 +15,7 @@ const WARM_ARGS = ['--', 'serve', '--timeout-ms', '3600000', '500', '5000000']
 const ONESHOT_ARGS = ['--', 'serve', '--timeout-ms', '60000', '1', '60000']
 
 type Waiter = {
-  resolve: (res: {banner: string; line: string} | null) => void
+  resolve: (res: {banner: string; line: string; detached?: boolean} | null) => void
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -48,7 +48,7 @@ export function needsRespawn(line: string): boolean {
   if (Js.asBool(Js.get(r.v, 'ok'))) return false
   const msg = (Js.textOf(Js.path(['error', 'message'], r.v)) || Js.textAt(r.v, 'error')).toLowerCase()
   const code = Js.asU32(Js.path(['error', 'code'], r.v), 0)
-  return code === 124 || msg.includes('budget exhausted') || msg.includes('deadline') || msg.includes('session ended')
+  return msg === 'jev session recycled' || msg === 'jev-fabric serve exited' || code === 124 || msg.includes('budget exhausted') || msg.includes('deadline') || msg.includes('session ended')
 }
 
 // True when a completed `decide` response exhausted the warm session's budget
@@ -105,18 +105,24 @@ export class JevSession {
     if (this.closed) return ''
     if (this.oneshotOnly) return this.oneshot(line, max, timeoutMs)
 
+    const started = Date.now()
     const out = await this.callWarm(line, timeoutMs)
     if (out === null) {
       return this.oneshot(line, max, timeoutMs)
     }
-    if (needsRespawn(out.line)) {
-      this.reset()
-      const retry = await this.callWarm(line, timeoutMs)
+    if (!this.closed && needsRespawn(out.line)) {
+      // These synthetic failures already detached the old worker. A sibling
+      // waiter may have started its replacement before our continuation runs.
+      if (!out.detached) this.reset()
+      const remaining = timeoutMs - (Date.now() - started)
+      if (remaining < 100) return out.banner + '\n' + out.line
+      const retry = await this.callWarm(line, remaining)
       if (retry !== null) {
         if (budgetExhausted(retry.line)) this.reset()
         return retry.banner + '\n' + retry.line
       }
-      return this.oneshot(line, max, timeoutMs)
+      const left = timeoutMs - (Date.now() - started)
+      return this.closed || left < 100 ? out.banner + '\n' + out.line : this.oneshot(line, max, left)
     }
     if (budgetExhausted(out.line)) this.reset()
     return out.banner + '\n' + out.line
@@ -133,17 +139,18 @@ export class JevSession {
     return r.ok ? r.v.out : ''
   }
 
-  private async callWarm(line: string, timeoutMs: number): Promise<{banner: string; line: string} | null> {
+  private async callWarm(line: string, timeoutMs: number): Promise<{banner: string; line: string; detached?: boolean} | null> {
     const ok = await this.ensureStarted()
     if (!ok || !this.sink) return null
     const id = this.nextId++
     const framed = withRequestId(line, id)
-    return new Promise<{banner: string; line: string} | null>((resolve) => {
+    return new Promise<{banner: string; line: string; detached?: boolean} | null>((resolve) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id)
         // A hung call may have wedged the session's serial Jev queue; recycle it.
         this.reset()
         resolve({
+          detached: true,
           banner: '{"ready":{}}',
           line: '{"id":' + id + ',"ok":false,"error":{"code":124,"message":"jev request timed out"}}',
         })
@@ -294,6 +301,7 @@ export class JevSession {
     for (const [id, w] of this.waiters) {
       clearTimeout(w.timer)
       w.resolve({
+        detached: true,
         banner,
         line: Js.obj([Js.kv('id', Js.num(id)), Js.kv('ok', 'false'), Js.kv('error', Js.obj([Js.kv('code', '1'), Js.kv('message', Js.str(reason))]))]),
       })
@@ -319,6 +327,7 @@ export class JevSession {
     for (const [id, w] of this.waiters) {
       clearTimeout(w.timer)
       w.resolve({
+        detached: true,
         banner: '{"ready":{}}',
         line: Js.obj([Js.kv('id', Js.num(id)), Js.kv('ok', 'false'), Js.kv('error', Js.obj([Js.kv('code', '1'), Js.kv('message', Js.str('jev session recycled'))]))]),
       })
