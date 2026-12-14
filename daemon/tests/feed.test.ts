@@ -1839,3 +1839,40 @@ test('CLI posts to the parent and reads child history over the real feed socket'
   expect((await cli('t1', 'feed')).items[0].id).toBe(result.post.id)
   expect((await cli('t1', 'feed')).items).toHaveLength(0)
 })
+
+test('child permission reminders follow the live prompt and keep command text private', async () => {
+  const h = {pane: 't2', parent: 't1', name: 'helper', created: '42', kind: 'permission', stop: '', message: ''}
+  const screen = [' Bash command', '╌'.repeat(80), ' mysql -e "DROP DATABASE private_name"', '╌'.repeat(80),
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n')
+  const child = mkAgent({pane: h.pane, status: 'blocked', screen})
+  const rt = new FeedRuntime({
+    data: mkTmp(), home: '/tmp', agents: () => [mkAgent({pane: 't1'}), child],
+    callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+  })
+  runtimes.push(rt)
+  const observe = () => new ChildEvents(p => { void rt.createPost(p) }, 0, rt.childExits, key => rt.clearChildWait(key))
+  const notes = observe()
+  notes.poll([h], [child])
+  const wait = rt.userFeedSnapshot().all[0]!
+  expect(wait.body).toContain('database drop or truncate')
+  expect(wait.body).not.toContain('private_name')
+  const restarted = observe()
+  restarted.poll([h], [child])
+  restarted.poll([h], [])
+  restarted.poll([h], [{...child, status: 'unknown'}])
+  expect(rt.userFeedSnapshot().all).toHaveLength(1)
+  restarted.poll([h], [{...child, status: 'working'}])
+  expect(rt.findPost(wait.id)?.status).toBe('resolved')
+  expect(rt.popAgentFeed('t1').items).toHaveLength(0)
+  restarted.poll([h], [child])
+  expect(rt.userFeedSnapshot().all).toHaveLength(1)
+  restarted.poll([{...h, exit: 'with code 0'}], [])
+  expect(rt.userFeedSnapshot().all.map(p => p.title)).toEqual(['t2 helper exited with code 0'])
+
+  const next = {...h, created: '43'}
+  restarted.poll([next], [child])
+  restarted.decision(h.pane, 'defer')
+  restarted.decision(h.pane, 'defer')
+  restarted.poll([next], [{...child, status: 'idle'}])
+  expect(rt.userFeedSnapshot().forYou.map(p => p.title)).toEqual(['t2 helper had a permission deferred'])
+})

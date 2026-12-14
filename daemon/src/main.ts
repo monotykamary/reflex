@@ -472,6 +472,7 @@ export class Daemon {
       post => { void this.feed.createPost(post) },
       graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '60')),
       this.feed.childExits,
+      key => this.feed.clearChildWait(key),
     )
   }
 

@@ -52,3 +52,24 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
         }
     }
 }
+
+/// Let short posts pass wheel events to the pager. Only overflowing posts
+/// need their own scroll view, bounded by the header and reply composer.
+struct ReelPostContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content().fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                content()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 8)
+            }
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(onAppear: true)
+            .contentShape(Rectangle())
+        }
+    }
+}

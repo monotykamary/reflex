@@ -7,6 +7,9 @@ struct Entry: Identifiable { let id: Int }
 final class Probe: ObservableObject {
     @Published var position: Int? = 0
     @Published var entries = (0..<40).map(Entry.init)
+    @Published var readEnd = false
+    var footer: CGRect = .zero
+    var lastLine: CGRect = .zero
     var frames: [Int: CGRect] = [:]
 }
 
@@ -24,6 +27,33 @@ struct TestFeed: View {
             }
         }
         .coordinateSpace(name: "viewport")
+    }
+}
+
+struct LongPost: View {
+    @ObservedObject var probe: Probe
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 80)
+            ScrollViewReader { proxy in
+                ReelPostContent {
+                    VStack {
+                        Text(String(repeating: "Long report line\n", count: 100))
+                        Text("Last line").id("end")
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("card")) } action: {
+                                probe.lastLine = $0
+                            }
+                    }
+                }
+                .onChange(of: probe.readEnd) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            }
+            Text("Reply").frame(height: 40)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("card")) } action: {
+                    probe.footer = $0
+                }
+        }
+        .frame(width: 460, height: 560)
+        .coordinateSpace(name: "card")
     }
 }
 
@@ -75,6 +105,20 @@ func exercise() {
     precondition(probe.position == 4 && probe.entries.last?.id == 40)
     probe.position = 39
     check(39)
+    probe.position = 0
+    let pager = ReelPager(items: [Entry(id: 0), Entry(id: 1)], width: 460, height: 560,
+                          position: Binding(get: { probe.position }, set: { probe.position = $0 })) { item, _ in
+        if item.id == 0 { LongPost(probe: probe) } else { Text("Next post") }
+    }
+    window.contentView = NSHostingView(rootView: pager)
+    pump(0.25)
+    let footer = probe.footer
+    precondition(footer.maxY == 560 && probe.lastLine.minY > footer.maxY, "Unexpected layout: \(footer), \(probe.lastLine)")
+    probe.readEnd = true
+    pump(0.25)
+    precondition(probe.position == 0 && probe.footer == footer && probe.lastLine.maxY <= footer.minY && probe.lastLine.minY >= 80,
+                 "End of post inaccessible: \(probe.lastLine), \(probe.footer)")
+    print("Long post scrolls above fixed reply composer")
     print("Reel pager passed initial layout, rapid reversals and last-page jump")
 }
 MainActor.assumeIsolated { exercise() }

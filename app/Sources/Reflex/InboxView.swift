@@ -882,7 +882,7 @@ private struct FeedReelCard: View {
                 // Layer 2: Bottom overlay with title, description, options & reply composer
                 VStack(spacing: 0) {
                     Spacer(minLength: hasMedia ? 80 : 56)
-                    bottomOverlay(stageH: stageH)
+                    bottomOverlay
                 }
                 .opacity(inbox.hudHidden || showComments ? 0 : 1)
                 .allowsHitTesting(!inbox.hudHidden && !showComments)
@@ -1225,65 +1225,82 @@ private struct FeedReelCard: View {
 
     // MARK: Bottom Overlay (Title/Description · Options · Replies · Composer)
 
-    private func bottomOverlay(stageH: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            copyBlock(stageH: stageH)
-                .padding(.trailing, 54)
-
-            if post.status == "open" && !post.options.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(post.options) { opt in
-                        Button {
-                            onReply(opt.label, opt.key, [], false, true, nil, nil, nil) { _ in }
-                        } label: {
-                            HStack(spacing: 9) {
-                                Text(opt.key)
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(isCinema ? Color.white : kindColor)
-                                    .frame(minWidth: 22, minHeight: 22)
-                                    .padding(.horizontal, 4)
-                                    .background(
-                                        isCinema ? Color.white.opacity(0.14) : kindColor.opacity(0.14),
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(isCinema ? Color.white.opacity(0.24) : kindColor.opacity(0.26), lineWidth: 0.6)
-                                    )
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(opt.label)
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(isCinema ? Color.white : Color.primary)
-                                        .multilineTextAlignment(.leading)
-                                    if let detail = opt.detail, !detail.isEmpty {
-                                        Text(detail)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(isCinema ? Color.white.opacity(0.75) : Color.secondary)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 11).padding(.vertical, 8)
-                            .background {
-                                if isCinema {
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(Color.black.opacity(0.64))
-                                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.08)))
-                                } else {
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(Color.primary.opacity(0.055))
+    @ViewBuilder
+    private var postOptions: some View {
+        if post.status == "open" && !post.options.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(post.options) { opt in
+                    Button {
+                        onReply(opt.label, opt.key, [], false, true, nil, nil, nil) { _ in }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Text(opt.key)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(isCinema ? Color.white : kindColor)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .padding(.horizontal, 4)
+                                .background(
+                                    isCinema ? Color.white.opacity(0.14) : kindColor.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(isCinema ? Color.white.opacity(0.24) : kindColor.opacity(0.26), lineWidth: 0.6)
+                                )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(opt.label)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(isCinema ? Color.white : Color.primary)
+                                    .multilineTextAlignment(.leading)
+                                if let detail = opt.detail, !detail.isEmpty {
+                                    Text(detail)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isCinema ? Color.white.opacity(0.75) : Color.secondary)
                                 }
                             }
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.11), lineWidth: 0.8)
-                            )
-                            .contentShape(Rectangle())
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(Pressable())
+                        .padding(.horizontal, 11).padding(.vertical, 8)
+                        .background {
+                            if isCinema {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(Color.black.opacity(0.64))
+                                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white.opacity(0.08)))
+                            } else {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(Color.primary.opacity(0.055))
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.11), lineWidth: 0.8)
+                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(Pressable())
                 }
-                .padding(.trailing, 54)
+            }
+        }
+    }
+
+    private var bottomOverlay: some View {
+        let copy = FeedMarkdown.reelCopy(title: post.title, body: post.body, source: post.source)
+        return VStack(alignment: .leading, spacing: 9) {
+            ReelPostContent {
+                VStack(alignment: .leading, spacing: 9) {
+                    copyBlock(displayTitle: copy.title, bodyText: copy.body)
+                    postOptions
+                }
+            }
+            .padding(.trailing, 54)
+
+            if hasMedia && (expanded || copy.body.count > 130 || copy.body.contains("\n")) {
+                Button(expanded ? "Show less" : "Read more") {
+                    withAnimation(Motion.micro) { expanded.toggle() }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isCinema ? Color.white : Color.accentColor)
             }
 
             if let banner = sentBanner {
@@ -1342,9 +1359,7 @@ private struct FeedReelCard: View {
     }
 
     @ViewBuilder
-    private func copyBlock(stageH: CGFloat) -> some View {
-        let displayTitle = FeedMarkdown.displayTitle(post.title, body: post.body, source: post.source)
-        let maxBodyHeight: CGFloat = hasMedia ? 220 : max(320, stageH - 245)
+    private func copyBlock(displayTitle: String, bodyText: String) -> some View {
         let content = VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text("@\(post.authorName)")
@@ -1391,25 +1406,15 @@ private struct FeedReelCard: View {
                     .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
-                    .padding(.bottom, post.body.isEmpty ? 0 : 4)
+                    .padding(.bottom, bodyText.isEmpty ? 0 : 4)
             }
 
-            if !post.body.isEmpty {
+            if !bodyText.isEmpty {
                 if expanded || !hasMedia {
-                    ViewThatFits(in: .vertical) {
-                        FeedMarkdownView(text: post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
-
-                        ScrollView {
-                            FeedMarkdownView(text: post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
-                                .padding(.trailing, 4)
-                        }
-                        .frame(maxHeight: maxBodyHeight)
-                    }
-                    .onTapGesture {
-                        if hasMedia { withAnimation(Motion.micro) { expanded = false } }
-                    }
+                    FeedMarkdownView(text: bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
+                        .textSelection(.enabled)
                 } else {
-                    Text(FeedMarkdown.compactPreview(post.body, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
+                    Text(FeedMarkdown.compactPreview(bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
                         .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
                         .lineSpacing(2)
                         .shadow(color: isCinema ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
@@ -1418,15 +1423,6 @@ private struct FeedReelCard: View {
                         .onTapGesture {
                             withAnimation(Motion.micro) { expanded = true }
                         }
-                }
-
-                if hasMedia && (post.body.count > 130 || post.body.contains("\n")) {
-                    Button(expanded ? "Less" : "More") {
-                        withAnimation(Motion.micro) { expanded.toggle() }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isCinema ? Color.white.opacity(0.8) : Color.secondary)
                 }
             }
 

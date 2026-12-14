@@ -1,6 +1,6 @@
 import type {CreatePostInput} from './feed-runtime.ts'
 import * as Core from './core.ts'
-import {analyzeScreenPrompt, normalizeForPromptSig} from './gate.ts'
+import {analyzeScreenPrompt, checkHardNever, normalizeForPromptSig} from './gate.ts'
 import type {GateVerdict} from './gate-policy.ts'
 import type {Agent} from './model.ts'
 
@@ -16,7 +16,7 @@ export type Child = {
 }
 
 type Event = 'permission' | 'question' | 'limit' | 'exit'
-type State = {event: Event; since: number; sent: boolean; command?: string}
+type State = {event: Event; since: number; sent: boolean; deferred?: boolean; command?: string}
 // Ignore the prompt and footer below a harness's last response. Never
 // forward terminal text to the parent.
 function lastResponse(screen: string): string {
@@ -36,14 +36,22 @@ export class ChildEvents {
   private states = new Map<string, State>()
   private early = new Map<string, number>()
   constructor(private publish: (post: CreatePostInput) => void, public grace: number,
-              private exits: Set<string> = new Set()) {}
+              private exits: Set<string> = new Set(),
+              private clearWait?: (key: string) => void) {}
 
-  private emit(h: Child, state: State, reason: string, forUser = false) {
+  private emit(h: Child, state: State, reason: string, forUser = false, command = '') {
     if (state.sent) return
     state.sent = true
     const who = h.name && h.name !== h.pane ? h.pane + ' ' + h.name : h.pane
     const success = state.event === 'exit' && h.exit === 'with code 0'
+    const waiting = state.event === 'permission' && !forUser
+    // Only share a fixed rule name. Command text can contain secrets.
+    const rule = waiting && command ? checkHardNever(command).reason : ''
     this.publish({
+      ...(waiting ? {
+        childWait: h.pane + '@' + h.created,
+        body: (rule ? 'Permission Guard flagged ' + rule + '. ' : '') + 'Open the terminal to review the pending prompt.',
+      } : {}),
       authorPane: h.pane, authorName: h.name, parentPane: h.parent,
       title: who + ' ' + reason,
       kind: success ? 'update' : state.event === 'question' ? 'question' : 'blocker',
@@ -63,6 +71,11 @@ export class ChildEvents {
       return
     }
     const state = this.observe(pane, 'permission', now)
+    if (state.deferred) return
+    // A later deferral must outlive a temporary reminder for the same prompt.
+    this.clearWait?.(pane + '@' + h.created)
+    state.deferred = true
+    state.sent = false
     this.emit(h, state, 'had a permission deferred', true)
   }
 
@@ -81,6 +94,12 @@ export class ChildEvents {
     for (const [pane, d] of this.early) if (now - d > 30_000) this.early.delete(pane)
     for (const h of children) {
       const pane = h.pane
+      const key = pane + '@' + h.created
+      const previous = this.children.get(pane)
+      if (previous && previous.created !== h.created) {
+        this.clearWait?.(pane + '@' + previous.created)
+        this.states.delete(pane)
+      }
       this.children.set(pane, h)
       const early = this.early.get(pane)
       if (early !== undefined) {
@@ -90,14 +109,17 @@ export class ChildEvents {
       if (h.exit !== undefined) {
         this.children.delete(pane)
         this.states.delete(pane)
-        const key = pane + '@' + h.created
         if (this.exits.has(key)) continue
+        this.clearWait?.(key)
         this.exits.add(key)
         this.emit(h, {event: 'exit', since: now, sent: false}, 'exited ' + h.exit)
         continue
       }
       const a = agents.find(a => a.pane === pane)
       if (!a) continue
+      // A missing or unknown observation says nothing about a pending prompt.
+      if (a.status === 'unknown') continue
+      const prior = this.states.get(pane)
       const ready = Core.isReady(a.status)
       const blocked = Core.isBlocked(a.status)
       const opts = blocked ? Core.options(a.screen, pane) : []
@@ -106,7 +128,8 @@ export class ChildEvents {
       const tail = lastResponse(a.screen)
       if (blocked && (h.kind === 'permission' || prompt?.isPermissionPrompt)) {
         const state = this.observe(pane, 'permission', now, normalizeForPromptSig(prompt?.command || prompt?.reason || ''))
-        if (now - state.since >= this.grace) this.emit(h, state, 'is still waiting for permission')
+        if (prior?.event === 'permission' && prior !== state) this.clearWait?.(key)
+        if (now - state.since >= this.grace) this.emit(h, state, 'is still waiting for permission', false, prompt?.command)
       } else if ((ready || blocked) && (/^(usage[_ -]?)?limit$|^rate_limit$/i.test(h.stop || h.kind) ||
         /(?:hit|reached|exceeded) (?:your |the )?(?:usage |session |weekly |rate )?limit\b|usage limit reached/i.test(message + ' ' + tail))) {
         this.emit(h, this.observe(pane, 'limit', now), 'stopped at a usage limit')
@@ -121,6 +144,7 @@ export class ChildEvents {
       } else if (!ready || message || tail || this.states.get(pane)?.event === 'permission') {
         this.states.delete(pane)
       }
+      if (this.states.get(pane)?.event !== 'permission') this.clearWait?.(key)
     }
   }
 }
