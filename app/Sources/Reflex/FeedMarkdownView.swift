@@ -48,6 +48,17 @@ enum FeedMarkdown {
         return false
     }
 
+    // A CLI post can put the entire report in the title. Keep its first
+    // line as the heading and give the rest normal Markdown and preview controls.
+    static func reelCopy(title: String, body: String, source: String) -> (title: String, body: String) {
+        let display = displayTitle(title, body: body, source: source)
+        if body.isEmpty, let lineBreak = display.firstIndex(where: { $0.isNewline }) {
+            let rest = display[lineBreak...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return (String(display[..<lineBreak]), rest)
+        }
+        return (display, body)
+    }
+
     // Passive posts derive their title from the body. Prefer the original rich
     // text (including links) when the first visible line already says it.
     static func displayTitle(_ rawTitle: String, body: String, source: String) -> String {

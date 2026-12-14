@@ -112,6 +112,7 @@ export type FeedPost = {
   resolvedBy?: string
   codexFallbackAt?: number
   codexMarkdown?: boolean
+  childWait?: string
   turnSig?: string
 }
 
@@ -245,6 +246,7 @@ export type CreatePostInput = {
   threadId?: string
   supersedes?: string
   codexFallbackAt?: number
+  childWait?: string
   turnSig?: string
 }
 
@@ -967,9 +969,23 @@ export class FeedRuntime {
   // Creating, superseding, replying, resolving, dismissing, snoozing
   // ---------------------------------------------------------------------------
 
+  // Only daemon-generated, temporary child waits carry this key. Deferred
+  // actions and agent-authored blockers still need an explicit resolution.
+  clearChildWait(key: string) {
+    for (const p of this.posts) {
+      if (p.status === 'open' && p.childWait === key && p.originHost === this.selfHost) {
+        this.resolvePost(p.id, 'terminal')
+      }
+    }
+  }
+
   async createPost(input: CreatePostInput): Promise<FeedPost> {
     const now = this.now()
     const agents = this.host.agents()
+    if (input.childWait) {
+      const pending = this.posts.find(p => p.status === 'open' && p.childWait === input.childWait && p.originHost === this.selfHost)
+      if (pending) return pending
+    }
     const authorAgent = input.authorPane ? agents.find((a) => a.pane === input.authorPane) : undefined
     const authorPane = input.authorPane ?? ''
     const cwd = input.cwd || authorAgent?.cwd || ''
@@ -1055,6 +1071,7 @@ export class FeedRuntime {
       userUrgency: 'ignore',
       userReason: '',
       ...(input.codexFallbackAt !== undefined ? {codexFallbackAt: input.codexFallbackAt} : {}),
+      ...(input.childWait ? {childWait: input.childWait} : {}),
       ...(input.turnSig ? {turnSig: input.turnSig} : {}),
     }
 
