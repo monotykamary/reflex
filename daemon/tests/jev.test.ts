@@ -14,6 +14,8 @@ test('jev framing helpers: rewrite id, extract responseId, detect budget respawn
   expect(responseId('{"id":null,"ok":false}')).toBeNull()
   expect(needsRespawn('{"id":1,"ok":false,"error":{"code":1,"message":"Jev budget exhausted"}}')).toBe(true)
   expect(needsRespawn('{"id":1,"ok":false,"error":{"code":124,"message":"session deadline passed"}}')).toBe(true)
+  for (const message of ['jev session recycled', 'jev-fabric serve exited'])
+    expect(needsRespawn(JSON.stringify({ok: false, error: {code: 1, message}}))).toBe(true)
   expect(needsRespawn('{"id":1,"ok":false,"error":{"code":1,"message":"network timeout"}}')).toBe(false)
   expect(needsRespawn('{"id":1,"ok":true,"result":{}}')).toBe(false)
 })

@@ -336,3 +336,50 @@ assert seen_ops[1]["op"] == "log" and seen_ops[1]["verdicts"] == ["defer", "reje
 PY
 
 echo "gate-hooks: ok"
+
+# Start a real permission hook before the socket exists, then interrupt its
+# first connection. Only the new daemon's reply may reach the harness.
+python3 - "$d" <<'PY'
+import json, os, socket, subprocess, sys, time
+path = os.path.join(sys.argv[1], "restart.sock")
+env = dict(os.environ, HC_TERMINAL_ID="t-restart", REFLEX_GATE_SOCKET=path)
+with subprocess.Popen(["sh", "scripts/reflex-gate.sh", "claude"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+    child.stdin.write(b'{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git status"}}\n')
+    child.stdin.close()
+    time.sleep(0.3)
+    assert child.poll() is None
+    with socket.socket(socket.AF_UNIX) as srv:
+        srv.bind(path)
+        srv.listen()
+        srv.settimeout(4)
+        for attempt in range(2):
+            with srv.accept()[0] as conn:
+                req = json.loads(conn.recv(16384))
+                assert req["pane"] == "t-restart" and req["command"] == "git status"
+                if attempt:
+                    conn.sendall(b'{"decision":"allow"}\n')
+    assert child.wait(timeout=3) == 0
+    assert json.load(child.stdout)["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+print("restart recovery: ok")
+PY
+
+REFLEX_GATE_SOCKET="$d/plugins.sock" HC_TERMINAL_ID=t-plugin bun -e '
+import net from "node:net";
+import piGate from "./integrations/pi/reflex-gate.ts";
+import ocGate from "./integrations/opencode/reflex-gate.ts";
+let gate;
+piGate({on(name, fn){ if(name === "tool_call") gate = fn; }});
+const oc = await ocGate({directory: "/tmp"});
+const pending = Promise.all([
+  gate({toolName:"bash", input:{command:"git status"}}, {}),
+  oc["tool.execute.before"]({tool:"bash"}, {args:{command:"git status"}}).then(()=>false, e=>e.message === "test deny")
+]);
+await Bun.sleep(200);
+const server = net.createServer(s => s.once("data", () => s.end(JSON.stringify({decision:"deny",reason:"test deny"})+"\n")));
+server.listen(process.env.REFLEX_GATE_SOCKET);
+try {
+  const [pi, opencode] = await pending;
+  if (!pi?.block || !opencode) throw Error("lost decision during socket restart");
+} finally { server.close(); }
+console.log("plugin restart recovery: ok");
+'

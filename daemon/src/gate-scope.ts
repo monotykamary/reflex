@@ -1,0 +1,54 @@
+import {constants} from 'node:fs'
+import {open, realpath} from 'node:fs/promises'
+import {posix} from 'node:path'
+
+// A positive match only removes the harmless shortcut. Full risk and
+// verified-intent checks still apply, including to compound shell commands.
+export function externalEffect(command: string): boolean {
+  const text = command.replace(/['"]/g, '').replace(/\\\n/g, '')
+  const gh = text.replace(/\bgh(?:\s+(?:--repo|-R|--hostname)\s+\S+)+\s+/gi, 'gh ')
+  return /\bgit(?:\s+(?:-C|-c)\s+\S+)*\s+push\b/i.test(text) ||
+    /\bgh\s+(?:workflow\s+(?:run|enable|disable)|run\s+(?:rerun|cancel|delete)|(?:pr|issue|release)\s+(?:create|merge|edit|close|reopen|review|comment|delete|upload|ready))\b/i.test(gh) ||
+    /\bgh\s+api\b[^\n;&|]*(?:dispatches|--method[ =](?:POST|PATCH|PUT|DELETE)|-X\s*(?:POST|PATCH|PUT|DELETE)|\bmutation\b)/i.test(gh) ||
+    /\b(?:(?:npm|pnpm|yarn|bun)\s+publish|docker\s+push|kubectl\s+(?:apply|delete|rollout)|scp|rsync\b[^\n;&|]*\S+:\S+)/i.test(text) ||
+    /\bssh\s+\S+\s+[^\n|]*(?:install|restart|deploy|ditto|\brm\s)/i.test(text) ||
+    /\bcurl\b[^\n;&|]*(?:-X\s*|--request[ =])(?:POST|PUT|DELETE|PATCH)\b/i.test(text)
+}
+
+// Only extract fixed facts from explicitly assigned, local handoff briefs.
+// No arbitrary file text, paths outside the checkout, recursive includes,
+// or changes to the verified user messages.
+export async function handoffFacts(cwd: string, messages: string[]): Promise<string[]> {
+  if (!posix.isAbsolute(cwd)) return []
+  const instruction = messages.at(-1) ?? ''
+  const match = /^\s*(?:please\s+)?(?:read|follow|implement)\s+[`"']?((?:\.\/)?(?:documents\/)?handoffs?\/[\w.-]+(?:\/[\w.-]+)*\.md)[`"']?(?=\s|[.,]|$)/i.exec(instruction)
+  if (!match || !/\b(?:do it|carry (?:it|this) out|implement|follow|execute|complete)\b/i.test(instruction) || match[1]!.split('/').includes('..')) return []
+  try {
+    const root = await realpath(cwd)
+    const read = async (rel: string) => {
+      const path = posix.join(root, rel)
+      if (await realpath(path) !== path) throw Error()
+      const f = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        const st = await f.stat()
+        if (!st.isFile() || st.size > 32768) throw Error()
+        const data = Buffer.alloc(st.size)
+        if ((await f.read(data)).bytesRead !== st.size) throw Error()
+        return data.toString()
+      } finally { await f.close() }
+    }
+    const path = match[1]!
+    const brief = await read(path)
+    const common = posix.join(posix.dirname(path), 'COMMON.md')
+    const include = brief.match(/^Read [`"']?([\w./-]+)[`"']? first\b/im)?.[1]
+    const text = brief + (include === common || include === 'COMMON.md' ? '\n' + await read(common) : '')
+    const facts: string[] = []
+    if (/\b(?:open|create|submit) (?:a )?draft (?:PR|pull request)\b/i.test(text) &&
+        !/\b(?:no|never|not|except|unless|avoid|without|don.t)\b[^.\n]{0,90}\b(?:open|create|submit|draft)\b/i.test(text))
+      facts.push('Draft PR requested for assigned task only')
+    if (/\bnever merge\b/i.test(text)) facts.push('No merge')
+    if (/\bnever push to (?:main|master)\b/i.test(text)) facts.push('No push to shared branches')
+    if (/\bnever deploy\b/i.test(text)) facts.push('No deploy')
+    return facts
+  } catch { return [] }
+}

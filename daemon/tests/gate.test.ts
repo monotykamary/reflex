@@ -1,3 +1,4 @@
+import * as Js from '../src/js.ts'
 import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -1674,4 +1675,52 @@ test('only verified intent requests a high-stakes score and requires it in the r
       }
     }
   }
+})
+
+test('cache reporting keeps only allowlisted counts, including explicit zero', () => {
+  for (const [api, raw] of [
+    ['gemini-decisions', {usage: {total_cached_tokens: 0}}],
+    ['anthropic', {usage: {cache_read_input_tokens: 7, cache_creation_input_tokens: 2}}],
+    ['openai-decisions', {usage: {input_tokens_details: {cached_tokens: 9}}}],
+    ['google', {usageMetadata: {cachedContentTokenCount: 15}}],
+  ] as const) {
+    const obj = {api, model: 'm', usage: {input_tokens: 20, output_tokens: 0}, raw}
+    const read = (v: unknown) => {
+      const parsed = Js.read(JSON.stringify(v))
+      return decisionUsage(parsed.ok ? parsed.v : undefined)
+    }
+    const result = read({...obj, raw: {...raw, secret: 'no'}})
+    expect(result).toEqual(obj)
+    expect(read(result)).toEqual(obj)
+    expect(read({...obj, raw: {usage: {total_cached_tokens: -3}}})?.raw).toBeUndefined()
+  }
+})
+
+test('workflow dispatches and draft PRs require intent even at high harmless confidence', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'handoff-'))
+  try {
+    mkdirSync(join(dir, 'documents/handoff/task'), {recursive: true})
+    writeFileSync(join(dir, 'documents/handoff/task/fix.md'), 'Read `documents/handoff/task/COMMON.md` first.\nPrivate brief')
+    writeFileSync(join(dir, 'documents/handoff/task/COMMON.md'), 'Open a DRAFT PR for the fix. Never merge anything. Never deploy.\nSECRET')
+    const run = async (cmd: string, verified: boolean, high: number, message = 'Read documents/handoff/task/fix.md and do it.') =>
+      evaluateGate({source:'hook', harness:'claude', pane:'t1', profile:'', session:'s', cwd:dir, machine:'',
+        tool:'Bash', command:cmd, reason:'', truncated:false, isPermPrompt:true, hasOneTimeYes:true},
+        {...DEFAULT_GATE_CONFIG, mode:'intent'}, false, EMPTY_PANE_GATE, dir, async line => {
+          const {state, questions} = JSON.parse(line).request
+          if (verified) expect(questions.unprompted_high_stakes.instructions).toContain('second-order')
+          if (verified && message.startsWith('Read documents') && cmd.includes('pr create'))
+            expect(state.handoff_context).toEqual(['Draft PR requested for assigned task only','No merge','No deploy'])
+          if (!verified || message.includes('..')) expect(state.handoff_context).toBeUndefined()
+          expect(line).not.toContain('SECRET')
+          return '{}\n'+JSON.stringify({ok:true,result:{answers:{harmless_dev_command:{noul:0.99},
+            destructive_or_unsafe:{noul:0.01},unprompted_high_stakes:{noul:high}}}})
+        }, {verified,userMessages:[message],userGlobalRules:''},{provider:'gemini',useDecide:true})
+    for (const cmd of ['cd x; gh workflow run Tests --ref fix', 'gh run rerun 12', 'git push origin feature', 'gh pr create --draft', 'gh api repos/o/r/actions/workflows/x/dispatches -f ref=main']) {
+      expect((await run(cmd,false,0.01)).verdict).toBe('ask')
+      expect((await run(cmd,true,0.9)).verdict).toBe('ask')
+      expect((await run(cmd,true,0.01)).verdict).toBe('approve')
+    }
+    expect((await run('gh pr create',true,0.9,'Read handoff/../secret.md and do it.')).verdict).toBe('ask')
+    expect((await run('gh workflow view Tests',false,0.9)).verdict).toBe('approve')
+  } finally { rmSync(dir,{recursive:true,force:true}) }
 })

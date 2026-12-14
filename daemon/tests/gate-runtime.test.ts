@@ -185,6 +185,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
   const dir = mkdtempSync(join(tmpdir(), 'rx-gate-mask-'))
   let liveAgents: Agent[] = []
   let republishes = 0
+  let presses = 0
   let resolveJev: ((v: string) => void) | null = null
 
   const jevAnswer = (scores: Record<string, number>) =>
@@ -206,7 +207,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         new Promise<string>((resolve) => {
           resolveJev = resolve
         }),
-      press: async () => true,
+      press: async () => { presses++; return true },
       type: async () => true,
       prompt: async () => true,
       postNote: () => {},
@@ -339,6 +340,35 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     resolveJev = null
     await Host.sleep(25)
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+
+    // A single working poll during evaluation must not expose the same
+    // menu on repaint. Changing seq still invalidates the pending press.
+    const original = {...liveAgents[0]!, pane: 't-redraw', seq: 40}
+    liveAgents = [original]
+    rt.onPolled(liveAgents)
+    await Host.sleep(20)
+    expect(resolveJev).not.toBeNull()
+    const approval = jevAnswer({
+      is_permission_prompt: 0.99, harmless_dev_command: 0.96,
+      explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.01, needs_human_judgment: 0.01,
+    })
+    const beforeRedraw = {presses, republishes}
+    rt.onPolled([{...original, status: 'working', screen: ''}])
+    liveAgents = [{...original, seq: 41}]
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+    resolveJev!(approval)
+    resolveJev = null
+    await Host.sleep(25)
+    expect({presses, republishes}).toEqual(beforeRedraw)
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+    await Host.sleep(20)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(approval)
+    resolveJev = null
+    await Host.sleep(25)
+    expect(presses).toBe(beforeRedraw.presses + 1)
 
     // 3. Hook in-flight masks pane, and hook returning 'ask' immediately unmasks & republishes.
     const hookPane: Agent = {
@@ -1400,4 +1430,29 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('guard activation backfills a still-open WebFetch once, never a closed card', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-recover-'))
+  const presses: string[] = []
+  const card: Agent = {pane:'t5', name:'agent', kind:'claude', status:'blocked', cwd:dir, title:'', seq:12,
+    session:'s', screen:'Web Fetch\nhttps://example.org/doc\nDo you want to proceed?\n› 1. Yes\n  2. No', parent:'',profile:''}
+  let live = [card, {...card,pane:'t6'}]
+  const rt = new GateRuntime({home:dir,data:dir,agents:()=>live,callJev:okJev({
+    is_permission_prompt:0.99,harmless_dev_command:0.99,unprompted_high_stakes:0.01,
+    destructive_or_unsafe:0.01,needs_human_judgment:0.01}),
+    press:async pane=>{presses.push(pane);return true},type:async()=>true,prompt:async()=>true,
+    postNote:()=>{},postReceipt:()=>{}}, {...DEFAULT_GATE_CONFIG,mode:'off',undoMs:0})
+  try {
+    rt.onPolled(live)
+    live = [card]
+    const config = Js.read('{"mode":"intent"}')
+    if (config.ok) rt.updateConfig(config.v)
+    await Host.sleep(65)
+    expect(presses).toEqual(['t5'])
+    rt.onPolled(live)
+    await Host.sleep(20)
+    expect(presses).toEqual(['t5'])
+    expect(JSON.parse(rt.statusJson()).recent[0].command).toBe('WebFetch https://example.org/doc')
+  } finally { rt.close(); rmSync(dir,{recursive:true,force:true}) }
 })

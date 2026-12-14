@@ -3,7 +3,6 @@
 // overnight guardrails and Guided Defer apply inside Reflex terminals.
 // Strictly inert outside Reflex terminals (HC_TERMINAL_ID / HERDR_PANE_ID).
 // @ts-nocheck
-import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +23,20 @@ function gateSocket() {
   return path.join(data, "gate.sock");
 }
 
-function queryGate(sock, payload) {
+async function queryGate(sock, payload, timeoutMs = 18000) {
+  // Stay inside the original request lifetime. Feed hints never wait for a restart.
+  const deadline = Date.now() + timeoutMs;
+  let delay = 50;
+  while (Date.now() < deadline) {
+    const result = await queryOnce(sock, payload, Math.max(1, deadline - Date.now()));
+    if (result !== undefined || payload.op === "hint") return result;
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(delay, deadline - Date.now()))));
+    delay = Math.min(400, 2 * delay);
+  }
+  return null;
+}
+
+function queryOnce(sock, payload, timeoutMs) {
   return new Promise((resolve) => {
     let buf = "";
     let settled = false;
@@ -36,7 +48,7 @@ function queryGate(sock, payload) {
       resolve(v);
     };
     const s = net.connect({ path: sock });
-    const timer = setTimeout(() => done(null), 18000);
+    const timer = setTimeout(() => done(null), timeoutMs);
     s.on("connect", () => s.write(JSON.stringify(payload) + "\n"));
     s.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -46,10 +58,10 @@ function queryGate(sock, payload) {
       }
     });
     s.on("end", () => {
-      if (!buf.trim()) return done(null);
+      if (!buf.trim()) return done(undefined);
       try { done(JSON.parse(buf.trim())); } catch { done(null); }
     });
-    s.on("error", () => done(null));
+    s.on("error", err => done(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(err.code) ? undefined : null));
   });
 }
 
@@ -96,7 +108,6 @@ export const ReflexGatePlugin = async ({ directory }) => {
       if (typeof cmd !== "string" || !cmd.trim()) return;
 
       const sock = gateSocket();
-      if (!fs.existsSync(sock)) return;
 
       const sid = typeof input?.sessionID === "string" ? input.sessionID : "";
       const resp = await queryGate(sock, {
