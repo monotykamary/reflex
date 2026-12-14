@@ -597,6 +597,17 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     expect(r2.decision).toBe('ask')
     expect(jevCalls).toBe(2)
 
+    // After approval, Claude can retain the permission status over a
+    // different menu. Even a parallel ask cannot authorize this frame.
+    const redraw: Agent = {pane: 't1', name: 'a', kind: 'agy', status: 'blocked', blockKind: 'permission',
+      cwd: dir, title: '', seq: 1, session: '', parent: '', profile: '',
+      screen: 'Proceed?\n❯ 1. Continue\n  2. Cancel'}
+    liveAgents = [redraw]
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]).toMatchObject({status: 'working', screen: ''})
+    expect(rt.queryLog().events.some(e => e.source === 'prompt')).toBe(false)
+    expect(pressed).toEqual([])
+
     // 2. If box-b still shows its TUI prompt, it stays escalated with ZERO extra Jev calls.
     liveAgents = [
       {pane: 't1', name: 'a', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: mkAgyScreen('ssh box-b drop-something'), parent: '', profile: ''},
@@ -1508,8 +1519,8 @@ test('unparsed child reminders are audited before publishing, once per wait, acr
     rt.onPolled([{...a, status: 'idle'}])
     rt.maskForUi([a])
     expect(rt.queryLog().events).toHaveLength(3)
-    rt.maskForUi([{...a, session: 'other', screen: 'Permission required'}])
-    expect(rt.queryLog().events[0]).toMatchObject({source: 'prompt', command: '', session: 'other'})
+    expect(rt.maskForUi([{...a, session: 'other', screen: 'Permission required'}])[0]?.status).toBe('working')
+    expect(rt.queryLog().events).toHaveLength(3)
   } finally {
     rt.close()
     rmSync(dir, {recursive: true, force: true})
@@ -1576,8 +1587,8 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
     const unsupported = {...local, pane: 't2', blockKind: 'permission', screen: 'Proceed?\n❯ 1. Continue\n  2. Cancel'}
     expect(owner.maskForUi([unsupported])[0]?.status).toBe('working')
     owner.onPolled([unsupported])
-    expect(owner.maskForUi([unsupported])[0]?.status).toBe('blocked')
-    expect(owner.queryLog().events[0]?.reason).toContain('Unsupported permission menu')
+    expect(owner.maskForUi([unsupported])[0]?.status).toBe('working')
+    expect(owner.queryLog().events).toHaveLength(0)
     owner.noteUserVeto(local.pane)
     reviews = await read()
     expect(JSON.parse(reviews)).toHaveLength(1)

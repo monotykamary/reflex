@@ -1274,15 +1274,9 @@ export class GateRuntime {
       const promptKey = JSON.stringify([a.session, a.seq, promptSig])
       if (this.seenPrompts.get(a.pane) === promptKey) continue
 
-      if (!analysis.isPermissionPrompt) {
-        // The harness explicitly reports a permission but Guard has no safe
-        // action for this menu. Escalate it without pressing anything.
-        if (a.blockKind === 'permission' && opts.length >= 2 && !this.hookInFlight.has(a.pane)) {
-          this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: now})
-          this.auditPermission(a, '', undefined, 'Unsupported permission menu requires manual review')
-        }
-        continue
-      }
+      // A harness can still report permission while the approved menu is
+      // disappearing. Unrelated choices in that frame are not a handoff.
+      if (!analysis.isPermissionPrompt) continue
 
       // If this exact prompt was already escalated on this pane (even across a seq
       // bump or a brief parallel-tool working blip), keep it pinned escalated with
@@ -1420,7 +1414,7 @@ export class GateRuntime {
       if (paneMachine(a.pane) || !Core.isBlocked(a.status)) continue
       const opts = Core.options(a.screen, a.pane)
       const analysis = analyzeScreenPrompt(a.screen, opts)
-      if ((analysis.isPermissionPrompt || a.blockKind === 'permission') && this.maskForUi([a])[0]?.status === 'blocked') {
+      if (analysis.isPermissionPrompt && this.maskForUi([a])[0]?.status === 'blocked') {
         reviews.push(this.reviewKey(a, tuiPromptSig(Core.optsSig(opts), analysis)))
       }
     }
@@ -1459,23 +1453,24 @@ export class GateRuntime {
         (opts.length < 2 && hasPermissionRegion(a.screen.split('\n').slice(-10)))
       const question = a.blockKind === 'question' || Core.focusedQuestion(a.screen, opts)
       let escalated = false
-      if (permission && !queued) {
+      if (analysis.isPermissionPrompt && !queued) {
         const sig = tuiPromptSig(Core.optsSig(opts), analysis)
         if (this.ownsPane(a.pane)) {
           const esc = this.escalatedPrompts.get(a.pane)
           // Passive configurations explicitly hand off permissions for manual review.
           escalated = this.cfg.mode === 'off' || this.cfg.shadow || this.paneState(a.pane).vetoed ||
-            (esc?.session === a.session && esc.promptSig === sig && (analysis.isPermissionPrompt ||
-              esc.promptKey === JSON.stringify([a.session, a.seq, sig])))
-          if (escalated) this.auditPermission(a, analysis.command)
-        } else if (opts.length >= 2) {
+            (esc?.session === a.session && esc.promptSig === sig)
+        } else {
           escalated = this.remoteAsks.get(a.pane) === this.reviewKey(a, sig)
           if (!escalated) this.checkOwner(paneMachine(a.pane))
         }
       }
       // The core probes working Codex screens for asynchronous questions.
       // Never let a masked blocked screen re-enter through that path.
-      return showPrompt({permission, question, escalated, queued}).visible ? a : {...a, status: 'working', screen: ''}
+      const {visible} = showPrompt({permission, recognized: analysis.isPermissionPrompt, question, escalated, queued})
+      if (!visible) return {...a, status: 'working', screen: ''}
+      if (permission && this.ownsPane(a.pane)) this.auditPermission(a, analysis.command)
+      return a
     })
   }
 
