@@ -551,6 +551,37 @@ do {
     check(h.renders.last??.row == 20 && h.renders.last??.text == "i", "pi editor grows up around the pinned cursor")
 }
 
+for hidden in [false, true] {
+    for combined in [false, true] {
+        let h = Harness()
+        h.screen.cursorHidden = hidden
+        h.screen.cursorY = 20
+        h.screen.cursorX = 5
+        h.screen.put(20, 0, "❯ abc")
+        h.engine.handleInput("\n")
+        h.screen.put(19, 0, "❯ abc")
+        func redraw(_ text: String, _ col: Int) {
+            h.screen.clearRow(20)
+            h.screen.put(20, 0, text)
+            h.screen.cursorX = col
+            h.screen.put(20, col, " ", isInverse: hidden)
+            h.engine.onOutputApplied()
+        }
+        redraw("", 0)
+        h.engine.handleInput("x")
+        h.engine.handleInput("y")
+        check(h.engine.overlayState?.col == 0, "prediction precedes editor indent")
+        if !combined {
+            redraw("  ", 2)
+            check(h.renders.last??.col == 2 && h.renders.last??.text == "xy", "indent repaints without consuming input")
+        }
+        redraw("  x", 3)
+        check(h.renders.last??.col == 3 && h.renders.last??.text == "y", "indent plus partial echo")
+        redraw("  xy", 4)
+        check(h.engine.overlayState == nil, "indented echo drains")
+    }
+}
+
 do {
     let h = Harness()
     h.screen.cursorY = 20

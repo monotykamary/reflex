@@ -1016,6 +1016,24 @@
       return true
     }
 
+    // A continuation can briefly expose column zero before the editor paints
+    // its margin. Count typed spaces first, then verify every echoed cell.
+    _editorIndent(screen, a, live) {
+      if (a.col !== 0 || !live || live.row !== a.row || live.col <= 0 || live.col >= screen.cols) return 0
+      if (!rowHasPromptContext(screen, a.row, !screen.isAlternate)) return 0
+      let blanks = 0
+      while (blanks < live.col && isBlank(screen.getCell(a.row, blanks))) blanks++
+      let typedSpaces = 0
+      while (this.pending[typedSpaces]?.ch === ' ') typedSpaces++
+      const indent = blanks - typedSpaces
+      if (indent <= 0 || live.col - indent > this.pending.length) return 0
+      for (let col = blanks; col < live.col; col++) {
+        const cell = screen.getCell(a.row, col)
+        if (isCellMuted(cell) || cellChar(cell) !== this.pending[col - indent].ch) return 0
+      }
+      return indent
+    }
+
     onOutputApplied() {
       if (this.disposed) return
       const now = this.now()
@@ -1098,6 +1116,23 @@
         }
       }
 
+      const indent = this._editorIndent(screen, a, liveCursor)
+      if (indent > 0) {
+        confirmed = liveCursor.col - indent
+        // Resample bounds, placeholder and background at the real caret.
+        const fresh = findTypingAnchor(screen)
+        if (!fresh || fresh.row !== a.row || fresh.col !== liveCursor.col || this.pending.length - confirmed > fresh.maxLen) {
+          this._clearPrediction(false)
+          return
+        }
+        this.recentlyPopped = []
+        this.anchor = fresh
+        if (confirmed === 0) {
+          this._emitRender()
+          return
+        }
+      }
+
       if (confirmed > 0) {
         const sampleSentAt = this.pending[confirmed - 1].sentAt
         const rtt = Math.max(0, now - sampleSentAt)
@@ -1105,25 +1140,27 @@
         this.lastProgressMs = now
         this.consecutiveMismatches = 0
 
-        a.col += confirmed
-        a.maxLen = Math.max(0, a.maxLen - confirmed)
-        a.placeholderClearCols = Math.max(0, a.placeholderClearCols - confirmed)
-        a.origCells.splice(0, confirmed)
-        if (a.placeholderClearCols > 0) {
-          let hasPlaceholder = false
-          const limit = Math.min(screen.cols, a.col + a.placeholderClearCols)
-          for (let c = a.col; c < limit; c++) {
-            const cell = screen.getCell(a.row, c)
-            if (!isBlank(cell) && isCellMuted(cell)) {
-              hasPlaceholder = true
-              break
+        if (indent === 0) {
+          a.col += confirmed
+          a.maxLen = Math.max(0, a.maxLen - confirmed)
+          a.placeholderClearCols = Math.max(0, a.placeholderClearCols - confirmed)
+          a.origCells.splice(0, confirmed)
+          if (a.placeholderClearCols > 0) {
+            let hasPlaceholder = false
+            const limit = Math.min(screen.cols, a.col + a.placeholderClearCols)
+            for (let c = a.col; c < limit; c++) {
+              const cell = screen.getCell(a.row, c)
+              if (!isBlank(cell) && isCellMuted(cell)) {
+                hasPlaceholder = true
+                break
+              }
             }
+            if (!hasPlaceholder) a.placeholderClearCols = 0
           }
-          if (!hasPlaceholder) a.placeholderClearCols = 0
+          const rowText = screen.getRowText(a.row)
+          a.prefixStart = Math.max(0, a.col - 8)
+          a.prefixBeforeCol = rowText.slice(a.prefixStart, a.col)
         }
-        const rowText = screen.getRowText(a.row)
-        a.prefixStart = Math.max(0, a.col - 8)
-        a.prefixBeforeCol = rowText.slice(a.prefixStart, a.col)
         this.pending.splice(0, confirmed)
 
         if (this.pending.length === 0) {

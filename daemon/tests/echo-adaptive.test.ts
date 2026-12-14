@@ -503,3 +503,36 @@ test('soft wrap invalidates the old span even if its prefix survived one row abo
   echo.onInput('z')
   expect(renders.at(-1)).toMatchObject({row: 20, col: 3, text: 'z'})
 })
+
+test('late editor indentation moves pending text with or without a partial echo', () => {
+  for (const hidden of [false, true]) {
+    for (const combined of [false, true]) {
+      const {screen, echo, renders} = makeHarness()
+      screen.cursorHidden = hidden
+      screen.cursorY = 20
+      screen.cursorX = 5
+      screen.put(20, 0, '❯ abc')
+      echo.onInput('\n')
+      screen.put(19, 0, '❯ abc')
+      function redraw(text: string) {
+        screen.clearRow(20)
+        screen.put(20, 0, text)
+        screen.cursorX = text.length
+        screen.put(20, text.length, ' ', {isInverse: hidden})
+        echo.onOutputApplied()
+      }
+      redraw('')
+      echo.onInput('x')
+      echo.onInput('y')
+      expect(renders.at(-1)).toMatchObject({col: 0, text: 'xy'})
+      if (!combined) {
+        redraw('  ')
+        expect(renders.at(-1)).toMatchObject({col: 2, text: 'xy'})
+      }
+      redraw('  x')
+      expect(renders.at(-1)).toMatchObject({col: 3, text: 'y'})
+      redraw('  xy')
+      expect(echo.getOverlayState()).toBeNull()
+    }
+  }
+})
