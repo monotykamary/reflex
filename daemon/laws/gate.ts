@@ -357,8 +357,10 @@ const unknownHidden = (f: typeof visibility) => f.law('Unknown screens never bec
   ({permission, question}) => [permission.not(), question.not()], ({visible}) => visible.not())
 const queuedHidden = (f: typeof visibility) => f.law('Queued input never creates a prompt',
   ({queued}) => [queued], ({visible}) => visible.not())
-const showEscalation = visibility.law('Escalated permissions are visible',
-  ({permission, escalated, queued}) => [permission, escalated, queued.not()], ({visible}) => visible)
+const redrawHidden = (f: typeof visibility) => f.law('A permission status without a recognized prompt cannot reveal a redraw',
+  ({permission, recognized}) => [permission, recognized.not()], ({visible}) => visible.not())
+const showEscalation = visibility.law('Recognized escalated permissions are visible',
+  ({permission, recognized, escalated, queued}) => [permission, recognized, escalated, queued.not()], ({visible}) => visible)
 const showQuestion = visibility.law('Genuine questions are visible',
   ({permission, question, queued}) => [permission.not(), question, queued.not()], ({visible}) => visible)
 
@@ -538,8 +540,9 @@ export const entries: Entry[] = [
   },
   {
     area: 'permission gate',
-    decisions: [pendingHidden(visibility), unknownHidden(visibility), queuedHidden(visibility), showEscalation, showQuestion],
+    decisions: [pendingHidden(visibility), unknownHidden(visibility), queuedHidden(visibility), redrawHidden(visibility), showEscalation, showQuestion],
     broken: [
+      {what: 'accepting an unsupported menu as an escalation', decision: redrawHidden(visibility.returns(i => ({visible: i.permission.and(i.escalated)})))},
       {what: 'displaying pending permissions on timeout', decision: pendingHidden(visibility.returns(i => ({visible: i.permission})))},
       {what: 'treating every blocked screen as a question', decision: unknownHidden(visibility.returns(i => ({visible: i.permission.not()})))},
       {what: 'treating queued text as choices', decision: queuedHidden(visibility.returns(i => ({visible: i.question})))},
