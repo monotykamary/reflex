@@ -3,6 +3,16 @@
     <channel>
         <title>Reflex</title>
         <item>
+            <title>0.1.221</title>
+            <pubDate>Mon, 14 Dec 2026 21:18:04 +0700</pubDate>
+            <link>https://reflex.farm/</link>
+            <sparkle:version>736</sparkle:version>
+            <sparkle:shortVersionString>0.1.221</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.221/Reflex-0.1.221.dmg" length="110593171" type="application/octet-stream" sparkle:edSignature="YtDD0DaEmtQtY/rWqhILGMC9qREHJ2NU9gTgV9CIkRnBi8ZGNy9WTfOPOHQEptFD2IY3nrN9M4IAjLzX1x0aCA=="/>
+        </item>
+        <item>
             <title>0.1.220</title>
             <pubDate>Mon, 14 Dec 2026 20:55:47 +0700</pubDate>
             <link>https://reflex.farm/</link>
@@ -21,16 +31,6 @@
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.219/Reflex-0.1.219.dmg" length="110595492" type="application/octet-stream" sparkle:edSignature="XNh43hASCsF1LMWyhUUJzuPQY5kPBkXryuU2lAtjv4msIzu/LcxJDE6DoxOJpqMn+DP8jUj6tmfPayh8GqDRDg=="/>
-        </item>
-        <item>
-            <title>0.1.218</title>
-            <pubDate>Mon, 14 Dec 2026 18:27:35 +0700</pubDate>
-            <link>https://reflex.farm/</link>
-            <sparkle:version>727</sparkle:version>
-            <sparkle:shortVersionString>0.1.218</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/monotykamary/reflex/releases/download/v0.1.218/Reflex-0.1.218.dmg" length="110596592" type="application/octet-stream" sparkle:edSignature="Gh+W7f/RlG7UlzgHoNiNs9u9neoX51TEbphkspws3s/GT6XhU8P3NGqQfH0Os9TTZsIWIMjCwt447zthEOlTDQ=="/>
         </item>
     </channel>
 </rss>
