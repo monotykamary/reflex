@@ -6,7 +6,7 @@ import Foundation
 /// your Macs) can't reach this Mac; this Mac's herdr-core keeps an ssh line
 /// to it. Reflex keeps a `reflex bus listen` waiting at the far end of each
 /// line (and one here, for this Mac's own sessions), so what a session asks
-/// with `reflex home …` or `reflex move self …` reaches Reflex at once, and
+/// with `reflex files …` or `reflex move …` reaches Reflex at once, and
 /// the answer goes back the same way. Requests name the Reflex that moved
 /// the session; another Reflex takes one nobody answered in 20 s.
 @MainActor
@@ -51,7 +51,7 @@ final class Bus {
         let command: String?
         let dir: String?
         let timeout: String?
-        /// `reflex on NAME …`: that machine, not the session's origin.
+        /// `reflex exec NAME …`: that machine, not the session's origin.
         let on: String?
         /// When the asking session stops waiting.
         let until: Int?
@@ -83,7 +83,7 @@ final class Bus {
             } else if CoreMachines.known.contains(where: { $0.name == on && $0.state == "connected" }) {
                 origin = on
             } else {
-                await Boat.reply(m, r.id, ok: false, message: "No machine called \(on) here (reflex home machines lists them; \"here\" is the Mac Reflex runs on).")
+                await Boat.reply(m, r.id, ok: false, message: "No machine called \(on) here (reflex machine available lists them; \"here\" is the Mac Reflex runs on).")
                 return
             }
         }
@@ -93,7 +93,7 @@ final class Bus {
             if MoveRequests.shared.add(pane: pane, id: r.id, to: to, paths: r.paths ?? [], until: r.until ?? 0) {
                 await Boat.reply(m, r.id, ok: true, message: "Reflex has it: the user approves the move, and it happens once this turn ends. End your turn now.")
             } else {
-                await Boat.reply(m, r.id, ok: false, message: "No machine called \(to) here (reflex home machines lists them; \"here\" is the Mac Reflex runs on).")
+                await Boat.reply(m, r.id, ok: false, message: "No machine called \(to) here (reflex machine available lists them; \"here\" is the Mac Reflex runs on).")
             }
         case "fetch", "ls":
             HomeRequests.shared.add(.init(id: r.id, machine: m, pane: pane, op: r.op, paths: r.paths ?? [], origin: origin, until: r.until ?? 0))
@@ -125,10 +125,10 @@ final class Bus {
             let list = (["here (\(Host.current().localizedName ?? "this Mac"), where Reflex runs)"] + up.map { $0 + (Boat.made($0) ? " (\(($0.hasPrefix("lane-") ? "instabox lane" : Sandbox.of($0)?.noun) ?? "sandbox"))" : "") })
             await Boat.reply(m, r.id, ok: true, message: "Machines Reflex reaches:", output: list.joined(separator: "\n"))
         case "gate_log":
-            // Read-only permission log access for agents on remote machines (`reflex gate log|deferred|state`).
+            // Read-only permission log access for agents on remote machines (`reflex permissions [deferred|state]`).
             var args = r.paths ?? []
             guard let sub = args.first, ["log", "list", "deferred", "state"].contains(sub) else {
-                await Boat.reply(m, r.id, ok: false, message: "reflex gate log|deferred|state")
+                await Boat.reply(m, r.id, ok: false, message: "reflex permissions [deferred|state]")
                 return
             }
             if !pane.isEmpty, let idx = args.firstIndex(of: "--mine") {
@@ -171,8 +171,8 @@ final class Bus {
     }
 }
 
-/// A session elsewhere asking this Mac for files (`reflex home fetch`), what's
-/// in a folder (`reflex home ls`), or to run a command (`reflex home run`):
+/// A session elsewhere asking this Mac for files (`reflex files fetch home`), what's
+/// in a folder (`reflex files ls home`), or to run a command (`reflex exec home`):
 /// yours to allow, unless Settings allows it. Files go to the same ~ path
 /// there; a command's output and exit code go back. A boat sandbox's command
 /// always asks: what it read could have been written by anyone.

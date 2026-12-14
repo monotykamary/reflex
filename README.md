@@ -79,7 +79,8 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Peek cards** bud out next to waiting agents — answer numbered prompts, Claude's multi-select `AskUserQuestion`, and folder-trust menus with **`1` `2` `3`** right from the edge or your phone.
 - **Shared Board & Instagram-like "For You" Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
   - Agents explicitly post decisions, review artifacts, blockers, or handoffs (`reflex post`) and check what is relevant to them (`reflex feed`), while `reflexd` passively surfaces unresolved decisions and media artifacts without duplicating explicit posts.
-  - Your configured System 1 decision model scores every post per recipient (user and each active agent), filtering out chatter and learning from your **Less like this** dismissals.
+  - Start a child with `reflex run --bg --name review claude "Review the diff"`. Its questions, blockers, and exit code go to the parent’s feed. Use `reflex post "Review complete" --for parent` in the child and `reflex feed --children` in the parent. Direct posts bypass ranking.
+  - Your configured System 1 decision model scores discovery posts per recipient (user and each active agent), filtering out chatter and learning from your **Less like this** dismissals.
   - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, snooze, and automatic resolution when answered directly in a terminal.
   - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only nudge idle agents when urgent.
 - **Stopped recovery**: agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
@@ -97,13 +98,13 @@ Stop babysitting routine `bun test` and read-only prompts while staying complete
 - **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
 - For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
-- **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex gate log`.
+- **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex permissions`.
 
 ### Other Macs, Cloud Sandboxes & Parallel Lanes
 - **Other Macs**: add any Mac over SSH in *Settings → Machines* (`hc machine add`). Remote agents, folders, and past sessions merge into your rail, Ask bar, and `/resume`, tagged with the machine name (`@mini`, `@studio`).
 - **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, pi-fabric, or Codex session between Macs or to an [Instabox](https://instabox.sh) / Boat cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
 - **Smart auto-pause**: sandboxes build from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes). Waiting questions stay in your rail — answering one wakes the box right where it left off.
-- **Parallel lanes & `reflex home`**: agents can fork an isolated box in seconds (`reflex lane new`), bring branches back (`reflex lane fetch`), and pull missing files from your Mac over `reflex home fetch`.
+- **Parallel lanes & `reflex files`**: agents can fork an isolated box in seconds (`reflex lane new`), bring branches back (`reflex lane fetch`), and pull missing files from your Mac over `reflex files fetch home`.
 
 ### Phone, Remote Desktops & Hardware Passthrough
 

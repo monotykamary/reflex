@@ -19,11 +19,32 @@ user's real home and login, untouched. A profile exists only where there is an a
   user wants agents to read freely.)
 - Reflex tags each session with its profile, so a resume starts in the same profile. A folder may pin a
   default profile.
-- `reflex profile run` labels its own herdr-core terminal `reflex.profile=NAME` (removed for your own
+- `reflex run` labels its own herdr-core terminal `reflex.profile=NAME` (removed for your own
   login), however the agent was started, so Reflex shows a profile chip beside it. Only when it owns
   the terminal (a tty): a helper run inside an agent's command would otherwise relabel that agent.
 - Moves, a box's agents brought back after a restart, and stopped agents resumed all keep the
   profile; `reflex session --profile NAME` copies between the profile's folders on both sides.
+
+### Background agents and the feed
+
+From a parent terminal, run `reflex run --bg --name review 'claude[work]' "Review the change"`.
+Use `--on MACHINE` or `--cwd DIR` before the profile to choose where it runs.
+The launcher sets `hc run --bg --no-notify` and marks the terminal with
+`reflex.feed=1`. Direct hc launches keep their normal notification policy.
+The parent relationship is fixed when hc creates the terminal.
+
+The daemon turns guard decisions and terminal events into direct feed posts.
+Deferrals, denials and requests for human review reach the parent feed immediately.
+Deferrals also go to the user. A busy parent gets a wake-up when idle.
+Use `reflex post "Review ready" --for parent` in the child and `reflex feed --children`
+to browse these posts in the parent, including previously read updates.
+`reflex feed` consumes unread posts and `reflex feed reply ID "…"` responds in the thread.
+
+For unresolved permissions, set **Notify parent after** in Permission Guard
+(default 30 seconds, or `REFLEX_PARENT_PERMISSION_GRACE_SEC` for standalone
+reflexd). A prompt that clears within that window stays quiet. Reflex also
+reports questions, usage stops and process exits. The daemon must be running
+on the Mac responsible for the child.
 
 ### Usage
 

@@ -66,6 +66,8 @@
 #   reflex install                  link this script as ~/.local/bin/reflex
 #   reflex post TITLE [OPTS...]     post a non-blocking update, decision, review, or blocker to the shared board
 #   reflex feed [SUBCOMMAND...]     read your personalized For You feed (for agents and you), reply, or resolve
+#   reflex run [--bg] [--on MACHINE] [--cwd DIR] [--name NAME] SPEC [ARG...]
+#                                   run a profile here or start a child with feed updates
 #   reflex gate log|deferred|state  inspect persisted permission decisions & deferred actions
 #   reflex permissions [ARGS...]    shortcut for `reflex gate log` (works on remote boxes too)
 #   reflex keys install             this Mac: reflex-keys (the login holder) and its service
@@ -261,7 +263,7 @@ machine_new() {
       --no-link) no_link=1; shift ;;
       --template) tmpl=1; shift ;;
       --from) from=$2; shift 2 ;;
-      --type) type=$2; shift 2 ;;
+      --size|--type) type=$2; shift 2 ;;
       --name) name=$2; shift 2 ;;
       --ttl) ttl=$2; shift 2 ;;
       --meta) meta="$meta --meta $2"; shift 2 ;;
@@ -370,7 +372,7 @@ machine_join() { # machine_join NAME ID VIA FROM TTL
     fi
   fi
   # This version of the skill (a template keeps the one it was built with).
-  skill install --on "$name" >/dev/null 2>&1 || say "the reflex skill isn't on $name: reflex skill install --on $name"
+  skill install --on "$name" >/dev/null 2>&1 || say "the reflex skill isn't on $name: reflex setup skill --on $name"
   # (Your other Macs see its sessions too.)
   ( mesh_sync ) >/dev/null 2>&1 || true
 }
@@ -654,7 +656,7 @@ machine_resume() (
 resume_provider() { # machine_resume NAME [--type T]: running (at that size) and connected again
   sandbox_info "$1" || die "$1 isn't a sandbox Reflex manages"
   _id=$_sid
-  _rt=""; [ "${2:-}" = --type ] && _rt=${3:-}
+  _rt=""; case ${2:-} in --size|--type) _rt=${3:-} ;; esac
   [ "$_sp" = instabox ] && { instabox_resume "$1" "$_id"; return; }
   # (Added again the way it was reached, should its herdr-core be a new one.)
   _via=$(target_of "$1" 2>/dev/null || true); [ -n "$_via" ] || _via="boat ssh $_id"
@@ -1740,6 +1742,12 @@ $1"; shift ;; esac
   done
   printf '%s\n' "$_bl" | while IFS= read -r p; do
     [ -n "$p" ] || continue
+    if [ "$_bf" = . ]; then
+      case $p in /*) ;; *) p="$PWD/$p" ;; esac
+    else
+      from_src "$_bf"
+      case $p in ("~/"*) p="$S_HOME/${p#"~/"}" ;; ("$HOME"/*) p="$S_HOME/${p#"$HOME"/}" ;; esac
+    fi
     if rsh "$_bf" "[ -e $(q "$p")/.git ]" >/dev/null 2>&1; then
       ( sync "$m" "$p" --from "$_bf" )
     else
@@ -1854,7 +1862,7 @@ skill() {
     for d in .claude/skills/reflex .codex/skills/reflex .pi/agent/skills/reflex .gemini/config/skills/reflex; do
       put "$m" "$src" "$d/SKILL.md"
     done
-    # And this command, for `reflex home` there.
+    # Install the matching CLI for remote sessions.
     # ($_self, not $0: run as ~/.local/bin/reflex, $0's name isn't the script's)
     put "$m" "$HERE/reflex-provision.sh" .local/bin/reflex-provision.sh
     put "$m" "$HERE/$(basename "$_self")" .local/bin/reflex
@@ -2292,6 +2300,35 @@ keys() {
   esac
 }
 
+# Parent and notification policy are fixed when the terminal is created.
+run_agent() {
+  _machine= _cwd= _name= _bg=
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --bg) _bg=1; shift; continue ;;
+      --on|--cwd|--name) [ "$#" -ge 2 ] || die "run: $1 needs a value"
+        case $1 in --on) _machine=$2 ;; --cwd) _cwd=$2 ;; --name) _name=$2 ;; esac ;;
+      --) shift; break ;;
+      -*) die "run: unknown option $1" ;;
+      *) break ;;
+    esac
+    shift 2
+  done
+  [ "$#" -gt 0 ] || die "run [--bg] [--on MACHINE] [--cwd DIR] [--name NAME] SPEC [ARG...]"
+  if [ -z "$_bg$_machine$_name" ]; then
+    [ -z "$_cwd" ] || cd "$_cwd"
+    profile run "$@"
+    return
+  fi
+  _kind=${1%%[*}
+  set -- --label reflex.feed=1 --label "reflex.kind=$_kind" -- reflex profile run "$@"
+  [ -z "$_name" ] || set -- --name "$_name" "$@"
+  [ -z "$_cwd" ] || set -- --cwd "$_cwd" "$@"
+  [ -z "$_machine" ] || set -- --on "$_machine" "$@"
+  [ -z "$_bg" ] || set -- --bg "$@"
+  hc run --no-notify "$@"
+}
+
 gate() {
   if [ -x "$HERE/reflex-gate.sh" ]; then
     exec "$HERE/reflex-gate.sh" "$@"
@@ -2309,7 +2346,7 @@ feed_cmd() { # feed_cmd post|feed ARGS...
   _real_home=$HOME
   case "$_real_home" in */.reflex/profiles/*/*/home) _real_home=${_real_home%/.reflex/profiles/*/*/home} ;; esac
   _fsock=${REFLEX_FEED_SOCKET:-"${REFLEX_DATA:-$_real_home/Library/Application Support/Reflex}/feed.sock"}
-  if [ -x "$HERE/reflex-feed.sh" ] && [ -S "$_fsock" ]; then
+  if [ -x "$HERE/reflex-feed.sh" ] && { [ -S "$_fsock" ] || [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; }; then
     exec "$HERE/reflex-feed.sh" "$_fsub" "$@"
   fi
   # Remote Mac or sandbox without local reflexd: forward cleanly over the bus.
@@ -2322,7 +2359,7 @@ feed_cmd() { # feed_cmd post|feed ARGS...
 
 permissions() {
   case ${1:-} in
-    log|list|deferred|state) gate "$@" ;;
+    log|list|deferred|state|install|uninstall|status) gate "$@" ;;
     *) gate log "$@" ;;
   esac
 }
@@ -2334,12 +2371,114 @@ install() {
   echo "linked ~/.local/bin/reflex"
 }
 
+# Moved sessions ask their supervising Mac. Never fall back to direct
+# execution after a refused or timed-out request.
+remote_action() {
+  _action=$1 _target=$2; shift 2
+  if [ "$_action" = run ]; then
+    _cwd= _timeout=
+    while [ "$#" -gt 0 ]; do
+      case $1 in
+        --cwd) _cwd=$2; shift 2 ;;
+        --timeout) _timeout=$2; shift 2 ;;
+        --) shift; break ;;
+        *) break ;;
+      esac
+    done
+    [ "$#" -gt 0 ] || die "exec needs a command"
+    # One shell line, or an argv whose boundaries must survive both routes.
+    if [ "$#" -gt 1 ]; then
+      _line=""
+      for _arg in "$@"; do _line="$_line $(q "$_arg")"; done
+      set -- "$_line"
+    fi
+    set -- -- "$@"
+    [ -z "$_timeout" ] || set -- --timeout "$_timeout" "$@"
+    [ -z "$_cwd" ] || set -- --cwd "$_cwd" "$@"
+  fi
+  if [ "$_target" = home ]; then
+    home "$_action" "$@"
+  elif [ -s "$HOME/.reflex/home" ] || [ "$_target" = here ]; then
+    home --on "$_target" "$_action" "$@"
+  else
+    case $_action in
+      run) run_at --from "$_target" "$@" ;;
+      ls) _path=${1:-'~'}
+        case $_path in "$HOME"/*) _path="~/${_path#"$HOME"/}" ;; esac
+        list "$_path" --from "$_target" ;;
+      fetch) bring . "$@" --from "$_target" ;;
+    esac
+  fi
+}
+
+usage() {
+  cat <<'USAGE'
+Reflex — run agents, share work and move sessions
+
+  run [--bg] [--name NAME] [--on MACHINE] [--cwd DIR] SPEC [ARG...]
+      Start a profile such as claude or 'codex[work]'. Background children
+      report to the parent's feed. Put launch flags before the profile.
+  post TITLE [--for parent|user|PANE] [--kind KIND] [--body TEXT]
+  feed [--peek|--children|--all]       Read updates. --peek preserves unread items.
+  feed show|open|reply|resolve ID       Inspect a thread, open its author or respond.
+
+  move --to MACHINE [PATH...]           Request a session move.
+  machine ls|new|state|resume|pause|off|rm|available
+  lane new|ls|fetch|rm                 Work on an isolated branch and machine.
+  files push MACHINE PATH...           Send projects or files to a connected machine.
+  files fetch|ls MACHINE PATH          Use home for the machine you moved from.
+  exec MACHINE [--cwd DIR] [--timeout S] -- COMMAND
+
+  profile ls|login|default|adopt|rm    Manage harness accounts.
+  permissions [deferred|state|status|install|uninstall] [FILTERS]
+  keys status|usage                    Check account sync and plan usage.
+  setup install|skill|template|snapshot|link|mesh
+
+  reflex run --bg --name review claude "Review the changes"
+  reflex post "Should I ship this?" --kind question --for parent
+  reflex feed --children
+
+Use reflex --help-all for the full reference and compatibility commands.
+USAGE
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+case "$cmd/${1:-}" in
+  run/--help|files/--help|exec/--help|move/--help|setup/--help|machine/--help|lane/--help|profile/--help)
+    usage; exit 0 ;;
+esac
 case $cmd in
+  files)
+    [ "$#" -ge 2 ] || die "files push|fetch|ls MACHINE PATH..."
+    _op=$1 _dest=$2; shift 2
+    [ "$_op" != ls ] || [ "$#" -le 1 ] || die "files ls MACHINE [PATH]"
+    [ "$_op" = ls ] || [ "$#" -gt 0 ] || die "files $_op needs a path"
+    case $_op in
+      push) [ "$_dest" != home ] || die "files push requires a connected machine name"
+        bring "$_dest" "$@" ;;
+      ls|fetch) remote_action "$_op" "$_dest" "$@" ;;
+      *) die "files push|fetch|ls MACHINE PATH..." ;;
+    esac ;;
+  exec)
+    [ "$#" -ge 2 ] || die "exec MACHINE [--cwd DIR] [--timeout S] -- COMMAND"
+    _dest=$1; shift
+    remote_action run "$_dest" "$@" ;;
+  setup)
+    sub=${1:-}; [ $# -gt 0 ] && shift
+    case $sub in
+      install) install ;;
+      skill) skill install "$@" ;;
+      template) template "$@" ;;
+      snapshot) snapshot "$@" ;;
+      link) "${REFLEX_LINK_BIN:-$HERE/reflex-link}" "$@" ;;
+      mesh) mesh_sync ;;
+      *) die "setup install|skill|template|snapshot|link|mesh" ;;
+    esac ;;
   machine)
     sub=${1:-}; [ $# -gt 0 ] && shift
     case $sub in
+      available) if [ -s "$HOME/.reflex/home" ]; then home machines; else hc machine ls; fi ;;
       stream-via) stream_via "$1" ;;
       link)
         [ $# -eq 1 ] && sandbox_info "$1" || die "machine link NAME (a managed sandbox)"
@@ -2366,7 +2505,7 @@ case $cmd in
   session) session "$@" ;;
   snapshot) snapshot "$@" ;;
   template) template "$@" ;;
-  move) move "$@" ;;
+  move) [ "${1:-}" != --to ] || set -- self "$@"; move "$@" ;;
   home) home "$@" ;;
   on) [ $# -ge 2 ] || die "on NAME fetch PATH... | ls PATH | run COMMAND"; _n=$1; shift; home --on "$_n" "$@" ;;
   bus) bus "$@" ;;
@@ -2378,8 +2517,24 @@ case $cmd in
   permissions) permissions "$@" ;;
   post) feed_cmd post "$@" ;;
   feed) feed_cmd feed "$@" ;;
+  run) run_agent "$@" ;;
   profile) profile "$@" ;;
   keys) keys "$@" ;;
-  ""|-h|--help|help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
+  ""|-h|--help|help) usage ;;
+  --help-all) usage; cat <<'MORE'
+
+Advanced operations
+  machine new --size VxG | resume NAME [--size VxG] | available
+  machine busy|sessions|terminals|unshare|stream-via NAME | hold NAME HOLDER [PANE...]
+  feed dismiss|snooze|hint|profile|prefs      See reflex feed --help
+  permissions log|list|deferred|state | status | install|uninstall [HARNESS...]
+  setup skill [--on MACHINE] | template | snapshot MACHINE --manifest FILE
+  setup link init|allow|invite|pair|serve|dial|probe|relay|path
+  keys seed|tick|watch|hold|status|usage      See reflex keys --help
+  bus claim|alive MACHINE ID | fixgit MACHINE DIR
+
+Compatibility commands and detailed syntax
+MORE
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
   *) die "unknown command $cmd (reflex --help)" ;;
 esac

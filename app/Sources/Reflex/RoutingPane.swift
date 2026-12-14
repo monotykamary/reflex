@@ -568,6 +568,16 @@ struct RoutingPane: View {
             }
             .padding(.vertical, 4)
 
+            Picker(selection: $s.parentPermissionGraceSec) {
+                ForEach([5, 15, 30, 60, 120], id: \.self) { seconds in
+                    Text("\(seconds) s").tag(seconds)
+                }
+            } label: {
+                RowLabel("Notify parent after",
+                         "Wait this long for a child agent’s permission prompt to clear. Deferrals and requests for human review go through immediately.")
+            }
+            .onChange(of: s.parentPermissionGraceSec) { Task { await store.syncGateConfig() } }
+
             if s.gateMode != "off" {
                 Picker(selection: $s.gateAway) {
                     Text("Auto (after 10m idle)").tag("auto")
@@ -752,7 +762,7 @@ struct RoutingPane: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Color.primary.opacity(0.07), in: Capsule())
-                        .help("Persisted across restarts for running sessions (agents can inspect via `reflex gate log`)")
+                        .help("Persisted across restarts for running sessions (agents can inspect via `reflex permissions`)")
                 } else if !allRecent.isEmpty {
                     Text("\(allRecent.count)")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
@@ -771,7 +781,7 @@ struct RoutingPane: View {
                             .background((deferredOnly ? Tone.route : Color.primary).opacity(deferredOnly ? 0.14 : 0.06), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Show only deferred and blocked decisions (CLI: `reflex gate deferred`)")
+                    .help("Show only deferred and blocked decisions (CLI: `reflex permissions deferred`)")
                 }
                 Spacer()
                 Button {
@@ -788,7 +798,7 @@ struct RoutingPane: View {
             if recent.isEmpty {
                 Text(deferredOnly
                      ? "No deferred or blocked decisions in the recent log."
-                     : "No permission prompts evaluated yet. Decisions appear here live and persist for running sessions (`reflex gate log`).")
+                     : "No permission prompts evaluated yet. Decisions appear here live and persist for running sessions (`reflex permissions`).")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             } else {

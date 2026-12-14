@@ -904,8 +904,17 @@
       this._emitRender()
     }
 
-    _trackRowShift(screen, state) {
+    _trackRowShift(screen, state, live = null) {
       if (!state) return false
+      // The top rule and previous line can move up while the insertion
+      // point stays put. Follow a verified editor cursor before matching rows.
+      if (live && Math.abs(live.row - state.row) <= 4 && live.row >= 0 && live.row < screen.rows &&
+          rowHasPromptContext(screen, live.row, !screen.isAlternate)) {
+        if (live.col < state.col) return false // reflow invalidated the horizontal span
+        if (screen.getRowText(live.row).slice(state.prefixStart, state.col) !== state.prefixBeforeCol) return false
+        state.row = live.row
+        return true
+      }
       if (state.prefixBeforeCol) {
         const curPrefix = screen.getRowText(state.row).slice(state.prefixStart, state.col)
         if (curPrefix === state.prefixBeforeCol) return true
@@ -956,11 +965,11 @@
       }
     }
 
-    _trackPromptRowShift(screen) {
+    _trackPromptRowShift(screen, live) {
       const a = this.anchor
       if (!a) return false
       const oldRow = a.row
-      if (!this._trackRowShift(screen, a)) return false
+      if (!this._trackRowShift(screen, a, live)) return false
       if (a.row !== oldRow && this.recentlyPopped.length > 0) {
         for (const p of this.recentlyPopped) {
           if (p.row === oldRow) p.row = a.row
@@ -995,7 +1004,9 @@
         return
       }
 
-      if (!this._trackPromptRowShift(screen)) {
+      const oldRow = this.anchor.row
+      const liveCursor = locateLiveCursor(screen, oldRow, this.anchor.wasFakeCursor)
+      if (!this._trackPromptRowShift(screen, liveCursor)) {
         this._clearPrediction(false)
         this.suspended = false
         return
@@ -1008,7 +1019,6 @@
         return
       }
 
-      const liveCursor = locateLiveCursor(screen, a.row, a.wasFakeCursor)
       this._prunePopped(now)
 
       // Determine how many leading pending chars are confirmed in the live buffer.
@@ -1112,6 +1122,8 @@
         isCellMuted(headCell) === headOrig.isMuted &&
         !!headCell?.isInverse === headOrig.isInverse
 
+      // Layout-only frames need a render even without a confirmed character.
+      if (a.row !== oldRow) this._emitRender()
       if (headUnchanged) {
         // Unrelated redraw (spinner/timer/status line) — keep prediction steady!
         return

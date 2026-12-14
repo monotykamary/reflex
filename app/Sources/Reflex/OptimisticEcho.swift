@@ -488,7 +488,7 @@ final class OptimisticEchoEngine {
         if !screen.cursorHidden && !preferFake {
             return (screen.cursorY, screen.cursorX)
         }
-        for dr in [0, -1, 1, -2, 2] {
+        for dr in [0, -1, 1, -2, 2, -3, 3, -4, 4] {
             let r = preferredRow + dr
             guard r >= 0, r < screen.rows else { continue }
             if let found = findIsolatedCursorCol(screen, row: r) {
@@ -684,8 +684,19 @@ final class OptimisticEchoEngine {
         }
     }
 
-    private func trackPromptRowShift(_ screen: EchoScreen) -> Bool {
+    private func trackPromptRowShift(_ screen: EchoScreen, live: (row: Int, col: Int)?) -> Bool {
         guard var a = anchor else { return false }
+        // Bottom-pinned editors grow upward. The old prefix or top rule can
+        // move independently of the insertion point, even at column zero.
+        if let live, abs(live.row - a.row) <= 4, live.row >= 0, live.row < screen.rows,
+           Self.rowHasPromptContext(screen, row: live.row, allowShellHash: !screen.isAlternate) {
+            guard live.col >= a.col else { return false } // wrapped, wait for a fresh anchor
+            let prefix = Self.slicePrefix(screen.rowText(live.row), start: a.prefixStart, end: a.col)
+            guard prefix == a.prefixBeforeCol else { return false }
+            a.row = live.row
+            anchor = a
+            return true
+        }
         if !a.prefixBeforeCol.isEmpty {
             let cur = Self.slicePrefix(screen.rowText(a.row), start: a.prefixStart, end: a.col)
             if cur == a.prefixBeforeCol { return true }
@@ -741,13 +752,22 @@ final class OptimisticEchoEngine {
             return
         }
 
-        guard trackPromptRowShift(screen), var a = anchor else {
+        guard let old = anchor else { return }
+        let liveCursor = Self.locateLiveCursor(screen, preferredRow: old.row, preferFake: old.wasFakeCursor)
+        guard trackPromptRowShift(screen, live: liveCursor), var a = anchor,
+              !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
             clearPrediction()
             suspended = false
             return
         }
 
-        let liveCursor = Self.locateLiveCursor(screen, preferredRow: a.row, preferFake: a.wasFakeCursor)
+        // A layout-only frame can move the editor before any input echoes.
+        // Repaint surviving predictions even when zero characters confirmed.
+        defer {
+            if old.row != a.row, let current = anchor, current.col == old.col {
+                onRender(overlayState)
+            }
+        }
         recentlyPopped.removeAll { (now - $0.at) > Self.poppedTtlMs }
 
         func charConfirmedAt(_ idx: Int) -> Bool {
@@ -823,7 +843,8 @@ final class OptimisticEchoEngine {
             return
         }
 
-        if headCell.ch == " ", let orig = headOrig, orig.ch != " ", orig.isMuted {
+        if headCell.ch == " ", let orig = headOrig, (orig.ch == " " || orig.isMuted),
+           liveCursor.map({ $0.row == a.row && $0.col >= a.col }) ?? true {
             return
         }
 

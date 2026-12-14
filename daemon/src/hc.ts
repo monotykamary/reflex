@@ -17,6 +17,7 @@ import {existsSync} from 'node:fs'
 import {readText, unixCall} from './host.ts'
 import * as Js from './js.ts'
 import type {J, Res} from './js.ts'
+import type {Child} from './child-events.ts'
 import type {Agent, Status} from './model.ts'
 import {readStatus} from './model.ts'
 import {drop, isEmpty, orElse, readU32, reverse, take, trim} from './str.ts'
@@ -139,7 +140,7 @@ export function agentOf(t: J): Agent {
 // now (their terminals are left out, not gone: keep them a while), and every
 // machine configured on the core with its connection state.
 export type MachineStatus = {name: string; state: string; host?: string; temporary?: boolean}
-export type Listed = {agents: Agent[]; down: string[]; machines: MachineStatus[]}
+export type Listed = {children: Child[]; agents: Agent[]; down: string[]; machines: MachineStatus[]}
 
 const machinesOf = (xs: J[]): MachineStatus[] =>
   xs
@@ -260,15 +261,31 @@ async function fillSessions(xs: J[], sock: string, home: string): Promise<Agent[
   return out
 }
 
+export function childOf(t: J): Child[] {
+  const parent = Js.textAt(t, 'parent')
+  if (!parent || label(t, 'reflex.feed') !== '1' || Js.asBool(Js.get(t, 'notify')) !== false) return []
+  const code = Js.textAt(t, 'exit_code')
+  const signal = Js.textAt(t, 'signal')
+  const exit = code ? 'with code ' + code : signal ? 'on signal ' + signal : '(code unavailable)'
+  return [{
+    pane: Js.textAt(t, 'address'), name: Js.textAt(t, 'name'), parent,
+    created: Js.textAt(t, 'created_ms'), stop: Js.textAt(t, 'stop'),
+    kind: Js.textOf(Js.path(['status', 'kind'], t)),
+    message: Js.textOf(Js.path(['status', 'msg'], t)),
+    ...(finished(t) ? {exit} : {}),
+  }]
+}
+
 // Every agent the core runs, this Mac's and its connected machines' alike.
 // (8 s: the list waits on each machine, and one busy sandbox can take a few
 // seconds; failing it would count the whole core as unreachable.)
 export async function listAgents(sock: string, home: string): Promise<Res<Listed>> {
-  const r = await call(sock, 'terminal.list', '{}', 8000)
+  const r = await call(sock, 'terminal.list', '{"all":true}', 8000)
   if (!r.ok) return r
-  const agents = await fillSessions(Js.asList(Js.get(r.v, 'terminals')), sock, home)
+  const terminals = Js.asList(Js.get(r.v, 'terminals'))
+  const agents = await fillSessions(terminals.filter(t => !finished(t)), sock, home)
   const rawMachines = Js.asList(Js.get(r.v, 'machines'))
-  return Js.done({agents, down: downOf(rawMachines), machines: machinesOf(rawMachines)})
+  return Js.done({agents, children: terminals.flatMap(childOf), down: downOf(rawMachines), machines: machinesOf(rawMachines)})
 }
 
 const LOST = ['stopped_by_restart', 'server_stop', 'holder_lost', 'host_shutdown', 'signaled']

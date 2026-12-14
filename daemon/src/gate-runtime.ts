@@ -87,6 +87,7 @@ export type GateHost = {
   prompt: (pane: string, text: string) => Promise<boolean>
   postNote: (pane: string, agent: string, title: string, body: string) => void
   postReceipt: (label: string, ok: boolean, detail: string) => void
+  onDecision?: (pane: string, verdict: GateVerdict) => void
   republish?: () => void
   hookApproveFallbackMs?: number
 }
@@ -1693,6 +1694,7 @@ export class GateRuntime {
       jevMs: ev.jevMs,
     })
 
+    if (!this.cfg.shadow) this.host.onDecision?.(pane, ev.verdict)
     const label = `${harness} · ${Core.baseName(cwd) || pane || 'session'}`
     if (this.cfg.shadow && ev.rawVerdict !== 'ask') {
       this.host.postReceipt(`jev shadow (${ev.rawVerdict}) · ${clip(ev.command, 44)}`, true, ev.reason)

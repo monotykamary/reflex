@@ -1314,7 +1314,7 @@ private struct TrustSection: View {
             } label: {
                 Label("Move itself", systemImage: "shippingbox")
             }
-            .help("reflex move self: its window shows Move and Not Now. Pressing the box button in its window is your OK by itself.")
+            .help("reflex move: its window shows Move and Not Now. Pressing the box button in its window is your OK by itself.")
             Picker(selection: $s.fileApproval) {
                 Text("Ask every time").tag("ask")
                 Text("Allow for sandboxes Reflex made").tag("made")
@@ -1322,7 +1322,7 @@ private struct TrustSection: View {
             } label: {
                 Label("Take files from this Mac", systemImage: "tray.and.arrow.down")
             }
-            .help("reflex home fetch and ls: its window shows Send and Not Now. Files go to the same ~ path there.")
+            .help("reflex files fetch home and ls: its window shows Send and Not Now. Files go to the same ~ path there.")
             Picker(selection: $s.runApproval) {
                 Text("Ask every time").tag("ask")
                 Text("Allow from my Macs").tag("macs")
@@ -1330,7 +1330,7 @@ private struct TrustSection: View {
             } label: {
                 Label("Run commands on this Mac", systemImage: "terminal")
             }
-            .help("reflex home run: its window shows the command with Run and Not Now; its output and exit code go back. Always allow includes boat sandboxes: an agent there runs commands here without asking, so what it read (a web page, a repo) could steer what runs on this Mac.")
+            .help("reflex exec home: its window shows the command with Run and Not Now; its output and exit code go back. Always allow includes boat sandboxes: an agent there runs commands here without asking, so what it read (a web page, a repo) could steer what runs on this Mac.")
         } header: {
             Text("What sessions elsewhere may do")
         } footer: {

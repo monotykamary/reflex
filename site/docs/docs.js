@@ -5,7 +5,7 @@
     { group: "Start Here", step: "02", title: "Ask Bar & Routing", path: "/docs/routing/", desc: "jev-fabric, TypeSafe / Gemini / OpenAI / SubQ / OpenRouter / Vercel, /resume, @machine." },
     { group: "Start Here", step: "03", title: "For You Feed & Comments", path: "/docs/feed/", desc: "Reels-style feed, Stories autoplay, Hide HUD, slide comments, reflex post & phone doc reader." },
     { group: "Safety & Fleet", step: "04", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
-    { group: "Safety & Fleet", step: "05", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex home." },
+    { group: "Safety & Fleet", step: "05", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, Full Disk Access, session moves, reflex files." },
     { group: "Safety & Fleet", step: "06", title: "Reflex Link", path: "/docs/reflex-link/", desc: "Pair machines, test direct QUIC connections, and understand SSH fallback, terminal recovery and v6 compression." },
     { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
     { group: "Safety & Fleet", step: "08", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },

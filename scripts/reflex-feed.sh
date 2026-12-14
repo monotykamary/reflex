@@ -9,7 +9,7 @@
 #   reflex post <title> [--body TEXT|-] [--kind decision|review|blocker|discovery|update|question]
 #                       [--for TARGET]... [--option LABEL]... [--media PATH]...
 #                       [--tag TAG]... [--thread ID] [--supersedes ID] [--json]
-#   reflex feed [--peek] [--urgent] [--all] [--user] [--project NAME] [--limit N] [--json]
+#   reflex feed [--children] [--peek] [--urgent] [--all] [--user] [--project NAME] [--limit N] [--json]
 #   reflex feed show <id> [--json]
 #   reflex feed reply <id> <text> [--choice KEY] [--keep-open] [--json]
 #   reflex feed resolve <id> [--note TEXT] [--json]
@@ -46,6 +46,7 @@ def usage():
         "Usage:\n"
         "  reflex post <title> [options]        Post an update, decision, review, or blocker to the shared board\n"
         "  reflex feed [options]                Read your personalized For You feed (pop-on-read for agents)\n"
+        "  reflex feed open <id>                Open or resume the author\n"
         "  reflex feed show <id> [--json]       Inspect a post, its media attachments, and full thread\n"
         "  reflex feed reply <id> <text>        Reply to a post (resolves by default for user replies)\n"
         "  reflex feed resolve <id> [--note T]  Mark a post resolved\n"
@@ -56,7 +57,7 @@ def usage():
         "Post options:\n"
         "  --body TEXT|-        Post body (use '-' to read from stdin)\n"
         "  --kind KIND          decision | review | blocker | discovery | update | question\n"
-        "  --for TARGET         Direct mention (repeatable: user, @pane, agent name, or all)\n"
+        "  --for TARGET         Direct mention (repeatable: parent, user, @pane, agent name, or all)\n"
         "  --option LABEL       Quick-reply choice (repeatable, up to 9)\n"
         "  --media PATH         Image, video, or artifact file path (repeatable; paths in body auto-detected too)\n"
         "  --tag TAG            Topic tag (repeatable)\n"
@@ -69,6 +70,8 @@ def usage():
         "Feed options:\n"
         "  --peek               Preview unread agent feed without marking items read\n"
         "  --urgent             Only urgent items\n"
+        "  --children           Browse child posts addressed to this terminal, including read posts\n"
+        "  --closed             Include resolved posts in history\n"
         "  --all                Show recent posts across all sessions, projects, and machines\n"
         "  --user               Show the human owner's For You feed\n"
         "  --project NAME       Filter by project folder name\n"
@@ -530,6 +533,8 @@ while i < len(args):
         peek = True
     elif a == "--urgent":
         urgent = True
+    elif a == "--children":
+        scope = "children"
     elif a == "--all":
         scope = "all"
     elif a == "--user":

@@ -80,6 +80,10 @@ export type FeedPost = {
   kind: FeedKind
   status: FeedPostStatus
   authorPane: string
+  // The address at post time survives child exit and is translated on peers.
+  parentPane?: string
+  parentNotified?: boolean
+  parentRead?: boolean
   authorName: string
   authorKind: string
   authorProfile?: string
@@ -159,6 +163,8 @@ type AgentFeedRecord = {
   delivery: AgentDeliveryState
   brief: string
   seeded: boolean
+  nudgeSending?: boolean
+  nudgeRetryAt?: number
   lastNudgeAt: number
   lastSeenAliveAt: number
   lastExplicitPostAt: number
@@ -168,6 +174,7 @@ type AgentFeedRecord = {
 
 type PersistedFeed = {
   version: 1
+  childExits?: string[]
   nextSeq: number
   posts: FeedPost[]
   prefs: FeedPrefs
@@ -221,6 +228,7 @@ export type CreatePostInput = {
   body?: string
   kind?: string
   source?: 'explicit' | 'passive' | 'gate'
+  parentPane?: string
   authorPane?: string
   authorName?: string
   authorKind?: string
@@ -532,6 +540,9 @@ export class FeedRuntime {
   private inFlightResumes = new Map<string, Promise<ResumePostSessionResult>>()
   private recentlyResumedPanes = new Map<string, {at: number; session: string; machine: string}>()
   private agentAutoResumesByPost = new Map<string, number[]>()
+  // terminal.list(all) retains finished children longer than feed history.
+  readonly childExits = new Set<string>()
+  private peerAliases = new Map<string, string>()
   private selfAliases = new Set<string>()
   private pendingPersist: ReturnType<typeof setTimeout> | null = null
   private pendingPeerSync: ReturnType<typeof setTimeout> | null = null
@@ -578,6 +589,7 @@ export class FeedRuntime {
       if (typeof raw.nextSeq === 'number' && Number.isFinite(raw.nextSeq) && raw.nextSeq >= 1) {
         this.nextSeq = Math.floor(raw.nextSeq)
       }
+      if (Array.isArray(raw.childExits)) for (const key of raw.childExits) this.childExits.add(key)
       if (Array.isArray(raw.posts)) {
         this.posts = raw.posts.slice(0, FP.MAX_FEED_POSTS)
         for (const p of this.posts) {
@@ -614,6 +626,7 @@ export class FeedRuntime {
       const tmp = `${this.storePath}.tmp-${process.pid}`
       const payload: PersistedFeed = {
         version: 1,
+        childExits: [...this.childExits],
         nextSeq: this.nextSeq,
         posts: this.posts.slice(0, FP.MAX_FEED_POSTS),
         prefs: this.prefs,
@@ -705,6 +718,10 @@ export class FeedRuntime {
     const pane = typeof req.pane === 'string' ? req.pane.trim() : ''
     switch (op) {
       case 'post': {
+        const mentions = Array.isArray(req.mentions) ? req.mentions.map(String) : []
+        if (mentions.some(m => m.trim().toLowerCase() === 'parent') && !this.host.agents().find(a => a.pane === pane)?.parent) {
+          return {ok: false, error: 'No parent terminal found for this agent'}
+        }
         const post = await this.createPost({
           title: String(req.title ?? ''),
           body: typeof req.body === 'string' ? req.body : '',
@@ -722,7 +739,7 @@ export class FeedRuntime {
                 : undefined,
           cwd: typeof req.cwd === 'string' ? req.cwd : undefined,
           machine: typeof req.machine === 'string' ? req.machine : undefined,
-          mentions: Array.isArray(req.mentions) ? req.mentions.map(String) : undefined,
+          mentions,
           tags: Array.isArray(req.tags) ? req.tags.map(String) : undefined,
           media: Array.isArray(req.media) ? req.media.map(String) : undefined,
           options: Array.isArray(req.options) ? (req.options as CreatePostInput['options']) : undefined,
@@ -737,6 +754,10 @@ export class FeedRuntime {
         const urgentOnly = Boolean(req.urgentOnly)
         const limit = typeof req.limit === 'number' && req.limit > 0 ? Math.min(50, Math.floor(req.limit)) : 12
         const project = typeof req.project === 'string' ? req.project.trim() : ''
+        if (scope === 'children') {
+          if (!pane) return {ok: false, error: '--children needs a parent terminal'}
+          return {ok: true, ...this.allPostsSnapshot({limit, project, parentPane: pane, includeClosed: Boolean(req.includeClosed)})}
+        }
         if (scope === 'all') {
           return {ok: true, ...this.allPostsSnapshot({limit, project, includeClosed: Boolean(req.includeClosed)})}
         }
@@ -900,10 +921,11 @@ export class FeedRuntime {
     }
   }
 
-  allPostsSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean} = {}) {
+  allPostsSnapshot(opts: {parentPane?: string; limit?: number; project?: string; includeClosed?: boolean} = {}) {
     const limit = opts.limit ?? 50
     const proj = (opts.project ?? '').toLowerCase()
     const list = this.posts
+      .filter(p => !opts.parentPane || p.parentPane === opts.parentPane)
       .filter((p) => (opts.includeClosed || p.status === 'open') && (!proj || p.project.toLowerCase() === proj))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, limit)
@@ -937,6 +959,7 @@ export class FeedRuntime {
     const title = rawTitle || summarizeTurnTitle(body, project, kind, [])
     const combinedText = `${title}\n${body}`
     const mentions = normalizeMentions(input.mentions, combinedText)
+    const parentPane = input.parentPane || (input.mentions?.some(m => m.trim().toLowerCase() === 'parent') ? authorAgent?.parent : '')
     const tags = [...new Set((input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))]
     const rawMedia = FP.extractMediaPaths(combinedText, cwd, machine, input.media ?? [], this.host.home)
     const media = filterExtractedMedia(rawMedia, input.media ?? [], cwd, machine, this.host.home)
@@ -983,6 +1006,7 @@ export class FeedRuntime {
       kind,
       status: 'open',
       authorPane,
+      ...(parentPane ? {parentPane} : {}),
       authorName,
       authorKind,
       ...(authorProfile ? {authorProfile} : {}),
@@ -1931,11 +1955,13 @@ export class FeedRuntime {
       }
       return 'none'
     }
+    if (post.parentPane === subscriberId) return 'direct'
     const lowId = subscriberId.toLowerCase()
     const hasMachinePrefix = lowId.includes('/')
     const bareId = hasMachinePrefix ? lowId.slice(lowId.indexOf('/') + 1) : lowId
     const lowName = (agent?.name ?? '').toLowerCase()
     for (const m of post.mentions) {
+      if (post.parentPane && m === 'parent') continue
       if (m === lowId) return 'direct'
       if (lowName && m === lowName) return 'direct'
       if (m.includes('/')) {
@@ -2027,6 +2053,7 @@ export class FeedRuntime {
   ) {
     const isAuthor = subId === 'user' ? post.authorPane === '' && post.authorKind === 'user' : post.authorPane === subId
     const explicit = this.explicitTargetFor(post, subId, agent)
+    if (post.parentPane && explicit === 'none') return
     // Heuristic scores never promote non-direct agent subscriptions to urgent (prevents nudge spam).
     const effectiveTier: FeedUrgency =
       subId !== 'user' && explicit !== 'direct' && score.source === 'heuristic' && score.tier === 'urgent'
@@ -2082,6 +2109,10 @@ export class FeedRuntime {
   }
 
   private applyDeterministicAndHeuristicRouting(post: FeedPost, agents: readonly Agent[], preserveUserScore = false) {
+    // A short-lived child may finish before its parent enters the agent list.
+    if (post.parentPane && !post.parentRead && !agents.some(a => a.pane === post.parentPane)) {
+      this.enqueueForAgent(post.parentPane, post, 20000, 'urgent', 'child', !post.parentNotified)
+    }
     const view = this.postView(post)
     if (!preserveUserScore || !post.userReason) {
       const userSub = this.userProfile()
@@ -2275,6 +2306,10 @@ export class FeedRuntime {
       for (const {entry, post} of popped) {
         rec.queue.delete(entry.postId)
         rec.seen.add(entry.postId)
+        if (post.parentPane === pane) {
+          post.parentRead = true
+          markedDelivered = true
+        }
         for (const [replyId, pending] of rec.pendingReplies) {
           if (pending.postId !== entry.postId) continue
           rec.pendingReplies.delete(replyId)
@@ -2436,24 +2471,9 @@ export class FeedRuntime {
           ? this.flushPendingReplies(a, rec)
           : false
 
-      // 4. Idle nudge delivery for non-reply urgent posts (owned panes only; never interrupts mid-turn;
-      //    strictly rate-limited; prunes closed posts first and never nudges twice for the same post).
-      if (!flushedDirectReply && Core.isReady(a.status) && rec.queue.size > 0 && rec.delivery.pendingHint && FP.canDeliverNudge(rec.delivery)) {
-        this.pruneClosedQueueEntries(rec)
-        const owns = this.ownsPane(a.pane)
-        const hasNudgeableUrgent = [...rec.queue.values()].some((e) => {
-          const p = this.findPost(e.postId)
-          return FP.decideDistributedNudge({
-            ownsPane: owns,
-            isOpen: p?.status === 'open' || Boolean(e.followUpReply),
-            isExplicitPost: p?.source === 'explicit' || Boolean(e.followUpReply),
-            isAlreadyNudged: rec.nudged.has(e.postId),
-            isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
-          })
-        })
-        if (hasNudgeableUrgent && now - rec.lastNudgeAt >= URGENT_NUDGE_COOLDOWN_MS) {
-          this.deliverIdleNudge(a, rec)
-        }
+      // The same idle wake-up carries child events and discovery posts.
+      if (!flushedDirectReply && Core.isReady(a.status) && rec.queue.size > 0 && this.ownsPane(a.pane)) {
+        this.deliverIdleNudge(a, rec)
       }
     }
 
@@ -2476,13 +2496,17 @@ export class FeedRuntime {
   }
 
   private seedNewAgent(a: Agent) {
-    // Seed new/restarted agents quietly with recent explicit open posts only (never trigger PTY nudges on startup).
+    // Restore unread direct child events. Ordinary discovery seeds stay quiet.
     const openRecent = this.posts
       .filter((p) => p.status === 'open' && p.source === 'explicit' && p.authorPane !== a.pane)
-      .slice(0, MAX_SEED_POSTS)
+      .filter((p, index) => index < MAX_SEED_POSTS || p.parentPane === a.pane)
     if (openRecent.length === 0) return
     const sub = this.subscriberProfileForAgent(a)
     for (const p of openRecent) {
+      if (p.parentPane === a.pane) {
+        if (!p.parentRead) this.enqueueForAgent(a.pane, p, 20000, 'urgent', 'child', !p.parentNotified)
+        continue
+      }
       const explicit = this.explicitTargetFor(p, a.pane, a)
       const score = scorePostHeuristic(this.postView(p), sub)
       if (explicit !== 'none' || score.tier !== 'ignore') {
@@ -2492,30 +2516,44 @@ export class FeedRuntime {
   }
 
   private deliverIdleNudge(a: Agent, rec: AgentFeedRecord) {
+    if (rec.nudgeSending || (rec.nudgeRetryAt ?? 0) > this.now()) return
     this.pruneClosedQueueEntries(rec)
-    const owns = this.ownsPane(a.pane)
-    const urgentEntries = [...rec.queue.values()]
-      .filter((e) => {
-        const p = this.findPost(e.postId)
-        return FP.decideDistributedNudge({
-          ownsPane: owns,
-          isOpen: p?.status === 'open' || Boolean(e.followUpReply),
-          isExplicitPost: p?.source === 'explicit' || Boolean(e.followUpReply),
-          isAlreadyNudged: rec.nudged.has(e.postId),
-          isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
-        })
-      })
-      .sort((x, y) => y.scoreBp - x.scoreBp)
-    if (urgentEntries.length === 0) return
-    const topEntry = urgentEntries[0]!
-    const topPost = this.findPost(topEntry.postId)
-    if (!topPost || (topPost.status !== 'open' && !topEntry.followUpReply)) return
-    rec.delivery = FP.stepAgentDelivery(rec.delivery, 'idle_nudge')
-    rec.lastNudgeAt = this.now()
-    for (const e of urgentEntries) rec.nudged.add(e.postId)
-    const headline = ` — "${topPost.title.slice(0, 72)}"`
-    const line = `[reflex feed: ${urgentEntries.length} urgent update${urgentEntries.length === 1 ? '' : 's'}${headline}. Run \`reflex feed\` to read.]`
-    void this.host.prompt(a.pane, line).catch(() => {})
+    const discoveryDue = rec.delivery.pendingHint && FP.canDeliverNudge(rec.delivery) &&
+      this.now() - rec.lastNudgeAt >= URGENT_NUDGE_COOLDOWN_MS
+    const posts: FeedPost[] = []
+    for (const e of rec.queue.values()) {
+      const post = this.findPost(e.postId)
+      if (!post) continue
+      // A hook hint or a recent discovery nudge must never swallow a child event.
+      const child = post.parentPane === a.pane && !e.followUpReply
+      if (child ? post.parentNotified || post.parentRead : !discoveryDue) continue
+      if (FP.decideDistributedNudge({
+        ownsPane: true, // checked once per agent in onPolled
+        isOpen: post.status === 'open' || Boolean(e.followUpReply),
+        isExplicitPost: post.source === 'explicit' || Boolean(e.followUpReply),
+        isAlreadyNudged: rec.nudged.has(post.id),
+        isActionableUrgent: e.urgency === 'urgent' && e.nudgeable,
+      })) posts.push(post)
+    }
+    if (!posts.length) return
+    const kind = posts.every(p => p.parentPane === a.pane) ? 'child' : 'urgent'
+    const preview = posts.slice(0, 3).map(p => p.title.replace(/[\r\n]/g, ' ').slice(0, 100)).join(' · ')
+    const line = `[reflex feed: ${posts.length} ${kind} update${posts.length === 1 ? '' : 's'} — ${preview}. Run \`reflex feed\` to read.]`
+    rec.nudgeSending = true
+    void this.host.prompt(a.pane, line).catch(() => false).then(ok => {
+      rec.nudgeSending = false
+      if (!ok) {
+        rec.nudgeRetryAt = this.now() + 5000
+        return
+      }
+      rec.delivery = FP.stepAgentDelivery(rec.delivery, 'idle_nudge')
+      rec.lastNudgeAt = this.now()
+      for (const post of posts) {
+        rec.nudged.add(post.id)
+        if (post.parentPane === a.pane) post.parentNotified = true
+      }
+      if (posts.some(p => p.parentPane === a.pane)) this.schedulePersist()
+    })
   }
 
   // ---------------------------------------------------------------------------
@@ -2529,7 +2567,7 @@ export class FeedRuntime {
     for (const p of this.host.peers?.() ?? []) {
       if (normalizeHost(p.host) === h || normalizeHost(p.name) === h) return p.name
     }
-    return fallbackPeerName
+    return this.peerAliases.get(h) ?? fallbackPeerName
   }
 
   private translateMachineTag(machineTag: string, postOriginHost: string, peerName: string, peerHost: string): string {
@@ -2537,9 +2575,7 @@ export class FeedRuntime {
     if (!clean) {
       return this.resolveHostToLocalMachine(postOriginHost || peerHost, peerName)
     }
-    const low = normalizeHost(clean)
-    if (this.selfAliases.has(low)) return ''
-    return clean
+    return this.resolveHostToLocalMachine(clean, clean)
   }
 
   private translatePaneTag(pane: string, postOriginHost: string, peerName: string, peerHost: string): string {
@@ -2552,8 +2588,8 @@ export class FeedRuntime {
     }
     const pref = clean.slice(0, slash)
     const bare = clean.slice(slash + 1)
-    if (this.selfAliases.has(normalizeHost(pref))) return bare
-    return clean
+    const machine = this.resolveHostToLocalMachine(pref, pref)
+    return machine ? machine + '/' + bare : bare
   }
 
   private translatePostFromPeer(raw: FeedPost, peerName: string, peerHost: string): FeedPost {
@@ -2587,6 +2623,7 @@ export class FeedRuntime {
       originHost: originHost || undefined,
       machine,
       authorPane,
+      ...(raw.parentPane ? {parentPane: this.translatePaneTag(raw.parentPane, originHost, peerName, peerHost)} : {}),
       media,
       replies,
       options: Array.isArray(raw.options) ? raw.options : [],
@@ -2719,6 +2756,25 @@ export class FeedRuntime {
       peerHost
 
     let changed = false
+    // An incoming push may arrive before our first pull identifies the peer
+    // by its local hc name. Repair cached addresses even at equal revisions.
+    if (peerHost && payload.fromName && this.peerAliases.get(peerHost) !== peerName) {
+      this.peerAliases.set(peerHost, peerName)
+      for (const post of this.posts) {
+        if (post.parentPane && normalizeHost(paneMachine(post.parentPane)) === peerHost) {
+          post.parentPane = peerName + post.parentPane.slice(post.parentPane.indexOf('/'))
+          changed = true
+        }
+        if (normalizeHost(post.machine) === peerHost && post.machine !== peerName) {
+          post.machine = peerName
+          changed = true
+        }
+        if (normalizeHost(paneMachine(post.authorPane)) === peerHost && !post.authorPane.startsWith(peerName + '/')) {
+          post.authorPane = peerName + post.authorPane.slice(post.authorPane.indexOf('/'))
+          changed = true
+        }
+      }
+    }
     let added = 0
     let updated = 0
     let closed = 0

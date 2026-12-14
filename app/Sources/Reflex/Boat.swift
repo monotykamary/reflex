@@ -76,13 +76,13 @@ enum Boat {
         "Use the reflex skill to rebuild my \(p.rawValue) template\(flag(p)) (changed here: \(changed.joined(separator: ", "))), then move this session to \(p.rawValue), with everything this work needs."
     }
     /// (instabox is the skill's default; boat is named.)
-    private static func flag(_ p: Sandbox) -> String { p == .instabox ? "" : " (--provider \(p.rawValue) on reflex template and reflex machine new)" }
+    private static func flag(_ p: Sandbox) -> String { p == .instabox ? "" : " (--provider \(p.rawValue) on reflex setup template and reflex machine new)" }
     /// The window's button: only the agent knows what its work needs (other
     /// repositories, worktrees, files from Downloads), so it says, and Reflex
     /// copies them from wherever the agent is. The button was the OK.
     static func movePrompt(_ machine: String, made: Bool) -> String {
         let what = machine == here ? "this Mac, where Reflex runs" : made ? "a new \((Sandbox.of(machine) ?? .boat).noun) made from my template" : "my machine \(machine)"
-        return "Move this session to \(machine == here ? "here" : machine) (\(what)) with the reflex skill: work out everything this work needs besides this project, then reflex move self --to \(machine == here ? "here" : machine) PATH..."
+        return "Move this session to \(machine == here ? "here" : machine) (\(what)) with the reflex skill: work out everything this work needs besides this project, then reflex move --to \(machine == here ? "here" : machine) PATH..."
     }
 
     /// This Mac, as a place to move to (reflex's ".").
@@ -153,7 +153,7 @@ enum Boat {
         try await reflex(["list", path, "--from", from], timeout: 60)
     }
 
-    /// The answer to a request asked on `machine` (reflex home).
+    /// The answer to a request asked on `machine` (reflex files).
     /// Whether the session that asked still waits for the answer.
     static func asking(_ machine: String, _ id: String) async -> Bool {
         (try? await reflex(["bus", "alive", machine, id], timeout: 20)) != nil
@@ -338,7 +338,7 @@ final class BoatTemplate: ObservableObject {
         let changed: [String]
         if case .stale(_, let c) = state { changed = c } else { changed = [] }
         let home = NSHomeDirectory()
-        let named = provider == .instabox ? "" : " (--provider \(provider.rawValue) on reflex template and reflex machine new)"
+        let named = provider == .instabox ? "" : " (--provider \(provider.rawValue) on reflex setup template and reflex machine new)"
         let prompt = "Use the reflex skill to rebuild my \(provider.rawValue) template\(named)" + (changed.isEmpty ? "" : " (changed here since it was built: \(changed.joined(separator: ", ")))")
             + ". Don't move this session afterwards; tell me when the new template is saved."
         Boat.install()
@@ -349,7 +349,7 @@ final class BoatTemplate: ObservableObject {
     }
 }
 
-/// `reflex move self --to M`: an agent asking to be moved. Each waits for
+/// `reflex move --to M`: an agent asking to be moved. Each waits for
 /// your OK here, unless Settings → Machines approves it for you.
 @MainActor
 final class MoveRequests: ObservableObject {
