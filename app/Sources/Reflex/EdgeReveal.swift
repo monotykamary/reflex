@@ -103,6 +103,9 @@ final class EdgeReveal {
     /// streamed Mac desktop window), which `FullScreen.covered(_, me:)` skips.
     var ownFullScreen: () -> [CGRect] = { [] }
 
+    /// The status item is shared across displays, even when only one is covered.
+    var onCoverageChange: (Bool) -> Void = { _ in }
+
     /// Pure focus action for one rail tick: acquire keys on entering visible
     /// content, hold keys across gaps/deadzone/search shrink, and never fight
     /// an open popup menu or the Ask bar / inbox / desktops / pairing.
@@ -312,7 +315,9 @@ final class EdgeReveal {
         coveredAsking = false
         var merged = full
         for f in ownFullScreen() where !merged.contains(f) { merged.append(f) }
+        let wasEmpty = covered.isEmpty
         covered = NSScreen.screens.filter { merged.contains($0.frame) }
+        if wasEmpty != covered.isEmpty { onCoverageChange(!covered.isEmpty) }
         for w in windows() {
             let hidden = covered.contains { $0.frame.intersects(w.frame) }
             if (w.alphaValue == 0) != hidden { w.alphaValue = hidden ? 0 : 1 }
@@ -429,16 +434,21 @@ enum FullScreen {
     nonisolated private static func bounds(_ screens: [CGRect], me: pid_t) -> [CGRect] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let primary = screens.first?.height ?? 0
-        let rects: [CGRect] = list.compactMap { w in
-            guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) != me,
+        let candidates: [(CGRect, pid_t)] = list.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
                   (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
-            return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            return (CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0), pid)
         }
         return screens.filter { s in
             // (CoreGraphics measures from the top of the primary screen.)
             let f = CGRect(x: s.minX, y: primary - s.maxY, width: s.width, height: s.height)
-            return rects.contains { $0.minX <= f.minX + 1 && $0.minY <= f.minY + 1 && $0.maxX >= f.maxX - 1 && $0.maxY >= f.maxY - 1 }
+            return candidates.contains { rect, pid in
+                guard rect.insetBy(dx: -1, dy: -1).contains(f) else { return false }
+                // Cua Driver leaves a transparent, normal-layer window over the
+                // desktop with CGWindowAlpha == 1. Only skip its bounds match.
+                return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier != "com.trycua.driver"
+            }
         }
     }
 }

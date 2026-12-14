@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Settings.shared.$menuBar.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if !Settings.shared.menuBar { self.closeMenuPanel() }
+                if !self.usesMenuPanel { self.closeMenuPanel() }
                 self.configureStatusItem()
                 self.placeStrip()
             }
@@ -393,10 +393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureStatusItem()
     }
 
+    private var fullscreenMenu = false
+    private var usesMenuPanel: Bool { Settings.shared.menuBar || fullscreenMenu }
+
     /// At the edge, the icon is a menu. In menu bar mode a click opens the
     /// panel and a right-click (or ⌃-click) the menu.
     private func configureStatusItem() {
-        status?.menu = Settings.shared.menuBar ? nil : statusMenu
+        status?.menu = usesMenuPanel ? nil : statusMenu
         updateStatusTitle()
     }
 
@@ -406,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closeMenuPanel()
             status?.menu = statusMenu
             status?.button?.performClick(nil)
-            status?.menu = nil
+            configureStatusItem()
             return
         }
         toggleMenuPanel()
@@ -426,7 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let state = Store.shared.state
         let forYouCount = Store.shared.inboxBadgeCount
         NSApp.dockTile.badgeLabel = forYouCount > 0 ? "\(forYouCount)" : nil
-        guard Settings.shared.menuBar else {
+        guard usesMenuPanel else {
             button.title = forYouCount > 0 ? " \(forYouCount)" : ""
             return
         }
@@ -673,6 +676,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.onReveal = { Onboarding.shared.noteEdgeReveal() }
         edge.enabled = { !Settings.shared.menuBar }
         edge.windows = { [weak self] in [self?.tabWindow, self?.sliver, self?.strip, self?.side].compactMap { $0 } }
+        edge.onCoverageChange = { [weak self] covered in
+            guard let self else { return }
+            self.fullscreenMenu = covered
+            guard !Settings.shared.menuBar else { return }
+            if !covered { self.closeMenuPanel() }
+            self.configureStatusItem()
+        }
         edge.ownFullScreen = { DesktopStreamWindowController.fullScreenScreens() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
@@ -970,7 +980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Distance from the screen's right edge to the trailing edge of every
     /// rail-side card (Agents, Question, Inbox, Desktops, Pairing) so they all
     /// sit along the same vertical gutter.
-    private var sideGutter: CGFloat { Settings.shared.menuBar ? 16 : Rail.columnWidth + 12 }
+    private var sideGutter: CGFloat { usesMenuPanel ? 16 : Rail.columnWidth + 12 }
 
     /// The inbox's cards, at the top of its window.
     private func inboxRect() -> NSRect? {
