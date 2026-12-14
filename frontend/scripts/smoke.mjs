@@ -1,0 +1,227 @@
+// Run after the build with Playwright Chromium available.
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright-core'
+
+const errors = []
+const browser = await chromium.launch(
+  process.env.CHROME_PATH
+    ? {
+        executablePath: process.env.CHROME_PATH,
+        args: ['--disable-gpu'],
+      }
+    : {},
+)
+try {
+  const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})
+  page.setDefaultTimeout(5000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+  const inputs = []
+  let stateSocket
+  const state = {
+    herdr: true,
+    agents: [{pane: 'demo', kind: 'codex', title: 'Demo', cwd: '/demo', status: 'working'}],
+    inbox: [],
+    receipts: [],
+    feed: {rev: 1},
+  }
+  const post = (id, kind = 'video') => ({
+    id,
+    title: id,
+    body: 'Review',
+    kind: 'review',
+    status: 'open',
+    authorName: 'Demo',
+    machine: 'mini',
+    at: Date.now(),
+    media: [{kind, path: '/' + id + (kind === 'audio' ? '.mp3' : '.mp4')}],
+    options: [],
+    replies: [],
+  })
+  const first = post('first'),
+    second = post('second', 'audio'),
+    third = post('third')
+  let posts = [first, second]
+  const publish = (next) => {
+    posts = next
+    state.feed.rev++
+    stateSocket.send(JSON.stringify(state))
+  }
+  await page.addInitScript(() => {
+    const playing = (window.playing = new Set())
+    const proto = HTMLMediaElement.prototype
+    Object.defineProperty(proto, 'paused', {
+      get() {
+        return !playing.has(this)
+      },
+    })
+    proto.play = function () {
+      playing.add(this)
+      this.dispatchEvent(new Event('play'))
+      if (playing.size > 1) throw new Error('Overlapping playback')
+      return Promise.resolve()
+    }
+    proto.pause = function () {
+      if (playing.delete(this)) this.dispatchEvent(new Event('pause'))
+    }
+  })
+  await page.routeWebSocket('**/ws/**', (socket) => {
+    if (new URL(socket.url()).pathname === '/ws/state') stateSocket = socket
+    socket.onMessage((data) => {
+      const message = JSON.parse(data.toString())
+      if (message.type === 'input') inputs.push(message.data)
+    })
+  })
+  await page.route('https://reflex.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    // A relay without WebTransport responds with 204 to the upgrade probe.
+    if (path === '/ws/term' && route.request().method() === 'POST') return route.fulfill({status: 204})
+    if (path.startsWith('/api/')) {
+      if (path === '/api/desktops')
+        return route.fulfill({json: {ok: true, desktops: [{id: 'mini', name: 'Demo Mini', online: true, local: true}]}})
+      if (path === '/api/desktops/settings')
+        return route.fulfill({
+          json: {
+            ok: true,
+            settings: {
+              profile: 'sharp',
+              audioEnabled: true,
+              crf: 25,
+              showStats: true,
+              framerate: 60,
+              minKbps: 1000,
+              maxKbps: 8000,
+            },
+          },
+        })
+      if (path === '/api/feed')
+        return route.fulfill({
+          json: {ok: true, rev: state.feed.rev, forYou: posts, all: posts, resolved: [], open: posts.length},
+        })
+      if (path === '/api/media') return route.fulfill({status: 204})
+      return route.fulfill({json: path === '/api/state' ? state : {ok: true, posts: [], machines: [], desktops: []}})
+    }
+    const asset = path === '/' ? 'index.html' : path.slice(1)
+    const type = {
+      js: 'text/javascript',
+      css: 'text/css',
+      html: 'text/html',
+      woff2: 'font/woff2',
+      png: 'image/png',
+      json: 'application/json',
+    }
+    try {
+      const body = await readFile(new URL('../../web/' + asset, import.meta.url))
+      await route.fulfill({body, contentType: type[asset.split('.').pop()]})
+    } catch (error) {
+      console.log('Failed request', path, error.message)
+      await route.abort()
+    }
+  })
+  await page.goto('https://reflex.test/')
+  const tab = (name) => page.locator('#tabbar [data-tab="' + name + '"]')
+  await page.waitForSelector('.agent-row .working i')
+  await page.evaluate(() => {
+    window.spinner = document.querySelector('.agent-row .working i')
+  })
+  state.agents[0].title = 'Demo <progress>'
+  stateSocket.send(JSON.stringify(state))
+  await page.getByText('Demo <progress>', {exact: true}).waitFor()
+  assert.ok(await page.evaluate(() => window.spinner === document.querySelector('.agent-row .working i')))
+  await tab('feed').click()
+  const active = (id) =>
+    page.waitForFunction(
+      (id) => window.playing.size === 1 && [...window.playing][0].closest('.reel').dataset.reelId === id,
+      id,
+    )
+  await active('first')
+  await page.evaluate(() => {
+    window.oldVideo = document.querySelector('video')
+    const track = document.querySelector('#feedTrack')
+    track.dispatchEvent(new Event('touchstart'))
+    track.scrollTop = track.clientHeight
+  })
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  await page.locator('[data-audio-toggle]').click()
+  await active('second')
+  await page.evaluate(() => {
+    window.oldAudio = document.querySelector('audio')
+    window.topBefore = document.querySelector('#feedTrack').scrollTop
+  })
+  publish([third, {...second, title: 'Updated'}, first])
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
+  assert.deepEqual(await page.locator('.reel').evaluateAll((nodes) => nodes.map((n) => n.dataset.reelId)), [
+    'first',
+    'second',
+    'third',
+  ])
+  assert.ok(
+    await page.evaluate(
+      () =>
+        window.oldAudio === document.querySelector('audio') &&
+        document.querySelector('#feedTrack').scrollTop === window.topBefore,
+    ),
+  )
+  await page.evaluate(() => {
+    window.oldVideo.play()
+    window.oldVideo.dispatchEvent(new Event('ended'))
+  })
+  await active('second')
+  publish([third, first])
+  await active('third')
+  await page.evaluate(() => window.oldAudio.play())
+  await active('third')
+  await page.evaluate(() => {
+    window.retired = document.querySelector('[data-reel-id="third"] video')
+  })
+  publish([{...third, media: [{kind: 'video', path: '/new.mp4'}]}, first])
+  await page.waitForFunction(() => !window.retired.isConnected)
+  await page.evaluate(() => window.retired.play())
+  await active('third')
+  assert.ok(await page.evaluate(() => window.retired.paused))
+  await page.locator('[data-feed-back]').click()
+  await page.waitForFunction(() => !window.playing.size)
+  await tab('desktops').click()
+  await page.locator('[data-stream-ro="mini"]').waitFor()
+  await page.locator('[data-ds-adv-toggle]').click()
+  assert.equal(await page.locator('[data-ds-num="crf"]').inputValue(), '25')
+  await tab('settings').click()
+  await page.locator('[data-toggle-dynamic-zones]').click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('reflex.dynamicZones')), '0')
+  await tab('agents').click()
+  await page.locator('[data-open="demo"]').first().click()
+  await page.locator('#sKbdBtn').click()
+  await page.waitForSelector('.rkbd-key')
+  assert.equal(await page.locator('.rkbd-key').count(), 42)
+  await page.locator('[data-key-id="3-0"]').tap()
+  assert.equal(await page.locator('[data-key-id="1-0"] .main').textContent(), 'Q')
+  await page.locator('[data-key-id="1-0"]').tap()
+  assert.equal(await page.locator('[data-key-id="1-0"] .main').textContent(), 'q')
+  const alt = await page.locator('[data-key-id="4-1"]').boundingBox()
+  const x = alt.x + alt.width / 2
+  const y = alt.y + alt.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 21, y + 21)
+  await page.mouse.up()
+  await page.locator('#kbdSheet [data-kbd-scale="tall"]').click()
+  await page.waitForSelector('.rkbd[data-scale="tall"]')
+  await page.locator('#kbdSheet [data-toggle-dynamic-zones]').click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('reflex.dynamicZones')), '1')
+  await page.locator('#kbdSheetClose').click()
+  await page.locator('#sKbdBtn').click()
+  await page.waitForSelector('.rkbd-key', {state: 'detached'})
+  await page.locator('#sBack').click()
+  await tab('settings').click()
+  await page.locator('[data-signout]').click()
+  await page.getByText('Pair with your Mac', {exact: true}).waitFor()
+  assert.deepEqual(inputs, ['Q'])
+  assert.deepEqual(errors, [])
+  console.log('Chromium mobile hydration, navigation, preferences, terminal, Code Keys and sign-out passed')
+} finally {
+  console.log('Page errors', errors)
+  await browser.close()
+}

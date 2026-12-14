@@ -85,6 +85,22 @@ afterEach(() => {
   }
 })
 
+// These VM tests use lightweight DOM stubs. Exercise React hydration separately.
+// Bun loads the browser-side renderer with its own JSX/DOM tsconfig.
+const {renderHeadless} = require('../../frontend/tests/headless.tsx')
+function withControllerViews(code: string,ctx:any) {
+  ctx.renderHeadless=renderHeadless
+  return code + `
+startReflex({
+    navigation(snapshot) { window.navigationSnapshot = snapshot },
+    toast(message) {window.lastNotification=message},
+    setList(el,markup){el.innerHTML=markup},
+    page(screen) { renderHeadless(document.getElementById('shell'),screen) },
+    preferences() {},
+    createKeyboard(options) { return window.ReflexKeyboard.create(null, options) },
+  })`
+}
+
 describe('size-ownership flicker prevention', () => {
   test('Mac open -> Phone open -> Phone takes -> Mac query reply & sub-cell jitter never steal back', () => {
     let s = {...EMPTY_SIZE_OWNERSHIP}
@@ -1009,7 +1025,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 30))
     expect(docEl.dataset.posture).toBe('desktop')
     const shellHtml = els.get('shell')!.innerHTML as string
@@ -1200,14 +1216,13 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 40))
 
     // Badge shows 1 open feed item and #feed hash activates TikTok/Reels fullscreen For You view (mobile tabbar hidden!)
-    expect(els.get('tabFeedBadge')!.hidden).toBe(false)
-    expect(els.get('tabFeedBadge')!.textContent).toBe('1')
+    expect(ctx.navigationSnapshot.feed).toBe(1)
     expect(docEl.classList.contains('feed-mode')).toBe(true)
-    expect(els.get('tabbar')!.hidden).toBe(true)
+    expect(ctx.navigationSnapshot.hidden).toBe(true)
     const shell = els.get('shell')!
     const shellHtml = shell.innerHTML as string
     expect(shellHtml).toContain('class="reel-files-wrap"')
@@ -1236,7 +1251,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(shellHtml).not.toContain('class="feed-dots"')
     expect(shellHtml).toContain('class="feed-carousel"')
     expect(shellHtml).toContain('<img class="feed-img"')
-    expect(shellHtml).toContain('<video class="feed-video" playsinline')
+    expect(shellHtml).toMatch(/<video class="feed-video" playsinline/i)
     expect(shellHtml).toContain('<audio class="feed-audio"')
     expect(shellHtml).toContain('class="reel-audio-stage"')
     expect(shellHtml).toContain('/api/media?path=%2Frepo%2Flinkme%2Fqa%2Fhero.png&amp;machine=mini')
@@ -1481,7 +1496,7 @@ describe('web client runtime boot smoke tests', () => {
       await fn({target: backBtn, stopPropagation() {}, preventDefault() {}})
     }
     expect(docEl.classList.contains('feed-mode')).toBe(false)
-    expect(els.get('tabbar')!.hidden).toBe(false)
+    expect(ctx.navigationSnapshot.hidden).toBe(false)
   })
 
   test('For You feed shows Resume for closed author sessions, resumes via /api/feed/open, and surfaces resumed reply toast with Open button', async () => {
@@ -1623,7 +1638,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 40))
 
     // Closed author renders Resume badge and data-feed-open attribute
@@ -1659,8 +1674,8 @@ describe('web client runtime boot smoke tests', () => {
     }
     await new Promise((r) => setTimeout(r, 25))
     expect(apiPosts.some((c) => c.path === '/api/feed/reply' && c.body.id === 'p_closed1')).toBe(true)
-    expect(String(els.get('toast')!.innerHTML)).toContain('Resumed session')
-    expect(String(els.get('toast')!.innerHTML)).toContain('data-open="t96"')
+    expect(ctx.window.lastNotification.text).toContain('Resumed session')
+    expect(ctx.window.lastNotification.pane).toBe('t96')
   })
 
   test('web/app.js locks active reel during mobile fullscreen video and blocks background reel playback', async () => {
@@ -1820,6 +1835,7 @@ describe('web client runtime boot smoke tests', () => {
 
     const trackEl: any = makeStubEl('feedTrack', 'div')
     trackEl.scrollTop = 0
+    trackEl.clientHeight = 844
     trackEl.parentElement = feedStageEl
     trackEl.children = [r1.reel, r2.reel]
     trackEl.insertBefore = () => {}
@@ -2006,7 +2022,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 40))
 
     // Initial state: Reel 1 video plays, Reel 2 video is paused
@@ -2414,7 +2430,7 @@ describe('web client runtime boot smoke tests', () => {
       ctx.self = ctx
       ctx.globalThis = ctx
 
-      vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+      vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
       await new Promise((r) => setTimeout(r, 40))
       return {shell, trackEl, posEl, feedHeaderEl, docListeners, fireIo, resReels}
     }
@@ -2685,7 +2701,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 30))
     expect(docEl.dataset.posture).toBe('handheld')
 
@@ -2882,14 +2898,8 @@ describe('web client runtime boot smoke tests', () => {
 
   test('web settings sign-out button progressively discloses icon on narrow rows and keeps text on wide rows', () => {
     const webDir = resolve(import.meta.dir, '../../web')
-    const appJs = readFileSync(join(webDir, 'app.js'), 'utf8')
     const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
-
-    expect(appJs).toContain('<div class="pref-row signout-row">')
-    expect(appJs).toContain('class="btn sm danger signout-btn" data-signout aria-label="Sign Out" title="Sign Out"')
-    expect(appJs).toContain('class="signout-ico"')
-    expect(appJs).toContain('<span class="signout-label">Sign Out</span>')
-
+    // The rendered sign-out button is checked by frontend/tests.
     expect(css).toContain('.pref-row .btn {\n  flex: none;\n  white-space: nowrap;\n}')
     expect(css).toContain('.pref-row.signout-row {\n  container-type: inline-size;\n  container-name: signout-row;\n}')
     expect(css).toContain('@container signout-row (max-width: 480px)')
@@ -3220,7 +3230,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(css).toContain('.filters-wrap.fade-right::after')
     expect(css).toContain('touch-action: pan-x pan-y;')
     expect(css).toContain('backdrop-filter: blur(2.5px);')
-    expect(js).toContain('function renderAgentsInto(')
+    expect(js).toContain('function showAgents(')
     expect(js).toContain('function syncFilterFades(')
     expect(js).toContain('filtersScrollLeft')
     expect(js).toContain('filtersTouching')
@@ -4188,7 +4198,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 30))
 
     // Boot fetched /api/config
@@ -4509,7 +4519,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 30))
 
     const askText = els.get('askText')!
@@ -4786,7 +4796,7 @@ describe('web client runtime boot smoke tests', () => {
     ctx.self = ctx
     ctx.globalThis = ctx
 
-    vm.runInNewContext(code, ctx, {filename: 'web/app.js'})
+    vm.runInNewContext(withControllerViews(code,ctx), ctx, {filename: 'web/app.js'})
     await new Promise((r) => setTimeout(r, 30))
 
     // Agents list renders a close button for each session
@@ -4870,7 +4880,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(css).not.toContain('.dview-frame')
 
     // Stream/Connect and Watch both launch in direct top-level tab mode
-    expect(appJs).toContain('>Watch</button>')
+    expect(readFileSync(join(webDir, '../frontend/src/Desktops.tsx'), 'utf8')).toMatch(/>\s*Watch\s*<\/button>/)
     expect(appJs).toContain("const tabWin = window.open('about:blank', '_blank')")
     expect(appJs).toContain("if (!readOnly && machine !== 'this-mac')")
     expect(appJs).toContain('openDesktopTab(tabWin, launch.url)')
@@ -5190,7 +5200,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(appCode).not.toContain('setInputMode')
     expect(appCode).not.toContain("kbdShow")
     expect(appCode).toContain('let oskOpen = false')
-    expect(appCode).toContain('data-toggle-dynamic-zones')
+    expect(appCode).toContain('getDynamicZones: () => kbdDynamicZones')
     expect(stylesCss).not.toContain('.keybar')
     expect(stylesCss).not.toContain('.mode-seg')
     expect(stylesCss).not.toContain('.kbd-fab')

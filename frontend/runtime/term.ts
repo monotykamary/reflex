@@ -17,26 +17,37 @@
 //   - 2-finger pinch-to-zoom font size
 //   - Screen Wake Lock while viewing
 
-(() => {
+;(() => {
   // Keep the same event interface as a terminal WebSocket. A one-use
   // capability binds two ordered WebTransport streams. No input is
   // accepted until the daemon has redeemed it and returned READY.
   let relayDisabled = false
   function terminalSocket(url, token, controller) {
-    if (relayDisabled || !window.isSecureContext || typeof WebTransport !== 'function' ||
-        Date.now() < (controller._quicRetry || 0)) return new WebSocket(url)
-    const socket = new EventTarget()
+    if (
+      relayDisabled ||
+      !window.isSecureContext ||
+      typeof WebTransport !== 'function' ||
+      Date.now() < (controller._quicRetry || 0)
+    )
+      return new WebSocket(url)
+    const socket = new EventTarget() as WebSocket & {readyState: number}
     socket.readyState = 0
     const abort = new AbortController()
-    let transport, writer, deadline, heartbeat, pending = 0
-    let last = Date.now(), usedResume = false, renewAt = 0
+    let transport,
+      writer,
+      deadline,
+      heartbeat,
+      pending = 0
+    let last = Date.now(),
+      usedResume = false,
+      renewAt = 0
     const wake = () => {
       clearInterval(heartbeat)
       if (document.hidden || socket.readyState !== 1) return
       last = Date.now()
       renewAt = 0
       heartbeat = setInterval(() => {
-        if (Date.now()-last > 8000) fail()
+        if (Date.now() - last > 8000) fail()
         else if (write(new Uint8Array(4))) renew()
       }, 2000)
     }
@@ -45,9 +56,11 @@
       socket.readyState = 3
       clearTimeout(deadline)
       clearInterval(heartbeat)
-      document.removeEventListener('visibilitychange',wake)
+      document.removeEventListener('visibilitychange', wake)
       abort.abort()
-      try { transport?.close() } catch {}
+      try {
+        transport?.close()
+      } catch {}
       queueMicrotask(() => socket.dispatchEvent(new Event('close')))
     }
     const fail = () => {
@@ -69,33 +82,40 @@
         return false
       }
       pending += bytes.length
-      writer.write(bytes).then(() => { pending -= bytes.length }, fail)
+      writer.write(bytes).then(() => {
+        pending -= bytes.length
+      }, fail)
       return true
     }
-    socket.send = text => {
-      if (socket.readyState !== 1) throw Error("terminal is disconnected")
+    socket.send = (text: string) => {
+      if (socket.readyState !== 1) throw Error('terminal is disconnected')
       const body = new TextEncoder().encode(text)
       if (body.length > 2 ** 20) throw Error('input too large')
       const packet = new Uint8Array(body.length + 4)
       new DataView(packet.buffer).setUint32(0, body.length)
       packet.set(body, 4)
-      if (!write(packet)) throw Error("terminal queue full")
+      if (!write(packet)) throw Error('terminal queue full')
     }
     const renew = () => {
       if (Date.now() < renewAt) return
-      renewAt = Date.now()+10000
-      try { socket.send('{"type":"renew"}') } catch { fail() }
+      renewAt = Date.now() + 10000
+      try {
+        socket.send('{"type":"renew"}')
+      } catch {
+        fail()
+      }
     }
     async function start() {
       const target = new URL(url)
       target.searchParams.delete('t')
       let offer = controller._resume
       controller._resume = null
-      if (!offer || offer.pane !== controller.pane || offer.until <= Date.now() ||
-          offer.query !== target.search) {
+      if (!offer || offer.pane !== controller.pane || offer.until <= Date.now() || offer.query !== target.search) {
         const response = await fetch(target.pathname + target.search, {
-          method:'POST', signal:abort.signal, redirect:'error',
-          headers:token ? {Authorization:'Bearer ' + token} : {},
+          method: 'POST',
+          signal: abort.signal,
+          redirect: 'error',
+          headers: token ? {Authorization: 'Bearer ' + token} : {},
         })
         if (response.status === 204) relayDisabled = true
         if (response.status !== 200) return fail()
@@ -105,26 +125,30 @@
       } else usedResume = true
       const {ticket, endpoint} = offer
       if (abort.signal.aborted) return
-      transport = new WebTransport(endpoint, {allowPooling:false})
+      transport = new WebTransport(endpoint, {allowPooling: false})
       transport.closed.then(fail, fail)
       await transport.ready
       writer = (await transport.createUnidirectionalStream()).getWriter()
       await writer.write(new TextEncoder().encode(ticket))
-      const {value:stream} = await transport.incomingUnidirectionalStreams.getReader().read()
+      const {value: stream} = await transport.incomingUnidirectionalStreams.getReader().read()
       if (!stream) return fail()
       const reader = stream.getReader()
-      let chunk = new Uint8Array(), offset = 0
-      async function read(n) {
+      let chunk = new Uint8Array(),
+        offset = 0
+      async function read(n: number) {
         const result = new Uint8Array(n)
-        for (let pos = 0; pos < n;) {
+        // A frame spans arbitrary chunks. Consume the current bytes before
+        // requesting more from the same ordered reader.
+        let pos = 0
+        while (pos < n) {
           if (offset === chunk.length) {
-            const {value,done} = await reader.read()
+            const {value, done} = await reader.read()
             if (done) throw Error('terminal stream ended')
             chunk = value
             offset = 0
           }
-          const count = Math.min(n-pos, chunk.length-offset)
-          result.set(chunk.subarray(offset,offset+count),pos)
+          const count = Math.min(n - pos, chunk.length - offset)
+          result.set(chunk.subarray(offset, offset + count), pos)
           pos += count
           offset += count
         }
@@ -134,7 +158,7 @@
       clearTimeout(deadline)
       socket.readyState = 1
       wake()
-      document.addEventListener("visibilitychange",wake)
+      document.addEventListener('visibilitychange', wake)
       socket.dispatchEvent(new Event('open'))
       if (abort.signal.aborted) return
       if (!document.hidden) renew()
@@ -153,9 +177,15 @@
             const query = new URL(target.href)
             query.searchParams.set('cols', String(offer.cols))
             query.searchParams.set('rows', String(offer.rows))
-            controller._resume = {ticket:offer.ticket, endpoint, pane:controller.pane, query:query.search, until:Date.now()+30000}
+            controller._resume = {
+              ticket: offer.ticket,
+              endpoint,
+              pane: controller.pane,
+              query: query.search,
+              until: Date.now() + 30000,
+            }
           }
-        } else socket.dispatchEvent(new MessageEvent('message',{data}))
+        } else socket.dispatchEvent(new MessageEvent('message', {data}))
         write(new Uint8Array(4).fill(255))
       }
     }
@@ -169,7 +199,9 @@
   async function openQuic(endpoint, ticket, lane, deliver) {
     const transport = new WebTransport(endpoint, {requireUnreliable: true, allowPooling: false})
     lane.close = () => {
-      try { transport.close() } catch {}
+      try {
+        transport.close()
+      } catch {}
     }
     transport.closed.then(lane.ended, lane.ended)
     const deadline = setTimeout(lane.close, 1500)
@@ -180,12 +212,19 @@
       lane.committed = true
       await writer.write(new TextEncoder().encode(ticket))
       await writer.close()
-    } finally { clearTimeout(deadline) }
+    } finally {
+      clearTimeout(deadline)
+    }
 
     const datagrams = transport.datagrams.readable.getReader()
     const streams = transport.incomingUnidirectionalStreams.getReader()
-    const emit = bytes => deliver({data: bytes[0] === 123
-      ? new TextDecoder().decode(bytes) : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)})
+    const emit = (bytes) =>
+      deliver({
+        data:
+          bytes[0] === 123
+            ? new TextDecoder().decode(bytes)
+            : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      })
     async function pump(reader, reliable) {
       for (;;) {
         const {value, done} = await reader.read()
@@ -204,7 +243,9 @@
               if (length > 8 * 1024 * 1024) throw Error('oversized paint')
               chunks.push(part.value)
             }
-          } finally { clearTimeout(timer) }
+          } finally {
+            clearTimeout(timer)
+          }
           const bytes = new Uint8Array(length)
           let offset = 0
           for (const chunk of chunks) {
@@ -215,8 +256,11 @@
         }
       }
     }
-    try { await Promise.race([pump(datagrams, false), pump(streams, true)]) }
-    finally { lane.close() }
+    try {
+      await Promise.race([pump(datagrams, false), pump(streams, true)])
+    } finally {
+      lane.close()
+    }
   }
 
   const QUERY_REPLY_RE =
@@ -258,7 +302,10 @@
   }
 
   function rgbToHex(r, g, b) {
-    const h = (v) => Math.max(0, Math.min(255, v | 0)).toString(16).padStart(2, '0')
+    const h = (v) =>
+      Math.max(0, Math.min(255, v | 0))
+        .toString(16)
+        .padStart(2, '0')
     return `#${h(r)}${h(g)}${h(b)}`
   }
 
@@ -320,7 +367,97 @@
   }
 
   class ReflexTerminal {
-    constructor(opts) {
+    declare stageEl: TerminalOptions['stageEl']
+    declare mountEl: TerminalOptions['mountEl']
+    declare touchEl: TerminalOptions['touchEl']
+    declare onStateChange: TerminalOptions['onStateChange']
+    declare onConnectionChange: TerminalOptions['onConnectionChange']
+    declare onToast: TerminalOptions['onToast']
+    declare onFontSizeChange: TerminalOptions['onFontSizeChange']
+    declare onScrollStateChange: TerminalOptions['onScrollStateChange']
+    declare onRequestKeyboard: TerminalOptions['onRequestKeyboard']
+    declare getStreamMode: TerminalOptions['getStreamMode']
+    declare getToken: TerminalOptions['getToken']
+    declare getThemeTuple: TerminalOptions['getThemeTuple']
+    declare fontSize: number
+    declare lineHeight: number
+    declare scaleObserver: boolean
+    declare optimisticEchoEnabled: boolean
+    declare isRemoteHost: boolean
+    declare _cursorHidden: boolean
+    declare _hasOutput: boolean
+    declare _echoEl: HTMLElement
+    declare _echo: EchoController
+    declare pane: string
+    declare ws: WebSocket
+    declare reconnectTimer: number
+    declare reconnectDelay: number
+    declare pingTimer: number
+    declare resizeTimer: number
+    declare closed: boolean
+    declare connected: boolean
+    declare owner: string
+    declare mode: string
+    declare ptyCols: number
+    declare ptyRows: number
+    declare gen: number
+    declare macOpen: boolean
+    declare inReplay: boolean
+    declare replaySeq: number
+    declare currentScale: number
+    declare panX: number
+    declare maxPanX: number
+    declare pointers: Map<number, {x: number; y: number; t: number}>
+    declare gesture: {
+      mode: string
+      x0?: number
+      y0?: number
+      lastX?: number
+      lastY?: number
+      lastT?: number
+      velY?: number
+      selStart?: {col: number; row: number}
+      longTimer?: number
+    }
+    declare inertiaRaf: number
+    declare inertiaVel: number
+    declare scrollAccumPx: number
+    declare pinchStartDist: number
+    declare pinchStartFont: number
+    declare wakeLock: WakeLockSentinel
+    declare _destroyed: boolean
+    declare _fontRefreshTimer: number
+    declare _nerdFontRequested: boolean
+    declare _onFontsDone: () => void
+    declare _onVisibility: () => void
+    declare _onFocusChange: () => void
+    declare _powerChanged: () => void
+    declare _lowPower: boolean
+    declare _battery: Battery
+    declare fitAddon: import('@xterm/addon-fit').FitAddon
+    declare _unicode11: boolean
+    declare webglAddon: import('@xterm/addon-webgl').WebglAddon
+    declare term: import('@xterm/xterm').Terminal & {
+      _core?: {
+        _charSizeService?: {measure(): void}
+        _renderService?: {dimensions: {css: {cell: {width: number; height: number}}}}
+      }
+    }
+    declare _ro: ResizeObserver
+    declare _metrics: Record<string, number>
+    declare _lostAt: number
+    declare _continuity: {token: string; offset: number; pending: number}
+    declare _resume: {token: string; until: number; endpoint: string}
+    declare _input: {socket: WebSocket; token: string; sent: number; ack: number; sample?: {seq: number; at: number}}
+    declare _inputCheck: {token: string; sent: number}
+    declare _split: boolean
+    declare _gridFence: boolean
+    declare _stopMotion: () => void
+    declare _cpuSample: {cpuMs: number; uptimeMs: number}
+    declare _closePaint: () => void
+    declare _requestingWake: boolean
+
+    constructor(opts: TerminalOptions) {
       this.stageEl = opts.stageEl
       this.mountEl = opts.mountEl
       this.touchEl = opts.touchEl
@@ -412,22 +549,25 @@
     // Power events are optional on mobile browsers. Visibility remains
     // the fallback and never changes reliable input or parser ordering.
     _watchPower() {
-      const update = this._powerChanged = () => {
+      const update = (this._powerChanged = () => {
         const low = !!this._battery && !this._battery.charging && this._battery.level <= 0.2
         if (this._lowPower === low) return
         this._lowPower = low
         if (low) this._releaseWakeLock()
         else if (!this.closed && this.pane) void this._acquireWakeLock()
         this._sendView()
-      }
+      })
       this._lowPower = false
-      window.navigator?.getBattery?.().then(battery => {
-        if (this._destroyed) return
-        this._battery = battery
-        battery.addEventListener('chargingchange', update)
-        battery.addEventListener('levelchange', update)
-        update()
-      }).catch(() => {})
+      window.navigator
+        ?.getBattery?.()
+        .then((battery) => {
+          if (this._destroyed) return
+          this._battery = battery
+          battery.addEventListener('chargingchange', update)
+          battery.addEventListener('levelchange', update)
+          update()
+        })
+        .catch(() => {})
     }
 
     _heartbeat() {
@@ -435,7 +575,7 @@
       this.pingTimer = null
       if (!document.hidden && this.connected && !this.closed) {
         this.pingTimer = setInterval(() => {
-          if (!document.hidden) this._send({type:'ping'})
+          if (!document.hidden) this._send({type: 'ping'})
         }, 25000)
       }
     }
@@ -517,7 +657,10 @@
 
       // Track DECTCEM cursor visibility (?25h/?25l) without consuming the sequence.
       if (term.parser && typeof term.parser.registerCsiHandler === 'function') {
-        const showCursor = () => { this._cursorHidden = false; return false }
+        const showCursor = () => {
+          this._cursorHidden = false
+          return false
+        }
         term.parser.registerEscHandler?.({final: 'c'}, showCursor)
         term.parser.registerCsiHandler({intermediates: '!', final: 'p'}, showCursor)
         term.parser.registerCsiHandler({prefix: '?', final: 'l'}, (params) => {
@@ -540,7 +683,11 @@
     _installOptimisticEcho() {
       const api = typeof window !== 'undefined' ? window.ReflexOptimisticEcho : null
       if (!api || typeof api.OptimisticEcho !== 'function') return
-      if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof this.mountEl.appendChild === 'function') {
+      if (
+        typeof document !== 'undefined' &&
+        typeof document.createElement === 'function' &&
+        typeof this.mountEl.appendChild === 'function'
+      ) {
         const el = document.createElement('div')
         el.className = 'term-echo-overlay'
         el.hidden = true
@@ -646,8 +793,13 @@
       const scale = this.currentScale || 1
       let offX = 0
       let offY = 0
-      const screenEl = typeof this.mountEl.querySelector === 'function' ? this.mountEl.querySelector('.xterm-screen') : null
-      if (screenEl && typeof screenEl.getBoundingClientRect === 'function' && typeof this.mountEl.getBoundingClientRect === 'function') {
+      const screenEl =
+        typeof this.mountEl.querySelector === 'function' ? this.mountEl.querySelector('.xterm-screen') : null
+      if (
+        screenEl &&
+        typeof screenEl.getBoundingClientRect === 'function' &&
+        typeof this.mountEl.getBoundingClientRect === 'function'
+      ) {
         const mr = this.mountEl.getBoundingClientRect()
         const sr = screenEl.getBoundingClientRect()
         offX = (sr.left - mr.left) / scale
@@ -773,8 +925,17 @@
       }
       this.close()
       this.pane = pane
-      this._metrics = {started:Date.now(), packets:0, payloadBytes:0, parsed:0, parseQueueMs:0,
-        inputAckMs:null, reconnects:0, reconnectMs:null, daemonCpuPercent:null}
+      this._metrics = {
+        started: Date.now(),
+        packets: 0,
+        payloadBytes: 0,
+        parsed: 0,
+        parseQueueMs: 0,
+        inputAckMs: null,
+        reconnects: 0,
+        reconnectMs: null,
+        daemonCpuPercent: null,
+      }
       this._lostAt = null
       this.closed = false
       this.owner = 'none'
@@ -798,10 +959,12 @@
 
     close() {
       if (this._continuity && this.ws?.readyState === WebSocket.OPEN) {
-        this._send({type:'finish'})
+        this._send({type: 'finish'})
       }
       if (this.pane) {
-        try { sessionStorage.removeItem('reflex.continuity.' + this.pane) } catch {}
+        try {
+          sessionStorage.removeItem('reflex.continuity.' + this.pane)
+        } catch {}
       }
       this._closePaint?.()
       this._stopMotion?.()
@@ -860,27 +1023,47 @@
       const ws = terminalSocket(url, tok, this)
       const checkpointKey = 'reflex.continuity.' + this.pane
       let position = null
-      let version = 0, base = 0, recovering = false, epoch = 0
-      let ackTimer = null, applied = 0
+      let version = 0,
+        base = 0,
+        recovering = false,
+        epoch = 0
+      let ackTimer = null,
+        applied = 0
       // Local motion is a short, reversible prediction. Only substitute
       // a known spinner glyph in a server-generated single-cell delta.
       // Restore its exact base in xterm's FIFO before any subsequent data.
-      let candidate = null, timer = null, predicted = false
-      const stopMotion = this._stopMotion = () => {
+      let candidate = null,
+        timer = null,
+        predicted = false
+      const stopMotion = (this._stopMotion = () => {
         clearTimeout(timer)
         timer = null
         if (predicted && candidate && this.ws === ws) this.term.write(candidate)
         candidate = null
         predicted = false
-      }
-      const motionAllowed = () => !this._lowPower && !document.hidden && document.hasFocus() &&
+      })
+      const motionAllowed = () =>
+        !this._lowPower &&
+        !document.hidden &&
+        document.hasFocus() &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false
-      const animate = msg => {
-        if (!candidate || timer !== null || recovering || msg.base !== base || !motionAllowed() ||
-            typeof msg.glyphs !== 'string' || !/^[✻✽✶✳✢✣⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]{3,10}$/.test(msg.glyphs) ||
-            !Number.isInteger(msg.ms) || msg.ms < 45 || msg.ms > 250) return
+      const animate = (msg) => {
+        if (
+          !candidate ||
+          timer !== null ||
+          recovering ||
+          msg.base !== base ||
+          !motionAllowed() ||
+          typeof msg.glyphs !== 'string' ||
+          !/^[✻✽✶✳✢✣⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]{3,10}$/.test(msg.glyphs) ||
+          !Number.isInteger(msg.ms) ||
+          msg.ms < 45 ||
+          msg.ms > 250
+        )
+          return
         const frame = new TextDecoder().decode(candidate)
-        const parts = /^(\x1b\[\?2026h\x1b\[[0-9;]*H(?:\x1b\[[0-9;:]*m)?)(.)((?:\x1b\[m)?\x1b\[[0-9;]*H\x1b\[\?2026l)$/.exec(frame)
+        const parts =
+          /^(\x1b\[\?2026h\x1b\[[0-9;]*H(?:\x1b\[[0-9;:]*m)?)(.)((?:\x1b\[m)?\x1b\[[0-9;]*H\x1b\[\?2026l)$/.exec(frame)
         if (!parts || parts[2] !== msg.glyphs.at(-1)) return
         const start = performance.now()
         let busy = false
@@ -891,11 +1074,13 @@
           if (busy || applied !== base) return
           const i = Math.max(0, Math.round(elapsed / msg.ms) - 1) % msg.glyphs.length
           predicted = busy = true
-          this.term.write(parts[1] + msg.glyphs[i] + parts[3], () => { busy = false })
+          this.term.write(parts[1] + msg.glyphs[i] + parts[3], () => {
+            busy = false
+          })
         }
         timer = setTimeout(tick, msg.ms)
       }
-      const acknowledge = id => {
+      const acknowledge = (id) => {
         applied = id
         ackTimer ??= setTimeout(() => {
           ackTimer = null
@@ -912,8 +1097,10 @@
           // Ask for a complete replay boundary in that case.
           const prior = this.inReplay || this._continuity?.pending ? null : this._continuity
           let token = prior?.token
-          try { token ||= sessionStorage.getItem(checkpointKey) } catch {}
-          this._send({type:'continue', token, offset:prior?.offset})
+          try {
+            token ||= sessionStorage.getItem(checkpointKey)
+          } catch {}
+          this._send({type: 'continue', token, offset: prior?.offset})
         }
         this.connected = true
         this.reconnectDelay = 500
@@ -929,18 +1116,18 @@
       })
 
       this._cpuSample = null
-      const countPacket = data => {
+      const countPacket = (data) => {
         if (this._metrics && data instanceof ArrayBuffer) {
           this._metrics.packets++
           this._metrics.payloadBytes += data.byteLength
         }
       }
       let paint = null
-      const closePaint = this._closePaint = () => {
+      const closePaint = (this._closePaint = () => {
         const old = paint
         paint = null
         old?.close()
-      }
+      })
       const receive = (ev, side = null) => {
         // Only a patch on the current replay's socket with the exact
         // current base can advance the grid. A primary snapshot makes
@@ -948,10 +1135,18 @@
         if (side) {
           if (side !== paint || recovering || !base) return
           if (ev.data instanceof ArrayBuffer) {
-            if (ev.data.byteLength < 9 || new Uint8Array(ev.data)[0] !== 2 ||
-                new DataView(ev.data).getUint32(5, true) !== base) return
+            if (
+              ev.data.byteLength < 9 ||
+              new Uint8Array(ev.data)[0] !== 2 ||
+              new DataView(ev.data).getUint32(5, true) !== base
+            )
+              return
           } else {
-            try { if (JSON.parse(ev.data).type !== 'motion') return } catch { return }
+            try {
+              if (JSON.parse(ev.data).type !== 'motion') return
+            } catch {
+              return
+            }
           }
         }
         if (this.ws !== ws || this.closed) return
@@ -979,7 +1174,9 @@
             this._ensureNerdFontLoaded()
           }
           if (id || (this._echo && !this.inReplay && this._echo.needsReconcile())) {
-            const generation = epoch, cursor = position, queued = Date.now()
+            const generation = epoch,
+              cursor = position,
+              queued = Date.now()
             if (cursor) cursor.pending++
             this.term.write(bytes, () => {
               if (cursor && cursor === this._continuity) {
@@ -1007,10 +1204,12 @@
           return
         }
         if (msg.type === 'continuity' && version === 1 && typeof msg.token === 'string') {
-          position = this._continuity = {token:msg.token, offset:0, pending:0}
+          position = this._continuity = {token: msg.token, offset: 0, pending: 0}
           // A new page has lost the parser. Only the capability survives,
           // never the byte offset or any terminal data.
-          try { sessionStorage.setItem(checkpointKey, msg.token) } catch {}
+          try {
+            sessionStorage.setItem(checkpointKey, msg.token)
+          } catch {}
           return
         }
         if (msg.type === 'stream' && msg.version === 1) {
@@ -1018,11 +1217,12 @@
           this._gridFence = msg.grid === true
           const prior = this._input
           if (prior && prior.sent > prior.ack) {
-            if (this._inputCheck || !msg.input) this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad:true})
-            this._inputCheck = msg.input ? {token:prior.token,sent:prior.sent} : null
+            if (this._inputCheck || !msg.input)
+              this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad: true})
+            this._inputCheck = msg.input ? {token: prior.token, sent: prior.sent} : null
           }
-          this._input = msg.input ? {socket:ws, token:msg.input, sent:0, ack:0} : null
-          if (this._inputCheck && this._input) this._send({type:'input-check',token:this._inputCheck.token})
+          this._input = msg.input ? {socket: ws, token: msg.input, sent: 0, ack: 0} : null
+          if (this._inputCheck && this._input) this._send({type: 'input-check', token: this._inputCheck.token})
           this._sendView()
           return
         }
@@ -1038,37 +1238,44 @@
           return
         }
         if (msg.type === 'input-status' && this._inputCheck && msg.token === this._inputCheck.token) {
-          if (msg.seq !== this._inputCheck.sent) this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad:true})
+          if (msg.seq !== this._inputCheck.sent)
+            this.onToast?.('Last input unconfirmed. Check the terminal before retrying.', {bad: true})
           this._inputCheck = null
           return
         }
         if (msg.type === 'paint' && split && !paint && typeof msg.ticket === 'string') {
+          if (!URL.canParse(url)) return
           const target = new URL(url)
           target.search = '?paint=1'
           if (tok) target.searchParams.set('t', tok)
-          const receiver = lane => {
+          const receiver = (lane) => {
             // A slow inflater on the optional socket must never block
             // primary recovery. Validate the base again after decompression.
             let paints = Promise.resolve()
-            return event => {
-              paints = paints.then(async () => {
-                if (lane !== paint || this.ws !== ws || this.closed) return
-                countPacket(event.data)
-                if (event.data instanceof ArrayBuffer && event.data.byteLength >= 9 &&
-                    new Uint8Array(event.data)[0] === 130) {
-                  if (new DataView(event.data).getUint32(5, true) !== base) return
-                  return receive(await inflate(event), lane)
-                }
-                return receive(event, lane)
-              }).catch(() => {
-                if (paint === lane) closePaint()
-              })
+            return (event) => {
+              paints = paints
+                .then(async () => {
+                  if (lane !== paint || this.ws !== ws || this.closed) return
+                  countPacket(event.data)
+                  if (
+                    event.data instanceof ArrayBuffer &&
+                    event.data.byteLength >= 9 &&
+                    new Uint8Array(event.data)[0] === 130
+                  ) {
+                    if (new DataView(event.data).getUint32(5, true) !== base) return
+                    return receive(await inflate(event), lane)
+                  }
+                  return receive(event, lane)
+                })
+                .catch(() => {
+                  if (paint === lane) closePaint()
+                })
             }
           }
           const fallback = () => {
             if (this.ws !== ws || this.closed || paint) return
             try {
-              const lane = paint = new WebSocket(target.href)
+              const lane = (paint = new WebSocket(target.href))
               lane.binaryType = 'arraybuffer'
               lane.addEventListener('open', () => {
                 if (lane === paint && this.ws === ws) lane.send(msg.ticket)
@@ -1078,35 +1285,47 @@
               lane.addEventListener('close', () => {
                 if (lane === paint) paint = null
               })
-            } catch { closePaint() }
+            } catch {
+              closePaint()
+            }
           }
           if (typeof WebTransport === 'function' && msg.quic?.startsWith('https://') && window.isSecureContext) {
-            const lane = paint = {close() {}, ended() {
-              if (paint !== lane) return
-              paint = null
-              // A ticket can be redeemed only once. If QUIC already
-              // bound it, the daemon falls back to the primary directly.
-              if (!lane.committed) fallback()
-            }}
+            const lane = (paint = {
+              committed: false,
+              close() {},
+              ended() {
+                if (paint !== lane) return
+                paint = null
+                // A ticket can be redeemed only once. If QUIC already
+                // bound it, the daemon falls back to the primary directly.
+                if (!lane.committed) fallback()
+              },
+            })
             const deliver = receiver(lane)
-            openQuic(msg.quic, msg.ticket, lane, deliver).catch(() => lane.close()).finally(lane.ended)
+            openQuic(msg.quic, msg.ticket, lane, deliver)
+              .catch(() => lane.close())
+              .finally(lane.ended)
           } else fallback()
           return
         }
         if (msg.type === 'pong' && Number.isFinite(msg.cpuMs) && Number.isFinite(msg.uptimeMs)) {
           const last = this._cpuSample
           if (last && this._metrics && msg.uptimeMs > last.uptimeMs && msg.cpuMs >= last.cpuMs)
-            this._metrics.daemonCpuPercent = 100 * (msg.cpuMs - last.cpuMs) / (msg.uptimeMs - last.uptimeMs)
-          this._cpuSample = {cpuMs:msg.cpuMs, uptimeMs:msg.uptimeMs}
+            this._metrics.daemonCpuPercent = (100 * (msg.cpuMs - last.cpuMs)) / (msg.uptimeMs - last.uptimeMs)
+          this._cpuSample = {cpuMs: msg.cpuMs, uptimeMs: msg.uptimeMs}
           return
         }
         if (msg.type === 'motion') return animate(msg)
         if (msg.type === 'replay-start' || msg.type === 'closed') closePaint()
         if (['replay-start', 'state', 'closed', 'error'].includes(msg.type)) stopMotion()
-        if (msg.type === 'state' && this._gridFence && msg.owner === 'phone' &&
-            (this.term.cols !== msg.ptyCols || this.term.rows !== msg.ptyRows)) {
+        if (
+          msg.type === 'state' &&
+          this._gridFence &&
+          msg.owner === 'phone' &&
+          (this.term.cols !== msg.ptyCols || this.term.rows !== msg.ptyRows)
+        ) {
           // Drain old-width paints before accepting a narrower grid.
-          return new Promise(resolve => this.term.write('', resolve)).then(() => {
+          return new Promise<void>((resolve) => this.term.write('', resolve)).then(() => {
             if (this.ws !== ws || this.closed) return
             this.term.resize(msg.ptyCols, msg.ptyRows)
             this._handleControl(msg)
@@ -1114,21 +1333,23 @@
         }
         if (msg.type === 'replay-start') {
           position = this._continuity = null
-          try { sessionStorage.removeItem(checkpointKey) } catch {}
+          try {
+            sessionStorage.removeItem(checkpointKey)
+          } catch {}
           epoch++
           recovering = false
           base = 0
           clearTimeout(ackTimer)
           ackTimer = null
           this.inReplay = true
-          return new Promise(resolve => this.term.write('', resolve)).then(() => {
+          return new Promise<void>((resolve) => this.term.write('', resolve)).then(() => {
             if (this.ws === ws && !this.closed) this._handleControl(msg)
           })
         }
         this._handleControl(msg)
       }
 
-      const inflate = async ev => {
+      const inflate = async (ev) => {
         const stream = new Blob([ev.data.slice(9)]).stream().pipeThrough(new DecompressionStream('gzip'))
         const payload = await new Response(stream).arrayBuffer()
         const packet = new Uint8Array(9 + payload.byteLength)
@@ -1139,37 +1360,45 @@
       }
       // Keep replay boundaries, snapshots and deltas ordered across an
       // asynchronous inflater. Uncompressed traffic stays synchronous.
-      let decoding = null, decodeFailed = false
-      ws.addEventListener('message', ev => {
+      let decoding = null,
+        decodeFailed = false
+      ws.addEventListener('message', (ev) => {
         if (this.ws !== ws || this.closed) return
         countPacket(ev.data)
-        const compressed = version === 1 && ev.data instanceof ArrayBuffer && ev.data.byteLength &&
-          (new Uint8Array(ev.data)[0] & 128)
+        const compressed =
+          version === 1 && ev.data instanceof ArrayBuffer && ev.data.byteLength && new Uint8Array(ev.data)[0] & 128
         if (!decoding && !compressed) {
           const fence = receive(ev)
           if (fence) {
             decoding = fence
-            fence.then(() => { if (decoding === fence) decoding = null })
+            fence.then(() => {
+              if (decoding === fence) decoding = null
+            })
           }
           return
         }
-        const job = (decoding || Promise.resolve()).then(async () => {
-          if (this.ws !== ws || this.closed || decodeFailed) return
-          if (!compressed) return receive(ev)
-          return receive(await inflate(ev))
-        }).catch(() => {
-          decodeFailed = true
-          ws.close(4004, 'invalid compressed terminal packet')
-        })
+        const job = (decoding || Promise.resolve())
+          .then(async () => {
+            if (this.ws !== ws || this.closed || decodeFailed) return
+            if (!compressed) return receive(ev)
+            return receive(await inflate(ev))
+          })
+          .catch(() => {
+            decodeFailed = true
+            ws.close(4004, 'invalid compressed terminal packet')
+          })
         decoding = job
-        job.then(() => { if (decoding === job) decoding = null })
+        job.then(() => {
+          if (decoding === job) decoding = null
+        })
       })
 
       ws.addEventListener('close', async () => {
         // A close event can overtake decompression of already received
         // frames. Keep their socket identity until the queue drains.
         if (decoding) await decoding
-        if (position && this.ws === ws && !this.closed) await new Promise(resolve => this.term.write('', resolve))
+        if (position && this.ws === ws && !this.closed)
+          await new Promise<void>((resolve) => this.term.write('', resolve))
         closePaint()
         stopMotion()
         if (this.ws !== ws) return
@@ -1253,18 +1482,27 @@
       if (view !== 'visible' || this._lowPower) this._stopMotion?.()
       const blink = view === 'visible' && !this._lowPower
       if (this.term?.options && this.term.options.cursorBlink !== blink) this.term.options.cursorBlink = blink
-      this._send({type: 'visibility', view, grid:this._gridFence || undefined, split: this._split || undefined, repair: this._split || undefined, motion: !this._lowPower && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false || undefined})
+      this._send({
+        type: 'visibility',
+        view,
+        grid: this._gridFence || undefined,
+        split: this._split || undefined,
+        repair: this._split || undefined,
+        motion:
+          (!this._lowPower && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false) || undefined,
+      })
     }
 
     _send(obj) {
       if (['input', 'keys', 'take', 'resize', 'release', 'scroll'].includes(obj.type)) this._stopMotion?.()
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
       try {
-        const input = this._input?.socket === this.ws && (obj.type === 'input' || obj.type === 'keys') ? this._input : null
-        this.ws.send(JSON.stringify(input ? {...obj,seq:input.sent+1} : obj))
+        const input =
+          this._input?.socket === this.ws && (obj.type === 'input' || obj.type === 'keys') ? this._input : null
+        this.ws.send(JSON.stringify(input ? {...obj, seq: input.sent + 1} : obj))
         if (input) {
           input.sent++
-          input.sample ??= {seq:input.sent, at:Date.now()}
+          input.sample ??= {seq: input.sent, at: Date.now()}
         }
         return true
       } catch {
@@ -1711,7 +1949,8 @@
     }
 
     async _acquireWakeLock() {
-      if (document.hidden || this._lowPower || !('wakeLock' in navigator) || this.wakeLock || this._requestingWake) return
+      if (document.hidden || this._lowPower || !('wakeLock' in navigator) || this.wakeLock || this._requestingWake)
+        return
       this._requestingWake = true
       try {
         const lock = await navigator.wakeLock.request('screen')
@@ -1720,7 +1959,10 @@
         lock.addEventListener('release', () => {
           if (this.wakeLock === lock) this.wakeLock = null
         })
-      } catch {} finally { this._requestingWake = false }
+      } catch {
+      } finally {
+        this._requestingWake = false
+      }
     }
 
     _releaseWakeLock() {

@@ -20,7 +20,7 @@
 //   - Watchdog (1200–2400 ms) + cooldown (5000 ms) clears any unconfirmed prediction
 //     on silent/no-echo prompts or command-mode programs.
 
-(() => {
+;(() => {
   const RTT_THRESHOLD_MS = 45
   const RTT_FAST_SKIP_MS = 25
   const RTT_STALE_MS = 10_000
@@ -311,8 +311,7 @@
     const atCell = screen.getCell(row, col)
     const nextCell = col + 1 < screen.cols ? screen.getCell(row, col + 1) : null
     const atIsPlaceholder =
-      !isBlank(atCell) &&
-      (isCellMuted(atCell) || (wasFakeCursor && (isBlank(nextCell) || isCellMuted(nextCell))))
+      !isBlank(atCell) && (isCellMuted(atCell) || (wasFakeCursor && (isBlank(nextCell) || isCellMuted(nextCell))))
 
     // Never stomp non-muted real text during mid-line insertion.
     if (!isBlank(atCell) && !atIsPlaceholder) return null
@@ -631,7 +630,41 @@
   }
 
   class OptimisticEcho {
-    constructor(opts = {}) {
+    declare readScreen: EchoOptions['readScreen']
+    declare onRender: EchoOptions['onRender']
+    declare now: EchoOptions['now']
+    declare setTimer: EchoOptions['setTimer']
+    declare clearTimer: EchoOptions['clearTimer']
+    declare enabled: boolean
+    declare isRemote: boolean
+    declare anchor: ReturnType<typeof buildAnchorAt>
+    declare pending: {ch: string; sentAt: number}[]
+    declare recentlyPopped: {row: number; col: number; ch: string; at: number}[]
+    declare silentProbe: {
+      row: number
+      col: number
+      ch: string
+      origCh: string
+      sentAt: number
+      prefixStart: number
+      prefixBeforeCol: string
+      hadRuleAbove: boolean
+    }
+    declare probePending: boolean
+    declare frozen: boolean
+    declare suspended: boolean
+    declare disposed: boolean
+    declare emaRttMs: number
+    declare jitterMs: number
+    declare lastRttSampleMs: number
+    declare lastProgressMs: number
+    declare lastInputMs: number
+    declare cooldownUntilMs: number
+    declare consecutiveMismatches: number
+    declare watchdogId: number
+    declare freezeId: number
+
+    constructor(opts: EchoOptions = {}) {
       this.readScreen = opts.readScreen || (() => null)
       this.onRender = opts.onRender || (() => {})
       this.now = opts.now || (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()))
@@ -660,7 +693,7 @@
       this.freezeId = null
     }
 
-    configure({enabled, isRemote} = {}) {
+    configure({enabled, isRemote}: EchoOptions = {}) {
       if (this.disposed) return
       if (typeof enabled === 'boolean') {
         this.enabled = enabled
@@ -908,8 +941,13 @@
       if (!state) return false
       // The top rule and previous line can move up while the insertion
       // point stays put. Follow a verified editor cursor before matching rows.
-      if (live && Math.abs(live.row - state.row) <= 4 && live.row >= 0 && live.row < screen.rows &&
-          rowHasPromptContext(screen, live.row, !screen.isAlternate)) {
+      if (
+        live &&
+        Math.abs(live.row - state.row) <= 4 &&
+        live.row >= 0 &&
+        live.row < screen.rows &&
+        rowHasPromptContext(screen, live.row, !screen.isAlternate)
+      ) {
         if (live.col < state.col) return false // reflow invalidated the horizontal span
         if (screen.getRowText(live.row).slice(state.prefixStart, state.col) !== state.prefixBeforeCol) return false
         state.row = live.row

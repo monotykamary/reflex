@@ -45,6 +45,8 @@ scripts/build-app.sh          # builds reflexd, reflex-keys & Reflex.app → bui
 open build/Reflex.app
 ```
 
+The build also compiles the [React mobile client](frontend/README.md). For web-only development or standalone daemon tests, run `cd frontend && bun install --frozen-lockfile && bun run build` first.
+
 On first launch, onboarding walks you through installing `herdr-core`, connecting a System 1 provider (optional), picking project roots, and setting up `⌥⌥` and the edge rail. Everything can be revisited anytime in **Settings → Setup**.
 
 ---

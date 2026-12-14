@@ -75,6 +75,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
     var isPresenting: Bool { window != nil }
 
     func present(controller: ReelMediaController, title: String) {
+        guard controller.ownsPlayback else { return }
         if self.controller === controller, let w = window {
             w.makeKeyAndOrderFront(nil)
             return
@@ -196,14 +197,13 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
             }
         }
 
+        InboxModel.shared.videoFullScreen = false
         if let ctrl {
             let shouldResume = wasPlaying && ctrl.isCardActive && InboxModel.shared.shown
             ctrl.finishFullscreen(wasPlaying: wasPlaying, resumePlayback: shouldResume)
         }
 
-        if InboxModel.shared.videoFullScreen {
-            InboxModel.shared.videoFullScreen = false
-        }
+
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -333,7 +333,24 @@ final class ReelMediaController: ObservableObject {
     private(set) var loadedURL: URL?
     private(set) var loadedKind: String = ""
     private(set) var userPaused = false
-    var isCardActive = false
+    // SwiftUI may activate the next card before deactivating the previous
+    // one. Transfer ownership synchronously, before starting the new player.
+    private static weak var owner: ReelMediaController?
+    var isCardActive = false {
+        didSet {
+            if isCardActive && !oldValue {
+                Self.owner?.pause()
+                Self.owner = self
+            } else if !isCardActive && oldValue {
+                if Self.owner === self { Self.owner = nil }
+                pause()
+            }
+        }
+    }
+    var ownsPlayback: Bool {
+        Self.owner === self && isCardActive &&
+            (isPresentedFullscreen || (InboxModel.shared.shown && !InboxModel.shared.videoFullScreen))
+    }
     var onEnded: (() -> Void)?
     var holdCurrentStory: Bool = false
     private var desiredAutoPlay = false
@@ -395,7 +412,7 @@ final class ReelMediaController: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.loadedMediaId == media.id {
+                if !Task.isCancelled, self.loadedMediaId == media.id {
                     self.loadTask = nil
                 }
             }
@@ -414,6 +431,7 @@ final class ReelMediaController: ObservableObject {
             self.player = p
 
             if let dur = try? await item.asset.load(.duration) {
+                guard !Task.isCancelled, self.player === p else { return }
                 let s = dur.seconds
                 if s.isFinite && s > 0 { self.duration = s }
             }
@@ -421,6 +439,7 @@ final class ReelMediaController: ObservableObject {
                let track = try? await item.asset.loadTracks(withMediaType: .video).first,
                let natural = try? await track.load(.naturalSize),
                let tx = try? await track.load(.preferredTransform) {
+                guard !Task.isCancelled, self.player === p else { return }
                 let transformed = natural.applying(tx)
                 let w = abs(transformed.width)
                 let h = abs(transformed.height)
@@ -433,9 +452,9 @@ final class ReelMediaController: ObservableObject {
             self.timeObserver = p.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.08, preferredTimescale: 600),
                 queue: .main
-            ) { [weak self] t in
-                Task { @MainActor [weak self] in
-                    guard let self, self.player === p else { return }
+            ) { [weak self, weak p] t in
+                Task { @MainActor [weak self, weak p] in
+                    guard let self, let p, self.player === p else { return }
                     let secs = t.seconds
                     if secs.isFinite && secs >= 0 { self.currentTime = secs }
                     if let d = p.currentItem?.duration.seconds, d.isFinite && d > 0 {
@@ -452,12 +471,15 @@ final class ReelMediaController: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, let pl = self.player, pl === p else { return }
+                    guard self.ownsPlayback, self.isPresentedFullscreen || (self.desiredAutoPlay && !self.userPaused) else {
+                        pl.pause()
+                        return
+                    }
                     pl.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
                     self.currentTime = 0
                     let shouldLoop = self.loadedKind == "video" && (self.loopOnEnd || self.isPresentedFullscreen || self.holdCurrentStory)
                     if shouldLoop {
-                        pl.play()
-                        self.isPlaying = true
+                        self.play()
                     } else if self.holdCurrentStory {
                         pl.pause()
                         self.isPlaying = false
@@ -472,8 +494,7 @@ final class ReelMediaController: ObservableObject {
             if !self.isPresentedFullscreen {
                 p.isMuted = self.desiredMuted
                 if self.desiredAutoPlay && media.kind == "video" && !self.userPaused {
-                    p.play()
-                    self.isPlaying = true
+                    self.play()
                 } else {
                     p.pause()
                     self.isPlaying = false
@@ -502,17 +523,7 @@ final class ReelMediaController: ObservableObject {
         isPresentedFullscreen = false
         userPaused = !wasPlaying
         desiredAutoPlay = resumePlayback
-        if let p = player {
-            if resumePlayback {
-                if p.timeControlStatus == .paused { p.play() }
-                isPlaying = true
-            } else {
-                p.pause()
-                isPlaying = false
-            }
-        } else {
-            isPlaying = false
-        }
+        if resumePlayback { play() } else { pause() }
         syncFromPlayer()
     }
 
@@ -531,6 +542,7 @@ final class ReelMediaController: ObservableObject {
     }
 
     func play() {
+        guard ownsPlayback else { return }
         desiredAutoPlay = true
         guard let p = player else { return }
         p.play()
@@ -747,11 +759,16 @@ struct FeedReelMediaStage: View {
                 imageProgress = next
             }
         }
-        .onDisappear { controller.teardown() }
+        .onChange(of: current?.id) { _, _ in syncPlayback() }
+        .onDisappear {
+            controller.isCardActive = false
+            controller.onEnded = nil
+            controller.teardown()
+        }
     }
 
     private func advanceStory() {
-        guard media.count > 1, !paused, !controller.isPresentedFullscreen else { return }
+        guard controller.ownsPlayback, media.count > 1, !paused, !controller.isPresentedFullscreen else { return }
         withAnimation(Motion.micro) {
             slideIndex = (slideIndex + 1) % media.count
         }

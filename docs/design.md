@@ -59,7 +59,7 @@ Tokens live in `app/Sources/Reflex/Design.swift` (`Motion`, `Tone`, `Type`,
 
 ## The phone
 
-The web remote (`web/index.html`) speaks the same language within the web's
+The React web remote ([frontend](../frontend/README.md)) speaks the same language within the web's
 means: frosted chrome (`backdrop-filter`), solid cards, beads with glow,
 ease-out-quint at ≤ 250 ms, press feedback, only new elements animate,
 draining undo lines, `prefers-reduced-motion`. Its pane viewer renders ANSI

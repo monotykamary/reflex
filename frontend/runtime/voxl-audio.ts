@@ -11,11 +11,11 @@
 //
 // Compatible with voxl's AudioWorkletNode('pcm-player') + MessageChannel protocol.
 
-(() => {
+;(() => {
   const CFG = (typeof globalThis !== 'undefined' && globalThis.__REFLEX_AUDIO_CFG) || {}
 
-  function resolveModeParams(mode, sr) {
-    const ms = (v) => Math.max(128, Math.round((sr * v) / 1000))
+  function resolveModeParams(mode: string, sr: number) {
+    const ms = (v: number) => Math.max(128, Math.round((sr * v) / 1000))
     if (mode === 'low') {
       return {
         mode: 'low',
@@ -57,6 +57,38 @@
   }
 
   class ReflexPcmPlayer extends AudioWorkletProcessor {
+    declare sr: number
+    declare cap: number
+    declare mask: number
+    declare l: Float32Array
+    declare r: Float32Array
+    declare rd: number
+    declare wr: number
+    declare avail: number
+    declare fadeLen: number
+    declare xfadeLen: number
+    declare jitterGapMax: number
+    declare priming: boolean
+    declare fadeInPos: number
+    declare lastL: number
+    declare lastR: number
+    declare signalEnv: number
+    declare wasActiveBeforeDry: boolean
+    declare dryGapSamples: number
+    declare cleanSamples: number
+    declare underruns: number
+    declare skips: number
+    declare quietTrims: number
+    declare mode: string
+    declare minTarget: number
+    declare maxTarget: number
+    declare target: number
+    declare adaptStep: number
+    declare relaxAfter: number
+    declare relaxPerBlock: number
+    declare softTrimOffset: number
+    declare hardCapOffset: number
+
     constructor() {
       super()
       const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000
@@ -100,7 +132,7 @@
       this.port.start()
     }
 
-    applyMode(mode) {
+    applyMode(mode: string) {
       const p = resolveModeParams(mode, this.sr)
       this.mode = p.mode
       this.minTarget = p.minTarget
@@ -137,7 +169,7 @@
       return true
     }
 
-    push(chunk) {
+    push(chunk: {l: Float32Array; r?: Float32Array}) {
       if (!chunk || !chunk.l || !chunk.l.length) return
       const l = chunk.l
       const r = chunk.r && chunk.r.length >= l.length ? chunk.r : l

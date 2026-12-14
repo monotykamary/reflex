@@ -114,6 +114,8 @@ struct InboxView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
+    @State private var readingOrder: [String] = []
+    @State private var readingTab: InboxTab?
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
     var close: () -> Void
@@ -131,13 +133,21 @@ struct InboxView: View {
         }
     }
 
-    private var reels: [InboxReelItem] {
+    private var rankedReels: [InboxReelItem] {
         var list: [InboxReelItem] = []
         if model.tab == .forYou {
             list.append(contentsOf: liveAsks.map { .live($0) })
         }
         list.append(contentsOf: visibleFeedPosts.map { .post($0) })
         return list
+    }
+
+    // While the panel is open preserve existing slots, including the active
+    // carousel and draft. Always read the latest payload for each surviving ID.
+    private var reels: [InboxReelItem] {
+        let latest = rankedReels
+        guard model.shown, readingTab == model.tab else { return latest }
+        return stableReels(latest, order: readingOrder)
     }
 
     private var currentIndex: Int {
@@ -189,16 +199,22 @@ struct InboxView: View {
             .onKeyPress(phases: .down) { handle($0) }
             .onChange(of: model.shown, initial: true) { _, shown in
                 if shown {
+                    readingTab = model.tab
+                    readingOrder = rankedReels.map(\.id)
                     replies.refresh(liveAsks, agents: store.state.agents)
                     Task { await store.refreshFeed() }
                     syncActiveReel()
                 } else {
+                    readingTab = nil
+                    readingOrder = []
                     replyFocusedPostId = nil
                     model.hudHidden = false
                     model.commentsOpenPostId = nil
                 }
             }
-            .onChange(of: model.tab) { _, _ in
+            .onChange(of: model.tab) { _, tab in
+                readingTab = tab
+                readingOrder = rankedReels.map(\.id)
                 replyFocusedPostId = nil
                 model.commentsOpenPostId = nil
                 if let firstId = reels.first?.id {
@@ -211,8 +227,19 @@ struct InboxView: View {
             .onChange(of: activeReelId) { _, _ in
                 model.commentsOpenPostId = nil
             }
-            .onChange(of: reels.map(\.id)) { _, _ in
-                syncActiveReel()
+            .onChange(of: reels.map(\.id)) { old, ids in
+                guard model.shown else { return }
+                readingOrder = ids
+                if let activeReelId, ids.contains(activeReelId) {
+                    // Insertions at the tail need no scroll command.
+                    if old.firstIndex(of: activeReelId) != ids.firstIndex(of: activeReelId) {
+                        scrollProxy.scrollTo(activeReelId, anchor: .top)
+                    }
+                } else if let id = activeReelId, let index = old.firstIndex(of: id), !ids.isEmpty {
+                    activeReelId = ids[min(index, ids.count - 1)]
+                } else {
+                    syncActiveReel()
+                }
             }
             .onChange(of: liveAsks.map(\.id)) { _, _ in
                 replies.refresh(liveAsks, agents: store.state.agents)
@@ -227,7 +254,8 @@ struct InboxView: View {
     }
 
     private func scrollToTop(proxy: ScrollViewProxy) {
-        guard let firstId = reels.first?.id else { return }
+        readingOrder = rankedReels.map(\.id)
+        guard let firstId = rankedReels.first?.id else { return }
         replyFocusedPostId = nil
         model.commentsOpenPostId = nil
         withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
@@ -2062,7 +2090,7 @@ private struct FeedReelCard: View {
                         muted: inbox.muted,
                         loopOnEnd: post.visualMedia.count <= 1
                     )
-                    guard loaded != nil, activeMedia?.id == item.id, inbox.shown else { return }
+                    guard loaded != nil, mediaCtrl.ownsPlayback, activeMedia?.id == item.id, inbox.shown else { return }
                     FullscreenVideoPresenter.shared.present(
                         controller: mediaCtrl,
                         title: item.displayPath

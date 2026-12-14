@@ -222,7 +222,7 @@ button:disabled {
   gap: 6px;
 }
 
-.desktop-tabs button[aria-selected="true"] {
+.desktop-tabs button[aria-current="page"], .desktop-tabs button[aria-selected="true"] {
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--hair);
@@ -318,7 +318,7 @@ button:disabled {
   position: relative;
 }
 
-.tabbar button[aria-selected="true"] {
+.tabbar button[aria-pressed="true"] {
   color: var(--blue);
 }
 
@@ -2451,6 +2451,19 @@ button:disabled {
 }
 
 /* Modal sheets */
+dialog {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: inherit;
+  background: transparent;
+}
+dialog::backdrop { background: transparent; }
+
 .sheet {
   position: fixed;
   inset: 0;
@@ -5550,3 +5563,13 @@ html.feed-mode #feedTop {
     border-color: var(--blue);
   }
 }
+
+.agent-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+.agent-link .t2 { display: block; }

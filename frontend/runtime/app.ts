@@ -4,10 +4,56 @@
 // - Real-time /ws/term xterm.js 6.0 controller with optimistic typing & Code Keys OSK
 // - First-class Voxl Mac Desktop Streaming tab & Fullscreen Keyboard Lock viewer
 
-(() => {
-  const $ = (id) => document.getElementById(id)
+function startReflex(ui: import('../src/main').BrowserViews) {
+  type Controls = {
+    ask: HTMLFormElement
+    askFile: HTMLInputElement
+    askAttach: HTMLButtonElement
+    askMachineBtn: HTMLButtonElement
+    askText: HTMLTextAreaElement
+    askSend: HTMLButtonElement
+    newSheet: HTMLDialogElement
+    newSheetClose: HTMLButtonElement
+    kbdSheet: HTMLDialogElement
+    kbdSheetClose: HTMLButtonElement
+    mediaLightbox: HTMLDialogElement
+    mediaLightboxClose: HTMLButtonElement
+    mediaLightboxImg: HTMLImageElement
+    docReader: HTMLDialogElement
+    docReaderCopy: HTMLButtonElement
+    docReaderClose: HTMLButtonElement
+    sBack: HTMLButtonElement
+    sTitleBtn: HTMLButtonElement
+    sKbdBtn: HTMLButtonElement
+    sMore: HTMLButtonElement
+    sTheme: HTMLSelectElement
+    sSmaller: HTMLButtonElement
+    sLarger: HTMLButtonElement
+    sScaleToggle: HTMLButtonElement
+    sTakeOrRelease: HTMLButtonElement
+    sKbdToggle: HTMLButtonElement
+    sCopyScreen: HTMLButtonElement
+    sPaste: HTMLButtonElement
+    sFocusMac: HTMLButtonElement
+    sCloseSession: HTMLButtonElement
+    jumpBottom: HTMLButtonElement
+    oskFile: HTMLInputElement
+    agentSearch: HTMLInputElement
+    agentSearchClear: HTMLButtonElement
+    nsFolderQuery: HTMLInputElement
+    nsPrompt: HTMLTextAreaElement
+    nsStartBtn: HTMLButtonElement
+    nsResumeQuery: HTMLInputElement
+    themeColor: HTMLMetaElement
+    themeColorLight: HTMLMetaElement
+  }
+  const $ = <K extends string>(id: K) =>
+    document.getElementById(id) as K extends keyof Controls ? Controls[K] : HTMLElement
   const esc = (s) =>
-    String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
+    String(s ?? '').replace(
+      /[&<>"']/g,
+      (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c],
+    )
   const store = {
     get: (k, d) => {
       try {
@@ -42,8 +88,8 @@
   let stateWs = null
   let stateWsRetry = null
 
-  async function api(path, body) {
-    const headers = {'content-type': 'application/json'}
+  async function api(path: string, body?: unknown) {
+    const headers: Record<string, string> = {'content-type': 'application/json'}
     if (token) headers.authorization = 'Bearer ' + token
     const r = await fetch(path, {
       method: body !== undefined ? 'POST' : 'GET',
@@ -64,7 +110,7 @@
   }
 
   // ---------- Themes & Preferences ----------
-  const THEMES = {
+  const THEMES: Record<string, [string, string, string]> = {
     'Tokyo Night': [
       '#1a1b26',
       '#c0caf5',
@@ -131,14 +177,14 @@
   }
 
   // ---------- App Navigation & View State ----------
-  let activeTab = 'agents' // 'agents' | 'feed' | 'desktops' | 'settings'
+  let activeTab: import('../src/Navigation').Tab = 'agents' // 'agents' | 'feed' | 'desktops' | 'settings'
   let filterMachine = 'all'
   let filterStatus = 'all'
   let filterHarness = 'all'
   let filtersScrollLeft = 0
   let filtersTouching = false
-  let filtersPendingHtml = null
-  let agentsMounted = false
+  type Filter = import('../src/AgentList').Filter
+  let visibleFilters: Filter[] = []
   let searchQuery = ''
 
   // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
@@ -211,7 +257,15 @@
     if (navBackInFlight) return
     if (historyDepth < desired) {
       for (let d = historyDepth + 1; d <= desired; d++) {
-        const view = openPane ? (d === (activeTab === 'feed' ? 2 : 1) ? 'session' : d === (activeTab === 'feed' ? 3 : 2) ? 'osk' : 'kbdSheet') : d === 1 ? 'feed' : 'feedOverlay'
+        const view = openPane
+          ? d === (activeTab === 'feed' ? 2 : 1)
+            ? 'session'
+            : d === (activeTab === 'feed' ? 3 : 2)
+              ? 'osk'
+              : 'kbdSheet'
+          : d === 1
+            ? 'feed'
+            : 'feedOverlay'
         history.pushState({reflexDepth: d, reflexEpoch: navEpoch, view, pane: openPane || ''}, '')
       }
       historyDepth = desired
@@ -239,8 +293,9 @@
   const finePointerMq = matchMedia('(pointer: fine) and (hover: hover)')
   const wideViewportMq = matchMedia('(min-width: 760px)')
   let lastPosture = ''
-  function syncDevicePosture(hintPointer) {
-    const isDesktop = (finePointerMq.matches || hintPointer === 'mouse') && (wideViewportMq.matches || window.innerWidth >= 760)
+  function syncDevicePosture(hintPointer?: string) {
+    const isDesktop =
+      (finePointerMq.matches || hintPointer === 'mouse') && (wideViewportMq.matches || window.innerWidth >= 760)
     const next = isDesktop ? 'desktop' : 'handheld'
     if (next !== lastPosture) {
       lastPosture = next
@@ -275,6 +330,17 @@
   let feedExpanded = new Set()
   let feedRepliesOpen = new Set()
   let feedCarouselIdx = new Map() // postId -> active horizontal slide index
+  const readingOrder = new ReadingOrder()
+  const playback = new FeedPlayback((media) => {
+    if (!feedMounted || !authed || activeTab !== 'feed' || openPane || media.isConnected === false) return false
+    const fullscreen = feedFullscreen?.vid || getNativeFullscreenVideo()
+    if (fullscreen) return fullscreen === media
+    if (document.hidden) return false
+    const reel = media.closest<HTMLElement>('.reel')
+    if (!reel || reel.dataset.reelId !== feedActiveReelId) return false
+    const slide = media.closest<HTMLElement>('.feed-slide')
+    return Number(slide?.dataset.slideIdx || 0) === (feedCarouselIdx.get(reel.dataset.postId) || 0)
+  })
   let feedMounted = false
   let feedMuted = true
   let feedHudHidden = false
@@ -357,6 +423,7 @@
   // Main Reflex computer config (default harness/profile, signed-in choices, default machine)
   const DEFAULT_HARNESS_CHOICES = ['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp', 'grok']
   let serverConfig = {
+    decisionImages: false,
     harness: '',
     defaultMachine: '',
     choices: [],
@@ -445,7 +512,15 @@
   const asks = (i) => i.options && i.options.length > 0
   const ago = (ms) => {
     const s = Math.max(0, Math.round(((state?.now ?? Date.now()) - ms) / 1000))
-    return s < 10 ? 'now' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'
+    return s < 10
+      ? 'now'
+      : s < 60
+        ? s + 's'
+        : s < 3600
+          ? Math.floor(s / 60) + 'm'
+          : s < 86400
+            ? Math.floor(s / 3600) + 'h'
+            : Math.floor(s / 86400) + 'd'
   }
   // A status tick may remount a whole list. Anchor each new CSS animation
   // to the document timeline so its first visible frame continues the spin.
@@ -457,7 +532,8 @@
     requestAnimationFrame(() => {
       spinQueued = false
       for (const animation of document.getAnimations()) {
-        if (animation.animationName === 'spin' && animation.startTime !== 0) animation.startTime = 0
+        if ('animationName' in animation && animation.animationName === 'spin' && animation.startTime !== 0)
+          animation.startTime = 0
       }
     })
   }
@@ -508,7 +584,9 @@
   }
 
   function resolveKnownMachine(word) {
-    const w = String(word || '').trim().toLowerCase()
+    const w = String(word || '')
+      .trim()
+      .toLowerCase()
     if (!w) return ''
     const ms = knownMachines()
     const exact = ms.find((m) => m.toLowerCase() === w)
@@ -547,7 +625,12 @@
     const cleanLines = String(body || '')
       .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
       .split('\n')
-    const stripBox = (l) => l.trim().replace(/^[│┃║]\s*/, '').replace(/\s*[│┃║]$/, '').trim()
+    const stripBox = (l) =>
+      l
+        .trim()
+        .replace(/^[│┃║]\s*/, '')
+        .replace(/\s*[│┃║]$/, '')
+        .trim()
     for (let i = cleanLines.length - 1; i >= 0; i--) {
       const ft = stripBox(cleanLines[i]).toLowerCase()
       if (!ft.includes('ctrl+k') || !ft.includes('alt+j')) continue
@@ -562,7 +645,10 @@
             if (!bt || /^[─━═—\-_╌┄]+$/.test(bt)) continue
             inner.push(bt.replace(/^[⏺●•]\s+/, ''))
           }
-          const detail = inner.join(' ').replace(/^(?:Bash|Command|Run)\(([\s\S]*)\)$/i, '$1').trim()
+          const detail = inner
+            .join(' ')
+            .replace(/^(?:Bash|Command|Run)\(([\s\S]*)\)$/i, '$1')
+            .trim()
           return detail ? `${ht} — ${detail}` : ht
         }
       }
@@ -648,16 +734,14 @@
 
   // ---------- Toasts ----------
   let toastTimer = null
-  function toast(text, opts = {}) {
+  function toast(text, opts: {bad?: boolean; sticky?: boolean; pane?: string} = {}) {
     clearTimeout(toastTimer)
-    $('toast').innerHTML = text
-      ? `<div class="toast${opts.bad ? ' bad' : ''}"><span>${esc(text)}</span>${opts.pane ? `<button type="button" data-open="${esc(opts.pane)}">Open</button>` : ''}</div>`
-      : ''
+    ui.toast(text ? {text, bad: opts.bad, pane: opts.pane} : null)
     if (text && !opts.sticky) toastTimer = setTimeout(() => toast(''), 5200)
   }
 
   let termToastTimer = null
-  function showTermToast(text, opts = {}) {
+  function showTermToast(text, opts: {bad?: boolean} = {}) {
     clearTimeout(termToastTimer)
     const el = $('termToast')
     el.textContent = text || ''
@@ -850,7 +934,9 @@
         if (askPickerMode || askAcItems.length > 0) renderAskAutocomplete()
         const activeEl = document.activeElement
         const typingInNewSheet =
-          activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.closest?.('#newSheet')
+          activeEl &&
+          (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+          activeEl.closest?.('#newSheet')
         if (!$('newSheet').hidden && !typingInNewSheet) renderNewSheet()
       }
     } catch {}
@@ -881,19 +967,23 @@
     return url
   }
 
+  let feedRequest = 0
   async function refreshFeed(quiet = false) {
     if (!authed) return
+    const request = ++feedRequest
     if (!quiet) {
       feedLoading = true
       if (activeTab === 'feed') render()
     }
     try {
       const res = await api('/api/feed?scope=user&limit=80')
+      if (request !== feedRequest) return
       if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.all) || Array.isArray(res.posts))) {
         feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
     } catch {}
+    if (request !== feedRequest) return
     feedLoading = false
     syncNavChrome()
     if (activeTab === 'feed') render()
@@ -965,24 +1055,24 @@
     }
   }
 
-  async function attachImagesToFeedReply(postId, files) {
+  async function attachImagesToFeedReply(postId: string, files: ArrayLike<File>) {
     const imgs = Array.from(files || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
     if (!postId || !imgs.length) return
     const slideIdx = feedCarouselIdx.get(postId) || 0
     const key = feedDraftKey(postId, slideIdx)
     const cur = Array.isArray(feedAttachments[key]) ? feedAttachments[key] : []
     toast(imgs.length === 1 ? 'Uploading image…' : `Uploading ${imgs.length} images…`, {sticky: true})
+    const uploads = await Promise.allSettled(
+      imgs.slice(0, Math.max(0, 8 - cur.length)).map((file) => uploadImageFile(file)),
+    )
     let added = 0
-    for (const file of imgs) {
-      if (cur.length >= 8) break
-      try {
-        const path = await uploadImageFile(file)
-        if (path) {
-          cur.push({path, url: feedMediaUrl({path}, ''), name: file.name || leaf(path)})
-          added++
-        }
-      } catch (err) {
-        toast(err.message || 'Image upload failed', {bad: true})
+    for (const [index, result] of uploads.entries()) {
+      if (result.status === 'rejected') {
+        toast(result.reason?.message || 'Image upload failed', {bad: true})
+      } else if (result.value && cur.length < 8) {
+        const path = result.value
+        cur.push({path, url: feedMediaUrl({path}, ''), name: imgs[index].name || leaf(path)})
+        added++
       }
     }
     if (added > 0) {
@@ -1008,7 +1098,8 @@
     }
     const sid = String(post.authorSession || '').trim()
     if (!sid) return null
-    const targetMachine = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
+    const targetMachine =
+      post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
     return agents.find((a) => machineOf(a) === targetMachine && sameSessionId(a.session, sid)) || null
   }
 
@@ -1021,7 +1112,9 @@
 
   function isPostAuthorResumable(post) {
     if (!post) return false
-    const kind = String(post.authorKind || '').trim().toLowerCase()
+    const kind = String(post.authorKind || '')
+      .trim()
+      .toLowerCase()
     if (!post.cwd || !RESUMABLE_FEED_HARNESSES.has(kind)) return false
     if (kind === 'amp' && !String(post.authorSession || '').trim()) return false
     return true
@@ -1062,7 +1155,19 @@
     }
   }
 
-  async function replyToFeedPost(postId, text, choiceKey = '', opts = {}) {
+  async function replyToFeedPost(
+    postId,
+    text,
+    choiceKey = '',
+    opts: {
+      images?: string[]
+      mediaPath?: string
+      mediaDisplayPath?: string
+      mediaIndex?: number
+      mediaCount?: number
+      resolve?: boolean
+    } = {},
+  ) {
     const body = String(text || '').trim()
     const post = findFeedPostById(postId)
     const visuals = Array.isArray(post?.media) ? post.media.filter(isRichMedia) : []
@@ -1074,12 +1179,19 @@
     const activeSlide = !choiceKey && visuals.length > 0 ? visuals[slideIdx] : null
     const mediaPath = opts.mediaPath !== undefined ? opts.mediaPath : activeSlide?.path
     const mediaDisplayPath =
-      opts.mediaDisplayPath !== undefined ? opts.mediaDisplayPath : activeSlide ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) : undefined
+      opts.mediaDisplayPath !== undefined
+        ? opts.mediaDisplayPath
+        : activeSlide
+          ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path)
+          : undefined
     const mediaIndex = opts.mediaIndex !== undefined ? opts.mediaIndex : activeSlide ? slideIdx + 1 : undefined
     const mediaCount = opts.mediaCount !== undefined ? opts.mediaCount : activeSlide ? visuals.length : undefined
     const inSheet = feedRepliesOpen.has(postId)
     const isPostOpen = !post || post.status === 'open'
-    const shouldResolve = opts.resolve !== undefined ? Boolean(opts.resolve) : Boolean(choiceKey) || (isPostOpen && visuals.length === 0 && !inSheet)
+    const shouldResolve =
+      opts.resolve !== undefined
+        ? Boolean(opts.resolve)
+        : Boolean(choiceKey) || (isPostOpen && visuals.length === 0 && !inSheet)
 
     feedSending.add(postId)
     delete feedDrafts[dKey]
@@ -1129,7 +1241,8 @@
         const slideLbl = mediaDisplayPath
           ? `${mediaCount && mediaCount > 1 && mediaIndex ? `${mediaIndex}/${mediaCount} · ` : ''}${leaf(mediaDisplayPath)}`
           : ''
-        const imgNote = imagePaths.length > 0 ? ` (+${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'})` : ''
+        const imgNote =
+          imagePaths.length > 0 ? ` (+${imagePaths.length} ${imagePaths.length === 1 ? 'image' : 'images'})` : ''
         if (res.resumed) {
           void refreshState()
           toast(
@@ -1137,7 +1250,13 @@
             res.pane ? {pane: res.pane} : {},
           )
         } else {
-          toast(slideLbl ? `Sent on ${slideLbl}${imgNote}` : res.delivered ? `Reply sent to agent${imgNote}` : `Reply saved${imgNote}`)
+          toast(
+            slideLbl
+              ? `Sent on ${slideLbl}${imgNote}`
+              : res.delivered
+                ? `Reply sent to agent${imgNote}`
+                : `Reply saved${imgNote}`,
+          )
         }
       }
       await refreshFeed(true)
@@ -1247,7 +1366,10 @@
     lbZoom.scale = Math.max(lbZoom.min, Math.min(lbZoom.max, lbZoom.scale))
     clampLightboxPan()
     img.style.transition = animate ? 'transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)' : 'none'
-    img.style.transform = lbZoom.scale <= 1.005 ? '' : `translate3d(${lbZoom.tx.toFixed(1)}px, ${lbZoom.ty.toFixed(1)}px, 0) scale(${lbZoom.scale.toFixed(4)})`
+    img.style.transform =
+      lbZoom.scale <= 1.005
+        ? ''
+        : `translate3d(${lbZoom.tx.toFixed(1)}px, ${lbZoom.ty.toFixed(1)}px, 0) scale(${lbZoom.scale.toFixed(4)})`
     lb.classList.toggle('zoomed', lbZoom.scale > 1.02)
     lb.classList.toggle('panning', Boolean(lbZoom.panning || lbZoom.mouseDown))
   }
@@ -1294,7 +1416,7 @@
 
   function handleLightboxTouchStart(e) {
     if ($('mediaLightbox').hidden) return
-    if (e.target?.closest?.('#mediaLightboxClose')) return
+    if ((e.target as HTMLInputElement)?.closest?.('#mediaLightboxClose')) return
     const touches = e.touches
     if (!touches || touches.length === 0) return
     if (touches.length >= 2) {
@@ -1397,6 +1519,16 @@
     }
   }
 
+  function showDialog(dialog) {
+    dialog.hidden = false
+    if (!dialog.open) dialog.showModal?.()
+  }
+
+  function hideDialog(dialog) {
+    dialog.close?.()
+    dialog.hidden = true
+  }
+
   function openMediaLightbox(src, caption) {
     const lb = $('mediaLightbox')
     const img = $('mediaLightboxImg')
@@ -1406,17 +1538,17 @@
     img.src = src
     img.alt = caption || ''
     if (cap) cap.textContent = caption || ''
-    lb.hidden = false
+    showDialog(lb)
     if (activeTab === 'feed') syncNavHistory()
   }
 
-  function closeMediaLightbox(opts = {}) {
+  function closeMediaLightbox(opts: {fromPop?: boolean} = {}) {
     const lb = $('mediaLightbox')
     const img = $('mediaLightboxImg')
     if (!lb) return
     resetLightboxZoom(false)
-    lb.hidden = true
-    if (img) img.src = ''
+    hideDialog(lb)
+    if (img) img.removeAttribute?.('src')
     if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
   }
 
@@ -1425,12 +1557,16 @@
   let docReaderCloseTimer = null
 
   function isReadableDocPath(rawPath) {
-    const clean = String(rawPath || '').split('?')[0].split('#')[0]
+    const clean = String(rawPath || '')
+      .split('?')[0]
+      .split('#')[0]
     return /\.(?:md|markdown|mdx|txt|tsv|csv|json|yaml|yml|log)$/i.test(clean)
   }
 
   function isMarkdownDocPath(rawPath) {
-    const clean = String(rawPath || '').split('?')[0].split('#')[0]
+    const clean = String(rawPath || '')
+      .split('?')[0]
+      .split('#')[0]
     return /\.(?:md|markdown|mdx)$/i.test(clean)
   }
 
@@ -1474,7 +1610,7 @@
     }
     bodyEl.innerHTML = `<div class="doc-reader-state">Loading ${esc(leaf(display || cleanPath) || 'document')}…</div>`
     docReaderOpen = true
-    modal.hidden = false
+    showDialog(modal)
     modal.dataset.docMachine = machine || ''
     if (activeTab === 'feed') syncNavHistory()
     if (typeof requestAnimationFrame === 'function') {
@@ -1515,7 +1651,7 @@
     }
   }
 
-  function closeDocReader(opts = {}) {
+  function closeDocReader(opts: {fromPop?: boolean} = {}) {
     const modal = $('docReader')
     if (!modal || (!docReaderOpen && modal.hidden)) return
     docReaderOpen = false
@@ -1523,7 +1659,7 @@
     modal.classList?.remove('open')
     if (docReaderCloseTimer) clearTimeout(docReaderCloseTimer)
     docReaderCloseTimer = setTimeout(() => {
-      modal.hidden = true
+      hideDialog(modal)
       docReaderCloseTimer = null
     }, 280)
     if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
@@ -1537,10 +1673,7 @@
       if (activeTab === 'desktops') render()
     }
     try {
-      const [res, sRes] = await Promise.all([
-        api('/api/desktops'),
-        api('/api/desktops/settings').catch(() => null),
-      ])
+      const [res, sRes] = await Promise.all([api('/api/desktops'), api('/api/desktops/settings').catch(() => null)])
       if (sRes && sRes.ok && sRes.settings) {
         desktopSettings = sRes.settings
         desktopSettingsArgs = Array.isArray(sRes.args) ? sRes.args : []
@@ -1654,59 +1787,13 @@
   // ---------- Rendering: Shell & Tabs ----------
   function syncNavChrome() {
     const inFeed = Boolean(authed && activeTab === 'feed' && !openPane)
-    $('tabbar').hidden = !authed || inFeed
     $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane
     $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
     document.documentElement.classList.toggle('feed-snap', inFeed)
     document.documentElement.classList.toggle('feed-mode', inFeed)
     setThemeColor()
     const qsCount = state ? state.inbox.filter(asks).length : 0
-    const badge = $('tabNeedsBadge')
-    badge.hidden = qsCount === 0
-    badge.textContent = qsCount > 99 ? '99+' : String(qsCount)
-    const feedCount = feedOpenCount() + qsCount
-    const feedBadge = $('tabFeedBadge')
-    if (feedBadge) {
-      feedBadge.hidden = feedCount === 0
-      feedBadge.textContent = feedCount > 99 ? '99+' : String(feedCount)
-    }
-    for (const btn of $('tabbar').querySelectorAll('button[data-tab]')) {
-      btn.setAttribute('aria-selected', String(btn.dataset.tab === activeTab))
-    }
-  }
-
-  function renderTopBar() {
-    const qsCount = state ? state.inbox.filter(asks).length : 0
-    const feedCount = feedOpenCount() + qsCount
-    const working = state ? state.agents.filter((a) => a.status === 'working').length : 0
-    const liveDesktops = desktops.filter((d) => d.phase === 'running').length
-    const statusChip = !state
-      ? `<span class="chip">${offline ? 'Offline' : 'Connecting…'}</span>`
-      : offline
-        ? `<span class="chip bad">Offline</span>`
-        : !state.herdr
-          ? `<span class="chip bad">Core offline</span>`
-          : `<span class="chip">${glyph(working ? 'working' : state.agents.length ? 'done' : 'idle')}${working ? `${working} working` : `${state.agents.length} agent${state.agents.length === 1 ? '' : 's'}`}</span>`
-
-    return `<header class="top">
-      <span class="brand"><img src="/favicon.png" alt=""><h1>Reflex</h1></span>
-      <div class="desktop-tabs" role="tablist">
-        <button type="button" data-tab="agents" aria-selected="${activeTab === 'agents'}">Agents${qsCount ? `<span class="badge-dot">${qsCount}</span>` : ''}</button>
-        <button type="button" data-tab="feed" aria-selected="${activeTab === 'feed'}">For You${feedCount ? `<span class="badge-dot">${feedCount}</span>` : ''}</button>
-        <button type="button" data-tab="desktops" aria-selected="${activeTab === 'desktops'}">Desktops${liveDesktops ? `<span class="conn-dot live"></span>` : ''}</button>
-        <button type="button" data-tab="settings" aria-selected="${activeTab === 'settings'}">Settings</button>
-      </div>
-      <div class="top-right">
-        ${statusChip}
-        ${
-          activeTab === 'agents'
-            ? `<button type="button" class="icon-btn" data-new-session aria-label="New or resume session" title="New or resume session"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`
-            : activeTab === 'desktops'
-              ? `<button type="button" class="icon-btn" data-refresh-desktops aria-label="Refresh Macs" title="Refresh Macs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>`
-              : ''
-        }
-      </div>
-    </header>`
+    ui.navigation({active: activeTab, hidden: !authed || inFeed, questions: qsCount, feed: feedOpenCount() + qsCount})
   }
 
   function syncFilterFades(el) {
@@ -1744,43 +1831,16 @@
     )
     const finishTouch = () => {
       filtersTouching = false
-      if (filtersPendingHtml !== null) {
-        const next = filtersPendingHtml
-        filtersPendingHtml = null
-        if (el.dataset.sig !== next) {
-          el.innerHTML = next
-          el.dataset.sig = next
-          el.scrollLeft = filtersScrollLeft
-          syncFilterFades(el)
-        }
-      }
+      if (activeTab === 'agents') render()
     }
     el.addEventListener('touchend', finishTouch, {passive: true})
     el.addEventListener('touchcancel', finishTouch, {passive: true})
-  }
-
-  function setHtmlIfChanged(el, html) {
-    if (!el) return
-    if (el.dataset.sig === html) return
-    el.innerHTML = html
-    el.dataset.sig = html
-  }
-
-  // Titles can change at animation frequency. Keep them out of the list
-  // signature so a title tick never replaces a row or its working indicator.
-  function updateAgentTitles(body, titles) {
-    const nodes = body?.querySelectorAll?.('[data-agent-title]')
-    if (!nodes) return
-    nodes.forEach((node, i) => {
-      if (node.textContent !== titles[i]) node.textContent = titles[i]
-    })
   }
 
   function renderAgentsParts() {
     const s = state
     const qs = s.inbox.filter(asks)
     const ups = s.inbox.filter((i) => !asks(i))
-    const topHtml = renderTopBar()
 
     // Needs You cards
     let needsHtml = ''
@@ -1816,8 +1876,8 @@
     }
 
     // Search & harness / machine / status filters
-    const machines = [...new Set(s.agents.map((a) => machineOf(a)).filter(Boolean))].sort()
-    const harnesses = [...new Set(s.agents.map((a) => baseHarness(a.kind)).filter(Boolean))].sort()
+    const machines = [...new Set<string>(s.agents.map((a) => machineOf(a)).filter(Boolean))].sort()
+    const harnesses = [...new Set<string>(s.agents.map((a) => baseHarness(a.kind)).filter(Boolean))].sort()
     if (filterHarness !== 'all' && !harnesses.includes(filterHarness)) filterHarness = 'all'
     if (filterMachine !== 'all' && filterMachine !== 'local' && !machines.includes(filterMachine)) filterMachine = 'all'
 
@@ -1838,7 +1898,8 @@
       if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
       if (filterStatus !== 'all' && norm(a.status) !== filterStatus) return false
       if (qLower) {
-        const hay = `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m} ${m ? '@' + m : ''}`.toLowerCase()
+        const hay =
+          `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m} ${m ? '@' + m : ''}`.toLowerCase()
         if (!hay.includes(qLower)) return false
       }
       return true
@@ -1847,31 +1908,35 @@
     const hasActiveFilter = !!qLower || filterHarness !== 'all' || filterMachine !== 'all' || filterStatus !== 'all'
     const showSearch = s.agents.length > 0
     const showFilters = showSearch && (harnesses.length > 1 || machines.length > 0 || s.agents.length > 2)
-    let filtersHtml = ''
-    if (showFilters) {
-      if (harnesses.length > 1) {
-        filtersHtml += `<button type="button" class="pill" data-fharness="all" aria-pressed="${filterHarness === 'all'}">All</button>`
-        for (const hk of harnesses) {
-          filtersHtml += `<button type="button" class="pill" data-fharness="${esc(hk)}" aria-pressed="${filterHarness === hk}">${harnessPillImg(hk)}${esc(hk)}</button>`
-        }
-      }
-      if (machines.length > 0) {
-        filtersHtml += `<button type="button" class="pill" data-fmachine="all" aria-pressed="${filterMachine === 'all'}">All Macs</button>`
-        filtersHtml += `<button type="button" class="pill" data-fmachine="local" aria-pressed="${filterMachine === 'local'}">This Mac</button>`
-        for (const m of machines) {
-          filtersHtml += `<button type="button" class="pill" data-fmachine="${esc(m)}" aria-pressed="${filterMachine === m}">${esc(m)}</button>`
-        }
-      }
-      if (s.agents.length > 2) {
-        for (const [k, lbl] of [
-          ['working', 'Working'],
-          ['blocked', 'Needs you'],
-          ['done', 'Done'],
-        ]) {
-          filtersHtml += `<button type="button" class="pill" data-fstatus="${k}" aria-pressed="${filterStatus === k}">${lbl}</button>`
-        }
+    const filters: Filter[] = []
+    const logo = (k: string) => (KNOWN_LOGOS.has(k) ? '/logos/' + (LOGO_FILES[k] || k) + '.png' : '')
+    if (harnesses.length > 1) {
+      filters.push({kind: 'fharness', value: 'all', label: 'All', active: filterHarness === 'all'})
+      for (const h of harnesses) {
+        const k = baseHarness(h)
+        filters.push({
+          kind: 'fharness',
+          value: h,
+          label: h,
+          active: filterHarness === h,
+          logo: logo(k),
+          mono: MONO_LOGOS.has(k),
+        })
       }
     }
+    if (machines.length) {
+      for (const value of ['all', 'local', ...machines])
+        filters.push({
+          kind: 'fmachine',
+          value,
+          label: value === 'all' ? 'All Macs' : value === 'local' ? 'This Mac' : value,
+          active: filterMachine === value,
+        })
+    }
+    if (s.agents.length > 2)
+      for (const value of ['working', 'blocked', 'done'])
+        filters.push({kind: 'fstatus', value, label: word[value], active: filterStatus === value})
+    if (!filtersTouching) visibleFilters = filters
 
     const sorted = [...filtered].sort((a, b) => order[norm(a.status)] - order[norm(b.status)])
     const listed = new Set(sorted.map((a) => a.pane))
@@ -1889,32 +1954,25 @@
     sorted.filter((a) => !up(a)).forEach((a) => put(a, 0))
     sorted.forEach((a) => put(a, 0))
 
-    const titles = []
-    let bodyHtml = `<div class="section"><div class="label">Agents ${agents.length ? `<span class="n">${agents.length}</span>` : ''}<button type="button" class="act" data-new-session>+ New / Resume</button></div>`
-    bodyHtml += agents.length
-      ? `<div class="group">` +
-        agents
-          .map((a) => {
-            const m = machineOf(a)
-            const prof = profileOf(a)
-            const hk = baseHarness(a.kind) || a.kind
-            const armed = armedClosePane === a.pane
-            titles.push(a.title || `${hk} · ${leaf(a.cwd)}`)
-            return `<div class="row agent-row${fresh('a' + a.pane)}${depth[a.pane] ? ' sub' : ''}" data-open="${esc(a.pane)}" role="button" tabindex="0"${depth[a.pane] ? ` style="--in:${14 + 22 * depth[a.pane]}px"` : ''}>
-              ${glyph(norm(a.status))}
-              ${harnessLogoTile(a.kind)}
-              <div class="text">
-                <div class="t1"><span data-agent-title></span>${prof ? `<span class="pchip">${esc(prof)}</span>` : ''}${m ? `<span class="mchip">${esc(m)}</span>` : ''}</div>
-                <div class="t2">${esc(hk)} · ${esc(leaf(a.cwd))} · ${word[norm(a.status)]}</div>
-              </div>
-              <button type="button" class="row-close${armed ? ' armed' : ''}" data-close-pane="${esc(a.pane)}" aria-label="${armed ? 'Confirm close session' : 'Close session'}" title="${armed ? 'Tap again to close session' : 'Close session'}">${armed ? 'Close' : xIcon}</button>
-              ${chev}
-            </div>`
-          })
-          .join('') +
-        `</div>`
-      : `<div class="group"><div class="empty"><b>${s.agents.length ? 'No matching agents' : 'No agents running'}</b>${s.agents.length ? 'Try clearing your search or filter above.' : 'Ask below or tap + New / Resume to launch one.'}</div></div>`
-    bodyHtml += `</div>`
+    const rows = agents.map((a) => {
+      const harness = baseHarness(a.kind) || a.kind
+      const status = norm(a.status)
+      return {
+        pane: a.pane,
+        harness,
+        status,
+        logo: logo(harness),
+        mono: MONO_LOGOS.has(harness),
+        machine: machineOf(a),
+        profile: profileOf(a),
+        depth: depth[a.pane],
+        armed: armedClosePane === a.pane,
+        title: a.title || `${harness} · ${leaf(a.cwd)}`,
+        fresh: fresh('a' + a.pane),
+        label: `${harness} · ${leaf(a.cwd)} · ${word[status]}`,
+      }
+    })
+    let bodyHtml = ''
 
     // Updates
     if (ups.length) {
@@ -1950,526 +2008,206 @@
     }
 
     return {
-      topHtml,
       needsHtml,
       showSearch,
       showFilters,
-      filtersHtml,
+      filters: visibleFilters,
       countText: hasActiveFilter ? `${filtered.length}/${s.agents.length}` : '',
-      bodyHtml, titles,
+      bodyHtml,
+      rows,
     }
   }
 
-  function renderAgentsInto(shell) {
-    if (!state) {
-      agentsMounted = false
-      shell.innerHTML = `${renderTopBar()}<div class="section"><div class="group"><div class="empty"><b>${offline ? 'Cannot reach your Mac' : 'Connecting to reflexd…'}</b>${offline ? 'Check Tailscale or Wi-Fi and pull to refresh.' : 'Loading live agents and inbox.'}</div></div></div>`
-      return
-    }
-    const q = (sel) => shell.querySelector(sel)
-    const parts = renderAgentsParts()
-    // Mount stable regions once so live /ws/state ticks never destroy #agentSearch
-    // or #agentFilters (which would cancel mobile touch-scrolling and snap scrollLeft to 0).
-    if (!agentsMounted || !q('#agentFilters')) {
-      shell.innerHTML = `<div id="agentsTop">${parts.topHtml}</div>
-        <div id="agentsNeeds">${parts.needsHtml}</div>
-        <div class="search-panel" id="agentsSearchPanel"${parts.showSearch ? '' : ' hidden'}>
-          <div class="search-row">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <input type="search" id="agentSearch" placeholder="Search agents, harnesses, folders, or Macs…" value="${esc(searchQuery)}" autocomplete="off" spellcheck="false">
-            <span class="search-count" id="agentSearchCount"${parts.countText ? '' : ' hidden'}>${esc(parts.countText)}</span>
-            <button type="button" class="search-clear" id="agentSearchClear" data-clear-search aria-label="Clear search"${searchQuery ? '' : ' hidden'}>×</button>
-          </div>
-          <div class="filters-wrap" id="agentFiltersWrap"${parts.showFilters ? '' : ' hidden'}>
-            <div class="filters" id="agentFilters">${parts.filtersHtml}</div>
-          </div>
-        </div>
-        <div id="agentsBody">${parts.bodyHtml}</div>`
-      agentsMounted = true
-      const topEl = q('#agentsTop')
-      if (topEl) topEl.dataset.sig = parts.topHtml
-      const needsEl = q('#agentsNeeds')
-      if (needsEl) needsEl.dataset.sig = parts.needsHtml
-      const bodyEl = q('#agentsBody')
-      if (bodyEl) bodyEl.dataset.sig = parts.bodyHtml
-      updateAgentTitles(bodyEl, parts.titles)
-      const fEl = q('#agentFilters')
-      if (fEl) {
-        fEl.dataset.sig = parts.filtersHtml
-        bindFilterStrip(fEl)
-        fEl.scrollLeft = filtersScrollLeft
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
-            fEl.scrollLeft = filtersScrollLeft
-            syncFilterFades(fEl)
-          })
-        } else {
-          syncFilterFades(fEl)
-        }
+  function showAgents() {
+    const parts = state ? renderAgentsParts() : null
+    ui.page({
+      kind: 'agents',
+      parts,
+      query: searchQuery,
+      offline,
+      settings: settingsSnapshot(),
+      mounted() {
+        if (!parts) return
+        syncSpinners()
+        const strip = $('shell').querySelector<HTMLElement>('#agentFilters')
+        if (!strip || !parts.showFilters) return
+        bindFilterStrip(strip)
+        if (!filtersTouching) strip.scrollLeft = filtersScrollLeft
+        syncFilterFades(strip)
+      },
+    })
+  }
+
+  function showDesktops() {
+    const isSecure =
+      location.protocol === 'https:' ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1' ||
+      location.hostname === '[::1]'
+    const machines = desktops.map((d) => {
+      const starting = startingMachines.has(d.id) || d.phase === 'starting'
+      const live = d.phase === 'running'
+      const st = desktopStats[d.id]
+      const dotClass = live ? 'live' : starting ? 'starting' : d.error || !d.online ? 'err' : ''
+      const statusLine = starting
+        ? 'Starting voxl…'
+        : live
+          ? [
+              'Streaming',
+              d.viewers ? `${d.viewers} viewer${d.viewers === 1 ? '' : 's'}` : null,
+              st && typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : !d.online
+            ? 'Offline'
+            : d.voxlInstalled === false
+              ? 'voxl not installed'
+              : d.voxlVersion
+                ? `Ready · voxl ${d.voxlVersion}`
+                : d.model && !d.local
+                  ? d.model
+                  : 'Ready'
+
+      return {...d, starting, live, dotClass, statusLine}
+    })
+    ui.page({
+      kind: 'desktops',
+      settings: settingsSnapshot(),
+      machines,
+      isSecure,
+      loading: desktopsLoading,
+      quality: desktopSettings,
+      advanced: desktopAdvOpen,
+      args: desktopSettingsArgs,
+    })
+  }
+
+  function updatePreferences() {
+    if (!$('kbdSheet').hidden) renderKbdSheet()
+    render()
+  }
+
+  const preferenceActions = {
+    font(delta) {
+      fontSize = Math.max(9, Math.min(22, fontSize + delta))
+      store.set('reflex.fs', String(fontSize))
+      termCtrl?.setFontSize(fontSize)
+      $('sFontLabel').textContent = String(fontSize)
+      updatePreferences()
+    },
+    scale(size) {
+      kbdScale = size
+      store.set('reflex.kbdScale', size)
+      oskCtrl?.setScale(size)
+      setTimeout(() => termCtrl?.refit(), 60)
+      updatePreferences()
+    },
+    toggle(key) {
+      const enabled = !keyboardPreferences()[key]
+      switch (key) {
+        case 'preview':
+          kbdPreview = enabled
+          break
+        case 'haptics':
+          kbdHaptics = enabled
+          break
+        case 'repeat':
+          kbdRepeat = enabled
+          break
+        case 'dynamicZones':
+          kbdDynamicZones = enabled
+          break
+        case 'echo':
+          optimisticEcho = enabled
+          termCtrl?.setOptimisticEcho(enabled)
+          break
+        default:
+          return
       }
-      return
-    }
-
-    setHtmlIfChanged(q('#agentsTop'), parts.topHtml)
-    setHtmlIfChanged(q('#agentsNeeds'), parts.needsHtml)
-
-    const panel = q('#agentsSearchPanel')
-    if (panel) panel.hidden = !parts.showSearch
-    const inp = q('#agentSearch')
-    if (inp && document.activeElement !== inp && inp.value !== searchQuery) {
-      inp.value = searchQuery
-    }
-    const cnt = q('#agentSearchCount')
-    if (cnt) {
-      cnt.hidden = !parts.countText
-      if (cnt.textContent !== parts.countText) cnt.textContent = parts.countText
-    }
-    const clr = q('#agentSearchClear')
-    if (clr) clr.hidden = !searchQuery
-
-    const fWrap = q('#agentFiltersWrap')
-    const fEl = q('#agentFilters')
-    if (fWrap) fWrap.hidden = !parts.showFilters
-    if (fEl && parts.showFilters) {
-      bindFilterStrip(fEl)
-      if (fEl.dataset.sig !== parts.filtersHtml) {
-        if (filtersTouching) {
-          filtersPendingHtml = parts.filtersHtml
-        } else {
-          filtersPendingHtml = null
-          fEl.innerHTML = parts.filtersHtml
-          fEl.dataset.sig = parts.filtersHtml
-          fEl.scrollLeft = filtersScrollLeft
-          if (typeof requestAnimationFrame === 'function') {
-            requestAnimationFrame(() => {
-              fEl.scrollLeft = filtersScrollLeft
-              syncFilterFades(fEl)
-            })
-          } else {
-            syncFilterFades(fEl)
-          }
-        }
-      } else {
-        syncFilterFades(fEl)
-      }
-    }
-
-    const body = q('#agentsBody')
-    setHtmlIfChanged(body, parts.bodyHtml)
-    updateAgentTitles(body, parts.titles)
+      store.set('reflex.' + key, enabled ? '1' : '0')
+      updatePreferences()
+    },
+    fit() {
+      scaleObserver = !scaleObserver
+      store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
+      termCtrl?.setScaleObserver(scaleObserver)
+      render()
+    },
   }
 
-  function renderDesktopsTab() {
-    const isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '[::1]'
-    let h = renderTopBar()
-
-    if (!isSecure) {
-      h += `<div class="callout">
-        <div>
-          <b>Enable Tailscale HTTPS for Mac desktop streaming</b>
-          Browsers require HTTPS (or localhost) for WebCodecs hardware video decoding, clipboard sync, and Fullscreen Keyboard Lock. Turn on HTTPS in <b>Reflex → Settings → Phone → Enable HTTPS</b>.
-        </div>
-      </div>`
-    }
-
-    if (desktopsLoading && desktops.length === 0) {
-      h += `<div class="section"><div class="group"><div class="empty"><b>Discovering your Macs…</b>Checking this Mac and connected herdr-core machines.</div></div></div>`
-      return h
-    }
-
-    if (desktops.length === 0) {
-      h += `<div class="section"><div class="group"><div class="empty"><b>No Macs found</b>Add Macs in Reflex → Settings → Machines to stream their screens here.</div></div></div>`
-      return h
-    }
-
-    h += `<div class="section"><div class="label">Desktops <span class="n">${desktops.length}</span></div><div class="desktop-grid">`
-    h += desktops
-      .map((d) => {
-        const starting = startingMachines.has(d.id) || d.phase === 'starting'
-        const live = d.phase === 'running'
-        const st = desktopStats[d.id]
-        const dotClass = live ? 'live' : starting ? 'starting' : d.error || !d.online ? 'err' : ''
-        const statusLine = starting
-          ? 'Starting voxl…'
-          : live
-            ? [
-                'Streaming',
-                d.viewers ? `${d.viewers} viewer${d.viewers === 1 ? '' : 's'}` : null,
-                st && typeof st.fps === 'number' ? `${Math.round(st.fps)} fps` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : !d.online
-              ? 'Offline'
-              : d.voxlInstalled === false
-                ? 'voxl not installed'
-                : d.voxlVersion
-                  ? `Ready · voxl ${d.voxlVersion}`
-                  : d.model && !d.local
-                    ? d.model
-                    : 'Ready'
-
-        let errBlock = ''
-        if (d.error && !live) {
-          const showInstall = d.errorCode === 'not_installed'
-          const showScreenPerm = d.errorCode === 'screen_recording_denied'
-          const showAccPerm = d.errorCode === 'accessibility_denied' || d.accessibilityWarning
-          const installCmd =
-            d.os === 'linux'
-              ? 'sudo apt-get install -y libx264-dev libopus-dev libyuv-dev libx11-dev libxfixes-dev libxdamage-dev libxrandr-dev libxtst-dev libxi-dev libxext-dev libpulse-dev libclang-dev clang esbuild pkg-config && cargo install --locked voxl-server'
-              : 'brew install x264 opus pkgconf esbuild && cargo install voxl-server'
-          errBlock = `<div class="dcard-err">
-            ${esc(d.error)}
-            ${showInstall ? `<div class="dcard-cmd">${esc(installCmd)}</div>` : ''}
-            ${
-              showScreenPerm
-                ? `<div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="screen">Open Screen Recording Settings</button></div>`
-                : ''
-            }
-            ${
-              showAccPerm
-                ? `<div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="accessibility">Open Accessibility Settings</button></div>`
-                : ''
-            }
-          </div>`
-        } else if (d.accessibilityWarning && live) {
-          errBlock = `<div class="dcard-err">
-            Accessibility permission is missing on ${esc(d.name || d.id)} — video works, input is blocked.
-            <div style="margin-top:8px"><button type="button" class="btn sm" data-perm-machine="${esc(d.id)}" data-perm-pane="accessibility">Open Accessibility Settings</button></div>
-          </div>`
-        } else if (d.voxlInstalled === false && !live) {
-          errBlock = `<div class="dcard-err">
-            Install <b>voxl</b> on ${d.local ? 'this Mac' : esc(d.name || d.id)}:
-            <div class="dcard-cmd">brew install x264 opus pkgconf esbuild && cargo install voxl-server</div>
-          </div>`
-        }
-
-        const micTag = d.micDevice
-          ? `<span class="dcard-tag ok">Mic · ${esc(d.micDevice)}</span>`
-          : d.micMissingLoopback
-            ? `<span class="dcard-tag" title="Install BlackHole 2ch on this Mac for phone microphone passthrough">No mic loopback (brew install blackhole-2ch)</span>`
-            : ''
-
-        return `<div class="dcard${live ? ' live' : ''}">
-          <div class="dcard-head">
-            <div class="dcard-icon${d.local ? ' local' : ''}">
-              ${macHardwareSvg(d)}
-              <span class="dot ${dotClass}"></span>
-            </div>
-            <div class="dcard-meta">
-              <b>${esc(d.name || d.id)}</b>
-              <span>${d.local ? 'This Mac' : d.directUrl ? esc(new URL(d.directUrl).host) : esc(d.host || d.id)}${d.model && d.model !== 'This Mac' ? ` · ${esc(d.model)}` : ''}</span>
-            </div>
-          </div>
-          <div class="dcard-status"><span>${esc(statusLine)}${d.readOnly ? ' · Watch' : ''}</span>${micTag}</div>
-          ${errBlock}
-          <div class="dcard-actions">
-            <button type="button" class="btn primary" data-stream="${esc(d.id)}"${live && d.readOnly ? ' data-stream-mode="ro"' : ''} ${starting || !d.online ? 'disabled' : ''}>${starting ? 'Starting…' : live ? 'Connect' : 'Stream'}</button>
-            ${!live ? `<button type="button" class="btn" data-stream-ro="${esc(d.id)}" ${starting || !d.online ? 'disabled' : ''}>Watch</button>` : ''}
-            ${live ? `<button type="button" class="btn danger" data-stream-stop="${esc(d.id)}">Stop</button>` : ''}
-          </div>
-        </div>`
-      })
-      .join('')
-    h += `</div></div>`
-
-    if (desktopSettings) {
-      const s = desktopSettings
-      const prof = s.profile || 'sharp'
-      const profiles = [
-        ['sharp', 'Sharp'],
-        ['balanced', 'Balanced'],
-        ['low-bandwidth', 'Low BW'],
-        ['stock', 'Stock'],
-      ]
-      const optList = (items, cur) =>
-        items
-          .map(([val, label]) => `<option value="${esc(String(val))}"${String(cur) === String(val) ? ' selected' : ''}>${esc(label)}</option>`)
-          .join('')
-      const fmtMbps = (kbps) => (kbps % 1000 === 0 ? String(kbps / 1000) : (kbps / 1000).toFixed(1))
-      const summaryLine = `${s.preset} · CRF ${s.crf} (still ${s.paintoverCrf}) · ${fmtMbps(s.minKbps)}–${fmtMbps(s.maxKbps)} Mbps · ${s.framerate} fps`
-      h += `<div class="section" data-desk-settings>
-        <div class="label">Stream Quality <span class="n">${esc(prof === 'custom' ? 'Custom' : prof)}</span></div>
-        <div class="group ds-card">
-          <div class="ds-head">
-            <div class="seg ds-seg">${profiles
-              .map(
-                ([id, label]) =>
-                  `<button type="button" data-ds-profile="${id}" aria-pressed="${prof === id}">${label}</button>`,
-              )
-              .join('')}</div>
-            <div class="ds-sub">${esc(summaryLine)}</div>
-          </div>
-          <div class="pref-row">
-            <div><b>Live Stats HUD</b><span>Show fps, Mbps, decode/server ms, codec &amp; queue on streams.</span></div>
-            <button type="button" class="btn sm${s.showStats ? ' primary' : ''}" data-ds-toggle="showStats">${s.showStats ? 'On' : 'Off'}</button>
-          </div>
-          <div class="pref-row">
-            <div><b>System Audio</b><span>Stream desktop audio (Opus ${Math.round((s.audioBitrate || 128000) / 1000)} kbps).</span></div>
-            <button type="button" class="btn sm${s.audioEnabled ? ' primary' : ''}" data-ds-toggle="audioEnabled">${s.audioEnabled ? 'On' : 'Off'}</button>
-          </div>
-          ${
-            s.audioEnabled
-              ? `<div class="pref-row">
-            <div><b>Audio Buffer</b><span>Smooths video bursts &amp; Tailscale jitter without clicks. Reload stream tab to apply.</span></div>
-            <select class="ds-select" data-ds-field="audioBuffer">${optList(
-              [
-                ['adaptive', 'Adaptive'],
-                ['low', 'Low Latency (50 ms)'],
-                ['smooth', 'Smooth (140 ms+)'],
-              ],
-              s.audioBuffer || 'adaptive',
-            )}</select>
-          </div>`
-              : ''
-          }
-          <div class="pref-row">
-            <div><b>Match Viewer Resolution</b><span>Dynamically resize this Mac's display to match the viewer window.</span></div>
-            <button type="button" class="btn sm${s.enableResize ? ' primary' : ''}" data-ds-toggle="enableResize">${s.enableResize ? 'On' : 'Off'}</button>
-          </div>
-          <div class="pref-row">
-            <div><b>Clipboard Sync</b><span>Direction for copy/paste sync between viewer and Mac.</span></div>
-            <select class="ds-select" data-ds-field="enableClipboard">${optList(
-              [
-                ['true', 'Two-way'],
-                ['in', 'To Mac only'],
-                ['out', 'From Mac only'],
-                ['false', 'Off'],
-              ],
-              s.enableClipboard,
-            )}</select>
-          </div>
-          <div class="ds-adv-wrap">
-            <button type="button" class="ds-adv-toggle" data-ds-adv-toggle aria-expanded="${desktopAdvOpen}">
-              <span>Advanced Encoder &amp; Capture Settings</span>
-              <svg class="ds-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-            </button>
-            <div data-ds-adv-body${desktopAdvOpen ? '' : ' hidden'}>
-              <div class="ds-adv-grid">
-                    <label class="ds-field"><span>x264 Preset</span>
-                      <select class="ds-select" data-ds-field="preset">${optList(
-                        [
-                          ['ultrafast', 'ultrafast (Baseline)'],
-                          ['superfast', 'superfast (High · Recommended)'],
-                          ['veryfast', 'veryfast (High)'],
-                          ['faster', 'faster (High)'],
-                          ['fast', 'fast (High · Heavy CPU)'],
-                        ],
-                        s.preset,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Base CRF (10–35, lower = sharper)</span>
-                      <input type="number" class="ds-input" min="10" max="35" step="1" data-ds-num="crf" value="${s.crf}" />
-                    </label>
-                    <label class="ds-field"><span>Still Paint-Over CRF (8–30)</span>
-                      <input type="number" class="ds-input" min="8" max="30" step="1" data-ds-num="paintoverCrf" value="${s.paintoverCrf}" />
-                    </label>
-                    <label class="ds-field"><span>Paint-Over Burst (0–8 frames)</span>
-                      <input type="number" class="ds-input" min="0" max="8" step="1" data-ds-num="paintoverBurst" value="${s.paintoverBurst}" />
-                    </label>
-                    <label class="ds-field"><span>Paint-Over Delay (50–1000 ms)</span>
-                      <input type="number" class="ds-input" min="50" max="1000" step="10" data-ds-num="paintoverDelayMs" value="${s.paintoverDelayMs}" />
-                    </label>
-                    <label class="ds-field"><span>Framerate Cap</span>
-                      <select class="ds-select" data-ds-num="framerate">${optList(
-                        [
-                          [15, '15 fps'],
-                          [24, '24 fps'],
-                          [30, '30 fps'],
-                          [45, '45 fps'],
-                          [60, '60 fps'],
-                          [90, '90 fps'],
-                          [120, '120 fps'],
-                        ],
-                        s.framerate,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Min Bitrate Floor (kbps)</span>
-                      <input type="number" class="ds-input" min="500" max="25000" step="500" data-ds-num="minKbps" value="${s.minKbps}" />
-                    </label>
-                    <label class="ds-field"><span>Max Bitrate Ceiling (kbps)</span>
-                      <input type="number" class="ds-input" min="2000" max="100000" step="1000" data-ds-num="maxKbps" value="${s.maxKbps}" />
-                    </label>
-                    <label class="ds-field"><span>Encoder Threads</span>
-                      <select class="ds-select" data-ds-num="encoderThreads">${optList(
-                        [
-                          [0, 'Auto (cores/4)'],
-                          [1, '1 thread'],
-                          [2, '2 threads'],
-                          [3, '3 threads'],
-                          [4, '4 threads'],
-                          [6, '6 threads'],
-                          [8, '8 threads'],
-                        ],
-                        s.encoderThreads,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Convert Threads (1–8)</span>
-                      <input type="number" class="ds-input" min="1" max="8" step="1" data-ds-num="convertThreads" value="${s.convertThreads}" />
-                    </label>
-                    <label class="ds-field"><span>Max Capture Pixels</span>
-                      <select class="ds-select" data-ds-num="maxCapturePixels">${optList(
-                        [
-                          [921600, '720p (0.9M px)'],
-                          [2073600, '1080p (2.1M px)'],
-                          [3686400, '1440p (3.7M px)'],
-                          [4096000, '2560×1600 (4.1M px)'],
-                          [8294400, '4K (8.3M px)'],
-                        ],
-                        s.maxCapturePixels,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Capture Scale (0 = Auto)</span>
-                      <select class="ds-select" data-ds-float="captureScale">${optList(
-                        [
-                          [0, 'Auto (native within budget)'],
-                          [1, '1.0×'],
-                          [1.25, '1.25×'],
-                          [1.5, '1.5×'],
-                          [1.75, '1.75×'],
-                          [2, '2.0× (Full Retina)'],
-                        ],
-                        s.captureScale,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Audio Bitrate</span>
-                      <select class="ds-select" data-ds-num="audioBitrate">${optList(
-                        [
-                          [64000, '64 kbps'],
-                          [96000, '96 kbps'],
-                          [128000, '128 kbps'],
-                          [192000, '192 kbps'],
-                          [256000, '256 kbps'],
-                        ],
-                        s.audioBitrate,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Scroll Speed (px/notch)</span>
-                      <input type="number" class="ds-input" min="40" max="480" step="10" data-ds-num="scrollPxPerNotch" value="${s.scrollPxPerNotch}" />
-                    </label>
-                    <label class="ds-field"><span>Stripes (Experimental)</span>
-                      <select class="ds-select" data-ds-num="stripes">${optList(
-                        [
-                          [1, '1 (Standard)'],
-                          [2, '2 stripes'],
-                          [4, '4 stripes'],
-                        ],
-                        s.stripes,
-                      )}</select>
-                    </label>
-                    <label class="ds-field"><span>Frame Coalesce (µs)</span>
-                      <input type="number" class="ds-input" min="0" max="16000" step="500" data-ds-num="coalesceUs" value="${s.coalesceUs}" />
-                    </label>
-                    <div class="ds-field ds-field-row">
-                      <span>Adaptive Threads</span>
-                      <button type="button" class="btn sm${s.adaptiveThreads ? ' primary' : ''}" data-ds-toggle="adaptiveThreads">${s.adaptiveThreads ? 'On' : 'Off'}</button>
-                    </div>
-                    <div class="ds-field ds-field-row">
-                      <span>Host Cursor in Video</span>
-                      <button type="button" class="btn sm${s.showCursor ? ' primary' : ''}" data-ds-toggle="showCursor">${s.showCursor ? 'On' : 'Off'}</button>
-                    </div>
-                  </div>
-                  <div class="ds-adv-foot">
-                    <div class="ds-flags">${esc(desktopSettingsArgs.join(' '))}</div>
-                    <button type="button" class="btn sm" data-ds-profile="sharp">Reset to Sharp</button>
-                  </div>
-            </div>
-          </div>
-        </div>
-      </div>`
-    }
-    return h
+  const settingsActions = {
+    images() {
+      store.set('reflex.askImages', useAskImages() ? '0' : '1')
+      clearAskCandidates()
+      scheduleAskCandidates()
+      render()
+    },
+    appearance(value) {
+      appearance = value
+      store.set('reflex.appearance', value)
+      applyAppearance()
+    },
+    theme(name) {
+      themeName = name
+      store.set('reflex.term', name)
+      applyTheme()
+      render()
+    },
+    stream() {
+      streamMode = {auto: 'single', single: 'bytes', bytes: 'raw', raw: 'auto'}[streamMode]
+      store.set('reflex.stream', streamMode)
+      render()
+    },
+    signOut() {
+      token = ''
+      authed = false
+      store.set('reflex.token', '')
+      stateWs?.close()
+      render()
+    },
   }
 
-  function renderSettingsTab() {
+  function keyboardPreferences() {
+    return {
+      actions: preferenceActions,
+      scale: kbdScale,
+      fontSize,
+      preview: kbdPreview,
+      haptics: kbdHaptics,
+      repeat: kbdRepeat,
+      dynamicZones: kbdDynamicZones,
+      echo: optimisticEcho,
+    }
+  }
+
+  function settingsSnapshot() {
     const autoTheme = THEMES[isDark() ? 'Tokyo Night' : 'Tokyo Night Day']
-    const themeTile = (name, t, label) =>
-      `<button type="button" class="theme" data-set-term="${esc(name)}" aria-pressed="${themeName === name}"><span class="swatch" style="background:${t[0]};color:${t[2].split(' ')[4]}">Aa</span><span>${esc(label)}</span></button>`
-
-    let h = renderTopBar()
-    h += `<div class="section"><div class="label">Ask</div><div class="group">
-      <div class="pref-row"><div><b>Use images for routing</b><span>${serverConfig.decisionImages
-        ? 'Send up to four previews to the decision model while typing on this device.'
-        : 'Text only. Check the decision model and routing settings on your Mac.'}</span></div>
-        <button type="button" class="btn sm" data-ask-images aria-pressed="${useAskImages()}" ${serverConfig.decisionImages ? '' : 'disabled'}>${useAskImages() ? 'On' : 'Off'}</button>
-      </div></div></div>`
-    h += `<div class="section"><div class="label">Appearance</div><div class="group" style="padding:14px">
-      <div class="seg">${[
-        ['system', 'System'],
-        ['light', 'Light'],
-        ['dark', 'Dark'],
-      ]
-        .map(([v, l]) => `<button type="button" data-set-appearance="${v}" aria-pressed="${appearance === v}">${l}</button>`)
-        .join('')}</div>
-    </div></div>`
-
-    h += `<div class="section"><div class="label">Terminal Theme</div><div class="group" style="padding:14px">
-      <div class="themes">${themeTile('Auto', autoTheme, 'Auto')}${Object.keys(THEMES)
-        .map((n) => themeTile(n, THEMES[n], n))
-        .join('')}</div>
-    </div></div>`
-
-    h += `<div class="section"><div class="label">Mobile Terminal & Code Keyboard</div><div class="group">
-      <div class="pref-row">
-        <div><b>Font size</b><span>Pinch to zoom inside any terminal.</span></div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <button type="button" class="btn sm" data-fs-delta="-1">−</button>
-          <span style="font:600 13px var(--mono);min-width:32px;text-align:center">${fontSize}px</span>
-          <button type="button" class="btn sm" data-fs-delta="1">+</button>
-        </div>
-      </div>
-      <div class="pref-row">
-        <div><b>Scale Mac-sized terminal</b><span>Fit a wider Mac window cleanly without taking its size.</span></div>
-        <button type="button" class="btn sm" data-toggle-scale>${scaleObserver ? 'On' : 'Pan 1:1'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Code Keyboard height</b><span>Size of keys in the custom programmer keyboard.</span></div>
-        <div class="seg" style="width:190px">${[
-          ['compact', 'S'],
-          ['normal', 'M'],
-          ['tall', 'L'],
-        ]
-          .map(([v, l]) => `<button type="button" data-kbd-scale="${v}" aria-pressed="${kbdScale === v}">${l}</button>`)
-          .join('')}</div>
-      </div>
-      <div class="pref-row">
-        <div><b>Key callout popup</b><span>Show magnified symbol above finger when swiping corners.</span></div>
-        <button type="button" class="btn sm" data-toggle-preview>${kbdPreview ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Haptic feedback</b><span>Subtle tap vibration on supported phones.</span></div>
-        <button type="button" class="btn sm" data-toggle-haptics>${kbdHaptics ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Key repeat</b><span>Hold a key or spacebar arrow to repeat continuously.</span></div>
-        <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Dynamic tap zones</b><span>Subtly expand likely next keys and adapt to thumb offset.</span></div>
-        <button type="button" class="btn sm" data-toggle-dynamic-zones>${kbdDynamicZones ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Optimistic typing</b><span>Show keystrokes immediately on remote machines, sandboxes, and mobile links before the echo returns.</span></div>
-        <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
-      </div>
-    </div></div>`
-
-    h += `<div class="section"><div class="label">Connection</div><div class="group">
-      <div class="pref-row">
-        <div><b>Terminal stream</b><span>Auto separates screen updates on compatible connections. Single keeps one socket. Bytes preserves terminal controls. Raw uses the legacy stream. Applies on next connection.</span></div>
-        <button type="button" class="btn sm" data-stream-mode-cycle>${{auto: 'Auto', single: 'Single', bytes: 'Bytes', raw: 'Raw'}[streamMode]}</button>
-      </div>
-      <div class="pref-row"><div><b>Origin</b><span>${esc(location.origin)} (${location.protocol === 'https:' ? 'HTTPS secure context' : location.hostname === '127.0.0.1' || location.hostname === 'localhost' ? 'Local secure context' : 'HTTP — enable Tailscale HTTPS'})</span></div></div>
-      <div class="pref-row signout-row">
-        <div><b>Sign out this browser</b><span>Clears local token; scan a fresh QR code on your Mac to pair again.</span></div>
-        <button type="button" class="btn sm danger signout-btn" data-signout aria-label="Sign Out" title="Sign Out">
-          <svg class="signout-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-          <span class="signout-label">Sign Out</span>
-        </button>
-      </div>
-    </div></div>`
-
-    return h
+    return {
+      questions: state?.inbox.filter(asks).length || 0,
+      feedCount: feedOpenCount(),
+      live: desktops.some((d) => d.phase === 'running'),
+      offline,
+      agents: state?.agents.length,
+      working: state?.agents.filter((a) => a.status === 'working').length || 0,
+      core: state?.herdr,
+      ...keyboardPreferences(),
+      settingsActions,
+      appearance,
+      themeName,
+      themes: {Auto: autoTheme, ...THEMES},
+      scaleObserver,
+      useImages: useAskImages(),
+      decisionImages: serverConfig.decisionImages,
+      streamMode,
+      origin: location.origin,
+      connection:
+        location.protocol === 'https:'
+          ? 'HTTPS secure context'
+          : ['127.0.0.1', 'localhost'].includes(location.hostname)
+            ? 'Local secure context'
+            : 'HTTP — enable Tailscale HTTPS',
+    }
   }
 
   function isMdNoiseDivider(text) {
@@ -2485,7 +2223,8 @@
     if (source !== 'passive' || !title) return title
     const first = parseMdBlocks(body || '')[0]
     if (!first) return title
-    const opening = first.type === 'heading' ? first.text : first.type === 'list' ? first.items[0]?.text : first.lines?.[0]
+    const opening =
+      first.type === 'heading' ? first.text : first.type === 'list' ? first.items[0]?.text : first.lines?.[0]
     if (!opening) return title
     // Compare escaped text after removing only the markup emitted by the renderer.
     const visible = (s) => renderInlineMd(s).replace(/<[^>]*>/g, '')
@@ -2606,7 +2345,9 @@
   }
 
   function parseMdBlocks(raw) {
-    const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n')
+    const lines = String(raw || '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
     const blocks = []
     let i = 0
     while (i < lines.length) {
@@ -2699,7 +2440,11 @@
           if (!ct) break
           const li = parseMdListLine(cur)
           if (li && li.ordered === ordered) {
-            items.push({marker: li.marker, indent: Math.min(3, Math.floor(Math.max(0, li.spaces - baseSpaces) / 2)), text: li.text})
+            items.push({
+              marker: li.marker,
+              indent: Math.min(3, Math.floor(Math.max(0, li.spaces - baseSpaces) / 2)),
+              text: li.text,
+            })
             i++
           } else if (
             items.length > 0 &&
@@ -2764,7 +2509,10 @@
         if (b.type === 'list') {
           const tag = b.ordered ? 'ol' : 'ul'
           const inner = b.items
-            .map((it) => `<li${it.indent > 0 ? ` style="margin-left:${it.indent * 12}px"` : ''}>${renderInlineMd(it.text)}</li>`)
+            .map(
+              (it) =>
+                `<li${it.indent > 0 ? ` style="margin-left:${it.indent * 12}px"` : ''}>${renderInlineMd(it.text)}</li>`,
+            )
             .join('')
           return `<${tag} class="md-list">${inner}</${tag}>`
         }
@@ -2903,23 +2651,38 @@
       files: files.map((f) => f.path),
       options: options.map((o) => [o.key, o.label]),
       attachments: (feedAttachments[feedDraftKey(post.id, feedCarouselIdx.get(post.id) || 0)] || []).map((a) => a.path),
-      replies: replies.map((r) => [r.id || r.at, r.authorLabel || r.author, r.body || r.text, r.mediaIndex || 0, r.mediaDisplayPath || '', (r.images || []).join(',')]),
+      replies: replies.map((r) => [
+        r.id || r.at,
+        r.authorLabel || r.author,
+        r.body || r.text,
+        r.mediaIndex || 0,
+        r.mediaDisplayPath || '',
+        (r.images || []).join(','),
+      ]),
     })
   }
 
   function repliedSlideIndicesForPost(post, visuals) {
     const set = new Set()
     const replies = Array.isArray(post?.replies) ? post.replies : []
-    for (const r of replies) {
-      if (r.mediaIndex && r.mediaIndex >= 1 && r.mediaIndex <= visuals.length) {
-        set.add(r.mediaIndex - 1)
-      } else if (r.mediaPath) {
-        const i = visuals.findIndex((m) => m.path === r.mediaPath || m.displayPath === r.mediaPath)
-        if (i >= 0) set.add(i)
-      } else if (r.mediaDisplayPath) {
-        const i = visuals.findIndex((m) => m.displayPath === r.mediaDisplayPath)
-        if (i >= 0) set.add(i)
+    const paths = new Map<string, number>()
+    const displays = new Map<string, number>()
+    for (let i = visuals.length - 1; i >= 0; i--) {
+      const m = visuals[i]
+      paths.set(m.path, i)
+      if (m.displayPath) {
+        paths.set(m.displayPath, i)
+        displays.set(m.displayPath, i)
       }
+    }
+    for (const r of replies) {
+      const i =
+        r.mediaIndex >= 1 && r.mediaIndex <= visuals.length
+          ? r.mediaIndex - 1
+          : r.mediaPath
+            ? paths.get(r.mediaPath)
+            : displays.get(r.mediaDisplayPath)
+      if (i !== undefined) set.add(i)
     }
     return set
   }
@@ -2930,7 +2693,8 @@
     return replies.filter((r) => {
       if (r.mediaIndex && r.mediaIndex === idx + 1) return true
       if (r.mediaPath && r.mediaPath === slide.path) return true
-      if (r.mediaDisplayPath && r.mediaDisplayPath === (slide.displayPath || slide.label || leaf(slide.path))) return true
+      if (r.mediaDisplayPath && r.mediaDisplayPath === (slide.displayPath || slide.label || leaf(slide.path)))
+        return true
       return false
     }).length
   }
@@ -2948,61 +2712,36 @@
     return total > 1 ? `Reply on ${idx + 1}/${total} · ${name}…` : `Reply on ${name}…`
   }
 
-  function renderReelMediaHtml(post) {
-    const km = feedKindMeta(post.kind)
-    const media = Array.isArray(post.media) ? post.media : []
-    const visuals = media.filter(isRichMedia)
-    const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
-    if (!visuals.length) {
-      return `<div class="reel-backdrop kind-${km.cls}" aria-hidden="true"></div>`
-    }
-    const savedIdx = Math.min(Math.max(0, feedCarouselIdx.get(post.id) || 0), visuals.length - 1)
-    const multiSlide = visuals.length > 1
-    const notedSlides = repliedSlideIndicesForPost(post, visuals)
-    const slidesHtml = visuals
-      .map((m, idx) => {
-        const url = feedMediaUrl(m, mach)
+  function mediaSnapshot(post, visuals, backdrop, selected, machine): import('../src/ReelMedia').MediaState {
+    const notes = repliedSlideIndicesForPost(post, visuals)
+    return {
+      backdrop,
+      selected,
+      muted: feedMuted,
+      slides: visuals.map((m, index) => {
+        const src = feedMediaUrl(m, machine)
         const label = m.displayPath || m.label || leaf(m.path) || m.path
-        const ext = (String(m.path || '').split('.').pop() || 'AUDIO').toUpperCase().slice(0, 6)
-        let inner = ''
-        if (m.kind === 'video') {
-          inner = `<video class="feed-video" playsinline webkit-playsinline${multiSlide ? '' : ' loop'} ${feedMuted ? 'muted' : ''} preload="metadata" src="${esc(url)}"></video>
-             <div class="reel-play-badge" aria-hidden="true">${REEL_ICONS.play}</div>`
-        } else if (m.kind === 'audio') {
-          const bars = [32, 58, 86, 46, 94, 68, 42, 98, 76, 52, 88, 60, 44, 78, 54, 34]
-            .map((h, i) => `<i style="--bh:${h}%;--bd:${(i % 6) * 0.11}s"></i>`)
-            .join('')
-          inner = `<div class="reel-audio-stage">
-              <div class="reel-audio-badge">${esc(ext)} · Audio</div>
-              <div class="reel-eq" aria-hidden="true">${bars}</div>
-              <button type="button" class="reel-audio-play" data-audio-toggle aria-label="Play or pause audio">
-                <span class="ico-play">${REEL_ICONS.play}</span>
-                <span class="ico-pause">${REEL_ICONS.pause}</span>
-              </button>
-              <div class="reel-audio-name">${esc(leaf(m.path) || label)}</div>
-              <div class="reel-audio-time" data-audio-time>0:00 / --:--</div>
-              <audio class="feed-audio" preload="metadata" src="${esc(url)}"></audio>
-            </div>`
-        } else {
-          inner = `<img class="feed-img" loading="lazy" decoding="async" src="${esc(url)}" alt="${esc(label)}" data-lightbox-src="${esc(url)}" data-lightbox-cap="${esc(m.displayPath || m.path || label)}">`
+        return {
+          id: JSON.stringify([src, index]),
+          kind: m.kind,
+          src,
+          path: m.path || '',
+          name: leaf(m.path) || label,
+          label,
+          caption: m.displayPath || m.path || label,
+          noted: notes.has(index),
         }
-        return `<div class="feed-slide" data-slide-idx="${idx}" data-slide-kind="${esc(m.kind)}" data-slide-label="${esc(label)}" data-slide-path="${esc(m.path || '')}" data-slide-src="${esc(url)}">${inner}</div>`
-      })
-      .join('')
-    const storiesHtml = multiSlide
-      ? `<div class="reel-stories" data-reel-stories="${esc(post.id)}" aria-label="Media slides">${visuals
-          .map(
-            (_, idx) =>
-              `<button type="button" class="reel-story-seg${notedSlides.has(idx) ? ' has-note' : ''}" data-story-idx="${idx}" aria-label="Slide ${idx + 1}"><span class="reel-story-fill" style="width:${idx < savedIdx ? '100%' : '0%'}"></span></button>`,
-          )
-          .join('')}</div>`
-      : ''
-    return `<div class="feed-carousel" data-feed-carousel="${esc(post.id)}" aria-label="Media previews">${slidesHtml}</div>${storiesHtml}`
+      }),
+    }
   }
 
   function renderReelChromeHtml(post) {
     const km = feedKindMeta(post.kind)
-    const urgent = post.userUrgency === 'urgent' || post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+    const urgent =
+      post.userUrgency === 'urgent' ||
+      post.urgency === 'urgent' ||
+      post.userTier === 'urgent' ||
+      post.kind === 'blocker'
     const media = Array.isArray(post.media) ? post.media : []
     const visuals = media.filter(isRichMedia)
     const files = media.filter((m) => m.kind === 'file')
@@ -3063,10 +2802,14 @@
 
     const mediaTools = []
     if (visuals.some((m) => m.kind === 'video' || m.kind === 'audio')) {
-      mediaTools.push(`<button type="button" class="reel-mtool${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}"${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`)
+      mediaTools.push(
+        `<button type="button" class="reel-mtool${feedMuted ? '' : ' active'}" data-reel-mute="${esc(post.id)}"${activePlayable ? '' : ' hidden'} title="${feedMuted ? 'Unmute (M)' : 'Mute (M)'}" aria-label="${feedMuted ? 'Unmute' : 'Mute'}">${feedMuted ? REEL_ICONS.soundOff : REEL_ICONS.soundOn}</button>`,
+      )
     }
     if (visuals.some((m) => m.kind === 'image' || m.kind === 'video')) {
-      mediaTools.push(`<button type="button" class="reel-mtool" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media (F)" aria-label="Fullscreen media">${REEL_ICONS.expand}</button>`)
+      mediaTools.push(
+        `<button type="button" class="reel-mtool" data-reel-expand-media="${esc(post.id)}"${activeExpandable ? '' : ' hidden'} title="Fullscreen media (F)" aria-label="Fullscreen media">${REEL_ICONS.expand}</button>`,
+      )
     }
     const mediaCapsuleHtml = mediaTools.length
       ? `<div class="reel-mtools-cap" data-reel-mtools${activePlayable || activeExpandable ? '' : ' hidden'}>${mediaTools.join('')}</div>`
@@ -3080,14 +2823,23 @@
         </div>`
       : ''
 
-    const activeLabel = activeSlide ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) || activeSlide.path : ''
-    const activeKindIcon = activeSlide?.kind === 'video' ? REEL_ICONS.film : activeSlide?.kind === 'audio' ? REEL_ICONS.audio : REEL_ICONS.photo
+    const activeLabel = activeSlide
+      ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) || activeSlide.path
+      : ''
+    const activeKindIcon =
+      activeSlide?.kind === 'video'
+        ? REEL_ICONS.film
+        : activeSlide?.kind === 'audio'
+          ? REEL_ICONS.audio
+          : REEL_ICONS.photo
     const slideNotes = activeSlide ? replyCountForSlide(post, activeSlide, savedIdx) : 0
     const mediaChipHtml = activeSlide
       ? `<button type="button" class="reel-file-chip reel-media-chip" data-reel-expand-media="${esc(post.id)}" title="${esc(activeSlide.path || activeLabel)}">
           <span class="reel-media-ico" data-reel-mico>${activeKindIcon}</span>
           <span class="reel-media-name" data-reel-mname>${esc(activeLabel)}</span>${
-            visuals.length > 1 ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>` : ''
+            visuals.length > 1
+              ? `<span class="reel-counter" data-reel-counter>${savedIdx + 1}/${visuals.length}</span>`
+              : ''
           }
         </button>${
           slideNotes > 0
@@ -3253,9 +3005,15 @@
       ${commentsSheetHtml}`
   }
 
-  function renderPostReelElHtml(post) {
+  type ReelSnapshot = import('../src/Routes').ReelState
+  let renderedReels = new Map<string, ReelSnapshot>()
+  function postSnapshot(post, force: boolean, focused: string): ReelSnapshot {
     const km = feedKindMeta(post.kind)
-    const urgent = post.userUrgency === 'urgent' || post.urgency === 'urgent' || post.userTier === 'urgent' || post.kind === 'blocker'
+    const urgent =
+      post.userUrgency === 'urgent' ||
+      post.urgency === 'urgent' ||
+      post.userTier === 'urgent' ||
+      post.kind === 'blocker'
     const media = Array.isArray(post.media) ? post.media : []
     const visuals = media.filter(isRichMedia)
     const hasVisuals = visuals.length > 0
@@ -3264,22 +3022,38 @@
     const isCinema = activeKind === 'image' || activeKind === 'video'
     const isOpen = post.status === 'open'
     const commentsOpen = feedRepliesOpen.has(post.id)
-    return `<article class="reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''}${commentsOpen ? ' comments-open' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}" data-reel-id="${esc(post.id)}" data-post-id="${esc(post.id)}" data-post-machine="${esc(post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : ''))}" data-media-sig="${esc(postMediaSig(post))}" data-meta-sig="${esc(postMetaSig(post))}">
-      <div class="reel-media">${renderReelMediaHtml(post)}</div>
-      <div class="reel-chrome">${renderReelChromeHtml(post)}</div>
-    </article>`
+    const mediaSig = postMediaSig(post)
+    const prev = renderedReels.get(post.id)
+    const same = prev?.mediaSig === mediaSig
+    const metaSig = postMetaSig(post)
+    const preserve = same && (prev.metaSig === metaSig || (!force && focused === post.id))
+    const machine = post.machine || (post.authorPane?.includes('/') ? post.authorPane.split('/')[0] : '')
+    return {
+      id: post.id,
+      postId: post.id,
+      machine,
+      classes: `reel${hasVisuals ? ' has-media' : ' text-only'}${isCinema ? ' cinema' : ' adaptive'}${visuals.length > 1 ? ' has-stories' : ''}${commentsOpen ? ' comments-open' : ''} kind-${km.cls}${urgent && isOpen ? ' urgent' : ''}`,
+      mediaSig,
+      metaSig: preserve ? prev.metaSig : metaSig,
+      media: same ? prev.media : mediaSnapshot(post, visuals, km.cls, savedIdx, machine),
+      chrome: preserve ? prev.chrome : renderReelChromeHtml(post),
+    }
   }
 
-  function renderLivePromptReelHtml(item, s) {
+  function liveSnapshot(item, s): ReelSnapshot {
     const pend = s.pending.find((p) => p.item === item.id)
     const g = gist(item.body)
     const ag = s.agents.find((a) => a.pane === item.pane)
     const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((item.agent || '').split(' · ')[0], true)
     const cls = item.kind === 'route' ? 'handoff' : 'decision'
     const sig = JSON.stringify({id: item.id, title: item.title, body: g, pend: pend?.label || '', opts: item.options})
-    return `<article class="reel text-only adaptive reel-live kind-${cls} urgent" data-reel-id="live_${item.id}" data-media-sig="live" data-meta-sig="${esc(sig)}">
-      <div class="reel-media"><div class="reel-backdrop kind-${cls}" aria-hidden="true"></div></div>
-      <div class="reel-chrome">
+    return {
+      id: `live_${item.id}`,
+      classes: `reel text-only adaptive reel-live kind-${cls} urgent`,
+      mediaSig: 'live',
+      metaSig: sig,
+      media: {backdrop: cls, selected: 0, muted: true, slides: []},
+      chrome: `
         <div class="reel-rail" aria-label="Prompt actions">
           ${
             item.pane
@@ -3315,8 +3089,8 @@
                   .join('')}</div>`
           }
         </div>
-      </div>
-    </article>`
+    `,
+    }
   }
 
   function buildFeedItems() {
@@ -3327,10 +3101,17 @@
     const items = []
     for (const qItem of qs) items.push({type: 'live', id: `live_${qItem.id}`, item: qItem})
     for (const post of visible) items.push({type: 'post', id: post.id, post})
-    return {items, counts: {forYou: forYouPosts.length + (s ? s.inbox.filter(asks).length : 0), all: openPosts.length, resolved: resolvedPosts.length}}
+    return {
+      items: readingOrder.reconcile(feedSubTab, items),
+      counts: {
+        forYou: forYouPosts.length + (s ? s.inbox.filter(asks).length : 0),
+        all: openPosts.length,
+        resolved: resolvedPosts.length,
+      },
+    }
   }
 
-  function renderFeedHeaderHtml(counts, totalReels) {
+  function renderFeedHeaderHtml(counts, totalReels, position) {
     return `<div class="reel-top-left">
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
       <div class="reel-tabs" role="tablist">
@@ -3340,7 +3121,7 @@
       </div>
     </div>
     <div class="reel-top-actions">
-      ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">1/${totalReels}</span>` : ''}
+      ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
       ${
         totalReels > 0
           ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
@@ -3364,27 +3145,27 @@
     }
   }
 
-  function syncFeedCommentsUi(opts = {}) {
+  function syncFeedCommentsUi(opts: {fromPop?: boolean} = {}) {
     const shell = $('shell')
-    const track = shell?.querySelector?.('#feedTrack')
+    const track = shell?.querySelector?.<HTMLElement>('#feedTrack')
     syncFeedHudClass()
     if (!opts.fromPop && activeTab === 'feed') syncNavHistory()
     if (!track || typeof track.querySelectorAll !== 'function') {
       render(true)
       return
     }
-    for (const reel of track.querySelectorAll('.reel')) {
+    for (const reel of track.querySelectorAll<HTMLElement>('.reel')) {
       const pid = reel.dataset?.postId
       if (!pid) continue
       const isOpen = feedRepliesOpen.has(pid)
       reel.classList?.toggle('comments-open', isOpen)
-      const layer = reel.querySelector?.('.reel-comments-layer')
+      const layer = reel.querySelector?.<HTMLElement>('.reel-comments-layer')
       if (layer) layer.setAttribute('aria-hidden', String(!isOpen))
-      const tBtn = reel.querySelector?.('.reel-rail [data-reel-thread]')
+      const tBtn = reel.querySelector?.<HTMLElement>('.reel-rail [data-reel-thread]')
       if (tBtn) tBtn.classList?.toggle('active', isOpen)
       const idx = feedCarouselIdx.get(pid) || 0
       const draftVal = feedDrafts[feedDraftKey(pid, idx)] ?? feedDrafts[pid] ?? ''
-      for (const inp of reel.querySelectorAll?.('[data-feed-draft]') || []) {
+      for (const inp of reel.querySelectorAll?.<HTMLInputElement>('[data-feed-draft]') || []) {
         if (document.activeElement !== inp) inp.value = draftVal
       }
     }
@@ -3392,15 +3173,15 @@
 
   function syncFeedMuteUi() {
     const shell = $('shell')
-    const track = shell?.querySelector?.('#feedTrack')
+    const track = shell?.querySelector?.<HTMLElement>('#feedTrack')
     if (!track || typeof track.querySelectorAll !== 'function') {
       render(true)
       return
     }
-    for (const m of track.querySelectorAll('video.feed-video, audio.feed-audio')) {
+    for (const m of track.querySelectorAll<HTMLMediaElement>('video.feed-video, audio.feed-audio')) {
       m.muted = feedMuted
     }
-    for (const btn of track.querySelectorAll('[data-reel-mute]')) {
+    for (const btn of track.querySelectorAll<HTMLElement>('[data-reel-mute]')) {
       btn.classList?.toggle('active', !feedMuted)
       btn.setAttribute('title', feedMuted ? 'Unmute (M)' : 'Mute (M)')
       btn.setAttribute('aria-label', feedMuted ? 'Unmute' : 'Mute')
@@ -3420,13 +3201,13 @@
     return `<div class="reel-empty"><b>${esc(emptyTitle)}</b><span>${esc(emptySub)}</span></div>`
   }
 
-  function updateStoryBar(reel, idx, fraction) {
+  function updateStoryBar(reel: HTMLElement, idx, fraction) {
     if (!reel) return
-    const segs = reel.querySelectorAll?.('.reel-story-seg') || []
+    const segs = reel.querySelectorAll?.<HTMLElement>('.reel-story-seg') || []
     if (!segs.length) return
     const clamped = Math.max(0, Math.min(1, fraction))
-    segs.forEach((seg, i) => {
-      const fill = seg.querySelector?.('.reel-story-fill')
+    segs.forEach((seg: HTMLElement, i) => {
+      const fill = seg.querySelector?.<HTMLElement>('.reel-story-fill')
       if (!fill) return
       fill.style.width = i < idx ? '100%' : i === idx ? `${(clamped * 100).toFixed(2)}%` : '0%'
     })
@@ -3435,13 +3216,13 @@
   function getNativeFullscreenVideo() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null
     if (fsEl) {
-      if (fsEl.tagName === 'VIDEO' && fsEl.classList?.contains?.('feed-video')) return fsEl
-      const inner = fsEl.querySelector?.('video.feed-video')
+      if (fsEl.tagName === 'VIDEO' && fsEl.classList?.contains?.('feed-video')) return fsEl as HTMLVideoElement
+      const inner = fsEl.querySelector?.<HTMLVideoElement>('video.feed-video')
       if (inner) return inner
     }
-    const track = $('shell')?.querySelector?.('#feedTrack')
+    const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
     if (track && typeof track.querySelectorAll === 'function') {
-      for (const v of track.querySelectorAll('video.feed-video')) {
+      for (const v of track.querySelectorAll<HTMLVideoElement>('video.feed-video')) {
         if (v.webkitDisplayingFullscreen) return v
       }
     }
@@ -3472,13 +3253,14 @@
 
   function reelOffsetInTrack(track, reel) {
     if (!track || !reel || typeof reel.offsetTop !== 'number') return null
-    const base = reel.offsetParent && reel.offsetParent !== track && typeof track.offsetTop === 'number' ? track.offsetTop : 0
+    const base =
+      reel.offsetParent && reel.offsetParent !== track && typeof track.offsetTop === 'number' ? track.offsetTop : 0
     return Math.max(0, reel.offsetTop - base)
   }
 
   function detectVisibleReelId(track) {
     if (!track || typeof track.querySelectorAll !== 'function') return ''
-    const reels = Array.from(track.querySelectorAll('.reel'))
+    const reels = Array.from<HTMLElement>(track.querySelectorAll('.reel'))
     if (!reels.length) return ''
     const top = track.scrollTop || 0
     const h = track.clientHeight || 0
@@ -3500,7 +3282,7 @@
 
   function alignTrackToActiveReel(track) {
     if (!track || !feedActiveReelId) return false
-    const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+    const reels = Array.from<HTMLElement>(track.querySelectorAll?.('.reel') || [])
     const target = reels.find((r) => r.dataset?.reelId === feedActiveReelId)
     if (!target) return false
     const top = reelOffsetInTrack(track, target)
@@ -3533,7 +3315,7 @@
       feedNeedsScrollRestore = false
       return false
     }
-    const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+    const reels = Array.from<HTMLElement>(track.querySelectorAll?.('.reel') || [])
     if (!reels.length) return false
     const target = reels.find((r) => r.dataset?.reelId === wantedId)
     if (!target) {
@@ -3587,9 +3369,12 @@
     if (track) {
       track.classList?.add('video-fs')
       pauseAllFeedMediaExcept(track, vid)
-      const reels = Array.from(track.querySelectorAll?.('.reel') || [])
+      const reels = Array.from<HTMLElement>(track.querySelectorAll?.('.reel') || [])
       const posEl = track.parentElement?.querySelector?.('#feedPos')
-      const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset?.reelId === feedActiveReelId))
+      const activeIndex = Math.max(
+        0,
+        reels.findIndex((r) => r.dataset?.reelId === feedActiveReelId),
+      )
       if (posEl && reels.length) posEl.textContent = `${activeIndex + 1}/${reels.length}`
     }
   }
@@ -3688,7 +3473,7 @@
       const prevWasPlaying = feedFullscreen?.vid === fsVid ? feedFullscreen.wasPlaying : !fsVid.paused
       lockFeedVideoFullscreen(fsVid, fsVid.closest?.('.reel'), undefined, true)
       if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
-      if (prevWasPlaying && fsVid.paused) fsVid.play?.()?.catch?.(() => {})
+      if (prevWasPlaying && fsVid.paused) playback.play(fsVid)
       return
     }
     if (feedFullscreen) {
@@ -3699,12 +3484,17 @@
   document.addEventListener('webkitfullscreenchange', handleFeedFullscreenChange)
 
   function isStoryAutoplayPaused(reel) {
+    if (!feedMounted || reel?.isConnected === false || reel?.dataset?.reelId !== feedActiveReelId) return true
     if (document.hidden || !authed || activeTab !== 'feed' || openPane) return true
     if (isFeedVideoFullscreen()) return true
     if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
     if (docReaderOpen || ($('docReader') && !$('docReader').hidden)) return true
     const postId = reel?.dataset?.postId || ''
-    if (postId && (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId) || feedOpening.has(postId))) return true
+    if (
+      postId &&
+      (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId) || feedOpening.has(postId))
+    )
+      return true
     if (document.activeElement?.closest?.('[data-feed-reply-form]')) return true
     return false
   }
@@ -3727,7 +3517,7 @@
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
     if (!track || typeof track.querySelector !== 'function') return
-    const reels = Array.from(track.querySelectorAll('.reel'))
+    const reels = Array.from<HTMLElement>(track.querySelectorAll('.reel'))
     const activeReel = reels.find((r) => r.dataset.reelId === feedActiveReelId) || reels[0]
     if (!activeReel) return
     const slides = activeReel.querySelectorAll?.('.feed-slide') || []
@@ -3754,7 +3544,7 @@
     }, 50)
   }
 
-  function syncReelActiveSlideUi(reel, idx, opts = {}) {
+  function syncReelActiveSlideUi(reel, idx, opts: {preservePlayback?: boolean} = {}) {
     if (!reel) return
     const preservePlayback = Boolean(opts.preservePlayback)
     const postId = reel.dataset.postId || ''
@@ -3780,7 +3570,8 @@
     const mname = reel.querySelector?.('[data-reel-mname]')
     if (mname && label) mname.textContent = label
     const mico = reel.querySelector?.('[data-reel-mico]')
-    if (mico) mico.innerHTML = kind === 'video' ? REEL_ICONS.film : kind === 'audio' ? REEL_ICONS.audio : REEL_ICONS.photo
+    if (mico)
+      mico.innerHTML = kind === 'video' ? REEL_ICONS.film : kind === 'audio' ? REEL_ICONS.audio : REEL_ICONS.photo
     const postObj = findFeedPostById(postId)
     const visuals = Array.isArray(postObj?.media) ? postObj.media.filter(isRichMedia) : []
     const noted = postObj ? repliedSlideIndicesForPost(postObj, visuals) : new Set()
@@ -3831,7 +3622,7 @@
     if (overlay) overlay.classList.toggle('has-vbar', isPlayable)
 
     // Pause non-active slide videos/audio; play active video if this reel is active without restarting on UI updates
-    const isReelActive = !feedActiveReelId || feedActiveReelId === reel.dataset.reelId
+    const isReelActive = feedActiveReelId === reel.dataset.reelId
     const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
     if (!preservePlayback) {
       slides.forEach((s, i) => {
@@ -3843,7 +3634,7 @@
             vid.muted = feedMuted
             if (i === clamped && isReelActive) {
               if (slides.length > 1 && slideChanged && prevSlideIdx >= 0) vid.currentTime = 0
-              if (vid.paused) vid.play?.()?.catch?.(() => {})
+              if (vid.paused && !vid._userPaused) playback.play(vid)
             } else vid.pause?.()
           }
         }
@@ -3916,7 +3707,7 @@
       carousel.addEventListener(
         'scroll',
         () => {
-          if (isFeedVideoFullscreen()) return
+          if (reel.isConnected === false || isFeedVideoFullscreen()) return
           const w = carousel.clientWidth || 1
           const idx = Math.max(0, Math.round((carousel.scrollLeft || 0) / w))
           syncReelActiveSlideUi(reel, idx)
@@ -3993,19 +3784,14 @@
       }
       vid.addEventListener('loadedmetadata', syncVidFit)
       vid.addEventListener('play', () => {
-        const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
-        if (fsVid && fsVid !== vid) {
-          vid.pause?.()
-          return
-        }
-        syncPlayBadge()
+        if (playback.accept(vid)) syncPlayBadge()
       })
       vid.addEventListener('pause', syncPlayBadge)
       vid.addEventListener('webkitbeginfullscreen', () => {
         const prevWasPlaying = feedFullscreen?.vid === vid ? feedFullscreen.wasPlaying : !vid.paused
         lockFeedVideoFullscreen(vid, reel, Number(slide?.dataset?.slideIdx ?? 0), true)
         if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
-        if (prevWasPlaying && vid.paused) vid.play?.()?.catch?.(() => {})
+        if (prevWasPlaying && vid.paused) playback.play(vid)
       })
       vid.addEventListener('webkitendfullscreen', () => {
         if (feedFullscreen?.vid === vid || feedFullscreen) {
@@ -4013,10 +3799,11 @@
         }
       })
       vid.addEventListener('ended', () => {
+        if (!playback.owns(vid)) return
         if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
           if (isStoryAutoplayPaused(reel)) {
             vid.currentTime = 0
-            vid.play?.()?.catch?.(() => {})
+            playback.play(vid)
             return
           }
           advanceStoryOnReel(reel)
@@ -4027,10 +3814,11 @@
         if (getNativeFullscreenVideo() === vid || (feedFullscreen?.vid === vid && feedFullscreen.entered)) return
         e.stopPropagation()
         if (document.activeElement?.closest?.('[data-feed-reply-form]')) {
-          document.activeElement.blur?.()
+          ;(document.activeElement as HTMLElement).blur?.()
           return
         }
-        if (vid.paused) vid.play?.()?.catch?.(() => {})
+        vid._userPaused = !vid.paused
+        if (vid.paused) playback.play(vid)
         else vid.pause?.()
       })
       if (vid.videoWidth > 0) syncVidFit()
@@ -4050,14 +3838,11 @@
         updateScrubUi(aud)
       })
       aud.addEventListener('play', () => {
-        if (feedFullscreen?.vid || getNativeFullscreenVideo()) {
-          aud.pause?.()
-          return
-        }
-        syncAudioUi()
+        if (playback.accept(aud)) syncAudioUi()
       })
       aud.addEventListener('pause', syncAudioUi)
       aud.addEventListener('ended', () => {
+        if (!playback.owns(aud)) return
         syncAudioUi()
         if ((reel.querySelectorAll?.('.feed-slide')?.length || 0) > 1) {
           if (isStoryAutoplayPaused(reel)) return
@@ -4077,7 +3862,9 @@
       const getActiveMedia = () => {
         const postId = reel.dataset.postId || ''
         const idx = feedCarouselIdx.get(postId) || 0
-        return reel.querySelectorAll('.feed-slide')[idx]?.querySelector('video, audio') || reel.querySelector('video, audio')
+        return (
+          reel.querySelectorAll('.feed-slide')[idx]?.querySelector('video, audio') || reel.querySelector('video, audio')
+        )
       }
       const endScrub = () => {
         seek._scrubbing = false
@@ -4105,7 +3892,7 @@
 
   function updateFeedPlayback(track) {
     if (!track || typeof track.querySelectorAll !== 'function') return
-    const reels = Array.from(track.querySelectorAll('.reel'))
+    const reels = Array.from<HTMLElement>(track.querySelectorAll('.reel'))
     if (!reels.length) return
     const fsVid = feedFullscreen?.vid || getNativeFullscreenVideo()
     if (fsVid) {
@@ -4113,7 +3900,10 @@
       if (fsReelId) feedActiveReelId = fsReelId
       pauseAllFeedMediaExcept(track, fsVid)
       const posEl = track.parentElement?.querySelector?.('#feedPos')
-      const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+      const activeIndex = Math.max(
+        0,
+        reels.findIndex((r) => r.dataset.reelId === feedActiveReelId),
+      )
       if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
       clearInterval(feedStoryTimer)
       feedStoryTimer = null
@@ -4124,7 +3914,10 @@
       if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
     }
     const posEl = track.parentElement?.querySelector?.('#feedPos')
-    const activeIndex = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+    const activeIndex = Math.max(
+      0,
+      reels.findIndex((r) => r.dataset.reelId === feedActiveReelId),
+    )
     if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
 
     for (const r of reels) {
@@ -4136,8 +3929,9 @@
         const vid = s.querySelector?.('video')
         if (vid) {
           vid.muted = feedMuted
-          if (active && i === slideIdx) vid.play?.()?.catch?.(() => {})
-          else vid.pause?.()
+          if (active && i === slideIdx) {
+            if (vid.paused && !vid._userPaused) playback.play(vid)
+          } else vid.pause?.()
         }
         const aud = s.querySelector?.('audio')
         if (aud) {
@@ -4155,6 +3949,11 @@
       feedObserver = null
     }
     if (!track || typeof IntersectionObserver !== 'function') return
+    const current = () =>
+      feedMounted &&
+      activeTab === 'feed' &&
+      track.isConnected !== false &&
+      $('shell')?.querySelector?.('#feedTrack') === track
     if (!track._boundFsGrace) {
       track._boundFsGrace = true
       const onUserScrollIntent = () => {
@@ -4173,7 +3972,7 @@
           if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
           clearTimeout(feedScrollSettleTimer)
           feedScrollSettleTimer = setTimeout(() => {
-            if (activeTab !== 'feed' || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+            if (!current() || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
             const visId = detectVisibleReelId(track)
             if (visId && visId !== feedActiveReelId) {
               recordActiveFeedReel(visId)
@@ -4184,22 +3983,29 @@
         {passive: true},
       )
     }
-    feedObserver = new IntersectionObserver(
+    const observer = new IntersectionObserver(
       (entries) => {
         if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+        if (!current() || feedObserver !== observer) return
         let best = null
         for (const e of entries) {
-          if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) {
+          if (
+            e.isIntersecting &&
+            e.intersectionRatio >= 0.55 &&
+            (!best || e.intersectionRatio > best.intersectionRatio)
+          ) {
             best = e
           }
         }
-        if (best?.target?.dataset?.reelId && best.target.dataset.reelId !== feedActiveReelId) {
-          recordActiveFeedReel(best.target.dataset.reelId)
+        const visible = best && detectVisibleReelId(track)
+        if (visible && visible === best.target.dataset.reelId && visible !== feedActiveReelId) {
+          recordActiveFeedReel(visible)
           updateFeedPlayback(track)
         }
       },
       {root: track, threshold: [0.55, 0.75]},
     )
+    feedObserver = observer
     for (const r of track.querySelectorAll('.reel')) {
       feedObserver.observe(r)
     }
@@ -4216,7 +4022,10 @@
         saveFeedPosition()
       }
     }
+    playback.release()
+    readingOrder.reset()
     feedMounted = false
+    renderedReels.clear()
     feedHudHidden = false
     feedRepliesOpen.clear()
     clearInterval(feedStoryTimer)
@@ -4235,7 +4044,7 @@
     }
     const shell = $('shell')
     if (shell && typeof shell.querySelectorAll === 'function') {
-      for (const m of shell.querySelectorAll('video.feed-video, audio.feed-audio')) {
+      for (const m of shell.querySelectorAll<HTMLMediaElement>('video.feed-video, audio.feed-audio')) {
         m.pause?.()
       }
     }
@@ -4247,9 +4056,12 @@
     cancelFeedScrollRestore()
     const track = $('shell')?.querySelector?.('#feedTrack')
     if (!track) return
-    const reels = Array.from(track.querySelectorAll('.reel'))
+    const reels = Array.from<HTMLElement>(track.querySelectorAll('.reel'))
     if (reels.length < 2) return
-    const curIdx = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+    const curIdx = Math.max(
+      0,
+      reels.findIndex((r) => r.dataset.reelId === feedActiveReelId),
+    )
     const nextIdx = Math.max(0, Math.min(reels.length - 1, curIdx + delta))
     const target = reels[nextIdx]
     if (target) {
@@ -4259,208 +4071,97 @@
     }
   }
 
-  function renderFeedInto(shell, force = false) {
-    const {items, counts} = buildFeedItems()
-    const topHtml = renderTopBar()
-    const headerHtml = renderFeedHeaderHtml(counts, items.length)
-    const emptyHtml = items.length ? '' : renderFeedEmptyHtml()
-
-    // Full structural signature (excludes volatile relative timestamps so background
-    // /ws/state ticks NEVER rebuild DOM even in non-DOM test environments).
-    const fullSig = JSON.stringify({
-      subTab: feedSubTab,
-      loading: feedLoading && !feedData,
-      counts,
-      items: items.map((x) =>
-        x.type === 'live'
-          ? [x.id, x.item.title, gist(x.item.body), state?.pending?.find((p) => p.item === x.item.id)?.label || '']
-          : [x.id, postMediaSig(x.post), postMetaSig(x.post)],
-      ),
-    })
-
-    const track = feedMounted ? shell.querySelector?.('#feedTrack') : null
-    if (!feedMounted || !track) {
-      if (!force && feedMounted && shell.dataset.feedSig === fullSig) return
-      const trackBody = items.length
-        ? items.map((x) => (x.type === 'live' ? renderLivePromptReelHtml(x.item, state) : renderPostReelElHtml(x.post))).join('')
-        : emptyHtml
-      shell.innerHTML = `<div id="feedTop">${topHtml}</div>
-        <div class="feed-desk-wrap" id="feedDeskWrap">
-          <div class="feed-stage${feedHudHidden && items.length ? ' hud-hidden' : ''}${feedRepliesOpen.size > 0 ? ' comments-open' : ''}" id="feedStage">
-            <div class="reel-header" id="feedHeader">${headerHtml}</div>
-            <div class="reel-feed" id="feedTrack">${trackBody}</div>
-          </div>
-          <div class="feed-desk-nav" aria-label="Scroll feed">
-            <button type="button" class="feed-nav-btn" data-reel-step="-1" title="Previous (↑)" aria-label="Previous">${REEL_ICONS.chevUp}</button>
-            <button type="button" class="feed-nav-btn" data-reel-step="1" title="Next (↓)" aria-label="Next">${REEL_ICONS.chevDown}</button>
-          </div>
-        </div>`
-      feedMounted = true
-      shell.dataset.feedSig = fullSig
-      const topEl = shell.querySelector?.('#feedTop')
-      if (topEl) topEl.dataset.sig = topHtml
-      const headEl = shell.querySelector?.('#feedHeader')
-      if (headEl) headEl.dataset.sig = headerHtml
-      const liveTrack = shell.querySelector?.('#feedTrack')
-      if (liveTrack) {
-        liveTrack.dataset.emptySig = emptyHtml
-        for (const r of liveTrack.querySelectorAll?.('.reel') || []) bindReelInteractions(r)
-        if (feedNeedsScrollRestore || feedActiveReelId) restoreFeedScrollPosition(liveTrack)
-        setupFeedObserver(liveTrack)
-        updateFeedPlayback(liveTrack)
-      }
-      return
-    }
-
-    // Live browser incremental reconciliation — NEVER tears down unchanged media/carousels!
-    setHtmlIfChanged(shell.querySelector?.('#feedTop'), topHtml)
-    setHtmlIfChanged(shell.querySelector?.('#feedHeader'), headerHtml)
+  const retireReel = (root: HTMLElement) => playback.retire(root)
+  function showFeed(force: boolean) {
     if (isFeedVideoFullscreen()) {
       feedRenderDeferredAfterFs = true
       return
     }
-    syncFeedHudClass()
-    shell.dataset.feedSig = fullSig
-
-    if (!items.length) {
-      if (track.dataset.emptySig !== emptyHtml) {
-        for (const vid of track.querySelectorAll?.('video.feed-video') || []) vid.pause?.()
-        track.innerHTML = emptyHtml
-        track.dataset.emptySig = emptyHtml
-      }
-      return
+    const {items, counts} = buildFeedItems()
+    const focused = document.activeElement?.closest<HTMLElement>('[data-feed-reply-form]')?.dataset.feedReplyForm || ''
+    const reels = items.map((entry) =>
+      entry.type === 'live' ? liveSnapshot(entry.item, state) : postSnapshot(entry.post, force, focused),
+    )
+    const previous = renderedReels
+    const oldIds = [...previous.keys()]
+    const oldIndex = oldIds.indexOf(feedActiveReelId)
+    const changed =
+      oldIndex < 0 ||
+      !feedMounted ||
+      oldIds.length !== reels.length ||
+      reels.some((item, i) => item.id !== oldIds[i] || previous.get(item.id)?.mediaSig !== item.mediaSig)
+    let position = reels.findIndex((item) => item.id === feedActiveReelId)
+    if (position < 0 && reels.length) {
+      position = Math.max(0, Math.min(oldIndex, reels.length - 1))
+      recordActiveFeedReel(reels[position].id)
     }
-    if (track.dataset.emptySig) {
-      track.innerHTML = ''
-      track.dataset.emptySig = ''
-    }
-
-    const existing = new Map()
-    for (const child of Array.from(track.children || [])) {
-      const rid = child.dataset?.reelId
-      if (rid) existing.set(rid, child)
-    }
-
-    const wantedIds = new Set(items.map((x) => x.id))
-    for (const [rid, el] of existing.entries()) {
-      if (!wantedIds.has(rid)) {
-        for (const vid of el.querySelectorAll?.('video') || []) vid.pause?.()
-        el.remove()
-        existing.delete(rid)
-      }
-    }
-
-    let topologyChanged = false
-    const focusedForm = document.activeElement?.closest?.('[data-feed-reply-form]')
-    const focusedPostId = focusedForm?.dataset?.feedReplyForm || ''
-
-    items.forEach((entry, idx) => {
-      let el = existing.get(entry.id)
-      if (entry.type === 'live') {
-        const html = renderLivePromptReelHtml(entry.item, state)
-        const tmp = document.createElement('div')
-        tmp.innerHTML = html
-        const freshEl = tmp.firstElementChild
-        if (!el) {
-          el = freshEl
-          topologyChanged = true
-        } else if (el.dataset.metaSig !== freshEl.dataset.metaSig) {
-          el.dataset.metaSig = freshEl.dataset.metaSig
-          const chrome = el.querySelector('.reel-chrome')
-          const nextChrome = freshEl.querySelector('.reel-chrome')
-          if (chrome && nextChrome) chrome.innerHTML = nextChrome.innerHTML
+    const activeChanged =
+      oldIndex < 0 ||
+      oldIds[oldIndex] !== reels[position]?.id ||
+      previous.get(feedActiveReelId)?.mediaSig !== reels[position]?.mediaSig
+    ui.page({
+      kind: 'feed',
+      settings: settingsSnapshot(),
+      reels,
+      retire: retireReel,
+      header: renderFeedHeaderHtml(counts, reels.length, position + 1),
+      stageClass: `feed-stage${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
+      empty: reels.length ? '' : renderFeedEmptyHtml(),
+      mounted() {
+        feedMounted = true
+        renderedReels = new Map(reels.map((item) => [item.id, item]))
+        const track = $('shell').querySelector<HTMLElement>('#feedTrack')
+        if (!track) return
+        if (!reels.length) {
+          playback.release()
+          feedObserver?.disconnect()
+          feedObserver = null
+          clearInterval(feedStoryTimer)
+          feedStoryTimer = null
+          return
         }
-      } else {
-        const post = entry.post
-        const mSig = postMediaSig(post)
-        const metaSig = postMetaSig(post)
-        if (!el || el.dataset.mediaSig !== mSig) {
-          const tmp = document.createElement('div')
-          tmp.innerHTML = renderPostReelElHtml(post)
-          const freshEl = tmp.firstElementChild
-          if (el) {
-            for (const vid of el.querySelectorAll?.('video') || []) vid.pause?.()
-            el.replaceWith(freshEl)
+        for (const el of track.querySelectorAll<HTMLElement>('.reel')) {
+          const id = el.dataset.reelId
+          const prev = previous.get(id)
+          const item = renderedReels.get(id)
+          if (!prev || prev.mediaSig !== item?.mediaSig || prev.metaSig !== item?.metaSig) {
+            bindReelInteractions(el)
+            if (prev && item?.postId) syncReelActiveSlideUi(el, feedCarouselIdx.get(id) || 0, {preservePlayback: true})
           }
-          el = freshEl
-          bindReelInteractions(el)
-          topologyChanged = true
-        } else {
-          // Media is untouched! Only patch .reel-chrome if metadata changed and user isn't typing in this post.
-          if (el.dataset.metaSig !== metaSig && (force || focusedPostId !== post.id)) {
-            el.dataset.metaSig = metaSig
-            const chrome = el.querySelector('.reel-chrome')
-            el.classList?.toggle('comments-open', feedRepliesOpen.has(post.id))
-            if (chrome) {
-              chrome.innerHTML = renderReelChromeHtml(post)
-              bindReelInteractions(el)
-              syncReelActiveSlideUi(el, feedCarouselIdx.get(post.id) || 0, {preservePlayback: true})
-            }
-          }
-          // Update relative timestamp cleanly in place without touching media or carousel
-          const ageEl = el.querySelector('.reel-age')
-          if (ageEl && ageEl.dataset.ts) {
-            const nextAge = ago(Number(ageEl.dataset.ts))
-            if (ageEl.textContent !== nextAge) ageEl.textContent = nextAge
-          }
+          const age = el.querySelector<HTMLElement>('.reel-age')
+          if (age?.dataset.ts) age.textContent = ago(Number(age.dataset.ts))
         }
-      }
-
-      const currentAtIdx = track.children[idx]
-      if (currentAtIdx !== el) {
-        track.insertBefore(el, currentAtIdx || null)
-        topologyChanged = true
-      }
+        const restore = feedNeedsScrollRestore
+        if (restore) restoreFeedScrollPosition(track)
+        else if (changed && oldIndex !== position) alignTrackToActiveReel(track)
+        if (changed) setupFeedObserver(track)
+        if (activeChanged || restore) updateFeedPlayback(track)
+      },
     })
-
-    if (topologyChanged) {
-      if (feedNeedsScrollRestore) restoreFeedScrollPosition(track)
-      setupFeedObserver(track)
-      updateFeedPlayback(track)
-    } else if (feedNeedsScrollRestore) {
-      restoreFeedScrollPosition(track)
-      updateFeedPlayback(track)
-    }
   }
 
   function render(force = false) {
     syncNavChrome()
-    const shell = $('shell')
+    if (!authed || activeTab !== 'feed') teardownFeed()
     if (!authed) {
-      agentsMounted = false
-      teardownFeed()
-      shell.innerHTML = `<div class="lock"><div><b>${pairError ? 'This code has been used' : 'Pair with your Mac'}</b>${
-        pairError
-          ? 'Each code works once, for ten minutes. Make a new one on your Mac: open Desktops on the rail → Pair QR.'
-          : 'On your Mac, open Desktops on the rail → Pair QR, and scan the QR code.'
-      }</div></div>`
+      ui.page({kind: 'pair', used: !!pairError})
       return
     }
     renderAskControls()
-    if (activeTab === 'agents') {
-      teardownFeed()
-      renderAgentsInto(shell)
-      return
-    }
-    agentsMounted = false
-    if (activeTab === 'feed') {
-      renderFeedInto(shell, force)
-    } else if (activeTab === 'desktops') {
-      teardownFeed()
-      // Never blow away focused stream-settings inputs/selects during background polls
+    if (activeTab === 'agents') showAgents()
+    else if (activeTab === 'feed') showFeed(force)
+    else if (activeTab === 'desktops') {
       if (!force && document.activeElement?.closest?.('[data-desk-settings]')) return
-      shell.innerHTML = renderDesktopsTab()
-    } else {
-      teardownFeed()
-      shell.innerHTML = renderSettingsTab()
-    }
+      showDesktops()
+    } else ui.page({kind: 'settings', settings: settingsSnapshot()})
   }
 
   window.addEventListener('resize', () => {
     syncFilterFades($('shell')?.querySelector('#agentFilters'))
   })
 
-  function switchTab(next, opts = {}) {
+  function switchTab(next, opts: {fromPop?: boolean} = {}) {
+    if (next !== 'agents') filtersTouching = false
     if (activeTab !== 'feed' && next === 'feed') {
       lastNonFeedTab = activeTab || 'agents'
     } else if (next !== 'feed') {
@@ -4480,7 +4181,7 @@
     if (!opts.fromPop) syncNavHistory()
   }
 
-  function exitFeedToLastTab(opts = {}) {
+  function exitFeedToLastTab(opts: {fromPop?: boolean} = {}) {
     if (location.hash === '#feed' || location.hash === '#foryou') {
       try {
         history.replaceState(history.state, '', location.pathname + location.search)
@@ -4561,9 +4262,14 @@
       if (st === 'working') syncSpinners()
     }
     const m = a ? machineOf(a) : ''
-    const statusParts = [a ? word[st] : 'Live', m || null, termConn.label === 'reconnecting' ? 'Reconnecting…' : null].filter(Boolean)
+    const statusParts = [
+      a ? word[st] : 'Live',
+      m || null,
+      termConn.label === 'reconnecting' ? 'Reconnecting…' : null,
+    ].filter(Boolean)
     $('sStatus').textContent = statusParts.join(' · ')
-    $('sConnDot').className = 'conn-dot ' + (termConn.live ? 'live' : termConn.label === 'reconnecting' ? 'reconnecting' : '')
+    $('sConnDot').className =
+      'conn-dot ' + (termConn.live ? 'live' : termConn.label === 'reconnecting' ? 'reconnecting' : '')
     $('sFontLabel').textContent = String(fontSize)
   }
 
@@ -4588,7 +4294,6 @@
 
   function renderSessionDock() {
     const dock = $('sdock')
-    const body = $('sdockBody')
     const barBtn = $('sKbdBtn')
     const menuBtn = $('sKbdToggle')
     oskCtrl?.destroy()
@@ -4600,7 +4305,6 @@
     }
 
     if (!oskOpen) {
-      body.innerHTML = ''
       dock.hidden = true
       if (menuBtn) menuBtn.textContent = 'Show Code Keys'
       setTimeout(() => termCtrl?.refit(), 60)
@@ -4609,82 +4313,42 @@
 
     dock.hidden = false
     if (menuBtn) menuBtn.textContent = 'Hide Code Keys'
-    const host = document.createElement('div')
-    body.innerHTML = ''
-    body.appendChild(host)
-    oskCtrl = window.ReflexKeyboard.create(host, {
-      onData: (seq) => termCtrl?.sendInput(seq),
-      getHaptics: () => kbdHaptics,
-      getPreview: () => kbdPreview,
-      getRepeat: () => kbdRepeat,
-      getDynamicZones: () => kbdDynamicZones,
-      onAttachImage: () => $('oskFile').click(),
-      onSettings: () => openKbdSheet(),
-      onDismiss: () => setOskOpen(false),
-    })
-    oskCtrl.setScale(kbdScale)
+    oskCtrl = ui.createKeyboard(
+      {
+        onData: (seq) => termCtrl?.sendInput(seq),
+        getHaptics: () => kbdHaptics,
+        getPreview: () => kbdPreview,
+        getRepeat: () => kbdRepeat,
+        getDynamicZones: () => kbdDynamicZones,
+        onAttachImage: () => $('oskFile').click(),
+        onSettings: () => openKbdSheet(),
+        onDismiss: () => setOskOpen(false),
+      },
+      kbdScale,
+    )
     setTimeout(() => termCtrl?.refit(), 60)
   }
 
-  function setOskOpen(open, opts = {}) {
+  function setOskOpen(open, opts: {fromPop?: boolean} = {}) {
     oskOpen = !!open
-    if (!oskOpen) $('kbdSheet').hidden = true
+    if (!oskOpen) hideDialog($('kbdSheet'))
     renderSessionDock()
     if (!opts.fromPop) syncNavHistory()
   }
 
   function renderKbdSheet() {
-    $('kbdSheetBody').innerHTML = `<div class="group">
-      <div class="pref-row">
-        <div><b>Keyboard height</b><span>Size of keys in Code Keys.</span></div>
-        <div class="seg" style="width:168px">${[
-          ['compact', 'S'],
-          ['normal', 'M'],
-          ['tall', 'L'],
-        ]
-          .map(([v, l]) => `<button type="button" data-kbd-scale="${v}" aria-pressed="${kbdScale === v}">${l}</button>`)
-          .join('')}</div>
-      </div>
-      <div class="pref-row">
-        <div><b>Terminal font size</b><span>Adjust columns and readability.</span></div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <button type="button" class="btn sm" data-fs-delta="-1">−</button>
-          <span style="font:600 13px var(--mono);min-width:32px;text-align:center">${fontSize}px</span>
-          <button type="button" class="btn sm" data-fs-delta="1">+</button>
-        </div>
-      </div>
-      <div class="pref-row">
-        <div><b>Key callout popup</b><span>Magnified preview above finger.</span></div>
-        <button type="button" class="btn sm" data-toggle-preview>${kbdPreview ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Haptic feedback</b><span>Subtle vibration on key taps.</span></div>
-        <button type="button" class="btn sm" data-toggle-haptics>${kbdHaptics ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Key repeat</b><span>Hold a key or arrow to repeat.</span></div>
-        <button type="button" class="btn sm" data-toggle-repeat>${kbdRepeat ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Dynamic tap zones</b><span>Expand likely next keys and adapt to thumb offset.</span></div>
-        <button type="button" class="btn sm" data-toggle-dynamic-zones>${kbdDynamicZones ? 'On' : 'Off'}</button>
-      </div>
-      <div class="pref-row">
-        <div><b>Optimistic typing</b><span>Instant local echo on remote/mobile links.</span></div>
-        <button type="button" class="btn sm" data-toggle-echo>${optimisticEcho ? 'On' : 'Off'}</button>
-      </div>
-    </div>`
+    ui.preferences(keyboardPreferences())
   }
 
   function openKbdSheet() {
-    $('kbdSheet').hidden = false
+    showDialog($('kbdSheet'))
     renderKbdSheet()
     syncNavHistory()
   }
 
   function closeKbdSheet() {
     if ($('kbdSheet').hidden) return
-    $('kbdSheet').hidden = true
+    hideDialog($('kbdSheet'))
     syncNavHistory()
   }
 
@@ -4694,8 +4358,8 @@
   })
 
   $('oskFile').onchange = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
+    const file = (e.target as HTMLInputElement).files?.[0]
+    ;(e.target as HTMLInputElement).value = ''
     if (!file || !openPane) return
     showTermToast('Uploading image…')
     try {
@@ -4710,15 +4374,17 @@
   }
 
   function openSession(pane) {
-    for (const m of $('shell')?.querySelectorAll?.('video.feed-video, audio.feed-audio') || []) m.pause?.()
+    playback.release()
+    for (const m of $('shell')?.querySelectorAll?.<HTMLMediaElement>('video.feed-video, audio.feed-audio') || [])
+      m.pause?.()
     openPane = pane
     oskOpen = false
     $('sMenu').hidden = true
     disarmMenuClose()
     $('sSwitcher').hidden = true
-    $('kbdSheet').hidden = true
+    hideDialog($('kbdSheet'))
     $('session').classList.add('on')
-    $('session').setAttribute('aria-hidden', 'false')
+    $('session').inert = false
     syncNavChrome()
     applyTheme()
     renderSessionChrome()
@@ -4729,7 +4395,7 @@
     setTimeout(() => ctrl.refit(), 280)
   }
 
-  function closeSession(opts = {}) {
+  function closeSession(opts: {fromPop?: boolean} = {}) {
     if (!openPane) return
     openPane = ''
     oskOpen = false
@@ -4738,9 +4404,9 @@
     $('sMenu').hidden = true
     disarmMenuClose()
     $('sSwitcher').hidden = true
-    $('kbdSheet').hidden = true
+    hideDialog($('kbdSheet'))
     $('session').classList.remove('on')
-    $('session').setAttribute('aria-hidden', 'true')
+    $('session').inert = true
     termCtrl?.close()
     syncNavChrome()
     setThemeColor()
@@ -4767,7 +4433,7 @@
     const feedBase = activeTab === 'feed' ? 1 : 0
     if (openPane) {
       if (actualDepth < feedBase + 3 && !$('kbdSheet').hidden) {
-        $('kbdSheet').hidden = true
+        hideDialog($('kbdSheet'))
       }
       if (actualDepth < feedBase + 2 && oskOpen) {
         setOskOpen(false, {fromPop: true})
@@ -4802,7 +4468,7 @@
       const body = $('newSheetBody')
       const foldersEl = body.querySelector?.('#nsFolders')
       if (foldersEl && foldersCache.length === 0) {
-        foldersEl.innerHTML = renderFolderItems([], query, mScope)
+        ui.setList(foldersEl, renderFolderItems([], query, mScope))
       }
     }
     try {
@@ -4834,7 +4500,7 @@
     } else {
       selectedResumeMachine = 'all'
     }
-    $('newSheet').hidden = false
+    showDialog($('newSheet'))
     renderNewSheet()
     if (tab === 'spawn') {
       try {
@@ -4847,7 +4513,10 @@
       } catch {}
     } else {
       try {
-        const [sess, stop] = await Promise.all([api('/api/sessions').catch(() => ({})), api('/api/stopped').catch(() => ({}))])
+        const [sess, stop] = await Promise.all([
+          api('/api/sessions').catch(() => ({})),
+          api('/api/stopped').catch(() => ({})),
+        ])
         recentSessions = (sess.sessions || []).map(normSession)
         stoppedSessions = stop.stopped || stop.terminals || []
         renderNewSheet()
@@ -4856,13 +4525,13 @@
   }
 
   function renderNewSheet() {
-    for (const b of $('newSheetTabs').querySelectorAll('button[data-newtab]')) {
+    for (const b of $('newSheetTabs').querySelectorAll<HTMLElement>('button[data-newtab]')) {
       b.setAttribute('aria-pressed', String(b.dataset.newtab === newSheetTab))
     }
     const body = $('newSheetBody')
     if (newSheetTab === 'spawn') {
-      const prevFolderQuery = body.querySelector?.('#nsFolderQuery')?.value || ''
-      const prevPrompt = body.querySelector?.('#nsPrompt')?.value || ''
+      const prevFolderQuery = body.querySelector?.<HTMLInputElement>('#nsFolderQuery')?.value || ''
+      const prevPrompt = body.querySelector?.<HTMLInputElement>('#nsPrompt')?.value || ''
       const machines = knownMachines()
       const showMachines = machines.length > 0
       if (showMachines && !selectedNewMachine) {
@@ -4873,9 +4542,7 @@
       const mScope = selectedNewMachine
       const isRemoteNew = Boolean(mScope && mScope !== '.')
       const localChoices = effectiveHarnessChoices()
-      const choices = isRemoteNew
-        ? [...new Set(localChoices.map((k) => splitHarnessSpec(k).kind))]
-        : localChoices
+      const choices = isRemoteNew ? [...new Set(localChoices.map((k) => splitHarnessSpec(k).kind))] : localChoices
       if (!selectedHarness || !choices.includes(selectedHarness)) {
         const dfltSpec = effectiveDefaultHarness()
         selectedHarness = isRemoteNew ? splitHarnessSpec(dfltSpec).kind : dfltSpec
@@ -4900,31 +4567,34 @@
         <div class="folder-list" id="nsFolders">${renderFolderItems(foldersCache, prevFolderQuery, mScope)}</div>
         <h3>Agent</h3>
         <div class="filters" id="nsHarnesses">${choices
-          .map((k) => `<button type="button" class="pill" data-pick-harness="${esc(k)}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${esc(k)}</button>`)
+          .map(
+            (k) =>
+              `<button type="button" class="pill" data-pick-harness="${esc(k)}" aria-pressed="${selectedHarness === k}">${harnessPillImg(k)}${esc(k)}</button>`,
+          )
           .join('')}</div>
         <h3>Initial prompt (optional)</h3>
         <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?">${esc(prevPrompt)}</textarea>
         <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session${mScope && mScope !== '.' ? ` on @${esc(mScope)}` : ''}</button>`
 
-      const folderQueryEl = body.querySelector?.('#nsFolderQuery')
-      const startBtnEl = body.querySelector?.('#nsStartBtn')
+      const folderQueryEl = body.querySelector?.<HTMLInputElement>('#nsFolderQuery')
+      const startBtnEl = body.querySelector?.<HTMLInputElement>('#nsStartBtn')
       folderQueryEl?.addEventListener('input', async (e) => {
         const seq = ++nsFoldersSeq
-        const q = e.target.value
+        const q = (e.target as HTMLInputElement).value
         try {
           const curScope = selectedNewMachine
           const mParam = curScope ? `&machine=${encodeURIComponent(curScope)}` : ''
           const res = await api(`/api/folders?q=${encodeURIComponent(q)}${mParam}`)
           if (seq !== nsFoldersSeq) return
           foldersCache = res.folders || []
-          const foldersEl = body.querySelector?.('#nsFolders')
-          if (foldersEl) foldersEl.innerHTML = renderFolderItems(foldersCache, q, curScope)
+          const foldersEl = body.querySelector?.<HTMLInputElement>('#nsFolders')
+          if (foldersEl) ui.setList(foldersEl, renderFolderItems(foldersCache, q, curScope))
         } catch {}
       })
       if (startBtnEl) {
         startBtnEl.onclick = async () => {
           if (!selectedFolder) return
-          const promptEl = body.querySelector?.('#nsPrompt')
+          const promptEl = body.querySelector?.<HTMLInputElement>('#nsPrompt')
           const text = (promptEl?.value || '').trim()
           const specStr = selectedHarness || effectiveDefaultHarness()
           const fm = pathMachine(selectedFolder)
@@ -4932,7 +4602,7 @@
           const kind = parsed.kind
           const profile = fm && !selectedHarnessManual ? '' : parsed.profile
           const displaySpec = formatHarnessSpec(kind, profile)
-          $('newSheet').hidden = true
+          hideDialog($('newSheet'))
           toast(`Starting ${displaySpec} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
           try {
             await api('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text})
@@ -4946,9 +4616,15 @@
     }
 
     // Resume Recent tab
-    const prevResumeQuery = body.querySelector?.('#nsResumeQuery')?.value || ''
-    const resumeMachines = [...new Set(recentSessions.map((s) => s.machine || pathMachine(s.cwd)).filter(Boolean))].sort()
-    if (selectedResumeMachine !== 'all' && selectedResumeMachine !== 'local' && !resumeMachines.includes(selectedResumeMachine)) {
+    const prevResumeQuery = body.querySelector?.<HTMLInputElement>('#nsResumeQuery')?.value || ''
+    const resumeMachines = [
+      ...new Set(recentSessions.map((s) => s.machine || pathMachine(s.cwd)).filter(Boolean)),
+    ].sort()
+    if (
+      selectedResumeMachine !== 'all' &&
+      selectedResumeMachine !== 'local' &&
+      !resumeMachines.includes(selectedResumeMachine)
+    ) {
       selectedResumeMachine = 'all'
     }
     const renderResumeItems = (q) => {
@@ -4957,7 +4633,12 @@
         .map((raw, idx) => ({s: normSession(raw), idx}))
         .filter(({s}) => {
           if (selectedResumeMachine === 'local' && s.machine) return false
-          if (selectedResumeMachine !== 'all' && selectedResumeMachine !== 'local' && s.machine !== selectedResumeMachine) return false
+          if (
+            selectedResumeMachine !== 'all' &&
+            selectedResumeMachine !== 'local' &&
+            s.machine !== selectedResumeMachine
+          )
+            return false
           if (!needle) return true
           return `${s.title || ''} ${s.kind || ''} ${s.profile || ''} ${s.cwd || ''} ${s.short || ''} ${s.machine || ''} ${s.machine ? '@' + s.machine : ''}`
             .toLowerCase()
@@ -4969,7 +4650,10 @@
       }
       return filtered
         .map(
-          ({s, idx}) => `<button type="button" class="folder-item" data-resume-idx="${idx}" style="flex-direction:row;align-items:center;gap:10px">
+          ({
+            s,
+            idx,
+          }) => `<button type="button" class="folder-item" data-resume-idx="${idx}" style="flex-direction:row;align-items:center;gap:10px">
             ${harnessLogoTile(s.kind, true)}
             <span style="min-width:0;flex:1;display:flex;flex-direction:column;gap:1px">
               <b class="folder-title" style="color:var(--ink)"><span>${esc(s.title || leaf(s.cwd) || s.kind)}</span>${s.machine ? `<span class="mchip">@${esc(s.machine)}</span>` : ''}</b>
@@ -4985,7 +4669,10 @@
             <button type="button" class="pill" data-resume-machine="all" aria-pressed="${selectedResumeMachine === 'all'}">All</button>
             <button type="button" class="pill" data-resume-machine="local" aria-pressed="${selectedResumeMachine === 'local'}">This Mac</button>
             ${resumeMachines
-              .map((m) => `<button type="button" class="pill" data-resume-machine="${esc(m)}" aria-pressed="${selectedResumeMachine === m}">@${esc(m)}</button>`)
+              .map(
+                (m) =>
+                  `<button type="button" class="pill" data-resume-machine="${esc(m)}" aria-pressed="${selectedResumeMachine === m}">@${esc(m)}</button>`,
+              )
               .join('')}
           </div>`
         : ''
@@ -4998,7 +4685,7 @@
     const resumeQueryEl = body.querySelector?.('#nsResumeQuery')
     resumeQueryEl?.addEventListener('input', (e) => {
       const listEl = body.querySelector?.('#nsResumeList')
-      if (listEl) listEl.innerHTML = renderResumeItems(e.target.value)
+      if (listEl) ui.setList(listEl, renderResumeItems((e.target as HTMLInputElement).value))
     })
   }
 
@@ -5016,7 +4703,9 @@
         </button>`
       }
       return `<div style="padding:14px;text-align:center;color:var(--ink2);font-size:13px">${
-        mScope && mScope !== '.' && !q ? `No indexed folders on @${esc(mScope)} yet — type a path like /Users/…` : 'No matching folders'
+        mScope && mScope !== '.' && !q
+          ? `No indexed folders on @${esc(mScope)} yet — type a path like /Users/…`
+          : 'No matching folders'
       }</div>`
     }
     return list
@@ -5153,7 +4842,7 @@
       if (harness === dflt.kind && dflt.profile) profile = dflt.profile
       else if (serverConfig.defaults[harness]) profile = serverConfig.defaults[harness]
     }
-    const payload = {text}
+    const payload: Record<string, string | string[]> = {text}
     if (harness) {
       payload.harness = harness
       if (profile) payload.profile = profile
@@ -5176,7 +4865,11 @@
       canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
       const jpeg = canvas.toDataURL('image/jpeg', 0.78).split(',')[1]
       return jpeg && jpeg.length <= 524288 ? jpeg : null
-    } catch { return null } finally { image?.close?.() }
+    } catch {
+      return null
+    } finally {
+      image?.close?.()
+    }
   }
 
   function askCacheKey(rawText) {
@@ -5202,7 +4895,9 @@
   }
 
   function buildMachineAcItems(query, pickerFirstLocal = false) {
-    const q = String(query || '').trim().toLowerCase()
+    const q = String(query || '')
+      .trim()
+      .toLowerCase()
     const dflt = effectiveDefaultMachineScope()
     const machines = knownMachines()
     const localItem = {
@@ -5251,13 +4946,17 @@
   }
 
   function buildHarnessAcItems(query) {
-    const q = String(query || '').trim().toLowerCase()
+    const q = String(query || '')
+      .trim()
+      .toLowerCase()
     const parsedM = parseAskDirectives($('askText')?.value || '').machine
     const effM = parsedM ? resolveDirectiveMachine(parsedM) : askMachine
     const isRemote = Boolean(effM && effM !== '.')
     const dflt = isRemote ? splitHarnessSpec(effectiveDefaultHarness()).kind : effectiveDefaultHarness()
     const rawChoices = effectiveHarnessChoices()
-    const choices = isRemote ? [...new Set(rawChoices.map((c) => splitHarnessSpec(c).kind).filter(Boolean))] : rawChoices
+    const choices = isRemote
+      ? [...new Set(rawChoices.map((c) => splitHarnessSpec(c).kind).filter(Boolean))]
+      : rawChoices
     const prefix = []
     const substr = []
     for (const c of choices) {
@@ -5434,13 +5133,7 @@
       (a.pane && a.pane.includes('/') ? a.pane.split('/')[0] : '') ||
       (a.cwd && a.cwd.includes(':') && !a.cwd.startsWith('/') ? a.cwd.split(':')[0] : '')
     const verb =
-      a.type === 'prompt'
-        ? 'Send'
-        : a.type === 'spawn'
-          ? 'New session'
-          : a.type === 'resume'
-            ? 'Resume'
-            : 'Run'
+      a.type === 'prompt' ? 'Send' : a.type === 'spawn' ? 'New session' : a.type === 'resume' ? 'Resume' : 'Run'
     const where = a.cwd ? leaf(a.cwd) : liveAg ? leaf(liveAg.cwd) : ''
     const sub = [verb, kind || null, where || null].filter(Boolean).join(' · ')
     return {kind, machine, sub}
@@ -5498,7 +5191,9 @@
     const cacheKey = askCacheKey(rawText)
     try {
       if (useAskImages() && askImages.size) {
-        const previews = await Promise.all([...askImages].filter(([path]) => rawText.includes(path)).map(([, preview]) => preview))
+        const previews = await Promise.all(
+          [...askImages].filter(([path]) => rawText.includes(path)).map(([, preview]) => preview),
+        )
         if (seq !== askCandSeq || cacheKey !== askCacheKey(rawText)) return null
         const images = previews.filter(Boolean)
         if (images.length) payload.images = images
@@ -5595,10 +5290,10 @@
 
   // Keep #askText focused on mobile taps inside #askLive / #askTokens / #askMachineBtn
   askLive.addEventListener('mousedown', (e) => {
-    if (e.target.closest?.('button')) e.preventDefault()
+    if ((e.target as HTMLInputElement).closest?.('button')) e.preventDefault()
   })
   askTokens?.addEventListener('mousedown', (e) => {
-    if (e.target.closest?.('button')) e.preventDefault()
+    if ((e.target as HTMLInputElement).closest?.('button')) e.preventDefault()
   })
   askMachineBtn?.addEventListener('mousedown', (e) => {
     e.preventDefault()
@@ -5619,7 +5314,7 @@
   })
 
   askTokens?.addEventListener('click', (e) => {
-    if (e.target.closest?.('[data-ask-clear-machine]')) {
+    if ((e.target as HTMLInputElement).closest?.('[data-ask-clear-machine]')) {
       e.stopPropagation?.()
       askMachine = ''
       askMachineManual = true
@@ -5631,7 +5326,7 @@
       scheduleAskCandidates()
       return
     }
-    if (e.target.closest?.('[data-ask-pick-machine]')) {
+    if ((e.target as HTMLInputElement).closest?.('[data-ask-pick-machine]')) {
       e.stopPropagation?.()
       if (askPickerMode === 'machine') {
         closeAskAutocomplete(false)
@@ -5645,7 +5340,7 @@
       }
       return
     }
-    if (e.target.closest?.('[data-ask-clear-harness]')) {
+    if ((e.target as HTMLInputElement).closest?.('[data-ask-clear-harness]')) {
       e.stopPropagation?.()
       askHarness = ''
       askCandQuery = ''
@@ -5656,7 +5351,7 @@
       scheduleAskCandidates()
       return
     }
-    if (e.target.closest?.('[data-ask-pick-harness]')) {
+    if ((e.target as HTMLInputElement).closest?.('[data-ask-pick-harness]')) {
       e.stopPropagation?.()
       if (askPickerMode === 'harness') {
         closeAskAutocomplete(false)
@@ -5672,7 +5367,7 @@
   })
 
   askLive.addEventListener('click', (e) => {
-    if (e.target.closest('[data-ask-close]')) {
+    if ((e.target as HTMLInputElement).closest<HTMLElement>('[data-ask-close]')) {
       if (askPickerMode || askAcItems.length > 0) {
         closeAskAutocomplete(true)
         scheduleAskCandidates()
@@ -5681,14 +5376,14 @@
       }
       return
     }
-    const acRow = e.target.closest('[data-ask-ac]')
+    const acRow = (e.target as HTMLInputElement).closest<HTMLElement>('[data-ask-ac]')
     if (acRow) {
       const idx = Number(acRow.dataset.askAc)
       const item = askAcItems[idx]
       if (item) applyAskAutocomplete(item, {keepFocus: true})
       return
     }
-    const row = e.target.closest('[data-ask-cand]')
+    const row = (e.target as HTMLInputElement).closest<HTMLElement>('[data-ask-cand]')
     if (!row) return
     const idx = Number(row.dataset.askCand)
     const cand = (askCandData?.ranked || [])[idx]
@@ -5781,16 +5476,18 @@
   })
   $('askAttach').onclick = () => $('askFile').click()
   $('askFile').onchange = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
+    const file = (e.target as HTMLInputElement).files?.[0]
+    ;(e.target as HTMLInputElement).value = ''
     await attachAskImage(file)
   }
   askText.addEventListener('paste', (e) => {
     if (e.clipboardData?.getData('text/plain')) return
-    const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'))
+    const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'))
     if (!files.length) return
     e.preventDefault()
-    void (async () => { for (const file of files) await attachAskImage(file) })()
+    void (async () => {
+      for (const file of files) await attachAskImage(file)
+    })()
   })
   async function attachAskImage(file) {
     if (!file) return
@@ -5866,7 +5563,7 @@
     if (!willOpen) disarmMenuClose()
   }
   $('sTheme').onchange = (e) => {
-    themeName = e.target.value
+    themeName = (e.target as HTMLInputElement).value
     store.set('reflex.term', themeName)
     applyTheme()
   }
@@ -5929,9 +5626,9 @@
     armedMenuCloseTimer = setTimeout(() => disarmMenuClose(), 3500)
   }
   $('jumpBottom').onclick = () => termCtrl?.scrollToBottom()
-  $('newSheetClose').onclick = () => ($('newSheet').hidden = true)
+  $('newSheetClose').onclick = () => hideDialog($('newSheet'))
   $('newSheet').addEventListener('click', (e) => {
-    if (e.target === $('newSheet')) $('newSheet').hidden = true
+    if (e.target === $('newSheet')) hideDialog($('newSheet'))
   })
   $('mediaLightboxClose').onclick = () => closeMediaLightbox()
   $('docReaderClose').onclick = () => closeDocReader()
@@ -5948,13 +5645,16 @@
       }, 1500)
     }
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(docReaderRawText).then(done).catch(() => {})
+      navigator.clipboard
+        .writeText(docReaderRawText)
+        .then(done)
+        .catch(() => {})
     }
   }
   window.addEventListener(
     'resize',
     () => {
-      for (const f of $('shell')?.querySelectorAll?.('[data-reel-files]') || []) syncReelFilesFades(f)
+      for (const f of $('shell')?.querySelectorAll?.<HTMLElement>('[data-reel-files]') || []) syncReelFilesFades(f)
     },
     {passive: true},
   )
@@ -6007,18 +5707,18 @@
   })
 
   document.addEventListener('input', (e) => {
-    if (e.target?.id === 'agentSearch') {
-      searchQuery = e.target.value
+    if ((e.target as HTMLInputElement)?.id === 'agentSearch') {
+      searchQuery = (e.target as HTMLInputElement).value
       render()
-    } else if (e.target?.dataset?.feedDraft) {
-      const pid = e.target.dataset.feedDraft
+    } else if ((e.target as HTMLInputElement)?.dataset?.feedDraft) {
+      const pid = (e.target as HTMLInputElement).dataset.feedDraft
       const sidx = feedCarouselIdx.get(pid) || 0
-      feedDrafts[feedDraftKey(pid, sidx)] = e.target.value
+      feedDrafts[feedDraftKey(pid, sidx)] = (e.target as HTMLInputElement).value
     }
   })
 
   document.addEventListener('change', (e) => {
-    const fileInp = e.target?.closest?.('[data-feed-file]')
+    const fileInp = (e.target as HTMLInputElement)?.closest?.<HTMLInputElement>('[data-feed-file]')
     if (!fileInp) return
     const postId = fileInp.dataset.feedFile
     const files = fileInp.files
@@ -6027,29 +5727,32 @@
   })
 
   document.addEventListener('paste', (e) => {
-    const inp = e.target?.closest?.('[data-feed-draft]')
+    const inp = (e.target as HTMLInputElement)?.closest?.<HTMLInputElement>('[data-feed-draft]')
     if (!inp) return
     const items = Array.from(e.clipboardData?.items || [])
-    const imgFiles = items.filter((it) => it.kind === 'file' && it.type?.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean)
+    const imgFiles = items
+      .filter((it) => it.kind === 'file' && it.type?.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean)
     if (!imgFiles.length) return
     e.preventDefault()
     void attachImagesToFeedReply(inp.dataset.feedDraft, imgFiles)
   })
 
   document.addEventListener('dragover', (e) => {
-    const form = e.target?.closest?.('[data-feed-reply-form]')
+    const form = (e.target as HTMLInputElement)?.closest?.<HTMLElement>('[data-feed-reply-form]')
     if (!form) return
     e.preventDefault()
     form.classList?.add('drop-over')
   })
 
   document.addEventListener('dragleave', (e) => {
-    const form = e.target?.closest?.('[data-feed-reply-form]')
+    const form = (e.target as HTMLInputElement)?.closest?.<HTMLElement>('[data-feed-reply-form]')
     if (form) form.classList?.remove('drop-over')
   })
 
   document.addEventListener('drop', (e) => {
-    const form = e.target?.closest?.('[data-feed-reply-form]')
+    const form = (e.target as HTMLInputElement)?.closest?.<HTMLElement>('[data-feed-reply-form]')
     if (!form) return
     form.classList?.remove('drop-over')
     const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type?.startsWith('image/'))
@@ -6059,11 +5762,11 @@
   })
 
   document.addEventListener('submit', (e) => {
-    const form = e.target?.closest?.('[data-feed-reply-form]')
+    const form = (e.target as HTMLInputElement)?.closest?.<HTMLElement>('[data-feed-reply-form]')
     if (!form) return
     e.preventDefault()
     const postId = form.dataset.feedReplyForm
-    const inp = form.querySelector?.('[data-feed-draft]')
+    const inp = form.querySelector?.<HTMLInputElement>('[data-feed-draft]')
     const sidx = feedCarouselIdx.get(postId) || 0
     const text = inp ? inp.value : feedDrafts[feedDraftKey(postId, sidx)] || feedDrafts[postId] || ''
     if (inp && !form.classList?.contains('sheet-form')) inp.blur?.()
@@ -6079,7 +5782,7 @@
       closeMediaLightbox()
       return
     }
-    const target = e.target
+    const target = e.target as HTMLElement
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     if (authed && activeTab === 'feed' && !openPane && !typing) {
       if (e.key === 'Escape' && feedRepliesOpen.size > 0) {
@@ -6095,8 +5798,11 @@
         return
       }
       if (e.key === 'Enter') {
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
+        const activeReel =
+          track?.querySelector?.<HTMLElement>(
+            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
+          ) || track?.querySelector?.<HTMLElement>('.reel')
         const pid = activeReel?.dataset?.postId
         if (pid) {
           e.preventDefault()
@@ -6105,8 +5811,11 @@
         }
       }
       if (e.key === 'c' || e.key === 'C') {
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
+        const activeReel =
+          track?.querySelector?.<HTMLElement>(
+            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
+          ) || track?.querySelector?.<HTMLElement>('.reel')
         const pid = activeReel?.dataset?.postId
         if (pid) {
           e.preventDefault()
@@ -6126,12 +5835,15 @@
         return
       }
       if (e.key === 'f' || e.key === 'F') {
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
+        const activeReel =
+          track?.querySelector?.<HTMLElement>(
+            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
+          ) || track?.querySelector?.<HTMLElement>('.reel')
         const postId = activeReel?.dataset?.postId || ''
         const idx = feedCarouselIdx.get(postId) || 0
-        const slide = activeReel?.querySelectorAll?.('.feed-slide')?.[idx]
-        const vid = slide?.querySelector?.('video')
+        const slide = activeReel?.querySelectorAll?.<HTMLElement>('.feed-slide')?.[idx]
+        const vid = slide?.querySelector?.<HTMLMediaElement>('video')
         if (vid) {
           e.preventDefault()
           enterFeedVideoFullscreen(vid, activeReel, idx)
@@ -6154,9 +5866,12 @@
         return
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
-        const car = activeReel?.querySelector?.('[data-feed-carousel]')
+        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
+        const activeReel =
+          track?.querySelector?.<HTMLElement>(
+            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
+          ) || track?.querySelector?.<HTMLElement>('.reel')
+        const car = activeReel?.querySelector?.<HTMLElement>('[data-feed-carousel]')
         if (car && car.clientWidth > 0) {
           e.preventDefault()
           const dir = e.key === 'ArrowRight' ? 1 : -1
@@ -6171,28 +5886,37 @@
         return
       }
       if (e.key === ' ') {
-        const track = $('shell')?.querySelector?.('#feedTrack')
-        const activeReel = track?.querySelector?.(`.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`) || track?.querySelector?.('.reel')
+        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
+        const activeReel =
+          track?.querySelector?.<HTMLElement>(
+            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
+          ) || track?.querySelector?.<HTMLElement>('.reel')
         const postId = activeReel?.dataset?.postId || ''
         const idx = feedCarouselIdx.get(postId) || 0
-        const med = activeReel?.querySelectorAll?.('.feed-slide')?.[idx]?.querySelector?.('video, audio')
+        const med = activeReel
+          ?.querySelectorAll?.<HTMLElement>('.feed-slide')
+          ?.[idx]?.querySelector?.<HTMLMediaElement>('video, audio')
         if (med) {
           e.preventDefault()
           if (med.paused) {
+            med._userPaused = false
             if (med.tagName === 'AUDIO') {
               feedMuted = false
               med.muted = false
               syncFeedMuteUi()
             }
-            med.play?.()?.catch?.(() => {})
-          } else med.pause?.()
+            playback.play(med)
+          } else {
+            med._userPaused = true
+            med.pause?.()
+          }
           return
         }
       }
     }
     if (e.key !== 'Enter' && e.key !== ' ') return
     if (!target || target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
-    const row = target.closest?.('.row[data-open]')
+    const row = target.closest?.<HTMLElement>('.row[data-open]')
     if (row && row === target) {
       e.preventDefault()
       openSession(row.dataset.open)
@@ -6200,25 +5924,32 @@
   })
 
   document.addEventListener('click', async (e) => {
-    const target = e.target
+    const target = e.target as HTMLElement
     if (
       activeTab === 'feed' &&
-      document.activeElement?.closest?.('[data-feed-reply-form]') &&
-      !target?.closest?.('[data-feed-reply-form]')
+      document.activeElement?.closest?.<HTMLElement>('[data-feed-reply-form]') &&
+      !target?.closest?.<HTMLElement>('[data-feed-reply-form]')
     ) {
-      document.activeElement.blur?.()
+      ;(document.activeElement as HTMLElement).blur?.()
     }
-    if (!target.closest('#sMenu') && !target.closest('#sMore')) {
+    if (!target.closest<HTMLElement>('#sMenu') && !target.closest<HTMLElement>('#sMore')) {
       $('sMenu').hidden = true
       disarmMenuClose()
     }
-    if (!target.closest('#sSwitcher') && !target.closest('#sTitleBtn')) $('sSwitcher').hidden = true
-    if ((askPickerMode || askAcItems.length > 0) && !target.closest('#askLive') && !target.closest('#askMachineBtn') && !target.closest('#askTokens') && !target.closest('#ask')) {
+    if (!target.closest<HTMLElement>('#sSwitcher') && !target.closest<HTMLElement>('#sTitleBtn'))
+      $('sSwitcher').hidden = true
+    if (
+      (askPickerMode || askAcItems.length > 0) &&
+      !target.closest<HTMLElement>('#askLive') &&
+      !target.closest<HTMLElement>('#askMachineBtn') &&
+      !target.closest<HTMLElement>('#askTokens') &&
+      !target.closest<HTMLElement>('#ask')
+    ) {
       closeAskAutocomplete(true)
       scheduleAskCandidates()
     }
 
-    const closeBtn = target.closest('[data-close-pane]')
+    const closeBtn = target.closest<HTMLElement>('[data-close-pane]')
     if (closeBtn) {
       e.stopPropagation()
       const pane = closeBtn.dataset.closePane
@@ -6230,20 +5961,20 @@
     if (armedClosePane) disarmCloseSession(true)
 
     // Tab switching
-    const tabBtn = target.closest('[data-tab]')
+    const tabBtn = target.closest<HTMLElement>('[data-tab]')
     if (tabBtn) {
       switchTab(tabBtn.dataset.tab)
       return
     }
 
     // For You Feed actions
-    const fAttach = target.closest('[data-feed-attach]')
+    const fAttach = target.closest<HTMLElement>('[data-feed-attach]')
     if (fAttach) {
-      const form = fAttach.closest?.('[data-feed-reply-form]')
-      form?.querySelector?.('[data-feed-file]')?.click?.()
+      const form = fAttach.closest?.<HTMLElement>('[data-feed-reply-form]')
+      form?.querySelector?.<HTMLInputElement>('[data-feed-file]')?.click?.()
       return
     }
-    const fRmAttach = target.closest('[data-feed-rm-attach]')
+    const fRmAttach = target.closest<HTMLElement>('[data-feed-rm-attach]')
     if (fRmAttach) {
       const pid = fRmAttach.dataset.feedRmAttach
       const idx = Number(fRmAttach.dataset.attachIdx)
@@ -6255,19 +5986,19 @@
       }
       return
     }
-    if (target.closest('[data-toggle-hud]')) {
+    if (target.closest<HTMLElement>('[data-toggle-hud]')) {
       feedHudHidden = !feedHudHidden
       syncFeedHudClass()
       return
     }
-    if (target.closest('[data-refresh-feed]')) {
+    if (target.closest<HTMLElement>('[data-refresh-feed]')) {
       void refreshFeed()
       return
     }
-    const fJump = target.closest('[data-jump-slide]')
+    const fJump = target.closest<HTMLElement>('[data-jump-slide]')
     if (fJump) {
-      const reel = fJump.closest?.('.reel')
-      const car = reel?.querySelector?.('[data-feed-carousel]')
+      const reel = fJump.closest?.<HTMLElement>('.reel')
+      const car = reel?.querySelector?.<HTMLElement>('[data-feed-carousel]')
       const next = Number(fJump.dataset.jumpSlide) || 0
       if (car && car.clientWidth > 0) {
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
@@ -6275,17 +6006,19 @@
       if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
-    const fSub = target.closest('[data-feed-subtab]')
+    const fSub = target.closest<HTMLElement>('[data-feed-subtab]')
     if (fSub) {
       const nextSub = fSub.dataset.feedSubtab
       if (!VALID_FEED_SUBTABS.has(nextSub)) return
-      const prevTrack = $('shell')?.querySelector?.('#feedTrack')
+      const prevTrack = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
       if (nextSub === feedSubTab) {
         cancelFeedScrollRestore()
         feedNeedsScrollRestore = false
         feedActiveReelId = ''
         feedActiveReelByTab[feedSubTab] = ''
         saveFeedPosition()
+        readingOrder.reset()
+        render(true)
         if (prevTrack) {
           feedScrollRestoreUntil = Date.now() + 650
           if (typeof prevTrack.scrollTo === 'function') prevTrack.scrollTo({top: 0, behavior: 'smooth'})
@@ -6293,7 +6026,7 @@
           updateFeedPlayback(prevTrack)
           const settleTop = setTimeout(() => {
             feedScrollRestoreTimers = feedScrollRestoreTimers.filter((id) => id !== settleTop)
-            const curTrack = $('shell')?.querySelector?.('#feedTrack')
+            const curTrack = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
             if (!curTrack || activeTab !== 'feed') return
             if (curTrack.scrollTop > 2) curTrack.scrollTop = 0
             feedScrollRestoreUntil = 0
@@ -6319,22 +6052,22 @@
         prevTrack.scrollTop = 0
       }
       render(true)
-      const track = $('shell')?.querySelector?.('#feedTrack')
+      const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
       if (track && !feedActiveReelId) {
         track.scrollTop = 0
         updateFeedPlayback(track)
       }
       return
     }
-    const fStep = target.closest('[data-reel-step]')
+    const fStep = target.closest<HTMLElement>('[data-reel-step]')
     if (fStep) {
       stepReel(Number(fStep.dataset.reelStep) || 1)
       return
     }
-    const fStory = target.closest('[data-story-idx]')
+    const fStory = target.closest<HTMLElement>('[data-story-idx]')
     if (fStory) {
-      const reel = fStory.closest?.('.reel')
-      const car = reel?.querySelector?.('[data-feed-carousel]')
+      const reel = fStory.closest?.<HTMLElement>('.reel')
+      const car = reel?.querySelector?.<HTMLElement>('[data-feed-carousel]')
       const next = Number(fStory.dataset.storyIdx) || 0
       if (car && car.clientWidth > 0) {
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
@@ -6342,15 +6075,15 @@
       if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
-    const fAud = target.closest('[data-audio-toggle]')
+    const fAud = target.closest<HTMLElement>('[data-audio-toggle]')
     if (fAud) {
-      const slide = fAud.closest?.('.feed-slide')
-      const aud = slide?.querySelector?.('audio.feed-audio')
+      const slide = fAud.closest?.<HTMLElement>('.feed-slide')
+      const aud = slide?.querySelector?.<HTMLMediaElement>('audio.feed-audio')
       if (aud) {
         if (aud.paused) {
           feedMuted = false
           aud.muted = false
-          aud.play?.()?.catch?.(() => {})
+          playback.play(aud)
           syncFeedMuteUi()
         } else {
           aud.pause?.()
@@ -6358,19 +6091,19 @@
       }
       return
     }
-    const fMute = target.closest('[data-reel-mute]')
+    const fMute = target.closest<HTMLElement>('[data-reel-mute]')
     if (fMute) {
       feedMuted = !feedMuted
       syncFeedMuteUi()
       return
     }
-    const fExpandMedia = target.closest('[data-reel-expand-media]')
+    const fExpandMedia = target.closest<HTMLElement>('[data-reel-expand-media]')
     if (fExpandMedia) {
-      const reel = fExpandMedia.closest?.('.reel')
+      const reel = fExpandMedia.closest?.<HTMLElement>('.reel')
       const postId = fExpandMedia.dataset.reelExpandMedia || ''
       const idx = feedCarouselIdx.get(postId) || 0
-      const slide = reel?.querySelectorAll?.('.feed-slide')?.[idx]
-      const vid = slide?.querySelector?.('video')
+      const slide = reel?.querySelectorAll?.<HTMLElement>('.feed-slide')?.[idx]
+      const vid = slide?.querySelector?.<HTMLMediaElement>('video')
       if (vid) {
         enterFeedVideoFullscreen(vid, reel, idx)
       } else if (slide?.dataset?.slideSrc) {
@@ -6378,24 +6111,24 @@
       }
       return
     }
-    const fBack = target.closest('[data-feed-back]')
+    const fBack = target.closest<HTMLElement>('[data-feed-back]')
     if (fBack) {
       exitFeedToLastTab()
       return
     }
-    const fCloseComments = target.closest('[data-close-comments]')
+    const fCloseComments = target.closest<HTMLElement>('[data-close-comments]')
     if (fCloseComments) {
       feedRepliesOpen.clear()
       syncFeedCommentsUi()
       return
     }
-    const fFocusSheetReply = target.closest('[data-focus-sheet-reply]')
+    const fFocusSheetReply = target.closest<HTMLElement>('[data-focus-sheet-reply]')
     if (fFocusSheetReply) {
-      const sheet = fFocusSheetReply.closest?.('.reel-comments-sheet')
-      sheet?.querySelector?.('[data-feed-draft]')?.focus?.()
+      const sheet = fFocusSheetReply.closest?.<HTMLElement>('.reel-comments-sheet')
+      sheet?.querySelector?.<HTMLInputElement>('[data-feed-draft]')?.focus?.()
       return
     }
-    const fThread = target.closest('[data-reel-thread]')
+    const fThread = target.closest<HTMLElement>('[data-reel-thread]')
     if (fThread) {
       const id = fThread.dataset.reelThread
       if (feedRepliesOpen.has(id)) {
@@ -6407,40 +6140,40 @@
       syncFeedCommentsUi()
       return
     }
-    const docBtn = target.closest('[data-read-doc]')
+    const docBtn = target.closest<HTMLElement>('[data-read-doc]')
     if (docBtn) {
       e.stopPropagation?.()
       const docPath = docBtn.dataset.readDoc || ''
       const docMach =
         docBtn.dataset.docMachine ??
-        docBtn.closest?.('.reel')?.dataset?.postMachine ??
+        docBtn.closest?.<HTMLElement>('.reel')?.dataset?.postMachine ??
         $('docReader')?.dataset?.docMachine ??
         ''
       const docLabel = docBtn.dataset.docLabel || docPath
       if (docPath) void openDocReader(docPath, docMach, docLabel)
       return
     }
-    const fExp = target.closest('[data-feed-expand]')
+    const fExp = target.closest<HTMLElement>('[data-feed-expand]')
     if (fExp) {
       // Allow clicking links or readable doc chips inside expanded Markdown without collapsing
-      if (target.closest?.('a.md-link, [data-read-doc]')) return
+      if (target.closest?.<HTMLElement>('a.md-link, [data-read-doc]')) return
       const id = fExp.dataset.feedExpand
       if (feedExpanded.has(id)) feedExpanded.delete(id)
       else feedExpanded.add(id)
       render(true)
       return
     }
-    const lbImg = target.closest('[data-lightbox-src]')
+    const lbImg = target.closest<HTMLElement>('[data-lightbox-src]')
     if (lbImg) {
       openMediaLightbox(lbImg.dataset.lightboxSrc, lbImg.dataset.lightboxCap || '')
       return
     }
-    const fOpen = target.closest('[data-feed-open]')
+    const fOpen = target.closest<HTMLElement>('[data-feed-open]')
     if (fOpen) {
       void openFeedPostAuthor(fOpen.dataset.feedOpen)
       return
     }
-    const fChoice = target.closest('[data-feed-choice]')
+    const fChoice = target.closest<HTMLElement>('[data-feed-choice]')
     if (fChoice) {
       const id = fChoice.dataset.feedChoice
       const key = fChoice.dataset.choiceKey || ''
@@ -6448,37 +6181,37 @@
       void replyToFeedPost(id, label, key)
       return
     }
-    const fRes = target.closest('[data-feed-resolve]')
+    const fRes = target.closest<HTMLElement>('[data-feed-resolve]')
     if (fRes) {
       void resolveFeedPost(fRes.dataset.feedResolve)
       return
     }
-    const fSnz = target.closest('[data-feed-snooze]')
+    const fSnz = target.closest<HTMLElement>('[data-feed-snooze]')
     if (fSnz) {
       void snoozeFeedPost(fSnz.dataset.feedSnooze, 60)
       return
     }
-    const fLess = target.closest('[data-feed-less]')
+    const fLess = target.closest<HTMLElement>('[data-feed-less]')
     if (fLess) {
       void dismissFeedPost(fLess.dataset.feedLess, true)
       return
     }
-    const fDis = target.closest('[data-feed-dismiss]')
+    const fDis = target.closest<HTMLElement>('[data-feed-dismiss]')
     if (fDis) {
       void dismissFeedPost(fDis.dataset.feedDismiss, false)
       return
     }
 
     // Terminal size-pill actions
-    if (target.closest('[data-term-take]')) {
+    if (target.closest<HTMLElement>('[data-term-take]')) {
       termCtrl?.takeSize()
       return
     }
-    if (target.closest('[data-term-release]')) {
+    if (target.closest<HTMLElement>('[data-term-release]')) {
       termCtrl?.releaseSize()
       return
     }
-    if (target.closest('[data-term-scale]')) {
+    if (target.closest<HTMLElement>('[data-term-scale]')) {
       scaleObserver = !scaleObserver
       store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
       termCtrl?.setScaleObserver(scaleObserver)
@@ -6486,7 +6219,7 @@
     }
 
     // Session switcher
-    const swBtn = target.closest('[data-switch-pane]')
+    const swBtn = target.closest<HTMLElement>('[data-switch-pane]')
     if (swBtn) {
       $('sSwitcher').hidden = true
       openSession(swBtn.dataset.switchPane)
@@ -6494,25 +6227,27 @@
     }
 
     // Filters & search clear
-    if (target.closest('[data-clear-search]')) {
+    if (target.closest<HTMLElement>('[data-clear-search]')) {
       searchQuery = ''
       render()
       $('agentSearch')?.focus()
       return
     }
-    const fh = target.closest('[data-fharness]')
+    const fh = target.closest<HTMLElement>('[data-fharness]')
     if (fh) {
-      filterHarness = filterHarness === fh.dataset.fharness && fh.dataset.fharness !== 'all' ? 'all' : fh.dataset.fharness
+      filterHarness =
+        filterHarness === fh.dataset.fharness && fh.dataset.fharness !== 'all' ? 'all' : fh.dataset.fharness
       render()
       return
     }
-    const fm = target.closest('[data-fmachine]')
+    const fm = target.closest<HTMLElement>('[data-fmachine]')
     if (fm) {
-      filterMachine = filterMachine === fm.dataset.fmachine && fm.dataset.fmachine !== 'all' ? 'all' : fm.dataset.fmachine
+      filterMachine =
+        filterMachine === fm.dataset.fmachine && fm.dataset.fmachine !== 'all' ? 'all' : fm.dataset.fmachine
       render()
       return
     }
-    const fs = target.closest('[data-fstatus]')
+    const fs = target.closest<HTMLElement>('[data-fstatus]')
     if (fs) {
       filterStatus = filterStatus === fs.dataset.fstatus ? 'all' : fs.dataset.fstatus
       render()
@@ -6520,51 +6255,51 @@
     }
 
     // New Session / Resume sheet
-    if (target.closest('[data-new-session]')) {
+    if (target.closest<HTMLElement>('[data-new-session]')) {
       void openNewSheet('spawn')
       return
     }
-    const nt = target.closest('[data-newtab]')
+    const nt = target.closest<HTMLElement>('[data-newtab]')
     if (nt) {
       void openNewSheet(nt.dataset.newtab)
       return
     }
-    const pm = target.closest('[data-pick-machine]')
+    const pm = target.closest<HTMLElement>('[data-pick-machine]')
     if (pm) {
       selectedNewMachine = pm.dataset.pickMachine
       selectedNewMachineManual = true
       selectedFolder = ''
       foldersCache = []
-      const prevQ = $('newSheetBody').querySelector?.('#nsFolderQuery')?.value || ''
+      const prevQ = $('newSheetBody').querySelector?.<HTMLInputElement>('#nsFolderQuery')?.value || ''
       renderNewSheet()
       void loadNewSheetFolders(prevQ)
       return
     }
-    const rm = target.closest('[data-resume-machine]')
+    const rm = target.closest<HTMLElement>('[data-resume-machine]')
     if (rm) {
       selectedResumeMachine = rm.dataset.resumeMachine
       renderNewSheet()
       return
     }
-    const pf = target.closest('[data-pick-folder]')
+    const pf = target.closest<HTMLElement>('[data-pick-folder]')
     if (pf) {
       selectedFolder = pf.dataset.pickFolder
       renderNewSheet()
       return
     }
-    const ph = target.closest('[data-pick-harness]')
+    const ph = target.closest<HTMLElement>('[data-pick-harness]')
     if (ph) {
       selectedHarness = ph.dataset.pickHarness
       selectedHarnessManual = true
       renderNewSheet()
       return
     }
-    const ri = target.closest('[data-resume-idx]')
+    const ri = target.closest<HTMLElement>('[data-resume-idx]')
     if (ri) {
       const raw = recentSessions[Number(ri.dataset.resumeIdx)]
       const s = raw ? normSession(raw) : null
       if (s) {
-        $('newSheet').hidden = true
+        hideDialog($('newSheet'))
         toast(`Resuming ${s.title || leaf(s.cwd)}${s.machine ? ` on @${s.machine}` : ''}…`)
         await api('/api/resume', {
           cwd: s.cwd,
@@ -6579,156 +6314,55 @@
     }
 
     // Desktops (Voxl) actions
-    if (target.closest('[data-refresh-desktops]')) {
+    if (target.closest<HTMLElement>('[data-refresh-desktops]')) {
       void refreshDesktops()
       return
     }
-    const streamBtn = target.closest('[data-stream]')
+    const streamBtn = target.closest<HTMLElement>('[data-stream]')
     if (streamBtn) {
       void startDesktop(streamBtn.dataset.stream, {readOnly: streamBtn.dataset.streamMode === 'ro'})
       return
     }
-    const streamRo = target.closest('[data-stream-ro]')
+    const streamRo = target.closest<HTMLElement>('[data-stream-ro]')
     if (streamRo) {
       void startDesktop(streamRo.dataset.streamRo, {readOnly: true})
       return
     }
-    const streamStop = target.closest('[data-stream-stop]')
+    const streamStop = target.closest<HTMLElement>('[data-stream-stop]')
     if (streamStop) {
       void stopDesktop(streamStop.dataset.streamStop)
       return
     }
-    const permBtn = target.closest('[data-perm-machine]')
+    const permBtn = target.closest<HTMLElement>('[data-perm-machine]')
     if (permBtn) {
       void openMacPermissions(permBtn.dataset.permMachine, permBtn.dataset.permPane)
       return
     }
 
     // Stream Quality & Encoder controls
-    const dsProf = target.closest('[data-ds-profile]')
+    const dsProf = target.closest<HTMLElement>('[data-ds-profile]')
     if (dsProf) {
       void saveDesktopSettings({profile: dsProf.dataset.dsProfile})
       return
     }
-    const dsTog = target.closest('[data-ds-toggle]')
+    const dsTog = target.closest<HTMLElement>('[data-ds-toggle]')
     if (dsTog && desktopSettings) {
       const key = dsTog.dataset.dsToggle
       void saveDesktopSettings({[key]: !desktopSettings[key]})
       return
     }
-    const advBtn = target.closest('[data-ds-adv-toggle]')
+    const advBtn = target.closest<HTMLElement>('[data-ds-adv-toggle]')
     if (advBtn) {
       desktopAdvOpen = !desktopAdvOpen
       advBtn.setAttribute('aria-expanded', String(desktopAdvOpen))
-      const advBody = advBtn.parentElement?.querySelector('[data-ds-adv-body]')
+      const advBody = advBtn.parentElement?.querySelector<HTMLElement>('[data-ds-adv-body]')
       if (advBody) advBody.hidden = !desktopAdvOpen
       else render(true)
       return
     }
 
-    // Settings controls
-    if (target.closest('[data-ask-images]')) {
-      store.set('reflex.askImages', useAskImages() ? '0' : '1')
-      clearAskCandidates()
-      scheduleAskCandidates()
-      render()
-      return
-    }
-    const setApp = target.closest('[data-set-appearance]')
-    if (setApp) {
-      appearance = setApp.dataset.setAppearance
-      store.set('reflex.appearance', appearance)
-      applyAppearance()
-      return
-    }
-    const setTermBtn = target.closest('[data-set-term]')
-    if (setTermBtn) {
-      themeName = setTermBtn.dataset.setTerm
-      store.set('reflex.term', themeName)
-      applyTheme()
-      render()
-      return
-    }
-    const fsDelta = target.closest('[data-fs-delta]')
-    if (fsDelta) {
-      fontSize = Math.max(9, Math.min(22, fontSize + Number(fsDelta.dataset.fsDelta)))
-      store.set('reflex.fs', String(fontSize))
-      termCtrl?.setFontSize(fontSize)
-      $('sFontLabel').textContent = String(fontSize)
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-scale]')) {
-      scaleObserver = !scaleObserver
-      store.set('reflex.scaleObs', scaleObserver ? '1' : '0')
-      termCtrl?.setScaleObserver(scaleObserver)
-      render()
-      return
-    }
-    const kScale = target.closest('[data-kbd-scale]')
-    if (kScale) {
-      kbdScale = kScale.dataset.kbdScale
-      store.set('reflex.kbdScale', kScale.dataset.kbdScale)
-      oskCtrl?.setScale(kbdScale)
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      setTimeout(() => termCtrl?.refit(), 60)
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-preview]')) {
-      kbdPreview = !kbdPreview
-      store.set('reflex.preview', kbdPreview ? '1' : '0')
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-haptics]')) {
-      kbdHaptics = !kbdHaptics
-      store.set('reflex.haptics', kbdHaptics ? '1' : '0')
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-repeat]')) {
-      kbdRepeat = !kbdRepeat
-      store.set('reflex.repeat', kbdRepeat ? '1' : '0')
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-dynamic-zones]')) {
-      kbdDynamicZones = !kbdDynamicZones
-      store.set('reflex.dynamicZones', kbdDynamicZones ? '1' : '0')
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-stream-mode-cycle]')) {
-      streamMode = {auto: 'single', single: 'bytes', bytes: 'raw', raw: 'auto'}[streamMode]
-      store.set('reflex.stream', streamMode)
-      render()
-      return
-    }
-    if (target.closest('[data-toggle-echo]')) {
-      optimisticEcho = !optimisticEcho
-      store.set('reflex.echo', optimisticEcho ? '1' : '0')
-      termCtrl?.setOptimisticEcho(optimisticEcho)
-      if (!$('kbdSheet').hidden) renderKbdSheet()
-      render()
-      return
-    }
-    if (target.closest('[data-signout]')) {
-      token = ''
-      authed = false
-      store.set('reflex.token', '')
-      stateWs?.close()
-      render()
-      return
-    }
-
     // Inbox & Agent actions
-    const act = target.closest('[data-dismiss],[data-item],[data-open],[data-clearall]')
+    const act = target.closest<HTMLElement>('[data-dismiss],[data-item],[data-open],[data-clearall]')
     if (!act) return
     if (act.dataset.dismiss) {
       e.stopPropagation()
@@ -6738,13 +6372,17 @@
       await api('/api/dismiss', {item: id}).catch(() => {})
       void refreshState()
     } else if (act.dataset.item) {
-      await api('/api/answer', {item: Number(act.dataset.item), key: act.dataset.key, pane: act.dataset.pane || ''}).catch(() => {})
+      await api('/api/answer', {
+        item: Number(act.dataset.item),
+        key: act.dataset.key,
+        pane: act.dataset.pane || '',
+      }).catch(() => {})
       void refreshState()
     } else if (act.hasAttribute('data-clearall')) {
       const ids = (state?.inbox || []).filter((i) => !asks(i)).map((i) => i.id)
       if (state) state.inbox = state.inbox.filter(asks)
       render()
-      for (const id of ids) await api('/api/dismiss', {item: id}).catch(() => {})
+      await Promise.allSettled(ids.map((item) => api('/api/dismiss', {item})))
       void refreshState()
     } else if (act.dataset.open) {
       openSession(act.dataset.open)
@@ -6752,8 +6390,8 @@
   })
 
   $('shell').addEventListener('change', (e) => {
-    const el = e.target
-    if (!el || !el.closest?.('[data-desk-settings]')) return
+    const el = e.target as HTMLInputElement
+    if (!el || !el.closest?.<HTMLElement>('[data-desk-settings]')) return
     if (el.dataset.dsField) {
       void saveDesktopSettings({[el.dataset.dsField]: el.value})
     } else if (el.dataset.dsNum) {
@@ -6774,7 +6412,12 @@
     } else if (h === '#desktops') {
       switchTab('desktops')
     } else if (h.startsWith('#desktop/')) {
-      const m = decodeURIComponent(h.slice('#desktop/'.length))
+      let m: string
+      try {
+        m = decodeURIComponent(h.slice('#desktop/'.length))
+      } catch {
+        return
+      }
       if (m) {
         history.replaceState(null, '', '#desktops')
         switchTab('desktops')
@@ -6785,11 +6428,15 @@
   window.addEventListener('hashchange', handleHash)
 
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !isActiveFeedVideoFullscreen()) playback.release()
     if (document.visibilityState === 'visible' && authed) {
       void refreshState()
       void refreshConfig()
       connectStateWs()
-      if (activeTab === 'feed') void refreshFeed(true)
+      if (activeTab === 'feed') {
+        updateFeedPlayback($('shell')?.querySelector?.<HTMLElement>('#feedTrack'))
+        void refreshFeed(true)
+      }
       if (activeTab === 'desktops') void refreshDesktops(true)
     }
   })
@@ -6830,4 +6477,4 @@
   }
 
   void boot()
-})()
+}
