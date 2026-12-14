@@ -75,7 +75,7 @@
     </div>
 
     <h2 id="audit-log">5. Auditing decisions (<code>reflex permissions</code>)</h2>
-    <p>For agents started with <code>reflex run --bg</code>, <strong>Notify parent after</strong> controls how long an unresolved permission waits before appearing in the parent’s feed. The default is 30 seconds. Deferrals and escalations post immediately. A prompt approved and cleared within the grace period leaves only its audit entry.</p>
+    <p>For agents started with <code>reflex run --bg</code>, <strong>Notify parent after</strong> controls how long an unresolved permission waits before appearing in the parent’s feed. The default is 60 seconds. Deferrals post immediately. Requests for human review appear immediately in your UI and reach the parent only if still blocked after the wait. A prompt approved and cleared within the grace period leaves only its audit entry.</p>
     <p>Every evaluated command (approved, escalated, deferred, or blocked) is written to a local persisted audit log (<code>gate-log.jsonl</code>). Entries for currently running sessions never decay across restarts; after a session ends, blocked/deferred rows stay for <strong>7 days</strong>, escalations for <strong>48 hours</strong>, and routine approvals for <strong>24 hours</strong>.</p>
     <p>Both you and your agents can inspect the log read-only from any Mac or sandbox (no bearer token needed):</p>
     <div class="code-block">

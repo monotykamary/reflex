@@ -11,7 +11,7 @@ const child: Child = {pane: 'box/t2', name: 'helper', created: '20', parent: 't1
 const agent: Agent = {...child, status: 'blocked', kind: 'claude', cwd: '', profile: '', seq: 1, screen: '', title: '', session: ''}
 function setup() {
   const sent: string[] = []
-  const notes = new ChildEvents(post => sent.push(post.parentPane + ' ' + post.title), graceMs(''))
+  const notes = new ChildEvents(post => sent.push(post.parentPane + ' ' + post.title), graceMs('30'))
   const poll = (time: number, h = child, a = agent) => notes.poll([h], [a], time)
   return {sent, notes, poll}
 }
@@ -37,7 +37,7 @@ test('unresolved through grace sends once despite repaints or a later escalation
   expect(sent[0]).toContain('t1 box/t2 helper is still waiting')
 })
 
-test('defer and ask notify immediately, rearming when work resumes', () => {
+test('deferrals notify immediately but review requests wait for a persistent block', () => {
   const {notes, sent, poll} = setup()
   poll(0)
   notes.decision(child.pane, 'defer', 20)
@@ -45,8 +45,13 @@ test('defer and ask notify immediately, rearming when work resumes', () => {
   poll(40000)
   poll(41000, child, {...agent, status: 'working'})
   notes.decision(child.pane, 'ask', 42000)
+  expect(sent).toHaveLength(1)
+  poll(43000)
+  poll(72999)
+  expect(sent).toHaveLength(1)
+  poll(73000)
   expect(sent).toHaveLength(2)
-  expect(sent[1]).toContain('human')
+  expect(sent[1]).toContain('still waiting')
 })
 
 test('only a marked, silenced helper exit sends once, including short jobs and code zero', () => {
@@ -93,9 +98,9 @@ test('run --bg silences only its own hc run and preserves profile and argv', () 
   }
 })
 
-test('startup hook precedes discovery and a prompt repaint does not duplicate it', () => {
+test('startup deferral precedes discovery and a prompt repaint does not duplicate it', () => {
   const {notes, sent, poll} = setup()
-  notes.decision(child.pane, 'ask', 0)
+  notes.decision(child.pane, 'defer', 0)
   poll(500)
   expect(sent).toHaveLength(1)
   poll(40000)
@@ -130,4 +135,18 @@ test('exec preserves literal argv and exit status', () => {
   const run = cli('printf', '%s|%s', 'a b', "it's $HOME")
   expect(run.stdout.toString()).toBe("a b|it's $HOME")
   expect(cli('exit 7').exitCode).toBe(7)
+})
+
+test('short-lived asks and automatic denials leave no child blocker, including before discovery', () => {
+  expect(graceMs('')).toBe(60_000)
+  expect(graceMs('0')).toBe(0)
+  for (const verdict of ['ask', 'reject_hard'] as const) {
+    const {sent, notes, poll} = setup()
+    notes.decision(child.pane, verdict, 0)
+    poll(100)
+    notes.decision(child.pane, verdict, 200)
+    poll(300, child, {...agent, status: 'working'})
+    poll(61_000, child, {...agent, status: 'idle'})
+    expect(sent).toEqual([])
+  }
 })

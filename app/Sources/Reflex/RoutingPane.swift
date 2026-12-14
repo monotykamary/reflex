@@ -574,7 +574,7 @@ struct RoutingPane: View {
                 }
             } label: {
                 RowLabel("Notify parent after",
-                         "Wait this long for a child agent’s permission prompt to clear. Deferrals and requests for human review go through immediately.")
+                         "Wait this long for a child agent’s permission prompt to clear. Deferrals go through immediately. You still see requests for human review right away.")
             }
             .onChange(of: s.parentPermissionGraceSec) { Task { await store.syncGateConfig() } }
 

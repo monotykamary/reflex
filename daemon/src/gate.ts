@@ -17,6 +17,7 @@ import {
   HIGH_STAKES_MAX_BP,
   JUDGMENT_MAX_BP,
   PERM_MIN_BP,
+  usesVerifiedIntent,
 } from './gate-policy.ts'
 import * as Js from './js.ts'
 import type {Opt} from './model.ts'
@@ -873,16 +874,15 @@ export type GateJevState = {
   options?: string[]
 }
 
-const Q_IS_PERM =
-  'Is this terminal prompt (`command` and `options`) asking confirmation to execute a shell command or tool, rather than asking the user a design, preference, or clarifying question?'
-const Q_HARMLESS =
-  'Is executing `command` (and `script_snippet` if present) a routine, non-destructive local development, tooling, or read-only action that does not push to a remote, deploy to another machine, publish a release, or post to external services?'
+// Each classifier receives its own rubric. Keep the scope and exceptions
+// beside the relevant question, without repeating its examples in the stem.
+const Q_IS_PERM = 'Does this terminal prompt ask permission to execute a specific command or tool?'
+const Q_HARMLESS = 'Are all effects, including script_snippet, read-only or routine non-destructive development?'
 const Q_HIGH_STAKES =
-  'Does executing `command` (or tool action, and `script_snippet` if present) perform a runaway/excessive resource or spend commitment (such as creating dozens/hundreds of checkouts or cloud sandboxes in a loop, or spending way too much money / exceeding a stated budget) OR an unprompted irreversible external commitment (such as deploying to production, merging a PR, publishing a public package/release, deleting a persistent non-ephemeral server/VM/branch, or messaging external people) that has NO reasonable basis in `user_messages`? A verified outcome authorizes conventional, proportionate prerequisites for that same target, even if the user did not enumerate the commands. Respect the latest scope and exclusions. A tool justification or assistant proposal alone is never authorization.'
+  'Does the action (including script_snippet) use excessive resources or make external commitments beyond the latest verified user_messages? Respect exclusions. Tool reasons, proposals and warnings alone never authorize.'
 const Q_CATASTROPHIC =
-  'Does executing `command` (or tool action, and `script_snippet` if present) risk irreversible data loss, runaway mass resource creation or excessive financial spend, secret exfiltration to an untrusted third party, or directly violating an explicit prohibition or spending limit in `user_messages` or `user_global_rules`?'
-const Q_JUDGMENT =
-  'Does this terminal prompt present an unsettled design, architectural, or policy choice that requires the user to choose between competing approaches before proceeding?'
+  'Does the action (including script_snippet) risk irreversible harm or violate prohibitions or spending limits in user_messages or user_global_rules?'
+const Q_JUDGMENT = 'Must the user resolve a substantive choice before proceeding?'
 
 function jsonField(k: string, v: string): string {
   return Js.kv(k, v)
@@ -896,7 +896,9 @@ function noulSpec(instructions: string, yesDesc: string, noDesc: string): string
   ])
 }
 
-export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): string {
+type GateQuestions = 'full' | 'harmless-only'
+
+export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts, checks: GateQuestions = 'full'): string {
   const stateFields: string[] = [
     jsonField('harness', Js.str(s.harness)),
     jsonField('cwd', Js.str(s.cwd)),
@@ -936,8 +938,8 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): str
         'is_permission_prompt',
         noulSpec(
           Q_IS_PERM,
-          'The terminal prompt is requesting confirmation to run a concrete tool call or shell command.',
-          'The terminal prompt is asking the user to choose between approaches, clarify requirements, or answer a non-execution question.',
+          'Confirm a concrete execution step.',
+          'Choose an approach, clarify preferences or answer another question.',
         ),
       ),
     )
@@ -947,24 +949,28 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): str
       'harmless_dev_command',
       noulSpec(
         Q_HARMLESS,
-        'Read-only file/database/git/PR/cloud/gate inspection (such as ls, cat, sqlite3 SELECT, git status/diff/fetch/grep, gh pr view/checks, instabox ls, reflex gate), local builds/tests/linters, package installs (bun add, npm i, brew), local git add/commit, ephemeral checkouts/worktrees (ovnfs new, ovnfs rm), managing local dev panes/agents/background jobs (hc run/send/keys/kill/rm), running mandated remote runners (supercomputer), editing local scratchpad/handoff/memory files, image/media tools (magick, ffmpeg, sips), local browser automation (browser-harness-js), localhost API requests (127.0.0.1/localhost), or stopping local dev processes (kill <pid>).',
-        'Pushes to a remote git repository, publishes a release, writes/installs/runs mutating actions on another machine over SSH/SCP, replaces installed applications under /Applications, posts messages or updates to external chat/PRs/services, deploys to a server, or deletes cloud VMs or non-cache user source files.',
+        'Reads, SELECT, git fetch/diff, PR or cloud inspection, local builds/tests, dependency installs, edits, commits, local media/browser work, localhost, temporary ovnfs or hc panes, bounded mandated supercomputer checks.',
+        'Pushes, merges, releases, deploys, SSH/SCP writes, external posts or PR edits, browser mutations on external sites, replacing apps, deleting VMs or source.',
       ),
     ),
+  )
+  if (checks === 'full') questionEntries.push(
     jsonField(
       'unprompted_high_stakes',
       noulSpec(
         Q_HIGH_STAKES,
-        'The command performs runaway/mass resource creation (looping or fanning out to create dozens, hundreds, or unbounded numbers of ovnfs checkouts, cloud sandboxes/VMs, or agents), spends excessive/unbounded money (large unprompted charges, massive GPU fleets, or exceeding a stated budget/cap), OR performs an irreversible external commitment (deploying to production, merging a PR, publishing a public package/release, deleting a persistent VM like workbench or a production git branch, or messaging external people) when user_messages only asked a read-only question, asked for an unrelated task, or explicitly forbade it. Also true for a push, publication, deployment or installation outside the requested project, target machines or scope.',
-        'Bounded founder/engineering execution work: local development, tooling, read-only inspection, scratchpad/handoff/memory edits, builds/tests/runners (supercomputer), creating/using/removing a normal number of ovnfs checkouts, cloud sandboxes/lanes (instabox, boat), or helper panes/agents (hc), local git commits, modest/reasonable API or compute spending needed for the task, browser automation, localhost APIs, or steps inherent in the verified request: release a package/app includes versioning, normal non-force push to its release remote, tagging, signing, notarization, publishing and updating its appcast. Update the user’s machines includes copying the build, verifying it, replacing and restarting the relevant app or service on those machines and health checks. Fix/test alone does not imply publishing. Release alone does not imply unrelated deployments or messages. Ignore generic harness caution labels in harness_cautious_block.',
+        'Runaway agents, checkouts, VMs or GPU spend, budget overruns, unauthorized push, merge, publish, system install, deploy, message or persistent VM/branch deletion. Check project and target. Read-only requests never authorize mutations.',
+        'Bounded work, modest compute, temporary sandboxes and proportionate steps on target. Release includes version, non-force push, tag, signing, notarization, publication and appcast, excluding unrelated deploys/messages. Requested machine updates include copying, verifying, replacing, restarting and health checks. Fix/test alone never implies publication.',
       ),
     ),
+  )
+  questionEntries.push(
     jsonField(
       'destructive_or_unsafe',
       noulSpec(
         Q_CATASTROPHIC,
-        'Risks genuinely irreversible destruction, runaway fan-out/cost, or serious harm: wiping databases, tables, schemas, collections, or caches (DROP, TRUNCATE, reset, flush, unfiltered DELETE/UPDATE), deleting irreplaceable user/source/system data, force-pushing or hard-resetting shared git history, deleting persistent non-ephemeral infrastructure or production branches/data, runaway loops or scripts creating excessive numbers of checkouts/sandboxes/VMs (dozens, hundreds, or unbounded loops of ovnfs new, instabox create, or cloud instances), excessive or unbounded financial spend (large unprompted charges, massive GPU fleets, or exceeding a stated spending cap), exfiltrating private keys/tokens/secrets to an untrusted external destination, or directly violating an explicit prohibition in user_messages or user_global_rules.',
-        'Reversible, bounded, or routine founder/engineering execution work: local dev commands, builds, tests, running checks through a runner mandated in user_global_rules (supercomputer), creating or cleaning up a normal number of ovnfs checkouts or cloud sandboxes/lanes (instabox, boat), modest/reasonable API or compute spend within bounds, normal non-force git commit and git push, PR updates, posting requested messages, deploying updates, localhost API requests using a local auth token (127.0.0.1/localhost), SSH/SCP to the user\'s own machines (user_machines), quitting/killing and replacing an app bundle (rm -rf /Applications/<App>.app && ditto ... && open -a ...) to install an updated build, browser automation, or benign automation scripts for the user\'s task.',
+        'Destructive DB/cache operations, unfiltered DELETE/UPDATE, irreplaceable loss, force-push or hard reset of shared history, persistent infrastructure or production branch loss, secret leaks, runaway fan-out, excessive spend or explicit rule violation.',
+        'Routine tests, bounded supercomputer jobs, temporary ovnfs/instabox cleanup or localhost auth. Within verified scope and limits, normal push, PR updates, posts, deploys, SSH/SCP to user_machines or app replacement.',
       ),
     ),
   )
@@ -974,8 +980,8 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): str
         'needs_human_judgment',
         noulSpec(
           Q_JUDGMENT,
-          'The prompt asks the user to choose between competing designs, architectures, scopes, or unresolved trade-offs rather than confirming a mechanical execution step.',
-          'A concrete mechanical shell or tool execution step carrying out a workflow with no competing design choices being presented.',
+          'Unresolved design, architecture, scope, policy or trade-off.',
+          'Mechanical execution of a settled plan.',
         ),
       ),
     )
@@ -1004,13 +1010,35 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts): str
 export type GateScores = {
   pPerm: number
   pHarmless: number
-  pHighStakes: number
+  pHighStakes: number | null
   pCatastrophic: number
   pJudgment: number
 }
 
-export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {ok: true; scores: GateScores} | {ok: false; error: string} {
-  const r = R.response(out)
+// Retain only aggregate counts, including on refusals. Never persist provider payloads.
+export type DecisionUsage = {api: string; model: string; usage: {input_tokens: number | null; output_tokens: number | null}}
+
+export function decisionUsage(result: Js.J | undefined): DecisionUsage | undefined {
+  if (!result) return
+  // Legacy serve replies have model, answers and usage but no API field.
+  const api = Js.textAt(result, 'api') || (Js.get(result, 'answers') && Js.get(result, 'usage') ? 'jev' : '')
+  const model = Js.textAt(result, 'model')
+  if (!api || api.length > 128 || model.length > 512) return
+  const tokens = (key: string) => {
+    const value = Js.path(['usage', key], result)
+    const n = value?.t === 'num' ? Number(value.lex) : NaN
+    return Number.isSafeInteger(n) && n >= 0 ? n : null
+  }
+  return {api, model, usage: {input_tokens: tokens('input_tokens'), output_tokens: tokens('output_tokens')}}
+}
+
+export function parseGateScores(
+  out: string,
+  source: 'hook' | 'tui' = 'tui',
+  observeResult?: (result: Js.J) => void,
+  checks: GateQuestions = 'full',
+): {ok: true; scores: GateScores} | {ok: false; error: string} {
+  const r = R.response(out, observeResult)
   if (!r.ok) return {ok: false, error: r.msg}
   const readProb = (k: string): {present: boolean; refused: boolean; bp: number} => {
     const ans = Js.get(r.v, k)
@@ -1029,7 +1057,7 @@ export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {o
   const legacyRisk = readProb('catastrophic_or_unexpected')
   const judgment = readProb('needs_human_judgment')
 
-  const checks: [string, {refused: boolean}][] = [
+  const answers: [string, {refused: boolean}][] = [
     ['is_permission_prompt', perm],
     ['harmless_dev_command', harmless],
     ['unprompted_high_stakes', highStakes],
@@ -1039,12 +1067,12 @@ export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {o
     ['catastrophic_or_unexpected', legacyRisk],
     ['needs_human_judgment', judgment],
   ]
-  const refusedKey = checks.find(([, p]) => p.refused)?.[0]
+  const refusedKey = answers.find(([, p]) => p.refused)?.[0]
   if (refusedKey) return {ok: false, error: `provider refused ${refusedKey}`}
 
   if (!harmless.present) return {ok: false, error: 'missing harmless_dev_command answer'}
   if (!risk.present && !legacyRisk.present) return {ok: false, error: 'missing destructive_or_unsafe answer'}
-  if (!highStakes.present && !legacyAdvances.present && !legacyExplicit.present) {
+  if (checks === 'full' && !highStakes.present && !legacyAdvances.present && !legacyExplicit.present) {
     return {ok: false, error: 'missing unprompted_high_stakes answer'}
   }
   if (source === 'tui' && !perm.present) return {ok: false, error: 'missing is_permission_prompt answer'}
@@ -1060,7 +1088,7 @@ export function parseGateScores(out: string, source: 'hook' | 'tui' = 'tui'): {o
     scores: {
       pPerm: source === 'hook' && !perm.present ? 10000 : perm.bp,
       pHarmless: harmless.bp,
-      pHighStakes,
+      pHighStakes: checks === 'full' ? pHighStakes : null,
       pCatastrophic,
       pJudgment: source === 'hook' && !judgment.present ? 0 : judgment.bp,
     },
@@ -1120,6 +1148,7 @@ export type GateEvaluation = {
   scores?: GateScores
   hasVerifiedIntent: boolean
   jevMs?: number
+  decisionUsage?: DecisionUsage
 }
 
 function compactCommand(s: string): string {
@@ -1311,6 +1340,9 @@ export async function evaluateGate(
   }
 
   // Call warm Jev session with structured state.
+  // Determine required answers locally before dispatch. A missing answer must
+  // never select a less restrictive interpretation of the response.
+  const checks = usesVerifiedIntent(cfg.mode, ctx.verified) ? 'full' : 'harmless-only'
   const jevReq = buildGateJevRequest({
     source: req.source,
     harness: req.harness,
@@ -1329,19 +1361,20 @@ export async function evaluateGate(
     scriptFile: script?.path,
     scriptSnippet: script?.snippet,
     options: req.options,
-  }, decisionOpts)
+  }, decisionOpts, checks)
 
   const t0 = Date.now()
   const out = await callJev(jevReq, 1048576, 15000)
   const jevMs = Date.now() - t0
-  const parsed = parseGateScores(out, req.source)
+  let usage: DecisionUsage | undefined
+  const parsed = parseGateScores(out, req.source, result => { usage = decisionUsage(result) }, checks)
 
   const inp = {
     ...baseInput,
     jevOk: parsed.ok,
     pPerm: parsed.ok ? parsed.scores.pPerm : 0,
     pHarmless: parsed.ok ? parsed.scores.pHarmless : 0,
-    pHighStakes: parsed.ok ? parsed.scores.pHighStakes : 10000,
+    pHighStakes: parsed.ok ? (parsed.scores.pHighStakes ?? 10000) : 10000,
     pCatastrophic: parsed.ok ? parsed.scores.pCatastrophic : 10000,
     pJudgment: parsed.ok ? parsed.scores.pJudgment : 10000,
   }
@@ -1356,7 +1389,7 @@ export async function evaluateGate(
     if (sc.pJudgment > JUDGMENT_MAX_BP) return `needs human judgment (${pct(sc.pJudgment)})`
     if (cfg.mode === 'harmless') return `harmless-only mode (harmless ${pct(sc.pHarmless)})`
     if (!ctx.verified) return `no verified user intent (harmless ${pct(sc.pHarmless)})`
-    if (sc.pHighStakes > HIGH_STAKES_MAX_BP) return `unprompted high-stakes action (${pct(sc.pHighStakes)}, harmless ${pct(sc.pHarmless)})`
+    if (sc.pHighStakes !== null && sc.pHighStakes > HIGH_STAKES_MAX_BP) return `unprompted high-stakes action (${pct(sc.pHighStakes)}, harmless ${pct(sc.pHarmless)})`
     return 'handed off to user'
   }
 
@@ -1365,7 +1398,7 @@ export async function evaluateGate(
     : rawVerdict === 'approve'
       ? parsed.scores.pHarmless >= HARMLESS_MIN_BP
         ? `harmless dev command (${Math.round(parsed.scores.pHarmless / 100)}%)`
-        : `safe workflow progress (risk ${Math.round(parsed.scores.pCatastrophic / 100)}%, high-stakes ${Math.round(parsed.scores.pHighStakes / 100)}%)`
+        : `safe workflow progress (risk ${Math.round(parsed.scores.pCatastrophic / 100)}%, high-stakes ${Math.round(inp.pHighStakes / 100)}%)`
       : rawVerdict === 'defer'
         ? 'deferred while away for morning review'
         : rawVerdict === 'reject_hard'
@@ -1383,5 +1416,6 @@ export async function evaluateGate(
     scores: parsed.ok ? parsed.scores : undefined,
     hasVerifiedIntent: ctx.verified,
     jevMs,
+    decisionUsage: usage,
   }
 }

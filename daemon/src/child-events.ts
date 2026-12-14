@@ -26,7 +26,7 @@ function lastResponse(screen: string): string {
 
 export function graceMs(value: string): number {
   const seconds = Number(value)
-  return value.trim() && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 30_000
+  return value.trim() && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 60_000
 }
 
 // Only the daemon owning the child observes it. Never infer an exit from
@@ -34,7 +34,7 @@ export function graceMs(value: string): number {
 export class ChildEvents {
   private children = new Map<string, Child>()
   private states = new Map<string, State>()
-  private early = new Map<string, {verdict: GateVerdict; at: number}>()
+  private early = new Map<string, number>()
   constructor(private publish: (post: CreatePostInput) => void, public grace: number,
               private exits: Set<string> = new Set()) {}
 
@@ -53,17 +53,17 @@ export class ChildEvents {
   }
 
   decision(pane: string, verdict: GateVerdict, now = Date.now()) {
-    if (!pane) return
+    // A verdict alone doesn't mean a child is stuck. The blocked poll below
+    // owns the grace timer, including for asks and automatically denied calls.
+    if (!pane || verdict !== 'defer') return
     const h = this.children.get(pane)
     if (!h) {
       // A hook can run before the first terminal listing.
-      if (verdict !== 'approve') this.early.set(pane, {verdict, at: now})
+      this.early.set(pane, now)
       return
     }
-    if (verdict === 'approve') return // still watch for a failed key press
     const state = this.observe(pane, 'permission', now)
-    this.emit(h, state, verdict === 'defer' ? 'had a permission deferred' :
-      verdict === 'reject_hard' ? 'had a permission denied' : 'needs human permission', verdict === 'defer')
+    this.emit(h, state, 'had a permission deferred', true)
   }
 
   private observe(pane: string, event: Event, now: number, command?: string): State {
@@ -78,14 +78,14 @@ export class ChildEvents {
   }
 
   poll(children: Child[], agents: Agent[], now = Date.now()) {
-    for (const [pane, d] of this.early) if (now - d.at > 30_000) this.early.delete(pane)
+    for (const [pane, d] of this.early) if (now - d > 30_000) this.early.delete(pane)
     for (const h of children) {
       const pane = h.pane
       this.children.set(pane, h)
       const early = this.early.get(pane)
-      if (early) {
+      if (early !== undefined) {
         this.early.delete(pane)
-        this.decision(pane, early.verdict, early.at)
+        this.decision(pane, 'defer', early)
       }
       if (h.exit !== undefined) {
         this.children.delete(pane)

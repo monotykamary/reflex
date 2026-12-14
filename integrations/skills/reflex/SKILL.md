@@ -21,7 +21,7 @@ reflex post "Review complete" --for parent --body "Two findings in the parser"
 
 Child questions, usage limits and exits go directly to the parent's feed.
 Approved permissions stay quiet. Reflex posts unresolved permissions after
-the configured grace period (30 seconds by default), and escalations immediately.
+the configured grace period (60 seconds by default), including human review requests.
 Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`
 for findings or decisions that require context. Direct posts bypass ranking.
 A parent receives a short wake-up when idle and can reply in the thread.

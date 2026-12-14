@@ -40,6 +40,10 @@ export type GateDecisionInput = {
   sameCmdRejected: boolean
 }
 
+// Shared by request construction and verdict selection. Outside this branch
+// the high-stakes score cannot authorize a command or change a rejection.
+export const usesVerifiedIntent = (mode: GateMode, verified: boolean) => mode === 'intent' && verified
+
 // The underlying decision before applying shadow mode (used both live and to
 // record what shadow mode would have done).
 export function decideRawGate(i: GateDecisionInput): GateVerdict {
@@ -59,7 +63,7 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
   const harmlessOk = i.pHarmless >= HARMLESS_MIN_BP
   // In intent mode with verified session context, approve by default unless Jev
   // flags an unprompted high-stakes external commitment (thin-wall gate).
-  const intentOk = i.mode === 'intent' && i.hasVerifiedIntent && i.pHighStakes <= HIGH_STAKES_MAX_BP
+  const intentOk = usesVerifiedIntent(i.mode, i.hasVerifiedIntent) && i.pHighStakes <= HIGH_STAKES_MAX_BP
 
   if (safeRisk && (harmlessOk || intentOk)) return 'approve'
 

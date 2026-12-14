@@ -470,7 +470,7 @@ export class Daemon {
     })
     this.childEvents = new ChildEvents(
       post => { void this.feed.createPost(post) },
-      graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '30')),
+      graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '60')),
       this.feed.childExits,
     )
   }
