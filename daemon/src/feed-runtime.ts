@@ -17,7 +17,7 @@ import {createServer, type Server, type Socket} from 'node:net'
 import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
-import {readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
+import {codexCompletions, readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
 import * as Core from './core.ts'
 import {
   buildFeedScoreRequest,
@@ -110,6 +110,8 @@ export type FeedPost = {
   snoozedUntil?: number
   resolvedAt?: number
   resolvedBy?: string
+  codexFallbackAt?: number
+  codexMarkdown?: boolean
   turnSig?: string
 }
 
@@ -242,6 +244,7 @@ export type CreatePostInput = {
   options?: Array<string | {key?: string; label: string; detail?: string}>
   threadId?: string
   supersedes?: string
+  codexFallbackAt?: number
   turnSig?: string
 }
 
@@ -341,6 +344,29 @@ function looksLikeTuiHeading(
   if (prevTrimmed && !/[.!?)\]`]$/.test(prevTrimmed)) return false
   if (!nextTrimmed) return false
   return /^(?:[-*•●⏺]\s+|\d+[.)]\s+|\||>\s*|```)/.test(nextTrimmed)
+}
+
+// Codex renders tool calls, the answer and the composer in one scrollback.
+// Keep the answer's continuation lines, including indented lists and code.
+export function codexScreenAnswer(screen: string): string {
+  const rows = screen.replace(/\r\n?/g, '\n').split('\n')
+  const composer = rows.findLastIndex(line => /^\s*›(?:\s|$)/.test(line))
+  if (composer >= 0) rows.splice(composer)
+  const worked = rows.findLastIndex(line => /^\s*(?:[─━]+\s*)?Worked for \d/.test(line))
+  if (worked >= 0) rows.splice(worked)
+  const tool = rows.findLastIndex(line => /^• (?:Ran |Explored\b|Called |Edited |Searched |Updated Plan\b)/.test(line))
+  const start = rows.findIndex((line, i) => i > tool && /^• /.test(line))
+  if (tool >= 0 && start < 0) return ''
+  if (start >= 0) {
+    rows.splice(0, start)
+    rows[0] = '  ' + rows[0]!.slice(2)
+  }
+  return cleanTurnBody(rows.join('\n'))
+}
+
+function needsCodexRepair(p: FeedPost): boolean {
+  return p.source === 'passive' && p.authorKind === 'codex' && !p.codexMarkdown &&
+    (p.codexFallbackAt !== undefined || /(?:^|\n)\s*› Ask Codex to do anything/m.test(p.body))
 }
 
 export function cleanTurnBody(screen: string): string {
@@ -534,6 +560,7 @@ export class FeedRuntime {
   private prefs: FeedPrefs = {rules: '', likedExamples: [], dismissedExamples: []}
   private agentFeeds = new Map<string, AgentFeedRecord>()
   private prevAgentStatus = new Map<string, Agent['status']>()
+  private repairAfter = new WeakMap<FeedPost, number>()
   private inFlightPassive = new Set<string>()
   private inFlightResolve = new Set<string>()
   private inFlightPeerSync = new Set<string>()
@@ -1027,6 +1054,7 @@ export class FeedRuntime {
       userScore: 0,
       userUrgency: 'ignore',
       userReason: '',
+      ...(input.codexFallbackAt !== undefined ? {codexFallbackAt: input.codexFallbackAt} : {}),
       ...(input.turnSig ? {turnSig: input.turnSig} : {}),
     }
 
@@ -2444,6 +2472,7 @@ export class FeedRuntime {
         }
       }
 
+      if (sid && a.kind === 'codex' && !paneMachine(a.pane)) this.repairCodex(a, sid)
       const prev = this.prevAgentStatus.get(a.pane)
       this.prevAgentStatus.set(a.pane, a.status)
 
@@ -2820,6 +2849,15 @@ export class FeedRuntime {
         changed = true
       }
 
+      // The originating Mac can recover a terminal fallback after it synced.
+      if (remote.codexMarkdown && needsCodexRepair(local) && local.turnSig && local.turnSig === remote.turnSig &&
+          remote.originHost === local.originHost && (!local.authorSession || local.authorSession === remote.authorSession)) {
+        local.title = remote.title
+        local.body = remote.body
+        local.codexMarkdown = true
+        changed = true
+      }
+
       // Adopt discovered authorSession and newer resumed authorPane across peer Macs
       if (!local.authorSession && remote.authorSession) {
         local.authorSession = remote.authorSession
@@ -3026,6 +3064,34 @@ export class FeedRuntime {
     )
   }
 
+  // Read once per session for all cards awaiting metadata. A terminal can
+  // outlive its agent, so require both the same session and matching content.
+  private repairCodex(a: Agent, sid: string) {
+    const now = this.now()
+    const pending = this.posts.filter(p => !p.machine && p.authorPane === a.pane && p.authorSession === sid &&
+      (p.authorProfile ?? '') === a.profile && needsCodexRepair(p) && (this.repairAfter.get(p) ?? 0) <= now)
+    if (!pending.length) return
+    // One extra read if the writer is still flushing a just-finished turn.
+    for (const p of pending) {
+      const retry = !this.repairAfter.has(p) && now - p.at < 10_000
+      this.repairAfter.set(p, retry ? now + 5000 : Infinity)
+    }
+    void codexCompletions(this.host.home, a.profile, sid).then(answers => {
+      for (const p of pending) {
+        if (p.authorSession !== sid || !needsCodexRepair(p) || !this.posts.includes(p)) continue
+        const at = p.codexFallbackAt ?? p.at
+        const matches = answers.filter(r => r.at >= at - 30_000 && r.at <= at + 5000 &&
+          FP.tokenizeFeedText(r.body).length >= 4 && FP.tokenOverlapRatio(p.body, r.body) >= 0.8)
+        if (matches.length !== 1) continue
+        p.body = matches[0]!.body.slice(0, 16_000)
+        p.title = summarizeTurnTitle(p.body, p.project, p.kind, p.media)
+        p.codexMarkdown = true
+        p.updatedAt = Math.max(p.updatedAt + 1, this.now())
+        this.bumpRev()
+      }
+    }).catch(() => {})
+  }
+
   private async maybePassiveExtract(a: Agent): Promise<void> {
     if (this.inFlightPassive.has(a.pane)) return
     const rec = this.ensureAgentFeed(a.pane)
@@ -3040,16 +3106,24 @@ export class FeedRuntime {
     this.inFlightPassive.add(a.pane)
     try {
       const machine = paneMachine(a.pane)
-      const session = a.session || this.host.sessionForPane?.(a.pane) || ''
+      let session = a.session || this.host.sessionForPane?.(a.pane) || ''
       let markdown: string | null = null
-      if (!machine && session) {
-        if (a.kind === 'codex') {
-          markdown = await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
-        } else if (a.kind === 'pi' || a.kind === 'pi-fabric') {
-          markdown = await readPiFinalAnswer(this.host.home, a.kind, a.profile, session, a.cwd, now).catch(() => null)
+      if (!machine && a.kind === 'codex') {
+        // The idle notification can beat the hook or the JSONL flush.
+        for (const delay of [0, 150, 450]) {
+          if (delay) {
+            await Bun.sleep(delay)
+            const live = this.host.agents().find(x => x.pane === a.pane)
+            if (!live || live.kind !== a.kind || live.profile !== a.profile || !Core.isReady(live.status)) break
+            session ||= live.session || this.host.sessionForPane?.(a.pane) || ''
+          }
+          if (session) markdown = await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
+          if (markdown) break
         }
+      } else if (!machine && session && (a.kind === 'pi' || a.kind === 'pi-fabric')) {
+        markdown = await readPiFinalAnswer(this.host.home, a.kind, a.profile, session, a.cwd, now).catch(() => null)
       }
-      const turnText = markdown ?? cleanTurnBody(a.screen)
+      const turnText = markdown ?? (a.kind === 'codex' ? codexScreenAnswer(a.screen) : cleanTurnBody(a.screen))
       if (turnText.length < 28) return
       const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)
       if (sig === rec.lastTurnSig) return
@@ -3125,6 +3199,7 @@ export class FeedRuntime {
         machine,
         mentions: decision.forUser ? ['user'] : [],
         turnSig: sig,
+        codexFallbackAt: !machine && a.kind === 'codex' && !markdown ? now : undefined,
       })
     } finally {
       this.inFlightPassive.delete(a.pane)

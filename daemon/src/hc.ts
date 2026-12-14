@@ -14,7 +14,8 @@
 // added; the local core answers for both, so every call goes to one socket.
 
 import {existsSync} from 'node:fs'
-import {readText, unixCall} from './host.ts'
+import {realpath} from 'node:fs/promises'
+import {readText, run as runProcess, unixCall} from './host.ts'
 import * as Js from './js.ts'
 import type {J, Res} from './js.ts'
 import type {Child} from './child-events.ts'
@@ -250,6 +251,36 @@ async function markShell(sock: string, t: J): Promise<void> {
   if (keeps(t) && v !== label(t, 'reflex.shell')) await call(sock, 'terminal.label', pLabel(Js.textAt(t, 'address'), 'reflex.shell', v), 3000)
 }
 
+// A fresh Codex TUI doesn't have a resume label. Its open rollout survives
+// a Reflex restart, even before another permission hook supplies a session.
+// Never pick by cwd, recency, or the first of several open threads.
+export function codexRolloutId(files: string, root: string): string {
+  const ids = new Set<string>()
+  for (const line of files.split('\n')) {
+    if (!line.startsWith('n' + root + '/')) continue
+    const match = /^\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i.exec(line.slice(root.length + 2))
+    if (match) ids.add(match[1]!)
+  }
+  return ids.size === 1 ? [...ids][0]! : ''
+}
+
+const codexFiles = new Map<string, {key: string; session: string; until: number}>()
+
+async function localCodexSession(home: string, a: Agent, t: J): Promise<string> {
+  const pid = fgPid(t)
+  if (!/^[1-9]\d*$/.test(pid) || (a.profile && !/^[\w-][\w.-]*$/.test(a.profile))) return ''
+  const key = JSON.stringify([home, a.profile, Js.textAt(t, 'created_ms'), pid, a.status])
+  const cached = codexFiles.get(a.pane)
+  if (cached?.key === key && Date.now() < cached.until) return cached.session
+  const root = await realpath(harnessDir(home, 'codex', a.profile) + '/sessions').catch(() => '')
+  if (!root) return ''
+  const files = await runProcess('/usr/sbin/lsof', ['-nP', '-a', '-p', pid, '-Fpcn'], '', 512 * 1024, 1000)
+  const session = files.ok && files.v.status === 0 && files.v.out.startsWith('p' + pid + '\nccodex\n')
+    ? codexRolloutId(files.v.out, root) : ''
+  codexFiles.set(a.pane, {key, session, until: Date.now() + (session ? 60_000 : 5000)})
+  return session
+}
+
 async function fillSessions(xs: J[], sock: string, home: string): Promise<Agent[]> {
   const out: Agent[] = []
   for (const t of xs) {
@@ -257,6 +288,15 @@ async function fillSessions(xs: J[], sock: string, home: string): Promise<Agent[
     let a = agentOf(t)
     if (fillSessionWant(a)) a = {...a, session: sessionIn(await readText(sessionFile(home, fgPid(t), a.profile), 65536))}
     if (!isEmpty(kindOf(t))) out.push(a)
+  }
+  if (process.platform === 'darwin') {
+    const local = new Map(xs.map(t => [Js.textAt(t, 'address'), t]))
+    for (const pane of codexFiles.keys()) if (!local.has(pane)) codexFiles.delete(pane)
+    await Promise.all(out.map(async a => {
+      if (a.kind === 'codex' && !a.session && here(a.pane)) {
+        a.session = await localCodexSession(home, a, local.get(a.pane)!)
+      }
+    }))
   }
   return out
 }

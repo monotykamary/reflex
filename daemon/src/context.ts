@@ -1045,10 +1045,34 @@ function codexAssistantText(row: Record<string, unknown>): string | null {
   return null
 }
 
+const codexSessionId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+// A late session ID may arrive after the next turn has started. Only repair
+// from completed turns near the original capture, never the latest answer.
+export async function codexCompletions(home: string, profile: string, session: string): Promise<{at: number; body: string}[]> {
+  if (!codexSessionId.test(session)) return []
+  const path = await findCodexTranscript(home, profile, session, '')
+  if (!path?.endsWith(session + '.jsonl')) return []
+  const tail = await readTail(path, 4 * 1024 * 1024)
+  const answers: {at: number; body: string}[] = []
+  for (const line of tail?.split('\n') ?? []) {
+    if (!line.includes('"task_complete"')) continue
+    try {
+      const row = JSON.parse(line)
+      const at = Date.parse(row.timestamp)
+      if (row.type === 'event_msg' && row.payload?.type === 'task_complete' && Number.isFinite(at)
+          && typeof row.payload.last_agent_message === 'string') {
+        answers.push({at, body: row.payload.last_agent_message.trim()})
+      }
+    } catch { /* partially written line */ }
+  }
+  return answers
+}
+
 // Feed cards need the original Markdown. Never guess the session by cwd here:
 // several Codex panes can finish in the same checkout at once.
 export async function readCodexFinalAnswer(home: string, profile: string, session: string, now: number): Promise<string | null> {
-  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(session)) return null
+  if (!codexSessionId.test(session)) return null
   const path = await findCodexTranscript(home, profile, session, '')
   if (!path || !path.endsWith(session + '.jsonl')) return null
   const tail = await readTail(path)
