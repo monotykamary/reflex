@@ -44,7 +44,7 @@ try {
   const first = post('first'),
     second = post('second', 'audio'),
     third = post('third')
-  let posts = [first, second]
+  let posts = []
   const publish = (next) => {
     posts = next
     state.feed.rev++
@@ -99,7 +99,14 @@ try {
         })
       if (path === '/api/feed')
         return route.fulfill({
-          json: {ok: true, rev: state.feed.rev, forYou: posts, all: posts, resolved: [], open: posts.length},
+          json: {
+            ok: true,
+            rev: state.feed.rev,
+            forYou: posts,
+            all: posts.length ? posts : [first, second],
+            resolved: [],
+            open: 2,
+          },
         })
       if (path === '/api/media') return route.fulfill({status: 204})
       return route.fulfill({json: path === '/api/state' ? state : {ok: true, posts: [], machines: [], desktops: []}})
@@ -131,7 +138,33 @@ try {
   stateSocket.send(JSON.stringify(state))
   await page.getByText('Demo <progress>', {exact: true}).waitFor()
   assert.ok(await page.evaluate(() => window.spinner === document.querySelector('.agent-row .working i')))
+  await page.emulateMedia({colorScheme: 'dark'})
   await tab('feed').click()
+  async function checkEmptyFeed(title) {
+    await page.getByText(title, {exact: true}).waitFor()
+    const [header, heading, detail] = await Promise.all([
+      page.locator('#feedHeader').boundingBox(),
+      page.locator('.reel-empty b').boundingBox(),
+      page.locator('.reel-empty span').boundingBox(),
+    ])
+    const {width, height} = page.viewportSize()
+    assert.ok(heading.y >= header.y + header.height, 'Feed tabs cover the empty heading')
+    assert.ok(detail.y + detail.height <= height, 'Empty message extends below the viewport')
+    assert.ok(detail.x >= 0 && detail.x + detail.width <= width, 'Empty message is clipped horizontally')
+  }
+  for (const [width, height] of [
+    [360, 614],
+    [614, 280],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({width, height})
+    await checkEmptyFeed('All caught up')
+  }
+  await page.locator('[data-feed-subtab="resolved"]').click()
+  await checkEmptyFeed('No resolved items yet')
+  await page.locator('[data-feed-subtab="forYou"]').click()
+  await checkEmptyFeed('All caught up')
+  publish([first, second])
   const active = (id) =>
     page.waitForFunction(
       (id) => window.playing.size === 1 && [...window.playing][0].closest('.reel').dataset.reelId === id,
