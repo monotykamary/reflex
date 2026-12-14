@@ -305,11 +305,14 @@ function answersOf(v: J): Res<J> {
 
 
 // The serve output: a banner line, then one response line.
-export function response(out: string): Res<J> {
+export function response(out: string, observeResult?: (result: J) => void): Res<J> {
   const ls = nonblank(lines(out))
   if (ls.length < 2) return Js.fail(1, 'jev-fabric: no response')
   const r = Js.read(ls[1]!)
-  return r.ok ? answersOf(r.v) : r
+  if (!r.ok) return r
+  const result = Js.get(r.v, 'result')
+  if (result && observeResult) observeResult(result)
+  return answersOf(r.v)
 }
 
 // Deciding

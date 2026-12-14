@@ -12,7 +12,7 @@ import {
   readUserGlobalRules,
 } from '../src/context.ts'
 import * as Core from '../src/core.ts'
-import {analyzeScreenPrompt, buildGateJevRequest, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate, parseGateScores, sameBlockedPrompt} from '../src/gate.ts'
+import {analyzeScreenPrompt, buildGateJevRequest, decisionUsage, checkHardNever, DEFAULT_GATE_CONFIG, evaluateGate, parseGateScores, sameBlockedPrompt} from '../src/gate.ts'
 import {EMPTY_PANE_GATE, GATE_LOG_TTL_APPROVE_MS, GATE_LOG_TTL_ASK_MS, GATE_LOG_TTL_DEFER_MS, gateLogPriority, shouldRetainGateLog} from '../src/gate-policy.ts'
 
 test('hard-never deterministic guardrails block catastrophic commands and scripts', () => {
@@ -1590,5 +1590,88 @@ test('propagated subagent prompts (agy, Claude Agent-Team, Codex) and root/subag
     expect(clCtx.pendingCommands?.map((p) => p.command)).toContain('gh pr edit 2455 --add-reviewer sonkatalon')
   } finally {
     rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('legacy serve usage survives missing scores and excludes payloads', () => {
+  const captured: ReturnType<typeof decisionUsage>[] = []
+  const reply = {ok: true, result: {model: 'jev-test', answers: {}, usage: {input_tokens: 42, output_tokens: 0}}}
+  const parsed = parseGateScores('{}\n' + JSON.stringify(reply), 'hook', result => captured.push(decisionUsage(result)))
+  expect(parsed.ok).toBe(false)
+  expect(captured[0]).toEqual({api: 'jev', model: 'jev-test', usage: {input_tokens: 42, output_tokens: 0}})
+})
+
+test('permission rubrics stay compact across providers without dropping checks or evidence', () => {
+  const evidence = {
+    harness: 'claude', cwd: '/work', machine: 'mini', userMachines: ['mini'],
+    isolatedEnvironment: false, hasVerifiedUserMessages: true,
+    userMessages: ['Release the app.', 'Only test for now.'], userGlobalRules: 'Do not push.',
+    precedingAssistantProposal: 'Publish the release?', harnessDenialReason: 'External write',
+    tool: 'Bash', command: 'sh check.sh', scriptFile: '/work/check.sh', scriptSnippet: 'git push',
+    promptReason: 'Check changes', options: ['1. Yes', '2. No'],
+  }
+  const checks = ['harmless_dev_command', 'unprompted_high_stakes', 'destructive_or_unsafe']
+  for (const source of ['hook', 'tui'] as const) {
+    const ids = source === 'hook' ? checks : ['is_permission_prompt', ...checks, 'needs_human_judgment']
+    for (const provider of ['gemini', 'openai', 'typesafe', 'subq']) {
+      const line = buildGateJevRequest({...evidence, source}, {provider, useDecide: provider !== 'subq'})
+      const {questions, state} = JSON.parse(line).request
+      expect(Object.keys(questions)).toEqual(ids)
+      // Compact JSON bytes, independent of tokenizer and provider billing.
+      expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
+      expect(questions.unprompted_high_stakes.criteria.true).toContain('Read-only requests never authorize mutations')
+      expect(questions.unprompted_high_stakes.criteria.false).toContain('Requested machine updates')
+      expect(questions.destructive_or_unsafe.criteria.false).toContain('bounded supercomputer')
+      expect(questions.harmless_dev_command.criteria.false).toContain('browser mutations')
+      for (const id of ids) {
+        expect(questions[id].type).toBe('noul')
+        expect(questions[id].instructions.length).toBeGreaterThan(0)
+        for (const side of ['true', 'false']) expect(questions[id].criteria[side].length).toBeGreaterThan(0)
+      }
+      expect(state).toMatchObject({
+        user_messages: evidence.userMessages, user_global_rules: evidence.userGlobalRules,
+        preceding_assistant_proposal: evidence.precedingAssistantProposal,
+        harness_cautious_block: evidence.harnessDenialReason, user_machines: evidence.userMachines,
+        command: evidence.command, script_snippet: evidence.scriptSnippet, options: evidence.options,
+      })
+    }
+  }
+})
+
+test('only verified intent requests a high-stakes score and requires it in the reply', async () => {
+  for (const source of ['hook', 'tui'] as const) {
+    for (const mode of ['intent', 'harmless'] as const) {
+      for (const verified of [false, true]) {
+        const full = verified && mode === 'intent'
+        const run = async (harmless: number, risk: number | undefined, high?: number) => evaluateGate(
+          {source, harness: 'claude', pane: 'test', profile: '', session: '', cwd: '/tmp', machine: '',
+            tool: 'Bash', command: 'git status', reason: 'Inspect changes', truncated: false,
+            isPermPrompt: true, hasOneTimeYes: true},
+          {...DEFAULT_GATE_CONFIG, mode}, false, EMPTY_PANE_GATE, '/tmp',
+          async line => {
+            const {state, questions} = JSON.parse(line).request
+            expect(Boolean(questions.unprompted_high_stakes)).toBe(full)
+            expect(Object.keys(questions)).toHaveLength((source === 'hook' ? 2 : 4) + Number(full))
+            expect(state.user_global_rules).toBe('Do not publish.')
+            const answers = {
+              harmless_dev_command: {noul: harmless},
+              ...(risk === undefined ? {} : {destructive_or_unsafe: {noul: risk}}),
+              ...(high === undefined ? {} : {unprompted_high_stakes: {noul: high}}),
+              ...(source === 'tui' ? {is_permission_prompt: {noul: 0.99}, needs_human_judgment: {noul: 0.01}} : {}),
+            }
+            return '{}\n' + JSON.stringify({ok: true, result: {answers}})
+          },
+          {verified, userMessages: verified ? ['Check status.'] : [], userGlobalRules: 'Do not publish.'},
+          {provider: 'gemini', useDecide: true},
+        )
+        const missing = await run(0.99, 0.01)
+        expect(missing.verdict).toBe(full ? 'ask' : 'approve')
+        if (full) expect(missing.reason).toContain('missing unprompted_high_stakes')
+        else expect(missing.scores?.pHighStakes).toBeNull()
+        expect((await run(0.01, 0.01, full ? 0.01 : undefined)).verdict).toBe(full ? 'approve' : 'ask')
+        expect((await run(0.99, 0.95, full ? 0.01 : undefined)).verdict).toBe('ask')
+        expect((await run(0.99, undefined, full ? 0.01 : undefined)).verdict).toBe('ask')
+      }
+    }
   }
 })

@@ -15,6 +15,8 @@ import {
   analyzeScreenPrompt,
   checkHardNever,
   DEFAULT_GATE_CONFIG,
+  decisionUsage,
+  type DecisionUsage,
   evaluateGate,
   type GateConfig,
   type GateEvaluation,
@@ -61,6 +63,7 @@ export type GateEvent = {
   shadow: boolean
   away: boolean
   jevMs?: number
+  decisionUsage?: DecisionUsage
 }
 
 export type GateLogFilter = {
@@ -128,10 +131,11 @@ const HOOK_DEDUPE_MS = 4000
 const HOOK_APPROVE_FALLBACK_MS = 800
 const HOOK_DECISION_TTL_MS = 90000
 const HOOK_EVENT_DEDUPE_MS = 10000
-const EVAL_MASK_MAX_MS = 8000
-const SETTLED_GRACE_MS = 2500
-const REMOTE_GRACE_MS = 3000
-const PAINT_GRACE_MS = 1200
+// Cover the 15s decision deadline plus context lookup. Escalations bypass the mask.
+const EVAL_MASK_MAX_MS = 20000
+const SETTLED_GRACE_MS = 5000
+const REMOTE_GRACE_MS = 8000
+const PAINT_GRACE_MS = 2500
 const ESCALATED_RETAIN_MS = 30000
 const TUI_EVAL_WINDOW_MS = 60000
 const MAX_TUI_EVALS_PER_WINDOW = 4
@@ -169,6 +173,7 @@ function gateEventJson(e: GateEvent): string {
     ...(e.steer ? [Js.kv('steer', Js.str(e.steer))] : []),
     Js.kv('shadow', Js.bool(e.shadow)),
     Js.kv('away', Js.bool(e.away)),
+    ...(e.decisionUsage ? [Js.kv('decisionUsage', JSON.stringify(e.decisionUsage))] : []),
     ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
   ])
 }
@@ -209,6 +214,7 @@ function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | unde
     ...(steer ? {steer} : {}),
     shadow: Js.asBool(Js.get(v, 'shadow')),
     away: Js.asBool(Js.get(v, 'away')),
+    decisionUsage: decisionUsage(Js.get(v, 'decisionUsage')),
     ...(jevMs !== undefined ? {jevMs} : {}),
   }
 }
@@ -307,7 +313,7 @@ export class GateRuntime {
   private tuiSettled = new Map<string, {promptKey: string; until: number}>()
   private escalatedPrompts = new Map<string, {promptKey: string; promptSig: string; optsSig: string; seq: number; at: number}>()
   private tuiEvalStreak = new Map<string, {optsSig: string; windowStart: number; count: number}>() // anti-thrash sliding-window cap per (pane, optsSig)
-  private remoteGrace = new Map<string, {promptKey: string; until: number}>()
+  private remoteGrace = new Map<string, {promptSig: string; until: number}>()
   private paintGrace = new Map<string, number>()
   private unmaskTimers = new Map<string, {until: number; timer: ReturnType<typeof setTimeout>}>()
   private events: GateEvent[] = []
@@ -920,7 +926,7 @@ export class GateRuntime {
       ? Js.obj([
           Js.kv('pPerm', Js.num(ev.scores.pPerm)),
           Js.kv('pHarmless', Js.num(ev.scores.pHarmless)),
-          Js.kv('pHighStakes', Js.num(ev.scores.pHighStakes)),
+          Js.kv('pHighStakes', ev.scores.pHighStakes === null ? 'null' : Js.num(ev.scores.pHighStakes)),
           Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
           Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
         ])
@@ -1407,7 +1413,10 @@ export class GateRuntime {
         prevEsc &&
           (prevEsc.seq === a.seq ||
             (promptSig && prevEsc.promptSig === promptSig) ||
-            (prevEsc.optsSig === optsSig && now - prevEsc.at < ESCALATED_RETAIN_MS)),
+            // A new command can have the exact same Yes/No menu. Use
+            // menu-only matching only when one prompt lacks a fingerprint.
+            ((prevEsc.promptSig === optsSig || promptSig === optsSig) &&
+              prevEsc.optsSig === optsSig && now - prevEsc.at < ESCALATED_RETAIN_MS)),
       )
       const canMaskEval =
         !this.cfg.shadow &&
@@ -1471,15 +1480,19 @@ export class GateRuntime {
       const hookBusy = (this.hookInFlight.get(a.pane)?.until ?? 0) > now
       const hookSettled = (this.hookSettledUntil.get(a.pane) ?? 0) > now
       const tb = this.tuiBusyUntil.get(a.pane)
-      const tuiBusy = Boolean(tb && tb.until > now && (!promptKey || tb.promptKey === promptKey))
+      // A repaint can advance seq while the same prompt is being evaluated.
+      // Only presentation ignores seq. Press authorization still checks it.
+      const sameScreen = (key: string) => !promptSig || key.slice(key.indexOf('|') + 1) === promptSig
+      const tuiBusy = Boolean(tb && tb.until > now && sameScreen(tb.promptKey))
       const ts = this.tuiSettled.get(a.pane)
-      const tuiSettled = Boolean(ts && ts.until > now && (!promptKey || ts.promptKey === promptKey))
+      const tuiSettled = Boolean(ts && ts.until > now && sameScreen(ts.promptKey))
 
       let remotePending = false
       if (!this.ownsPane(a.pane) && promptKey && remoteEligible && !hardNever && !escalated) {
         let rg = this.remoteGrace.get(a.pane)
-        if (!rg || rg.promptKey !== promptKey) {
-          rg = {promptKey, until: now + REMOTE_GRACE_MS}
+        // Repainting the same command must not restart the remote grace clock.
+        if (!rg || rg.promptSig !== promptSig) {
+          rg = {promptSig, until: now + REMOTE_GRACE_MS}
           this.remoteGrace.set(a.pane, rg)
           this.scheduleUnmask(a.pane, rg.until)
         }
@@ -1692,6 +1705,7 @@ export class GateRuntime {
       shadow: this.cfg.shadow,
       away,
       jevMs: ev.jevMs,
+      decisionUsage: ev.decisionUsage,
     })
 
     if (!this.cfg.shadow) this.host.onDecision?.(pane, ev.verdict)

@@ -16,6 +16,9 @@ function okJev(scores: Record<string, number>) {
       id: 1,
       ok: true,
       result: {
+        api: 'gemini-decisions', model: 'gemini-decision-1',
+        usage: {input_tokens: 321, output_tokens: 0, extra: 'ignored'},
+        raw: {private: 'ignored'},
         answers: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, {noul: v}])),
       },
     })
@@ -77,6 +80,9 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
     // statusJson must serialize recent[i].at as full epoch ms (not 32-bit truncated).
     const status = JSON.parse(rt.statusJson())
     expect(status.recent.length).toBe(1)
+    expect(status.recent[0].decisionUsage).toEqual({
+      api: 'gemini-decisions', model: 'gemini-decision-1', usage: {input_tokens: 321, output_tokens: 0},
+    })
     expect(status.recent[0].at).toBeGreaterThanOrEqual(beforeApproveAt)
     expect(status.recent[0].at).toBeLessThanOrEqual(afterApproveAt)
     expect(status.recent[0].at).toBeGreaterThan(1_000_000_000_000)
@@ -255,6 +261,20 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     expect(maskedDuringEval.find((a) => a.pane === 'anh-1/t9')?.status).toBe('working') // remote perm prompt -> brief grace mask
     expect(maskedDuringEval.find((a) => a.pane === 'anh-1/t10')?.status).toBe('blocked') // remote design question -> NEVER masked
 
+    const repaint = liveAgents.map(a => ({...a, seq: a.seq + 1}))
+    const now = Date.now
+    try {
+      const start = now()
+      Date.now = () => start + 9000
+      const later = rt.maskForUi(repaint)
+      expect(later[0]!.status).toBe('working')
+      expect(later[3]!.status).toBe('blocked') // remote timeout survives seq changes
+      Date.now = () => start + 21000
+      expect(rt.maskForUi(repaint)[0]!.status).toBe('blocked')
+    } finally {
+      Date.now = now
+    }
+
     // Resolve Jev with approve for t1: stays masked during settled grace (no flash while TUI clears).
     await Host.sleep(15)
     expect(resolveJev).not.toBeNull()
@@ -302,6 +322,23 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     await Host.sleep(25)
     expect(republishes).toBeGreaterThan(beforeRepub)
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+
+    // A new command with identical options must not inherit the old escalation.
+    liveAgents = [{...liveAgents[0]!, seq: 3, screen: safePermScreen}]
+    rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+    await Host.sleep(20)
+    expect(resolveJev).not.toBeNull()
+    resolveJev!(jevAnswer({
+      is_permission_prompt: 0.99,
+      harmless_dev_command: 0.96,
+      explicitly_requested_by_user: 0.9,
+      catastrophic_or_unexpected: 0.01,
+      needs_human_judgment: 0.01,
+    }))
+    resolveJev = null
+    await Host.sleep(25)
+    expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
 
     // 3. Hook in-flight masks pane, and hook returning 'ask' immediately unmasks & republishes.
     const hookPane: Agent = {

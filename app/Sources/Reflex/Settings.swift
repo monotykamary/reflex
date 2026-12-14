@@ -154,7 +154,7 @@ final class Settings: ObservableObject {
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
         gateMode = d.string(forKey: "gateMode") ?? "off"
         gateAway = d.string(forKey: "gateAway") ?? "auto"
-        parentPermissionGraceSec = d.object(forKey: "parentPermissionGraceSec") as? Int ?? 30
+        parentPermissionGraceSec = d.object(forKey: "parentPermissionGraceSec") as? Int ?? 60
         gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
