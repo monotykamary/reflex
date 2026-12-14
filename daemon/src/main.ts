@@ -1187,10 +1187,11 @@ export class Daemon {
         const ok = this.cfg.backend !== 'herdr' ? c.ok || cm < UNREACHABLE_AFTER || h.ok : h.ok
         this.rawAgents = xs
         this.lastPollOk = ok
-        if (c.ok) this.childEvents.poll(c.v.children.filter(h => this.gate.ownsPane(h.pane)), xs)
         this.gate.onPolled(xs)
+        const visible = this.gate.maskForUi(xs)
+        if (c.ok) this.childEvents.poll(c.v.children.filter(h => this.gate.ownsPane(h.pane)), visible)
         this.feed.onPolled(xs)
-        this.post({m: 'polled', ok, agents: this.gate.maskForUi(xs)})
+        this.post({m: 'polled', ok, agents: visible})
         prev = xs
         cm = c.ok ? 0 : Math.min(cm + 1, 1000000)
         hm = h.ok ? 0 : Math.min(hm + 1, 1000000)

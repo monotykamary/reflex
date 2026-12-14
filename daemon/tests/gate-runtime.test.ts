@@ -246,6 +246,24 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
       '  2. Postgres',
     ].join('\n')
 
+    // Blocked can arrive before Claude replaces queued input with the modal.
+    const queued = '❯ <hc from="peer">Review\n  documents/handoff.md</hc>\n  └ Queued · ctrl+enter to send now'
+    for (const screen of [queued, safePermScreen.split('  2.')[0]!]) {
+      liveAgents = [{pane: 't3', name: 'c', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen, parent: '', profile: ''}]
+      rt.onPolled(liveAgents)
+      expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+      expect(resolveJev).toBeNull()
+      if (screen === queued) {
+        const now = Date.now
+        try {
+          Date.now = () => now() + 30000
+          expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
+        } finally {
+          Date.now = now
+        }
+      }
+    }
+
     // 1. Owned harmless permission prompt: masked while Jev evaluates, stays masked right after approve press.
     liveAgents = [
       {pane: 't1', name: 'a', kind: 'codex', status: 'blocked', cwd: dir, title: '', seq: 1, session: '', screen: safePermScreen, parent: '', profile: ''},
@@ -260,7 +278,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     expect(maskedDuringEval.find((a) => a.pane === 't1')?.status).toBe('working') // owned perm eval -> masked
     expect(maskedDuringEval.find((a) => a.pane === 't2')?.status).toBe('blocked') // active hard-never -> NEVER masked
     expect(maskedDuringEval.find((a) => a.pane === 't3')?.status).toBe('blocked') // design question -> NEVER masked
-    expect(maskedDuringEval.find((a) => a.pane === 'desk-1/t9')?.status).toBe('working') // remote perm prompt -> brief grace mask
+    expect(maskedDuringEval.find((a) => a.pane === 'desk-1/t9')?.status).toBe('working') // remote perm prompt -> wait for owner
     expect(maskedDuringEval.find((a) => a.pane === 'desk-1/t10')?.status).toBe('blocked') // remote design question -> NEVER masked
 
     const repaint = liveAgents.map(a => ({...a, seq: a.seq + 1}))
@@ -270,14 +288,14 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
       Date.now = () => start + 9000
       const later = rt.maskForUi(repaint)
       expect(later[0]!.status).toBe('working')
-      expect(later[3]!.status).toBe('blocked') // remote timeout survives seq changes
+      expect(later[3]!.status).toBe('working') // wait for the owning Guard
       Date.now = () => start + 21000
-      expect(rt.maskForUi(repaint)[0]!.status).toBe('blocked')
+      expect(rt.maskForUi(repaint)[0]!.status).toBe('working')
     } finally {
       Date.now = now
     }
 
-    // Resolve Jev with approve for t1: stays masked during settled grace (no flash while TUI clears).
+    // Resolve Jev with approve for t1: stays masked after approval (no flash while TUI clears).
     await Host.sleep(15)
     expect(resolveJev).not.toBeNull()
     resolveJev!(
@@ -928,8 +946,7 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
     expect(jevCalls).toBe(1)
     expect(republishes).toBe(repubAfter1)
 
-    // 3. Defense-in-depth: even if an unknown harness mutates non-timer text inside an already-escalated
-    //    prompt at the same seq, maskForUi NEVER flashes back to 'working', and Jev calls are strictly capped.
+    // 3. A new command at the same sequence must earn its own decision, subject to the evaluation cap.
     const mkMutating = (nonce: string) =>
       [
         'Would you like to run the following command?',
@@ -950,8 +967,8 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
     for (let i = 1; i <= 10; i++) {
       liveAgents = [{...liveAgents[0]!, screen: mkMutating(`v${i}`)}]
       rt.onPolled(liveAgents)
-      // Already escalated at seq=200 -> MUST stay visible ('blocked'), never flash to 'working'!
-      expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
+      // A changed command cannot inherit an escalation by sequence alone.
+      if (i === 1) expect(rt.maskForUi(liveAgents)[0]!.status).toBe('working')
       await Host.sleep(15)
     }
     // 1 initial + 3 more = 4 max evaluations for the same (pane, optsSig) window, not 11.
@@ -1527,6 +1544,55 @@ test('failed automatic approval becomes a single reviewable prompt, even behind 
     ])
   } finally {
     rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('only a matching review on the owning Mac reveals a remote permission', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-reviews-'))
+  const local: Agent = {pane: 't1', name: 'a', kind: 'claude', status: 'blocked', cwd: dir,
+    title: '', seq: 42, session: 's', parent: '', profile: '',
+    screen: 'Would you like to run the following command?\n\n$ bun test\n\n› 1. Yes, proceed (y)\n  2. No, cancel (esc)'}
+  const remote = {...local, pane: 'mini/t1'}
+  const host = {
+    home: dir, data: dir, agents: () => [local], callJev: okJev({}),
+    press: async () => false, type: async () => false, prompt: async () => false,
+    postNote: () => {}, postReceipt: () => {},
+  }
+  const owner = new GateRuntime(host, {...DEFAULT_GATE_CONFIG, mode: 'intent'})
+  let reviews = ''
+  const mirror = new GateRuntime({...host, agents: () => [remote], remoteExec: async () => reviews})
+  try {
+    await owner.startSocket()
+    const read = async () => {
+      const result = await Host.unixCall(owner.sockPath, '{"op":"state","reviews":true}\n', 65536, 2000)
+      if (!result.ok) throw new Error(result.msg)
+      return result.v
+    }
+    reviews = await read()
+    expect(JSON.parse(reviews)).toEqual([])
+    expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
+    await Host.sleep(5)
+    const unsupported = {...local, pane: 't2', blockKind: 'permission', screen: 'Proceed?\n❯ 1. Continue\n  2. Cancel'}
+    expect(owner.maskForUi([unsupported])[0]?.status).toBe('working')
+    owner.onPolled([unsupported])
+    expect(owner.maskForUi([unsupported])[0]?.status).toBe('blocked')
+    expect(owner.queryLog().events[0]?.reason).toContain('Unsupported permission menu')
+    owner.noteUserVeto(local.pane)
+    reviews = await read()
+    expect(JSON.parse(reviews)).toHaveLength(1)
+    expect(reviews).not.toContain('bun test')
+    expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
+    await Host.sleep(5)
+    expect(mirror.maskForUi([remote])[0]?.status).toBe('blocked')
+    remote.screen = remote.screen.replace('bun test', 'git push')
+    expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
+    const prose = {...local, screen: 'Older question?\nPlan\n1. First\n2. Second'}
+    expect(owner.maskForUi([prose])[0]?.status).toBe('working')
+    expect(owner.maskForUi([{...prose, blockKind: 'question', screen: 'Your answer'}])[0]?.status).toBe('blocked')
+  } finally {
+    owner.close()
+    mirror.close()
     rmSync(dir, {recursive: true, force: true})
   }
 })

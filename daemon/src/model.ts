@@ -13,6 +13,7 @@ export type Status = 'idle' | 'working' | 'blocked' | 'finished' | 'unknown'
 // A coding agent living in a herdr-core terminal ("t7", "box/t7") or a herdr
 // pane ("w1:p2", "work/w1:p2"); see term.ts.
 export type Agent = {
+  blockKind?: string
   pane: string
   name: string
   kind: string
