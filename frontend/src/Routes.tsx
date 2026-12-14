@@ -120,7 +120,7 @@ export type FeedState = {
   kind: 'feed'
   reels: ReelState[]
   header: string
-  empty: string
+  empty: 'loading' | 'resolved' | 'caught-up'
   stageClass: string
   mounted(): void
   retire(root: HTMLElement): void
@@ -148,17 +148,36 @@ function Reel({item, retire}: {item: ReelState; retire: FeedState['retire']}) {
     </article>
   )
 }
+const emptyMessages = {
+  loading: ['Loading your feed…', 'Fetching decisions, reviews, and media from your agents.'],
+  resolved: ['No resolved items yet', 'Answered decisions and completed reviews show up here.'],
+  'caught-up': [
+    'All caught up',
+    'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.',
+  ],
+} as const
+
+function EmptyFeed({state}: {state: FeedState['empty']}) {
+  const [title, detail] = emptyMessages[state]
+  return (
+    <div className="reel-empty" role="status">
+      <b>{title}</b>
+      <span>{detail}</span>
+    </div>
+  )
+}
+
 export function Feed({screen: s}: {screen: FeedState}) {
   useLayoutEffect(() => s.mounted(), [s])
   return (
     <div className="feed-desk-wrap" id="feedDeskWrap">
-      <div className={s.stageClass} id="feedStage">
+      <div className={s.reels.length ? s.stageClass : s.stageClass + ' is-empty'} id="feedStage">
         <FragmentView className="reel-header" id="feedHeader" html={s.header} />
         <div className="reel-feed" id="feedTrack">
           {s.reels.length ? (
             s.reels.map((item) => <Reel key={JSON.stringify([item.id, item.mediaSig])} item={item} retire={s.retire} />)
           ) : (
-            <FragmentView html={s.empty} />
+            <EmptyFeed state={s.empty} />
           )}
         </div>
       </div>

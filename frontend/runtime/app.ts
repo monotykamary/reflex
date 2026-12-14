@@ -3189,18 +3189,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  function renderFeedEmptyHtml() {
-    if (feedLoading && !feedData) {
-      return `<div class="reel-empty"><b>Loading your feed…</b><span>Fetching decisions, reviews, and media from your agents.</span></div>`
-    }
-    const emptyTitle = feedSubTab === 'resolved' ? 'No resolved items yet' : 'All caught up'
-    const emptySub =
-      feedSubTab === 'resolved'
-        ? 'Answered decisions and completed reviews show up here.'
-        : 'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.'
-    return `<div class="reel-empty"><b>${esc(emptyTitle)}</b><span>${esc(emptySub)}</span></div>`
-  }
-
   function updateStoryBar(reel: HTMLElement, idx, fraction) {
     if (!reel) return
     const segs = reel.querySelectorAll?.<HTMLElement>('.reel-story-seg') || []
@@ -4106,7 +4094,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       retire: retireReel,
       header: renderFeedHeaderHtml(counts, reels.length, position + 1),
       stageClass: `feed-stage${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
-      empty: reels.length ? '' : renderFeedEmptyHtml(),
+      empty: feedLoading && !feedData ? 'loading' : feedSubTab === 'resolved' ? 'resolved' : 'caught-up',
       mounted() {
         feedMounted = true
         renderedReels = new Map(reels.map((item) => [item.id, item]))
