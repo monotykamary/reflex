@@ -117,7 +117,7 @@ struct MenuBarPanel: View {
                 .transition(.surface(reduce: reduce))
             }
         case .agents:
-            AgentList(agents: store.state.agents, pulses: store.pulses, waiting: questions.count,
+            AgentList(agents: store.state.railAgents, pulses: store.pulses, waiting: questions.count,
                       starting: store.starting, background: archive.backgroundSessions, stopped: store.stopped,
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
                       showQuestion: { rail.panel = .question })

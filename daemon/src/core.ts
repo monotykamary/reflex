@@ -259,16 +259,35 @@ function hotkeyBar(ls: readonly string[], pane: string): HotkeyBar | undefined {
   return undefined
 }
 
-// Codex request_user_input_async leaves the turn running. Only accept a
-// focused numbered menu immediately above its live footer. The shortcuts
-// wrap on narrow terminals and the back action changes on later questions.
+// Only a live footer at the bottom of the screen can identify a focused
+// question. Its shortcuts wrap on narrow terminals.
+const questionFooter = /^enter submit .*?\bskip\b.*? (?:main prompt|prev question)(?: \S+ (?:next question|queued messages))?$/i
+const joined = (rows: string[]) => rows.join(' ').trim().replace(/\s+/g, ' ')
+
+// Codex keeps working while the user types. Keep drafts out of the inbox
+// and never offer key presses for text fields, including the Other editor.
+export function codexWrittenQuestion(screen: string) {
+  if (!screen.includes('submit')) return
+  const rows = lines(screen.trimEnd()).map(s => s.trim())
+  const start = rows.lastIndexOf('• Queued follow-up inputs')
+  if (start < 0) return
+  const end = rows.findLastIndex(row => /^enter\b/i.test(row))
+  if (end <= start || !questionFooter.test(joined(rows.slice(end)))) return
+  const content = rows.slice(start + 1, end)
+  while (content[0] === '') content.shift()
+  const split = content.findIndex(row => !row || /^›/.test(row))
+  if (split < 1) return
+  const body = joined(content.slice(0, split))
+  return {body, opts: [] as Opt[]}
+}
+
+// Only accept a focused numbered menu immediately above its live footer.
 export function codexQuestion(screen: string, pane: string) {
   if (!screen.includes('submit')) return
   const ls = lines(screen.trimEnd())
   const group = numberedGroups(ls, pane).at(-1)
   if (!group?.marked || group.opts.at(-1)?.label !== 'Other') return
-  const footer = ls.slice(group.end + 1).join(' ').trim().replace(/\s+/g, ' ')
-  if (!/^enter submit .*?\bskip\b.*? (?:main prompt|prev question)(?: \S+ (?:next question|queued messages))?$/i.test(footer)) return
+  if (!questionFooter.test(joined(ls.slice(group.end + 1)))) return
 
   // Ignore streaming output above the question and cursor movement within it.
   const above = ls.slice(0, group.start).join('\n').trimEnd()
@@ -324,7 +343,7 @@ export const probesCodex = (a: Agent) => a.kind === 'codex' && (isWorking(a.stat
 const asyncAsk = (a: Agent) => {
   if (!probesCodex(a)) return
   if (a.status === 'unknown') return codexFolderAccess(a.screen, a.pane)
-  return codexQuestion(a.screen, a.pane) ?? queuedCodexQuestion(a.screen, a.pane)
+  return codexQuestion(a.screen, a.pane) ?? codexWrittenQuestion(a.screen) ?? queuedCodexQuestion(a.screen, a.pane)
 }
 
 // The answers on a blocked agent's screen: the active (bottom-most) numbered

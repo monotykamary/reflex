@@ -455,7 +455,7 @@ extension Rail {
     /// The column's rows: the agents' dots, then one for the agents the core
     /// lost (a restart) — click it for them.
     @MainActor static func dotRows(_ store: Store) -> [RailDot] {
-        dots(store.state.agents, starting: store.starting, limit: dotLimit) + (store.stopped.isEmpty ? [] : [.state("stopped", store.stopped.count)])
+        dots(store.state.railAgents, starting: store.starting, limit: dotLimit) + (store.stopped.isEmpty ? [] : [.state("stopped", store.stopped.count)])
     }
 
     /// The edge tab's height for these rows (glyphs, or glyph-and-count).
@@ -472,7 +472,7 @@ extension Rail {
     }
 
     static func questions(_ inbox: [ItemInfo]) -> [ItemInfo] {
-        inbox.filter { ($0.kind == "ask" || $0.kind == "route") && !$0.options.isEmpty }
+        inbox.filter(\.isLivePrompt)
     }
 
     static func card(_ rail: RailModel, _ inbox: [ItemInfo]) -> ItemInfo? {
@@ -490,7 +490,7 @@ extension Rail {
     /// pill while a dot is hovered; nothing while Inbox, Desktops, or Pairing is open.
     @MainActor static func side(_ rail: RailModel, _ store: Store, otherSideOpen: Bool) -> RailSideMode {
         guard rail.visible, !otherSideOpen else { return .none }
-        let agents = store.state.agents
+        let agents = store.state.railAgents
         if rail.panel == .agents && !(agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) { return .agents }
         let rows = dotRows(store)
         if rail.panel != .agents, let id = rail.hoverDot, let i = rows.firstIndex(where: { $0.id == id }) {
@@ -634,7 +634,7 @@ struct Rail: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(rail.visible ? Motion.enter : Motion.exit, value: rail.visible)
-        .animation(Motion.spring, value: Rail.active(store.state.agents).map(\.pane))
+        .animation(Motion.spring, value: Rail.active(store.state.railAgents).map(\.pane))
         // One look whether or not the rail has the keys: it takes them while the
         // pointer is over it, and glass would otherwise change as they come and go.
         .focusable()
@@ -742,7 +742,7 @@ struct Rail: View {
                         .accessibilityLabel(accessibility(row))
                     }
                 }
-                .padding(.vertical, Rail.dotsPad(store.state.agents, starting: store.starting))
+                .padding(.vertical, Rail.dotsPad(store.state.railAgents, starting: store.starting))
                 .raySurface(Capsule())
                 .overlay {
                     if side == .agents {
@@ -925,19 +925,19 @@ struct RailTab: View {
     var body: some View {
         Anchored(y: rail.tabAnchor) {
             ZStack(alignment: .trailing) {
-                if !rail.visible && (!Rail.active(store.state.agents).isEmpty || !store.starting.isEmpty) && settings.showStrip && !settings.menuBar {
+                if !rail.visible && (!Rail.active(store.state.railAgents).isEmpty || !store.starting.isEmpty) && settings.showStrip && !settings.menuBar {
                     tab.transition(.opacity.combined(with: .offset(x: reduce ? 0 : 14)))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(rail.visible ? Motion.exit : Motion.enter, value: rail.visible)
-        .animation(Motion.spring, value: Rail.active(store.state.agents).map(\.pane) + store.starting.map { $0.id.uuidString })
+        .animation(Motion.spring, value: Rail.active(store.state.railAgents).map(\.pane) + store.starting.map { $0.id.uuidString })
     }
 
     private var tab: some View {
         VStack(spacing: 11) {
-            ForEach(Rail.dots(Rail.active(store.state.agents), starting: store.starting, limit: Rail.tabLimit)) { row in
+            ForEach(Rail.dots(Rail.active(store.state.railAgents), starting: store.starting, limit: Rail.tabLimit)) { row in
                 switch row {
                 case .agent(let a):
                     AgentGlyph(status: a.status, size: 11, pulse: store.pulses[a.pane] ?? 0, machine: a.machine)
@@ -1016,7 +1016,7 @@ struct RailSide: View {
                 .transition(.surface(reduce: reduce))
             }
         case .agents:
-            AgentList(agents: store.state.agents, pulses: store.pulses, waiting: questions.count,
+            AgentList(agents: store.state.railAgents, pulses: store.pulses, waiting: questions.count,
                       starting: store.starting, background: archive.backgroundSessions, stopped: store.stopped,
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
                       showQuestion: { rail.panel = .question })
@@ -1024,7 +1024,7 @@ struct RailSide: View {
         case .pill(let i, let status, let harness, let label, let word):
             // Level with its dot: the same height as the column, pill at the dot's row.
             VStack(spacing: 0) {
-                Color.clear.frame(height: max(0, Rail.dotCenter(i, store.state.agents, starting: store.starting) - 13))
+                Color.clear.frame(height: max(0, Rail.dotCenter(i, store.state.railAgents, starting: store.starting) - 13))
                 StatusPill(status: status, harness: harness, label: label, word: word).fixedSize().frame(height: 26)
                 Spacer(minLength: 0)
             }
@@ -1436,7 +1436,7 @@ struct AgentList: View {
         .raySurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
         // Laid out when it opens; each poll after updates the rows in place.
         .onAppear { keep(agents) }
-        .onReceive(Store.shared.$state) { keep($0.agents) }
+        .onReceive(Store.shared.$state) { keep($0.railAgents) }
     }
 
     private func keep(_ agents: [AgentInfo]) {
@@ -1802,7 +1802,7 @@ struct QuestionCard: View {
 
     /// What the agent's session file or active prompt screen says it is asking (see Asks).
     private var ask: AskDetail? {
-        guard item.kind != "route" else { return nil }
+        guard item.kind != "route", !item.options.isEmpty else { return nil }
         return asks.ask(for: item) ?? Asks.fromScreen(item, item.body)
     }
 
@@ -1944,7 +1944,7 @@ struct QuestionCard: View {
             }
             if let a = agent {
                 Button { openAgent(a) } label: {
-                    Label("Open terminal", systemImage: "terminal").font(.system(size: 11.5)).foregroundStyle(Ink.dim)
+                    Label(item.options.isEmpty ? "Answer in terminal" : "Open terminal", systemImage: "terminal").font(.system(size: 11.5)).foregroundStyle(Ink.dim)
                 }
                 .buttonStyle(.plain)
             }

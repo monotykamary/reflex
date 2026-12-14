@@ -1,7 +1,23 @@
 import Foundation
 
+extension StateInfo {
+    // An async question needs attention even while its turn keeps running.
+    // Only project this onto the UI. Session management needs the real status.
+    var railAgents: [AgentInfo] {
+        let waiting = Set(inbox.filter(\.isActionableAsk).map(\.pane))
+        guard !waiting.isEmpty else { return agents }
+        return agents.map { agent in
+            guard waiting.contains(agent.pane) else { return agent }
+            var row = agent
+            row.status = "blocked"
+            return row
+        }
+    }
+}
+
 extension ItemInfo {
-    var isActionableAsk: Bool { kind == "ask" && !options.isEmpty }
+    var isActionableAsk: Bool { kind == "ask" }
+    var isLivePrompt: Bool { isActionableAsk || !options.isEmpty }
 
     var isQueuedCodexQuestion: Bool {
         isActionableAsk && options.count == 1 && options.first?.action.key == "shift-left"
@@ -87,7 +103,7 @@ final class Asks: ObservableObject {
     func load(_ item: ItemInfo, agent: AgentInfo?) async {
         // A pane with no question any more: its last one is not shown again.
         forget(keeping: Set(Store.shared.state.inbox.filter { $0.kind == "ask" }.map(\.pane)))
-        if item.isQueuedCodexQuestion || item.isCodexFolderAccess || detail[item.pane]?.item == item.id { return }
+        if item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess || detail[item.pane]?.item == item.id { return }
         let screen = await Client.local.pane(item.pane, lines: 30)
         var url: URL?
         if let a = agent, a.kind == "claude", !a.session.isEmpty {
