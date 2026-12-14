@@ -13,7 +13,8 @@ import {
 } from '../src/feed-decision.ts'
 import * as FP from '../src/feed-policy.ts'
 import {readCodexFinalAnswer, readPiFinalAnswer} from '../src/context.ts'
-import {cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
+import {codexRolloutId} from '../src/hc.ts'
+import {codexScreenAnswer, cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
 import * as Host from '../src/host.ts'
 import {Daemon, type Cfg} from '../src/main.ts'
 import type {Agent} from '../src/model.ts'
@@ -250,6 +251,78 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     runtimes.push(rt2)
     expect(rt2.findPost(post.id)?.status).toBe('resolved')
     expect(rt2.findPost(post.id)?.replies).toHaveLength(1)
+  })
+
+  test('Codex rollout recovery accepts only a single thread under the active profile', () => {
+    const sid = crypto.randomUUID()
+    const row = 'n/profiles/work/sessions/2026/12/14/rollout-2026-12-14T19-58-38-' + sid + '.jsonl'
+    const root = '/profiles/work/sessions'
+    expect(codexRolloutId(row + '\n' + row, root)).toBe(sid)
+    expect(codexRolloutId(row, '/profiles/other/sessions')).toBe('')
+    expect(codexRolloutId(row + '\n' + row.replace(sid, crypto.randomUUID()), root)).toBe('')
+    expect(codexRolloutId(row.replace('/2026/', '/../'), root)).toBe('')
+  })
+
+  test('Codex fallback excludes the tool block, timing and composer', () => {
+    const screen = '• Ran hc ls | python3\n  └ output\n• Fixed the feed.\n  All checks passed.\nWorked for 12m 2s · 20:39\n› Ask Codex to do anything\nGPT-6 · ~/reflex'
+    expect(codexScreenAnswer(screen)).toBe('Fixed the feed.\nAll checks passed.')
+    expect(codexScreenAnswer('• Ran hc ls\n  └ output\n› Ask Codex to do anything')).toBe('')
+  })
+
+  test('a late Codex transcript replaces the fallback before publishing', async () => {
+    const home = mkTmp()
+    const session = crypto.randomUUID()
+    const dir = join(home, '.codex', 'sessions')
+    mkdirSync(dir, {recursive: true})
+    const a = mkAgent({pane: 't1', kind: 'codex'})
+    const rt = new FeedRuntime({
+      home, data: home, agents: () => [a], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+    })
+    runtimes.push(rt)
+    rt.onPolled([a])
+    a.status = 'idle'
+    a.screen = '• Should we keep these changes in the feed?'
+    rt.onPolled([a])
+    await Bun.sleep(40)
+    a.session = session
+    const body = '**Should we keep these changes in the feed?**\n\n| Host | Version |\n|---|---|\n| Mini | 219 |'
+    writeFileSync(join(dir, 'rollout-' + session + '.jsonl'), JSON.stringify({
+      timestamp: new Date().toISOString(), type: 'event_msg', payload: {type: 'task_complete', last_agent_message: body},
+    }))
+    for (let i = 0; i < 100 && !rt.exportSyncPosts().length; i++) await Bun.sleep(10)
+    expect(rt.exportSyncPosts().map(p => p.body)).toEqual([body])
+  })
+
+  test('after restart a late session repairs only the matching Codex card and syncs its Markdown', async () => {
+    const home = mkTmp()
+    const dir = join(home, '.codex', 'sessions')
+    mkdirSync(dir, {recursive: true})
+    const session = crypto.randomUUID()
+    const a = mkAgent({pane: 't1', kind: 'codex', status: 'idle'})
+    const opts = {home, data: home, selfHost: 'air', agents: () => [a], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false}
+    const before = new FeedRuntime(opts)
+    const body = '• Ran hc ls\n• Fixed the release for all machines.\nMachine   Update\nAir  ✅ 0.1.219\n› Ask Codex to do anything'
+    const input = {authorPane: a.pane, kind: 'discovery' as const, title: 'Ran hc ls', body, turnSig: 'same'}
+    const post = await before.createPost({...input, source: 'passive'})
+    const other = await before.createPost({...input, body: 'Unrelated terminal output for another project.\n› Ask Codex to do anything', source: 'passive', turnSig: 'other'})
+    before.stop()
+    const peer = new FeedRuntime({...opts, data: mkTmp(), selfHost: 'mini', agents: () => []})
+    const rt = new FeedRuntime(opts)
+    runtimes.push(rt, peer)
+    peer.mergeRemoteSync({fromHost: 'air', posts: rt.exportSyncPosts()})
+    const answer = '**Fixed the release for all machines.**\n\n| Machine | Update |\n|---|---|\n| Air | ✅ 0.1.219 |'
+    writeFileSync(join(dir, 'rollout-' + session + '.jsonl'), [answer, 'Unrelated terminal output for another project.'].map((last_agent_message, i) =>
+      JSON.stringify({timestamp: new Date(post.at + i * 60_000).toISOString(), type: 'event_msg', payload: {type: 'task_complete', last_agent_message}})).join('\n'))
+    rt.onPolled([a])
+    a.session = session
+    rt.onPolled([a])
+    for (let i = 0; i < 50 && !rt.findPost(post.id)?.codexMarkdown; i++) await Bun.sleep(10)
+    expect(rt.findPost(post.id)?.body).toBe(answer)
+    expect(rt.findPost(post.id)?.title).not.toContain('Ran hc')
+    expect(rt.findPost(other.id)?.body).toBe(other.body)
+    peer.mergeRemoteSync({fromHost: 'air', posts: rt.exportSyncPosts()})
+    expect(peer.findPost(post.id)?.body).toBe(answer)
+    expect(peer.exportSyncPosts()).toHaveLength(2)
   })
 
   test('Codex passive cards preserve original Markdown instead of terminal tool logs and flattened tables', async () => {
