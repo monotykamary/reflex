@@ -121,9 +121,8 @@ struct InboxView: View {
     var close: () -> Void
 
     private var liveAsks: [ItemInfo] {
-        store.state.inbox.filter(asks).sorted { $0.at > $1.at }
+        store.state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
     }
-    private func asks(_ i: ItemInfo) -> Bool { !i.options.isEmpty }
 
     private var visibleFeedPosts: [FeedPostInfo] {
         switch model.tab {
@@ -2179,7 +2178,7 @@ private struct LivePromptReelCard: View {
     @State private var hoveredTip: String?
 
     private var askDetail: AskDetail? {
-        item.kind == "route" ? nil : Asks.fromScreen(item, item.body)
+        item.kind == "route" || item.options.isEmpty ? nil : Asks.fromScreen(item, item.body)
     }
     private var gist: String {
         if let ask = askDetail, ask.header?.hasPrefix("Subagent") == true {

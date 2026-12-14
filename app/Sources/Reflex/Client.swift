@@ -649,7 +649,7 @@ final class Store: ObservableObject {
 
     /// Exact count of items currently shown in the For You feed (live blocking asks + open For You posts).
     var inboxBadgeCount: Int {
-        let liveAsks = state.inbox.filter { !$0.options.isEmpty }.count
+        let liveAsks = state.inbox.filter(\.isLivePrompt).count
         let feedForYou: Int
         if let sf = state.feed {
             feedForYou = (feed.rev > 0 && feed.rev == sf.rev) ? feed.forYou.count : sf.open

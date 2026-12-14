@@ -112,7 +112,7 @@ export class ChildEvents {
         this.emit(h, this.observe(pane, 'limit', now), 'stopped at a usage limit')
       } else if (((ready || blocked) && (h.kind === 'question' || h.stop === 'question')) ||
         (ready && (/[?？]$/.test(message) || /[?？]$/.test(tail))) ||
-        (a.kind === 'codex' && (Core.codexQuestion(a.screen, pane) || Core.queuedCodexQuestion(a.screen, pane)))) {
+        (a.kind === 'codex' && (Core.codexQuestion(a.screen, pane) || Core.codexWrittenQuestion(a.screen) || Core.queuedCodexQuestion(a.screen, pane)))) {
         this.emit(h, this.observe(pane, 'question', now), 'is waiting on a question')
       } else if (blocked && !h.kind) {
         // Some harnesses report blocked before the permission menu paints.

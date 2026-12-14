@@ -509,7 +509,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
   const word = {working: 'Working', blocked: 'Needs you', done: 'Done', idle: 'Idle'}
   const norm = (s) => (word[s] ? s : 'idle')
-  const asks = (i) => i.options && i.options.length > 0
+  const asks = (i) => i.kind === 'ask' || (i.options && i.options.length > 0)
+  const displayStatus = (a) =>
+    state?.inbox.some((i) => i.kind === 'ask' && i.pane === a.pane) ? 'blocked' : norm(a.status)
   const ago = (ms) => {
     const s = Math.max(0, Math.round(((state?.now ?? Date.now()) - ms) / 1000))
     return s < 10
@@ -1896,7 +1898,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (filterHarness !== 'all' && hk !== filterHarness) return false
       if (filterMachine === 'local' && m) return false
       if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
-      if (filterStatus !== 'all' && norm(a.status) !== filterStatus) return false
+      if (filterStatus !== 'all' && displayStatus(a) !== filterStatus) return false
       if (qLower) {
         const hay =
           `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m} ${m ? '@' + m : ''}`.toLowerCase()
@@ -1938,7 +1940,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         filters.push({kind: 'fstatus', value, label: word[value], active: filterStatus === value})
     if (!filtersTouching) visibleFilters = filters
 
-    const sorted = [...filtered].sort((a, b) => order[norm(a.status)] - order[norm(b.status)])
+    const sorted = [...filtered].sort((a, b) => order[displayStatus(a)] - order[displayStatus(b)])
     const listed = new Set(sorted.map((a) => a.pane))
     const up = (a) => (a.parent && a.parent !== a.pane && listed.has(a.parent) ? a.parent : null)
     const agents = []
@@ -1956,7 +1958,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
     const rows = agents.map((a) => {
       const harness = baseHarness(a.kind) || a.kind
-      const status = norm(a.status)
+      const status = displayStatus(a)
       return {
         pane: a.pane,
         harness,
@@ -2189,7 +2191,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       live: desktops.some((d) => d.phase === 'running'),
       offline,
       agents: state?.agents.length,
-      working: state?.agents.filter((a) => a.status === 'working').length || 0,
+      working: state?.agents.filter((a) => displayStatus(a) === 'working').length || 0,
       core: state?.herdr,
       ...keyboardPreferences(),
       settingsActions,
@@ -4244,7 +4246,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (!openPane) return
     const a = state?.agents.find((x) => x.pane === openPane)
     $('sTitle').textContent = a ? a.title || `${a.kind} · ${leaf(a.cwd)}` : openPane
-    const st = a ? norm(a.status) : 'idle'
+    const st = a ? displayStatus(a) : 'idle'
     if ($('sGlyph').className !== 'g ' + st) {
       $('sGlyph').className = 'g ' + st
       if (st === 'working') syncSpinners()
@@ -4272,7 +4274,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       .map((a) => {
         const m = machineOf(a)
         return `<button type="button" class="${a.pane === openPane ? 'active' : ''}" data-switch-pane="${esc(a.pane)}">
-          ${glyph(norm(a.status))}
+          ${glyph(displayStatus(a))}
           ${harnessLogoTile(a.kind, true)}
           <div class="stext"><b>${esc(a.title || `${a.kind} · ${leaf(a.cwd)}`)}</b><span>${esc(a.kind)} · ${esc(leaf(a.cwd))}${m ? ` · ${esc(m)}` : ''}</span></div>
         </button>`

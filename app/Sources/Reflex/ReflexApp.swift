@@ -440,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title.append(NSAttributedString(string: "\u{2009}\(n)", attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
         }
         count(forYouCount, NSColor(Tone.blocked))
-        count(state.agents.filter { $0.status == "working" }.count + Store.shared.starting.count, NSColor(Tone.working))
+        count(state.railAgents.filter { $0.status == "working" }.count + Store.shared.starting.count, NSColor(Tone.working))
         if button.attributedTitle != title { button.attributedTitle = title }
     }
 
@@ -583,7 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var railY: CGFloat?
 
     private var tabShown: Bool {
-        Settings.shared.showStrip && !Settings.shared.menuBar && (!Rail.active(Store.shared.state.agents).isEmpty || !Store.shared.starting.isEmpty)
+        Settings.shared.showStrip && !Settings.shared.menuBar && (!Rail.active(Store.shared.state.railAgents).isEmpty || !Store.shared.starting.isEmpty)
     }
 
     private func setupRail() {
@@ -766,7 +766,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.edge.noteActivity()
             }
         }
-        Store.shared.$state.map { Rail.active($0.agents).map(\.status) + [$0.agents.count.description] }
+        Store.shared.$state.map { Rail.active($0.railAgents).map(\.status) + [$0.agents.count.description] }
             .removeDuplicates().sink { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -973,7 +973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func tabRect() -> NSRect? {
         guard let tw = tabWindow, tabShown, !RailModel.shared.visible else { return nil }
-        return anchored(CGSize(width: 30, height: Rail.tabHeight(Store.shared.state.agents, starting: Store.shared.starting)),
+        return anchored(CGSize(width: 30, height: Rail.tabHeight(Store.shared.state.railAgents, starting: Store.shared.starting)),
                         at: RailModel.shared.tabAnchor, in: tw.frame)
     }
 

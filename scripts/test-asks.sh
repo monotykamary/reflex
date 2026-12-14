@@ -36,6 +36,7 @@ struct ItemInfo: Hashable, Identifiable {
 }
 
 struct AgentInfo: Hashable {
+    var status = "working"
     var pane: String = "t1"
     var kind: String = "claude"
     var session: String = ""
@@ -43,6 +44,7 @@ struct AgentInfo: Hashable {
 }
 
 struct StateInfo {
+    var agents: [AgentInfo] = []
     var inbox: [ItemInfo] = []
 }
 
@@ -122,7 +124,14 @@ check(!approval.shouldSurface(seen: [], lastAsked: now, now: now), "redraw popup
 check(!ItemInfo(kind: "route").clearsOnFocus(of: "t1"), "dismissed routing question")
 check(ItemInfo(kind: "ready").clearsOnFocus(of: "t1"), "kept completion notice")
 check(!ItemInfo(kind: "ready").clearsOnFocus(of: "t2"), "cleared another pane")
-check(!ItemInfo().shouldSurface(seen: [], lastAsked: nil, now: now), "popup without options")
+let written = ItemInfo(body: "Which screen?")
+check(written.isLivePrompt && !written.clearsOnFocus(of: "t1"), "lost written question on focus")
+check(written.shouldSurface(seen: [], lastAsked: nil, now: now), "missing written popup")
+var waiting = StateInfo(agents: [AgentInfo(), AgentInfo(pane: "t2")], inbox: [written])
+check(waiting.railAgents.map(\.status) == ["blocked", "working"], "wrong waiting indicator")
+check(waiting.agents.first?.status == "working", "changed real status")
+waiting.inbox = []
+check(waiting.railAgents.first?.status == "working", "stale waiting indicator")
 
 let queued = ItemInfo(options: [OptionInfo(key: "r", label: "Review question", action: ActionInfo(key: "shift-left"))])
 check(queued.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost queue on restart")

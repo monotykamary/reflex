@@ -158,3 +158,37 @@ test('read only the visible Codex pane and recheck the question before sending a
     rmSync(dir, {recursive: true, force: true})
   }
 })
+
+const written = `• Queued follow-up inputs
+
+  Which screen was open when you
+  lost the alert?
+
+  Type your answer
+
+  enter submit   ⌃] skip   ⇧→ main prompt`
+
+test('reviewing a written Codex question keeps it live without exposing drafts or offering keys', () => {
+  const queued = poll(emptyState(0), {...agent, screen: queue})
+  const open = poll(queued, {...agent, screen: written})
+  expect(open.inbox.map(i => [i.kind, i.body, i.opts])).toEqual([['ask', 'Which screen was open when you lost the alert?', []]])
+  expect(open.agents[0]?.status).toBe('working')
+  const typing = written.replace('Type your answer', 'private draft').replace('⇧→ main prompt', '\n⇧← prev question  ⇧→ next question')
+  expect(poll(open, {...agent, screen: typing}).inbox).toEqual(open.inbox)
+  expect(poll(open, {...agent, screen: written.replace('Which screen', 'Which window')}).inbox[0]?.id).not.toBe(open.inbox[0]?.id)
+  expect(poll(open, agent).inbox[0]?.opts).toHaveLength(3)
+  expect(poll(open, {...agent, screen: 'Working'}).inbox).toEqual([])
+  for (const text of [written + '\n› Main composer', written.replace('• Queued', 'Queued'), written.replace('submit', 'edit')]) {
+    expect(poll(emptyState(0), {...agent, screen: text}).inbox).toEqual([])
+  }
+})
+
+test('blocked text prompts stay live until the harness resumes', () => {
+  for (const kind of ['claude', 'pi', 'pi-fabric', 'agy', 'opencode', 'amp', 'grok']) {
+    const blocked = {...agent, kind, status: 'blocked' as const, screen: 'Which folder?'}
+    const open = poll(emptyState(0), blocked)
+    expect(open.inbox.map(i => [i.kind, i.opts])).toEqual([['ask', []]])
+    expect(poll(open, blocked).inbox).toEqual(open.inbox)
+    expect(poll(open, {...blocked, status: 'working', screen: written}).inbox).toEqual([])
+  }
+})
