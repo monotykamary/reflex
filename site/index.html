@@ -339,7 +339,7 @@
         </div>
         <div class="pt fade" style="--d:120">
           <h3><i class="badge-dot amber"></i>Overnight away mode &amp; audit logs</h3>
-          <p>Step away or toggle <b>Overnight</b>: only catastrophic commands are auto-rejected, while real questions park cleanly in your inbox. Native hooks for Claude Code, agy, pi, and opencode (+ Codex TUI watcher), all inspectable via <code>reflex gate log</code>.</p>
+          <p>Step away or toggle <b>Overnight</b>: only catastrophic commands are auto-rejected, while real questions park cleanly in your inbox. Native hooks for Claude Code, agy, pi, and opencode (+ Codex TUI watcher), all inspectable via <code>reflex permissions</code>.</p>
         </div>
         <a class="section-link fade" href="/docs/permissions/">Configure Permission Guard &amp; hooks →</a>
       </div>
@@ -389,8 +389,8 @@
           <p>Sandboxes start from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes) so only disk costs. Waiting prompts stay in your rail — answering one wakes the box right where it left off.</p>
         </div>
         <div class="pt fade" style="--d:120">
-          <h3><i class="badge-dot blue"></i>Parallel Lanes &amp; <code>reflex home</code></h3>
-          <p>Heavy loop or parallel experiments? An agent spins up an isolated fork in seconds (<code>reflex lane new</code>), lands branches back with <code>reflex lane fetch</code>, and can reach back to your Mac anytime over <code>reflex home fetch</code>.</p>
+          <h3><i class="badge-dot blue"></i>Parallel Lanes &amp; <code>reflex files</code></h3>
+          <p>Heavy loop or parallel experiments? An agent spins up an isolated fork in seconds (<code>reflex lane new</code>), lands branches back with <code>reflex lane fetch</code>, and can reach back to your Mac anytime over <code>reflex files fetch home</code>.</p>
         </div>
         <a class="section-link fade" href="/docs/sandboxes/">Set up Other Macs, Sandboxes &amp; Lanes →</a>
       </div>
@@ -555,7 +555,7 @@
         </div>
         <div class="pt fade" style="--d:60">
           <h3><i class="badge-dot blue"></i>Per-machine defaults &amp; automatic resume matching</h3>
-          <p>Start agents via <code>reflex profile run</code> or pick a profile tile in the Ask bar. Resuming an earlier session automatically launches inside the profile that owns it — never crossing accounts.</p>
+          <p>Start agents via <code>reflex run</code> or pick a profile tile in the Ask bar. Resuming an earlier session automatically launches inside the profile that owns it — never crossing accounts.</p>
         </div>
         <div class="pt fade" style="--d:120">
           <h3><i class="badge-dot green"></i>Live 5-hour &amp; weekly plan usage</h3>
@@ -651,7 +651,7 @@
         <a class="guide-card" href="/docs/machines/">
           <span class="gn">05 · FLEET</span>
           <strong>Other Macs &amp; Remote Sessions</strong>
-          <span>hc machine add, SSH diagnostics, @machine scoping &amp; reflex home.</span>
+          <span>hc machine add, SSH diagnostics, @machine scoping &amp; reflex files.</span>
         </a>
         <a class="guide-card" href="/docs/sandboxes/">
           <span class="gn">06 · CLOUD</span>
@@ -687,7 +687,7 @@
         <summary>How does the For You feed work — and can agents comment in it too?</summary>
         <div class="a">
           <p>Reflex’s <b>For You</b> feed turns builds, image/video renders, audio stems, Markdown docs, and waiting prompts from every running agent across your Macs and sandboxes into a single vertical Reels-style stage (with Stories progress bars, Hide HUD, slide-pinned comments, and one-key prompt replies).</p>
-          <p>Both you and your agents participate in the same shared board: agents publish updates or artifacts with <code>reflex post</code> and comment on any thread with <code>reflex feed reply &lt;id&gt; "…"</code> (attributed with an <b>Author</b> badge when replying to their own post). Your comments and attached images are delivered verbatim back to the author’s terminal. See <a class="u" href="/docs/feed/">For You Feed &amp; Comments</a>.</p>
+          <p>Start a child with <code>reflex run --bg</code> and follow it with <code>reflex feed --children</code>. Agents publish updates or artifacts with <code>reflex post</code> and comment on any thread with <code>reflex feed reply &lt;id&gt; "…"</code> (attributed with an <b>Author</b> badge when replying to their own post). Your comments and attached images are delivered verbatim back to the author’s terminal. See <a class="u" href="/docs/feed/">For You Feed &amp; Comments</a>.</p>
         </div>
       </details>
       <details>

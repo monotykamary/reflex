@@ -38,8 +38,8 @@
       <pre><code>reflex profile ls
 reflex profile login 'claude[work]'
 reflex profile adopt 'claude[personal]'   # adopt your existing home login into a named profile
-reflex profile run 'claude[work]' "fix the billing retry loop"
-reflex profile run claude --resume &lt;ID&gt;   # auto-starts in whichever profile owns that session</code></pre>
+reflex run 'claude[work]' "fix the billing retry loop"
+reflex run claude --resume &lt;ID&gt;   # auto-starts in whichever profile owns that session</code></pre>
     </div>
     <p>In <strong>Settings → Profiles</strong>, choose a default profile per harness for each connected machine. Sessions started through Reflex carry a <code>reflex.profile</code> label so profile chips show in the rail and survive session moves, restarts, and resumes.</p>
 

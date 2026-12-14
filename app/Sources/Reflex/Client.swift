@@ -218,8 +218,9 @@ struct Client {
         try? await get("/api/gate/status", as: GateStatusInfo.self)
     }
 
-    func updateGateConfig(mode: String, away: String, undoMs: Int, shadow: Bool, idleSec: Int? = nil) async -> GateStatusInfo? {
+    func updateGateConfig(mode: String, away: String, undoMs: Int, parentPermissionGraceSec: Int, shadow: Bool, idleSec: Int? = nil) async -> GateStatusInfo? {
         var body: [String: Any] = ["mode": mode, "away": away, "undoMs": undoMs, "shadow": shadow]
+        body["parentPermissionGraceSec"] = parentPermissionGraceSec
         if let idleSec { body["idleSec"] = max(0, idleSec) }
         return try? await post("/api/gate/config", body, as: GateStatusInfo.self)
     }
@@ -1029,6 +1030,7 @@ final class Store: ObservableObject {
             mode: s.gateMode,
             away: s.gateAway,
             undoMs: s.gateUndoMs,
+            parentPermissionGraceSec: s.parentPermissionGraceSec,
             shadow: s.gateShadow,
             idleSec: idleSec
         ) {

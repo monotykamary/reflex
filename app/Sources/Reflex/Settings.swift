@@ -80,16 +80,16 @@ final class Settings: ObservableObject {
     var regularApp: Bool { showInDock && !menuBar }
     /// "system", "light" or "dark": Reflex's surfaces in either of Raycast's tones.
     @Published var appearance: String { didSet { d.set(appearance, forKey: "appearance") } }
-    /// An agent asking to move to another machine (`reflex move self`):
+    /// An agent asking to move to another machine (`reflex move`):
     /// "ask" every time, "made" approved when it's a machine Reflex made (a
     /// boat sandbox), or "always".
     @Published var moveApproval: String { didSet { d.set(moveApproval, forKey: "moveApproval") } }
-    /// A session elsewhere asking this Mac for files (`reflex home fetch`)
+    /// A session elsewhere asking this Mac for files (`reflex files fetch home`)
     /// or a folder's contents: "ask", "made" (boat machines Reflex made), or
     /// "always".
     @Published var fileApproval: String { didSet { d.set(fileApproval, forKey: "fileApproval") } }
-    /// A session elsewhere asking to run a command on this Mac (`reflex home
-    /// run`): "ask", "macs" (allowed for your other Macs), or "always"
+    /// A session elsewhere asking to run a command on this Mac (`reflex exec
+    /// home`): "ask", "macs" (allowed for your other Macs), or "always"
     /// (boat sandboxes too).
     @Published var runApproval: String { didSet { d.set(runApproval, forKey: "runApproval") } }
     /// The size of boat machines Reflex makes or resumes: "" (boat's
@@ -106,6 +106,7 @@ final class Settings: ObservableObject {
     /// Presence mode for Guided Defer: "auto" (idle >= 10m), "on" (Overnight/Away), or "off" (Always active).
     @Published var gateAway: String { didSet { d.set(gateAway, forKey: "gateAway") } }
     /// Undo window before firing TUI auto-approvals in ms (0, 500, 1000, 2000, 3000, 5000).
+    @Published var parentPermissionGraceSec: Int { didSet { d.set(parentPermissionGraceSec, forKey: "parentPermissionGraceSec") } }
     @Published var gateUndoMs: Int { didSet { d.set(gateUndoMs, forKey: "gateUndoMs") } }
     /// Shadow mode: evaluate and log Jev's verdict without approving or denying.
     @Published var gateShadow: Bool { didSet { d.set(gateShadow, forKey: "gateShadow") } }
@@ -153,6 +154,7 @@ final class Settings: ObservableObject {
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
         gateMode = d.string(forKey: "gateMode") ?? "off"
         gateAway = d.string(forKey: "gateAway") ?? "auto"
+        parentPermissionGraceSec = d.object(forKey: "parentPermissionGraceSec") as? Int ?? 30
         gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true

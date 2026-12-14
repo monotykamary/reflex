@@ -448,3 +448,58 @@ test('timers remain strictly bounded (<=1 concurrent, clamped delays) and dispos
   expect(h.timers.size).toBe(0)
   expect(h.echo.getOverlayState()).toBeNull()
 })
+
+test('layout-only redraw moves the rendered overlay before the next echo', () => {
+  for (const hidden of [false, true]) {
+    const {screen, echo, renders} = makeHarness()
+    screen.cursorHidden = hidden
+    screen.cursorX = 2
+    screen.cursorY = 20
+    screen.put(20, 0, '❯ ')
+    screen.put(20, 2, ' ', {isInverse: hidden})
+    echo.onInput('x')
+    expect(renders.at(-1)?.row).toBe(20)
+    screen.clearRow(20)
+    screen.cursorY = 19
+    screen.put(19, 0, '❯ ')
+    screen.put(19, 2, ' ', {isInverse: hidden})
+    echo.onOutputApplied()
+    expect(renders.at(-1)).toMatchObject({row: 19, col: 2, text: 'x'})
+  }
+})
+
+test('pi-style editor grows upward with the insertion point pinned at column zero', () => {
+  const {screen, echo, renders} = makeHarness()
+  screen.cursorHidden = screen.isAlternate = true
+  screen.put(19, 0, '─'.repeat(80))
+  screen.put(20, 0, ' ', {isInverse: true})
+  screen.put(21, 0, '─'.repeat(80))
+  echo.onInput('h')
+  echo.onInput('i')
+  screen.put(18, 0, '─'.repeat(80))
+  screen.clearRow(19)
+  screen.put(19, 0, 'previous line')
+  screen.put(20, 0, 'h')
+  screen.put(20, 1, ' ', {isInverse: true})
+  echo.onOutputApplied()
+  expect(renders.at(-1)).toMatchObject({row: 20, col: 1, text: 'i'})
+})
+
+test('soft wrap invalidates the old span even if its prefix survived one row above', () => {
+  const {screen, echo, renders} = makeHarness()
+  screen.cursorY = 20
+  screen.cursorX = 72
+  const line = '› ' + 'a'.repeat(70)
+  screen.put(20, 0, line)
+  echo.onInput('x')
+  echo.onInput('y')
+  expect(renders.at(-1)?.text).toBe('xy')
+  screen.put(19, 0, line + 'x')
+  screen.clearRow(20)
+  screen.put(20, 2, 'x')
+  screen.cursorX = 3
+  echo.onOutputApplied()
+  expect(renders.at(-1)).toBeNull()
+  echo.onInput('z')
+  expect(renders.at(-1)).toMatchObject({row: 20, col: 3, text: 'z'})
+})

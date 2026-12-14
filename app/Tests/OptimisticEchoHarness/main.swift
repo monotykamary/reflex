@@ -515,5 +515,59 @@ do {
     check(OptimisticEchoEngine.findTypingAnchor(htop) == nil, "htop stays blocked")
 }
 
+// A redraw can shift the whole editor before a single predicted key echoes.
+for hidden in [true, false] {
+    let h = Harness()
+    h.screen.cursorHidden = hidden
+    h.screen.cursorX = 2
+    h.screen.cursorY = 20
+    h.screen.put(20, 0, "❯ ")
+    h.screen.put(20, 2, " ", isInverse: hidden)
+    h.engine.handleInput("x")
+    h.screen.clearRow(20)
+    h.screen.cursorY = 19
+    h.screen.put(19, 0, "❯ ")
+    h.screen.put(19, 2, " ", isInverse: hidden)
+    h.engine.onOutputApplied()
+    check(h.renders.last??.row == 19 && h.renders.last??.text == "x", "layout-only redraw repaints the pending span")
+}
+
+do {
+    let h = Harness()
+    h.screen.isAlternate = true
+    h.screen.cursorHidden = true
+    let rule = String(repeating: "─", count: 80)
+    h.screen.put(19, 0, rule)
+    h.screen.put(20, 0, " ", isInverse: true)
+    h.screen.put(21, 0, rule)
+    h.engine.handleInput("h")
+    h.engine.handleInput("i")
+    h.screen.put(18, 0, rule)
+    h.screen.clearRow(19)
+    h.screen.put(19, 0, "previous line")
+    h.screen.put(20, 0, "h")
+    h.screen.put(20, 1, " ", isInverse: true)
+    h.engine.onOutputApplied()
+    check(h.renders.last??.row == 20 && h.renders.last??.text == "i", "pi editor grows up around the pinned cursor")
+}
+
+do {
+    let h = Harness()
+    h.screen.cursorY = 20
+    h.screen.cursorX = 72
+    let line = "› " + String(repeating: "a", count: 70)
+    h.screen.put(20, 0, line)
+    h.engine.handleInput("x")
+    h.engine.handleInput("y")
+    h.screen.put(19, 0, line + "x")
+    h.screen.clearRow(20)
+    h.screen.put(20, 2, "x")
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "wrap clears the old span instead of following its prefix")
+    h.engine.handleInput("z")
+    check(h.engine.overlayState?.row == 20 && h.engine.overlayState?.col == 3, "prediction resumes on the continuation")
+}
+
 print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")
 exit(fails == 0 ? 0 : 1)

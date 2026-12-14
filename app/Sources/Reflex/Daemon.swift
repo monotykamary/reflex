@@ -203,6 +203,7 @@ final class Daemon: ObservableObject {
         }
         env["REFLEX_GATE_MODE"] = s.gateMode
         env["REFLEX_GATE_AWAY"] = s.gateAway
+        env["REFLEX_PARENT_PERMISSION_GRACE_SEC"] = String(s.parentPermissionGraceSec)
         env["REFLEX_GATE_UNDO_MS"] = String(s.gateUndoMs)
         env["REFLEX_GATE_SHADOW"] = s.gateShadow ? "1" : "0"
         return env

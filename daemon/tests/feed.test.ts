@@ -1,3 +1,4 @@
+import {ChildEvents} from '../src/child-events.ts'
 import {afterEach, describe, expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -1654,4 +1655,114 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(airPrompts[0]!.text).toContain('Also uploaded flamegraph CSV')
     expect(airPrompts[0]!.text).toContain('from="codex · mini-worker"')
   })
+})
+
+test('a peer pull repairs a hostname from an earlier push even without a live session label', async () => {
+  const rt = new FeedRuntime({
+    home: '/tmp', data: mkTmp(), selfHost: 'air', enableDecisionModel: false,
+    agents: () => [mkAgent({pane: 'desk-1/t3b', session: ''})],
+    peers: () => [{name: 'desk-1', host: 'anh', state: 'connected'}],
+    callDecision: async () => '', prompt: async () => false,
+  })
+  runtimes.push(rt)
+  const post = await rt.createPost({title: 'Discovery', kind: 'discovery', authorPane: 'anh.localnet/t3b', mentions: ['user']})
+  post.authorSession = 'remote-session'
+  rt.mergeRemoteSync({fromHost: 'anh.localnet', fromName: 'desk-1', posts: []})
+  expect(post.machine).toBe('desk-1')
+  expect(await rt.openPostSession(post.id)).toMatchObject({ok: true, resumed: false, pane: 'desk-1/t3b'})
+})
+
+test('parent posts skip scoring, target the exact terminal, coalesce and remain browsable after read', async () => {
+  const parent = mkAgent({pane: 't1', status: 'working'})
+  const agents = [parent, mkAgent({pane: 'mini/t1', name: 'parent'}), mkAgent({pane: 't2', parent: 't1'})]
+  const prompts: string[] = []
+  let calls = 0
+  const rt = new FeedRuntime({
+    home: '/tmp', data: mkTmp(), agents: () => agents,
+    callDecision: async () => { calls++; return '' },
+    prompt: async (pane, text) => { prompts.push(pane + ' ' + text); return true },
+  })
+  runtimes.push(rt)
+  const post = {op: 'post', title: 'Need input', pane: 't2', mentions: ['parent'], kind: 'question'}
+  expect(await rt.handleSocketRequest({...post, pane: 't1'})).toMatchObject({ok: false})
+  rt.onPolled(agents)
+  await rt.handleSocketRequest(post)
+  await rt.handleSocketRequest({...post, title: 'Review ready'})
+  rt.onPolled(agents)
+  expect(calls).toBe(0)
+  expect(prompts).toHaveLength(0)
+  expect(rt.popAgentFeed('mini/t1').items).toHaveLength(0)
+  expect(rt.userFeedSnapshot().forYou).toHaveLength(0)
+  parent.status = 'idle'
+  rt.onPolled(agents)
+  await Bun.sleep(5)
+  rt.onPolled(agents)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('t1 [reflex feed: 2 child updates')
+  expect(rt.popAgentFeed('t1').items).toHaveLength(2)
+  expect(rt.popAgentFeed('t1').items).toHaveLength(0)
+  const history = await rt.handleSocketRequest({op: 'feed', pane: 't1', scope: 'children'})
+  expect(history.posts).toHaveLength(2)
+  expect(rt.allPostsSnapshot({parentPane: 'mini/t1'}).posts).toHaveLength(0)
+})
+
+test('child exit and deferred permission persist with feed, retry failed wake and survive restart', async () => {
+  const data = mkTmp()
+  const agents = [mkAgent({pane: 't1', status: 'idle'})]
+  const h = {pane: 't2', parent: 't1', name: 'review', created: '42', kind: 'permission', stop: '', message: ''}
+  let now = 100000
+  let attempts = 0
+  function start() {
+    const rt = new FeedRuntime({
+      data, home: '/tmp', agents: () => agents, now: () => now,
+      callDecision: async () => '', prompt: async () => ++attempts > 1,
+    })
+    const events = new ChildEvents(post => { void rt.createPost(post) }, 30000, rt.childExits)
+    return {rt, events}
+  }
+  const {rt, events} = start()
+  events.poll([h], [])
+  events.decision('t2', 'defer')
+  expect(rt.userFeedSnapshot().forYou).toHaveLength(1)
+  const exited = {...h, exit: 'with code 2'}
+  events.poll([exited], [])
+  rt.onPolled(agents)
+  await Bun.sleep(5)
+  now += 6000
+  rt.onPolled(agents)
+  await Bun.sleep(5)
+  expect(attempts).toBe(2)
+  rt.stop()
+  const next = start()
+  runtimes.push(next.rt)
+  next.events.poll([exited], [])
+  next.rt.onPolled(agents)
+  expect(attempts).toBe(2)
+  const posts = next.rt.popAgentFeed('t1').items
+  expect(posts).toHaveLength(2)
+  expect(posts[0]?.title).toContain('exited with code 2')
+})
+
+test('CLI posts to the parent and reads child history over the real feed socket', async () => {
+  const data = mkTmp()
+  const rt = new FeedRuntime({
+    data, home: data, agents: () => [mkAgent({pane: 't1'}), mkAgent({pane: 't2', parent: 't1'})],
+    callDecision: async () => '', prompt: async () => true,
+  })
+  runtimes.push(rt)
+  await rt.startSocket()
+  async function cli(pane: string, ...args: string[]) {
+    const proc = Bun.spawn(['sh', join(import.meta.dir, '../../scripts/reflex.sh'), ...args, '--json'], {
+      env: {...process.env, HOME: data, REFLEX_DATA: data, REFLEX_FEED_SOCKET: rt.sockPath, HC_TERMINAL_ID: pane},
+      stdout: 'pipe', stderr: 'pipe',
+    })
+    const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+    expect(code, err).toBe(0)
+    return JSON.parse(out)
+  }
+  const result = await cli('t2', 'post', 'Review complete', '--for', 'parent')
+  expect(result.post.parentPane).toBe('t1')
+  expect((await cli('t1', 'feed', '--children')).posts[0].id).toBe(result.post.id)
+  expect((await cli('t1', 'feed')).items[0].id).toBe(result.post.id)
+  expect((await cli('t1', 'feed')).items).toHaveLength(0)
 })

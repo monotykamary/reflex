@@ -47,9 +47,9 @@ args = sys.argv[4:]
 def usage():
     print(
         "Usage:\n"
-        "  reflex gate log [options]       View permission gate decision log\n"
-        "  reflex gate deferred [options]  View deferred and blocked actions\n"
-        "  reflex gate state [--json]      View live Permission Guard state & counts\n\n"
+        "  reflex permissions [options]       View permission gate decision log\n"
+        "  reflex permissions deferred [options]  View deferred and blocked actions\n"
+        "  reflex permissions state [--json]      View live Permission Guard state & counts\n\n"
         "Options:\n"
         "  --deferred           Filter to defer and reject_hard decisions\n"
         "  --verdict LIST       Comma-separated verdicts: defer,reject_hard,ask,approve\n"

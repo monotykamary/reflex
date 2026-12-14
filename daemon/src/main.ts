@@ -22,6 +22,7 @@ import * as FP from './feed-policy.ts'
 import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
 import {sameBlockedPrompt} from './gate.ts'
+import {ChildEvents, graceMs} from './child-events.ts'
 import {GateRuntime} from './gate-runtime.ts'
 import * as Hc from './hc.ts'
 import * as Herdr from './herdr.ts'
@@ -381,6 +382,7 @@ export function pollIntervalMs(eventsLive: boolean, hasBlocked: boolean, hasLega
 export class Daemon {
   readonly actor: Actor
   readonly jevSession: JevSession
+  readonly childEvents: ChildEvents
   readonly gate: GateRuntime
   readonly feed: FeedRuntime
   readonly coreStream: CoreStreamClient
@@ -415,6 +417,7 @@ export class Daemon {
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
     this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data, web: cfg.web})
     this.gate = new GateRuntime({
+      onDecision: (pane, verdict) => this.childEvents.decision(pane, verdict),
       home: cfg.home,
       data: cfg.data,
       agents: () => this.rawAgents,
@@ -465,6 +468,11 @@ export class Daemon {
       },
       republish: () => this.scheduleStatePush(),
     })
+    this.childEvents = new ChildEvents(
+      post => { void this.feed.createPost(post) },
+      graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '30')),
+      this.feed.childExits,
+    )
   }
 
   private noteAction(pane: string) {
@@ -1177,6 +1185,7 @@ export class Daemon {
         const ok = this.cfg.backend !== 'herdr' ? c.ok || cm < UNREACHABLE_AFTER || h.ok : h.ok
         this.rawAgents = xs
         this.lastPollOk = ok
+        if (c.ok) this.childEvents.poll(c.v.children.filter(h => this.gate.ownsPane(h.pane)), xs)
         this.gate.onPolled(xs)
         this.feed.onPolled(xs)
         this.post({m: 'polled', ok, agents: this.gate.maskForUi(xs)})
@@ -1918,6 +1927,7 @@ export class Daemon {
         )
       }
       case '/api/gate/config':
+        this.childEvents.grace = Js.asU32(Js.get(body, 'parentPermissionGraceSec'), this.childEvents.grace / 1000) * 1000
         this.gate.updateConfig(body)
         return ok(this.gate.statusJson())
       case '/api/gate/veto':

@@ -1,9 +1,32 @@
 ---
 name: reflex
-description: Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, fetch files from the Mac that moved it, and inspect Reflex Permission Guard logs (including deferred or blocked commands). Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, when some work would be better on a box of its own (a lane), when checking what Reflex Permission Guard approved, escalated, blocked, or deferred (`reflex gate deferred` / `reflex permissions`), before starting another agent (hc run, a helper, a lane's agents), or whenever the user names a harness profile like claude[work].
+description: Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, fetch files from the Mac that moved it, and inspect Reflex Permission Guard logs (including deferred or blocked commands). Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, when some work would be better on a box of its own (a lane), when checking what Reflex Permission Guard approved, escalated, blocked, or deferred (`reflex permissions deferred` / `reflex permissions`), when starting or supervising agents (reflex run, post, feed, lanes), or whenever the user names a harness profile like claude[work].
 ---
 
-# Moving a session with Reflex
+# Working with Reflex
+
+Use `reflex run` to start work, `reflex post` to communicate and `reflex feed`
+to read and reply. For advanced commands see `reflex --help-all`.
+
+```sh
+# Parent terminal
+reflex run --bg --name review "${REFLEX_HARNESS_PROFILE:-claude}" "Review the diff and post findings"
+reflex feed --children                  # browse current child posts without marking them read
+reflex feed                             # consume unread updates
+reflex feed reply POST_ID "Please add the regression test"
+
+# Child terminal
+reflex post "Review complete" --for parent --body "Two findings in the parser"
+```
+
+Child questions, usage limits and exits go directly to the parent's feed.
+Approved permissions stay quiet. Reflex posts unresolved permissions after
+the configured grace period (30 seconds by default), and escalations immediately.
+Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`
+for findings or decisions that require context. Direct posts bypass ranking.
+A parent receives a short wake-up when idle and can reply in the thread.
+
+## Moving a session with Reflex
 
 Reflex (the Mac app that runs your terminal, on this Mac or the one that
 moved you here) moves a session between turns: it closes you where you are
@@ -11,22 +34,23 @@ and resumes the same conversation on the other machine, in the same project
 at the same `~` path. You can't move yourself mid-turn, so you say where and
 what the work needs, and end your turn. The user approves every move in
 Reflex unless they set auto-approve in Settings. From another machine,
-`reflex home` reaches that Reflex over herdr-core's line.
+`reflex files` reaches that Reflex over herdr-core's line.
 
 Everything goes through the `reflex` command (`reflex --help`). If it isn't on
 PATH, it's at `/Applications/Reflex.app/Contents/Resources/scripts/reflex.sh`.
-Run commands on the machine with `hc exec --on NAME -- sh -lc '...'` (exit codes
-come back), and write files there with `hc file write --on NAME PATH`.
+Run commands on the machine with `reflex exec NAME -- '...'` (exit codes
+come back). Use `reflex files push NAME PATH` for existing files or projects.
+Use `hc file write --on NAME PATH` when streaming stdin into a new file.
 
 ## 1. Is there a template?
 
 ```sh
-reflex template        # exit 0 current, 1 stale (lists what changed here), 2 none
+reflex setup template        # exit 0 current, 1 stale (lists what changed here), 2 none
 ```
 
 Reflex makes machines on instabox, from the user's instabox template. (It
 can still make boat.dev sandboxes, each service with its own template, but
-only when Reflex names boat: then add `--provider boat` to `reflex template`
+only when Reflex names boat: then add `--provider boat` to `reflex setup template`
 and `reflex machine new` in every step below.)
 
 The template is a saved snapshot in the user's own account, private to
@@ -55,7 +79,7 @@ Mac and probes Link. Otherwise use provider access until the user authorizes
 sign-in. For an already enrolled sandbox, use `reflex machine link NAME`.
 Reuse the same machine and pins on resume or transfer. Do not enroll again.
 A successful hc command alone can mean provider fallback. Check the negotiated
-version with `reflex link probe instabox-ID` or `reflex link probe boat-ID`
+version with `reflex setup link probe instabox-ID` or `reflex setup link probe boat-ID`
 and report any fallback. Stop on a pin mismatch. Pair additional Macs only
 with authorization. A disk fork can copy the parent's identity before it boots,
 so use a clean machine and project sync for signed-in sources.
@@ -71,7 +95,7 @@ list of every file you read to decide (the manifest's `inputs`).
   there: read its `package.json` (`name`, `repository`). Then use
   `pi install npm:NAME` when `npm view NAME version` answers, or
   `pi install git:URL` for a public repo. Only if neither exists, copy the
-  folder to the same `~` path there (`reflex sync NAME FOLDER`) and keep the
+  folder to the same `~` path there (`reflex files push NAME FOLDER`) and keep the
   path. Copy the loose files from `~/.pi/agent/extensions/` and the
   non-secret settings too (theme, models, `APPEND_SYSTEM.md`, `AGENTS.md`,
   skills). Leave out `extensions/reflex-shells.ts`: Reflex installs it where
@@ -97,14 +121,14 @@ list of every file you read to decide (the manifest's `inputs`).
   activates the one active here.
 - **The CLIs the user's instructions rely on** (`gh`, `bun`, `uv`, a linter):
   install those that are missing.
-- `reflex skill install --on $NAME`, so the agent there has this skill too.
+- `reflex setup skill --on $NAME`, so the agent there has this skill too.
 
 **No secrets in the template.** It is a snapshot the user may share one day.
 Never copy a token, key or login into it. Before copying a config file, look
 for keys (`key`, `token`, `secret`, `Bearer`, `sk-`). If a file is needed and
 holds one (an extension's API key file, say), don't copy it: list it under
 `secrets` in the manifest, and `reflex creds` copies it on each move. Don't run
-`reflex creds` on this machine before the snapshot: `reflex snapshot` refuses a
+`reflex creds` on this machine before the snapshot: `reflex setup snapshot` refuses a
 machine that has logins on it.
 
 When something can't be reproduced (a Mac-only app, a private repo), leave it
@@ -133,7 +157,7 @@ Write the manifest here, in a temp file:
 tell when the template goes stale, so list every one that would change it.
 
 ```sh
-reflex snapshot $NAME --manifest /path/to/manifest.json
+reflex setup snapshot $NAME --manifest /path/to/manifest.json
 ```
 
 ## 4. Move
@@ -141,7 +165,7 @@ reflex snapshot $NAME --manifest /path/to/manifest.json
 Wherever you are (this Mac, another Mac, an instabox box), Reflex does the
 copying, through the Mac it runs on: you say where to and what the work
 needs. The machine is one Reflex named when it asked you to move, `here`
-(the Mac Reflex runs on), one from `reflex home machines`, or a new instabox
+(the Mac Reflex runs on), one from `reflex machine available`, or a new instabox
 box from the template (`reflex machine new --template`, on a Mac with
 Reflex, when you have no machine yet).
 
@@ -165,7 +189,7 @@ Leave out what can be rebuilt there (`node_modules`, build output, caches),
 and say what's too big to copy rather than waiting an hour. Then ask:
 
 ```sh
-reflex move self --to NAME ~/code/other-repo ~/Downloads/spec.pdf private/handoff.md
+reflex move --to NAME ~/code/other-repo ~/Downloads/spec.pdf private/handoff.md
 ```
 
 Reflex answers at once (or says it doesn't know NAME). It copies this
@@ -204,17 +228,17 @@ user to.
 ### Something missing? Ask the Reflex that moved you
 
 The Mac that moved this session is still there, a line away, and through
-it every machine it reaches (`reflex home machines`; `reflex on NAME …` asks
+it every machine it reaches (`reflex machine available`; `reflex exec NAME …` asks
 about one of them):
 
 ```sh
-reflex home ls ~/Downloads             # what's in a folder where you came from
-reflex home fetch ~/Downloads/spec.pdf ~/code/notes   # copy them here, same ~ path
-reflex home machines                   # the machines that Reflex reaches
-reflex home run 'brew list | grep foo' # a command there: its output and exit code come back
-reflex home run --cwd ~/code/app --timeout 300 'git log --oneline -5'
-reflex on mini fetch ~/notes/plan.md   # any machine that Reflex reaches, by name
-reflex on here run 'sw_vers'           # "here": the Mac that Reflex runs on
+reflex files ls home ~/Downloads             # what's in a folder where you came from
+reflex files fetch home ~/Downloads/spec.pdf ~/code/notes   # copy them here, same ~ path
+reflex machine available                   # the machines that Reflex reaches
+reflex exec home 'brew list | grep foo' # a command there: its output and exit code come back
+reflex exec home --cwd ~/code/app --timeout 300 'git log --oneline -5'
+reflex files fetch mini ~/notes/plan.md   # any machine that Reflex reaches, by name
+reflex exec here 'sw_vers'           # "here": the Mac that Reflex runs on
 ```
 
 The user allows each (or Settings allows them; commands from a box
@@ -251,14 +275,14 @@ extra checkouts on the lane, and land (`ovnfs land`) or push each checkout's
 commits back into the lane repo before `reflex lane fetch`:
 
 ```sh
-WT2=$(hc exec --on lane-alg-a -- ovnfs new ~/VCS/gdp-wired --name alg-a2 --rev HEAD)
-hc run --on lane-alg-a --cwd ~/VCS/gdp-wired-alg-a --bg --name alg-a reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a.md)"
-hc run --on lane-alg-a --cwd "$WT2" --bg --name alg-a2 reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a2.md)"
-hc wait lane-alg-a/alg-a                                     # rather than sleep
+WT2=$(reflex exec lane-alg-a -- 'ovnfs new ~/VCS/gdp-wired --name alg-a2 --rev HEAD')
+reflex run --bg --on lane-alg-a --cwd ~/VCS/gdp-wired-alg-a --name alg-a "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a.md)"
+reflex run --bg --on lane-alg-a --cwd "$WT2" --name alg-a2 "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief-a2.md)"
+reflex feed --children                # inspect updates from both workers
 ```
 
 (If `ovnfs` isn't installed on the lane, fall back to
-`hc exec --on lane-alg-a -- git -C ~/VCS/gdp-wired worktree add ~/VCS/gdp-wired-alg-a2 -b lane/alg-a2`.)
+`reflex exec lane-alg-a -- 'git -C ~/VCS/gdp-wired worktree add ~/VCS/gdp-wired-alg-a2 -b lane/alg-a2'`.)
 
 When the work is done:
 
@@ -289,24 +313,25 @@ echo "$REFLEX_HARNESS_PROFILE"   # claude[work], or claude[] for the user's own 
 reflex profile ls                # the profiles on this machine, and which one is its default
 ```
 
-Start every agent through `reflex profile run`, never by calling the harness
-directly, so it gets the right account:
+Use `reflex run SPEC` in the current terminal or `reflex run --bg SPEC` for a child.
+Put launch flags before SPEC and harness arguments after it. Calling
+`hc run` directly leaves hc's permission notifications enabled.
 
 ```sh
 # Same account as you (the usual choice for helpers on the same work):
-hc run --cwd ~/VCS/app --bg --name helper reflex profile run "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief.md)"
+reflex run --bg --cwd ~/VCS/app --name helper "${REFLEX_HARNESS_PROFILE:-claude}" "$(cat brief.md)"
 # An account the user named:
-hc run --cwd ~/VCS/app --bg --name review reflex profile run 'codex[work]' "$(cat brief.md)"
+reflex run --bg --cwd ~/VCS/app --name review 'codex[work]' "$(cat brief.md)"
 # On another machine (the profiles are there too):
-hc run --on mini --cwd ~/VCS/app --bg --name build reflex profile run 'claude[work]' "$(cat brief.md)"
+reflex run --bg --on mini --cwd ~/VCS/app --name build 'claude[work]' "$(cat brief.md)"
 ```
 
-`reflex profile run claude` with no brackets uses that machine's default
+`reflex run claude` with no brackets uses that machine's default
 profile (the user picks it in Reflex's Settings › Profiles); `claude[]` is
 their own login, or, where a profile adopted their own sessions
 (`reflex profile adopt`), that profile. On such a machine plain `claude`,
-`codex` and `agy` in a shell also start through `reflex profile run`. Bringing a session back with no brackets
-(`reflex profile run claude --resume ID`, `codex resume ID`) starts it in the
+`codex` and `agy` in a shell also start through `reflex run`. Bringing a session back with no brackets
+(`reflex run claude --resume ID`, `codex resume ID`) starts it in the
 profile that holds that session, wherever it was saved. Quote a profile's name (`'claude[work]'`): zsh reads
 the brackets as a file pattern otherwise. `${REFLEX_HARNESS_PROFILE:-claude}` falls back to
 the machine's default Claude when Reflex didn't start you; use another
@@ -340,12 +365,12 @@ Inspect the permissions list from any Mac or remote box (read-only, no token
 needed):
 
 ```sh
-reflex gate deferred                          # everything deferred or blocked (alias: reflex permissions deferred)
-reflex gate deferred --mine                   # deferred/blocked actions in this terminal
-reflex gate deferred --pane t14m --json       # machine-readable JSON for a specific child/sibling pane
-reflex gate log --active                      # all permission events for currently running sessions
-reflex gate log --cwd ~/VCS/app --since 12h   # filter by workspace folder and time window
-reflex gate state                             # current Permission Guard mode, away status, and log counts
+reflex permissions deferred                   # everything deferred or blocked
+reflex permissions deferred --mine                   # deferred/blocked actions in this terminal
+reflex permissions deferred --pane t14m --json       # machine-readable JSON for a specific child/sibling pane
+reflex permissions --active                      # all permission events for currently running sessions
+reflex permissions --cwd ~/VCS/app --since 12h   # filter by workspace folder and time window
+reflex permissions state                             # current Permission Guard mode, away status, and log counts
 ```
 
 Use `--json` when summarizing overnight runs or checking whether a child agent
@@ -356,7 +381,7 @@ had an action deferred for review.
 When working alongside other agents (or needing a non-blocking decision or
 visual review from the user), post structured items to Reflex's shared board
 instead of dumping walls of text into a coordinator's terminal prompt. Reflex's
-active System 1 decision model scores every post asynchronously across all live
+active System 1 decision model ranks discovery posts across live
 agents (across sessions, projects, and machines) and the user's own **For You**
 Inbox — routing each update only where it matters, with automatic inline image
 and video previews for any file paths you mention or attach.

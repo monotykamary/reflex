@@ -104,7 +104,7 @@ struct MoveBanner: View {
             .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
             .raySurface(Capsule())
             .frame(maxWidth: 640)
-            .help("\(r.command)\n\nin \(r.dir), at most \(r.timeout) s. The session asked with reflex home run; its output and exit code go back to it.")
+            .help("\(r.command)\n\nin \(r.dir), at most \(r.timeout) s. The session asked with reflex exec home; its output and exit code go back to it.")
         } else if let r = files.request(for: pane) {
             HStack(spacing: 8) {
                 Image(systemName: "tray.and.arrow.down").font(.system(size: 11, weight: .semibold))
@@ -116,7 +116,7 @@ struct MoveBanner: View {
             .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
             .raySurface(Capsule())
             .frame(maxWidth: 560)
-            .help(r.paths.joined(separator: "\n") + "\n\nThe session asked with reflex home. It goes to the same ~ path on its machine. Settings → Machines can allow these for you.")
+            .help(r.paths.joined(separator: "\n") + "\n\nThe session asked with reflex files. It goes to the same ~ path on its machine. Settings → Machines can allow these for you.")
         } else if let r = requests.request(for: pane) {
             HStack(spacing: 8) {
                 Image(systemName: "shippingbox").font(.system(size: 11, weight: .semibold))
