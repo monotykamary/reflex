@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// Keep the current reading order across live rank changes. A re-open or
+/// explicit jump to the top adopts the server ranking again.
+func stableReels<Item: Identifiable>(_ latest: [Item], order: [Item.ID]) -> [Item] {
+    var pending = Dictionary(latest.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+    var result = order.compactMap { pending.removeValue(forKey: $0) }
+    for item in latest {
+        if let fresh = pending.removeValue(forKey: item.id) { result.append(fresh) }
+    }
+    return result
+}
+
 /// Keep every scroll target in a permanent slot. A lazy stack can animate a
 /// reused page through other pages when a fast swipe reverses during settling.
 struct ReelPager<Item: Identifiable, Page: View>: View {

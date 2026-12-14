@@ -10,9 +10,18 @@ cd "$(dirname "$0")/.."
 root=$PWD
 mode=${1:-all}
 
+bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
+[ -x "$bun" ] || { echo "Reflex needs Bun: curl -fsSL https://bun.sh/install | bash"; exit 1; }
+# Both app-only and daemon-only builds serve the same mobile client.
+echo "Reflex web: building"
+(
+  cd frontend
+  "$bun" install --frozen-lockfile
+  "$bun" run typecheck
+  "$bun" run build
+)
+
 if [ "$mode" != --app ]; then
-  bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
-  [ -x "$bun" ] || { echo "reflexd needs Bun: curl -fsSL https://bun.sh/install | bash"; exit 1; }
   mkdir -p build
   (
     cd daemon

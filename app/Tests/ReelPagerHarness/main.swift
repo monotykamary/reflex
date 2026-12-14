@@ -6,13 +6,14 @@ struct Entry: Identifiable { let id: Int }
 @MainActor
 final class Probe: ObservableObject {
     @Published var position: Int? = 0
+    @Published var entries = (0..<40).map(Entry.init)
     var frames: [Int: CGRect] = [:]
 }
 
 struct TestFeed: View {
     @ObservedObject var probe: Probe
     var body: some View {
-        ReelPager(items: (0..<40).map(Entry.init), width: 460, height: 740, position: $probe.position) { item, nearby in
+        ReelPager(items: probe.entries, width: 460, height: 740, position: $probe.position) { item, nearby in
             if nearby {
                 Color.blue
                     .overlay { Text("Card \(item.id)") }
@@ -68,6 +69,10 @@ func exercise() {
     }
     precondition(movingSamples > 0, "No intermediate frames observed")
     check(4)
+    let update = [Entry(id: 40)] + probe.entries.reversed()
+    probe.entries = stableReels(update, order: probe.entries.map(\.id))
+    check(4)
+    precondition(probe.position == 4 && probe.entries.last?.id == 40)
     probe.position = 39
     check(39)
     print("Reel pager passed initial layout, rapid reversals and last-page jump")

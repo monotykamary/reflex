@@ -15,7 +15,7 @@
 // 4. Hold-and-release key bar: dispatches real discrete keydown/keyup into voxl
 //    for Homerow (⌘⇧Space), modifiers, and arrows when toggled from #tools.
 
-(() => {
+;(() => {
   if (window.__reflexVoxlOverlay) return
   window.__reflexVoxlOverlay = true
 
@@ -29,7 +29,7 @@
   const fineMq = window.matchMedia('(pointer: fine) and (hover: hover)')
   const coarseMq = window.matchMedia('(pointer: coarse)')
   let lastPointerType = ''
-  function isDesktopPosture(pointerType) {
+  function isDesktopPosture(pointerType?: string) {
     const pt = pointerType || lastPointerType
     if (pt === 'touch') return false
     return (fineMq.matches || pt === 'mouse') && window.innerWidth >= 760
@@ -398,7 +398,7 @@
   let lastPhysicalKeyAt = 0
   let pendingTextTapUntil = 0
   let pendingKbdCloseTimer = 0
-  let vvBaselineH = typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight || 0) : 0
+  let vvBaselineH = typeof window !== 'undefined' ? window.visualViewport?.height || window.innerHeight || 0 : 0
   let sawSoftKbdShrink = false
   let swapCmdCtrl = false
   try {
@@ -460,7 +460,10 @@
         if (!ctx) return
         ctx.drawImage(img, 0, 0, w, h)
         const d = ctx.getImageData(0, 0, w, h).data
-        let minX = w, maxX = -1, minY = h, maxY = -1
+        let minX = w,
+          maxX = -1,
+          minY = h,
+          maxY = -1
         const rowW = new Uint16Array(h)
         for (let y = 0; y < h; y++) {
           let cnt = 0
@@ -484,14 +487,16 @@
         }
         const midStart = minY + Math.floor(bh * 0.35)
         const midEnd = minY + Math.ceil(bh * 0.65)
-        let midSum = 0, midN = 0
+        let midSum = 0,
+          midN = 0
         for (let y = midStart; y <= Math.min(maxY, midEnd); y++) {
           midSum += rowW[y]
           midN++
         }
         const midW = midN ? midSum / midN : bw
         const capSpan = Math.max(2, Math.floor(bh * 0.22))
-        let topW = 0, botW = 0
+        let topW = 0,
+          botW = 0
         for (let y = minY; y < Math.min(h, minY + capSpan); y++) topW = Math.max(topW, rowW[y])
         for (let y = Math.max(0, maxY - capSpan + 1); y <= maxY; y++) botW = Math.max(botW, rowW[y])
         const isIBeam = bw / bh <= 0.62 && midW > 0 && midW <= bw * 0.55 && topW >= midW * 1.4 && botW >= midW * 1.4
@@ -545,7 +550,7 @@
   }
 
   function setTouchSoftKeyboard(open, manual = false) {
-    const kbd = document.getElementById('kbd')
+    const kbd = document.getElementById('kbd') as HTMLInputElement
     if (!kbd) return
     clearTimeout(pendingKbdCloseTimer)
     pendingKbdCloseTimer = 0
@@ -593,7 +598,7 @@
   // and would otherwise trigger the Android virtual keyboard & text-input cursor.
   // Physical Bluetooth/USB keyboards still work seamlessly via installExternalKeyboardBridge().
   function installMobileKeyboardGuard() {
-    const kbd = document.getElementById('kbd')
+    const kbd = document.getElementById('kbd') as HTMLInputElement
     if (!kbd) return
     if (!origKbdFocus && typeof kbd.focus === 'function') {
       origKbdFocus = kbd.focus.bind(kbd)
@@ -748,7 +753,7 @@
     const onPhysicalKey = (e) => {
       if (forwardedKeyEvents.has(e) || e.isComposing) return
       const target = e.target
-      const kbd = document.getElementById('kbd')
+      const kbd = document.getElementById('kbd') as HTMLInputElement
       const surface = document.getElementById('surface')
       if (!surface) return
 
@@ -846,7 +851,7 @@
       }
       return
     }
-    const kbd = document.getElementById('kbd')
+    const kbd = document.getElementById('kbd') as HTMLInputElement
     if (kbd) {
       try {
         kbd.focus({preventScroll: true})
@@ -876,12 +881,12 @@
     right: {key: 'ArrowRight', code: 'ArrowRight'},
   }
 
-  const heldKeys = new Set()
+  const heldKeys = new Set<string>()
   const latchedMods = new Set()
   const activePointers = new Map() // pointerId -> {ids: string[], modToggle?: string, downAt: number}
 
   function dispatchVoxlKey(type, def) {
-    const surface = document.getElementById('surface') || document.getElementById('kbd')
+    const surface = document.getElementById('surface') || (document.getElementById('kbd') as HTMLInputElement)
     if (!surface) return
     const ev = new KeyboardEvent(type, {
       key: def.key,
@@ -951,7 +956,7 @@
   document.body.appendChild(holdBar)
 
   function syncHoldBarVisuals() {
-    for (const btn of holdBar.querySelectorAll('.rx-hk[data-hk]')) {
+    for (const btn of holdBar.querySelectorAll<HTMLElement>('.rx-hk[data-hk]')) {
       const id = btn.dataset.hk
       btn.classList.toggle('held', heldKeys.has(id) && !latchedMods.has(id))
       btn.classList.toggle('latched', latchedMods.has(id))
@@ -961,7 +966,7 @@
   let lastModTap = {id: '', at: 0}
   holdBar.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
-    const btn = e.target.closest('.rx-hk')
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('.rx-hk')
     if (!btn) return
     e.preventDefault()
     if (btn.hasAttribute('data-release-all')) {
@@ -1208,8 +1213,10 @@
   // ---------- Camera Passthrough Publisher (Phone / Mac -> Reflex Camera CMIOExtension) ----------
   const camAvailable = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function')
   const CAM_STORE_KEY = 'reflex.camDeviceId'
-  const VIRTUAL_CAM_RE = /\b(obs\s*virtual|virtual\s*cam|reflex\s*camera|camo\b|snap\s*camera|mmhmm|ndi|desk\s*view|epoccam|iriun|manycam|ecamm|loom)\b/i
-  const REAL_CAM_RE = /\b(facetime|built-?in|integrated|isight|macbook|studio\s*display|pro\s*display|continuity|iphone|ipad|logitech|brio|c920|c922|elgato|sony|canon|insta360|razer|webcam|hd\s*camera|usb)\b/i
+  const VIRTUAL_CAM_RE =
+    /\b(obs\s*virtual|virtual\s*cam|reflex\s*camera|camo\b|snap\s*camera|mmhmm|ndi|desk\s*view|epoccam|iriun|manycam|ecamm|loom)\b/i
+  const REAL_CAM_RE =
+    /\b(facetime|built-?in|integrated|isight|macbook|studio\s*display|pro\s*display|continuity|iphone|ipad|logitech|brio|c920|c922|elgato|sony|canon|insta360|razer|webcam|hd\s*camera|usb)\b/i
   const REFLEX_CAM_RE = /\breflex\s*camera\b/i
 
   function rankCameraDevice(dev) {
@@ -1285,7 +1292,7 @@
     const ws = camState.ws
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (kind === 2 && ws.bufferedAmount > 512 * 1024) return
-    const ts = (Math.max(0, Math.round(performance.now() - camState.startAt)) >>> 0)
+    const ts = Math.max(0, Math.round(performance.now() - camState.startAt)) >>> 0
     const out = new Uint8Array(5 + payload.byteLength)
     out[0] = kind
     out[1] = (ts >>> 24) & 0xff
@@ -1396,7 +1403,7 @@
       camState.encoder = null
     }
     if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return false
-    const cfg = {
+    const cfg: VideoEncoderConfig = {
       codec: 'avc1.42001f',
       width: w,
       height: h,
@@ -1564,7 +1571,7 @@
     }
   }
 
-  async function openCameraStream(opts = {}) {
+  async function openCameraStream(opts: {facingMode?: string; deviceId?: string} = {}) {
     const base = {
       width: {ideal: 1280},
       height: {ideal: 720},
@@ -1674,7 +1681,7 @@
         const ws = new WebSocket(camWsUrl())
         ws.binaryType = 'arraybuffer'
         camState.ws = ws
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           const to = setTimeout(() => reject(new Error('Camera relay timed out')), 6000)
           ws.addEventListener(
             'open',
@@ -1903,7 +1910,7 @@
     // allow <select> to open normally and never block touch clicks.
     tools.addEventListener('pointerdown', (e) => {
       e.stopPropagation()
-      const tag = (e.target?.tagName || '').toUpperCase()
+      const tag = ((e.target as HTMLElement)?.tagName || '').toUpperCase()
       if (e.pointerType !== 'touch' && tag !== 'SELECT' && tag !== 'OPTION') e.preventDefault()
     })
 
@@ -1959,7 +1966,7 @@
       }
     }
     window.__reflexNativeKey = (type, key, code, mods) => {
-      const surface = document.getElementById('surface') || document.getElementById('kbd')
+      const surface = document.getElementById('surface') || (document.getElementById('kbd') as HTMLInputElement)
       if (!surface) return
       const ev = new KeyboardEvent(type, {
         key,
@@ -2028,7 +2035,9 @@
   function isDeskTarget(target) {
     if (!target) return false
     if (target.closest?.('#tools, #rx-holdbar, #files, #display-menu')) return false
-    return target.id === 'pad' || target.id === 'surface' || target.id === 'screen' || Boolean(target.closest?.('#surface'))
+    return (
+      target.id === 'pad' || target.id === 'surface' || target.id === 'screen' || Boolean(target.closest?.('#surface'))
+    )
   }
 
   let lastTouchTapHandledAt = -1000
@@ -2167,11 +2176,11 @@
   )
 
   // ---------- Dynamic Honor Magic / Android Desktop Mode Adaptation ----------
-  function syncPostureTools(pointerType) {
+  function syncPostureTools(pointerType?: string) {
     if (pointerType === 'mouse' || pointerType === 'touch') lastPointerType = pointerType
     syncPostureClasses()
     const tools = document.getElementById('tools')
-    const kbd = document.getElementById('kbd')
+    const kbd = document.getElementById('kbd') as HTMLInputElement
     const desktopLike = isDesktopPosture(pointerType)
     if (tools) {
       if (desktopLike) {
@@ -2219,9 +2228,9 @@
         const surface = document.getElementById('surface')
         const onDesk =
           e.target === surface ||
-          e.target?.closest?.('#surface') ||
+          (e.target as HTMLElement)?.closest?.('#surface') ||
           e.target === document.body ||
-          e.target?.id === 'pad'
+          (e.target as HTMLElement)?.id === 'pad'
         if (surface && onDesk) {
           try {
             surface.focus({preventScroll: true})

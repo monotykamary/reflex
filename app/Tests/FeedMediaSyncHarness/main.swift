@@ -130,6 +130,24 @@ Task { @MainActor in
     check(p2 != nil, "second controller loads cleanly without canceling in-flight load")
     check(!ctrl2.isPlaying && (p2?.timeControlStatus == .paused), "in-flight loadTask honors updated autoPlay=false instead of stale true")
 
+    // SwiftUI can deliver the new activation first and queue an end event
+    // for the old player after it has been paused.
+    ctrl2.isCardActive = true
+    ctrl2.play()
+    check(player.timeControlStatus == .paused && ctrl2.isCurrentlyPlaying, "activation stops the prior player first")
+    ctrl.holdCurrentStory = true
+    if let item = player.currentItem {
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        try? await Task.sleep(for: .milliseconds(80))
+    }
+    ctrl.play()
+    check(!ctrl.isCurrentlyPlaying && !storyAdvanced, "stale end and play cannot reclaim playback")
+    ctrl.isCardActive = false
+    check(ctrl2.ownsPlayback, "late deactivation preserves the new owner")
+    ctrl2.isCardActive = false
+    ctrl2.play()
+    check(!ctrl2.isCurrentlyPlaying, "an inactive card stays silent")
+
     ctrl.teardown()
     ctrl2.teardown()
 }

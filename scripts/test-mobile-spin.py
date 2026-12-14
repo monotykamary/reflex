@@ -6,7 +6,6 @@ from playwright.sync_api import sync_playwright
 web = Path(__file__).resolve().parent.parent / 'web'
 app = (web / 'app.js').read_text()
 snippet = app[app.index('  let spinQueued'):app.index('\n  }', app.index('  function glyph(')) + 4]
-snippet += '\n' + app[app.index('  function setHtmlIfChanged'):app.index('  function renderAgentsParts')]
 with sync_playwright() as p:
     engine = os.getenv('BROWSER', 'chromium')
     browser = getattr(p, engine).launch()
@@ -18,12 +17,8 @@ with sync_playwright() as p:
       const times = []
       for (let i = 0; i < 14; i++) {
         const body = document.querySelector('#agentsBody')
-        const previous = body.querySelector('.working i')
-        setHtmlIfChanged(body, glyph('working') + '<span data-agent-title></span>' + Math.floor(i / 2))
-        const title = 'Codex ' + i + ' <progress>'
-        updateAgentTitles(body, [title])
-        if (body.querySelector('span[data-agent-title]').textContent !== title) throw Error('stale title')
-        if (i % 2 && body.querySelector('.working i') !== previous) throw Error('title replaced spinner')
+        // Agent title updates and node identity run in frontend/scripts/smoke.mjs.
+        body.innerHTML = glyph('working')
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         const spin = document.querySelector('.working i').getAnimations()[0]
         times.push([spin.startTime, spin.currentTime])

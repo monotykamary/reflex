@@ -5,3 +5,13 @@ app/.build/
 *.c.tmp
 !integrations/opencode/
 !integrations/opencode/**
+
+frontend/node_modules/
+web/reflex-ui.js
+web/index.html
+web/keyboard.js
+web/app.js
+web/term.js
+web/voxl-audio.js
+web/voxl-overlay.js
+web/optimistic-echo.js
