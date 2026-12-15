@@ -2779,7 +2779,9 @@ html.feed-mode #feedTop {
 
 .feed-stage {
   --header-top: env(safe-area-inset-top);
-  --header-inset: 16px;
+  --control-inset: 16px;
+  --control-edge: 14px;
+  --control-edge-progress: 18.5px;
   --story-gap: 8px;
   --story-height: 2.5px;
   --story-hit-height: 12px;
@@ -2803,13 +2805,13 @@ html.feed-mode #feedTop {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: calc(var(--header-top) + var(--story-gap)) var(--header-inset) 12px;
+  padding: calc(var(--header-top) + var(--control-edge)) var(--control-inset) 12px;
   pointer-events: none;
   transition: opacity 0.24s var(--out), transform 0.2s var(--out);
 }
 
 .feed-stage.has-story-bar .reel-header {
-  transform: translateY(calc(var(--story-gap) + var(--story-height)));
+  transform: translateY(calc(var(--control-edge-progress) - var(--control-edge)));
 }
 
 .reel-header > * {
@@ -3323,7 +3325,7 @@ html.feed-mode #feedTop {
   position: absolute;
   /* Center the visible stroke inside the larger touch target. */
   top: calc(var(--header-top) + var(--story-gap) - var(--media-border) - (var(--story-hit-height) - var(--story-height)) / 2);
-  inset-inline: calc(var(--header-inset) - var(--media-border));
+  inset-inline: calc(var(--control-inset) - var(--media-border));
   z-index: 8;
   display: flex;
   align-items: center;
@@ -3504,9 +3506,12 @@ html.feed-mode #feedTop {
 .feed-stage .reel-tabs,
 .feed-stage .reel-pos,
 .feed-stage .reel-rail,
-.feed-stage .reel-overlay,
 .feed-stage .reel-vbar {
   transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.feed-stage .reel-overlay {
+  transition: opacity 0.22s var(--out), padding-bottom 0.2s var(--out);
 }
 
 .feed-stage.hud-hidden .reel-top-left {
@@ -4056,7 +4061,7 @@ html.feed-mode #feedTop {
   right: 0;
   bottom: 0;
   z-index: 4;
-  padding: 58px 16px calc(14px + env(safe-area-inset-bottom));
+  padding: 58px var(--control-inset) calc(var(--control-edge) + env(safe-area-inset-bottom));
   background: linear-gradient(
     to top,
     rgba(0, 0, 0, 0.98) 0%,
@@ -4072,7 +4077,7 @@ html.feed-mode #feedTop {
 }
 
 .reel-overlay.has-vbar {
-  padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--control-edge-progress) + env(safe-area-inset-bottom));
 }
 
 .reel-overlay > * {
@@ -4196,10 +4201,10 @@ html.feed-mode #feedTop {
   background: var(--raise2);
   color: var(--ink);
 }
-.reel.adaptive .reel-files-wrap::before {
+.reel.adaptive :is(.reel-files-wrap, .reel-table-wrap)::before {
   background: linear-gradient(to right, var(--bg) 14%, color-mix(in srgb, var(--bg) 62%, transparent) 58%, transparent 100%);
 }
-.reel.adaptive .reel-files-wrap::after {
+.reel.adaptive :is(.reel-files-wrap, .reel-table-wrap)::after {
   background: linear-gradient(to left, var(--bg) 14%, color-mix(in srgb, var(--bg) 62%, transparent) 58%, transparent 100%);
 }
 .reel.adaptive .feed-kind.decision {
@@ -4290,11 +4295,11 @@ html.feed-mode #feedTop {
 /* TikTok / Instagram / Facebook Reels-style bottom-edge hairline scrubber */
 .reel-vbar {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: var(--control-inset);
   bottom: env(safe-area-inset-bottom);
   z-index: 6;
-  height: 18px;
+  height: var(--control-edge-progress);
+  padding-bottom: 3px;
   display: flex;
   align-items: flex-end;
   pointer-events: auto;
@@ -4303,7 +4308,7 @@ html.feed-mode #feedTop {
 .reel-vbar-track {
   position: relative;
   width: 100%;
-  height: 3px;
+  height: var(--story-height);
   background: rgba(255, 255, 255, 0.22);
   transition: height 0.14s var(--out), background-color 0.14s var(--out);
 }
@@ -4506,7 +4511,7 @@ html.feed-mode #feedTop {
 .reel-desc .md-list:last-child,
 .reel-desc .md-pre:last-child,
 .reel-desc .md-quote:last-child,
-.reel-desc .md-table-wrap:last-child {
+.reel-desc .reel-table-wrap:last-child {
   margin-bottom: 0;
 }
 
@@ -4570,8 +4575,12 @@ html.feed-mode #feedTop {
   font-size: inherit;
 }
 
+.reel-table-wrap {
+  position: relative;
+  margin-bottom: 8px;
+}
+
 .reel-desc .md-table-wrap {
-  margin: 0 0 8px;
   overflow-x: auto;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -4635,8 +4644,8 @@ html.feed-mode #feedTop {
   max-width: 100%;
 }
 
-.reel-files-wrap::before,
-.reel-files-wrap::after {
+:is(.reel-files-wrap, .reel-table-wrap)::before,
+:is(.reel-files-wrap, .reel-table-wrap)::after {
   content: "";
   position: absolute;
   top: 0;
@@ -4650,25 +4659,25 @@ html.feed-mode #feedTop {
   -webkit-backdrop-filter: blur(2.5px);
 }
 
-.reel-files-wrap::before {
+:is(.reel-files-wrap, .reel-table-wrap)::before {
   left: 0;
   background: linear-gradient(to right, rgba(6, 6, 9, 0.56) 10%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 38%, transparent 100%);
   mask-image: linear-gradient(to right, #000 38%, transparent 100%);
 }
 
-.reel-files-wrap::after {
+:is(.reel-files-wrap, .reel-table-wrap)::after {
   right: 0;
   background: linear-gradient(to left, rgba(6, 6, 9, 0.56) 10%, transparent 100%);
   -webkit-mask-image: linear-gradient(to left, #000 38%, transparent 100%);
   mask-image: linear-gradient(to left, #000 38%, transparent 100%);
 }
 
-.reel-files-wrap.fade-left::before {
+:is(.reel-files-wrap, .reel-table-wrap).fade-left::before {
   opacity: 1;
 }
 
-.reel-files-wrap.fade-right::after {
+:is(.reel-files-wrap, .reel-table-wrap).fade-right::after {
   opacity: 1;
 }
 
@@ -4687,17 +4696,17 @@ html.feed-mode #feedTop {
   max-width: 100%;
 }
 
-.reel-files.fade-left {
+:is(.reel-files, .reel-table-wrap > .md-table-wrap).fade-left {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
 }
 
-.reel-files.fade-right {
+:is(.reel-files, .reel-table-wrap > .md-table-wrap).fade-right {
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
 }
 
-.reel-files.fade-left.fade-right {
+:is(.reel-files, .reel-table-wrap > .md-table-wrap).fade-left.fade-right {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }

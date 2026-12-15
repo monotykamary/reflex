@@ -933,6 +933,7 @@ struct FeedMarkdownView: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            .modifier(TableScrollEdges())
             .padding(.bottom, isLast ? 0 : 8)
 
         case .rule:
@@ -941,5 +942,47 @@ struct FeedMarkdownView: View {
                 .frame(height: 1)
                 .padding(.vertical, 7)
         }
+    }
+}
+
+/// Keep the fade on the viewport so the first and last cells can scroll fully into view.
+private struct TableScrollEdges: ViewModifier {
+    @State private var edges: Edge.Set = []
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Edge.Set.self) { geometry in
+                var hidden: Edge.Set = []
+                if geometry.visibleRect.minX > 1 { hidden.insert(.leading) }
+                if geometry.visibleRect.maxX < geometry.contentSize.width - 1 { hidden.insert(.trailing) }
+                return hidden
+            } action: { _, hidden in
+                edges = hidden
+            }
+            .overlay {
+                HStack(spacing: 0) {
+                    if edges.contains(.leading) { blurEdge(from: .leading, to: .trailing) }
+                    Spacer(minLength: 0)
+                    if edges.contains(.trailing) { blurEdge(from: .trailing, to: .leading) }
+                }
+                .allowsHitTesting(false)
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    if edges.contains(.leading) { gradient(from: .trailing, to: .leading) }
+                    Rectangle()
+                    if edges.contains(.trailing) { gradient(from: .leading, to: .trailing) }
+                }
+            }
+    }
+
+    private func gradient(from: UnitPoint, to: UnitPoint) -> some View {
+        LinearGradient(colors: [.black, .clear], startPoint: from, endPoint: to)
+            .frame(width: 22)
+    }
+
+    private func blurEdge(from: UnitPoint, to: UnitPoint) -> some View {
+        Rectangle().fill(.ultraThinMaterial).frame(width: 22)
+            .mask(gradient(from: from, to: to))
     }
 }

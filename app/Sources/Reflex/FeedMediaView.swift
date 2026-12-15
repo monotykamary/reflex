@@ -639,9 +639,11 @@ final class ReelMediaController: ObservableObject {
 
 // MARK: - Full-Bleed Reels Media Stage (Images + Videos + Audio)
 
-enum ReelHeaderLayout {
+enum ReelLayout {
     static let inset: CGFloat = 16
-    static let gap: CGFloat = 8
+    static let controls: CGFloat = 14
+    static let controlsWithProgress: CGFloat = 18.5
+    static let storyGap: CGFloat = 8
     static let barHeight: CGFloat = 2.5
     static let tapPadding: CGFloat = 4
 }
@@ -712,8 +714,8 @@ struct FeedReelMediaStage: View {
                             imageProgress = 0
                             withAnimation(Motion.micro) { slideIndex = tapped }
                         }
-                        .padding(.top, ReelHeaderLayout.gap - ReelHeaderLayout.tapPadding)
-                        .padding(.horizontal, ReelHeaderLayout.inset)
+                        .padding(.top, ReelLayout.storyGap - ReelLayout.tapPadding)
+                        .padding(.horizontal, ReelLayout.inset)
                         .padding(.bottom, 10)
                         .background {
                             if isCinemaSlide {
@@ -849,8 +851,8 @@ private struct StoryProgressBar: View {
                     }
                     .shadow(color: .black.opacity(onDark ? 0.45 : 0), radius: 2, y: 1)
                 }
-                .frame(height: ReelHeaderLayout.barHeight)
-                .padding(.vertical, ReelHeaderLayout.tapPadding)
+                .frame(height: ReelLayout.barHeight)
+                .padding(.vertical, ReelLayout.tapPadding)
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(i) }
             }
@@ -1150,7 +1152,7 @@ struct ReelScrubBar: View {
         GeometryReader { geo in
             let w = max(1, geo.size.width)
             let fill = w * CGFloat(controller.progress)
-            let barH: CGFloat = active ? 5 : 2.5
+            let barH: CGFloat = active ? 5 : ReelLayout.barHeight
 
             ZStack(alignment: .bottomLeading) {
                 Capsule()
@@ -1168,6 +1170,7 @@ struct ReelScrubBar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, 3)
             .overlay(alignment: .top) {
                 if active {
                     Text(controller.timeLabel)
@@ -1199,7 +1202,7 @@ struct ReelScrubBar: View {
                     }
             )
         }
-        .frame(height: 16)
+        .frame(height: ReelLayout.controlsWithProgress)
         .animation(Motion.micro, value: active)
     }
 }

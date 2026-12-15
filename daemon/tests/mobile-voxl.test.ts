@@ -2198,7 +2198,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(posEl.textContent).toBe('2/2')
   })
 
-  test('web/app.js and web/styles.css keep all sub-tab counts visible and restore For You reading position after exiting or reloading', async () => {
+  test('web/app.js and web/styles.css keep both sub-tab counts visible and restore For You reading position after exiting or reloading', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')
     const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
@@ -2498,9 +2498,9 @@ describe('web client runtime boot smoke tests', () => {
 
     const app1 = await bootInstance()
 
-    // 1. Before entering Resolved, all three tab counts are rendered in the header
+    // 1. Before entering Resolved, the header omits All even when an older server sends it
     expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('For You <span class="cnt">1</span>')
-    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('All <span class="cnt">1</span>')
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).not.toContain('data-feed-subtab="all"')
     expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('Resolved <span class="cnt">3</span>')
 
     // 2. Switch to Resolved and scroll down to p_res2 (2/3, offsetTop 844)
