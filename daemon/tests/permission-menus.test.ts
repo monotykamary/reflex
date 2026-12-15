@@ -104,3 +104,27 @@ esc to cancel                         Gemini 4 Neon · xhigh`
   expect(parse(create).command).toStartWith('create /Users/dev/docs/spec.md')
   expect(parse(create.replace('Yes, allow creation', 'Yes, allow all')).tool).not.toBe('edit')
 })
+
+test('a wrapped AGY +1 -1 Markdown diff keeps the complete text and both counts', () => {
+  const card = `Pending edit
+────────────────────────
+/Users/dev/checkouts/demo-branch/flow-runner/docs/replay-v2-architecture.md  +1 -1
+  1  -  | **0** | Exact identity | Exact anchor +
+        no same-scope visible-label competitor. Incidental page landmark titles
+        do not break globally unique controls. |
+  1  +  | **0** | Exact identity | Exact anchor +
+        no same-scope visible-label competitor. Only single-page landmarks
+        may lose incidental titles before mutations. |
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+  ↑/↓ Navigate · f full diff
+esc to cancel                      Gemini 4 Neon · xhigh`
+  expect(parse(card).truncated).toBe(false)
+  expect(parse(card).command).toContain('may lose incidental titles before mutations.')
+  expect(parse(card.replace('+1 -1', '+2 -1')).truncated).toBe(true)
+  expect(parse(card.replace('        may lose', 'may lose')).truncated).toBe(true)
+  expect(parse(card.replace('        may lose', '        … 7 more lines (f for full diff)\n        may lose')).truncated).toBe(true)
+})

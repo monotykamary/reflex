@@ -580,3 +580,40 @@ export const entries: Entry[] = [
     held: [{against: 'GatePolicy.shouldRetainGateLog (exhaustive)', run: logRetentionHeld, exhaustive: true}],
   },
 ]
+
+const diff = GP.agyDiff
+const wraps = (f: typeof diff) => f.law('Aligned continuations preserve a complete diff',
+  i => [i.header, i.changed, i.countsMatch, i.omitted.not(), i.wrapped, i.aligned], o => o.complete)
+const noGaps = (f: typeof diff) => f.law('Missing lines cannot be supplied by wrapping',
+  i => [i.countsMatch.not().or(i.omitted)], o => o.complete.not())
+const validRows = (f: typeof diff) => f.law('Unattributed continuation rows require review',
+  i => [i.wrapped, i.aligned.not()], o => o.complete.not())
+const review = GP.agyReview
+const noGuess = (f: typeof review) => f.law('Recovery requires a focused edit and a new local file in intent mode',
+  i => [i.focused.not().or(i.choices.not()).or(i.edit.not()).or(i.intent.not()).or(i.local.not()).or(i.newFile.not()).or(i.clipped.not())],
+  o => o.recover.not())
+const concrete = (f: typeof review) => f.law('Concrete commands and edits do not become design questions on startup',
+  i => [i.focused, i.choices, i.run.or(i.edit)], o => o.concrete)
+entries.push({
+  area: 'permission gate',
+  decisions: [wraps(diff), noGaps(diff), validRows(diff),
+    diff.law('A header and changes are mandatory', i => [i.header.not().or(i.changed.not())], o => o.complete.not()),
+    diff.law('Complete numbered diffs need no continuation', i => [i.header, i.changed, i.countsMatch, i.omitted.not(), i.wrapped.not()], o => o.complete)],
+  broken: [
+    {what: 'mistaking every wrap for clipping', decision: wraps(diff.returns(i => ({complete: i.wrapped.not()})))},
+    {what: 'ignoring missing lines', decision: noGaps(diff.returns(i => ({complete: i.header.and(i.changed)})))},
+    {what: 'accepting stray text', decision: validRows(diff.returns(i => ({complete: i.countsMatch})))},
+  ],
+  held: [{against: 'compiled AGY diff evidence', run: () => diff.compare(GP.inspectAgyDiff), exhaustive: true}],
+}, {
+  area: 'permission gate',
+  decisions: [noGuess(review), concrete(review),
+    review.law('Unknown menus retain judgment checks', i => [i.focused.not().or(i.choices.not()).or(i.edit.or(i.run).not())], o => o.concrete.not()),
+    review.law('Recover an identified workspace creation on first sight',
+      i => [i.focused, i.choices, i.edit, i.intent, i.local, i.clipped, i.newFile], o => o.recover)],
+  broken: [
+    {what: 'recovering every clipped edit', decision: noGuess(review.returns(i => ({concrete: i.edit, recover: i.clipped})))},
+    {what: 'treating run command as a design choice', decision: concrete(review.returns(i => ({concrete: i.edit, recover: i.newFile})))},
+  ],
+  held: [{against: 'compiled AGY permission recovery', run: () => review.compare(GP.reviewAgy), exhaustive: true}],
+})

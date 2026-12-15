@@ -42,6 +42,7 @@ import {
   type GateVerdict,
   type PaneGateState,
   showPrompt,
+  reviewAgy,
   shouldRetainGateLog,
   stepPaneGate,
 } from './gate-policy.ts'
@@ -1594,15 +1595,22 @@ export class GateRuntime {
       reflexSent: this.sentHistory.get(a.pane),
     }
 
-    if (a.kind === 'agy' && focusedPermission('agy', a.screen) && analysis.oneTimeYesKey && analysis.rejectKey) {
+    if (a.kind === 'agy') {
       const run = opts[0]?.label === 'Yes, run command' && opts.at(-1)?.label === 'No, cancel' &&
         opts.slice(1, -1).every(o => o.label.startsWith('Yes, and always allow')) &&
         /^Requesting permission for:\s*$/m.test(a.screen) && /^Run this command\?\s*$/m.test(a.screen)
-      req.concreteMenu = run || analysis.tool === 'edit'
-      if (this.cfg.mode === 'intent' && !req.machine && req.truncated && analysis.createTarget &&
-          await newWorkspaceFile(a.cwd, analysis.createTarget)) {
+      const target = analysis.createTarget
+      const dispatch = reviewAgy({
+        focused: focusedPermission('agy', a.screen),
+        choices: !!analysis.oneTimeYesKey && !!analysis.rejectKey,
+        run, edit: analysis.tool === 'edit', intent: this.cfg.mode === 'intent',
+        clipped: req.truncated, local: !req.machine,
+        newFile: !!target && !req.machine && req.truncated && await newWorkspaceFile(a.cwd, target),
+      })
+      req.concreteMenu = dispatch.concrete
+      if (dispatch.recover && target) {
         req.tool = 'write_file'
-        req.command = 'create_file ' + analysis.createTarget
+        req.command = 'create_file ' + target
         req.truncated = false
       }
     }

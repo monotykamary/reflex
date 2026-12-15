@@ -16,6 +16,7 @@ import {
   decideGate,
   decideRawGate,
   HARMLESS_MIN_BP,
+  inspectAgyDiff,
   HIGH_STAKES_MAX_BP,
   JUDGMENT_MAX_BP,
   PERM_MIN_BP,
@@ -547,14 +548,39 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   if (opts.length === 2 && (create || edit)) {
     const verb = create ? 'create' : 'edit'
     const start = before.lastIndexOf(create ? 'Create file' : 'Pending edit')
-    const body = before.slice(start + 1, -1).filter(l => !SOLID_RULE_RE.test(l) && !/^shift\+tab /i.test(l))
-    const header = body.shift() ?? ''
+    // Preserve the gutter until continuations have been attributed. A
+    // wrapped line starts under the previous text, never in the line number
+    // column. Retain all continuation text in the scored command/signature.
+    const raw = ls.slice(0, question).filter(l => l.trim())
+    const rows = raw.slice(start + 1, -1).filter(l => !SOLID_RULE_RE.test(l.trim()) && !/^shift\+tab /i.test(l.trim()))
+    const header = rows.shift()?.trim() ?? ''
     const file = /^(\/.*?)\s+(?:\+(\d+))?\s*(?:-(\d+))?$/.exec(header)
-    const added = body.filter(l => /^\d+\s+\+/.test(l)).length
-    const removed = body.filter(l => /^\d+\s+-/.test(l)).length
-    const truncated = start < 0 || !file || (!added && !removed) ||
-      added !== Number(file[2] ?? 0) || removed !== Number(file[3] ?? 0) ||
-      /…|\.\.\./.test(header) || body.some(l => !/^\d+\b/.test(l) || /…$|\.\.\.$/.test(l))
+    const body: string[] = []
+    let added = 0, removed = 0, gutter = 0
+    let wrapped = false, aligned = true
+    for (const row of rows) {
+      const numbered = /^(\s*\d+\s+)([+-])?(?:\s|$)/.exec(row)
+      if (gutter && row.search(/\S/) >= gutter) {
+        wrapped = true
+        body[body.length - 1] += ' ' + row.trim()
+      } else if (numbered) {
+        gutter = numbered[1]!.length + (numbered[2] ? 2 : 0)
+        if (numbered[2] === '+') added++
+        if (numbered[2] === '-') removed++
+        body.push(row.trim())
+      } else {
+        wrapped = true
+        aligned = false
+        body.push(row.trim())
+      }
+    }
+    const truncated = !inspectAgyDiff({
+      header: start >= 0 && !!file && !/…|\.\.\./.test(header),
+      changed: added + removed > 0,
+      countsMatch: added === Number(file?.[2] ?? 0) && removed === Number(file?.[3] ?? 0),
+      wrapped, aligned,
+      omitted: rows.some(l => /(?:…|\.\.\.)\s*$|^\s*(?:…|\.\.\.)?\s*\d+ more lines?\b/i.test(l)),
+    }).complete
     const command = start < 0 ? verb + ' (preview clipped)' : [verb + ' ' + (file?.[1] ?? header), ...body].join('\n')
     const target = file?.[1] ?? header
     const createTarget = create && start >= 0 && added && !removed && /^\/[^\n]+\.\w+$/.test(target) &&
