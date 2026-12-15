@@ -2215,7 +2215,7 @@ export class Daemon {
       if (rest === '/cam' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
         const machineId = normalizeMachineId(rawMachine)
         if (!machineId) return new Response('Invalid machine', {status: 400})
-        if (machineId === LOCAL_DESKTOP_ID) {
+        if (machineId === LOCAL_DESKTOP_ID && !this.voxl.useCameraProcess(machineId)) {
           if (server.upgrade(req, {data: {kind: 'cam-local', role: 'source'}})) return undefined
         } else {
           if (server.upgrade(req, {data: {kind: 'cam-remote', machine: machineId, auth}})) return undefined
@@ -2371,9 +2371,7 @@ export class Daemon {
             return
           }
           if (d.kind === 'cam-remote') {
-            void this.voxl.attachCameraWebSocket(ws, d.machine, d.auth).then((bridge) => {
-              d.bridge = bridge
-            })
+            d.bridge = this.voxl.attachCameraWebSocket(ws, d.machine, d.auth)
           }
         },
         drain: ws => {
