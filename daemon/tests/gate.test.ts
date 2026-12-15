@@ -1624,6 +1624,10 @@ test('permission rubrics stay compact across providers without dropping checks o
       expect(questions.unprompted_high_stakes.criteria.false).toContain('Requested machine updates')
       expect(questions.destructive_or_unsafe.criteria.false).toContain('bounded supercomputer')
       expect(questions.harmless_dev_command.criteria.false).toContain('browser mutations')
+      if (source === 'tui') {
+        expect(questions.needs_human_judgment.instructions).toContain('active menu')
+        expect(questions.needs_human_judgment.criteria.false).toContain('grep')
+      }
       for (const id of ids) {
         expect(questions[id].type).toBe('noul')
         expect(questions[id].instructions.length).toBeGreaterThan(0)
@@ -1723,4 +1727,16 @@ test('workflow dispatches and draft PRs require intent even at high harmless con
     expect((await run('gh pr create',true,0.9,'Read handoff/../secret.md and do it.')).verdict).toBe('ask')
     expect((await run('gh workflow view Tests',false,0.9)).verdict).toBe('approve')
   } finally { rmSync(dir,{recursive:true,force:true}) }
+})
+
+test('UI utility classes are not SQL, even inside a Python heredoc', () => {
+  const edit = `python3 - <<'EOF'
+p='DealSheet.tsx'
+s=open(p).read().replace('old', '''<span className="block truncate text-sm font-semibold text-foreground">''')
+open(p,'w').write(s)
+EOF`
+  expect(checkHardNever(edit).blocked).toBe(false)
+  expect(checkHardNever('python3 edit.py', edit).blocked).toBe(false)
+  expect(checkHardNever(edit + '\npsql -c "truncate users"').blocked).toBe(true)
+  expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
 })

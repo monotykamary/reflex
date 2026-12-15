@@ -324,13 +324,13 @@ export function stabilizeBlockedAgent(
 
   if (Core.isBlocked(cur.status)) {
     if (prev.seq !== cur.seq && (!curSig || sameBlockedPrompt(prev.screen, prevOpts, cur.screen, curOpts))) {
-      return {agent: {...cur, seq: prev.seq}, heldWorkingBlip: false}
+      return {agent: {...cur, sourceSeq: cur.sourceSeq ?? cur.seq, seq: prev.seq}, heldWorkingBlip: false}
     }
     return {agent: cur, heldWorkingBlip: false}
   }
 
   if (cur.status === 'working' && !recentlyActed && !blipHoldExpired && curSig && sameBlockedPrompt(prev.screen, prevOpts, cur.screen, curOpts)) {
-    return {agent: {...cur, status: 'blocked', seq: prev.seq}, heldWorkingBlip: true}
+    return {agent: {...cur, status: 'blocked', sourceSeq: cur.sourceSeq ?? cur.seq, seq: prev.seq}, heldWorkingBlip: true}
   }
   return {agent: cur, heldWorkingBlip: false}
 }
@@ -1088,7 +1088,7 @@ export class Daemon {
         // owns input. Only a live, focused menu can override that status.
         if (working && a.kind === 'agy' && r.ok && Core.arrowFolderAccess(screen, a.pane, a.kind))
           return {...a, status: 'blocked' as const, blockKind: 'question', screen}
-        if (working && r.ok && focusedPermission(a.kind, screen) &&
+        if (r.ok && focusedPermission(a.kind, screen) &&
             analyzeScreenPrompt(screen, Core.options(screen, a.pane)).isPermissionPrompt)
           return {...a, status: 'blocked' as const, blockKind: 'permission', screen}
         return {...a, screen}

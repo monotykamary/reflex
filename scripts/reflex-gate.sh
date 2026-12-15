@@ -761,6 +761,15 @@ def summarize_claude_tool(name, ti):
 
 req = None
 hook_event = ""
+def agy_string(value):
+    # AGY serializes some tool arguments as JSON strings.
+    if isinstance(value, str) and value.startswith(chr(34)) and value.endswith(chr(34)):
+        try:
+            return json.loads(value)
+        except ValueError:
+            pass
+    return value
+
 if harness == "agy":
     tc = data.get("toolCall") or data.get("tool_call") or {}
     name = str(tc.get("name") or "").lower().replace("cortex_step_type_", "")
@@ -795,12 +804,21 @@ if harness == "agy":
         }
     elif name in ("read_file", "view_file", "write_file", "edit_file"):
         target = args.get("Path") or args.get("path") or args.get("AbsolutePath") or args.get("TargetFile") or ""
+        target = agy_string(target)
         if not isinstance(target, str) or not target.strip():
             sys.exit(0)
         ws = data.get("workspacePaths") or data.get("workspace_paths") or []
         roots = [*(ws if isinstance(ws, list) else []), data.get("artifactDirectoryPath") or data.get("artifact_directory_path") or "", data.get("cwd") or "", "/tmp", "/private/tmp"]
-        if path_within(target, roots):
+        # Reads stay free. AGY also asks for workspace writes, often
+        # clipping the path and most of the diff before the TUI sees it.
+        # Score the structured operation and target just like other file
+        # hooks. Keep source text out of permission logs.
+        writing = name in ("write_file", "edit_file")
+        if not writing and path_within(target, roots):
             sys.exit(0)
+        operation = name
+        if name == "write_file" and os.path.isabs(target):
+            operation = "overwrite_file" if os.path.lexists(target) else "create_file"
         req = {
             "harness": "agy",
             "hookEvent": hook_event,
@@ -814,7 +832,7 @@ if harness == "agy":
             "transcriptPath": data.get("transcriptPath") or data.get("transcript_path") or "",
             "lastUserInput": data.get("lastUserInput") or data.get("last_user_input") or "",
             "tool": name,
-            "command": f"{name} {target.strip()}",
+            "command": f"{operation} {target}",
             "reason": args.get("toolSummary") or args.get("tool_summary") or "",
             "sandboxed": False,
             "preOnly": pre_only,

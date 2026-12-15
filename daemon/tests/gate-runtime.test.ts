@@ -1334,7 +1334,10 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
         }),
       )
       expect(rootHookBody.ok).toBe(true)
-      if (rootHookBody.ok) await rt.handleHook(rootHookBody.v)
+      const rootResp = JSON.parse(rootHookBody.ok ? await rt.handleHook(rootHookBody.v) : '{}')
+      expect(rootResp.decision).toBe('allow')
+      expect(jevCalls).toBe(1)
+      jevCalls = 0
 
       // Subagent PreToolUse approves via rootSession without clobbering root pane state.
       const subHookBody = Js.read(
@@ -1569,7 +1572,11 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
   const local: Agent = {pane: 't1', name: 'a', kind: 'claude', status: 'blocked', cwd: dir,
     title: '', seq: 42, session: 's', parent: '', profile: '',
     screen: 'Would you like to run the following command?\n\n$ bun test\n\n› 1. Yes, proceed (y)\n  2. No, cancel (esc)'}
-  const remote = {...local, pane: 'mini/t1'}
+  // The owner saw the same prompt before a status bump. The Air joined later.
+  const remote = {...local, pane: 'mini/t1', seq: 43}
+  const stabilized = stabilizeBlockedAgent(local, {...local, seq: 43}, false, false)
+  expect(stabilized.agent.seq).toBe(42)
+  Object.assign(local, stabilized.agent)
   const host = {
     home: dir, data: dir, agents: () => [local], callJev: okJev({}),
     press: async () => false, type: async () => false, prompt: async () => false,
@@ -1613,6 +1620,7 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
     mirror.maskForUi([remote])
     expect(mirror.queryLog().events).toHaveLength(1)
     expect(mirror.queryLog().events[0]).toMatchObject({pane: 'mini/t1', source: 'prompt', verdict: 'ask'})
+    expect(mirror.maskForUi([{...remote, seq: 44}])[0]?.status).toBe('working')
     remote.screen = remote.screen.replace('bun test', 'git push')
     expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
     const prose = {...local, screen: 'Older question?\nPlan\n1. First\n2. Second'}
@@ -1652,5 +1660,40 @@ test('live edits go through the guard once, clipped edits and color-only control
     expect(presses).toEqual(['t1/1'])
     expect(rt.maskForUi(live).map(a => a.status)).toEqual(['working', 'blocked', 'blocked'])
     expect(rt.queryLog().events).toHaveLength(3)
+  } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('cold start reconciles live AGY work once and surfaces unresolved writes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-backfill-'))
+  const presses: string[] = []
+  const create = (pane: string, target: string): Agent => ({
+    pane, name: '', kind: 'agy', status: 'blocked', cwd: dir, title: '', seq: 1,
+    session: '', parent: '', profile: 'mono', screen: [
+      'Create file', '────────────────────────', target, '1  +  /**', '… 320 more lines (f for full diff)',
+      'Allow creation of this file?', '> 1. Yes, allow creation', '  2. No, deny creation',
+      '↑/↓ Navigate · f full diff', 'esc to cancel    Gemini 4 Neon',
+    ].join('\n'),
+  })
+  writeFileSync(join(dir, 'existing.ts'), 'keep me')
+  const live = [create('t1', join(dir, 'new.ts')), create('t2', join(dir, 'existing.ts')),
+    create('t3', '/outside/file.ts'), create('t4', join(dir, '.env.ts'))]
+  live.push({...live[0]!, pane: 't5', screen: [
+    'Command', 'Requesting permission for:', '  reflex feed --peek', 'Run this command?',
+    '> 1. Yes, run command', "  2. Yes, and always allow commands that start with 'reflex'",
+    '  3. No, cancel', '↑/↓ Navigate · tab Amend', 'esc to cancel    Gemini 4 Neon',
+  ].join('\n')})
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => live,
+    callJev: okJev({harmless_dev_command: 0.99, destructive_or_unsafe: 0.01, unprompted_high_stakes: 0.01}),
+    press: async pane => { presses.push(pane); return true }, type: async () => true, prompt: async () => true,
+    postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent'})
+  try {
+    rt.onPolled(live)
+    await Host.sleep(100)
+    rt.onPolled(live)
+    await Host.sleep(30)
+    expect(presses.sort()).toEqual(['t1', 't5'])
+    expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3', 't4'])
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })
