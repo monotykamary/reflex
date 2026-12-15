@@ -31,8 +31,8 @@ class ScanActivity : ComponentActivity() {
         }
     }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         preview = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
         val size = minOf(resources.displayMetrics.widthPixels-dp(48),dp(420))
         val frame = FrameLayout(this).apply {

@@ -4,7 +4,6 @@ import android.Manifest.permission.*
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager.PERMISSION_GRANTED
-import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.*
@@ -45,7 +44,7 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             val code = MirrorService.code
-            if (code != observed || MirrorService.joined) {
+            if (code != observed || (session != null && MirrorService.joined)) {
                 observed = code
                 session?.dismiss()
                 session = null
@@ -85,7 +84,7 @@ class MainActivity : Activity() {
             }
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 if (!req.isForMainFrame) return false
-                if (req.url.toString() == "reflex-app://phone") {
+                if (req.url.scheme == "reflex-app" && req.url.host == "phone") {
                     if (req.hasGesture() && trusted(Uri.parse(view.url ?: ""))) menu()
                     return true
                 }
