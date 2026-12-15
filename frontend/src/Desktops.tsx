@@ -1,4 +1,5 @@
 interface Machine {
+  cua?: {id: string; state: 'pending' | 'active' | 'paused'; controller: string; existingProfile: boolean; observe: boolean; tool: string; busy: boolean}
   id: string
   name?: string
   host?: string
@@ -134,6 +135,22 @@ function MachineCard({d}: {d: Machine}) {
         )}
       </div>
       <Issue d={d} />
+      {d.cua && (
+        <section>
+          <strong>{d.cua.controller} · {d.cua.busy ? 'running' : d.cua.state} · {d.cua.tool}</strong>
+          {d.cua.existingProfile && <p><strong>Includes signed-in Chromium profile</strong></p>}
+          <p>{d.cua.observe ? 'Screen reads only' : 'Full desktop access'} · expires after 5 min idle</p>
+          <div className="dcard-actions">
+            <button type="button" className="btn primary" data-cua-machine={d.id} data-cua-id={d.cua.id}
+              data-cua-action={{pending: 'approve', active: 'pause', paused: 'resume'}[d.cua.state]}>
+              {{pending: d.cua.observe ? 'Allow viewing' : d.cua.existingProfile ? 'Allow control + profile' : 'Allow control', active: 'Take over', paused: 'Resume'}[d.cua.state]}
+            </button>
+            <button type="button" className="btn" data-cua-machine={d.id} data-cua-id={d.cua.id} data-cua-action="stop">
+              {d.cua.state === 'pending' ? 'Deny' : 'Stop'}
+            </button>
+          </div>
+        </section>
+      )}
       <div className="dcard-actions">
         <button
           type="button"

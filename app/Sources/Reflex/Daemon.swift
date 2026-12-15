@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import Darwin
 import Foundation
 
@@ -12,6 +14,7 @@ final class Daemon: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var portInUse = false
     private var process: Process?
+    private let computerUse = ComputerUseHost()
     private var stopping = false
     private var restarts = 0
     private var portSwitches = 0
@@ -231,7 +234,10 @@ final class Daemon: ObservableObject {
         ensureFreePort()
         let p = Process()
         p.executableURL = Daemon.binary
-        p.environment = environment()
+        var env = environment()
+        env["REFLEX_CUA_DIR"] = computerUse.start()
+        env["REFLEX_CUA_SCRIPTS"] = Daemon.resources.appendingPathComponent("scripts").path
+        p.environment = env
         p.currentDirectoryURL = Settings.supportDir
         let log = Daemon.logURL
         if !FileManager.default.fileExists(atPath: log.path) {
@@ -256,11 +262,13 @@ final class Daemon: ObservableObject {
             portInUse = false
             lastError = nil
         } catch {
+            computerUse.stop()
             lastError = "could not start reflexd: \(error.localizedDescription)"
         }
     }
 
     private func exited(_ status: Int32) {
+        computerUse.stop()
         process = nil
         running = false
         guard !stopping else { return }
@@ -284,6 +292,7 @@ final class Daemon: ObservableObject {
 
     func stop() {
         stopping = true
+        computerUse.stop()
         process?.terminate()
         process = nil
         running = false
@@ -330,5 +339,100 @@ enum Diag {
         h.seekToEndOfFile()
         h.write(Data(line.utf8))
         try? h.close()
+    }
+}
+
+// TCC attributes the driver to its signed GUI parent. reflexd owns approval
+// and signals the lifetime of a single local session via a private directory.
+@MainActor
+private final class ComputerUseHost {
+    private var directory: URL?
+    private var indicator: NSStatusItem?
+    private var watcher: DispatchSourceFileSystemObject?
+    private var child: Process?
+    private var current: String?
+
+    func start() -> String? {
+        stop()
+        let root = URL(fileURLWithPath: "/tmp/rx-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                     attributes: [.posixPermissions: 0o700])
+        } catch { return nil }
+        directory = root
+        let fd = Darwin.open(root.path, O_EVTONLY)
+        guard fd >= 0 else { stop(); return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        source.setCancelHandler { Darwin.close(fd) }
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        watcher = source
+        source.resume()
+        return root.path
+    }
+
+    private func update() {
+        guard let dir = directory else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let states = ["active", "pending", "paused"].filter { state in files.contains { $0.hasSuffix("." + state) } }
+        if let state = states.first {
+            if indicator == nil {
+                indicator = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                indicator?.button?.target = AppDelegate.current
+                indicator?.button?.action = #selector(AppDelegate.showDesktops)
+            }
+            indicator?.button?.title = state == "active" ? "● Control" : state == "pending" ? "Review control" : "Control paused"
+            indicator?.button?.toolTip = "Review computer use in Reflex Desktops"
+        } else { clearIndicator() }
+        let keys = files.filter { $0.hasSuffix(".request") }.map { String($0.dropLast(8)) }
+        let key = keys.count == 1 ? keys.first : nil
+        guard key != current else { return }
+        terminate()
+        guard let key else { return }
+        let profile = key.hasSuffix(".profile")
+        let uuid = profile ? String(key.dropLast(8)) : key
+        guard UUID(uuidString: uuid) != nil else { return }
+        current = key
+        let base = dir.appendingPathComponent(uuid).path
+        let p = Process()
+        p.executableURL = Daemon.resources.appendingPathComponent("cua-driver")
+        p.arguments = ["serve", "--embedded", "--socket", base + ".sock", "--pid-file", base + ".pid",
+                       "--permission-mode", "standard", "--no-automation-prompts"]
+        if profile { p.arguments = (p.arguments ?? []) + ["--grant", "existing-profile"] }
+        var env = ProcessInfo.processInfo.environment.filter { ["HOME","USER","PATH","LANG","TMPDIR"].contains($0.key) }
+        env["DO_NOT_TRACK"] = "1"
+        env["CUA_DRIVER_EMBEDDED"] = "1"
+        env["CUA_DRIVER_HOST_BUNDLE_ID"] = Bundle.main.bundleIdentifier
+        env["CUA_DRIVER_RS_HOME"] = dir.path
+        p.environment = env
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), (try? p.run()) != nil else {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(key + ".request.error").path, contents: nil)
+            return
+        }
+        child = p
+    }
+
+    private func terminate() {
+        if let child, child.isRunning { child.terminate() }
+        child = nil
+        current = nil
+    }
+
+    private func clearIndicator() {
+        if let indicator { NSStatusBar.system.removeStatusItem(indicator) }
+        indicator = nil
+    }
+
+    func stop() {
+        clearIndicator()
+        watcher?.cancel()
+        watcher = nil
+        terminate()
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+        directory = nil
     }
 }

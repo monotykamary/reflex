@@ -1711,13 +1711,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (!opened) location.href = url
   }
 
-  async function startDesktop(machine, {readOnly = false} = {}) {
+  async function startDesktop(machine, {readOnly = false, takeover = ''} = {}) {
     // Pre-open the tab synchronously inside the click gesture so Safari /
     // Chromium never block a direct cross-host URL as a popup after await.
     const tabWin = window.open('about:blank', '_blank')
     startingMachines.add(machine)
     render()
     try {
+      if (takeover) {
+        const result = await api('/api/desktops/control', {machine, id: takeover, action: 'pause'})
+        if (!result.ok) throw new Error(result.error || 'Could not pause automation')
+      }
       // Direct-first for remote launches: hit the remote Mac's own Tailscale
       // HTTPS Reflex endpoint directly (zero SSH tunnel, survives this hub
       // Mac sleeping) whenever it's running Reflex over Tailscale.
@@ -6306,6 +6310,16 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     // Desktops (Voxl) actions
     if (target.closest<HTMLElement>('[data-refresh-desktops]')) {
       void refreshDesktops()
+      return
+    }
+    const control = target.closest<HTMLElement>('[data-cua-action]')
+    if (control) {
+      const {cuaMachine: machine, cuaId: id, cuaAction: action} = control.dataset
+      if (!machine || !id || !action) return
+      if (action === 'pause') void startDesktop(machine, {takeover: id})
+      else void api('/api/desktops/control', {machine, id, action}).then(res => {
+        if (!res.ok) toast(res.error || 'Control state changed', {bad: true})
+      }).catch(() => toast('Desktop unavailable', {bad: true})).finally(() => refreshDesktops(true))
       return
     }
     const streamBtn = target.closest<HTMLElement>('[data-stream]')

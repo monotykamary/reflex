@@ -15,3 +15,7 @@ web/term.js
 web/voxl-audio.js
 web/voxl-overlay.js
 web/optimistic-echo.js
+
+workflow/node_modules/
+workflow/libs.json
+workflow/admission.generated.ts

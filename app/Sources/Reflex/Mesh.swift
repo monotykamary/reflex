@@ -124,6 +124,9 @@ final class Bus {
             let up = CoreMachines.known.filter { $0.state == "connected" }.map(\.name)
             let list = (["here (\(Host.current().localizedName ?? "this Mac"), where Reflex runs)"] + up.map { $0 + (Boat.made($0) ? " (\(($0.hasPrefix("lane-") ? "instabox lane" : Sandbox.of($0)?.noun) ?? "sandbox"))" : "") })
             await Boat.reply(m, r.id, ok: true, message: "Machines Reflex reaches:", output: list.joined(separator: "\n"))
+        case "cua":
+            guard r.id.count == 32, r.id.allSatisfy({ $0.isHexDigit }) else { return }
+            Task { _ = try? await Boat.reflex(["_cuaBus", m, r.id], timeout: 310) }
         case "gate_log":
             // Read-only permission log access for agents on remote machines (`reflex permissions [deferred|state]`).
             var args = r.paths ?? []

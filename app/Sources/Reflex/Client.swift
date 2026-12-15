@@ -229,7 +229,23 @@ struct Client {
         await post("/api/gate/veto", ["pane": pane])
     }
 
+    struct ComputerUse: Decodable, Equatable {
+        var id: String
+        var controller: String
+        var existingProfile: Bool
+        var observe: Bool
+        var state: String
+        var tool: String
+        var busy: Bool
+    }
+
+    func desktopControl(_ machine: String, id: String, action: String) async -> Bool {
+        let body = ["machine": machine, "id": id, "action": action]
+        return (try? await post("/api/desktops/control", body, as: OkReply.self))?.ok ?? false
+    }
+
     struct DesktopInfo: Decodable, Identifiable, Equatable {
+        var cua: ComputerUse?
         var id: String
         var name: String
         var local: Bool

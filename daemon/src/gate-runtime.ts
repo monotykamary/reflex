@@ -81,6 +81,7 @@ export type GateLogFilter = {
 }
 
 export type GateHost = {
+  onVeto?: (pane: string) => void
   home: string
   data: string
   agents: () => Agent[]
@@ -336,6 +337,19 @@ export class GateRuntime {
     return {...this.cfg}
   }
 
+  allowComputerUse(pane: string) {
+    return !pane || !this.paneState(pane).vetoed
+  }
+
+  auditComputerUse(pane: string, machine: string, tool: string, verdict: 'approve' | 'ask' | 'defer') {
+    const at = Date.now()
+    this.recordEvent({
+      id: `${at}-${++this.eventSeq}`, at, pane, session: this.cachedSessionForPane(pane), cwd: '', harness: 'reflex',
+      source: 'prompt', verdict, rawVerdict: verdict, shadow: false, away: this.isAway(),
+      command: `reflex cua --on ${machine} ${tool}`, reason: 'Desktop control',
+    })
+  }
+
   cachedSessionForPane(pane: string): string {
     return pane ? this.paneHookCtx.get(pane)?.session ?? '' : ''
   }
@@ -404,6 +418,7 @@ export class GateRuntime {
 
   // User vetoed an auto-approval (cancelled pending or clicked No): silence gate on this pane until next turn.
   noteUserVeto(pane: string) {
+    if (pane) this.host.onVeto?.(pane)
     if (!pane) return
     const timer = this.pendingTimers.get(pane)
     if (timer) {

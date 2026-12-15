@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target":"ES2022", "module":"Preserve", "moduleResolution":"bundler",
+    "types":["bun"], "resolveJsonModule":true, "allowImportingTsExtensions":true,
+    "strict":true, "noEmit":true, "skipLibCheck":true
+  },
+  "include":["cli.ts","build.ts","examples/guard.ts"]
+}
