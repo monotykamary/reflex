@@ -1077,15 +1077,21 @@ export class Daemon {
   }
 
   async screens(cur: Agent[], prev: Agent[], skipMachines: ReadonlySet<string> = new Set()): Promise<Agent[]> {
-    // Probe starting and working Codex panes concurrently so a remote read doesn't
+    // Probe startup panes and working Codex and agy panes concurrently so a remote read doesn't
     // add a round trip per session to every reconciliation poll.
     return Promise.all(cur.map(async (a) => {
       const m = Herdr.machine(a.pane)
       if (m && skipMachines.has(m)) return a
       const p = Core.findAgent(prev, a.pane)
-      if (Core.probesStartup(a) || (a.kind === 'codex' && Core.isWorking(a.status))) {
+      const workingAgy = a.kind === 'agy' && Core.isWorking(a.status)
+      if (Core.probesStartup(a) || workingAgy || (a.kind === 'codex' && Core.isWorking(a.status))) {
         const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'visible', 0)
-        return {...a, screen: textOr(r, p?.status === a.status ? p.screen : '')}
+        const screen = textOr(r, p?.status === a.status ? p.screen : '')
+        // Antigravity can report working while the workspace trust menu still
+        // owns input. Only a live, focused menu can override that status.
+        if (workingAgy && r.ok && Core.arrowFolderAccess(screen, a.pane, a.kind))
+          return {...a, status: 'blocked' as const, blockKind: 'question', screen}
+        return {...a, screen}
       }
       if (!wantsScreen(p, a)) return a
       const detect = a.status === 'blocked' || (p !== undefined && Core.isBlocked(p.status) && a.status === 'working')
