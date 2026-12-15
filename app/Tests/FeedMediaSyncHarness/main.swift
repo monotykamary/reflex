@@ -59,6 +59,29 @@ group.enter()
 Task { @MainActor in
     defer { group.leave() }
 
+    // AVKit controls are first responders. Escape must arrive before a
+    // focused view has an opportunity to swallow it.
+    _ = NSApplication.shared
+    final class Consumer: NSView {
+        override var acceptsFirstResponder: Bool { true }
+        var received: [UInt16] = []
+        override func keyDown(with event: NSEvent) { received.append(event.keyCode) }
+    }
+    let window = FullscreenMediaWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 80),
+                                       styleMask: .borderless, backing: .buffered, defer: false)
+    let view = Consumer()
+    window.contentView = view
+    check(window.makeFirstResponder(view), "focused playback control")
+    var exits = 0
+    window.onEscape = { exits += 1 }
+    for (key, chars) in [(UInt16(53), "\u{1b}"), (0, "a")] {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                windowNumber: window.windowNumber, context: nil, characters: chars,
+                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: key)!
+        window.sendEvent(e)
+    }
+    check(exits == 1 && view.received == [0], "Escape dismisses fullscreen once and other keys reach the focused control")
+
     // 1. Load the video via ReelMediaController (same path as FeedReelMediaStage)
     let ctrl = ReelMediaController()
     ctrl.isCardActive = true
