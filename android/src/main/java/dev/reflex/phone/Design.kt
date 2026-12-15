@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.*
-import android.os.Build
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.widget.*
