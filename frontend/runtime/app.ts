@@ -3322,7 +3322,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const alignAgain = () => {
       if (activeTab !== 'feed' || isActiveFeedVideoFullscreen() || !feedScrollRestoreUntil) return
       const liveTrack = $('shell')?.querySelector?.('#feedTrack')
-      if (!liveTrack) return
+      if (liveTrack !== track) return
       if (feedActiveReelId === wantedId) alignTrackToActiveReel(liveTrack)
     }
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(alignAgain)
@@ -3398,7 +3398,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const restoreLater = () => {
         if (activeTab !== 'feed' || isActiveFeedVideoFullscreen()) return
         const liveTrack = $('shell')?.querySelector?.('#feedTrack')
-        if (!liveTrack) return
+        if (liveTrack !== track || !feedFullscreenGraceUntil) return
         if (saved?.reelId) feedActiveReelId = saved.reelId
         pauseAllFeedMediaExcept(liveTrack, targetVid)
         alignTrackToActiveReel(liveTrack)
@@ -3454,8 +3454,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function handleFeedFullscreenChange() {
+    if (!feedMounted || activeTab !== 'feed') return
     const fsVid = getNativeFullscreenVideo()
-    if (fsVid) {
+    if (fsVid && fsVid.isConnected !== false) {
       const prevWasPlaying = feedFullscreen?.vid === fsVid ? feedFullscreen.wasPlaying : !fsVid.paused
       lockFeedVideoFullscreen(fsVid, fsVid.closest?.('.reel'), undefined, true)
       if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
@@ -3779,13 +3780,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       })
       vid.addEventListener('pause', syncPlayBadge)
       vid.addEventListener('webkitbeginfullscreen', () => {
+        // WebKit can deliver the old player's event after the feed has closed.
+        if (!feedMounted || activeTab !== 'feed' || vid.isConnected === false) return
         const prevWasPlaying = feedFullscreen?.vid === vid ? feedFullscreen.wasPlaying : !vid.paused
         lockFeedVideoFullscreen(vid, reel, Number(slide?.dataset?.slideIdx ?? 0), true)
         if (feedFullscreen) feedFullscreen.wasPlaying = prevWasPlaying
         if (prevWasPlaying && vid.paused) playback.play(vid)
       })
       vid.addEventListener('webkitendfullscreen', () => {
-        if (feedFullscreen?.vid === vid || feedFullscreen) {
+        if (feedFullscreen?.vid === vid) {
           onFeedVideoFullscreenExited(vid)
         }
       })
