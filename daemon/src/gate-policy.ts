@@ -210,3 +210,27 @@ export function gateLogPriority(activeSession: boolean, verdict: GateVerdict, ra
 export function needsPermissionAudit(visible: boolean, reminder: boolean, covered: boolean): boolean {
   return (visible || reminder) && !covered
 }
+
+// AGY counts logical diff lines, not physical terminal rows. A continuation
+// never supplies a missing addition/removal or repairs an omitted chunk.
+export const agyDiff = fun('AGY diff evidence')
+  .inputs({header: bool, changed: bool, countsMatch: bool, wrapped: bool, aligned: bool, omitted: bool})
+  .returns(i => ({
+    complete: i.header.and(i.changed).and(i.countsMatch).and(i.omitted.not())
+      .and(i.wrapped.not().or(i.aligned)),
+  }))
+export const inspectAgyDiff = agyDiff.compiled()
+
+// The same dispatch rule applies to the first snapshot and subsequent polls.
+// Only a concrete menu can omit the design question. The action still needs
+// its ordinary risk and scope evaluation.
+export const agyReview = fun('AGY live permission recovery')
+  .inputs({focused: bool, choices: bool, run: bool, edit: bool, intent: bool, clipped: bool, local: bool, newFile: bool})
+  .returns(i => {
+    const concrete = i.focused.and(i.choices).and(i.run.or(i.edit))
+    return {
+      concrete,
+      recover: concrete.and(i.edit).and(i.intent).and(i.clipped).and(i.local).and(i.newFile),
+    }
+  })
+export const reviewAgy = agyReview.compiled()
