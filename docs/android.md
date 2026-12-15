@@ -1,6 +1,6 @@
 # Reflex for Android
 
-Install the signed **Reflex-Android-Control.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.241) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
+Install the signed **Reflex-Android-Control.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.242) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
 
 The APK includes the mobile workspace, screen sharing, playback audio and remote control. Install it over either previous edition to keep your pairing. Remote input stays off until you grant Accessibility access and choose **Allow remote control** for a share. Keep Google Play Protect enabled.
 
@@ -10,7 +10,8 @@ The APK includes the mobile workspace, screen sharing, playback audio and remote
 2. On the Mac, open **Desktops → Pair QR**. Open Reflex on Android, tap **Scan QR code**, and point the camera at the code. You can also open a QR image or paste the HTTPS pairing link. Confirm that the displayed Tailscale hostname belongs to your Mac. Pairing grants access to your Reflex sessions. The app remembers your Mac after a successful exchange. The one-time code expires after ten minutes. If the session is revoked, the app data is cleared or the Mac’s address changes, pair again.
 3. Open **Settings → Android → Manage → Share screen** in the mobile workspace. You can also press Back at the app root to open the phone menu. Choose your options and approve Android’s capture prompt for each new session.
 4. On the Mac, open **Desktops → Android**. In Reflex web, use **Desktops → View Android phone**. Type or paste the two groups of four digits shown on the phone within two minutes. Use an up-to-date Chromium browser with WebCodecs.
-5. To finish, click **Disconnect**, choose **Stop sharing** in the phone menu or use the Android sharing notification. Turning off the screen also stops the session. Start a new share to reconnect.
+5. Move the pointer to the top edge to reveal the floating controls. If you chose **Include app audio** on the phone, click the speaker to listen. Click again to mute. The green speaker means audio is on. Android 1.1.2 and later pause playback capture while muted. Earlier versions mute only in the viewer.
+6. To finish, click **Disconnect**, choose **Stop sharing** in the phone menu or use the Android sharing notification. Turning off the screen also stops the session. Start a new share to reconnect.
 
 ## View a machine in fullscreen
 

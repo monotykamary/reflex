@@ -38,6 +38,8 @@ canvas { max-width:100%; max-height:100%; min-width:0; min-height:0; touch-actio
 #tools button { display:grid; place-items:center; width:30px; height:30px; border-radius:8px }
 #tools button:hover { background:var(--raise2) }
 #tools svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#tools #audio[aria-pressed="true"] { background:color-mix(in srgb,var(--green) 18%,transparent); color:var(--green) }
+#audio[aria-pressed="true"] .muted, #audio[aria-pressed="false"] .playing { display:none }
 #stop { color:var(--red) }
 #status { padding:0 8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink2) }
 @media (hover:hover) {
@@ -70,7 +72,13 @@ canvas { max-width:100%; max-height:100%; min-width:0; min-height:0; touch-actio
   <button hidden data-key="back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
   <button hidden data-key="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
   <button hidden data-key="recent" title="Recents" aria-label="Recents"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></button>
-  <button hidden id="audio" title="Enable audio" aria-label="Enable audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg></button>
+  <button hidden id="audio" title="Unmute phone audio" aria-label="Phone audio" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 9h4l5-4v14l-5-4H3z"/>
+      <path class="playing" d="M16 9q3 3 0 6M19 6q6 6 0 12"/>
+      <path class="muted" d="m16 10 5 5m0-5-5 5"/>
+    </svg>
+  </button>
   <button id="stop" title="Disconnect" aria-label="Disconnect"><svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></button>
 </div>
 <script type="module" src="/phone.js"></script>
