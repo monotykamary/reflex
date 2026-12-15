@@ -11,17 +11,8 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 3
-        versionName = "1.1.1"
+        versionName = "1.1.1-control"
     }
-    flavorDimensions += "capability"
-    productFlavors {
-        create("standard") { dimension = "capability" }
-        create("control") {
-            dimension = "capability"
-            versionNameSuffix = "-control"
-        }
-    }
-    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
