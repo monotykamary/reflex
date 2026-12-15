@@ -7,6 +7,7 @@ struct Entry: Identifiable { let id: Int }
 final class Probe: ObservableObject {
     @Published var position: Int? = 0
     @Published var entries = (0..<40).map(Entry.init)
+    @Published var shown = true
     @Published var readEnd = false
     var footer: CGRect = .zero
     var lastLine: CGRect = .zero
@@ -16,14 +17,16 @@ final class Probe: ObservableObject {
 struct TestFeed: View {
     @ObservedObject var probe: Probe
     var body: some View {
-        ReelPager(items: probe.entries, width: 460, height: 740, position: $probe.position) { item, nearby in
-            if nearby {
-                Color.blue
-                    .overlay { Text("Card \(item.id)") }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("viewport")) } action: { frame in
-                        probe.frames[item.id] = frame
-                    }
-                    .onDisappear { probe.frames[item.id] = nil }
+        ScrollViewReader { proxy in
+            ReelPager(items: probe.entries, width: 460, height: 740, position: $probe.position, shown: probe.shown, proxy: proxy) { item, nearby in
+                if nearby {
+                    Color.blue
+                        .overlay { Text("Card \(item.id)") }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("viewport")) } action: { frame in
+                            probe.frames[item.id] = frame
+                        }
+                        .onDisappear { probe.frames[item.id] = nil }
+                }
             }
         }
         .coordinateSpace(name: "viewport")
@@ -105,6 +108,33 @@ func exercise() {
     precondition(probe.position == 4 && probe.entries.last?.id == 40)
     probe.position = 39
     check(39)
+
+    // The inbox orders its window out without destroying the hosting view.
+    // Reopen after new cards displace the playing reel, then after it is removed.
+    probe.shown = false
+    pump(0.2)
+    window.orderOut(nil)
+    probe.entries = [Entry(id: 50), Entry(id: 39), Entry(id: 51)]
+    pump(0.2)
+    window.orderFrontRegardless()
+    probe.shown = true
+    pump(0.5)
+    precondition(probe.position == 39 && abs(probe.frames[39]?.minY ?? .infinity) < 1,
+                 "Reopened on wrong page: \(String(describing: probe.position)), \(probe.frames)")
+    probe.shown = false
+    pump(0.2)
+    window.orderOut(nil)
+    probe.entries = [Entry(id: 52), Entry(id: 51)]
+    pump(0.2)
+    window.orderFrontRegardless()
+    probe.shown = true
+    pump(0.5)
+    precondition(probe.position == 52 && abs(probe.frames[52]?.minY ?? .infinity) < 1,
+                 "Missing reel left pager stuck: \(String(describing: probe.position)), \(probe.frames)")
+    probe.position = 51
+    pump(0.5)
+    precondition(abs(probe.frames[51]?.minY ?? .infinity) < 1)
+    print("Reopened after reordering and removing the active reel")
     probe.position = 0
     let pager = ReelPager(items: [Entry(id: 0), Entry(id: 1)], width: 460, height: 560,
                           position: Binding(get: { probe.position }, set: { probe.position = $0 })) { item, _ in

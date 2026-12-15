@@ -176,7 +176,8 @@ struct InboxView: View {
                 if reels.isEmpty {
                     emptyStage
                 } else {
-                    ReelPager(items: reels, width: InboxView.width, height: stageHeight, position: $activeReelId) {
+                    ReelPager(items: reels, width: InboxView.width, height: stageHeight,
+                              position: $activeReelId, shown: model.shown, proxy: scrollProxy) {
                         entry, nearby in
                         reelRow(entry, nearby: nearby)
                     }
@@ -205,7 +206,6 @@ struct InboxView: View {
                     readingOrder = rankedReels.map(\.id)
                     replies.refresh(liveAsks, agents: store.state.agents)
                     Task { await store.refreshFeed() }
-                    syncActiveReel()
                 } else {
                     readingTab = nil
                     readingOrder = []
@@ -278,7 +278,7 @@ struct InboxView: View {
     @ViewBuilder
     private func reelRow(_ entry: InboxReelItem, nearby: Bool) -> some View {
         let resolvedActiveId: String = activeReelId ?? reels.first?.id ?? ""
-        let isActive = entry.id == resolvedActiveId
+        let isActive = model.shown && entry.id == resolvedActiveId
         switch entry {
         case .live where !nearby:
             EmptyView()
