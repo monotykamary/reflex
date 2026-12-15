@@ -1,6 +1,7 @@
 // Owns the WebSocket, decodes H.264 with WebCodecs and paints straight onto an
 // OffscreenCanvas the moment each frame is decoded (no rAF queueing), or hands the
 // frames to the page when it presents them through <video>.
+const qrcode = require('qrcode-generator');
 import { Bin, cmd, parseVideoHeader, VIDEO_HEADER_BYTES } from './protocol';
 import type {
 	FromWorker,
@@ -87,6 +88,8 @@ function connect() {
 	sock.binaryType = 'arraybuffer';
 	sock.addEventListener('open', () => {
 		sock.send(code);
+		// A pending viewer can only send its initial request until the phone joins.
+		if (code === 'qr') return;
 		code = '';
 		send(cmd.video(wantVideo));
 		send(cmd.audio(wantAudio));
@@ -121,6 +124,15 @@ function onText(s: string) {
 	try {
 		m = JSON.parse(s);
 	} catch {
+		return;
+	}
+	if (m.t === 'invite') {
+		if (code !== 'qr' || !/^reflex-mirror:[0-9a-f]{32}$/.test(m.ticket)) return;
+		code = '';
+		const qr = qrcode(0, 'M');
+		qr.addData(m.ticket);
+		qr.make();
+		post({ t: 'qr', image: qr.createDataURL(6, 24) });
 		return;
 	}
 	if (m.t === 'ping') {

@@ -77,6 +77,21 @@ struct DesktopsCard: View {
         !o.voxlInstalled || !o.screenRecording || !o.trusted || !o.blackHoleReady || !o.cameraExtensionReady || !o.micAllowed || (tailnet.current != nil && tailnet.httpsURL == nil)
     }
 
+    private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(Ink.text)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .rayPill(Capsule())
+        }
+        .buttonStyle(Pressable())
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Header
@@ -95,26 +110,10 @@ struct DesktopsCard: View {
                 .buttonStyle(Pressable())
                 .help("Refresh Macs")
 
-                Button { DesktopStream.openWebApp(phone: true) } label: {
-                    Label("Android", systemImage: "iphone")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .help("View a shared Android screen")
-
-                Button(action: openQR) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "qrcode").font(.system(size: 12, weight: .medium))
-                        Text("Pair QR")
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .foregroundStyle(Ink.text)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .rayPill(Capsule())
-                }
-                .buttonStyle(Pressable())
-                .help("Pair Phone with QR")
+                headerButton("Android", icon: "iphone") { DesktopStream.openWebApp(phone: true) }
+                    .help("View a shared Android screen")
+                headerButton("Pair QR", icon: "qrcode", action: openQR)
+                    .help("Pair Phone with QR")
             }
 
             // Macs list

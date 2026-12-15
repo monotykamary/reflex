@@ -1,5 +1,5 @@
-// Both sockets are authenticated by reflexd. The phone also generates a short-lived,
-// single-use join code. Never put codes in URLs, logs or device discovery responses.
+// Both sockets are authenticated by reflexd. PINs wait for a viewer, QR tickets
+// wait for a phone. Never put either in URLs, logs or device discovery responses.
 export type PhoneRole = 'source' | 'viewer'
 type Peer = {
   sendText(text: string): number
@@ -49,14 +49,22 @@ export class PhoneRelay {
                  (data[0] !== 1 && data[0] !== 2) || dest.sendBinary(data) === 0) this.end(ws)
       return
     }
-    if (link.code || typeof data !== 'string' || !/^[0-9]{8}$/.test(data)) return this.end(ws)
-    clearTimeout(link.timer)
+    if (link.code || typeof data !== 'string') return this.end(ws)
+    if (link.role === 'viewer' && data === 'qr') {
+      const ticket = 'reflex-mirror:' + crypto.randomUUID().replaceAll('-', '')
+      this.wait(ws, link, ticket)
+      if (!ws.sendText(JSON.stringify({t: 'invite', ticket}))) this.end(ws)
+      return
+    }
+    if (link.role === 'source' && /^reflex-mirror:[0-9a-f]{32}$/.test(data)) {
+      const viewer = this.waiting.get(data)
+      if (!viewer) return this.end(ws)
+      return this.join(ws, viewer, data)
+    }
+    if (!/^[0-9]{8}$/.test(data)) return this.end(ws)
     if (link.role === 'source') {
       if (this.waiting.has(data)) return this.end(ws)
-      link.code = data
-      this.waiting.set(data, ws)
-      link.timer = setTimeout(() => this.end(ws), 120000)
-      return
+      return this.wait(ws, link, data)
     }
     const now = Date.now()
     this.attempts = this.attempts.filter(t => t > now - 60000)
@@ -66,12 +74,24 @@ export class PhoneRelay {
       this.attempts.push(now)
       return this.end(ws)
     }
-    this.waiting.delete(data)
-    const source = this.links.get(phone)!
-    clearTimeout(source.timer)
-    source.code = undefined
-    source.peer = ws
-    link.peer = phone
-    phone.sendText('joined')
+    this.join(phone, ws, data)
+  }
+
+  private wait(ws: Peer, link: Link, code: string) {
+    clearTimeout(link.timer)
+    link.code = code
+    this.waiting.set(code, ws)
+    link.timer = setTimeout(() => this.end(ws), 120000)
+  }
+
+  private join(phone: Peer, viewer: Peer, code: string) {
+    this.waiting.delete(code)
+    for (const [ws, peer] of [[phone, viewer], [viewer, phone]] as const) {
+      const link = this.links.get(ws)!
+      clearTimeout(link.timer)
+      link.code = undefined
+      link.peer = peer
+    }
+    if (!phone.sendText('joined')) this.end(phone)
   }
 }

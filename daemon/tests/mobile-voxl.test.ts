@@ -7023,4 +7023,37 @@ test('phone relay requires same-origin auth, consumes a code once and closes bot
   const done = closed(source)
   viewer.close()
   await done
+
+  const invite = async () => {
+    const screen = await connect('viewer')
+    const ready = next(screen)
+    screen.send('qr')
+    const {ticket} = JSON.parse(String(await ready))
+    expect(ticket).toMatch(/^reflex-mirror:[0-9a-f]{32}$/)
+    return {screen, ticket}
+  }
+  const rejectTicket = async (role: string, ticket: string) => {
+    const socket = await connect(role)
+    const rejected = closed(socket)
+    socket.send(ticket)
+    await rejected
+  }
+  const {screen, ticket} = await invite()
+  await rejectTicket('viewer', ticket)
+  const device = await connect('source')
+  const accepted = next(device)
+  device.send(ticket)
+  expect(await accepted).toBe('joined')
+  await rejectTicket('source', ticket)
+  const output = next(screen)
+  device.send('hello')
+  expect(await output).toBe('hello')
+  const stopped = closed(device)
+  screen.close()
+  await stopped
+  const cancelled = await invite()
+  const gone = closed(cancelled.screen)
+  cancelled.screen.close()
+  await gone
+  await rejectTicket('source', cancelled.ticket)
 })

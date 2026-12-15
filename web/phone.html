@@ -14,8 +14,11 @@ main { display:grid; place-items:center; min-height:100dvh; padding:16px }
   background:var(--surface); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow)
 }
 #join img { display:block; margin:auto; border-radius:12px }
+#invite { width:min(222px,100%); image-rendering:pixelated; aspect-ratio:1; background:white }
+#switch { margin-top:16px; border-radius:999px }
+#expires { display:block; margin-top:10px; color:var(--ink2); font:12px var(--sans) }
 h1 { margin:14px 0 6px; font-size:20px; letter-spacing:-.4px }
-p { margin:0 auto 20px; max-width:30ch; color:var(--ink2) }
+p { margin:0 auto 20px; max-width:30ch; text-wrap:balance; color:var(--ink2) }
 strong { color:var(--ink); font-weight:600 }
 form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
 input {
@@ -59,11 +62,18 @@ canvas { max-width:100%; max-height:100%; min-width:0; min-height:0; touch-actio
 <section id="join">
   <img src="/icon-192.png" width="48" height="48" alt="Reflex">
   <h1>Mirror Android</h1>
-  <p id="instructions">Tap <strong>Share screen</strong> in Reflex on your phone, then enter the code here.</p>
-  <form>
-    <input required pattern="[0-9]{4} [0-9]{4}" inputmode="numeric" autocomplete="one-time-code" aria-label="Eight-digit sharing code" aria-describedby="instructions" placeholder="0000 0000" autofocus>
+  <div id="scan">
+    <p>In Reflex on your phone, open<br><strong>Settings → Android → Manage</strong><br>and tap <strong>Scan to share</strong>.</p>
+    <img id="invite" alt="One-time screen sharing QR code" draggable="false" hidden>
+    <span id="expires">Creating QR code…</span>
+    <button class="btn primary" id="refresh" hidden>New QR code</button>
+  </div>
+  <p id="instructions" hidden>Choose <strong>Share with PIN</strong> on your phone and enter the eight digits here.</p>
+  <form hidden>
+    <input required pattern="[0-9]{4} [0-9]{4}" inputmode="numeric" autocomplete="one-time-code" aria-label="Eight-digit sharing code" aria-describedby="instructions" placeholder="0000 0000">
     <button class="btn primary">Connect</button>
   </form>
+  <button class="btn" id="switch">Enter PIN instead</button>
   <output id="message"></output>
 </section>
 </main>
