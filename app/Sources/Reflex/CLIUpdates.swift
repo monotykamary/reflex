@@ -27,6 +27,17 @@ enum CLIUpdates {
         return v
     }
 
+    /// Cargo's sparse index contains one JSON record per release, including withdrawn builds.
+    static func voxlRelease(_ data: Data) -> String? {
+        struct Record: Decodable { let vers: String; let yanked: Bool }
+        let decoder = JSONDecoder()
+        return data.split(separator: 10).compactMap { line -> String? in
+            guard let entry = try? decoder.decode(Record.self, from: Data(line)),
+                  !entry.yanked, entry.vers.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil else { return nil }
+            return entry.vers
+        }.max { isOlder($0, than: $1) }
+    }
+
     static func instaboxReleaseURL(env: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         let raw = (env["INSTABOX_NPM_REGISTRY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let base = (raw.isEmpty ? "https://registry.npmjs.org" : raw).trimmingCharacters(in: CharacterSet(charactersIn: "/"))

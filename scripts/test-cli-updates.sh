@@ -29,6 +29,14 @@ struct CLIUpdatesTests {
     static func main() throws {
         // 1. Semver parsing & numeric comparison
         check(CLIUpdates.parseSemver("instabox 0.8.520+0f5f035c9\n") == "0.8.520", "parse instabox build-metadata version")
+        let index = Data("""
+        {"vers":"0.4.1","yanked":false}
+        {"vers":"0.4.0","yanked":false}
+        {"vers":"0.4.2","yanked":true}
+        {"vers":"0.5.0-beta","yanked":false}
+        """.utf8)
+        check(CLIUpdates.voxlRelease(index) == "0.4.1", "latest stable available voxl")
+        check(CLIUpdates.voxlRelease(Data("bad".utf8)) == nil, "invalid crate response")
         check(CLIUpdates.parseSemver("boat 1.0.112\n") == "1.0.112", "parse boat version")
         check(CLIUpdates.parseSemver("dev build") == nil, "ignore non-semver output")
 

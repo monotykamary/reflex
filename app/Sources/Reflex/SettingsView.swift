@@ -1661,12 +1661,15 @@ private struct PhonePane: View {
                     }
                 }
             }
-            .onAppear { tailnet.refresh() }
+            .onAppear { tailnet.refresh(); o.refresh(); o.askLatest() }
             Section("Desktop Streaming & Audio") {
                 CheckRow(ok: Onboarding.shared.voxlInstalled, title: "voxl installed",
                          detail: Onboarding.shared.voxlInstalled ? Onboarding.shared.voxlDetail : Onboarding.shared.installDetail(.voxl),
-                         showAccessory: true) {
-                    if Onboarding.shared.voxlInstalled {
+                         showAccessory: true, updateAvailable: o.voxlBehind) {
+                    if o.voxlBehind {
+                        Button(o.working == "voxl" ? "Updating…" : "Update voxl") { o.updateVoxl() }
+                            .disabled(o.working != nil)
+                    } else if o.voxlInstalled {
                         Button("Stream This Mac") { DesktopStream.open("this-mac") }
                     } else {
                         Button(Onboarding.shared.installLabel(.voxl)) { Onboarding.shared.install(.voxl) }
@@ -2246,8 +2249,11 @@ private struct SetupPane: View {
             Section("Desktop Streaming (voxl)") {
                 CheckRow(ok: o.voxlInstalled, title: "voxl installed",
                          detail: o.voxlInstalled ? o.voxlDetail : o.installDetail(.voxl),
-                         showAccessory: o.voxlInstalled) {
-                    if o.voxlInstalled {
+                         showAccessory: o.voxlInstalled, updateAvailable: o.voxlBehind) {
+                    if o.voxlBehind {
+                        Button(o.working == "voxl" ? "Updating…" : "Update voxl") { o.updateVoxl() }
+                            .disabled(o.working != nil)
+                    } else if o.voxlInstalled {
                         Button("Stream This Mac") { DesktopStream.open("this-mac") }
                     } else {
                         installButtons(.voxl)

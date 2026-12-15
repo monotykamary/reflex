@@ -63,7 +63,8 @@ final class Onboarding: ObservableObject {
     @Published private(set) var checkingUpdates = false
     /// voxl (optional remote desktop streaming sidecar, `tembo/voxl`).
     @Published var voxlInstalled = false
-    @Published var voxlVersion: String?
+    @Published var voxlVersion: String? { didSet { recount() } }
+    @Published var voxlLatest: String? { didSet { recount() } }
     @Published var screenRecording = false
     /// Virtual audio loopback device (e.g. BlackHole 2ch) used by voxl for
     /// phone/remote microphone passthrough into Zoom/Meet/Slack.
@@ -366,10 +367,27 @@ final class Onboarding: ObservableObject {
         }
     }
 
+    var voxlBehind: Bool {
+        guard let v = voxlVersion, let latest = voxlLatest else { return false }
+        return CLIUpdates.isOlder(v, than: latest)
+    }
+
+    func updateVoxl() {
+        guard working == nil, voxlBehind, let target = voxlLatest else { return }
+        run(Tool.voxl.rawValue, Tool.voxl.updateCommand + " --version '=\(target)'", timeout: 600) {
+            guard let path = Onboarding.voxlPath(), let now = Onboarding.version(of: path, ["--version"]) else {
+                return "Could not verify the updated voxl executable."
+            }
+            self.voxlVersion = now
+            return CLIUpdates.isOlder(now, than: target) ? "Reflex still finds \(now) at \(path). Check PATH." : nil
+        }
+    }
+
     var voxlDetail: String? {
         guard voxlInstalled else { return nil }
         if working == Tool.voxl.rawValue { return "Building and installing voxl-server…" }
         if let why = failures[Tool.voxl.rawValue] { return "Didn't install: \(why)" }
+        if voxlBehind, let v = voxlVersion, let l = voxlLatest { return "Installed \(v) · \(l) available" }
         if let v = voxlVersion { return "Version \(v). Managed on demand behind Reflex auth." }
         return "Installed. Managed on demand behind Reflex auth."
     }
@@ -603,6 +621,7 @@ final class Onboarding: ObservableObject {
             || (coreInstalled && coreLatest == nil)
             || (instaboxInstalled && instaboxLatest == nil)
             || (boatInstalled && boatLatest == nil)
+            || (voxlInstalled && voxlLatest == nil)
         guard force || elapsed > 3600 || (missing && elapsed > 60) else { return }
         latestAsked = Date()
         let checkJev = jevInstalled
@@ -610,6 +629,7 @@ final class Onboarding: ObservableObject {
         let checkCore = coreInstalled
         let checkInstabox = instaboxInstalled
         let checkBoat = boatInstalled
+        let checkVoxl = voxlInstalled
         let env = Daemon.shared.childEnvironment()
         checkingUpdates = true
         Task {
@@ -619,7 +639,9 @@ final class Onboarding: ObservableObject {
             async let cv: String? = checkCore ? Onboarding.coreRelease() : nil
             async let iv: String? = checkInstabox ? Onboarding.instaboxRelease(env: env) : nil
             async let bv: String? = checkBoat ? Onboarding.boatRelease(env: env) : nil
-            let (j, h, c, i, b) = await (jv, hv, cv, iv, bv)
+            async let vv: String? = checkVoxl ? Onboarding.voxlRelease() : nil
+            let (j, h, c, i, b, v) = await (jv, hv, cv, iv, bv, vv)
+            if let v { voxlLatest = v }
             if let j { jevLatest = j }
             if let h { herdrLatest = h }
             if let c { coreLatest = c }
@@ -634,6 +656,15 @@ final class Onboarding: ObservableObject {
         r.timeoutInterval = 10
         guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
         return CLIUpdates.parseReleaseJSON(data)
+    }
+
+    nonisolated static func voxlRelease() async -> String? {
+        var request = URLRequest(url: URL(string: "https://index.crates.io/vo/xl/voxl-server")!)
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return CLIUpdates.voxlRelease(data)
     }
 
     nonisolated static func jevRelease() async -> String? {
@@ -927,6 +958,7 @@ final class Onboarding: ObservableObject {
         if jevBehind, let l = jevLatest { next.append(ToolUpdate(tool: .jev, version: l, restart: false)) }
         if instaboxBehind, let l = instaboxLatest { next.append(ToolUpdate(tool: .instabox, version: l, restart: false)) }
         if boatBehind, let l = boatLatest { next.append(ToolUpdate(tool: .boat, version: l, restart: false)) }
+        if voxlBehind, let l = voxlLatest { next.append(ToolUpdate(tool: .voxl, version: l, restart: false)) }
         if next != updates { updates = next }
     }
 
@@ -936,6 +968,7 @@ final class Onboarding: ObservableObject {
         else if u.tool == .herdr { updateHerdr() }
         else if u.tool == .instabox { updateInstabox() }
         else if u.tool == .boat { updateBoat() }
+        else if u.tool == .voxl { updateVoxl() }
         else { install(.jev) }
     }
 
@@ -1147,7 +1180,7 @@ final class Onboarding: ObservableObject {
             case .jev: return command
             case .instabox: return "instabox update"
             case .boat: return "boat self-update"
-            case .voxl: return command
+            case .voxl: return "cargo install voxl-server --locked"
             }
         }
         /// Where its installer comes from, in a word.
@@ -1184,6 +1217,7 @@ final class Onboarding: ObservableObject {
                     : "It ran, but \(tool.rawValue) wasn't found on PATH."
             }
             if tool == .instabox, self?.instaboxLatest == nil { self?.askLatest(force: true) }
+            if tool == .voxl, self?.voxlLatest == nil { self?.askLatest(force: true) }
             if tool == .boat, self?.boatLatest == nil { self?.askLatest(force: true) }
             guard tool == .jev else { return nil }  // herdr, herdr-core, instabox, boat, voxl: picked up on demand.
             guard let before else { self?.test(); return nil }
