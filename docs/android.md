@@ -1,6 +1,6 @@
 # Reflex for Android
 
-Install the signed **Reflex-Android.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.240) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
+Install the signed **Reflex-Android.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.241) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
 
 The standard APK supports the mobile workspace, viewing your Android screen and optional playback audio. It has no Accessibility service. **Reflex-Android-Control.apk** adds remote input and declares an Accessibility service. The two editions use the same app ID and signing certificate, so install only one. Update in place to retain your pairing. Keep Google Play Protect enabled. If it blocks Control, use the standard edition.
 
@@ -9,8 +9,12 @@ The standard APK supports the mobile workspace, viewing your Android screen and 
 1. Connect the Mac and phone to the same Tailscale network. Enable HTTPS in Reflex → Settings → Phone.
 2. On the Mac, open **Desktops → Pair QR**. Open Reflex on Android, tap **Scan QR code**, and point the camera at the code. You can also open a QR image or paste the HTTPS pairing link. Confirm that the displayed Tailscale hostname belongs to your Mac. Pairing grants access to your Reflex sessions. The app remembers your Mac after a successful exchange. The one-time code expires after ten minutes. If the session is revoked, the app data is cleared or the Mac’s address changes, pair again.
 3. Open **Settings → Android → Manage → Share screen** in the mobile workspace. You can also press Back at the app root to open the phone menu. Choose your options and approve Android’s capture prompt for each new session.
-4. On the Mac, open **Desktops → Android**. In Reflex web, use **Desktops → View Android phone**. Enter the eight digits shown on the phone within two minutes. Use an up-to-date Chromium browser with WebCodecs.
+4. On the Mac, open **Desktops → Android**. In Reflex web, use **Desktops → View Android phone**. Type or paste the two groups of four digits shown on the phone within two minutes. Use an up-to-date Chromium browser with WebCodecs.
 5. To finish, click **Disconnect**, choose **Stop sharing** in the phone menu or use the Android sharing notification. Turning off the screen also stops the session. Start a new share to reconnect.
+
+## View a machine in fullscreen
+
+In either Android edition, open Desktops and start a Mac or Linux desktop stream. Tap **Toggle fullscreen** in the streaming controls. Swipe from a screen edge to reveal the system controls. Use Android Back to return to the same stream without disconnecting.
 
 ## Control and privacy
 
