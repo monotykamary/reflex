@@ -210,7 +210,19 @@ test('read only the visible Codex pane and recheck the question before sending a
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['enter']})
     visible = agyFolder
     const [agy] = await daemon.screens([{...starting, kind: 'agy'}], [])
-    const item = poll(emptyState(0), agy!).inbox[0]!
+    const startupState = poll(emptyState(0), agy!)
+    const item = startupState.inbox[0]!
+    const running = {...working, kind: 'agy' as const}
+    const [waiting] = await daemon.screens([running], [agy!])
+    expect(waiting?.status).toBe('blocked')
+    expect(poll(startupState, waiting!).inbox).toEqual([item])
+    expect(poll(emptyState(0), waiting!).inbox[0]?.body).toEqual(item.body)
+    visible = agyFolder + '\n› Composer'
+    const [resolved] = await daemon.screens([running], [waiting!])
+    expect(resolved?.status).toBe('working')
+    expect(poll(startupState, resolved!).inbox).toEqual([])
+    expect(presses).toHaveLength(5)
+    visible = agyFolder
     expect(item.opts.map(o => o.label)).toEqual(['Yes, I trust this folder', 'No, exit'])
     expect(item.body).toContain('/private/tmp/project')
     expect((await daemon.perform(11, '', item.opts[1]!.action)).ok).toBe(true)
