@@ -522,10 +522,14 @@ export function findInstaboxBinary(home: string): string | null {
 
 // hc may wrap an SSH alias or Instabox transport in Reflex Stream.
 export function desktopTarget(raw: string): string {
-  if (!raw.includes(' reflex-stream ')) return raw
+  // Mesh peers may spell the executable as /Users/.../.local/bin/instabox.
+  // Keep just the box identifier. Never run a path supplied by a peer.
+  const wrapped = raw.includes(' reflex-stream ')
+  const box = /(?:^| )(?:\/[\w./-]+\/)?instabox ssh ([\w][\w.-]*)(?: --)?$/.exec(raw)
+  if (box && (wrapped || box.index === 0)) return 'instabox ssh ' + box[1] + ' --'
+  if (!wrapped) return raw
   const ssh = / \/usr\/bin\/ssh -T -o BatchMode=yes -o ConnectTimeout=15 ((?:[\w][\w.-]*@)?[\w][\w.-]*)$/.exec(raw)
-  const box = / (instabox ssh [\w.-]+ --)$/.exec(raw)
-  return ssh?.[1] ?? box?.[1] ?? ''
+  return ssh?.[1] ?? ''
 }
 
 export function parseInstaboxTarget(target: string): string | null {

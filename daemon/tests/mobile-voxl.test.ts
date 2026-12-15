@@ -6953,6 +6953,11 @@ test('desktop transport handles wrapped targets and names the Mac on permission 
   const wrapper = "sh -c 'exec ...' reflex-stream /path/helper "
   expect(desktopTarget(wrapper + '/usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=15 mini')).toBe('mini')
   expect(desktopTarget(wrapper + 'instabox ssh m_123 --')).toBe('instabox ssh m_123 --')
+  const absolute = '/Users/example.name/.local/bin/instabox ssh m_123 --'
+  expect(desktopTarget(absolute)).toBe('instabox ssh m_123 --')
+  expect(desktopTarget("sh -c 'exec ...' reflex-stream '/Applications/Reflex.app/Contents/Resources/scripts/reflex-stream' " + absolute)).toBe('instabox ssh m_123 --')
+  expect(desktopTarget(wrapper + absolute + ' extra')).toBe('')
+  expect(desktopTarget(wrapper + 'fakeinstabox ssh m_123 --')).toBe('')
   expect(desktopTarget(wrapper + 'unexpected')).toBe('')
   const denial = classifyStderr('declined TCC', 'mini')
   expect(denial.message).toContain('mini')
