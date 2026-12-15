@@ -56,7 +56,11 @@ tap pair 'Scan QR code'
 sleep 4
 tap scanner Cancel
 tap link 'Paste pairing link'
-adb shell input text 'https://mini.example.ts.net:8443/?p=0123456789abcdef0123456789abcdef'
+# Avoid dropping keystrokes while the emulator is still starting the IME.
+for part in 'https://mini.example.ts.net' ':8443/?p=' 0123456789abcdef 0123456789abcdef; do
+    adb shell input text "$part"
+    sleep .3
+done
 tap entry Continue
 tap trust Cancel
 grep -q 'mini.example.ts.net:8443' captures/trust.xml

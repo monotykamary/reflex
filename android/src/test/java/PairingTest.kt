@@ -16,6 +16,15 @@ class PairingTest {
             assertEquals(link, Pairing.parse(Pairing.decode(image.invert())!!))
         }
     }
+    @Test fun viewerQRIsSeparateFromPairing() {
+        val ticket = "reflex-mirror:$key"
+        val qr = QRCodeWriter().encode(ticket, BarcodeFormat.QR_CODE, 300, 300)
+        val image = RGBLuminanceSource(300,300,IntArray(90000) { if (qr[it%300,it/300]) 0 else -1 })
+        assertEquals(ticket, Pairing.viewerTicket(Pairing.decode(image)!!))
+        assertNull(Pairing.parse(ticket))
+        for (invalid in listOf("12345678", "https://mini.ts.net/?p=$key", "$ticket/extra", ticket.dropLast(1)))
+            assertNull(Pairing.viewerTicket(invalid))
+    }
     @Test fun rejectsUntrustedLinks() {
         for (host in listOf("http://mac.ts.net","https://mac.ts.net.evil.org","https://mac.ts.net:123",
             "https://user@mac.ts.net","https://mac.ts.net/other")) assertNull(Pairing.parse("$host/?p=$key"))

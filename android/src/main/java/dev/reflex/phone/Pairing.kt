@@ -10,6 +10,10 @@ object Pairing {
     private val ports = setOf(443, 8443, 10000)
     private val code = Regex("[0-9a-fA-F]{32}")
 
+    // A viewer ticket never supplies an address, cookie, or capture options.
+    private val viewer = Regex("reflex-mirror:[0-9a-f]{32}")
+    fun viewerTicket(text: String): String? = text.takeIf { viewer.matches(it) }
+
     fun parse(text: String): String? {
         val url = text.trim().toHttpUrlOrNull() ?: return null
         if (!url.isHttps || !url.host.endsWith(".ts.net") || url.port !in ports ||

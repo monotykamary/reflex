@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private var welcome: View? = null
     private var permission: PermissionRequest? = null
     private var files: ValueCallback<Array<Uri>>? = null
+    private var viewerTicket: String? = null
     private var control = false
     private var audio = false
     private val handler = Handler(Looper.getMainLooper())
@@ -49,7 +50,7 @@ class MainActivity : Activity() {
                 observed = code
                 session?.dismiss()
                 session = null
-                if (code != null && !MirrorService.joined) showCode(code)
+                if (code != null && !MirrorService.joined && Pairing.viewerTicket(code) == null) showCode(code)
             }
             handler.postDelayed(this, 500)
         }
@@ -314,10 +315,14 @@ class MainActivity : Activity() {
         val host = origin ?: return pair()
         sheet("This phone", host.removePrefix("https://")) { d ->
             if (MirrorService.code == null) {
-                item(action("Share screen",true) { d.dismiss(); options() },24)
+                item(action("Scan to share",true) {
+                    d.dismiss()
+                    startActivityForResult(Intent(context,ScanActivity::class.java).putExtra("mirror",true),7)
+                },24)
+                item(action("Share with PIN") { d.dismiss(); options() },10)
                 item(action("Pair another Mac") { d.dismiss(); pair() },10)
             } else {
-                if (!MirrorService.joined) item(label(MirrorService.code.orEmpty().chunked(4).joinToString(" "),28,tint,true),18)
+                if (!MirrorService.joined && MirrorService.code?.length == 8) item(label(MirrorService.code.orEmpty().chunked(4).joinToString(" "),28,tint,true),18)
                 item(action("Stop sharing",danger=true) { d.dismiss(); stopService(Intent(context,MirrorService::class.java)) },18)
             }
             item(action("Reload Reflex") { d.dismiss(); home() },10)
@@ -339,8 +344,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun options() {
-        sheet("Share your screen","Only share with someone you trust. Locking the phone ends the session.") { d ->
+    private fun options(ticket: String? = null) {
+        viewerTicket = ticket
+        val detail = if (ticket == null) "Only share with someone you trust. Locking the phone ends the session."
+            else "Share with the viewer you scanned on ${origin?.removePrefix("https://")}? Only continue if you opened it yourself."
+        sheet("Share your screen",detail) { d ->
             fun toggle(title: String) = Switch(this@MainActivity).apply {
                 text = title
                 textSize = 16f
@@ -410,6 +418,13 @@ class MainActivity : Activity() {
             files = null
             return
         }
+        if (id == 7) {
+            if (result != RESULT_OK || origin == null || MirrorService.code != null) return
+            val ticket = Pairing.viewerTicket(data?.getStringExtra("link").orEmpty())
+                ?: return toast("Scan the viewer QR in Desktops → Android on your paired Mac")
+            options(ticket)
+            return
+        }
         if (id == 5 || id == 6) {
             if (result == RESULT_OK) {
                 if (id == 5) data?.getStringExtra("link")?.let(::connect)
@@ -421,7 +436,8 @@ class MainActivity : Activity() {
         val host = origin ?: return
         val cookie = CookieManager.getInstance().getCookie(host)?.split(";")?.map { it.trim() }
             ?.firstOrNull { it.startsWith("reflex_session=") } ?: return toast("Pair again before sharing")
-        val code = (10000000 + SecureRandom().nextInt(90000000)).toString()
+        val code = viewerTicket ?: (10000000 + SecureRandom().nextInt(90000000)).toString()
+        viewerTicket = null
         startForegroundService(Intent(this, MirrorService::class.java)
             .putExtra("grant", data).putExtra("cookie", cookie).putExtra("host", host)
             .putExtra("control", control).putExtra("audio", audio).putExtra("code", code))
