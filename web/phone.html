@@ -1,35 +1,77 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Android · Reflex</title>
 <link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/styles.css">
 <style>
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{background:#111315;color:#f3f4f5;font:15px system-ui;margin:0;height:100dvh;display:flex;flex-direction:column}
-header,footer,form{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:12px}
-header{border-bottom:1px solid #31343a;justify-content:space-between}
-header b{display:flex;align-items:center;gap:10px}img{border-radius:8px}
-main{display:grid;place-items:center;flex:1;min-height:0;grid-template-rows:100%}
-section{max-width:400px;padding:24px;text-align:center}
-p,output{color:#b6bec8;line-height:1.5}
-button,input{background:#272c30;border:1px solid #41464c;border-radius:10px;color:inherit;padding:10px 14px;font:inherit}
-button{cursor:pointer}button:hover{border-color:#9fb4c5}
-input{letter-spacing:3px;width:158px;font:18px monospace}
-form button{background:#acf2d1;color:#112820;font-weight:600}
-canvas{max-width:100%;max-height:100%;touch-action:none;outline:none}
-#stop{color:#ffbaba}footer{border-top:1px solid #31343a}
+html { scrollbar-gutter:auto }
+main { display:grid; place-items:center; min-height:100dvh; padding:16px }
+#join {
+  width:min(100%,352px); padding:28px 24px; text-align:center; font-size:14px;
+  background:var(--surface); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow)
+}
+#join img { display:block; margin:auto; border-radius:12px }
+h1 { margin:14px 0 6px; font-size:20px; letter-spacing:-.4px }
+p { margin:0 auto 20px; max-width:30ch; color:var(--ink2) }
+strong { color:var(--ink); font-weight:600 }
+form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr) }
+input {
+  width:100%; height:52px; border:1px solid var(--line); border-radius:10px;
+  background:var(--surface2); color:var(--ink); font:500 22px var(--mono);
+  letter-spacing:.14em; text-indent:.14em; word-spacing:.3em; text-align:center
+}
+input::placeholder { color:var(--ink3) }
+input:focus { outline:3px solid color-mix(in srgb,var(--blue) 18%,transparent); border-color:var(--blue) }
+form .btn { height:40px; font-size:14px }
+#message:not(:empty) { display:block; margin-top:14px; font-size:13px; color:var(--ink2) }
+main.streaming { position:fixed; inset:0; min-height:0; padding:0; background:#09090b; grid-template:100% / 100% }
+canvas { max-width:100%; max-height:100%; min-width:0; min-height:0; touch-action:none; outline:none }
+#tools {
+  position:fixed; top:max(8px,env(safe-area-inset-top)); right:max(8px,env(safe-area-inset-right));
+  display:flex; gap:2px; padding:3px; align-items:center; border:1px solid var(--line); border-radius:12px;
+  background:color-mix(in srgb,var(--surface2) 90%,transparent); backdrop-filter:blur(30px);
+  box-shadow:var(--shadow); transition:opacity .15s; max-width:calc(100% - 16px); flex-wrap:wrap
+}
+#tools button { display:grid; place-items:center; width:30px; height:30px; border-radius:8px }
+#tools button:hover { background:var(--raise2) }
+#tools svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#stop { color:var(--red) }
+#status { padding:0 8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--ink2) }
+@media (hover:hover) {
+  #tools.idle:not(:hover,:focus-within) { opacity:0; pointer-events:none }
+}
+@media (pointer:coarse) {
+  #tools { top:auto; bottom:max(12px,env(safe-area-inset-bottom)) }
+  #tools button { width:40px; height:40px }
+  #tools svg { width:20px; height:20px }
+}
+@media (max-width:460px) {
+  #tools { right:50%; transform:translateX(50%); width:max-content }
+  #status { font-size:11px; padding:0 4px }
+}
 </style>
-<header><b><img src="/icon-192.png" width="30" alt="">Reflex / Android</b><output id="status">Ready to pair</output><button hidden id="stop">Disconnect</button></header>
 <main>
 <section id="join">
-<h1>View your Android phone</h1>
-<p>Tap <strong>Share screen</strong> in the paired Reflex app. Enter the eight digits shown on the phone.</p>
-<form><input required pattern="[0-9]{8}" maxlength="8" inputmode="numeric" autocomplete="off" aria-label="Sharing code" placeholder="00000000" autofocus><button>Connect</button></form>
+  <img src="/icon-192.png" width="48" height="48" alt="Reflex">
+  <h1>Mirror Android</h1>
+  <p id="instructions">Tap <strong>Share screen</strong> in Reflex on your phone, then enter the code here.</p>
+  <form>
+    <input required pattern="[0-9]{4} [0-9]{4}" inputmode="numeric" autocomplete="one-time-code" aria-label="Eight-digit sharing code" aria-describedby="instructions" placeholder="0000 0000" autofocus>
+    <button class="btn primary">Connect</button>
+  </form>
+  <output id="message"></output>
 </section>
 </main>
-<footer hidden><button data-key="back">Back</button><button data-key="home">Home</button><button data-key="recent">Recents</button><button id="audio" hidden>Enable audio</button></footer>
+<div id="tools" role="group" aria-label="Phone controls" hidden>
+  <span id="status"></span>
+  <button hidden data-key="back" title="Back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+  <button hidden data-key="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
+  <button hidden data-key="recent" title="Recents" aria-label="Recents"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></button>
+  <button hidden id="audio" title="Enable audio" aria-label="Enable audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg></button>
+  <button id="stop" title="Disconnect" aria-label="Disconnect"><svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg></button>
+</div>
 <script type="module" src="/phone.js"></script>
 </html>

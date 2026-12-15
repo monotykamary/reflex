@@ -1815,7 +1815,7 @@ private struct FeedReelCard: View {
             }
             return storyPromptLabel
         }()
-        return HStack(alignment: .bottom, spacing: 7) {
+        return HStack(alignment: .center, spacing: 7) {
             if !inSheet {
                 Button(action: pickImages) {
                     Image(systemName: "photo.badge.plus")
@@ -1830,36 +1830,41 @@ private struct FeedReelCard: View {
                 .help("Attach image (or ⌘V / drag & drop)")
             }
 
-            TextField(
-                "",
-                text: draftBinding,
-                prompt: Text(placeholderText)
-                    .foregroundColor(onDark ? .white.opacity(0.55) : .secondary.opacity(0.72)),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12.5))
-            .foregroundStyle(onDark ? Color.white : Color.primary)
-            .lineLimit(1...4)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .layoutPriority(1)
-            .focused(replyFocus, equals: post.id)
-            .onKeyPress(phases: .down) { press in
-                guard press.key == .return else { return .ignored }
-                if press.modifiers.contains(.option) { return .ignored }
-                if press.modifiers.contains(.shift) {
-                    if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                        editor.insertNewlineIgnoringFieldEditor(nil)
+            // Keep the prompt out of the growing editor's size calculation.
+            // A long media filename must not add an empty second line.
+            TextField("", text: draftBinding, axis: .vertical)
+                .textFieldStyle(.plain)
+                .foregroundStyle(onDark ? Color.white : Color.primary)
+                .lineLimit(1...4)
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    if currentDraft.isEmpty {
+                        Text(placeholderText)
+                            .foregroundStyle(onDark ? Color.white.opacity(0.55) : Color.secondary.opacity(0.72))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
+                }
+                .font(.system(size: 12.5))
+                .accessibilityLabel(Text(placeholderText))
+                .clipped()
+                .layoutPriority(1)
+                .focused(replyFocus, equals: post.id)
+                .onKeyPress(phases: .down) { press in
+                    guard press.key == .return else { return .ignored }
+                    if press.modifiers.contains(.option) { return .ignored }
+                    if press.modifiers.contains(.shift) {
+                        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                            editor.insertNewlineIgnoringFieldEditor(nil)
+                        }
+                        return .handled
+                    }
+                    let shouldResolve = defaultResolve || (post.status == "open" && press.modifiers.contains(.command))
+                    sendDraft(resolveNow: shouldResolve)
                     return .handled
                 }
-                let shouldResolve = defaultResolve || (post.status == "open" && press.modifiers.contains(.command))
-                sendDraft(resolveNow: shouldResolve)
-                return .handled
-            }
-            .onSubmit { sendDraft(resolveNow: defaultResolve) }
+                .onSubmit { sendDraft(resolveNow: defaultResolve) }
 
             if inSheet {
                 Button(action: pickImages) {

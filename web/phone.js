@@ -1,6 +1,39 @@
 const $ = selector => document.querySelector(selector)
 const status = $('#status')
 const audio = $('#audio')
+const input = $('input')
+const tools = $('#tools')
+const message = $('#message')
+try {
+  const theme = localStorage.getItem('reflex.appearance')
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+} catch { /* Follow the system when storage is unavailable. */ }
+
+// Keep one field for paste, autofill and keyboard navigation. The space is display-only.
+input.oninput = () => {
+  const digits = input.value.replace(/\D/g, '').slice(0, 8)
+  const before = input.value.slice(0, input.selectionStart).replace(/\D/g, '').length
+  input.value = digits.replace(/^(\d{4})(\d+)/, '$1 $2')
+  const caret = before + (before > 4 ? 1 : 0)
+  input.setSelectionRange(caret, caret)
+  message.textContent = ''
+}
+input.onkeydown = event => {
+  if (input.selectionStart !== input.selectionEnd || input.value[4] !== ' ') return
+  if (event.key === 'Backspace' && input.selectionStart === 5) input.setSelectionRange(4, 4)
+  if (event.key === 'Delete' && input.selectionStart === 4) input.setSelectionRange(5, 5)
+}
+
+let hideTimer
+function revealTools() {
+  tools.classList.remove('idle')
+  clearTimeout(hideTimer)
+  hideTimer = setTimeout(() => tools.classList.add('idle'), 2500)
+}
+document.addEventListener('pointermove', event => {
+  if (!tools.hidden && event.clientY < 56) revealTools()
+})
+
 let worker, canvas, context, timer, gesture
 let control = false
 let mode = ''
@@ -17,8 +50,10 @@ function end(reason) {
   control = false
   gesture = null
   $('#join').hidden = false
-  $('footer').hidden = $('#stop').hidden = true
-  status.textContent = reason
+  $('main').classList.remove('streaming')
+  tools.hidden = true
+  clearTimeout(hideTimer)
+  message.textContent = reason
   $('input').focus()
 }
 $('#stop').onclick = () => end('Disconnected')
@@ -26,13 +61,19 @@ window.addEventListener('pagehide', () => end('Disconnected'))
 $('form').onsubmit = event => {
   event.preventDefault()
   if (!window.VideoDecoder || !window.OffscreenCanvas || !window.isSecureContext) {
-    status.textContent = 'Use a current Chromium browser over HTTPS or localhost.'
+    message.textContent = 'Use a current Chromium browser over HTTPS or localhost.'
     return
   }
-  const code = $('input').value
+  const code = input.value.replace(' ', '')
   $('input').value = ''
   $('#join').hidden = true
-  $('#stop').hidden = false
+  $('main').classList.add('streaming')
+  for (const b of tools.querySelectorAll('[data-key], #audio')) b.hidden = true
+  audio.disabled = false
+  audio.title = 'Enable audio'
+  audio.setAttribute('aria-label', audio.title)
+  tools.hidden = false
+  revealTools()
   status.textContent = 'Connecting…'
   canvas = document.createElement('canvas')
   canvas.tabIndex = 0
@@ -51,7 +92,7 @@ $('form').onsubmit = event => {
       control = m.readOnly === false
       mode = control ? 'Control enabled' : 'View only'
       status.textContent = mode
-      $('footer').hidden = !control && !m.audio
+      revealTools()
       for (const b of document.querySelectorAll('[data-key]')) b.hidden = !control
       audio.hidden = !m.audio || !!context
     }
@@ -65,7 +106,8 @@ $('form').onsubmit = event => {
 }
 function audioFailure() {
   audio.hidden = false
-  audio.textContent = 'Audio unavailable'
+  audio.title = 'Audio unavailable'
+  audio.setAttribute('aria-label', audio.title)
   audio.disabled = true
 }
 audio.onclick = async () => {
