@@ -639,6 +639,13 @@ final class ReelMediaController: ObservableObject {
 
 // MARK: - Full-Bleed Reels Media Stage (Images + Videos + Audio)
 
+enum ReelHeaderLayout {
+    static let inset: CGFloat = 16
+    static let gap: CGFloat = 8
+    static let barHeight: CGFloat = 2.5
+    static let tapPadding: CGFloat = 4
+}
+
 struct FeedReelMediaStage: View {
     let media: [FeedMediaInfo]
     @Binding var slideIndex: Int
@@ -705,8 +712,8 @@ struct FeedReelMediaStage: View {
                             imageProgress = 0
                             withAnimation(Motion.micro) { slideIndex = tapped }
                         }
-                        .padding(.top, 7)
-                        .padding(.horizontal, 14)
+                        .padding(.top, ReelHeaderLayout.gap - ReelHeaderLayout.tapPadding)
+                        .padding(.horizontal, ReelHeaderLayout.inset)
                         .padding(.bottom, 10)
                         .background {
                             if isCinemaSlide {
@@ -842,8 +849,8 @@ private struct StoryProgressBar: View {
                     }
                     .shadow(color: .black.opacity(onDark ? 0.45 : 0), radius: 2, y: 1)
                 }
-                .frame(height: 2.5)
-                .padding(.vertical, 4)
+                .frame(height: ReelHeaderLayout.barHeight)
+                .padding(.vertical, ReelHeaderLayout.tapPadding)
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(i) }
             }
