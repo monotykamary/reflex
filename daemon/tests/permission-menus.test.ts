@@ -84,3 +84,23 @@ test('OpenCode horizontal buttons stay manual, even with numbered scrollback', (
   expect(parse(menu)).toMatchObject({isPermissionPrompt: true, truncated: true})
   expect(parse(menu).oneTimeYesPress).toBeUndefined()
 })
+
+test('Agy file creation survives a clipped diff and goes to manual review', () => {
+  const create = `Create file
+────────────────────────
+/Users/dev/docs/spec.md  +79
+  1  +  # Spec
+  … 78 more lines (f for full diff)
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                         Gemini 4 Neon · xhigh`
+  expect(focusedPermission('agy', create)).toBe(true)
+  expect(focusedPermission('agy', create + '\n> Composer')).toBe(false)
+  expect(parse(create)).toMatchObject({isPermissionPrompt: true, tool: 'edit', truncated: true})
+  expect(parse(create).command).toStartWith('create /Users/dev/docs/spec.md')
+  expect(parse(create.replace('Yes, allow creation', 'Yes, allow all')).tool).not.toBe('edit')
+})

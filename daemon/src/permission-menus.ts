@@ -31,7 +31,7 @@ export function focusedPermission(kind: string, screen: string): boolean {
   const choices = tail.slice(first)
   switch (kind) {
     case 'agy':
-      return first > 0 && /^(?:Accept this file edit|Run this command|Allow access to this [^?]+)\?$/.test(tail[first - 1]!) &&
+      return first > 0 && /^(?:Accept this file edit|Allow creation of this file|Run this command|Allow access to this [^?]+)\?$/.test(tail[first - 1]!) &&
         choices.some(r => /^> [1-9]\. /.test(r)) && /^>?\s*[2-9]\. No,/.test(tail.at(-3) ?? '') &&
         /^↑\/↓ Navigate/.test(tail.at(-2) ?? '') && /^esc to cancel/i.test(last)
     case 'codex':
