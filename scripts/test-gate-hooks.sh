@@ -129,10 +129,10 @@ seen = []
 
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 srv.bind(sock_path)
-srv.listen(13)
+srv.listen(16)
 
 def serve():
-    for idx in range(13):
+    for idx in range(16):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
@@ -178,6 +178,9 @@ payloads = [
     ("agy", [], {"toolCall": {"name": "run_command", "args": {"CommandLine": "gh pr edit 2455", "BypassSandbox": True}}, "conversationId": "sub-1", "rootConversationId": "root-1", "parentConversationId": "root-1", "agentName": "self", "cwd": d}),
     ("codex", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git push origin main", "justification": "Push fix"}, "session_id": "cx-1", "agent_id": "cx-sub-1", "agent_type": "worker", "cwd": d}),
     ("codex", [], {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "session_id": "cx-1", "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "write_file", "args": {"Path": json.dumps(d + "/new.ts"), "Content": "x" * 50000}}, "workspacePaths": [d], "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "edit_file", "args": {"Path": d + "/existing.ts", "Edits": []}}, "cwd": d}),
+    ("agy", [], {"toolCall": {"name": "write_file", "args": {"Path": sock_path, "Overwrite": True}}, "cwd": d}),
 ]
 for idx, (h, extra_args, p) in enumerate(payloads):
     penv = env.copy()
@@ -212,7 +215,7 @@ for idx, (h, extra_args, p) in enumerate(payloads):
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 13, seen
+assert len(seen) == 16, seen
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]
@@ -223,6 +226,9 @@ assert seen[8]["hookEvent"] == "PermissionDenied" and seen[8]["tool"] == "SendMe
 assert seen[9]["harness"] == "agy" and seen[9]["tool"] == "read_file" and seen[9]["command"] == "read_file /etc/hosts", seen[9]
 assert seen[10]["harness"] == "agy" and seen[10]["rootSession"] == "root-1" and seen[10]["parentSession"] == "root-1" and seen[10]["agentName"] == "self", seen[10]
 assert seen[11]["harness"] == "codex" and seen[11]["hookEvent"] == "PermissionRequest" and seen[11]["agentId"] == "cx-sub-1" and seen[11]["reason"] == "Push fix", seen[11]
+assert seen[13]["command"] == "create_file " + d + "/new.ts", seen[-3:]
+assert seen[14]["command"] == "edit_file " + d + "/existing.ts", seen[-3:]
+assert seen[15]["command"] == "overwrite_file " + sock_path, seen[-3:]
 assert seen[12]["harness"] == "codex" and seen[12]["command"] == "rm -rf /", seen[12]
 PY
 

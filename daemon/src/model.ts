@@ -21,6 +21,8 @@ export type Agent = {
   cwd: string
   title: string
   seq: number
+  // Source status timestamp before this Mac stabilizes the Inbox sequence.
+  sourceSeq?: number
   session: string
   screen: string
   // The terminal that started it (`hc run` in it), "" for none.

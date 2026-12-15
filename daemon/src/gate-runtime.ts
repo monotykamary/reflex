@@ -7,7 +7,9 @@
 import {createHash} from 'node:crypto'
 import {appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
-import {dirname, join} from 'node:path'
+import {dirname, join, relative, isAbsolute} from 'node:path'
+import {lstat, realpath} from 'node:fs/promises'
+import {focusedPermission} from './permission-menus.ts'
 import * as Core from './core.ts'
 import {normalizeProfile, readUserGlobalRules} from './context.ts'
 import {remoteCodexIntent, type RemoteExec} from './remote-codex.ts'
@@ -251,6 +253,20 @@ function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, n
     }
   }
   return hitIdx
+}
+
+// A clipped preview can still describe a complete create operation. Only
+// recover ordinary new files in an existing, canonical project directory.
+// Never infer a path for overwrites, hidden config or remote filesystems.
+async function newWorkspaceFile(cwd: string, file: string): Promise<boolean> {
+  if (!isAbsolute(cwd) || cwd === '/' || !isAbsolute(file) || /[\x00-\x1f]/.test(file)) return false
+  const rel = relative(cwd, file)
+  if (!rel || rel.split('/').some(part => part.startsWith('.')) || join(cwd, rel) !== file) return false
+  try {
+    if (await realpath(dirname(file)) !== join(await realpath(cwd), dirname(rel))) return false
+  } catch { return false }
+  try { await lstat(file); return false }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 
 function tuiPromptSig(optsSig: string, analysis: ScreenPromptAnalysis): string {
@@ -1066,8 +1082,11 @@ export class GateRuntime {
       }
     }
 
-    // 2. Commands already inside the harness's OS sandbox (agy BypassSandbox=false) unless hard-never.
-    if (sandboxed && !hardNever) {
+    // AGY can still prompt inside its sandbox. In intent mode evaluate the
+    // structured command here, before the terminal wraps or clips it.
+    const agyCommand = harness === 'agy' && tool === 'run_command' && hookEvent === 'PreToolUse' &&
+      this.cfg.mode === 'intent' && Boolean(command.trim())
+    if (sandboxed && !hardNever && !agyCommand) {
       return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('sandboxed pass-through'))])
     }
 
@@ -1419,7 +1438,9 @@ export class GateRuntime {
   // Other Macs can mirror a decision but must never evaluate or press for
   // the owner. Only exchange fingerprints of currently visible permissions.
   private reviewKey(a: Agent, sig: string) {
-    return createHash('sha256').update(JSON.stringify([a.pane.split('/').at(-1), a.seq, sig])).digest('hex')
+    // Each Mac may have pinned a different Inbox seq across redraws.
+    const seq = a.sourceSeq ?? a.seq
+    return createHash('sha256').update(JSON.stringify([a.pane.split('/').at(-1), seq, sig])).digest('hex')
   }
 
   private localReviews() {
@@ -1571,6 +1592,19 @@ export class GateRuntime {
       options: opts.map((o) => `${o.key}. ${o.label}`),
       transcriptPath: cached?.transcriptPath || undefined,
       reflexSent: this.sentHistory.get(a.pane),
+    }
+
+    if (a.kind === 'agy' && focusedPermission('agy', a.screen) && analysis.oneTimeYesKey && analysis.rejectKey) {
+      const run = opts[0]?.label === 'Yes, run command' && opts.at(-1)?.label === 'No, cancel' &&
+        opts.slice(1, -1).every(o => o.label.startsWith('Yes, and always allow')) &&
+        /^Requesting permission for:\s*$/m.test(a.screen) && /^Run this command\?\s*$/m.test(a.screen)
+      req.concreteMenu = run || analysis.tool === 'edit'
+      if (this.cfg.mode === 'intent' && !req.machine && req.truncated && analysis.createTarget &&
+          await newWorkspaceFile(a.cwd, analysis.createTarget)) {
+        req.tool = 'write_file'
+        req.command = 'create_file ' + analysis.createTarget
+        req.truncated = false
+      }
     }
 
     const st0 = this.paneState(a.pane)
