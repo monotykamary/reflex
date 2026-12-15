@@ -2141,6 +2141,20 @@ prof_exec() { # prof_exec COMMAND...: run in the profile
   exec env $PENV "$@"
 }
 
+# Explicit Electron user data gives each profile its own single-instance
+# lock. LaunchServices otherwise hands every project to the first Codex.
+prof_codex_app() {
+  _app=/Applications/Codex.app
+  [ -d "$_app" ] || _app="$HOME/Applications/Codex.app"
+  [ -d "$_app" ] || die "Install Codex.app in Applications before launching a profile"
+  _project=$(CDPATH= cd -P -- "${1:-.}" && pwd -P) || die "codex app: cannot open ${1:-.}"
+  _desktop="$P/desktop"
+  mkdir -p -m 700 "$_desktop"
+  open -n --env "CODEX_HOME=$P/codex" --env "REFLEX_HARNESS_PROFILE=codex[$PN]" \
+    --env "CODEX_ELECTRON_USER_DATA_PATH=$_desktop" "$_app" --args \
+    "--user-data-dir=$_desktop" "--open-project=$_project"
+}
+
 prof_login() { # what signs the harness in
   case $PH in
     claude) set -- claude auth login ;;
@@ -2176,6 +2190,17 @@ profile() {
       # saved (your own login or a profile), not in this machine's default.
       case $_spec in *\[*) ;; *) _held=$(prof_session_home "$PH" "$@") && { PN=${_held:-$(prof_adopted "$PH")}; P="$PROFILES/$PH/$PN"; } ;; esac
       prof_make
+      if [ "$PH" = codex ] && [ "${1:-}" = app ] && [ -n "$PN" ] && [ "$(uname)" = Darwin ]; then
+        shift
+        case ${1:-} in
+          -h|--help) prof_exec codex app "$@" ;;
+          --) shift ;;
+          -*) die "profile: use codex app [PATH] for a profiled desktop" ;;
+        esac
+        [ $# -le 1 ] || die "profile: codex app [PATH]"
+        prof_codex_app "$@"
+        return
+      fi
       # A shared Codex server may have no pane ID (or another pane's ID).
       # Let local TUI hooks inherit the launching terminal's environment.
       if [ "$PH" = codex ] && [ -n "${HC_TERMINAL_ID:-}${HERDR_PANE_ID:-}" ]; then
@@ -2190,7 +2215,7 @@ profile() {
             *)
               if [ "$_pos" = 0 ]; then
                 case $_arg in
-                  exec|e|app-server|remote-control|login|logout|mcp|mcp-server|review|help|features|cloud|sandbox|apply|a|completion|debug) _local_tui=0; break ;;
+                  exec|e|app|app-server|remote-control|login|logout|mcp|mcp-server|review|help|features|cloud|sandbox|apply|a|completion|debug) _local_tui=0; break ;;
                 esac
                 _pos=1
               fi ;;
