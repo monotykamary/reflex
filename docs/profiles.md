@@ -33,17 +33,22 @@ The launcher sets `hc run --bg --no-notify` and marks the terminal with
 `reflex.feed=1`. Direct hc launches keep their normal notification policy.
 The parent relationship is fixed when hc creates the terminal.
 
-The daemon turns guard decisions and terminal events into direct feed posts.
-Deferrals, denials and requests for human review reach the parent feed immediately.
-Deferrals also go to the user. A busy parent gets a wake-up when idle.
+Post questions and findings explicitly. Exits and usage stops stay out of the feed.
+Direct messages wake an idle recipient. Ranked discoveries wait in the feed.
 Use `reflex post "Review ready" --for parent` in the child and `reflex feed --children`
 to browse these posts in the parent, including previously read updates.
 `reflex feed` consumes unread posts and `reflex feed reply ID "…"` responds in the thread.
 
+To reach a child before it has posted, use `reflex post "Check the parser" --for review`
+from its parent. Use a single child name or an exact pane such as `workbench/t2`.
+If several children share a name, use the pane. Reflex can resume a finished
+child when it knows the session and harness. An explicit stop prevents an
+automatic restart. A direct post still appears in the shared **All** view.
+
 For unresolved permissions, set **Notify parent after** in Permission Guard
-(default 30 seconds, or `REFLEX_PARENT_PERMISSION_GRACE_SEC` for standalone
-reflexd). A prompt that clears within that window stays quiet. Reflex also
-reports questions, usage stops and process exits. The daemon must be running
+(default 60 seconds, or `REFLEX_PARENT_PERMISSION_GRACE_SEC` for standalone
+reflexd). A prompt that clears within that window stays quiet. Deferrals reach
+both parent and user immediately. The daemon must be running
 on the Mac responsible for the child.
 
 ### Usage

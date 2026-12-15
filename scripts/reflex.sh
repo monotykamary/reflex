@@ -2442,8 +2442,8 @@ usage() {
 Reflex — run agents, share work and move sessions
 
   run [--bg] [--name NAME] [--on MACHINE] [--cwd DIR] SPEC [ARG...]
-      Start a profile such as claude or 'codex[work]'. Background children
-      report to the parent's feed. Put launch flags before the profile.
+      Start a profile such as claude or 'codex[work]'. Put launch flags before
+      the profile. Children can post to --for parent. Exits stay quiet.
   post TITLE [--for parent|user|PANE] [--kind KIND] [--body TEXT]
   feed [--peek|--children|--all]       Read updates. --peek preserves unread items.
   feed show|open|reply|resolve ID       Inspect a thread, open its author or respond.

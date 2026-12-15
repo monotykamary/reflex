@@ -37,6 +37,7 @@ import {
 import * as FP from './feed-policy.ts'
 import type {AgentDeliveryState, ExplicitTarget, FeedKind, FeedMedia, FeedPostStatus, FeedUrgency} from './feed-policy.ts'
 import {paneMachine} from './folders.ts'
+import type {Child} from './child-events.ts'
 import {sameSession} from './hc.ts'
 import type {Agent} from './model.ts'
 import type {DecisionOpts} from './route.ts'
@@ -81,6 +82,7 @@ export type FeedPost = {
   status: FeedPostStatus
   authorPane: string
   // The address at post time survives child exit and is translated on peers.
+  childPane?: string
   parentPane?: string
   parentNotified?: boolean
   parentRead?: boolean
@@ -129,7 +131,7 @@ export type AgentQueueEntry = {
   urgency: FeedUrgency
   reason: string
   enqueuedAt: number
-  /** Only true for directly actionable explicit items (direct @mention, user reply, or model-confirmed explicit urgent). */
+  /** Only true for directly actionable explicit items (direct @mention or reply). */
   nudgeable: boolean
   /** True when queued for a user follow-up reply added after the post was already closed/resolved. */
   followUpReply?: boolean
@@ -175,9 +177,39 @@ type AgentFeedRecord = {
   lastTurnSig: string
 }
 
+type ChildContact = {
+  pane: string
+  created: string
+  parent: string
+  name: string
+  kind: string
+  profile: string
+  cwd: string
+  session: string
+  finished: boolean
+  cancelled: boolean
+  resumedPane?: string
+}
+
+// Retire only untouched machine-generated notices from older daemons.
+// Keep conversations, including ones that started on a status card.
+function obsoleteChildNotice(p: FeedPost): boolean {
+  if (!p.parentPane || p.body || p.replies?.length || p.tags?.length !== 2 ||
+      p.tags[0] !== 'child' || p.mentions?.length !== 1 || p.mentions[0] !== 'parent') return false
+  const pane = p.authorPane?.split('/').pop()
+  if (!pane || !p.title) return false
+  const who = p.authorName && p.authorName !== pane && p.authorName !== p.authorPane ? pane + ' ' + p.authorName : pane
+  const title = p.title.slice(p.title.lastIndexOf('/') + 1)
+  if (!title.startsWith(who + ' ')) return false
+  const detail = title.slice(who.length + 1)
+  return (p.tags[1] === 'exit' && /^exited (with code -?\d+|on signal \S+|\(code unavailable\))$/.test(detail)) ||
+    (p.tags[1] === 'limit' && detail === 'stopped at a usage limit') ||
+    (p.tags[1] === 'question' && detail === 'is waiting on a question')
+}
+
 type PersistedFeed = {
   version: 1
-  childExits?: string[]
+  contacts?: ChildContact[]
   nextSeq: number
   posts: FeedPost[]
   prefs: FeedPrefs
@@ -231,6 +263,7 @@ export type CreatePostInput = {
   body?: string
   kind?: string
   source?: 'explicit' | 'passive' | 'gate'
+  childPane?: string
   parentPane?: string
   authorPane?: string
   authorName?: string
@@ -268,7 +301,7 @@ const DECISION_TIMEOUT_MS = 12_000
 const RECENT_RESUME_BOOT_MS = 25_000
 const AGENT_AUTO_RESUME_WINDOW_MS = 10 * 60_000
 
-const BROADCAST_MENTIONS = new Set(['all', '*', 'everyone', 'team', 'agents'])
+const BROADCAST_MENTIONS = new Set(['all', '*', 'everyone', 'team', 'agents', 'swarm'])
 
 function hasDirectExplicitTargets(post: Pick<FeedPost, 'mentions'>): boolean {
   if (post.mentions.length === 0) return false
@@ -569,8 +602,7 @@ export class FeedRuntime {
   private inFlightResumes = new Map<string, Promise<ResumePostSessionResult>>()
   private recentlyResumedPanes = new Map<string, {at: number; session: string; machine: string}>()
   private agentAutoResumesByPost = new Map<string, number[]>()
-  // terminal.list(all) retains finished children longer than feed history.
-  readonly childExits = new Set<string>()
+  private contacts = new Map<string, ChildContact>()
   private peerAliases = new Map<string, string>()
   private selfAliases = new Set<string>()
   private pendingPersist: ReturnType<typeof setTimeout> | null = null
@@ -618,9 +650,9 @@ export class FeedRuntime {
       if (typeof raw.nextSeq === 'number' && Number.isFinite(raw.nextSeq) && raw.nextSeq >= 1) {
         this.nextSeq = Math.floor(raw.nextSeq)
       }
-      if (Array.isArray(raw.childExits)) for (const key of raw.childExits) this.childExits.add(key)
+      if (Array.isArray(raw.contacts)) for (const child of raw.contacts) this.contacts.set(child.pane, child)
       if (Array.isArray(raw.posts)) {
-        this.posts = raw.posts.slice(0, FP.MAX_FEED_POSTS)
+        this.posts = raw.posts.filter(p => !obsoleteChildNotice(p)).slice(0, FP.MAX_FEED_POSTS)
         for (const p of this.posts) {
           if (typeof p.seq === 'number' && p.seq >= this.nextSeq) this.nextSeq = p.seq + 1
         }
@@ -655,7 +687,7 @@ export class FeedRuntime {
       const tmp = `${this.storePath}.tmp-${process.pid}`
       const payload: PersistedFeed = {
         version: 1,
-        childExits: [...this.childExits],
+        contacts: [...this.contacts.values()],
         nextSeq: this.nextSeq,
         posts: this.posts.slice(0, FP.MAX_FEED_POSTS),
         prefs: this.prefs,
@@ -742,16 +774,98 @@ export class FeedRuntime {
     } catch {}
   }
 
+  // Keep identity separate from posts. Missing panes may just be asleep.
+  observeChildren(children: Child[]) {
+    const live = new Map(this.host.agents().map(a => [a.pane, a]))
+    for (const h of children) {
+      const old = this.contacts.get(h.pane)
+      const prev = old?.created === h.created && old.parent === h.parent ? old : undefined
+      const a = h.finished ? undefined : live.get(h.pane)
+      const child: ChildContact = {
+        pane: h.pane, parent: h.parent, name: h.name, created: h.created,
+        kind: a?.kind || h.harness || prev?.kind || '',
+        profile: a?.profile || h.profile || prev?.profile || '',
+        cwd: a?.cwd || prev?.cwd || h.cwd || '',
+        session: a?.session || h.session || prev?.session || this.host.sessionForPane?.(h.pane) || '',
+        finished: Boolean(h.finished), cancelled: Boolean(h.cancelled || prev?.cancelled),
+        resumedPane: prev?.resumedPane,
+      }
+      if (prev && prev.finished === child.finished && prev.cancelled === child.cancelled &&
+          prev.session === child.session && prev.profile === child.profile && prev.cwd === child.cwd &&
+          prev.kind === child.kind && prev.name === child.name) continue
+      this.contacts.set(h.pane, child)
+      this.schedulePersist()
+    }
+  }
+
+  private contactFor(pane: string) {
+    return this.contacts.get(pane) || [...this.contacts.values()].find(c => c.resumedPane === pane)
+  }
+
+  cancelChild(pane: string) {
+    const child = this.contactFor(pane)
+    if (child) {
+      child.cancelled = true
+      this.schedulePersist()
+    }
+  }
+
+  private parentOf(pane: string) {
+    return this.host.agents().find(a => a.pane === pane)?.parent || this.contactFor(pane)?.parent
+  }
+
+  private async addressChild(c: ChildContact): Promise<ResumePostSessionResult> {
+    if (c.cancelled) return {ok: false, error: 'Child was explicitly stopped'}
+    if (!c.finished) return {ok: true, pane: c.pane}
+    const target = {...c, machine: paneMachine(c.pane), isPostAuthor: false, isPrimary: true}
+    if (c.resumedPane && this.isRecentlyResumed(c.resumedPane)) return {ok: true, pane: c.resumedPane}
+    if (!c.session || !this.canResumeTarget(target)) return {ok: false, error: 'No resumable session for this child'}
+    const live = this.findLiveAgentForTarget({...target, pane: ''})
+    if (live) {
+      if (c.resumedPane !== live.pane) {
+        c.resumedPane = live.pane
+        this.schedulePersist()
+      }
+      return {ok: true, pane: live.pane}
+    }
+    const budget = 'child:' + c.pane + '@' + c.created
+    if (this.recentAgentAutoResumeCount(budget) >= FP.MAX_AGENT_AUTO_RESUMES_PER_POST) {
+      return {ok: false, error: 'Child resume limit reached. Try again later.'}
+    }
+    if (target.machine && this.host.isMachineDown?.(target.machine)) return {ok: false, error: 'Child machine is offline'}
+    // Resume without injecting the message. Normal direct delivery handles busy
+    // sessions and coalesces simultaneous posts into a single idle notification.
+    const {res, joinedExisting} = await this.runCoalescedResumeForTarget(undefined, target, '')
+    if (res.ok && !joinedExisting) this.recordAgentAutoResume(budget)
+    return res
+  }
+
   async handleSocketRequest(req: Record<string, unknown>): Promise<Record<string, unknown>> {
     const op = typeof req.op === 'string' ? req.op : ''
     const pane = typeof req.pane === 'string' ? req.pane.trim() : ''
     switch (op) {
       case 'post': {
-        const mentions = Array.isArray(req.mentions) ? req.mentions.map(String) : []
-        if (mentions.some(m => m.trim().toLowerCase() === 'parent') && !this.host.agents().find(a => a.pane === pane)?.parent) {
+        const mentions = Array.isArray(req.mentions) ? req.mentions.map(m => String(m).trim().replace(/^@+/, '')) : []
+        if (mentions.some(m => m.trim().toLowerCase() === 'parent') && !this.parentOf(pane)) {
           return {ok: false, error: 'No parent terminal found for this agent'}
         }
+        let childPane = ''
+        if (pane && mentions.length === 1) {
+          const id = mentions[0]!.trim().replace(/^@/, '')
+          const named = [...this.contacts.values()].filter(c => c.parent === pane && c.name === id)
+          const reserved = ['parent', 'user', 'human', 'me', 'owner'].includes(id) || BROADCAST_MENTIONS.has(id)
+          if (!reserved && !this.contacts.has(id) && named.length > 1) {
+            return {ok: false, error: 'Multiple children have that name. Use the exact pane.'}
+          }
+          const child = reserved ? undefined : this.contacts.get(id) ?? named[0]
+          if (child && child.parent === pane) {
+            const result = await this.addressChild(child)
+            if (!result.ok) return result
+            childPane = result.pane
+          }
+        }
         const post = await this.createPost({
+          childPane,
           title: String(req.title ?? ''),
           body: typeof req.body === 'string' ? req.body : '',
           kind: typeof req.kind === 'string' ? req.kind : undefined,
@@ -1001,8 +1115,9 @@ export class FeedRuntime {
     const body = (input.body ?? '').trim()
     const title = rawTitle || summarizeTurnTitle(body, project, kind, [])
     const combinedText = `${title}\n${body}`
-    const mentions = normalizeMentions(input.mentions, combinedText)
-    const parentPane = input.parentPane || (input.mentions?.some(m => m.trim().toLowerCase() === 'parent') ? authorAgent?.parent : '')
+    // Quoted handles in directed or passively extracted text are not recipients.
+    const mentions = normalizeMentions(input.mentions, input.mentions?.length || input.source === 'passive' ? '' : combinedText)
+    const parentPane = input.parentPane || (input.mentions?.some(m => m.trim().toLowerCase() === 'parent') ? this.parentOf(authorPane) : '')
     const tags = [...new Set((input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean))]
     const rawMedia = FP.extractMediaPaths(combinedText, cwd, machine, input.media ?? [], this.host.home)
     const media = filterExtractedMedia(rawMedia, input.media ?? [], cwd, machine, this.host.home)
@@ -1050,6 +1165,7 @@ export class FeedRuntime {
       status: 'open',
       authorPane,
       ...(parentPane ? {parentPane} : {}),
+      ...(input.childPane ? {childPane: input.childPane} : {}),
       authorName,
       authorKind,
       ...(authorProfile ? {authorProfile} : {}),
@@ -1106,7 +1222,7 @@ export class FeedRuntime {
       name: post.authorName,
       kind: post.authorKind,
       profile: post.authorProfile ?? '',
-      session: post.authorSession ?? '',
+      session: post.authorSession || this.contactFor(post.authorPane)?.session || '',
       cwd: post.cwd,
       machine: post.machine || (post.authorPane ? paneMachine(post.authorPane) : ''),
     }
@@ -1152,16 +1268,22 @@ export class FeedRuntime {
     return true
   }
 
+  private canResumeReply(target: ReplyRecipientTarget, user: boolean) {
+    const child = this.contactFor(target.pane)
+    if (!user && child && (child.cancelled || !target.session)) return false
+    return this.canResumeTarget(target)
+  }
+
   private canResumePost(post: FeedPost): boolean {
     return this.canResumeTarget(this.postAuthorTarget(post))
   }
 
-  private resumeKeyForTarget(post: FeedPost, target: Pick<ReplyRecipientTarget, 'pane' | 'session' | 'machine' | 'name' | 'isPostAuthor'>): string {
+  private resumeKeyForTarget(post: FeedPost | undefined, target: Pick<ReplyRecipientTarget, 'pane' | 'session' | 'machine' | 'name' | 'isPostAuthor'>): string {
     const m = target.machine || (target.pane ? paneMachine(target.pane) : '')
     const sid = target.session.trim()
     if (sid) return `${m}|s:${sid}`
     if (target.pane) return `${m}|p:${target.pane}`
-    return target.isPostAuthor ? `${m}|id:${post.id}` : `${m}|id:${post.id}:${target.name}`
+    return target.isPostAuthor ? `${m}|id:${post?.id}` : `${m}|id:${post?.id}:${target.name}`
   }
 
   private resumeKeyForPost(post: FeedPost): string {
@@ -1339,7 +1461,7 @@ export class FeedRuntime {
   }
 
   private async runCoalescedResumeForTarget(
-    post: FeedPost,
+    post: FeedPost | undefined,
     target: ReplyRecipientTarget,
     promptText: string,
   ): Promise<{res: ResumePostSessionResult; joinedExisting: boolean}> {
@@ -1359,7 +1481,7 @@ export class FeedRuntime {
     p = (async (): Promise<ResumePostSessionResult> => {
       try {
         const res = await resumeFn({
-          postId: post.id,
+          postId: post?.id ?? '',
           authorPane: oldPane,
           authorName: target.name,
           authorKind: target.kind,
@@ -1376,6 +1498,12 @@ export class FeedRuntime {
             session: resolvedSession,
             machine: targetMachine,
           })
+          const child = this.contactFor(oldPane)
+          if (child) {
+            child.resumedPane = res.pane
+            this.schedulePersist()
+          }
+          if (!post) return res
           if (target.isPostAuthor) {
             this.rebindAuthorPane(post, oldPane, res.pane, resolvedSession)
           } else {
@@ -1813,7 +1941,7 @@ export class FeedRuntime {
         isSelf: this.isSameRecipient(reply, recipient),
         alreadyDelivered: this.isReplyDeliveredTo(reply, currentPane, recipient.isPrimary),
         liveState,
-        hasResumableTarget: this.canResumeTarget(recipient),
+        hasResumableTarget: this.canResumeReply(recipient, isUserSender),
         isUserSender,
         agentAutoResumesInPost: this.recentAgentAutoResumeCount(post.id),
       })
@@ -1838,7 +1966,7 @@ export class FeedRuntime {
           rec.queue.delete(post.id)
           rec.nudged.add(post.id)
           rec.delivery = FP.stepAgentDelivery(rec.delivery, 'new_turn')
-        } else if (this.host.isPaneLive && this.canResumeTarget(recipient)) {
+        } else if (this.host.isPaneLive && this.canResumeReply(recipient, isUserSender)) {
           // If the pane exited just before the next poll cycle, seamlessly fall back to resume & continue.
           const alive = await this.host.isPaneLive(liveTarget.pane).catch(() => true)
           if (!alive) {
@@ -1991,7 +2119,8 @@ export class FeedRuntime {
   // ---------------------------------------------------------------------------
 
   private explicitTargetFor(post: FeedPost, subscriberId: string, agent?: Agent): ExplicitTarget {
-    if (post.mentions.includes('all') || post.mentions.includes('everyone') || post.mentions.includes('swarm')) {
+    if (post.childPane) return post.childPane === subscriberId ? 'direct' : 'none'
+    if (post.mentions.some(m => BROADCAST_MENTIONS.has(m))) {
       return 'broadcast'
     }
     if (subscriberId === 'user') {
@@ -2083,12 +2212,6 @@ export class FeedRuntime {
     }
   }
 
-  private isUserOnlyPost(post: FeedPost): boolean {
-    if (post.mentions.length === 0) return false
-    const userAliases = new Set(['user', 'human', 'me', 'owner'])
-    return post.mentions.every((m) => userAliases.has(m))
-  }
-
   private applyScore(
     post: FeedPost,
     subId: string,
@@ -2098,7 +2221,7 @@ export class FeedRuntime {
   ) {
     const isAuthor = subId === 'user' ? post.authorPane === '' && post.authorKind === 'user' : post.authorPane === subId
     const explicit = this.explicitTargetFor(post, subId, agent)
-    if (post.parentPane && explicit === 'none') return
+    if ((post.parentPane || hasDirectExplicitTargets(post)) && explicit === 'none') return
     // Heuristic scores never promote non-direct agent subscriptions to urgent (prevents nudge spam).
     const effectiveTier: FeedUrgency =
       subId !== 'user' && explicit !== 'direct' && score.source === 'heuristic' && score.tier === 'urgent'
@@ -2122,12 +2245,8 @@ export class FeedRuntime {
     }
 
     if (decision.enqueue) {
-      // Only actively nudge an idle agent terminal for explicit, actionable posts:
-      // direct @mentions, or decision-model urgent verdicts on explicit non-user-only posts.
-      const nudgeable =
-        opts.allowNudge !== false &&
-        post.source === 'explicit' &&
-        (explicit === 'direct' || (decision.urgency === 'urgent' && score.source === 'model' && !this.isUserOnlyPost(post)))
+      // Discovery stays in the ranked queue even if a model marks it urgent.
+      const nudgeable = opts.allowNudge !== false && post.source === 'explicit' && explicit === 'direct'
       this.enqueueForAgent(
         subId,
         post,
@@ -2154,6 +2273,9 @@ export class FeedRuntime {
   }
 
   private applyDeterministicAndHeuristicRouting(post: FeedPost, agents: readonly Agent[], preserveUserScore = false) {
+    if (post.childPane && !agents.some(a => a.pane === post.childPane)) {
+      this.enqueueForAgent(post.childPane, post, 20000, 'urgent', 'direct @mention', true)
+    }
     // A short-lived child may finish before its parent enters the agent list.
     if (post.parentPane && !post.parentRead && !agents.some(a => a.pane === post.parentPane)) {
       this.enqueueForAgent(post.parentPane, post, 20000, 'urgent', 'child', !post.parentNotified)
@@ -2669,6 +2791,7 @@ export class FeedRuntime {
       originHost: originHost || undefined,
       machine,
       authorPane,
+      ...(raw.childPane ? {childPane: this.translatePaneTag(raw.childPane, originHost, peerName, peerHost)} : {}),
       ...(raw.parentPane ? {parentPane: this.translatePaneTag(raw.parentPane, originHost, peerName, peerHost)} : {}),
       media,
       replies,
@@ -2722,7 +2845,7 @@ export class FeedRuntime {
           isSelf: this.isSameRecipient(r, recipient),
           alreadyDelivered: this.isReplyDeliveredTo(r, currentPane, recipient.isPrimary),
           liveState,
-          hasResumableTarget: this.canResumeTarget(recipient),
+          hasResumableTarget: this.canResumeReply(recipient, isUserSender),
           isUserSender,
           agentAutoResumesInPost: this.recentAgentAutoResumeCount(post.id),
         })
@@ -2807,6 +2930,9 @@ export class FeedRuntime {
     if (peerHost && payload.fromName && this.peerAliases.get(peerHost) !== peerName) {
       this.peerAliases.set(peerHost, peerName)
       for (const post of this.posts) {
+        if (post.childPane && normalizeHost(paneMachine(post.childPane)) === peerHost) {
+          post.childPane = peerName + post.childPane.slice(post.childPane.indexOf('/'))
+        }
         if (post.parentPane && normalizeHost(paneMachine(post.parentPane)) === peerHost) {
           post.parentPane = peerName + post.parentPane.slice(post.parentPane.indexOf('/'))
           changed = true
@@ -2832,6 +2958,7 @@ export class FeedRuntime {
     for (const raw of incoming) {
       if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) continue
       const remote = this.translatePostFromPeer(raw, peerName, peerHost)
+      if (obsoleteChildNotice(remote)) continue
       const local = this.findPost(remote.id)
       if (!local) {
         this.posts.push(remote)

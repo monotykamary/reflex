@@ -7,7 +7,7 @@ import * as Js from '../src/js.ts'
 import type {Agent} from '../src/model.ts'
 import {ChildEvents, graceMs, type Child} from '../src/child-events.ts'
 
-const child: Child = {pane: 'box/t2', name: 'helper', created: '20', parent: 't1', kind: 'permission', message: '', stop: ''}
+const child: Child = {pane: 'box/t2', name: 'helper', created: '20', parent: 't1', kind: 'permission'}
 const agent: Agent = {...child, status: 'blocked', kind: 'claude', cwd: '', profile: '', seq: 1, screen: '', title: '', session: ''}
 function setup() {
   const sent: string[] = []
@@ -54,7 +54,7 @@ test('deferrals notify immediately but review requests wait for a persistent blo
   expect(sent[1]).toContain('still waiting')
 })
 
-test('only a marked, silenced helper exit sends once, including short jobs and code zero', () => {
+test('finished children never post, including failures, signals and late deferrals', () => {
   const terminal = {address: 't2', parent: 't1', state: 'finished', notify: false, labels: {'reflex.feed': '1'}, exit_code: 0}
   function parse(fields: object) {
     const result = Js.read(JSON.stringify({...terminal, ...fields}))
@@ -67,16 +67,18 @@ test('only a marked, silenced helper exit sends once, including short jobs and c
   notes.poll([], [])
   notes.poll(parse({}), [])
   notes.poll(parse({}), [])
-  expect(sent).toEqual(['t1 t2 exited with code 0'])
+  notes.decision('t2', 'defer')
+  notes.poll(parse({exit_code: 2}), [])
+  notes.poll(parse({signal: 9, exit_code: null, reason: 'killed'}), [])
+  expect(parse({reason: 'killed'})[0]?.cancelled).toBe(true)
+  expect(sent).toEqual([])
 })
 
 test('usage stop, idle question and ordinary completion', () => {
   const {poll, sent} = setup()
   const idle = {...agent, status: 'idle' as const}
-  for (const stop of ['limit', 'limit', '', 'question', 'question']) poll(0, {...child, kind: '', stop}, idle)
-  expect(sent).toHaveLength(2)
-  expect(sent[0]).toContain('usage limit')
-  expect(sent[1]).toContain('question')
+  for (const kind of ['limit', '', 'question']) poll(0, {...child, kind}, idle)
+  expect(sent).toEqual([])
 })
 
 test('run --bg silences only its own hc run and preserves profile and argv', () => {
@@ -107,14 +109,14 @@ test('startup deferral precedes discovery and a prompt repaint does not duplicat
   expect(sent).toHaveLength(1)
 })
 
-test('idle question above terminal chrome does not repeat on empty screen polls', () => {
+test('punctuation in terminal output never sends a direct question', () => {
   const {poll, sent} = setup()
   const idle = {...agent, status: 'idle' as const}
   const h = {...child, kind: ''}
   for (const screen of ['Which option?\n────\n❯\n────\n? for shortcuts', '', 'Which option?']) {
     poll(100, h, {...idle, screen})
   }
-  expect(sent).toHaveLength(1)
+  expect(sent).toEqual([])
 })
 
 test('short help focuses on public commands and the advanced reference retains compatibility', () => {
