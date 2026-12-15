@@ -781,8 +781,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.placeStrip() }
         }.store(in: &bag)
         Store.shared.$peek.map { $0?.id }.removeDuplicates().sink { [weak self] id in
-            guard id != nil, Settings.shared.surfaceQuestions else { return }
-            DispatchQueue.main.async { self?.edge.surface() }
+            guard let id, Settings.shared.surfaceQuestions else { return }
+            DispatchQueue.main.async {
+                let rail = RailModel.shared
+                let cards = Rail.questions(Store.shared.state.inbox)
+                guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
+                if !rail.visible || !rail.hovering {
+                    rail.closeSide()
+                    rail.cardIndex = index
+                }
+                self?.edge.surface()
+            }
         }.store(in: &bag)
         setupClickAway()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in

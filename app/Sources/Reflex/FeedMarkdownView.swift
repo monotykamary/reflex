@@ -882,10 +882,12 @@ struct FeedMarkdownView: View {
         case .table(let headers, let rows):
             let headerFill = onDark ? Color.white.opacity(0.09) : Color.primary.opacity(0.05)
             ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 0, verticalSpacing: 0) {
+                // Empty corner cells have no text baseline. Center by row bounds
+                // so they cannot pull the other headers above the clip.
+                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {
                         ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
-                            Text(FeedMarkdown.inline(h, fontSize: fontSize, baseBold: true, onDark: onDark))
+                            Text(FeedMarkdown.inline(h.isEmpty ? "\u{00a0}" : h, fontSize: fontSize, baseBold: true, onDark: onDark))
                                 .font(.system(size: fontSize, weight: .semibold))
                                 .fixedSize(horizontal: true, vertical: true)
                                 .padding(.horizontal, 8)
@@ -909,7 +911,7 @@ struct FeedMarkdownView: View {
                         }
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(FeedMarkdown.inline(cell, fontSize: fontSize, onDark: onDark))
+                                Text(FeedMarkdown.inline(cell.isEmpty ? "\u{00a0}" : cell, fontSize: fontSize, onDark: onDark))
                                     .font(.system(size: fontSize, weight: .regular))
                                     .fixedSize(horizontal: true, vertical: true)
                                     .padding(.horizontal, 8)

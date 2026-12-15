@@ -13,3 +13,17 @@ let copy = FeedMarkdown.reelCopy(title: "V3 fix\n\n" + report, body: "", source:
 precondition(copy.title == "V3 fix" && copy.body == String(report.dropLast()))
 let separate = FeedMarkdown.reelCopy(title: "Two\nlines", body: report, source: "explicit")
 precondition(separate.title == "Two\nlines" && separate.body == report)
+
+let machineComparison = """
+| | desk-1 | Air |
+|---|---|---|
+| Status | Blocked | Working |
+| Permission card | Visible | Missing |
+| Sequence number | 333966274 | 334058174 |
+"""
+precondition(FeedMarkdown.parseBlocks(machineComparison) == [
+    .table(headers: ["", "desk-1", "Air"], rows: [
+        ["Status", "Blocked", "Working"], ["Permission card", "Visible", "Missing"],
+        ["Sequence number", "333966274", "334058174"]
+    ])
+])

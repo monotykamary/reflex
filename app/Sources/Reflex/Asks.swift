@@ -43,7 +43,7 @@ extension ItemInfo {
     func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
         guard isActionableAsk else { return false }
         // These prompts can already be visible when Reflex starts.
-        let immediate = (seen == nil && pane.contains("/")) || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
+        let immediate = seen == nil || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
         guard let seen else { return immediate }
         return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }

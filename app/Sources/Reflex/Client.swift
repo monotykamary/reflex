@@ -455,7 +455,7 @@ final class Store: ObservableObject {
     private var seenItems: Set<Int>?
     private var peekClear: Task<Void, Never>?
     /// When each pane last had a question in the inbox.
-    private var askedAt: [String: Date] = [:]
+    private var askedAt: [String: (body: String, at: Date)] = [:]
     private var clearing: Set<Int> = []
     /// Another machine's agents a slow answer left out of the list, kept.
     private var missing = MissingHold()
@@ -990,7 +990,12 @@ final class Store: ObservableObject {
 
         let ids = Set(next.inbox.map(\.id))
         let now = Date()
-        if let fresh = next.inbox.first(where: { $0.shouldSurface(seen: seenItems, lastAsked: askedAt[$0.pane], now: now) }) {
+        // Suppress a redraw of the same request, never the next command on a busy pane.
+        if let fresh = next.inbox.first(where: { item in
+            let prior = askedAt[item.pane]
+            let last = prior?.body == item.body ? prior?.at : nil
+            return item.shouldSurface(seen: seenItems, lastAsked: last, now: now)
+        }) {
             peek = fresh
             peekClear?.cancel()
             peekClear = Task { [weak self] in
@@ -998,13 +1003,13 @@ final class Store: ObservableObject {
                 if !Task.isCancelled { self?.peek = nil }
             }
         }
-        seenItems = seenItems?.union(ids) ?? ids
+        seenItems = ids
         // Review opens the actual menu. Give that menu its own popup even
         // when the user clicked near the end of the queue card's six seconds.
         for i in next.inbox where i.isActionableAsk {
-            askedAt[i.pane] = i.isQueuedCodexQuestion ? nil : now
+            askedAt[i.pane] = i.isQueuedCodexQuestion ? nil : (i.body, now)
         }
-        askedAt = askedAt.filter { now.timeIntervalSince($0.value) < 60 }
+        askedAt = askedAt.filter { now.timeIntervalSince($0.value.at) < 60 }
         if let p = peek, !ids.contains(p.id) { peek = nil }
     }
 

@@ -140,7 +140,7 @@ check(waiting.railAgents.first?.status == "working", "stale waiting indicator")
 
 let queued = ItemInfo(options: [OptionInfo(key: "r", label: "Review question", action: ActionInfo(key: "shift-left"))])
 check(queued.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost queue on restart")
-check(!approval.shouldSurface(seen: nil, lastAsked: nil, now: now), "replayed ordinary alert")
+check(approval.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost local approval on restart")
 check(queued.shouldSurface(seen: [], lastAsked: now, now: now), "queue hidden by redraw delay")
 check(!queued.shouldSurface(seen: [queued.id], lastAsked: now, now: now), "duplicate queue popup")
 
