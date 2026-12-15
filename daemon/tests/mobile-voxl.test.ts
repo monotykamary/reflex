@@ -465,6 +465,25 @@ process.on('SIGTERM', () => {
       })
       expect(csrfPost.status).toBe(403)
 
+      const machine = 'this-mac'
+      const pending = await d.cua.request({op: 'request', machine, owner: 'smoke', existingProfile: true})
+      expect(pending.ok).toBeTrue()
+      const id = d.cua.status(machine)!.id
+      const control = (headers: Record<string,string>, action = 'approve') => fetch(base + '/api/desktops/control', {
+        headers: {...headers, 'content-type': 'application/json'}, method: 'POST', body: JSON.stringify({machine,id,action}),
+      })
+      expect((await control({})).status).toBe(401)
+      expect((await control({cookie: cookieHeader, origin: 'https://evil.example'})).status).toBe(403)
+      const authHeader = {authorization: 'Bearer ' + token}
+      expect((await (await control(authHeader, 'call')).json() as {ok:boolean}).ok).toBeFalse()
+      expect((await (await control(authHeader)).json() as {ok:boolean}).ok).toBeTrue()
+      expect(d.cua.status(machine)?.existingProfile).toBeTrue()
+      expect(d.cua.status(machine)?.state).toBe('active')
+      await control(authHeader, 'pause')
+      expect(d.cua.status(machine)?.state).toBe('paused')
+      await control(authHeader, 'stop')
+      expect(d.cua.status(machine)).toBeUndefined()
+
       // 4. /api/upload saves a valid base64 PNG safely
       const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
       const upRes = await fetch(`${base}/api/upload`, {

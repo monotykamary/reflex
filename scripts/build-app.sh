@@ -12,6 +12,9 @@ mode=${1:-all}
 
 bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
 [ -x "$bun" ] || { echo "Reflex needs Bun: curl -fsSL https://bun.sh/install | bash"; exit 1; }
+# With REFLEX_PREBUILT=1 use the portable artifacts built from this
+# checkout on the build worker. Swift and signing still run on macOS.
+if [ "${REFLEX_PREBUILT:-0}" != 1 ]; then
 # Both app-only and daemon-only builds serve the same mobile client.
 echo "Reflex web: building"
 (
@@ -42,6 +45,12 @@ echo "reflex-keys: building"
 (cd keys && bun install --frozen-lockfile >/dev/null &&
   bun build --compile --minify --target=bun-darwin-arm64 src/cli.ts --outfile ../build/reflex-keys >/dev/null &&
   bun build --minify --target=bun src/cli.ts --outfile ../build/reflex-keys.js >/dev/null)
+
+echo "reflex cua: building TypeScript and gdp-wired support"
+(cd workflow && "$bun" install --frozen-lockfile && "$bun" build.ts && "$bun" run tsc -p .)
+cp workflow/node_modules/typescript/LICENSE.txt build/typescript-LICENSE.txt
+cp workflow/node_modules/gdp-wired/LICENSE build/gdp-LICENSE.txt
+fi
 
 echo "Reflex.app: building"
 scripts/prepare-swiftterm.sh
@@ -77,11 +86,21 @@ cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 cp build/reflexd "$app/Contents/Resources/reflexd"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
 cp build/reflex-keys.js "$app/Contents/Resources/scripts/reflex-keys.js"
-(cd link && CGO_ENABLED=0 go build -trimpath -o ../build/reflex-link .)
+if [ "${REFLEX_PREBUILT:-0}" != 1 ]; then
+  (cd link && CGO_ENABLED=0 go build -trimpath -o ../build/reflex-link .)
+  python3 -I scripts/cua-worker.py bundle build/cua-driver
+fi
 for arch in amd64 arm64; do
-  (cd link && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../build/reflex-link-linux-$arch" .)
+  if [ "${REFLEX_PREBUILT:-0}" != 1 ]; then
+    (cd link && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../build/reflex-link-linux-$arch" .)
+  fi
   gzip -nc "build/reflex-link-linux-$arch" > "$app/Contents/Resources/scripts/reflex-link-linux-$arch.gz"
 done
+cp build/cua-driver "$app/Contents/Resources/cua-driver"
+cp build/reflex-workflow.js build/typescript-LICENSE.txt build/gdp-LICENSE.txt workflow/api.d.ts "$app/Contents/Resources/scripts/"
+mkdir -p "$app/Contents/Resources/workflow"
+cp workflow/examples/*.ts "$app/Contents/Resources/workflow/"
+cp scripts/cua-worker.py scripts/cua-LICENSE.md scripts/reflex-cua.py "$app/Contents/Resources/scripts/"
 cp build/reflex-link scripts/reflex-provision.sh scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
 cp -R web/. "$app/Contents/Resources/web/"
 mkdir -p "$app/Contents/Resources/logos"
@@ -170,6 +189,7 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
 fi
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflexd"
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflex-keys"
+codesign --force --sign - "$app/Contents/Resources/cua-driver"
 codesign --force --sign - "$app/Contents/Resources/scripts/reflex-link"
 codesign --force --sign - "$app"
 echo "built $app"

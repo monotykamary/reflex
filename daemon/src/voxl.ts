@@ -879,6 +879,11 @@ export class VoxlManager {
     return {installed: true, version: ver}
   }
 
+  isReadOnly(id: string) {
+    const entry = this.entries.get(id)
+    return entry?.readOnly === true && (entry.state.phase === 'running' || entry.state.phase === 'starting')
+  }
+
   async discoverMachines(): Promise<DesktopMachine[]> {
     const localName = await this.localMachineName()
     const out: DesktopMachine[] = [
@@ -908,7 +913,7 @@ export class VoxlManager {
           if (!target || !name || seen.has(name) || !MACHINE_ID_RE.test(name)) continue
           const boxId = parseInstaboxTarget(target)
           if (boxId) {
-            if (name.startsWith('sc-') || name.startsWith('lane-')) continue
+            if (name.startsWith('sc-')) continue
             seen.add(name)
             out.push({
               id: name,

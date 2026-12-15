@@ -187,7 +187,7 @@ check "BUSY_PROBE: genuine build under herdr-core terminal is busy" 1 "$(busy_ev
 
 # A clean template stays unpaired, even with a provisioner configured.
 mkdir -p "$W/mac/.reflex/link" "$W/app"
-cp "$HERE/reflex.sh" "$HERE/reflex-stream" "$HERE/reflex-provision.sh" "$W/app/"
+cp "$HERE/reflex.sh" "$HERE/reflex-cua.py" "$HERE/reflex-stream" "$HERE/reflex-provision.sh" "$W/app/"
 cat > "$W/mac/.reflex/link/enroll" <<'KEY'
 #!/bin/sh
 echo "$1" >> "$W/enrolled"

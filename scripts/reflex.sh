@@ -14,7 +14,7 @@
 #                                   kept, only its disk costs); a boat sandbox
 #                                   stopped (boat can't pause)
 #   reflex machine off NAME         now: stopped (programs end, its disk stays)
-#   reflex lane new NAME [--repo DIR] [--branch B] [--base REF] [--from M]
+#   reflex lane new NAME [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M]
 #                  [--size VxG]     a box of its own for one worktree: a fork of
 #                                   M (a clean Instabox box with every
 #                                   repo and build as they are), else a new box
@@ -110,6 +110,10 @@ while [ -L "$_self" ]; do
   case $_l in /*) _self=$_l ;; *) _self=$(dirname "$_self")/$_l ;; esac
 done
 HERE=$(cd "$(dirname "$_self")" && pwd -P)
+case ${1:-} in
+  cua) shift; exec python3 -I "$HERE/reflex-cua.py" "$@" ;;
+  _cuaBus) exec python3 -I "$HERE/reflex-cua.py" _bus "$2" "$3" ;;
+esac
 if [ "${1:-}" = link ]; then
   shift
   exec "${REFLEX_LINK_BIN:-$HERE/reflex-link}" "$@"
@@ -929,13 +933,14 @@ lane_name() {
 lane_new() {
   _ln=${1:-}; [ $# -gt 0 ] && shift
   lane_name "$_ln"
-  _lr="" _lb="" _lbase="" _lsz=""
+  _lr="" _lb="" _lbase="" _lsz="" _desktop=0
   while [ $# -gt 0 ]; do
     case $1 in
       --repo) _lr=$2; shift 2 ;;
       --branch) _lb=$2; shift 2 ;;
       --base) _lbase=$2; shift 2 ;;
       --from) from_src "$2"; shift 2 ;;
+      --desktop) _desktop=1; shift ;;
       --size) _lsz=$2; shift 2 ;;
       *) die "lane new: unknown $1" ;;
     esac
@@ -962,6 +967,8 @@ lane_new() {
   if [ -n "$_wsrc" ] && [ -z "$_lb" ]; then _lb=$_wbr; else _wsrc=""; _lb=${_lb:-lane/$_ln}; fi
   [ -n "$_lb" ] || die "$_lr is a worktree on no branch: name one (--branch B)"
   _srcbox=$(box_of "$SRC" || true)
+  # Always start desktop lanes from the fresh agent-browser default.
+  if [ "$_desktop" = 1 ]; then _srcbox=""; fi
   if [ -n "$_srcbox" ] && ! clean_identity "$SRC"; then
     say "Using a clean sandbox and sync to avoid cloning credentials or machine identity"
     _srcbox=""
@@ -992,6 +999,7 @@ lane_new() {
     _wt=${_wsrc:-$(dirname "$_top")/$(basename "$_top")-$_ln}
   else
     _tm=""; PROVIDER=instabox template_field snapshot >/dev/null 2>&1 && _tm=--template
+    if [ "$_desktop" = 1 ]; then _tm=""; fi
     ( machine_new --provider instabox $_tm ${_lsz:+--type "$_lsz"} --name "$m" --idle "$LANE_IDLE" --ttl 600 \
       --meta reflex=lane --meta lane="$_ln" --meta from="$SRC" ) >/dev/null || exit 1
     _rtop=$( ( sync "$m" "$_top" --from "$SRC" ) | tail -n 1) || die "copying $_top to $m failed"
@@ -1012,6 +1020,18 @@ lane_new() {
     "$_ln" "$SRC" "$_top" "$_wsrc" "$_lb" "$_base" "$_wt" "$_rtop" | rsh_in "$m" 'mkdir -p "$HOME/.reflex" && cat > "$HOME/.reflex/lane"'
   # (How its repository is now: what it changes is told against this.)
   rsh "$m" "set -- $(q "$_rtop"); { $LANE_STATE; } > \"\$HOME/.reflex/lane-start\"" >/dev/null || die "recording lane-$_ln's start failed"
+  if [ "$_desktop" = 1 ]; then
+    say "Preparing the desktop on $m..."
+    rsh "$m" 'python3 -I - provision' "$HERE/cua-worker.py" >&2 || die "driver setup failed on $m"
+    rsh "$m" 'set -e
+      export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+      if ! command -v voxl >/dev/null; then
+        sudo -n apt-get -qq update
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y libx264-dev libopus-dev libyuv-dev libx11-dev libxfixes-dev libxdamage-dev libxrandr-dev libxtst-dev libxi-dev libxext-dev libpulse-dev libclang-dev clang esbuild pkg-config
+        cargo install --locked voxl-server
+      fi' >&2 || die "desktop streaming setup failed on $m"
+    say "Use reflex cua --on $m request and review it in Desktops."
+  fi
   echo "$m"
   echo "$_wt"
 }
@@ -1129,7 +1149,7 @@ lane_home() { # lane_home SUB ARGS...
 
 lane() {
   _sub=${1:-}; [ $# -gt 0 ] && shift
-  case $_sub in new|ls|fetch|rm) ;; *) die "lane new NAME [--repo DIR] [--branch B] [--base REF] [--from M] [--size VxG] | ls | fetch NAME [--into M] | rm NAME [--force]" ;; esac
+  case $_sub in new|ls|fetch|rm) ;; *) die "lane new NAME [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M] [--size VxG] | ls | fetch NAME [--into M] | rm NAME [--force]" ;; esac
   instabox_ok || { lane_home "$_sub" "$@"; return; }
   case $_sub in
     new) lane_new "$@" ;;
@@ -1797,6 +1817,8 @@ bus_listen() { # bus_listen MACHINE [SECONDS]
     age() { echo \$(( \$(date +%s) - \$(stat -c %Y \"\$1\" 2>/dev/null || stat -f %m \"\$1\") )); }
     # (Taken by a Reflex that went away before answering: again.)
     for f in \"\$d\"/taken/*.json; do [ -f \"\$f\" ] && [ ! -f \"\$d/in/\$(basename \"\$f\")\" ] && [ \$(age \"\$f\") -gt 1800 ] && mv \"\$f\" \"\$d/out/\"; done
+    # A killed computer-use client may leave a private payload behind.
+    for f in \"\$d\"/alive/*.cua; do [ -f \"\$f\" ] && [ \$(age \"\$f\") -gt 300 ] && rm -f \"\$f\"; done
     # Answers nobody read (the asker had gone) and stale claims: away.
     for f in \"\$d\"/in/*.json \"\$d\"/in/.json; do [ -f \"\$f\" ] && [ \$(age \"\$f\") -gt 600 ] && rm -f \"\$f\"; done
     for f in \"\$d\"/taken/*.json; do [ -f \"\$f\" ] && [ \$(age \"\$f\") -gt 86400 ] && rm -f \"\$f\"; done
@@ -1864,6 +1886,10 @@ skill() {
     done
     # Install the matching CLI for remote sessions.
     # ($_self, not $0: run as ~/.local/bin/reflex, $0's name isn't the script's)
+    _wf="$HERE/reflex-workflow.js"
+    if [ ! -f "$_wf" ]; then _wf="$HERE/../build/reflex-workflow.js"; fi
+    if [ -f "$_wf" ]; then put "$m" "$_wf" .local/bin/reflex-workflow.js; fi
+    put "$m" "$HERE/reflex-cua.py" .local/bin/reflex-cua.py
     put "$m" "$HERE/reflex-provision.sh" .local/bin/reflex-provision.sh
     put "$m" "$HERE/$(basename "$_self")" .local/bin/reflex
     rsh "$m" 'chmod 755 "$HOME/.local/bin/reflex"' >/dev/null
@@ -2424,7 +2450,8 @@ Reflex — run agents, share work and move sessions
 
   move --to MACHINE [PATH...]           Request a session move.
   machine ls|new|state|resume|pause|off|rm|available
-  lane new|ls|fetch|rm                 Work on an isolated branch and machine.
+  cua [--on MACHINE] COMMAND           Request supervised desktop control (cua --help).
+  lane new|ls|fetch|rm                 Work on an isolated branch and machine (--desktop for GUI).
   files push MACHINE PATH...           Send projects or files to a connected machine.
   files fetch|ls MACHINE PATH          Use home for the machine you moved from.
   exec MACHINE [--cwd DIR] [--timeout S] -- COMMAND

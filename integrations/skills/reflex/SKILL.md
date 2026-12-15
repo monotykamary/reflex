@@ -1,6 +1,6 @@
 ---
 name: reflex
-description: Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, fetch files from the Mac that moved it, and inspect Reflex Permission Guard logs (including deferred or blocked commands). Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, when some work would be better on a box of its own (a lane), when checking what Reflex Permission Guard approved, escalated, blocked, or deferred (`reflex permissions deferred` / `reflex permissions`), when starting or supervising agents (reflex run, post, feed, lanes), or whenever the user names a harness profile like claude[work].
+description: Request supervised desktop access with reflex cua on Macs and Linux lanes. Move this agent session between machines (this Mac, the user's other Macs, an instabox box) with Reflex, keeping the conversation, fetch files from the Mac that moved it, and inspect Reflex Permission Guard logs (including deferred or blocked commands). Use when the user asks to move, send or continue this session on instabox, a sandbox, a VM or another machine, when Reflex asks you to move or to build the user's instabox template, when a file or folder you need is on the Mac this session came from, when some work would be better on a box of its own (a lane), when checking what Reflex Permission Guard approved, escalated, blocked, or deferred (`reflex permissions deferred` / `reflex permissions`), when starting or supervising agents (reflex run, post, feed, lanes), or whenever the user names a harness profile like claude[work].
 ---
 
 # Working with Reflex
@@ -25,6 +25,35 @@ the configured grace period (60 seconds by default), including human review requ
 Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`
 for findings or decisions that require context. Direct posts bypass ranking.
 A parent receives a short wake-up when idle and can reply in the thread.
+
+## Supervised desktop access
+
+Use `reflex cua ls` to find desktops. Use a fresh `reflex lane new NAME --desktop`
+for a separate Linux GUI when the user wants an isolated lane. Select
+`--on lane-NAME`, a connected machine, or `--on here` for the supervising Mac.
+Keep the same `--on` and unique `--session NAME` across calls.
+
+Start with `reflex cua --on MACHINE --session NAME request --observe` for screen
+reads, or omit `--observe` for control. Tell the user which desktop and access
+to review in Desktops. Wait for active status. Request `--existing-profile`
+only when authorized to use a signed-in Chromium profile. Release before
+changing scope. Never approve your own request.
+
+Use `windows`, then `snapshot --pid PID --window ID` or `snapshot --app NAME`.
+Use fresh tokens for `click TOKEN`, stdin for `type -`, and `key ctrl+l` for
+a shortcut. Use `screenshot --out PATH` only when needed. Batch known actions
+with `run steps.json`, or use `script flow.js` for branching. A pending or
+interrupted call needs a fresh state check before retrying. Use `handoff`
+when a human needs to intervene, wait for Resume, then snapshot again.
+Finish with `release`. See `reflex cua --help` for syntax.
+
+For TypeScript, use `reflex cua check flow.ts` and `reflex cua script flow.ts`.
+Write an async function body with the typed `cua` global or a default export
+accepting `cua: Cua`. Use `prove flow.ts --model rules.ts` and pass the same
+model to `script` to ship checked decisions imported from `reflex:policy`.
+Proofs cover the listed laws only. Both `--model` and `--host` execute local
+code with your account privileges. Only use trusted files explicitly authorized
+for local execution. `reflex cua doctor` checks the driver without screen reads.
 
 ## Moving a session with Reflex
 

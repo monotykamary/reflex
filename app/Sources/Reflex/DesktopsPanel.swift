@@ -143,6 +143,19 @@ struct DesktopsCard: View {
                                 },
                                 onStop: { model.stop(d.id) }
                             )
+                            if let control = d.cua {
+                                ComputerUseControls(control: control) { action in
+                                    Task { @MainActor in
+                                        let ok = await Client.local.desktopControl(d.id, id: control.id, action: action)
+                                        model.refresh(silent: true)
+                                        if !ok { NSSound.beep() }
+                                        if ok && action == "pause" {
+                                            done()
+                                            DesktopStream.open(d.id, title: d.name)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
@@ -929,5 +942,30 @@ private final class FullscreenKeyCapture {
         case 126: return ("ArrowUp", "ArrowUp")
         default: return nil
         }
+    }
+}
+
+private struct ComputerUseControls: View {
+    let control: Client.ComputerUse
+    let send: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("\(control.controller) · \(control.busy ? "running" : control.state) · \(control.tool)")
+                .font(.caption.bold()).foregroundStyle(.orange)
+            if control.existingProfile {
+                Text("Includes signed-in Chromium profile").font(.caption.bold()).foregroundStyle(.red)
+            }
+            Text(control.observe ? "Screen reads only · expires after 5 min idle" : "Full desktop access · expires after 5 min idle").font(.caption)
+            HStack {
+                switch control.state {
+                case "pending": Button(control.observe ? "Allow viewing" : control.existingProfile ? "Allow control + profile" : "Allow control") { send("approve") }
+                case "active": Button("Take over") { send("pause") }
+                case "paused": Button("Resume") { send("resume") }
+                default: EmptyView()
+                }
+                Button(control.state == "pending" ? "Deny" : "Stop", role: .destructive) { send("stop") }
+            }.controlSize(.small)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
     }
 }

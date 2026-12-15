@@ -41,6 +41,7 @@ import * as Term from './term.ts'
 import {terminalTicket} from './term-ticket.ts'
 import {bindPaint} from './paint-lane.ts'
 import {TermWsSession} from './term-ws.ts'
+import {CuaBroker, openDriver} from './cua.ts'
 import {LOCAL_DESKTOP_ID, normalizeMachineId, VOXL_PRESETS, VoxlManager, type VoxlWsBridge} from './voxl.ts'
 
 // Config
@@ -386,6 +387,7 @@ export class Daemon {
   readonly gate: GateRuntime
   readonly feed: FeedRuntime
   readonly coreStream: CoreStreamClient
+  readonly cua: CuaBroker
   readonly voxl: VoxlManager
   readonly cam = new CameraRelay()
   private closed = false
@@ -417,6 +419,7 @@ export class Daemon {
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
     this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data, web: cfg.web})
     this.gate = new GateRuntime({
+      onVeto: pane => this.cua.revokePane(pane),
       onDecision: (pane, verdict) => this.childEvents.decision(pane, verdict),
       home: cfg.home,
       data: cfg.data,
@@ -467,6 +470,16 @@ export class Daemon {
         return (await Term.prompt(at(this.cfg, pane), Term.bare(pane), text)).ok
       },
       republish: () => this.scheduleStatePush(),
+    })
+    this.cua = new CuaBroker({
+      machines: () => this.voxl.discoverMachines(),
+      open: (machine, id, profile, observe) => openDriver(machine, id, cfg.home, Host.env('REFLEX_CUA_SCRIPTS', 'scripts'), profile, observe),
+      allowed: (pane, machine, observe) => this.gate.allowComputerUse(pane) && (observe || !this.voxl.isReadOnly(machine)),
+      audit: (...args) => this.gate.auditComputerUse(...args),
+      notify: (pane, machine, message) => {
+        void this.feed.handleSocketRequest({op: 'post', pane, authorName: 'Reflex', title: 'Computer use · ' + machine,
+          body: message, mentions: ['user'], kind: 'blocker'}).catch(() => {})
+      },
     })
     this.childEvents = new ChildEvents(
       post => { void this.feed.createPost(post) },
@@ -706,6 +719,7 @@ export class Daemon {
     this.coreEventsSub = null
     this.coreEventsLive = false
     this.feed.stop()
+    this.cua.close()
     this.gate.close()
     this.jevSession.close()
     this.coreStream.close()
@@ -1981,7 +1995,10 @@ export class Daemon {
       case '/api/stopped':
         return ok(await Hc.listStopped(c.core, this.activeRestartingPanes()))
       case '/api/desktops':
-        return ok(JSON.stringify({ok: true, desktops: await this.voxl.listStatus()}))
+        return ok(JSON.stringify({ok: true, desktops: (await this.voxl.listStatus()).map(d => ({...d, cua: this.cua.status(d.id)}))}))
+      case '/api/desktops/control':
+        if (req.method !== 'POST') return ok(JSON.stringify({ok: false, error: 'POST required'}))
+        return ok(JSON.stringify(this.cua.control(t('machine'), t('id'), t('action'))))
       case '/api/desktops/launch': {
         const machine = t('machine') || 'this-mac'
         const res = await this.voxl.resolveLaunch(machine, c.port, () => this.issueGrant())
@@ -1990,6 +2007,7 @@ export class Daemon {
       case '/api/desktops/start': {
         const machine = t('machine') || 'this-mac'
         const readOnly = isTrue(t('readOnly'))
+        if (readOnly) this.cua.readOnly(normalizeMachineId(machine))
         const res = await this.voxl.ensureStarted(machine, {readOnly, resetBackoff: true})
         if (!res.ok) return ok(JSON.stringify({ok: false, code: res.code, error: res.error}))
         const id = normalizeMachineId(machine)
@@ -2098,7 +2116,9 @@ export class Daemon {
       if (pathname === '/api/desktops/start' && req.method === 'POST') {
         const body = Js.read(await req.text())
         if (!body.ok || Js.textAt(body.v, 'machine') !== 'this-mac') return new Response(null, {status: 403})
-        const res = await this.voxl.ensureStarted('this-mac', {readOnly: isTrue(Js.textAt(body.v, 'readOnly')), resetBackoff: true})
+        const readOnly = isTrue(Js.textAt(body.v, 'readOnly'))
+        if (readOnly) this.cua.readOnly(LOCAL_DESKTOP_ID)
+        const res = await this.voxl.ensureStarted('this-mac', {readOnly, resetBackoff: true})
         return Response.json(res.ok ? {ok: true} : {ok: false, code: res.code, error: res.error})
       }
       if (pathname === '/api/desktops/stats' && req.method === 'GET' && url.searchParams.get('machine') === 'this-mac') {
@@ -2561,6 +2581,7 @@ const ENDPOINTS = new Set([
   '/api/gate/config',
   '/api/gate/veto',
   '/api/desktops',
+  '/api/desktops/control',
   '/api/desktops/launch',
   '/api/desktops/start',
   '/api/desktops/stop',
@@ -2782,6 +2803,7 @@ async function main() {
   await d.feed.startSocket()
   try {
     server = d.startServer(cfg.port, cfg.bind)
+    await d.cua.listen(cfg.data).catch(() => process.stderr.write('reflexd: computer use socket unavailable\n'))
   } catch (err) {
     process.stderr.write('reflexd: cannot listen on ' + cfg.bind + ':' + showU32(cfg.port) + ': ' + String((err as Error).message) + '\n')
     d.close()
