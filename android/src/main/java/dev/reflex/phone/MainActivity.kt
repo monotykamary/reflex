@@ -12,7 +12,15 @@ import android.provider.Settings
 import android.view.*
 import android.webkit.*
 import android.widget.*
-import com.google.zxing.integration.android.IntentIntegrator
+import android.graphics.ImageDecoder
+import android.graphics.Typeface
+import android.view.ViewGroup.LayoutParams.*
+import com.google.zxing.RGBLuminanceSource
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.SecureRandom
 
@@ -21,7 +29,14 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val origin get() = prefs.getString("origin", null)
     private lateinit var web: WebView
-    private lateinit var share: Button
+    private lateinit var root: FrameLayout
+    private val tasks = Executors.newSingleThreadExecutor()
+    private val client = OkHttpClient.Builder().callTimeout(15,TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private var pairing = false
+    private var session: Dialog? = null
+    private var observed: String? = null
+    private var welcome: View? = null
     private var permission: PermissionRequest? = null
     private var files: ValueCallback<Array<Uri>>? = null
     private var control = false
@@ -30,41 +45,22 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             val code = MirrorService.code
-            share.text = if (code == null) "Share screen" else "Stop · $code"
-            share.isEnabled = origin != null
+            if (code != observed || MirrorService.joined) {
+                observed = code
+                session?.dismiss()
+                session = null
+                if (code != null && !MirrorService.joined) showCode(code)
+            }
             handler.postDelayed(this, 500)
         }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(22, 24, 28))
-            setOnApplyWindowInsetsListener { view, insets ->
-                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                view.setPadding(i.left, i.top, i.right, i.bottom)
-                WindowInsets.CONSUMED
-            }
-        }
-        window.setDecorFitsSystemWindows(false)
-        val bar = LinearLayout(this)
-        fun button(label: String, action: () -> Unit) = Button(this).apply {
-            text = label
-            isAllCaps = false
-            setOnClickListener { action() }
-            bar.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        button("Reflex") { origin?.let { web.loadUrl("$it/") } ?: pair() }
-        share = button("Share screen") {
-            if (MirrorService.code != null) stopService(Intent(this, MirrorService::class.java))
-            else options()
-        }
-        button("Pair") { if (MirrorService.code == null) pair() else toast("Stop sharing first") }
-        root.addView(bar)
-        web = WebView(this)
-        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        root = FrameLayout(this)
+        edge(root)
+        web = WebView(this).apply { setBackgroundColor(bg) }
+        root.addView(web, MATCH_PARENT, MATCH_PARENT)
         with(web.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -74,8 +70,26 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
         }
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                if (!trusted(Uri.parse(url))) return
+                CookieManager.getInstance().flush()
+                view.evaluateJavascript(phoneSettings, null)
+            }
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame && !isFinishing && !isDestroyed) {
+                    sheet("Mac unavailable", "Check that Tailscale is connected and Reflex is running on your Mac.") { d ->
+                        item(action("Try again",true) { d.dismiss(); home() },24)
+                        item(action("Pair another Mac") { d.dismiss(); pair() },10)
+                    }
+                }
+            }
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
-                if (!req.isForMainFrame || trusted(req.url)) return false
+                if (!req.isForMainFrame) return false
+                if (req.url.toString() == "reflex-app://phone") {
+                    if (req.hasGesture() && trusted(Uri.parse(view.url ?: ""))) menu()
+                    return true
+                }
+                if (trusted(req.url)) return false
                 if (req.url.scheme == "https") runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
                 return true
             }
@@ -111,7 +125,7 @@ class MainActivity : Activity() {
                 if (permission === req) permission = null
             }
         }
-        origin?.let { web.loadUrl("$it/") } ?: pair()
+        home()
     }
 
     private fun trusted(uri: Uri) = uri.scheme == "https" && "https://${uri.authority}" == origin
@@ -120,49 +134,240 @@ class MainActivity : Activity() {
     }
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
+    // Only a user tap on the paired origin can open this native menu.
+    // No page can call capture APIs, supply a grant or enable control.
+    private val phoneSettings = """
+        (() => {
+          if (window.reflexPhoneMenu) return;
+          function mount() {
+            const section = document.querySelector('[data-ask-images]')?.closest('.section');
+            const lock = document.querySelector('#shell .lock > div');
+            if ((!section && !lock) || document.getElementById('reflex-phone-menu')) return;
+            const row = document.createElement('div');
+            row.id = 'reflex-phone-menu';
+            row.className = 'section';
+            row.innerHTML = '<div class="group"><div class="pref-row"><div><b>Android</b><span>Screen sharing and Mac pairing</span></div><a class="btn sm" href="reflex-app://phone">Manage</a></div></div>';
+            if (section) section.before(row); else lock.append(row);
+          }
+          window.reflexPhoneMenu = new MutationObserver(mount);
+          window.reflexPhoneMenu.observe(document.body, {childList:true, subtree:true});
+          mount();
+        })()
+    """.trimIndent()
+
+    private fun home() {
+        val host = origin ?: return pair()
+        welcome?.let { root.removeView(it) }
+        welcome = null
+        web.visibility = View.VISIBLE
+        web.loadUrl("$host/")
+    }
+
     private fun pair() {
-        val input = EditText(this).apply { hint = "https://…ts.net/?p=…"; isSingleLine = true }
-        AlertDialog.Builder(this).setTitle("Pair with your Mac")
-            .setMessage("Connect Tailscale. Open Desktops → Pair QR on your Mac, then scan or paste its HTTPS link.")
-            .setView(input).setPositiveButton("Scan QR") { _, _ ->
-                IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                    .setBeepEnabled(false).setPrompt("Scan your Reflex pairing code").initiateScan()
-            }.setNeutralButton("Use link") { _, _ -> connect(input.text.toString().trim()) }
-            .setNegativeButton("Cancel", null).show()
+        if (MirrorService.code != null) return toast("Stop sharing before changing Macs")
+        welcome?.let { root.removeView(it) }
+        web.visibility = View.GONE
+        val art = FrameLayout(this).apply {
+            addView(Finder(context,true),MATCH_PARENT,MATCH_PARENT)
+            addView(ImageView(context).apply { setImageResource(R.drawable.reflex) },
+                FrameLayout.LayoutParams(dp(82),dp(82),Gravity.CENTER))
+        }
+        val card = column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            pad(28,24)
+            item(art,0,MATCH_PARENT,dp(244))
+            item(label("Pair your Mac",32,ink,true).apply { letterSpacing = -.035f },10,WRAP_CONTENT)
+            item(label("Connect both devices to Tailscale. On your Mac, open Reflex and choose Desktops → Pair QR.",16,muted).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(5).toFloat(),1f)
+            },14)
+            item(action("Scan QR code",true) {
+                startActivityForResult(Intent(context,ScanActivity::class.java),5)
+            },36)
+            item(action("Open QR image") {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                },6)
+            },12)
+            item(label("Paste pairing link",16,tint,true).apply {
+                gravity = Gravity.CENTER
+                pad(12,18)
+                setOnClickListener { paste() }
+            },4)
+            if (origin != null) item(action("Back to my Mac") { home() },8)
+        }
+        val container = FrameLayout(this).apply {
+            addView(card,FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels,dp(470)),WRAP_CONTENT,Gravity.CENTER))
+        }
+        welcome = ScrollView(this).apply {
+            isFillViewport = true
+            addView(container)
+            root.addView(this,MATCH_PARENT,MATCH_PARENT)
+        }
+    }
+
+    private fun paste() {
+        sheet("Pairing link","Paste the HTTPS link from your Mac’s Pair QR window.") { d ->
+            val input = EditText(context).apply {
+                hint = "https://…ts.net/?p=…"
+                isSingleLine = true
+                setTextColor(ink)
+                setHintTextColor(muted)
+                background = shape(bg,14)
+                pad(16)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            item(input,22)
+            item(action("Continue",true) { d.dismiss(); connect(input.text.toString()) },16)
+            input.requestFocus()
+        }
+    }
+
+    private fun problem(title: String, detail: String) {
+        sheet(title,detail) { d -> item(action("Back to pairing",true) { d.dismiss(); pair() },24) }
+    }
+
+    private fun readImage(uri: Uri) {
+        tasks.execute {
+            val link = runCatching {
+                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val size = maxOf(info.size.width,info.size.height)
+                    if (size > 2048) decoder.setTargetSampleSize((size+2047)/2048)
+                }
+                try {
+                    val w = bitmap.width
+                    val h = bitmap.height
+                    val pixels = IntArray(w*h)
+                    bitmap.getPixels(pixels,0,w,0,0,w,h)
+                    Pairing.decode(RGBLuminanceSource(w,h,pixels),true)
+                } finally { bitmap.recycle() }
+            }.getOrNull()
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    if (link == null) problem("No QR code found","Crop the image around the code and include the white border.")
+                    else connect(link)
+                }
+            }
+        }
     }
 
     private fun connect(link: String) {
-        val url = link.toHttpUrlOrNull()
-        val p = url?.queryParameter("p")
-        if (url == null || !url.isHttps || !url.host.endsWith(".ts.net") || url.encodedPath != "/" ||
-            url.port != 443 || p.isNullOrBlank() || url.username != "" || url.password != "") {
-            return toast("Use the HTTPS pairing QR from Reflex on your tailnet.")
+        val url = Pairing.parse(link)?.toHttpUrlOrNull() ?: return problem("Check the pairing link",
+            "Use a fresh HTTPS code from Reflex → Desktops → Pair QR. If the link starts with http://, enable Tailscale HTTPS on the Mac first.")
+        val base = url.toString().substringBefore("/?")
+        sheet("Trust this Mac?", "Confirm this is your Tailscale address. Reflex will remember this Mac on your phone.") { d ->
+            item(label(base.removePrefix("https://"),16,tint,true).apply { setTextIsSelectable(true) },18)
+            item(action("Pair with Mac",true) { d.dismiss(); exchange(base,url.queryParameter("p")!!) },24)
+            item(action("Cancel") { d.dismiss() },10)
         }
-        val base = "https://${url.host}"
-        AlertDialog.Builder(this).setTitle("Trust this Mac?").setMessage(base)
-            .setPositiveButton("Pair") { _, _ ->
-                prefs.edit().putString("origin", base).apply()
-                web.loadUrl("$base/?p=${Uri.encode(p)}")
-            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun exchange(base: String, token: String) {
+        if (pairing || MirrorService.code != null) return
+        pairing = true
+        val progress = ProgressBar(this)
+        val dialog = Dialog(this).apply {
+            setCancelable(false)
+            window?.setBackgroundDrawableResource(android.R.color.transparent)
+            setContentView(progress)
+            show()
+        }
+        val request = Request.Builder().url("$base/api/pair")
+            .post("""{"code":"$token"}""".toRequestBody("application/json".toMediaType())).build()
+        tasks.execute {
+            var expired = false
+            val sessionCookie = runCatching {
+                client.newCall(request).execute().use { response ->
+                    expired = response.code == 403
+                    if (!response.isSuccessful) return@use null
+                    response.header("Set-Cookie")?.takeIf { it.startsWith("reflex_session=") }
+                }
+            }.getOrNull()
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                dialog.dismiss()
+                pairing = false
+                if (sessionCookie == null) {
+                    if (expired) problem("Code expired","Open Pair QR on your Mac to generate a new one-time code.")
+                    else problem("Can’t reach your Mac","Check Tailscale on both devices and make sure Reflex is running.")
+                } else {
+                    val cookies = CookieManager.getInstance()
+                    cookies.setCookie("$base/",sessionCookie) { ok ->
+                        if (isDestroyed || isFinishing) return@setCookie
+                        if (!ok) return@setCookie problem("Couldn’t save the session","Update Android System WebView and try again.")
+                        cookies.flush()
+                        prefs.edit().putString("origin",base).apply()
+                        web.clearHistory()
+                        home()
+                        toast("Paired. Open Settings → Android to share your screen.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun menu() {
+        val host = origin ?: return pair()
+        sheet("This phone", host.removePrefix("https://")) { d ->
+            if (MirrorService.code == null) {
+                item(action("Share screen",true) { d.dismiss(); options() },24)
+                item(action("Pair another Mac") { d.dismiss(); pair() },10)
+            } else {
+                if (!MirrorService.joined) item(label(MirrorService.code.orEmpty().chunked(4).joinToString(" "),28,tint,true),18)
+                item(action("Stop sharing",danger=true) { d.dismiss(); stopService(Intent(context,MirrorService::class.java)) },18)
+            }
+            item(action("Reload Reflex") { d.dismiss(); home() },10)
+            item(action("Close app") { d.dismiss(); moveTaskToBack(true) },10)
+        }
+    }
+
+    private fun showCode(code: String) {
+        sheet("Connect a viewer","On your Mac, open Desktops → Android and enter this code within two minutes.") { d ->
+            session = d
+            item(label(code.chunked(4).joinToString(" "),32,tint,true).apply {
+                typeface = Typeface.MONOSPACE
+                letterSpacing = .06f
+                gravity = Gravity.CENTER
+                background = shape(bg,18)
+                pad(12,22)
+            },22)
+            item(action("Stop sharing",danger=true) { d.dismiss(); stopService(Intent(context,MirrorService::class.java)) },16)
+        }
     }
 
     private fun options() {
-        val choices = booleanArrayOf(false, false)
-        AlertDialog.Builder(this).setTitle("Share with ${origin?.removePrefix("https://")}")
-            .setMultiChoiceItems(arrayOf("Allow control of the entire phone", "Share supported app audio"), choices) { _, i, on -> choices[i] = on }
-            .setPositiveButton("Continue") { _, _ ->
-                control = choices[0]
-                audio = choices[1]
-                if (control) {
-                    AlertDialog.Builder(this).setTitle("Allow remote control?")
-                        .setMessage("Reflex Accessibility can read focused text and perform taps, swipes, navigation and edits for the viewer. Choose Entire screen. Anyone connected with your code can act as you until you stop sharing.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton(if (Control.current == null) "Open Accessibility" else "Allow") { _, _ ->
-                            if (Control.current == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            else prepare()
-                        }.show()
-                } else prepare()
-            }.setNegativeButton("Cancel", null).show()
+        sheet("Share your screen","Only share with someone you trust. Locking the phone ends the session.") { d ->
+            fun toggle(title: String) = Switch(this@MainActivity).apply {
+                text = title
+                textSize = 16f
+                setTextColor(ink)
+                minHeight = dp(52)
+            }
+            val sound = toggle("Include app audio")
+            item(sound,16)
+            val input = toggle("Allow remote control")
+            if (BuildConfig.FLAVOR == "control") item(input)
+            item(action("Continue",true) {
+                d.dismiss()
+                audio = sound.isChecked
+                control = input.isChecked && BuildConfig.FLAVOR == "control"
+                if (control) consent() else prepare()
+            },22)
+        }
+    }
+
+    private fun consent() {
+        sheet("Allow remote control?", "Reflex Accessibility can read focused text and perform taps, swipes, navigation and edits. A connected viewer can act as you across apps until you stop sharing.") { d ->
+            item(action(if (Control.current == null) "Open Accessibility" else "Allow control",true) {
+                d.dismiss()
+                if (Control.current == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                else prepare()
+            },24)
+            item(action("Cancel") { d.dismiss() },10)
+        }
     }
 
     private fun prepare() {
@@ -204,8 +409,11 @@ class MainActivity : Activity() {
             files = null
             return
         }
-        IntentIntegrator.parseActivityResult(id, result, data)?.let { scan ->
-            scan.contents?.let { connect(it) }
+        if (id == 5 || id == 6) {
+            if (result == RESULT_OK) {
+                if (id == 5) data?.getStringExtra("link")?.let(::connect)
+                else data?.data?.let(::readImage)
+            }
             return
         }
         if (id != 3 || result != RESULT_OK || data == null) return
@@ -216,11 +424,25 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, MirrorService::class.java)
             .putExtra("grant", data).putExtra("cookie", cookie).putExtra("host", host)
             .putExtra("control", control).putExtra("audio", audio).putExtra("code", code))
-        toast("On your Mac open Reflex web → Desktops → Android. Enter $code")
+
     }
 
-    override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
+    override fun onBackPressed() {
+        when {
+            welcome != null && origin != null -> home()
+            welcome != null -> moveTaskToBack(true)
+            web.canGoBack() -> web.goBack()
+            else -> menu()
+        }
+    }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
-    override fun onDestroy() { files?.onReceiveValue(null); web.destroy(); super.onDestroy() }
+    override fun onDestroy() {
+        tasks.shutdownNow()
+        client.dispatcher.cancelAll()
+        files?.onReceiveValue(null)
+        root.removeView(web)
+        web.destroy()
+        super.onDestroy()
+    }
 }

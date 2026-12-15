@@ -19,9 +19,9 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - working-directory: android
-        run: gradle --no-daemon testReleaseUnitTest assembleRelease lintRelease
+        run: gradle --no-daemon testStandardReleaseUnitTest testControlReleaseUnitTest assembleRelease lintStandardRelease lintControlRelease
       - uses: actions/upload-artifact@v4
         with:
           name: reflex-android
-          path: android/build/outputs/apk/release/*.apk
+          path: android/build/outputs/apk/*/release/*.apk
           if-no-files-found: error
