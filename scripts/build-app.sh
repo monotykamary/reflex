@@ -109,8 +109,10 @@ mkdir -p "$app/Contents/Resources/integrations/pi"
 cp integrations/pi/reflex-shells.ts integrations/pi/reflex-gate.ts "$app/Contents/Resources/integrations/pi/"
 mkdir -p "$app/Contents/Resources/integrations/opencode"
 cp integrations/opencode/reflex-gate.ts "$app/Contents/Resources/integrations/opencode/"
-mkdir -p "$app/Contents/Resources/integrations/skills/reflex"
-cp integrations/skills/reflex/SKILL.md "$app/Contents/Resources/integrations/skills/reflex/"
+skill="$app/Contents/Resources/integrations/skills/reflex"
+mkdir -p "$skill/references"
+cp integrations/skills/reflex/SKILL.md "$skill/"
+cp integrations/skills/reflex/references/*.md "$skill/references/"
 # CFBundleVersion must be numeric (updaters compare it): the commit count.
 # The commit itself is kept in ReflexCommit.
 build_number=$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)

@@ -1881,9 +1881,19 @@ skill() {
   src=$(skill_src)
   if [ "${2:-}" = --on ]; then
     m=$3
-    for d in .claude/skills/reflex .codex/skills/reflex .pi/agent/skills/reflex .gemini/config/skills/reflex; do
-      put "$m" "$src" "$d/SKILL.md"
-    done
+    # Send the guides once, then install the entrypoint last on each harness.
+    (cd "$(dirname "$src")" && COPYFILE_DISABLE=1 tar -czf "$T/skill.tgz" references/*.md SKILL.md) || return 1
+    rsh "$m" 'set -eu
+      umask 077
+      tmp=$(mktemp -d)
+      trap "rm -rf \"\$tmp\"" EXIT
+      tar -xzf - -C "$tmp"
+      for h in .claude .codex .pi/agent .gemini/config; do
+        d="$HOME/$h/skills/reflex"
+        mkdir -p "$d/references"
+        cp "$tmp"/references/*.md "$d/references/"
+        cp "$tmp/SKILL.md" "$d/"
+      done' "$T/skill.tgz" || return 1
     # Install the matching CLI for remote sessions.
     # ($_self, not $0: run as ~/.local/bin/reflex, $0's name isn't the script's)
     _wf="$HERE/reflex-workflow.js"
@@ -1900,8 +1910,10 @@ skill() {
   fi
   for h in .claude .codex .pi/agent .gemini/config; do
     [ -d "$HOME/$h" ] || continue
-    mkdir -p "$HOME/$h/skills/reflex"
-    cp "$src" "$HOME/$h/skills/reflex/SKILL.md"
+    d="$HOME/$h/skills/reflex"
+    mkdir -p "$d/references"
+    cp "$(dirname "$src")"/references/*.md "$d/references/"
+    cp "$src" "$d/SKILL.md"
     echo "installed ~/$h/skills/reflex/SKILL.md"
   done
 }
