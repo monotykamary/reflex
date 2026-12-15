@@ -313,16 +313,16 @@ enum DesktopStream {
         }
     }
 
-    static func openWebApp() {
+    static func openWebApp(phone: Bool = false) {
         AppDelegate.current?.dismissOverlays()
         let port = Settings.shared.port
         Task {
             if let res = await Client.local.authGrant(),
-               res.ok, let raw = res.url, let url = URL(string: raw) {
-                NSWorkspace.shared.open(url)
-                return
+               res.ok, let raw = res.url, var parts = URLComponents(string: raw) {
+                if phone { parts.path = "/phone.html" }
+                if let url = parts.url { NSWorkspace.shared.open(url); return }
             }
-            if let fallback = await resolveLocalFallbackURL(path: "/", port: port) {
+            if let fallback = await resolveLocalFallbackURL(path: phone ? "/phone.html" : "/", port: port) {
                 NSWorkspace.shared.open(fallback)
             }
         }

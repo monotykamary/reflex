@@ -95,6 +95,12 @@ struct DesktopsCard: View {
                 .buttonStyle(Pressable())
                 .help("Refresh Macs")
 
+                Button { DesktopStream.openWebApp(phone: true) } label: {
+                    Label("Android", systemImage: "iphone")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .help("View a shared Android screen")
+
                 Button(action: openQR) {
                     HStack(spacing: 5) {
                         Image(systemName: "qrcode").font(.system(size: 12, weight: .medium))

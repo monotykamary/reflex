@@ -34,3 +34,8 @@ await Promise.all(
     await Bun.write('../web/' + name + '.js', bodies.join('\n;\n'))
   }),
 )
+
+// voxl-server 0.4.1 worker, adapted for one-shot phone sessions (web/phone-LICENSE.txt).
+const phone = await Bun.build({entrypoints: ['./phone/worker.ts'], target: 'browser', format: 'iife', minify: true})
+if (!phone.success) throw new AggregateError(phone.logs, 'Phone decoder build failed')
+await Bun.write('../web/phone-worker.js', phone.outputs[0]!)

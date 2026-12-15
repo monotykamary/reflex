@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Android · Reflex</title>
+<link rel="icon" href="/favicon.png">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:#111315;color:#f3f4f5;font:15px system-ui;margin:0;height:100dvh;display:flex;flex-direction:column}
+header,footer,form{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:12px}
+header{border-bottom:1px solid #31343a;justify-content:space-between}
+header b{display:flex;align-items:center;gap:10px}img{border-radius:8px}
+main{display:grid;place-items:center;flex:1;min-height:0;grid-template-rows:100%}
+section{max-width:400px;padding:24px;text-align:center}
+p,output{color:#b6bec8;line-height:1.5}
+button,input{background:#272c30;border:1px solid #41464c;border-radius:10px;color:inherit;padding:10px 14px;font:inherit}
+button{cursor:pointer}button:hover{border-color:#9fb4c5}
+input{letter-spacing:3px;width:158px;font:18px monospace}
+form button{background:#acf2d1;color:#112820;font-weight:600}
+canvas{max-width:100%;max-height:100%;touch-action:none;outline:none}
+#stop{color:#ffbaba}footer{border-top:1px solid #31343a}
+</style>
+<header><b><img src="/icon-192.png" width="30" alt="">Reflex / Android</b><output id="status">Ready to pair</output><button hidden id="stop">Disconnect</button></header>
+<main>
+<section id="join">
+<h1>View your Android phone</h1>
+<p>Tap <strong>Share screen</strong> in the paired Reflex app. Enter the eight digits shown on the phone.</p>
+<form><input required pattern="[0-9]{8}" maxlength="8" inputmode="numeric" autocomplete="off" aria-label="Sharing code" placeholder="00000000" autofocus><button>Connect</button></form>
+</section>
+</main>
+<footer hidden><button data-key="back">Back</button><button data-key="home">Home</button><button data-key="recent">Recents</button><button id="audio" hidden>Enable audio</button></footer>
+<script type="module" src="/phone.js"></script>
+</html>

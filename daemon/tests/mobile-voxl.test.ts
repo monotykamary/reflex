@@ -6982,3 +6982,45 @@ test('desktop relay rotates a private key independent of Phone Remote and denies
   d.enableDesktopRelay()
   expect((await stats()).status).toBe(401)
 })
+
+test('phone relay requires same-origin auth, consumes a code once and closes both ends', async () => {
+  const token = 'phone-relay-test-token'
+  const daemon = new Daemon(makeCfg(makeTempDir('phone-'), makeTempDir('phone-web-'), token))
+  activeDaemons.push(daemon)
+  const server = daemon.startServer(0, '127.0.0.1')
+  activeServers.push(server)
+  const origin = 'http://127.0.0.1:' + server.port
+  const base = origin.replace('http:', 'ws:') + '/ws/phone/'
+  const cookie = 'reflex_session=' + token
+  for (const headers of [{origin, cookie: ''}, {origin: 'https://other.example', cookie}]) {
+    const res = await fetch(origin + '/ws/phone/viewer', {headers})
+    expect([401, 403]).toContain(res.status)
+  }
+  const connect = (role: string) => new Promise<WebSocket>((resolve, reject) => {
+    const ws = new WebSocket(base + role, {headers: {cookie, origin}})
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => resolve(ws)
+    ws.onerror = reject
+  })
+  const next = (s: WebSocket) => new Promise<unknown>(resolve => { s.onmessage = e => resolve(e.data) })
+  const closed = (s: WebSocket) => new Promise<void>(resolve => { s.onclose = () => resolve() })
+  const source = await connect('source')
+  const joined = next(source)
+  source.send('12345678')
+  const viewer = await connect('viewer')
+  viewer.send('12345678')
+  expect(await joined).toBe('joined')
+  const duplicate = await connect('viewer')
+  const denied = closed(duplicate)
+  duplicate.send('12345678')
+  await denied
+  const frame = next(viewer)
+  source.send(new Uint8Array([1, 2, 3]))
+  expect([...new Uint8Array(await frame as ArrayBuffer)]).toEqual([1, 2, 3])
+  const input = next(source)
+  viewer.send('home')
+  expect(await input).toBe('home')
+  const done = closed(source)
+  viewer.close()
+  await done
+})
