@@ -111,7 +111,7 @@ Stop babysitting routine `bun test` and read-only prompts while staying complete
 
 ### Phone, Remote Desktops & Hardware Passthrough
 
-[Reflex for Android](docs/android.md) can also share your phone screen back to a Mac over Tailscale, with optional playback audio and remote control. [Download the signed APK](https://github.com/monotykamary/reflex/releases/download/v0.1.239/Reflex-Android.apk).
+[Reflex for Android](docs/android.md) can also share your phone screen back to a Mac over Tailscale, with optional playback audio. The separate Control edition adds remote input. [Download the signed APK](https://github.com/monotykamary/reflex/releases/download/v0.1.240/Reflex-Android.apk).
 
 <p align="center">
   <img src="docs/assets/remote-voxl.svg" alt="Phone and voxl remote desktop streaming with camera and microphone passthrough over Tailscale HTTPS" width="100%" />
