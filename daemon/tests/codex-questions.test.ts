@@ -40,6 +40,28 @@ const folder = `  Folder access
 
   enter continue · esc back · ^c quit
 `
+const claudeFolder = `/Users/test/project
+Quick safety check: Is this a project you created or one you trust?
+
+Claude Code'll be able to read, edit, and execute files here.
+Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel`
+const agyFolder = `Accessing workspace:
+
+/private/tmp/project
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm                            Gemini 4 Neon · xhigh`
 const movedFolder = folder.replace('› 1.', '  1.').replace('  2.', '› 2.')
 
 const agent: Agent = {pane: 't1', name: '', kind: 'codex', status: 'working', cwd: '/w', title: '', seq: 3, session: '', screen, parent: '', profile: ''}
@@ -57,6 +79,32 @@ test('Codex folder access before the first status surfaces once and clears when 
   expect(poll(emptyState(0), {...starting, kind: 'pi'}).inbox).toEqual([])
   for (const text of [folder.replace('›', ' '), folder + '› Composer', folder.replace('Folder access', ''), screen, queue]) {
     expect(poll(emptyState(0), {...starting, screen: text}).inbox).toEqual([])
+  }
+})
+
+test('live folder trust survives a permission status and only asks the user once', () => {
+  const dir = mkdtempSync('/tmp/rx-trust-')
+  const daemon = new Daemon({...load(), home: dir, data: dir})
+  try {
+    for (const [kind, text] of [['codex', folder], ['claude', claudeFolder], ['agy', agyFolder]] as const) {
+      const a = {...agent, kind, blockKind: 'permission', status: 'blocked' as const, screen: text}
+      daemon.gate.onPolled([a])
+      const visible = daemon.gate.maskForUi([a])[0]!
+      expect(visible.status).toBe('blocked')
+      const first = poll(emptyState(0), {...a, status: 'unknown'})
+      expect(first.inbox).toHaveLength(1)
+      expect(poll(first, visible).inbox).toEqual(first.inbox)
+      expect(poll(emptyState(0), visible).inbox[0]?.opts[0]?.action).toHaveProperty('folderChoice')
+      expect(poll(first, agent).inbox[0]?.body).not.toEqual(first.inbox[0]?.body)
+      for (const stale of [text + '\n› Composer', text.replace(/[›❯>]/g, ' '), text.replace(/enter (continue|to confirm|confirm).*/i, '')]) {
+        expect(Core.folderAccess({...a, screen: stale})).toBeUndefined()
+        expect(daemon.gate.maskForUi([{...a, screen: stale}])[0]?.status).toBe('working')
+      }
+    }
+    expect(daemon.gate.queryLog().events).toHaveLength(0)
+  } finally {
+    daemon.close()
+    rmSync(dir, {recursive: true, force: true})
   }
 })
 
@@ -152,6 +200,26 @@ test('read only the visible Codex pane and recheck the question before sending a
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['up', 'enter']})
     expect((await daemon.perform(8, '', back!.action)).ok).toBe(true)
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['esc']})
+    visible = claudeFolder
+    const [claude] = await daemon.screens([{...starting, kind: 'claude'}], [])
+    const yes = poll(emptyState(0), claude!).inbox[0]!.opts[1]!.action
+    visible = claudeFolder.replace('/Users/test/project', '/Users/test/other')
+    expect((await daemon.perform(9, '', yes)).ok).toBe(false)
+    visible = claudeFolder.replace('❯ No', '  No').replace('  Yes', '❯ Yes')
+    expect((await daemon.perform(10, '', yes)).ok).toBe(true)
+    expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['enter']})
+    visible = agyFolder
+    const [agy] = await daemon.screens([{...starting, kind: 'agy'}], [])
+    const item = poll(emptyState(0), agy!).inbox[0]!
+    expect(item.opts.map(o => o.label)).toEqual(['Yes, I trust this folder', 'No, exit'])
+    expect(item.body).toContain('/private/tmp/project')
+    expect((await daemon.perform(11, '', item.opts[1]!.action)).ok).toBe(true)
+    expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['down', 'enter']})
+    visible = agyFolder.replace('/private/tmp/project', '/private/tmp/other')
+    expect((await daemon.perform(12, '', item.opts[0]!.action)).ok).toBe(false)
+    visible = agyFolder.replace('> Yes', '  Yes').replace('  No', '> No').replace('Gemini 4 Neon · xhigh', '')
+    expect((await daemon.perform(13, '', item.opts[0]!.action)).ok).toBe(true)
+    expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['up', 'enter']})
   } finally {
     daemon.close()
     server.close()

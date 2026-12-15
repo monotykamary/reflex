@@ -1263,7 +1263,7 @@ export class GateRuntime {
     for (const a of agents) {
       if (!Core.isBlocked(a.status) || !a.screen) continue
       if (!this.ownsPane(a.pane)) continue
-      if (this.inFlight.has(a.pane)) continue
+      if (this.inFlight.has(a.pane) || Core.folderAccess(a)) continue
 
       const opts = Core.options(a.screen, a.pane)
       const optsSig = Core.optsSig(opts)
@@ -1444,11 +1444,14 @@ export class GateRuntime {
       const opts = Core.options(a.screen, a.pane)
       const analysis = analyzeScreenPrompt(a.screen, opts)
       const queued = Core.endsInQueuedInput(a.screen)
-      const permission = analysis.isPermissionPrompt || a.blockKind === 'permission' ||
-        (opts.length < 2 && hasPermissionRegion(a.screen.split('\n').slice(-10)))
-      const question = a.blockKind === 'question' || Core.focusedQuestion(a.screen, opts)
+      // Folder trust is a human onboarding choice, even when the harness
+      // reports the same blocked kind as a command approval.
+      const trust = Boolean(Core.folderAccess(a))
+      const permission = !trust && (analysis.isPermissionPrompt || a.blockKind === 'permission' ||
+        (opts.length < 2 && hasPermissionRegion(a.screen.split('\n').slice(-10))))
+      const question = trust || a.blockKind === 'question' || Core.focusedQuestion(a.screen, opts)
       let escalated = false
-      if (analysis.isPermissionPrompt && !queued) {
+      if (permission && analysis.isPermissionPrompt && !queued) {
         const sig = tuiPromptSig(Core.optsSig(opts), analysis)
         if (this.ownsPane(a.pane)) {
           const esc = this.escalatedPrompts.get(a.pane)

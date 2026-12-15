@@ -28,6 +28,12 @@ extension ItemInfo {
             options.map(\.label) == ["Trust and continue", "Back to Agent Command Center"]
     }
 
+    var isArrowFolderAccess: Bool {
+        isActionableAsk && options.count == 2 &&
+            Set(options.map(\.label)) == ["No, exit", "Yes, I trust this folder"] &&
+            (body.lowercased().hasSuffix("esc to cancel") || body.hasPrefix("Do you trust the contents of this project?\n"))
+    }
+
     // Focusing a terminal acknowledges passive notices, never a pending choice.
     func clearsOnFocus(of focusedPane: String) -> Bool {
         !focusedPane.isEmpty && pane == focusedPane && kind != "route" && !isActionableAsk
@@ -36,8 +42,8 @@ extension ItemInfo {
     // Redraws and edits can generate new item IDs for the same prompt.
     func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
         guard isActionableAsk else { return false }
-        // These Codex prompts can already be visible when Reflex starts.
-        let immediate = isQueuedCodexQuestion || isCodexFolderAccess
+        // These prompts can already be visible when Reflex starts.
+        let immediate = isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
         guard let seen else { return immediate }
         return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }
@@ -103,7 +109,7 @@ final class Asks: ObservableObject {
     func load(_ item: ItemInfo, agent: AgentInfo?) async {
         // A pane with no question any more: its last one is not shown again.
         forget(keeping: Set(Store.shared.state.inbox.filter { $0.kind == "ask" }.map(\.pane)))
-        if item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess || detail[item.pane]?.item == item.id { return }
+        if item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess || item.isArrowFolderAccess || detail[item.pane]?.item == item.id { return }
         let screen = await Client.local.pane(item.pane, lines: 30)
         var url: URL?
         if let a = agent, a.kind == "claude", !a.session.isEmpty {
@@ -375,6 +381,12 @@ final class Asks: ObservableObject {
             return AskDetail(header: "Folder access", question: parts[0], code: parts[1], note: parts.dropFirst(2).joined(separator: " "))
         }
         let rawLines = screen.components(separatedBy: "\n")
+        if item.isArrowFolderAccess {
+            let rows = rawLines.map { $0.trimmingCharacters(in: .whitespaces) }
+            let question = rows.last { $0.hasPrefix("Quick safety check:") || $0.hasPrefix("Do you trust ") }
+            let path = rows.last { $0.hasPrefix("/") || $0.hasPrefix("~/") }
+            return AskDetail(header: "Folder access", question: question ?? "Trust this folder?", code: path)
+        }
         guard let anchor = optionsAnchor(rawLines, item: item) else { return nil }
         let sec = extractSection(rawLines, above: anchor.start)
         let sectionText = sec.lines.joined(separator: "\n")

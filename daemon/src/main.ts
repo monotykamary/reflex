@@ -998,8 +998,8 @@ export class Daemon {
           const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
           const folderChoice = a.folderChoice
           if (folderChoice) {
-            const menu = live.ok ? Core.codexFolderAccess(live.v, a.pane) : undefined
-            if (!menu || menu.body !== a.expectedQuestion) return Js.fail(1, 'Codex folder access prompt changed')
+            const menu = live.ok ? Core.codexFolderAccess(live.v, a.pane) ?? Core.arrowFolderAccess(live.v, a.pane) : undefined
+            if (!menu || menu.body !== a.expectedQuestion) return Js.fail(1, 'Folder access prompt changed')
             // The cursor may have moved during the undo window.
             const choice = menu.opts.find(o => o.key === folderChoice)
             if (choice?.action.type !== 'press') return Js.fail(1, 'Missing folder choice')
@@ -1070,7 +1070,7 @@ export class Daemon {
       const m = Herdr.machine(a.pane)
       if (m && skipMachines.has(m)) return a
       const p = Core.findAgent(prev, a.pane)
-      if (Core.probesCodex(a)) {
+      if (Core.probesStartup(a) || (a.kind === 'codex' && Core.isWorking(a.status))) {
         const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'visible', 0)
         return {...a, screen: textOr(r, p?.status === a.status ? p.screen : '')}
       }

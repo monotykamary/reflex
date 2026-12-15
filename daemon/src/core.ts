@@ -339,10 +339,55 @@ export function codexFolderAccess(screen: string, pane: string) {
   return {body, opts}
 }
 
-export const probesCodex = (a: Agent) => a.kind === 'codex' && (isWorking(a.status) || a.status === 'unknown')
+// Claude and agy put instructions between the question and the choices.
+// Require a focused pair and the harness's live footer, not just trust prose.
+export function arrowFolderAccess(screen: string, pane: string, kind?: string) {
+  if (!screen.includes('Yes, I trust this folder')) return
+  const rows = lines(screen.trimEnd()).map(stripBox).filter(Boolean)
+  const footer = rows.at(-1) ?? ''
+  // agy right-aligns the current model and effort on the footer row.
+  const agy = /^↑\/↓ Navigate\s*·\s*enter Confirm(?:\s+.*)?$/i.test(footer)
+  if (kind && kind !== (agy ? 'agy' : 'claude')) return
+  if (!agy && !/^Enter to confirm\s*·\s*Esc to cancel$/i.test(footer)) return
+  const menu = rows.slice(-3, -1)
+  const labels = menu.map(row => row.replace(/^[❯>›▶]\s+/, '').replace(/^[12][.)]\s+/, ''))
+  if (!labels.includes('No, exit') || !labels.includes('Yes, I trust this folder')) return
+  const selected = menu.map(row => /^[❯>›▶]\s+/.test(row))
+  if (selected[0] === selected[1]) return
+  const numbered = labels.map((label, i) => String(i + 1) + '. ' + label)
+  let body: string
+  if (agy) {
+    const start = rows.lastIndexOf('Accessing workspace:')
+    const question = 'Do you trust the contents of this project?'
+    const at = rows.lastIndexOf(question)
+    if (start < 0 || at <= start + 1 || at >= rows.length - 3) return
+    const path = rows.slice(start + 1, at).join('')
+    if (!/^(?:\/|~\/)/.test(path) || path.includes('…')) return
+    const note = joined(rows.slice(at + 1, -3))
+    if (note !== 'Antigravity CLI requires permission to read, edit, and execute files here.') return
+    body = [question, path, note, ...numbered].join('\n')
+  } else {
+    const title = rows.findLastIndex(row => /^(?:Quick safety check:|Do you trust (?:this|the) folder\?)/i.test(row))
+    if (title < 0 || title >= rows.length - 3) return
+    body = [...rows.slice(Math.max(0, title - 3), -3), ...numbered, footer].join('\n')
+  }
+  const opts: Opt[] = labels.map((label, i) => ({
+    key: String(i + 1), label, action: {type: 'press', pane, key: selected[i] ? 'enter' : i ? 'down enter' : 'up enter',
+      expectedQuestion: body, folderChoice: i ? '2' : '1'},
+  }))
+  return {body, opts}
+}
+
+export function folderAccess(a: Agent) {
+  if (a.status !== 'unknown' && !isBlocked(a.status)) return
+  if (a.kind === 'codex') return codexFolderAccess(a.screen, a.pane)
+  if (a.kind === 'claude' || a.kind === 'agy') return arrowFolderAccess(a.screen, a.pane, a.kind)
+}
+
+export const probesStartup = (a: Agent) => a.status === 'unknown' && (a.kind === 'codex' || a.kind === 'claude' || a.kind === 'agy')
 const asyncAsk = (a: Agent) => {
-  if (!probesCodex(a)) return
-  if (a.status === 'unknown') return codexFolderAccess(a.screen, a.pane)
+  if (!isWorking(a.status)) return folderAccess(a)
+  if (a.kind !== 'codex') return
   return codexQuestion(a.screen, a.pane) ?? codexWrittenQuestion(a.screen) ?? queuedCodexQuestion(a.screen, a.pane)
 }
 
