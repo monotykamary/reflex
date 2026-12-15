@@ -42,7 +42,10 @@ jobs:
         run: |
           sudo setfacl -m u:$(id -un):rw /dev/kvm
           gradle --no-daemon assembleStandardDebug
-          bash smoke.sh
+      - name: Check first launch, camera and pairing
+        working-directory: android
+        timeout-minutes: 10
+        run: bash smoke.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
