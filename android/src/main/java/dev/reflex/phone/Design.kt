@@ -58,8 +58,6 @@ internal fun Activity.edge(root: View) {
     window.setDecorFitsSystemWindows(false)
     window.setBackgroundDrawable(ColorDrawable(bg))
     window.isNavigationBarContrastEnforced = false
-    window.insetsController?.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
     root.setBackgroundColor(bg)
     root.setOnApplyWindowInsetsListener { view, insets ->
         val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -67,6 +65,8 @@ internal fun Activity.edge(root: View) {
         WindowInsets.CONSUMED
     }
     setContentView(root)
+    window.insetsController?.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
 }
 internal fun Activity.sheet(title: String, detail: String, body: LinearLayout.(Dialog) -> Unit) {
     val dialog = Dialog(this)
