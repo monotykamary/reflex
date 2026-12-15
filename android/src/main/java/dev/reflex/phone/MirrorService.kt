@@ -32,6 +32,7 @@ class MirrorService : Service() {
     private var frame = 0
     private var dimensions = 0 to 0
     private var needsSync = false
+    private var waitingKey = false
     private var ended = false
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private val listener = object : DisplayManager.DisplayListener {
@@ -137,6 +138,7 @@ class MirrorService : Service() {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             surface = encoder.createInputSurface()
             socket?.send("""{"t":"hello","os":"android","w":$w,"h":$h,"audio":${sound != null},"readOnly":${!control}}""")
+            waitingKey = true
             encoder.start()
             val dpi = resources.displayMetrics.densityDpi
             if (screen == null) {
@@ -171,8 +173,10 @@ class MirrorService : Service() {
                 val ws = socket ?: return
                 if (info.size == 0 || info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                if (ws.queueSize() > 512_000) { needsSync = true; return }
+                if (ws.queueSize() > 512_000) { needsSync = true; waitingKey = true; return }
                 if (needsSync) { needsSync = false; if (!key) { sync(); return } }
+                if (waitingKey && !key) return
+                waitingKey = false
                 val bytes = ByteArray(info.size)
                 codec.getOutputBuffer(index)!!.get(bytes)
                 ws.send(Wire.video(++frame, key, config, bytes).toByteString())

@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var share: Button
     private var permission: PermissionRequest? = null
+    private var files: ValueCallback<Array<Uri>>? = null
     private var control = false
     private var audio = false
     private val handler = Handler(Looper.getMainLooper())
@@ -80,6 +81,18 @@ class MainActivity : Activity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, reply: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                if (files != null || !trusted(Uri.parse(view.url ?: ""))) return false
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                }
+                files = reply
+                startActivityForResult(picker, 4)
+                return true
+            }
+
             override fun onPermissionRequest(req: PermissionRequest) {
                 if (!trusted(req.origin) || permission != null) return req.deny()
                 val perms = req.resources.map {
@@ -182,6 +195,15 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(id: Int, result: Int, data: Intent?) {
         super.onActivityResult(id, result, data)
+        if (id == 4) {
+            val selected = data?.clipData?.let { clip ->
+                List(clip.itemCount) { clip.getItemAt(it).uri }
+            } ?: listOfNotNull(data?.data)
+            val resultUris = selected.filter { it?.scheme == "content" }.filterNotNull().toTypedArray()
+            files?.onReceiveValue(if (result == RESULT_OK) resultUris else null)
+            files = null
+            return
+        }
         IntentIntegrator.parseActivityResult(id, result, data)?.let { scan ->
             scan.contents?.let { connect(it) }
             return
@@ -200,5 +222,5 @@ class MainActivity : Activity() {
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
-    override fun onDestroy() { web.destroy(); super.onDestroy() }
+    override fun onDestroy() { files?.onReceiveValue(null); web.destroy(); super.onDestroy() }
 }
