@@ -350,11 +350,11 @@ class MainActivity : Activity() {
             val sound = toggle("Include app audio")
             item(sound,16)
             val input = toggle("Allow remote control")
-            if (BuildConfig.FLAVOR == "control") item(input)
+            item(input)
             item(action("Continue",true) {
                 d.dismiss()
                 audio = sound.isChecked
-                control = input.isChecked && BuildConfig.FLAVOR == "control"
+                control = input.isChecked
                 if (control) consent() else prepare()
             },22)
         }

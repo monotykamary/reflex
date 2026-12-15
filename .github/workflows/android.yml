@@ -19,11 +19,11 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - working-directory: android
-        run: gradle --no-daemon testStandardReleaseUnitTest testControlReleaseUnitTest assembleRelease lintStandardRelease lintControlRelease
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease lintRelease
       - uses: actions/upload-artifact@v4
         with:
           name: reflex-android
-          path: android/build/outputs/apk/*/release/*.apk
+          path: android/build/outputs/apk/release/*.apk
           if-no-files-found: error
   emulator:
     if: github.ref_type == 'branch'
@@ -41,7 +41,7 @@ jobs:
       - working-directory: android
         run: |
           sudo setfacl -m u:$(id -un):rw /dev/kvm
-          gradle --no-daemon assembleStandardDebug
+          gradle --no-daemon assembleDebug
       - name: Check first launch, camera and pairing
         working-directory: android
         timeout-minutes: 10

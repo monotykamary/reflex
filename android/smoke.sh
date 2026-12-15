@@ -34,7 +34,7 @@ done
 adb get-state | grep -qx device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 adb shell input keyevent 82
-adb install -g build/outputs/apk/standard/debug/*.apk
+adb install -g build/outputs/apk/debug/*.apk
 adb shell am start -W dev.reflex.phone/.MainActivity
 tap() {
     adb shell uiautomator dump /sdcard/reflex.xml >/dev/null

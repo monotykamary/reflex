@@ -1,8 +1,8 @@
 # Reflex for Android
 
-Install the signed **Reflex-Android.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.241) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
+Install the signed **Reflex-Android-Control.apk** from [GitHub Releases](https://github.com/monotykamary/reflex/releases/tag/v0.1.241) on Android 11 or newer. Use Reflex 0.1.239 or later on the Mac. Keep Android System WebView current. The app uses the same mobile web interface served by your Mac.
 
-The standard APK supports the mobile workspace, viewing your Android screen and optional playback audio. It has no Accessibility service. **Reflex-Android-Control.apk** adds remote input and declares an Accessibility service. The two editions use the same app ID and signing certificate, so install only one. Update in place to retain your pairing. Keep Google Play Protect enabled. If it blocks Control, use the standard edition.
+The APK includes the mobile workspace, screen sharing, playback audio and remote control. Install it over either previous edition to keep your pairing. Remote input stays off until you grant Accessibility access and choose **Allow remote control** for a share. Keep Google Play Protect enabled.
 
 ## Connect
 
@@ -14,11 +14,11 @@ The standard APK supports the mobile workspace, viewing your Android screen and 
 
 ## View a machine in fullscreen
 
-In either Android edition, open Desktops and start a Mac or Linux desktop stream. Tap **Toggle fullscreen** in the streaming controls. Swipe from a screen edge to reveal the system controls. Use Android Back to return to the same stream without disconnecting.
+Open Desktops and start a Mac or Linux desktop stream. Tap **Toggle fullscreen** in the streaming controls. Swipe from a screen edge to reveal the system controls. Use Android Back to return to the same stream without disconnecting.
 
 ## Control and privacy
 
-In the Control edition, remote input requires enabling **Reflex phone control** in Android Accessibility settings. Return to the app and choose Share screen again after enabling the service. Only enable this on a trusted phone and Mac. If Android or your administrator blocks the service, use view only. The service can inspect focused text and send actions across apps. Disable it in Settings when no longer needed.
+Remote input requires enabling **Reflex phone control** in Android Accessibility settings. Return to the app and choose Share screen again after enabling the service. Only enable this on a trusted phone and Mac. If Android or your administrator blocks the service, use view only. The service can inspect focused text and send actions across apps. Disable it in Settings when no longer needed.
 
 Click to tap, hold and release to long press, drag to swipe, scroll to swipe vertically, or right-click for Back. Gestures run on release. Click an editable field to type or paste plain text. Android accessibility support varies by app. Password fields, custom editors, hardware shortcuts and multitouch have limitations. The toolbar provides Back, Home and Recents.
 
@@ -26,6 +26,6 @@ Keep the phone awake and unlocked. Protected content may be blank. Apps can disa
 
 ## Build
 
-Use JDK 17, Android SDK 35 and Gradle 8.11.1. From the android directory run `gradle testStandardReleaseUnitTest testControlReleaseUnitTest assembleRelease lintStandardRelease lintControlRelease`. The Android workflow uploads two unsigned release APKs. Sign each separately with Android SDK Build Tools `apksigner` and verify with `apksigner verify --verbose --print-certs`. Use the same private signing key and increment versionCode for updates.
+Use JDK 17, Android SDK 35 and Gradle 8.11.1. From the `android` directory run `gradle testReleaseUnitTest assembleRelease lintRelease`. The Android workflow uploads one unsigned APK in the `reflex-android` artifact. Increment `versionCode` before each release. Sign with the existing signing key using Android SDK Build Tools `apksigner` and verify with `apksigner verify --verbose --print-certs`. Publish only **Reflex-Android-Control.apk** and include its SHA-256 digest in the release checksums.
 
 The companion initiates a secure WebSocket to the paired Mac. Reflex matches one authenticated viewer per share and relays the stream in memory. Video and audio use voxl framing. The viewer uses the voxl-server 0.4.1 worker adapted for single-use sessions (see web/phone-LICENSE.txt), plus Android gesture and navigation messages. The Android service uses MediaProjection and MediaCodec. It requires neither ADB nor a voxl executable on the phone.
