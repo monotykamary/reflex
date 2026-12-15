@@ -4,6 +4,9 @@ const audio = $('#audio')
 const input = $('input')
 const tools = $('#tools')
 const message = $('#message')
+const invite = $('#invite')
+const scan = $('#scan')
+const changeMethod = $('#switch')
 try {
   const theme = localStorage.getItem('reflex.appearance')
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
@@ -42,8 +45,15 @@ function send(d) {
 }
 function end(reason) {
   clearTimeout(timer)
-  worker?.terminate()
-  worker = null
+  if (worker) {
+    worker.onmessage = worker.onerror = null
+    worker.terminate()
+    worker = null
+  }
+  invite.removeAttribute('src')
+  invite.hidden = true
+  $('#expires').hidden = true
+  $('#refresh').hidden = false
   closeAudio()
   canvas?.remove()
   control = false
@@ -53,38 +63,72 @@ function end(reason) {
   tools.hidden = true
   clearTimeout(hideTimer)
   message.textContent = reason
-  $('input').focus()
+  if (scan.hidden) input.focus()
 }
+function chooseMethod(qr) {
+  end('')
+  input.value = ''
+  scan.hidden = !qr
+  $('form').hidden = $('#instructions').hidden = qr
+  changeMethod.textContent = qr ? 'Enter PIN instead' : 'Scan QR instead'
+  if (qr) {
+    $('#refresh').hidden = true
+    $('#expires').textContent = 'Creating QR code…'
+    $('#expires').hidden = false
+    connect('qr')
+  } else input.focus()
+}
+changeMethod.onclick = () => chooseMethod(scan.hidden)
+$('#refresh').onclick = () => chooseMethod(true)
 $('#stop').onclick = () => end('Disconnected')
 window.addEventListener('pagehide', () => end('Disconnected'))
+window.addEventListener('pageshow', e => { if (e.persisted) chooseMethod(true) })
 $('form').onsubmit = event => {
   event.preventDefault()
-  if (!window.VideoDecoder || !window.OffscreenCanvas || !window.isSecureContext) {
-    message.textContent = 'Use a current Chromium browser over HTTPS or localhost.'
-    return
-  }
   const code = input.value.replace(' ', '')
-  $('input').value = ''
+  input.value = ''
+  connect(code)
+}
+
+function showStream() {
+  clearTimeout(timer)
+  invite.removeAttribute('src')
+  invite.hidden = true
   $('#join').hidden = true
   $('main').classList.add('streaming')
   for (const b of tools.querySelectorAll('[data-key], #audio')) b.hidden = true
   tools.hidden = false
   revealTools()
   status.textContent = 'Connecting…'
-  canvas = document.createElement('canvas')
-  canvas.tabIndex = 0
   $('main').append(canvas)
   canvas.focus()
+  timer = setTimeout(() => end('No video. Check pairing and retry.'), 15000)
+}
+
+function connect(code) {
+  if (!window.VideoDecoder || !window.OffscreenCanvas || !window.isSecureContext) {
+    return end('Use a current Chromium browser over HTTPS or localhost.')
+  }
+  canvas = document.createElement('canvas')
+  canvas.tabIndex = 0
   installPointer(canvas)
+  if (code === 'qr') timer = setTimeout(() => end('QR code expired.'), 120000)
+  else showStream()
   const surface = canvas.transferControlToOffscreen()
   const url = new URL('/ws/phone/viewer', location.href)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   worker = new Worker('/phone-worker.js')
-  timer = setTimeout(() => end('No video. Check pairing and retry.'), 15000)
   worker.onerror = () => end('Video worker failed')
   worker.onmessage = ({data:m}) => {
-    if (m.t === 'status' && m.s === 'closed') return end('Session closed. Check the code or start sharing again.')
+    if (m.t === 'status' && m.s === 'closed') return end(canvas.isConnected
+      ? 'Session closed. Check the code or start sharing again.' : 'QR code expired or disconnected.')
+    if (m.t === 'qr' && !canvas.isConnected && m.image?.startsWith('data:image/gif;base64,')) {
+      invite.src = m.image
+      invite.hidden = false
+      $('#expires').textContent = 'Single use · Expires in 2 minutes'
+    }
     if (m.t === 'hello') {
+      if (!canvas.isConnected) showStream()
       control = m.readOnly === false
       mode = control ? 'Control enabled' : 'View only'
       status.textContent = mode
@@ -191,3 +235,5 @@ function installPointer(el) {
     send('text,'+e.clipboardData.getData('text/plain').slice(0,4000))
   }
 }
+
+chooseMethod(true)
