@@ -530,9 +530,13 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   const question = ls.findLastIndex(l => /^[>›❯]?\s*1[.)]\s+Yes\b/i.test(l.trim()))
   const before = ls.slice(0, Math.max(0, question)).map(l => l.trim()).filter(Boolean)
   const heading = before.at(-1) ?? ''
-  if (heading === 'Accept this file edit?' && opts.length === 2 &&
-      opts[0]?.label === 'Yes, accept this change' && opts[1]?.label === 'No, reject this change') {
-    const start = before.lastIndexOf('Pending edit')
+  const create = heading === 'Allow creation of this file?' &&
+    opts[0]?.label === 'Yes, allow creation' && opts[1]?.label === 'No, deny creation'
+  const edit = heading === 'Accept this file edit?' &&
+    opts[0]?.label === 'Yes, accept this change' && opts[1]?.label === 'No, reject this change'
+  if (opts.length === 2 && (create || edit)) {
+    const verb = create ? 'create' : 'edit'
+    const start = before.lastIndexOf(create ? 'Create file' : 'Pending edit')
     const body = before.slice(start + 1, -1).filter(l => !SOLID_RULE_RE.test(l) && !/^shift\+tab /i.test(l))
     const header = body.shift() ?? ''
     const file = /^(\/.*?)\s+(?:\+(\d+))?\s*(?:-(\d+))?$/.exec(header)
@@ -541,7 +545,7 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
     const truncated = start < 0 || !file || (!added && !removed) ||
       added !== Number(file[2] ?? 0) || removed !== Number(file[3] ?? 0) ||
       /…|\.\.\./.test(header) || body.some(l => !/^\d+\b/.test(l) || /…$|\.\.\.$/.test(l))
-    const command = start < 0 ? 'edit (preview clipped)' : ['edit ' + (file?.[1] ?? header), ...body].join('\n')
+    const command = start < 0 ? verb + ' (preview clipped)' : [verb + ' ' + (file?.[1] ?? header), ...body].join('\n')
     return {...keys, isPermissionPrompt: true, tool: 'edit', command, reason: '', truncated}
   }
 

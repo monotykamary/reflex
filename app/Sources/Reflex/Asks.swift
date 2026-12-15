@@ -43,7 +43,7 @@ extension ItemInfo {
     func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
         guard isActionableAsk else { return false }
         // These prompts can already be visible when Reflex starts.
-        let immediate = isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
+        let immediate = (seen == nil && pane.contains("/")) || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
         guard let seen else { return immediate }
         return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }
@@ -238,6 +238,8 @@ final class Asks: ObservableObject {
             "Do you want to approve",
             "Codex wants to edit",
             "Run this command?",
+            "Allow creation of this file?",
+            "Accept this file edit?",
             "Requesting permission for:",
             "needs approval for",
             "needs permission for",

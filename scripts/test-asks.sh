@@ -117,6 +117,11 @@ func makeItem(_ opts: [(String, String)], body: String = "") -> ItemInfo {
 // A focused Codex terminal still gets a card and retains it across refreshes.
 let approval = makeItem([("1", "Yes, proceed (y)"), ("2", "No (esc)")])
 let now = Date()
+var remote = approval
+remote.pane = "anh-1/t3v"
+check(remote.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost remote prompt on startup")
+check(!remote.shouldSurface(seen: [remote.id], lastAsked: now, now: now), "duplicate remote prompt")
+check(Asks.prompting("Allow creation of this file?"), "missing Agy creation")
 check(!approval.clearsOnFocus(of: approval.pane), "focus dismissed a live approval")
 check(approval.shouldSurface(seen: [], lastAsked: nil, now: now), "missing approval popup")
 check(!approval.shouldSurface(seen: [approval.id], lastAsked: nil, now: now), "repeat popup")
