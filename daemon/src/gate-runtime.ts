@@ -1350,22 +1350,17 @@ export class GateRuntime {
 
       this.seenPrompts.set(a.pane, promptKey)
 
-      const hardNever = checkHardNever(analysis.command).blocked
-      // Only manual decisions can publish before evaluation returns.
-      if (this.cfg.shadow || analysis.truncated || !analysis.oneTimeYesKey ||
-          this.paneState(a.pane).vetoed || (hardNever && !this.isAway())) {
-        this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: now})
-      }
-
+      // A clipped command can still be recovered from the transcript and
+      // approved. Only the completed evaluation can request human review.
       this.inFlight.add(a.pane)
       void this.evaluateTuiPane(a, opts, promptSig, promptKey, analysis).catch(() => {
         if (this.matchesPrompt(a, promptSig)) {
           this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: Date.now()})
           this.auditPermission(a, analysis.command, undefined, 'Automatic handling failed')
-          this.host.republish?.()
         }
       }).finally(() => {
         this.inFlight.delete(a.pane)
+        if (this.escalatedPrompts.get(a.pane)?.promptKey === promptKey) this.host.republish?.()
       })
     }
   }
@@ -1467,7 +1462,8 @@ export class GateRuntime {
       }
       // The core probes working Codex screens for asynchronous questions.
       // Never let a masked blocked screen re-enter through that path.
-      const {visible} = showPrompt({permission, recognized: analysis.isPermissionPrompt, question, escalated, queued})
+      const evaluating = this.inFlight.has(a.pane)
+      const {visible} = showPrompt({permission, recognized: analysis.isPermissionPrompt, question, escalated, queued, evaluating})
       if (!visible) return {...a, status: 'working', screen: ''}
       if (permission && this.ownsPane(a.pane)) this.auditPermission(a, analysis.command)
       return a
@@ -1586,7 +1582,6 @@ export class GateRuntime {
           this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: Date.now()})
         }
       }
-      this.host.republish?.()
       return
     }
 
@@ -1617,9 +1612,8 @@ export class GateRuntime {
       return
     }
 
-    // Escalated to user (`ask`, shadow mode, or missing keys): unmask immediately.
+    // Escalated to user (`ask`, shadow mode, or missing keys): publish once the evaluation finishes.
     this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: Date.now()})
-    this.host.republish?.()
   }
 
   private afterDecision(

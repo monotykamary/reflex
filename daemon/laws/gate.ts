@@ -359,8 +359,10 @@ const queuedHidden = (f: typeof visibility) => f.law('Queued input never creates
   ({queued}) => [queued], ({visible}) => visible.not())
 const redrawHidden = (f: typeof visibility) => f.law('A permission status without a recognized prompt cannot reveal a redraw',
   ({permission, recognized}) => [permission, recognized.not()], ({visible}) => visible.not())
+const evaluatingHidden = (f: typeof visibility) => f.law('An unfinished evaluation cannot expose a permission even with a stale escalation',
+  ({permission, evaluating}) => [permission, evaluating], ({visible}) => visible.not())
 const showEscalation = visibility.law('Recognized escalated permissions are visible',
-  ({permission, recognized, escalated, queued}) => [permission, recognized, escalated, queued.not()], ({visible}) => visible)
+  ({permission, recognized, evaluating, escalated, queued}) => [permission, recognized, evaluating.not(), escalated, queued.not()], ({visible}) => visible)
 const showQuestion = visibility.law('Genuine questions are visible',
   ({permission, question, queued}) => [permission.not(), question, queued.not()], ({visible}) => visible)
 
@@ -540,8 +542,9 @@ export const entries: Entry[] = [
   },
   {
     area: 'permission gate',
-    decisions: [pendingHidden(visibility), unknownHidden(visibility), queuedHidden(visibility), redrawHidden(visibility), showEscalation, showQuestion],
+    decisions: [pendingHidden(visibility), unknownHidden(visibility), queuedHidden(visibility), redrawHidden(visibility), evaluatingHidden(visibility), showEscalation, showQuestion],
     broken: [
+      {what: 'escalating a clipped command before recovery', decision: evaluatingHidden(visibility.returns(i => ({visible: i.permission.and(i.recognized).and(i.escalated)})))},
       {what: 'accepting an unsupported menu as an escalation', decision: redrawHidden(visibility.returns(i => ({visible: i.permission.and(i.escalated)})))},
       {what: 'displaying pending permissions on timeout', decision: pendingHidden(visibility.returns(i => ({visible: i.permission})))},
       {what: 'treating every blocked screen as a question', decision: unknownHidden(visibility.returns(i => ({visible: i.permission.not()})))},

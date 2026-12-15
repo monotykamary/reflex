@@ -154,9 +154,9 @@ export function cmdHash32(cmd: string): number {
 // A terminal status alone never authorizes a card. Permission evidence
 // overrides question-like wording. The same decision runs in the daemon and proof.
 export const promptVisibility = fun('gate prompt visibility')
-  .inputs({permission: bool, recognized: bool, question: bool, escalated: bool, queued: bool})
-  .returns(({permission, recognized, question, escalated, queued}) => ({
-    visible: queued.not().and(permission.and(recognized).and(escalated).or(permission.not().and(question))),
+  .inputs({permission: bool, recognized: bool, evaluating: bool, question: bool, escalated: bool, queued: bool})
+  .returns(({permission, recognized, evaluating, question, escalated, queued}) => ({
+    visible: queued.not().and(permission.and(recognized).and(evaluating.not()).and(escalated).or(permission.not().and(question))),
   }))
 export const showPrompt = promptVisibility.compiled()
 
