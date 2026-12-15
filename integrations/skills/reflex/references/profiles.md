@@ -50,3 +50,9 @@ Rules:
   shows who keeps each and where it is current.
 - Never sign a profile in or out, or make or remove one, unless the user
   asks (`reflex profile login`, `reflex profile rm`).
+
+On a Mac, `codex app [PATH]` through the Reflex shell wrapper follows the
+machine default (or the current Codex profile inside an agent). Use
+`reflex run 'codex[work]' app .` to choose a profile explicitly. Named
+profiles use separate Codex homes and desktop data directories, so they can
+run side by side. Launching Codex from Finder bypasses the Reflex wrapper.
