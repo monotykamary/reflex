@@ -305,15 +305,14 @@ async function fillSessions(xs: J[], sock: string, home: string): Promise<Agent[
 export function childOf(t: J): Child[] {
   const parent = Js.textAt(t, 'parent')
   if (!parent || label(t, 'reflex.feed') !== '1' || Js.asBool(Js.get(t, 'notify')) !== false) return []
-  const code = Js.textAt(t, 'exit_code')
-  const signal = Js.textAt(t, 'signal')
-  const exit = code ? 'with code ' + code : signal ? 'on signal ' + signal : '(code unavailable)'
+  const reason = Js.textAt(t, 'reason')
   return [{
     pane: Js.textAt(t, 'address'), name: Js.textAt(t, 'name'), parent,
-    created: Js.textAt(t, 'created_ms'), stop: Js.textAt(t, 'stop'),
+    created: Js.textAt(t, 'created_ms'),
     kind: Js.textOf(Js.path(['status', 'kind'], t)),
-    message: Js.textOf(Js.path(['status', 'msg'], t)),
-    ...(finished(t) ? {exit} : {}),
+    harness: label(t, 'reflex.kind'), profile: label(t, 'reflex.profile'),
+    session: label(t, 'reflex.session'), cwd: cwdOf(t),
+    finished: finished(t), cancelled: reason === 'killed' || reason === 'closed',
   }]
 }
 

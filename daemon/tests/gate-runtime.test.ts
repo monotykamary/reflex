@@ -1505,7 +1505,7 @@ test('unparsed child reminders are audited before publishing, once per wait, acr
   const child = {...a, kind: 'permission', created: '1', message: '', stop: ''}
   const rows: number[] = []
   const events = new ChildEvents(() => rows.push(rt.queryLog({verdicts: ['ask']}).events.length),
-    60_000, new Set(), undefined, (agent, command, since) => rt.auditPermission(agent, command, since))
+    60_000, undefined, (agent, command, since) => rt.auditPermission(agent, command, since))
   try {
     events.poll([child], [a], 1000)
     expect(rt.queryLog().events).toHaveLength(0)

@@ -484,7 +484,6 @@ export class Daemon {
     this.childEvents = new ChildEvents(
       post => { void this.feed.createPost(post) },
       graceMs(Host.env('REFLEX_PARENT_PERMISSION_GRACE_SEC', '60')),
-      this.feed.childExits,
       key => this.feed.clearChildWait(key),
       (agent, command, since) => this.gate.auditPermission(agent, command, since),
     )
@@ -1203,7 +1202,11 @@ export class Daemon {
         this.lastPollOk = ok
         this.gate.onPolled(xs)
         const visible = this.gate.maskForUi(xs)
-        if (c.ok) this.childEvents.poll(c.v.children.filter(h => this.gate.ownsPane(h.pane)), visible)
+        if (c.ok) {
+          const children = c.v.children.filter(h => this.gate.ownsPane(h.pane))
+          this.feed.observeChildren(children)
+          this.childEvents.poll(children, visible)
+        }
         this.feed.onPolled(xs)
         this.post({m: 'polled', ok, agents: visible})
         prev = xs
@@ -1967,9 +1970,13 @@ export class Daemon {
         return ok(paneJson(okDetail(await this.sendText(t('pane'), t('text')), 'typed')))
       case '/api/term':
         return ok(await this.termControl(body))
-      case '/api/close':
-        if (t('pane')) this.recentClosedPanes.set(t('pane'), Date.now())
-        return ok(paneJson(okDetail(await Term.closePane(at(c, t('pane')), Term.bare(t('pane'))), 'closed')))
+      case '/api/close': {
+        const pane = t('pane')
+        if (pane) this.recentClosedPanes.set(pane, Date.now())
+        const result = await Term.closePane(at(c, pane), Term.bare(pane))
+        if (result.ok) this.feed.cancelChild(pane)
+        return ok(paneJson(okDetail(result, 'closed')))
+      }
       case '/api/machine/pausing': {
         const m = t('machine')
         const paused = isTrue(t('paused'))

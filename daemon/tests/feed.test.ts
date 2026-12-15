@@ -1779,7 +1779,7 @@ test('parent posts skip scoring, target the exact terminal, coalesce and remain 
   expect(rt.allPostsSnapshot({parentPane: 'mini/t1'}).posts).toHaveLength(0)
 })
 
-test('child exit and deferred permission persist with feed, retry failed wake and survive restart', async () => {
+test('only the deferred permission survives exit and restart, retrying a failed wake', async () => {
   const data = mkTmp()
   const agents = [mkAgent({pane: 't1', status: 'idle'})]
   const h = {pane: 't2', parent: 't1', name: 'review', created: '42', kind: 'permission', stop: '', message: ''}
@@ -1790,14 +1790,14 @@ test('child exit and deferred permission persist with feed, retry failed wake an
       data, home: '/tmp', agents: () => agents, now: () => now,
       callDecision: async () => '', prompt: async () => ++attempts > 1,
     })
-    const events = new ChildEvents(post => { void rt.createPost(post) }, 30000, rt.childExits)
+    const events = new ChildEvents(post => { void rt.createPost(post) }, 30000)
     return {rt, events}
   }
   const {rt, events} = start()
   events.poll([h], [])
   events.decision('t2', 'defer')
   expect(rt.userFeedSnapshot().forYou).toHaveLength(1)
-  const exited = {...h, exit: 'with code 2'}
+  const exited = {...h, finished: true}
   events.poll([exited], [])
   rt.onPolled(agents)
   await Bun.sleep(5)
@@ -1812,8 +1812,8 @@ test('child exit and deferred permission persist with feed, retry failed wake an
   next.rt.onPolled(agents)
   expect(attempts).toBe(2)
   const posts = next.rt.popAgentFeed('t1').items
-  expect(posts).toHaveLength(2)
-  expect(posts[0]?.title).toContain('exited with code 2')
+  expect(posts).toHaveLength(1)
+  expect(posts[0]?.title).toContain('deferred')
 })
 
 test('CLI posts to the parent and reads child history over the real feed socket', async () => {
@@ -1850,7 +1850,7 @@ test('child permission reminders follow the live prompt and keep command text pr
     callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
   })
   runtimes.push(rt)
-  const observe = () => new ChildEvents(p => { void rt.createPost(p) }, 0, rt.childExits, key => rt.clearChildWait(key))
+  const observe = () => new ChildEvents(p => { void rt.createPost(p) }, 0, key => rt.clearChildWait(key))
   const notes = observe()
   notes.poll([h], [child])
   const wait = rt.userFeedSnapshot().all[0]!
@@ -1866,8 +1866,8 @@ test('child permission reminders follow the live prompt and keep command text pr
   expect(rt.popAgentFeed('t1').items).toHaveLength(0)
   restarted.poll([h], [child])
   expect(rt.userFeedSnapshot().all).toHaveLength(1)
-  restarted.poll([{...h, exit: 'with code 0'}], [])
-  expect(rt.userFeedSnapshot().all.map(p => p.title)).toEqual(['t2 helper exited with code 0'])
+  restarted.poll([{...h, finished: true}], [])
+  expect(rt.userFeedSnapshot().all).toEqual([])
 
   const next = {...h, created: '43'}
   restarted.poll([next], [child])
@@ -1875,4 +1875,89 @@ test('child permission reminders follow the live prompt and keep command text pr
   restarted.decision(h.pane, 'defer')
   restarted.poll([next], [{...child, status: 'idle'}])
   expect(rt.userFeedSnapshot().forYou.map(p => p.title)).toEqual(['t2 helper had a permission deferred'])
+})
+
+test('a parent can address a child that never posted, including after restart', async () => {
+  const data = mkTmp()
+  const agents = [mkAgent({pane: 't1'}), mkAgent({pane: 't2', parent: 't1', session: 'exact', profile: 'work'})]
+  const h = {pane: 't2', name: 'review', parent: 't1', created: '42', kind: ''}
+  let resumes = 0
+  const prompts: string[] = []
+  const start = () => new FeedRuntime({
+    data, home: data, agents: () => agents, callDecision: async () => '',
+    prompt: async pane => { prompts.push(pane); return true },
+    resumePostSession: async req => {
+      resumes++
+      expect(req).toMatchObject({authorSession: 'exact', authorProfile: 'work', authorKind: 'claude', promptText: ''})
+      await Bun.sleep(5)
+      return {ok: true, pane: 't9'}
+    },
+  })
+  const before = start()
+  before.observeChildren([h])
+  agents.pop()
+  before.observeChildren([{...h, finished: true}])
+  before.stop()
+  const rt = start()
+  runtimes.push(rt)
+  expect(rt.userFeedSnapshot().all).toHaveLength(0)
+  const send = (id: string) => rt.handleSocketRequest({op: 'post', pane: 't1', mentions: [id], title: 'Check @all in this example'})
+  const results = await Promise.all([send('review'), send('t2')])
+  expect(results.every(r => r.ok)).toBe(true)
+  expect(resumes).toBe(1)
+  agents.push(mkAgent({pane: 't9', session: 'exact', status: 'idle'}), mkAgent({pane: 'mini/t2', name: 'review'}))
+  rt.onPolled(agents)
+  await Bun.sleep(5)
+  expect(prompts).toEqual(['t9'])
+  expect(rt.popAgentFeed('mini/t2').items).toHaveLength(0)
+  expect(rt.popAgentFeed('t9').items).toHaveLength(2)
+  expect(await rt.handleSocketRequest({op: 'post', pane: 't9', mentions: ['parent'], title: 'Done'})).toMatchObject({ok: true})
+  expect(rt.popAgentFeed('t1').items.map(p => p.title)).toEqual(['Done'])
+  rt.cancelChild('t9')
+  agents.splice(1)
+  expect(await send('t2')).toMatchObject({ok: false})
+  expect(resumes).toBe(1)
+})
+
+test('missing sessions, cancelled children and ambiguous names never start a replacement', async () => {
+  let resumes = 0
+  const rt = new FeedRuntime({
+    data: mkTmp(), home: '/tmp', agents: () => [], callDecision: async () => '', prompt: async () => true,
+    resumePostSession: async () => { resumes++; return {ok: true, pane: 't5'} },
+  })
+  runtimes.push(rt)
+  const h = {pane: 't2', name: 'review', parent: 't1', created: '42', kind: '', finished: true, harness: 'claude', cwd: '/tmp'}
+  rt.observeChildren([h, {...h, pane: 't3', session: 'cancelled', cancelled: true}])
+  for (const id of ['review', 't2', 't3']) {
+    expect(await rt.handleSocketRequest({op: 'post', pane: 't1', mentions: [id], title: 'Follow up'})).toMatchObject({ok: false})
+  }
+  expect(rt.userFeedSnapshot().all).toHaveLength(0)
+  const post = await rt.createPost({authorPane: 't3', title: 'Review', authorKind: 'claude', cwd: '/tmp', authorSession: 'cancelled'})
+  await rt.replyToPost(post.id, {author: 't1', via: 'cli', body: 'Continue'})
+  expect(resumes).toBe(0)
+})
+
+test('retire old child notices on load and sync without removing authored updates', async () => {
+  const data = mkTmp()
+  const start = () => new FeedRuntime({data, home: data, agents: () => [], callDecision: async () => '', prompt: async () => true})
+  const before = start()
+  const input = {authorPane: 't2', authorName: 'review', parentPane: 't1', mentions: ['parent'], tags: ['child', 'exit']}
+  const legacy = await before.createPost({...input, title: 't2 review exited with code 0'})
+  await before.createPost({...input, title: 'Exit handling is fixed'})
+  before.stop()
+  const rt = start()
+  runtimes.push(rt)
+  rt.mergeRemoteSync({fromHost: 'mini', fromName: 'mini', posts: [legacy]})
+  expect(rt.userFeedSnapshot().all.map(p => p.title)).toEqual(['Exit handling is fixed'])
+})
+
+test('explicit audiences and passive quotes cannot accidentally alert other agents', async () => {
+  const agents = [mkAgent({pane: 't1'}), mkAgent({pane: 't2'})]
+  const rt = new FeedRuntime({data: mkTmp(), home: '/tmp', agents: () => agents, callDecision: async () => '', prompt: async () => true})
+  runtimes.push(rt)
+  const input = {authorPane: 't1', title: 'Urgent decision needed @t2 @all', kind: 'blocker'}
+  const post = await rt.createPost({...input, mentions: ['user']})
+  expect(post.mentions).toEqual(['user'])
+  expect(rt.popAgentFeed('t2').items).toHaveLength(0)
+  expect((await rt.createPost({...input, source: 'passive'})).mentions).toEqual([])
 })

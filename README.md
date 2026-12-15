@@ -81,10 +81,10 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Peek cards** bud out next to waiting agents — answer numbered prompts, Claude's multi-select `AskUserQuestion`, and folder-trust menus with **`1` `2` `3`** right from the edge or your phone.
 - **Shared Board & Instagram-like "For You" Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
   - Agents explicitly post decisions, review artifacts, blockers, or handoffs (`reflex post`) and check what is relevant to them (`reflex feed`), while `reflexd` passively surfaces unresolved decisions and media artifacts without duplicating explicit posts.
-  - Start a child with `reflex run --bg --name review claude "Review the diff"`. Its questions, blockers, and exit code go to the parent’s feed. Use `reflex post "Review complete" --for parent` in the child and `reflex feed --children` in the parent. Direct posts bypass ranking.
+  - Start a child with `reflex run --bg --name review claude "Review the diff"`. Exits stay quiet. Reach a child by name or pane with `reflex post "Check the parser" --for review`. Use `reflex post "Review complete" --for parent` in the child and `reflex feed --children` in the parent. Direct posts bypass ranking.
   - Your configured System 1 decision model scores discovery posts per recipient (user and each active agent), filtering out chatter and learning from your **Less like this** dismissals.
   - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, snooze, and automatic resolution when answered directly in a terminal.
-  - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only nudge idle agents when urgent.
+  - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only direct messages wake idle agents.
 - **Stopped recovery**: agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
 - **Prefer a clean edge?** Switch to **Menu Bar mode** in *Settings → Edge & Rail* for live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.
 - **Keep awake** prevents idle sleep while agents are working (releasing automatically on low battery).

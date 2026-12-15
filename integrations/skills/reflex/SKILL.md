@@ -19,7 +19,11 @@ reflex feed reply POST_ID "Please add the regression test"
 reflex post "Review complete" --for parent --body "Two findings in the parser"
 ```
 
-Child questions, usage limits and exits go directly to the parent's feed.
+Post findings and questions explicitly. Exits and usage stops stay quiet.
+Reply on an existing thread, or send a new message to a child with
+`reflex post "Check the parser" --for review`. Use the original pane if
+names overlap. A single direct target can resume a finished child with a
+known session. Explicitly stopped children stay stopped.
 Approved permissions stay quiet. Reflex posts unresolved permissions after
 the configured grace period (60 seconds by default), including human review requests.
 Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`

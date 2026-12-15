@@ -58,6 +58,7 @@ def usage():
         "  --body TEXT|-        Post body (use '-' to read from stdin)\n"
         "  --kind KIND          decision | review | blocker | discovery | update | question\n"
         "  --for TARGET         Direct mention (repeatable: parent, user, @pane, agent name, or all)\n"
+        "                       A single child pane or unique name can resume its saved session.\n"
         "  --option LABEL       Quick-reply choice (repeatable, up to 9)\n"
         "  --media PATH         Image, video, or artifact file path (repeatable; paths in body auto-detected too)\n"
         "  --tag TAG            Topic tag (repeatable)\n"
