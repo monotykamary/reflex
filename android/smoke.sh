@@ -63,18 +63,23 @@ grep -q 'mini.example.ts.net:8443' captures/trust.xml
 
 # A real WebView, using the same DOM API and WebChromeClient as the voxl viewer.
 adb shell am start -W dev.reflex.phone/.FullscreenProbe
-sleep 3
-tap desktop 'Enter desktop'
+# UIAutomator may expose WebView as a single node. The full-page button
+# reports DOM fullscreenchange events through the debug activity's title.
 check_state() {
-    sleep 1
-    adb shell uiautomator dump /sdcard/reflex.xml >/dev/null
-    adb exec-out cat /sdcard/reflex.xml > captures/"$1".xml
+    sleep 2
     adb exec-out screencap -p > captures/"$1".png
-    grep -q "$2" captures/"$1".xml
+    adb logcat -d -s FullscreenProbe:I > captures/"$1".log
+    tail -1 captures/"$1".log | grep -F "$2"
 }
+read -r width height < <(adb shell wm size | awk -Fx '/Physical size/ {sub(/.*: /,"",$1); print $1, int($2)}')
+tap_desktop() { adb shell input tap "$((width/2))" "$((height/2))"; }
+sleep 3
+check_state desktop 'Enter desktop'
+tap_desktop
 check_state fullscreen 'Fullscreen 1'
 adb shell input keyevent BACK
 check_state restored 'Returned 2'
-tap reenter 'Returned 2'
-tap exit 'Fullscreen 3'
+tap_desktop
+check_state reenter 'Fullscreen 3'
+tap_desktop
 check_state normal 'Returned 4'

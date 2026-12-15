@@ -18,19 +18,23 @@ class FullscreenProbe : Activity() {
         web = WebView(this)
         root.addView(web)
         web.settings.javaScriptEnabled = true
-        web.webChromeClient = DesktopChrome(fullscreen)
+        web.webChromeClient = object : DesktopChrome(fullscreen) {
+            override fun onReceivedTitle(view: WebView, title: String) {
+                android.util.Log.i("FullscreenProbe", title)
+            }
+        }
         web.loadDataWithBaseURL(null, """
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <style>html,body{margin:0;height:100%;background:#224}button{width:100%;height:100%;font-size:22px}</style>
             <button>Unsupported</button>
             <script>
             const b = document.querySelector("button");
-            if(document.fullscreenEnabled) b.textContent = "Enter desktop";
+            if(document.fullscreenEnabled) document.title = b.textContent = "Enter desktop";
             b.onclick = () => document.fullscreenElement ? document.exitFullscreen() :
                 document.documentElement.requestFullscreen({navigationUI:"hide"});
             let changes = 0;
             document.onfullscreenchange = () => {
-                b.textContent = (document.fullscreenElement ? "Fullscreen " : "Returned ") + (++changes);
+                document.title = b.textContent = (document.fullscreenElement ? "Fullscreen " : "Returned ") + (++changes);
             };
             </script>
         """, "text/html", "utf-8", null)
