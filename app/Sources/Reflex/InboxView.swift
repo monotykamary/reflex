@@ -506,6 +506,10 @@ struct InboxView: View {
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
         if press.key == .escape {
+            if FullscreenVideoPresenter.shared.isPresenting {
+                FullscreenVideoPresenter.shared.dismiss()
+                return .handled
+            }
             if replyFocusedPostId != nil {
                 replyFocusedPostId = nil
                 return .handled

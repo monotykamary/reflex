@@ -211,7 +211,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
     }
 }
 
-private final class FullscreenMediaWindow: NSWindow {
+final class FullscreenMediaWindow: NSWindow {
     var onEscape: (() -> Void)?
     var onSpace: (() -> Void)?
     var onMuteToggle: (() -> Void)?
@@ -226,11 +226,19 @@ private final class FullscreenMediaWindow: NSWindow {
         onEscape?()
     }
 
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Escape
-            onEscape?()
+    // AVKit's focused playback controls may consume Escape before keyDown
+    // reaches the window. Handle it here, scoped to this fullscreen window.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let onEscape {
+            if !event.isARepeat { onEscape() }
             return
         }
+        super.sendEvent(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
         if event.keyCode == 49 { // Space
             onSpace?()
             return
