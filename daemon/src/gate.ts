@@ -4,6 +4,7 @@
 // All policy decisions flow through GatePolicy.decideGate (proven with
 // gdp-wired in daemon/laws/gate.ts).
 
+import {fabricMenu, openCodeMenu} from './permission-menus.ts'
 import {externalEffect, handoffFacts} from './gate-scope.ts'
 import {posix} from 'node:path'
 import {readReferencedScript, readSessionContext} from './context.ts'
@@ -465,6 +466,10 @@ export function hasPermissionRegion(rawLines: readonly string[]): boolean {
 }
 
 export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): ScreenPromptAnalysis {
+  const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
+  const horizontal = openCodeMenu(ls)
+  if (horizontal) return {isPermissionPrompt: true, inlineReject: false, isCodexAbort: false,
+    tool: 'permission', command: horizontal, reason: '', truncated: true}
   if (opts.length < 2) {
     return {isPermissionPrompt: false, inlineReject: false, isCodexAbort: false, command: '', reason: '', truncated: false}
   }
@@ -500,8 +505,64 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   // Extract the active prompt region above the bottom options (at most 48 lines),
   // anchored after the nearest solid horizontal rule so earlier scrollback doesn't
   // leak in (while keeping Claude Code's inner `╌` dashed command borders intact).
-  const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
   const rawTail = ls.slice(Math.max(0, ls.length - 48))
+
+  const keys = {oneTimeYesKey, oneTimeYesPress, rejectKey, rejectPress, inlineReject, isCodexAbort}
+  const fabric = fabricMenu(ls)
+  if (fabric) {
+    // Pi Fabric clips the JSON preview at 120 characters even on wide terminals.
+    let command = fabric.tool + ' ' + fabric.args
+    let truncated = true
+    try {
+      const input = JSON.parse(fabric.args)
+      if (input && typeof input === 'object' && fabric.args.length < 120 && !fabric.args.includes('…')) {
+        if (fabric.tool === 'bash') {
+          if (typeof input.command === 'string' && input.command.trim()) {
+            command = input.command
+            truncated = false
+          }
+        } else truncated = false
+      }
+    } catch { /* Partial preview stays manual. */ }
+    return {...keys, isPermissionPrompt: true, tool: fabric.tool, command, reason: '', truncated}
+  }
+
+  const question = ls.findLastIndex(l => /^[>›❯]?\s*1[.)]\s+Yes\b/i.test(l.trim()))
+  const before = ls.slice(0, Math.max(0, question)).map(l => l.trim()).filter(Boolean)
+  const heading = before.at(-1) ?? ''
+  if (heading === 'Accept this file edit?' && opts.length === 2 &&
+      opts[0]?.label === 'Yes, accept this change' && opts[1]?.label === 'No, reject this change') {
+    const start = before.lastIndexOf('Pending edit')
+    const body = before.slice(start + 1, -1).filter(l => !SOLID_RULE_RE.test(l) && !/^shift\+tab /i.test(l))
+    const header = body.shift() ?? ''
+    const file = /^(\/.*?)\s+(?:\+(\d+))?\s*(?:-(\d+))?$/.exec(header)
+    const added = body.filter(l => /^\d+\s+\+/.test(l)).length
+    const removed = body.filter(l => /^\d+\s+-/.test(l)).length
+    const truncated = start < 0 || !file || (!added && !removed) ||
+      added !== Number(file[2] ?? 0) || removed !== Number(file[3] ?? 0) ||
+      /…|\.\.\./.test(header) || body.some(l => !/^\d+\b/.test(l) || /…$|\.\.\.$/.test(l))
+    const command = start < 0 ? 'edit (preview clipped)' : ['edit ' + (file?.[1] ?? header), ...body].join('\n')
+    return {...keys, isPermissionPrompt: true, tool: 'edit', command, reason: '', truncated}
+  }
+
+  const codex = before.findLastIndex(l => hasPermissionRegion([l]))
+  if (before[codex] === 'Would you like to make the following edits?' && oneTimeYesKey && rejectKey && opts.some(o => /tell Codex/.test(o.label))) {
+    const preview = before.slice(codex + 1)
+    const command = ['edit', ...preview].join('\n')
+    return {...keys, isPermissionPrompt: true, tool: 'edit', command, reason: '',
+      truncated: !preview.length || /…|\.\.\./.test(command) || preview.some(l => CLAUDE_MORE_LINES_RE.test(l))}
+  }
+
+  const claude = /^Do you want to (make this edit to|create|overwrite|delete) (.+)\?$/.exec(heading)
+  if (claude && oneTimeYesKey && rejectKey) {
+    const verb = claude[1] === 'make this edit to' ? 'edit' : claude[1]!
+    const end = before.findLastIndex(l => DASHED_RULE_RE.test(l))
+    const start = before.slice(0, end).findLastIndex(l => DASHED_RULE_RE.test(l))
+    const preview = start >= 0 ? before.slice(start + 1, end) : []
+    const command = [verb + ' ' + claude[2], ...preview].join('\n')
+    return {...keys, isPermissionPrompt: true, tool: 'edit', command, reason: '',
+      truncated: end !== before.length - 2 || !preview.length || /…|\.\.\./.test(command) || preview.some(l => CLAUDE_MORE_LINES_RE.test(l))}
+  }
 
   // Handle bordered agy subagent alert cards (`<agent> needs approval for <Tool>`
   // vs `<agent> has a question` with `ctrl+k ... · alt+j manage`).
@@ -1315,10 +1376,12 @@ export async function evaluateGate(
       reflexSent: req.reflexSent,
     }))
 
+  // A pending shell command cannot fill in a missing diff or picker preview.
+  const isShellTool = !req.tool || /^(?:command|bash|run_command|shell|shell_command|exec_command|local_shell)$/i.test(req.tool)
   let fullCmd = cmd
   let truncated = req.truncated
   let matchedPending: PendingToolCommand | undefined
-  if ((req.source === 'tui' || truncated || !fullCmd) && req.tool !== 'WebFetch') {
+  if ((req.source === 'tui' || truncated || !fullCmd) && isShellTool) {
     matchedPending = matchPendingCommand(cmd, truncated, ctx.pendingCommands, ctx.pendingCommand, ctx.pendingReason)
     if (matchedPending) {
       fullCmd = matchedPending.command.trim()
@@ -1332,8 +1395,6 @@ export async function evaluateGate(
       : req.reason || matchedPending?.reason || fallbackPendingReason || ''
   const resolvedHash = cmdHash32(fullCmd || req.tool)
   const sameCmdRejected = paneState.lastCmdHash !== 0 && (paneState.lastCmdHash === cmdHash || paneState.lastCmdHash === resolvedHash)
-
-  const isShellTool = !req.tool || /^(?:command|bash|run_command|shell|shell_command|exec_command|local_shell)$/i.test(req.tool)
 
   // Inspect referenced local script file if applicable (shell tools only).
   const script = isShellTool && fullCmd && !req.machine ? await readReferencedScript(fullCmd, req.cwd, home) : undefined

@@ -42,6 +42,14 @@ export async function call(sock: string, method: string, params: string, timeout
   return v.ok ? answer(v.v) : v
 }
 
+// machine.exec transports stdout as bytes, including JSON from gate.sock.
+export async function execText(sock: string, machine: string, line: string): Promise<string> {
+  const params = Js.obj([Js.kv('on', Js.str(machine)), Js.kv('line', Js.str(line)), Js.kv('timeout', '3')])
+  const res = await call(sock, 'machine.exec', params, 3500)
+  if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return ''
+  return Buffer.from(Js.textAt(res.v, 'stdout'), 'base64').toString('utf8')
+}
+
 // Reading terminals
 // -----------------
 

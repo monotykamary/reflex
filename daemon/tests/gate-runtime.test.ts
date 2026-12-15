@@ -1,5 +1,7 @@
 import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {createServer} from 'node:net'
+import {execText} from '../src/hc.ts'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {ChildEvents} from '../src/child-events.ts'
@@ -1575,8 +1577,17 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
   }
   const owner = new GateRuntime(host, {...DEFAULT_GATE_CONFIG, mode: 'intent'})
   let reviews = ''
-  const mirror = new GateRuntime({...host, agents: () => [remote], remoteExec: async () => reviews})
+  const core = join(dir, 'core.sock')
+  const server = createServer(socket => socket.once('data', data => {
+    const {method, params} = JSON.parse(data.toString())
+    expect(method).toBe('machine.exec')
+    expect(params.on).toBe('mini')
+    const stdout = Buffer.from(reviews).toString('base64')
+    socket.end(JSON.stringify({jsonrpc: '2.0', id: 1, result: {code: 0, stdout}}) + '\n')
+  }))
+  const mirror = new GateRuntime({...host, agents: () => [remote], remoteExec: (m, line) => execText(core, m, line)})
   try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(core, resolve))
     await owner.startSocket()
     const read = async () => {
       const result = await Host.unixCall(owner.sockPath, '{"op":"state","reviews":true}\n', 65536, 2000)
@@ -1599,6 +1610,9 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
     expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
     await Host.sleep(5)
     expect(mirror.maskForUi([remote])[0]?.status).toBe('blocked')
+    mirror.maskForUi([remote])
+    expect(mirror.queryLog().events).toHaveLength(1)
+    expect(mirror.queryLog().events[0]).toMatchObject({pane: 'mini/t1', source: 'prompt', verdict: 'ask'})
     remote.screen = remote.screen.replace('bun test', 'git push')
     expect(mirror.maskForUi([remote])[0]?.status).toBe('working')
     const prose = {...local, screen: 'Older question?\nPlan\n1. First\n2. Second'}
@@ -1606,7 +1620,37 @@ test('only a matching review on the owning Mac reveals a remote permission', asy
     expect(owner.maskForUi([{...prose, blockKind: 'question', screen: 'Your answer'}])[0]?.status).toBe('blocked')
   } finally {
     owner.close()
+    server.close()
     mirror.close()
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('live edits go through the guard once, clipped edits and color-only controls remain visible', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-edits-'))
+  const presses: string[] = []
+  const screen = [
+    'Pending edit', '────────────────────', '/workspace/main.ts +1', '1 + const version = 2',
+    'Accept this file edit?', '> 1. Yes, accept this change', '  2. No, reject this change',
+    '↑/↓ Navigate · f full diff', 'esc to cancel',
+  ].join('\n')
+  const card: Agent = {pane: 't1', name: '', kind: 'agy', status: 'blocked', blockKind: 'permission',
+    cwd: dir, title: '', seq: 1, session: 's', screen, parent: '', profile: ''}
+  const live = [card, {...card, pane: 't2', screen: screen.replace('+1', '+2')},
+    {...card, pane: 't3', kind: 'opencode', screen: 'Permission required: edit\nmain.ts\nAllow once   Always allow   Reject'}]
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => live,
+    callJev: okJev({is_permission_prompt: 0.99, harmless_dev_command: 0.99, unprompted_high_stakes: 0.01,
+      destructive_or_unsafe: 0.01, needs_human_judgment: 0.01}),
+    press: async (pane, key) => { presses.push(pane + '/' + key); return true },
+    type: async () => true, prompt: async () => true, postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', undoMs: 0})
+  try {
+    rt.onPolled(live)
+    await Host.sleep(100)
+    rt.onPolled(live)
+    expect(presses).toEqual(['t1/1'])
+    expect(rt.maskForUi(live).map(a => a.status)).toEqual(['working', 'blocked', 'blocked'])
+    expect(rt.queryLog().events).toHaveLength(3)
+  } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })

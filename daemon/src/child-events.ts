@@ -118,7 +118,7 @@ export class ChildEvents {
       const prior = this.states.get(pane)
       const blocked = Core.isBlocked(a.status)
       const opts = blocked ? Core.options(a.screen, pane) : []
-      const prompt = opts.length ? analyzeScreenPrompt(a.screen, opts) : undefined
+      const prompt = blocked ? analyzeScreenPrompt(a.screen, opts) : undefined
       if (blocked && (h.kind === 'permission' || prompt?.isPermissionPrompt)) {
         const state = this.observe(pane, now, normalizeForPromptSig(prompt?.command || prompt?.reason || ''))
         if (prior && prior !== state) this.clearWait?.(key)

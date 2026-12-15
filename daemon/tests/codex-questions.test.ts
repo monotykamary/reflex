@@ -154,7 +154,7 @@ test('ignore other harnesses, ordinary lists, unfocused or historical prompts', 
   }
 })
 
-test('read only the visible Codex pane and recheck the question before sending a digit', async () => {
+test('read visible working panes and recheck the question before sending a digit', async () => {
   const dir = mkdtempSync('/tmp/rx-ask-')
   const core = dir + '/core.sock'
   const daemon = new Daemon({...load(), home: dir, data: dir, core})
@@ -173,7 +173,8 @@ test('read only the visible Codex pane and recheck the question before sending a
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(core, resolve))
     const working = {...agent, screen: ''}
     const agents = await daemon.screens([working, {...working, kind: 'pi', pane: 't2'}], [working])
-    expect(reads).toEqual([{terminal: 't1', lines: 0}])
+    expect(reads).toContainEqual({terminal: 't1', lines: 0})
+    expect(reads).toContainEqual({terminal: 't2', lines: 0})
     const card = Core.step(emptyState(0), {m: 'polled', ok: true, agents}).state.inbox[0]!
     const action = card.opts[1]!.action
     visible = screen.replace('May I', 'Should I')
@@ -217,6 +218,8 @@ test('read only the visible Codex pane and recheck the question before sending a
     expect(waiting?.status).toBe('blocked')
     expect(poll(startupState, waiting!).inbox).toEqual([item])
     expect(poll(emptyState(0), waiting!).inbox[0]?.body).toEqual(item.body)
+    visible = 'Accept this file edit?\n> 1. Yes, accept this change\n  2. No, reject this change\n↑/↓ Navigate · f full diff\nesc to cancel'
+    expect((await daemon.screens([running], []))[0]).toMatchObject({status: 'blocked', blockKind: 'permission'})
     visible = agyFolder + '\n› Composer'
     const [resolved] = await daemon.screens([running], [waiting!])
     expect(resolved?.status).toBe('working')
