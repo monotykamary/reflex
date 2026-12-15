@@ -51,7 +51,7 @@ PY
     adb shell input tap "$x" "$y"
     sleep 1
 }
-sleep 3
+sleep 6
 tap pair 'Scan QR code'
 sleep 4
 tap scanner Cancel
