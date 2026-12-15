@@ -14,6 +14,8 @@
 // - Every lifecycle transition and proxy access decision is governed by the
 //   gdp-wired proven rules in daemon/src/voxl-policy.ts.
 
+import {LinuxCamera, LINUX_CAMERA} from './linux-camera.ts'
+import {MicPlayout} from './mic.ts'
 import type {ServerWebSocket} from 'bun'
 import {randomBytes} from 'node:crypto'
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
@@ -349,6 +351,8 @@ type SidecarEntry = {
   accessibilityWarning: boolean
   micDevice: string
   micMissingLoopback: boolean
+  camera?: LinuxCamera
+  activeMic?: MicPlayout
   startedAt: number
   lastActivityAt: number
 }
@@ -469,6 +473,8 @@ export type VoxlWsBridge = {
   queued: Array<string | Uint8Array>
   closed: boolean
   isCamera?: boolean
+  linuxCamera?: LinuxCamera
+  mic?: MicPlayout
 }
 
 export function normalizeMachineId(raw: string): string {
@@ -638,6 +644,35 @@ function keepMacDisplayAwakeForPid(pid: number): void {
   } catch {}
 }
 
+// A PulseAudio server alone isn't a microphone. Create a private source
+// per interactive desktop and release only the module this launcher owns.
+const LINUX_MIC_SETUP = `
+micdir=
+module=
+cleanup_mic() {
+  if [ -n "$module" ]; then pactl unload-module "$module" >/dev/null 2>&1 || :; fi
+  if [ -n "$micdir" ]; then
+    [ ! -p "$micdir/audio" ] || unlink "$micdir/audio"
+    rmdir "$micdir" 2>/dev/null || :
+  fi
+}
+trap cleanup_mic EXIT
+if pactl info >/dev/null 2>&1 && micdir=$(mktemp -d /tmp/reflex-mic.XXXXXXXX); then
+  module=$(pactl load-module module-pipe-source source_name=reflex_mic_$$ source_properties=device.description=Reflex_Microphone file="$micdir/audio" format=s16le rate=48000 channels=1 2>/dev/null)
+  case "$module" in
+    ''|*[!0-9]*) module= ;;
+    *) set -- "$@" --microphone-enabled "--microphone-fifo=$micdir/audio" ;;
+  esac
+fi
+`
+
+const LOCAL_LINUX_VOXL = LINUX_MIC_SETUP + `
+"$@" </dev/null &
+vpid=$!
+trap 'kill "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null' INT TERM HUP
+wait "$vpid"
+`
+
 // POSIX remote launcher: reads VOXL_PASSWORD on stdin line 1 (never in ps aux),
 // starts voxl strictly on remote 127.0.0.1:<port>, and terminates voxl the moment
 // SSH stdin closes (EOF) so remote Macs never leak orphaned voxl processes.
@@ -678,11 +713,8 @@ export const REMOTE_VOXL_LAUNCHER = [
   'if [ "$ro" = "1" ]; then',
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --read-only "$@" </dev/null 3<&- &',
   'elif [ "$os" = "Linux" ]; then',
-  '  if pactl info >/dev/null 2>&1; then',
-  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize --microphone-enabled "$@" </dev/null 3<&- &',
-  '  else',
-  '    "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &',
-  '  fi',
+  LINUX_MIC_SETUP,
+  '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &',
   'else',
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled "$@" </dev/null 3<&- &',
   'fi',
@@ -1186,7 +1218,7 @@ export class VoxlManager {
         '--allowed-hosts=127.0.0.1,localhost',
         `--title=${entry.title}`,
         ...(faviconPath && existsSync(faviconPath) ? [`--favicon=${faviconPath}`] : []),
-        ...(entry.readOnly ? ['--read-only'] : ['--microphone-enabled']),
+        ...(entry.readOnly ? ['--read-only'] : process.platform === 'linux' ? [] : ['--microphone-enabled']),
         ...extraArgs,
       ]
       const env: Record<string, string> = {}
@@ -1195,7 +1227,9 @@ export class VoxlManager {
       }
       env.VOXL_PASSWORD = secret
       try {
-        proc = Bun.spawn(args, {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env})
+        const command = process.platform === 'linux' && !entry.readOnly
+          ? ['/bin/sh', '-c', LOCAL_LINUX_VOXL, 'reflex-voxl', ...args] : args
+        proc = Bun.spawn(command, {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env})
       } catch (err) {
         this.cleanupEntryProcess(entry, 'start_failed', `Failed to start voxl: ${String((err as Error)?.message ?? err)}`)
         return {ok: false, code: 'start_failed', error: entry.errorMessage}
@@ -1300,6 +1334,10 @@ export class VoxlManager {
 
     void proc.exited.then((code) => {
       if (entry.proc !== proc) return
+      entry.camera?.close()
+      entry.camera = undefined
+      entry.activeMic?.stop()
+      entry.activeMic = undefined
       entry.proc = null
       entry.stdin = null
       const diag = classifyStderr(entry.stderrTail, entry.local ? 'this Mac' : entry.machineId)
@@ -1450,6 +1488,10 @@ export class VoxlManager {
   }
 
   private killProcess(entry: SidecarEntry) {
+    entry.camera?.close()
+    entry.camera = undefined
+    entry.activeMic?.stop()
+    entry.activeMic = undefined
     const proc = entry.proc
     const stdin = entry.stdin
     entry.proc = null
@@ -1540,6 +1582,10 @@ export class VoxlManager {
 
     const entry = this.entries.get(id)
     if (entry) entry.lastActivityAt = Date.now()
+
+    if (req.method === 'GET' && subpath === '/reflex-mic' && !started.prefix) {
+      return Response.json(entry?.activeMic?.stats() ?? null, {headers: {'cache-control': 'no-store'}})
+    }
 
     // Serve Reflex's adaptive, click-free, drift-smoothed AudioWorklet for voxl's
     // /audio.js so downlink Opus playback absorbs video bursts and Tailscale jitter
@@ -1697,16 +1743,18 @@ export class VoxlManager {
       }
       const pending = bridge.queued
       bridge.queued = []
-      for (const msg of pending) {
-        try {
-          upstream.send(msg)
-        } catch {}
-      }
+      for (const msg of pending) this.forwardClientWsMessage(bridge, msg)
     })
 
     upstream.addEventListener('message', (ev) => {
       if (bridge.closed) return
       if (entry) entry.lastActivityAt = Date.now()
+      if (bridge.mic && typeof ev.data === 'string' && ev.data.includes('"mic"')) {
+        try {
+          const ack = JSON.parse(ev.data)
+          if (ack.t === 'mic' && ack.on === false) this.stopMic(bridge)
+        } catch {}
+      }
       try {
         if (typeof ev.data === 'string') clientWs.sendText(ev.data)
         else if (ev.data instanceof ArrayBuffer) clientWs.sendBinary(new Uint8Array(ev.data))
@@ -1738,12 +1786,33 @@ export class VoxlManager {
   }
 
   forwardClientWsMessage(bridge: VoxlWsBridge, msg: string | Buffer | Uint8Array) {
-    if (bridge.closed || !bridge.upstream) return
+    if (bridge.closed) return
+    if (bridge.linuxCamera) {
+      if (this.entries.get(bridge.machineId)?.camera === bridge.linuxCamera) bridge.linuxCamera.onMessage(msg)
+      return
+    }
+    if (!bridge.upstream) return
     const entry = this.entries.get(bridge.machineId)
     if (entry) entry.lastActivityAt = Date.now()
     const payload = typeof msg === 'string' ? msg : msg instanceof Uint8Array ? msg : new Uint8Array(msg)
     if (bridge.upstream.readyState === WebSocket.OPEN) {
       try {
+        // A relayed Mac runs its own proxy. Buffer only once at the last hop.
+        if (!bridge.isCamera && entry && !entry.readOnly && !entry.upstreamPrefix) {
+          if (payload === 'mi,1' || payload === 'mi,0') {
+            this.stopMic(bridge)
+            if (payload === 'mi,1') {
+              entry.activeMic?.stop()
+              bridge.mic = entry.activeMic = new MicPlayout(packet => {
+                try {
+                  if (bridge.upstream?.readyState === WebSocket.OPEN) bridge.upstream.send(packet)
+                } catch {
+                  this.closeWebSocket(bridge)
+                }
+              })
+            }
+          } else if (typeof payload !== 'string' && bridge.mic?.push(payload)) return
+        }
         bridge.upstream.send(payload)
       } catch {
         this.closeWebSocket(bridge)
@@ -1753,9 +1822,20 @@ export class VoxlManager {
     }
   }
 
+  private stopMic(bridge: VoxlWsBridge) {
+    bridge.mic?.stop()
+    const entry = this.entries.get(bridge.machineId)
+    if (entry && entry.activeMic === bridge.mic) entry.activeMic = undefined
+    bridge.mic = undefined
+  }
+
   closeWebSocket(bridge: VoxlWsBridge) {
+    this.stopMic(bridge)
     if (bridge.closed) return
     bridge.closed = true
+    bridge.linuxCamera?.stop()
+    const entry = this.entries.get(bridge.machineId)
+    if (bridge.linuxCamera && entry?.camera === bridge.linuxCamera) entry.camera = undefined
     bridge.queued = []
     if (bridge.upstream) {
       try {
@@ -1763,26 +1843,27 @@ export class VoxlManager {
       } catch {}
       bridge.upstream = null
     }
-    const entry = this.entries.get(bridge.machineId)
     if (entry && !bridge.isCamera) {
       entry.state = stepVoxlLifecycle(entry.state, 'viewer_leave')
       entry.lastActivityAt = Date.now()
     }
   }
 
-  async attachCameraWebSocket(
+  useCameraProcess(machine: string) {
+    const entry = this.entries.get(machine)
+    return !!entry && (entry.readOnly || process.platform === 'linux')
+  }
+
+  attachCameraWebSocket(
     clientWs: ServerWebSocket<unknown>,
     rawMachine: string,
     auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean},
-  ): Promise<VoxlWsBridge | null> {
+  ): VoxlWsBridge | null {
     const id = normalizeMachineId(rawMachine)
-    if (!id || id === LOCAL_DESKTOP_ID) {
-      clientWs.close(1008, 'invalid remote machine')
-      return null
-    }
-    const started = await this.ensureStarted(id)
-    if (!started.ok) {
-      clientWs.close(1011, started.error.slice(0, 120))
+    const entry = this.entries.get(id)
+    const started = this.getRunningUpstream(id)
+    if (!entry || !started || entry.readOnly) {
+      clientWs.close(1008, 'camera requires an interactive desktop')
       return null
     }
     const allowed = canProxyDesktopRequest({
@@ -1797,11 +1878,6 @@ export class VoxlManager {
       clientWs.close(1008, 'forbidden')
       return null
     }
-    if (!started.prefix) {
-      clientWs.close(1011, 'remote reflexd camera relay unavailable')
-      return null
-    }
-
     const bridge: VoxlWsBridge = {
       machineId: id,
       upstream: null,
@@ -1810,8 +1886,28 @@ export class VoxlManager {
       isCamera: true,
     }
 
+    if (!started.prefix) {
+      const target = entry.target
+      const camera = new LinuxCamera(format => {
+        if (entry.local) return ['/bin/sh', '-c', LINUX_CAMERA, 'reflex-camera', format]
+        const cmd = `sh -c ${shSingleQuote(LINUX_CAMERA)} reflex-camera ${format}`
+        const flags = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
+        if (!parseInstaboxTarget(target)) return ['/usr/bin/ssh', ...flags, target, cmd]
+        const spec = buildRemoteSshSpec(this.cfg.home, target, flags, cmd)
+        if (!spec) throw new Error('Instabox unavailable')
+        return [spec.bin, ...spec.args]
+      }, (ready, error) => {
+        clientWs.sendText(JSON.stringify({type: 'status', ready, sinkConnected: ready, error}))
+        if (error) clientWs.close(1011)
+      }, () => clientWs.close(1000, 'Camera session ended'))
+      entry.camera?.close()
+      bridge.linuxCamera = camera
+      entry.camera = camera
+      return bridge
+    }
+
     const WsCtor = WebSocket as unknown as new (url: string, opts: {headers: Record<string, string>}) => WebSocket
-    const upstream = new WsCtor(`ws://127.0.0.1:${started.port}/ws/cam?role=source`, {
+    const upstream = new WsCtor(`ws://127.0.0.1:${started.port}${started.prefix}/cam`, {
       headers: {
         Authorization: `Bearer ${started.secret}`,
         Host: `127.0.0.1:${started.port}`,
@@ -1882,7 +1978,7 @@ export class VoxlManager {
       if (!res.ok) return {ok: false, error: `HTTP ${res.status}`}
       const data = (await res.json()) as Record<string, unknown>
       if (up.prefix) return data
-      return {ok: true, stats: data}
+      return {ok: true, stats: data, mic: this.entries.get(up.machineId)?.activeMic?.stats()}
     } catch (err) {
       return {ok: false, error: String((err as Error)?.message ?? err)}
     }

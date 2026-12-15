@@ -137,6 +137,7 @@
     body.reflex-android #tools:not(.read-only) #kb-btn {
       display: inline-grid !important;
     }
+    #tools.read-only .rx-ib-cam,
     #tools.read-only .rx-ib-swap,
     #tools.read-only .rx-ib-hold {
       display: none !important;
@@ -1067,6 +1068,26 @@
   })()
   let showStatsHud = Boolean(window.__reflexShowStats) || urlHasStats || savedShowStats === '1'
 
+  let micStats = ''
+  let fetchingMicStats = false
+  setInterval(async () => {
+    if (!showStatsHud || !document.getElementById('mic-btn')?.classList.contains('on')) {
+      micStats = ''
+      return
+    }
+    if (fetchingMicStats) return
+    fetchingMicStats = true
+    try {
+      const response = await fetch('reflex-mic', {cache: 'no-store', signal: AbortSignal.timeout(3000)})
+      const s = response.ok && await response.json()
+      micStats = s ? `\nmic ${s.bufferedMs} ms buffered · ${Math.round(s.jitterMs)} ms jitter\n${s.underruns} stalls · ${s.concealed} concealed · ${s.dropped} dropped` : ''
+    } catch {
+      micStats = ''
+    } finally {
+      fetchingMicStats = false
+    }
+  }, 1500)
+
   function renderStatsHud() {
     const statsEl = document.getElementById('stats')
     if (!statsEl) return
@@ -1083,7 +1104,7 @@
       const pipe = typeof m.pipeMs === 'number' ? m.pipeMs.toFixed(1) : '0.0'
       const codec = m.codec || ''
       const q = m.queue ?? 0
-      statsEl.textContent = `${fps} fps  ${mbps} Mbps\ndecode ${dec} ms  server ${pipe} ms\n${codec} q=${q}`
+      statsEl.textContent = `${fps} fps  ${mbps} Mbps\ndecode ${dec} ms  server ${pipe} ms\n${codec} q=${q}${micStats}`
     }
   }
 
@@ -1124,7 +1145,7 @@
         ? 'Starting camera…'
         : camState.active
           ? `Camera live${camState.label ? ` (${camState.label})` : ''} — click to stop`
-          : 'Stream your camera to Reflex Camera on this Mac'
+          : 'Stream your camera to the remote desktop'
     }
     const showSelect = camState.active && !isTouchPosture() && camState.devices.length > 1
     if (toolEls.camFlipBtn) {
@@ -1250,7 +1271,7 @@
     label: '',
     devices: [],
     canFlip: false,
-    sinkReady: true,
+    sinkReady: false,
     ws: null,
     stream: null,
     video: null,
@@ -1291,7 +1312,7 @@
   function sendCamPacket(kind, payload) {
     const ws = camState.ws
     if (!ws || ws.readyState !== WebSocket.OPEN) return
-    if (kind === 2 && ws.bufferedAmount > 512 * 1024) return
+    if (ws.bufferedAmount > (kind === 1 ? 1024 : 512) * 1024) return
     const ts = Math.max(0, Math.round(performance.now() - camState.startAt)) >>> 0
     const out = new Uint8Array(5 + payload.byteLength)
     out[0] = kind
@@ -1352,6 +1373,7 @@
     if (camState.ws) {
       const ws = camState.ws
       camState.ws = null
+      camState.sinkReady = false
       try {
         if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"stop"}')
       } catch {}
@@ -1704,6 +1726,12 @@
           if (typeof ev.data !== 'string') return
           try {
             const msg = JSON.parse(ev.data)
+            if (camState.ws !== ws) return
+            if (msg.type === 'status' && msg.error) {
+              stopCamera(false)
+              showCamToast(String(msg.error), 6500)
+              return
+            }
             if (msg.type === 'status') {
               const prevReady = camState.sinkReady
               camState.sinkReady = Boolean(msg.ready)
@@ -1715,8 +1743,10 @@
             }
           } catch {}
         })
-        ws.addEventListener('close', () => {
-          if (camState.ws === ws) stopCamera(false)
+        ws.addEventListener('close', (event) => {
+          if (camState.ws !== ws) return
+          stopCamera(false)
+          if (event.reason) showCamToast(event.reason, 4500)
         })
       }
 
@@ -1793,7 +1823,7 @@
     camBtn.className = 'ib rx-ib-cam'
     camBtn.dataset.rx = 'cam'
     camBtn.setAttribute('aria-label', 'Camera')
-    camBtn.title = 'Stream your camera to Reflex Camera on this Mac'
+    camBtn.title = 'Stream your camera to the remote desktop'
     camBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M15 8.5V7C15 5.89543 14.1046 5 13 5H5C3.89543 5 3 5.89543 3 7V17C3 18.1046 3.89543 19 5 19H13C14.1046 19 15 18.1046 15 17V15.5L21 18.5V5.5L15 8.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
     camBtn.addEventListener('click', (e) => {
       e.stopPropagation()

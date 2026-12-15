@@ -553,7 +553,8 @@ process.on('SIGTERM', () => {
       expect(meta.hasPasswordEnv).toBe(true)
       expect(meta.passwordInArgs).toBe(false)
       expect(meta.args.some((a) => a.startsWith('--allowed-hosts=127.0.0.1,localhost'))).toBe(true)
-      expect(meta.args).toContain('--microphone-enabled')
+      if (process.platform !== 'linux') expect(meta.args).toContain('--microphone-enabled')
+      else expect(meta.args.includes('--microphone-enabled')).toBe(meta.args.some(a => a.startsWith('--microphone-fifo=/tmp/reflex-mic.')))
 
       const jsRes = await fetch(`${base}/desktop/this-mac/client.js`, {headers: {cookie: cookieHeader}})
       expect(jsRes.status).toBe(200)
@@ -624,6 +625,43 @@ process.on('SIGTERM', () => {
           reject(err)
         })
       })
+
+      // Pace the real mic protocol through the proxy. Mute must purge queued speech.
+      const mic = new WebSocket(`ws://127.0.0.1:${server.port}/desktop/this-mac/ws`, {
+        headers: {cookie: cookieHeader, origin: base},
+      })
+      mic.binaryType = 'arraybuffer'
+      const frames: number[] = []
+      const muted = Promise.withResolvers<void>()
+      mic.onmessage = event => {
+        if (event.data === 'echo:mi,0') muted.resolve()
+        if (event.data instanceof ArrayBuffer) frames.push(new Uint8Array(event.data)[2]!)
+      }
+      try {
+        await new Promise<void>((resolve, reject) => {
+          mic.onopen = () => resolve()
+          mic.onerror = reject
+        })
+        mic.send('mi,1')
+        for (let n = 1; n <= 6; n++) {
+          const packet = new Uint8Array(1921)
+          packet[0] = 0x13
+          packet[1] = n
+          mic.send(packet)
+        }
+        for (let i = 0; i < 100 && frames.length < 2; i++) await Bun.sleep(10)
+        expect(frames.slice(0, 2)).toEqual([1, 2])
+        const info = await fetch(`${base}/desktop/this-mac/reflex-mic`, {headers: {cookie: cookieHeader}})
+        expect(await info.json()).toHaveProperty('jitterMs')
+        mic.send('mi,0')
+        await muted.promise
+        const count = frames.length
+        await Bun.sleep(100)
+        expect(frames.length).toBe(count)
+        expect(await (await fetch(`${base}/desktop/this-mac/reflex-mic`, {headers: {cookie: cookieHeader}})).json()).toBeNull()
+      } finally {
+        mic.close()
+      }
 
       // 10. Explicit stop terminates the sidecar cleanly
       const stopRes = await fetch(`${base}/api/desktops/stop`, {
@@ -724,7 +762,7 @@ process.on('SIGTERM', () => {
     const outPath = join(binDir, 'seen.txt')
     // Linux enables the microphone only when PulseAudio is available.
     // Model a machine with audio even on headless test runners.
-    writeFileSync(join(binDir, 'pactl'), '#!/bin/sh\n[ "$1" = info ]\n', {mode: 0o755})
+    writeFileSync(join(binDir, 'pactl'), '#!/bin/sh\ncase "$1" in info) exit 0;; load-module) echo 37;; unload-module) echo "$2" > "$HOME/unloaded";; esac\n', {mode: 0o755})
     const fakeVoxl = join(binDir, 'voxl')
     writeFileSync(
       fakeVoxl,
@@ -772,6 +810,7 @@ sleep 30
     expect(seen.startsWith('pw-super-secret|')).toBe(true)
     expect(seen).toContain('--port=45123')
     expect(seen).toContain('--microphone-enabled')
+    if (process.platform === 'linux') expect(seen).toContain('--microphone-fifo=/tmp/reflex-mic.')
     expect(seen).not.toContain('--password')
 
     // Closing stdin (simulating SSH disconnect/stop) must terminate remote voxl promptly.
@@ -781,6 +820,7 @@ sleep 30
       new Promise<number>((r) => setTimeout(() => r(-1), 3000)),
     ])
     expect(exitCode).not.toBe(-1)
+    if (process.platform === 'linux') expect(readFileSync(join(binDir, 'unloaded'), 'utf8').trim()).toBe('37')
   })
 })
 
