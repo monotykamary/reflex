@@ -2,7 +2,7 @@
 # Fresh CI emulator only. Verify first-run navigation and gather screenshots for review.
 set -euo pipefail
 mkdir -p captures
-export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 image='system-images;android-35;google_apis;x86_64'
 sdkmanager "$image" emulator >/dev/null
 echo no | avdmanager create avd --force --name reflex --package "$image" --device pixel_6 >/dev/null
