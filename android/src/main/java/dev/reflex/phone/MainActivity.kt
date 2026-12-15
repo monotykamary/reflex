@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private val origin get() = prefs.getString("origin", null)
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
+    private lateinit var fullscreen: DesktopFullscreen
     private val tasks = Executors.newSingleThreadExecutor()
     private val client = OkHttpClient.Builder().callTimeout(15,TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         root = FrameLayout(this)
         edge(root)
+        fullscreen = DesktopFullscreen(window, root)
         web = WebView(this).apply { setBackgroundColor(bg) }
         root.addView(web, MATCH_PARENT, MATCH_PARENT)
         with(web.settings) {
@@ -93,7 +95,7 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        web.webChromeClient = object : WebChromeClient() {
+        web.webChromeClient = object : DesktopChrome(fullscreen) {
             override fun onShowFileChooser(view: WebView, reply: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 if (files != null || !trusted(Uri.parse(view.url ?: ""))) return false
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -428,15 +430,21 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         when {
+            fullscreen.exit() -> return
             welcome != null && origin != null -> home()
             welcome != null -> moveTaskToBack(true)
             web.canGoBack() -> web.goBack()
             else -> menu()
         }
     }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::fullscreen.isInitialized) fullscreen.restoreImmersive()
+    }
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
     override fun onDestroy() {
+        fullscreen.exit()
         tasks.shutdownNow()
         client.dispatcher.cancelAll()
         files?.onReceiveValue(null)

@@ -43,7 +43,7 @@ tap() {
     read -r x y < <(python3 - "$1" "$2" <<'PY'
 import sys,re,xml.etree.ElementTree as ET
 nodes=ET.parse('captures/'+sys.argv[1]+'.xml').iter('node')
-node=next(n for n in nodes if n.get('text') == sys.argv[2])
+node=next(n for n in nodes if sys.argv[2] in (n.get('text'),n.get('content-desc')))
 l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
 print((l+r)//2,(t+b)//2)
 PY
@@ -60,3 +60,21 @@ adb shell input text 'https://mini.example.ts.net:8443/?p=0123456789abcdef012345
 tap entry Continue
 tap trust Cancel
 grep -q 'mini.example.ts.net:8443' captures/trust.xml
+
+# A real WebView, using the same DOM API and WebChromeClient as the voxl viewer.
+adb shell am start -W dev.reflex.phone/.FullscreenProbe
+sleep 3
+tap desktop 'Enter desktop'
+check_state() {
+    sleep 1
+    adb shell uiautomator dump /sdcard/reflex.xml >/dev/null
+    adb exec-out cat /sdcard/reflex.xml > captures/"$1".xml
+    adb exec-out screencap -p > captures/"$1".png
+    grep -q "$2" captures/"$1".xml
+}
+check_state fullscreen 'Fullscreen 1'
+adb shell input keyevent BACK
+check_state restored 'Returned 2'
+tap reenter 'Returned 2'
+tap exit 'Fullscreen 3'
+check_state normal 'Returned 4'
