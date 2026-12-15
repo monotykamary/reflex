@@ -93,6 +93,7 @@ class MirrorService : Service() {
                             }
                             text == "kf" -> sync()
                             text == "au,1" && connected -> sound?.start(ws)
+                            text == "au,0" && connected -> sound?.pause()
                             control && connected && text.length <= 4096 -> Control.current?.applyCommand(text)
                         }
                     }
