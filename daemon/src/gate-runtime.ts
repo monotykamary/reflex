@@ -254,8 +254,12 @@ function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, n
 }
 
 function tuiPromptSig(optsSig: string, analysis: ScreenPromptAnalysis): string {
+  if (!optsSig && analysis.tool === 'permission') return 'manual#' + cmdHash32(analysis.command)
   if (!optsSig) return ''
   if (!analysis.isPermissionPrompt) return optsSig
+  // Diff whitespace and the selected arrow-menu row can change the effect of a press.
+  if (analysis.tool === 'edit' || analysis.oneTimeYesPress?.endsWith('enter'))
+    return optsSig + '#' + cmdHash32(JSON.stringify([analysis.command, analysis.truncated, analysis.oneTimeYesPress]))
   const h = compactCmdHash(normalizeForPromptSig(analysis.command || analysis.reason))
   return h ? `${optsSig}#${h}` : optsSig
 }
@@ -1282,10 +1286,9 @@ export class GateRuntime {
 
       const opts = Core.options(a.screen, a.pane)
       const optsSig = Core.optsSig(opts)
-      if (!optsSig) continue
-
       const analysis = analyzeScreenPrompt(a.screen, opts)
       const promptSig = tuiPromptSig(optsSig, analysis)
+      if (!promptSig) continue
       const promptKey = JSON.stringify([a.session, a.seq, promptSig])
       if (this.seenPrompts.get(a.pane) === promptKey) continue
 
@@ -1317,7 +1320,7 @@ export class GateRuntime {
       //   directly without calling Jev a second time or logging a duplicate tui row.
       const scrHash = compactCmdHash(analysis.command)
       const decs = this.hookDecisions.get(a.pane)
-      if (decs && decs.length > 0) {
+      if (decs && decs.length > 0 && analysis.tool !== 'edit' && analysis.tool !== 'permission') {
         const matchIdx = findUniqueHookMatch(decs, analysis.command, now)
         if (matchIdx >= 0) {
           const dec = decs[matchIdx]!
@@ -1382,7 +1385,7 @@ export class GateRuntime {
 
   // Record the handoff before publishing either surface. Never route an
   // observation through afterDecision: it cannot grant a press or steer.
-  auditPermission(a: Agent, command: string, reminderSince?: number, failure?: string) {
+  auditPermission(a: Agent, command: string, reminderSince?: number, detail?: string) {
     const at = Date.now()
     const reminder = reminderSince !== undefined
     const key = normalizeForPromptSig(command)
@@ -1391,14 +1394,15 @@ export class GateRuntime {
     const retained = same && this.events.some(e => e.id === prior.id)
     // Only a matching human decision can cover this wait. Never borrow
     // an unrelated parallel hook, a shadow score, or a previous observation.
+    const loggedKey = normalizeForPromptSig(clip(command, COMMAND_LOG_CLIP))
     const match = !retained && key && this.events.find(e => e.at >= (reminderSince ?? at) - HOOK_DEDUPE_MS &&
       e.pane === a.pane && e.session === a.session && e.source !== 'prompt' && !e.shadow &&
-      e.rawVerdict === 'ask' && e.verdict === 'ask' && normalizeForPromptSig(e.command) === key)
+      e.rawVerdict === 'ask' && e.verdict === 'ask' && normalizeForPromptSig(e.command) === loggedKey)
     if (retained && key) prior.command = key
     if (match) this.handoffs.set(a.pane, {session: a.session, command: key, id: match.id})
     if (!needsPermissionAudit(!reminder, reminder, retained || Boolean(match))) return
     const id = `${at}-${++this.eventSeq}`
-    const reason = failure ?? (reminder ? 'Child still blocked after permission grace period'
+    const reason = detail ?? (reminder ? 'Child still blocked after permission grace period'
       : this.cfg.mode === 'off' ? 'Permission Guard off'
       : this.cfg.shadow ? 'Shadow mode requires manual review'
       : this.paneState(a.pane).vetoed ? 'Automatic approval vetoed'
@@ -1483,7 +1487,10 @@ export class GateRuntime {
       const evaluating = this.inFlight.has(a.pane)
       const {visible} = showPrompt({permission, recognized: analysis.isPermissionPrompt, question, escalated, queued, evaluating})
       if (!visible) return {...a, status: 'working', screen: ''}
-      if (permission && this.ownsPane(a.pane)) this.auditPermission(a, analysis.command)
+      // A verified owner handoff should appear in this Mac's history too.
+      // Only the owner evaluates or sends a key.
+      if (permission) this.auditPermission(a, analysis.command, undefined,
+        this.ownsPane(a.pane) ? undefined : 'Manual review requested on ' + paneMachine(a.pane))
       return a
     })
   }
@@ -1494,7 +1501,7 @@ export class GateRuntime {
     if (!cur || cur.kind !== a.kind || cur.profile !== a.profile || cur.session !== a.session || cur.cwd !== a.cwd) return false
     const curOptsList = Core.options(cur.screen, cur.pane)
     const curOptsSig = Core.optsSig(curOptsList)
-    const curPromptSig = curOptsSig ? tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList)) : ''
+    const curPromptSig = tuiPromptSig(curOptsSig, analyzeScreenPrompt(cur.screen, curOptsList))
     return canFireGatePress(cur.status, cur.seq, curPromptSig, a.seq, promptSig, this.paneState(a.pane).vetoed)
   }
 

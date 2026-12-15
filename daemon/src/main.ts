@@ -21,7 +21,8 @@ import {CoreChannel, CoreStreamClient} from './core-stream.ts'
 import * as FP from './feed-policy.ts'
 import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
-import {sameBlockedPrompt} from './gate.ts'
+import {focusedPermission} from './permission-menus.ts'
+import {analyzeScreenPrompt, SUPPORTED_GATE_HARNESSES, sameBlockedPrompt} from './gate.ts'
 import {ChildEvents, graceMs} from './child-events.ts'
 import {GateRuntime} from './gate-runtime.ts'
 import * as Hc from './hc.ts'
@@ -425,11 +426,7 @@ export class Daemon {
       data: cfg.data,
       agents: () => this.rawAgents,
       machines: () => this.knownMachineNames,
-      remoteExec: async (machine, line) => {
-        const params = Js.obj([Js.kv('on', Js.str(machine)), Js.kv('line', Js.str(line)), Js.kv('timeout', '3')])
-        const res = await Hc.call(this.cfg.core, 'machine.exec', params, 3500)
-        return res.ok && Js.asU32(Js.get(res.v, 'code'), 1) === 0 ? Js.textAt(res.v, 'stdout') : ''
-      },
+      remoteExec: (machine, line) => Hc.execText(this.cfg.core, machine, line),
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       decisionOpts: decisionOpts(cfg),
       press: async (pane, key) => {
@@ -1077,20 +1074,23 @@ export class Daemon {
   }
 
   async screens(cur: Agent[], prev: Agent[], skipMachines: ReadonlySet<string> = new Set()): Promise<Agent[]> {
-    // Probe startup panes and working Codex and agy panes concurrently so a remote read doesn't
+    // Probe startup panes and working permission-capable panes concurrently so a remote read doesn't
     // add a round trip per session to every reconciliation poll.
     return Promise.all(cur.map(async (a) => {
       const m = Herdr.machine(a.pane)
       if (m && skipMachines.has(m)) return a
       const p = Core.findAgent(prev, a.pane)
-      const workingAgy = a.kind === 'agy' && Core.isWorking(a.status)
-      if (Core.probesStartup(a) || workingAgy || (a.kind === 'codex' && Core.isWorking(a.status))) {
+      const working = Core.isWorking(a.status) && SUPPORTED_GATE_HARNESSES.has(a.kind)
+      if (Core.probesStartup(a) || working) {
         const r = await Term.readPane(at(this.cfg, a.pane), Term.bare(a.pane), 'visible', 0)
         const screen = textOr(r, p?.status === a.status ? p.screen : '')
         // Antigravity can report working while the workspace trust menu still
         // owns input. Only a live, focused menu can override that status.
-        if (workingAgy && r.ok && Core.arrowFolderAccess(screen, a.pane, a.kind))
+        if (working && a.kind === 'agy' && r.ok && Core.arrowFolderAccess(screen, a.pane, a.kind))
           return {...a, status: 'blocked' as const, blockKind: 'question', screen}
+        if (working && r.ok && focusedPermission(a.kind, screen) &&
+            analyzeScreenPrompt(screen, Core.options(screen, a.pane)).isPermissionPrompt)
+          return {...a, status: 'blocked' as const, blockKind: 'permission', screen}
         return {...a, screen}
       }
       if (!wantsScreen(p, a)) return a

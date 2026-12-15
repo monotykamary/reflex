@@ -3,6 +3,7 @@
 // (the undo window, exactly-once dispatch, inbox transitions) is a plain
 // function that laws/ states facts about and proves.
 
+import {fabricMenu, openCodeMenu} from './permission-menus.ts'
 import * as Js from './js.ts'
 import type {Action, Agent, Dispatch, Item, Msg, Opt, Out, Receipt, Reply, Sort, State, Status} from './model.ts'
 import {dispatchJson, stateJson} from './model.ts'
@@ -406,6 +407,11 @@ export function options(screen: string, pane: string): Opt[] {
   const rows = lines(screen)
   const queued = rows.findLastIndex(row => queuedInputFooter.test(row))
   const ls = queued < 0 ? rows : rows.slice(queued + 1)
+  const fabric = fabricMenu(ls)
+  if (fabric) return ['Allow once', 'Deny'].map((label, i) => ({
+    key: String(i + 1), label, action: {type: 'press', pane, key: moves(i, fabric.selected)},
+  }))
+  if (openCodeMenu(ls)) return []
   const groups = numberedGroups(ls, pane)
   const lastMarked = groups.filter((g) => g.marked).at(-1)
   const lastUnmarked = groups.filter((g) => !g.marked && nonEmptyAfter(ls, g.end) <= 6).at(-1)
