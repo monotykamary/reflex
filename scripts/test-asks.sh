@@ -280,9 +280,19 @@ Security guide
 
  Enter to confirm · Esc to cancel
 """
-let trust = Asks.fromScreen(makeItem([("1", "No, exit"), ("2", "Yes, I trust this folder")]), trustScreen)
+let claudeTrust = makeItem([("1", "No, exit"), ("2", "Yes, I trust this folder")], body: trustScreen)
+check(claudeTrust.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost Claude trust at startup")
+check(!claudeTrust.shouldSurface(seen: [claudeTrust.id], lastAsked: now, now: now), "duplicate Claude trust")
+let trust = Asks.fromScreen(claudeTrust, "/Users/test/project\n" + trustScreen)
+check(trust?.code == "/Users/test/project", "missing Claude trust path")
 check(trust?.question == "Quick safety check: Is this a project you created or one you trust?",
       "trust question: \(String(describing: trust?.question))")
+
+let agyTrust = makeItem([("1", "Yes, I trust this folder"), ("2", "No, exit")],
+                        body: "Do you trust the contents of this project?\n/private/tmp/project\nAntigravity CLI requires permission to read, edit, and execute files here.\n1. Yes, I trust this folder\n2. No, exit")
+check(agyTrust.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost agy trust at startup")
+check(!agyTrust.shouldSurface(seen: [agyTrust.id], lastAsked: now, now: now), "duplicate agy trust")
+check(Asks.fromScreen(agyTrust, agyTrust.body)?.code == "/private/tmp/project", "missing agy trust path")
 
 // 6. Claude multi-select AskUserQuestion fallback
 let multiScreen = """
