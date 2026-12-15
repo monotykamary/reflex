@@ -4,12 +4,34 @@ set -euo pipefail
 mkdir -p captures
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 image='system-images;android-35;google_apis;x86_64'
-sdkmanager "$image" emulator >/dev/null
-echo no | avdmanager create avd --force --name reflex --package "$image" --device pixel_6 >/dev/null
-emulator -avd reflex -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back emulated >captures/emulator.log 2>&1 &
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+timeout 240 sdkmanager "$image" emulator >captures/sdk.log
+echo no | avdmanager create avd --force --name reflex --package "$image" --device pixel_6
+if [ ! -f "$ANDROID_AVD_HOME/reflex.ini" ]; then
+    config=$(find "$HOME" -name reflex.ini -print -quit)
+    test -n "$config"
+    export ANDROID_AVD_HOME=$(dirname "$config")
+fi
+emulator -list-avds | grep -Fx reflex
+adb start-server
+emulator -avd reflex -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -camera-back emulated >captures/emulator.log 2>&1 &
 pid=$!
-trap 'adb logcat -d -s AndroidRuntime:E >captures/crash.log || true; adb emu kill || true; wait "$pid" || true' EXIT
-timeout 150 adb wait-for-device
+finish_emulator() {
+    timeout 5 adb logcat -d -s AndroidRuntime:E >captures/crash.log || true
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" || true
+        timeout 10 tail --pid="$pid" -f /dev/null || kill -KILL "$pid" || true
+    fi
+    wait "$pid" || true
+}
+trap finish_emulator EXIT
+for n in {1..60}; do
+    kill -0 "$pid" || { tail -30 captures/emulator.log; exit 1; }
+    if adb get-state 2>/dev/null | grep -qx device; then break; fi
+    sleep 2
+done
+adb get-state | grep -qx device
 timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
 adb shell input keyevent 82
 adb install -g build/outputs/apk/standard/debug/*.apk
