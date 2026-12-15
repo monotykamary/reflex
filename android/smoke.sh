@@ -76,6 +76,17 @@ tap_desktop() { adb shell input tap "$((width/2))" "$((height/2))"; }
 sleep 3
 check_state desktop 'Enter desktop'
 tap_desktop
+# A fresh API 35 emulator shows Android's first-use fullscreen tutorial.
+# Acknowledge it before testing Back, which the tutorial would consume.
+sleep 3
+adb shell uiautomator dump /sdcard/reflex.xml >/dev/null
+adb exec-out cat /sdcard/reflex.xml > captures/tutorial.xml
+if grep -qi 'Got it' captures/tutorial.xml; then
+    tap tutorial 'Got it'
+elif adb shell dumpsys window windows | grep -i 'ImmersiveModeConfirmation' >/dev/null; then
+    # System overlays can be excluded from the accessibility hierarchy.
+    adb shell input tap "$((width*85/100))" "$((height*26/100))"
+fi
 check_state fullscreen 'Fullscreen 1'
 adb shell input keyevent BACK
 check_state restored 'Returned 2'
