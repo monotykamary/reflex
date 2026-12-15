@@ -276,7 +276,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     rt.onPolled(liveAgents)
     const maskedDuringEval = rt.maskForUi(liveAgents)
     expect(maskedDuringEval.find((a) => a.pane === 't1')?.status).toBe('working') // owned perm eval -> masked
-    expect(maskedDuringEval.find((a) => a.pane === 't2')?.status).toBe('blocked') // active hard-never -> NEVER masked
+    expect(maskedDuringEval.find((a) => a.pane === 't2')?.status).toBe('working') // wait for the actual verdict
     expect(maskedDuringEval.find((a) => a.pane === 't3')?.status).toBe('blocked') // design question -> NEVER masked
     expect(maskedDuringEval.find((a) => a.pane === 'desk-1/t9')?.status).toBe('working') // remote perm prompt -> wait for owner
     expect(maskedDuringEval.find((a) => a.pane === 'desk-1/t10')?.status).toBe('blocked') // remote design question -> NEVER masked
@@ -297,6 +297,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
 
     // Resolve Jev with approve for t1: stays masked after approval (no flash while TUI clears).
     await Host.sleep(15)
+    expect(rt.maskForUi(liveAgents).find(a => a.pane === 't2')?.status).toBe('blocked')
     expect(resolveJev).not.toBeNull()
     resolveJev!(
       jevAnswer({
@@ -865,6 +866,8 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     ]
     await Host.sleep(30)
     rt.onPolled(liveAgents)
+    expect(rt.maskForUi(liveAgents)[0]?.status).toBe('working')
+    expect(rt.queryLog().events.some(e => e.pane === 't6' && e.source === 'prompt')).toBe(false)
     await Host.sleep(25)
     expect(pressed).toEqual([['t5', '1']]) // t6 was NOT blind-bridged!
   } finally {
