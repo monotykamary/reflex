@@ -66,7 +66,7 @@ enum Boat {
     static let key = "boat"
 
     static var script: String { Daemon.resources.appendingPathComponent("scripts/reflex.sh").path }
-    static var skill: URL { Daemon.resources.appendingPathComponent("integrations/skills/reflex/SKILL.md") }
+    static var skill: URL { Daemon.resources.appendingPathComponent("integrations/skills/reflex") }
 
     /// What the button says to an agent when there's no template yet.
     static func buildPrompt(_ p: Sandbox) -> String {
@@ -197,14 +197,25 @@ enum Boat {
         let home = URL(fileURLWithPath: NSHomeDirectory())
         return harnesses.map { home.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
-            .map { $0.appendingPathComponent("skills/reflex/SKILL.md") }
+            .map { $0.appendingPathComponent("skills/reflex") }
     }
 
-    /// Every harness here has this version of the skill.
+    // Install guides first so an updated entrypoint never points at missing files.
+    private static var skillFiles: [String]? {
+        let directory = skill.appendingPathComponent("references")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
+        let guides = names.filter { $0.hasSuffix(".md") }.map { "references/" + $0 }
+        return guides.isEmpty ? nil : guides + ["SKILL.md"]
+    }
+
+    /// Every harness here has this version, including guide-only updates.
     static var skillInstalled: Bool {
-        guard let want = try? Data(contentsOf: skill) else { return false }
         let targets = skillTargets
-        return !targets.isEmpty && targets.allSatisfy { (try? Data(contentsOf: $0)) == want }
+        guard let files = skillFiles, !targets.isEmpty else { return false }
+        return files.allSatisfy { file in
+            guard let want = try? Data(contentsOf: skill.appendingPathComponent(file)) else { return false }
+            return targets.allSatisfy { (try? Data(contentsOf: $0.appendingPathComponent(file))) == want }
+        }
     }
 
     /// At launch: the skill in each harness here, and the link (`reflex` on
@@ -225,11 +236,16 @@ enum Boat {
     @discardableResult
     static func install() -> Bool {
         let fm = FileManager.default
+        guard let files = skillFiles else { return false }
         var ok = true
-        for t in skillTargets {
-            try? fm.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.removeItem(at: t)
-            if (try? fm.copyItem(at: skill, to: t)) == nil { ok = false }
+        for target in skillTargets {
+            do {
+                try fm.createDirectory(at: target.appendingPathComponent("references"), withIntermediateDirectories: true)
+                for file in files {
+                    let data = try Data(contentsOf: skill.appendingPathComponent(file))
+                    try data.write(to: target.appendingPathComponent(file), options: .atomic)
+                }
+            } catch { ok = false }
         }
         return linkCommand() && ok
     }
