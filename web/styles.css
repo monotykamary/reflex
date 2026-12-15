@@ -2778,6 +2778,11 @@ html.feed-mode #feedTop {
 }
 
 .feed-stage {
+  --header-top: env(safe-area-inset-top);
+  --header-inset: 16px;
+  --story-gap: 8px;
+  --story-height: 2.5px;
+  --story-hit-height: 12px;
   position: relative;
   width: 100%;
   height: 100%;
@@ -2798,9 +2803,13 @@ html.feed-mode #feedTop {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 12px) 14px 12px;
+  padding: calc(var(--header-top) + var(--story-gap)) var(--header-inset) 12px;
   pointer-events: none;
-  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.24s var(--out), transform 0.2s var(--out);
+}
+
+.feed-stage.has-story-bar .reel-header {
+  transform: translateY(calc(var(--story-gap) + var(--story-height)));
 }
 
 .reel-header > * {
@@ -2918,8 +2927,6 @@ html.feed-mode #feedTop {
 @container feed-stage (max-width: 375px) {
   .reel-header {
     gap: 6px;
-    padding-left: 12px;
-    padding-right: 12px;
   }
   .reel-top-left {
     gap: 6px;
@@ -3004,6 +3011,7 @@ html.feed-mode #feedTop {
 }
 
 .reel-media {
+  --media-border: 1px;
   position: absolute;
   top: 0px;
   left: 50%;
@@ -3014,7 +3022,7 @@ html.feed-mode #feedTop {
   background: var(--bg);
   border-radius: 0px;
   overflow: hidden;
-  border: 1px solid transparent;
+  border: var(--media-border) solid transparent;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   will-change: top, width, height, border-radius;
   transition:
@@ -3313,9 +3321,9 @@ html.feed-mode #feedTop {
 /* Instagram Stories segmented progress bar across the very top edge */
 .reel-stories {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 4px);
-  left: 14px;
-  right: 14px;
+  /* Center the visible stroke inside the larger touch target. */
+  top: calc(var(--header-top) + var(--story-gap) - var(--media-border) - (var(--story-hit-height) - var(--story-height)) / 2);
+  inset-inline: calc(var(--header-inset) - var(--media-border));
   z-index: 8;
   display: flex;
   align-items: center;
@@ -3325,8 +3333,8 @@ html.feed-mode #feedTop {
 
 .reel-story-seg {
   flex: 1;
-  height: 12px;
-  padding: 4.5px 0;
+  height: var(--story-hit-height);
+  padding: 0;
   display: flex;
   align-items: center;
 }
@@ -3347,7 +3355,7 @@ html.feed-mode #feedTop {
   right: 0;
   top: 50%;
   transform: translateY(-50%);
-  height: 2.5px;
+  height: var(--story-height);
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.3);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
@@ -3362,7 +3370,7 @@ html.feed-mode #feedTop {
   position: relative;
   z-index: 1;
   display: block;
-  height: 2.5px;
+  height: var(--story-height);
   width: 0%;
   border-radius: 99px;
   background: #ffffff;
@@ -3529,6 +3537,7 @@ html.feed-mode #feedTop {
 }
 
 .feed-stage.hud-hidden .reel-hud-btn {
+  transform: translateX(var(--story-gap));
   background: rgba(10, 10, 16, 0.48);
   border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
@@ -5409,12 +5418,7 @@ html.feed-mode #feedTop {
     max-height: 860px;
     border-radius: 22px;
     box-shadow: 0 22px 60px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--line);
-  }
-  html.feed-mode .reel-stories {
-    top: 6px;
-  }
-  html.feed-mode .reel-header {
-    padding: 16px 16px 14px;
+    --header-top: 0px;
   }
   html.feed-mode .reel-back-btn {
     display: none;
@@ -5473,12 +5477,7 @@ html.feed-mode #feedTop {
   max-height: 860px;
   border-radius: 22px;
   box-shadow: 0 22px 60px rgba(0, 0, 0, 0.34), 0 0 0 1px var(--line);
-}
-:root[data-posture="desktop"].feed-mode .reel-stories {
-  top: 6px;
-}
-:root[data-posture="desktop"].feed-mode .reel-header {
-  padding: 16px 16px 14px;
+  --header-top: 0px;
 }
 :root[data-posture="desktop"].feed-mode .reel-back-btn {
   display: none;

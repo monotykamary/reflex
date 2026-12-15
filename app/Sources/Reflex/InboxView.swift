@@ -159,6 +159,11 @@ struct InboxView: View {
         return reels[max(0, min(currentIndex, reels.count - 1))]
     }
 
+    private var hasStoryBar: Bool {
+        guard case .post(let post) = currentReel else { return false }
+        return post.visualMedia.count > 1
+    }
+
     private var stageHeight: CGFloat {
         max(560, min(800, model.maxList))
     }
@@ -453,10 +458,11 @@ struct InboxView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 15)
+        .padding(.horizontal, ReelHeaderLayout.inset)
+        .padding(.top, hasStoryBar ? 2 * ReelHeaderLayout.gap + ReelHeaderLayout.barHeight : ReelHeaderLayout.gap)
         .padding(.bottom, 10)
-        .animation(Motion.micro, value: model.hudHidden)
+        .animation(reduce ? nil : Motion.swap, value: hasStoryBar)
+        .animation(reduce ? nil : Motion.swap, value: model.hudHidden)
         .animation(Motion.micro, value: model.commentsOpenPostId)
     }
 

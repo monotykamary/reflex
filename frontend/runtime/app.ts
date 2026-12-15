@@ -3364,12 +3364,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       track.classList?.add('video-fs')
       pauseAllFeedMediaExcept(track, vid)
       const reels = Array.from<HTMLElement>(track.querySelectorAll?.('.reel') || [])
-      const posEl = track.parentElement?.querySelector?.('#feedPos')
-      const activeIndex = Math.max(
-        0,
-        reels.findIndex((r) => r.dataset?.reelId === feedActiveReelId),
-      )
-      if (posEl && reels.length) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+      syncFeedHeader(track, reels)
     }
   }
 
@@ -3884,6 +3879,19 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
+  function hasStoryBar(item?: ReelSnapshot) {
+    return (item?.media.slides.length ?? 0) > 1
+  }
+
+  function syncFeedHeader(track: Element, reels: HTMLElement[]) {
+    const stage = track.parentElement
+    const index = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
+    const item = renderedReels.get(reels[index]?.dataset.reelId || '')
+    stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
+    const pos = stage?.querySelector?.('#feedPos')
+    if (pos && reels.length) pos.textContent = `${index + 1}/${reels.length}`
+  }
+
   function updateFeedPlayback(track) {
     if (!track || typeof track.querySelectorAll !== 'function') return
     const reels = Array.from<HTMLElement>(track.querySelectorAll('.reel'))
@@ -3893,12 +3901,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const fsReelId = feedFullscreen?.reelId || fsVid.closest?.('.reel')?.dataset?.reelId || feedActiveReelId
       if (fsReelId) feedActiveReelId = fsReelId
       pauseAllFeedMediaExcept(track, fsVid)
-      const posEl = track.parentElement?.querySelector?.('#feedPos')
-      const activeIndex = Math.max(
-        0,
-        reels.findIndex((r) => r.dataset.reelId === feedActiveReelId),
-      )
-      if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+      syncFeedHeader(track, reels)
       clearInterval(feedStoryTimer)
       feedStoryTimer = null
       return
@@ -3907,12 +3910,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       feedActiveReelId = reels[0].dataset.reelId || ''
       if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
     }
-    const posEl = track.parentElement?.querySelector?.('#feedPos')
-    const activeIndex = Math.max(
-      0,
-      reels.findIndex((r) => r.dataset.reelId === feedActiveReelId),
-    )
-    if (posEl) posEl.textContent = `${activeIndex + 1}/${reels.length}`
+    syncFeedHeader(track, reels)
 
     for (const r of reels) {
       const active = r.dataset.reelId === feedActiveReelId
@@ -4099,7 +4097,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       reels,
       retire: retireReel,
       header: renderFeedHeaderHtml(counts, reels.length, position + 1),
-      stageClass: `feed-stage${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
+      stageClass: `feed-stage${hasStoryBar(reels[position]) ? ' has-story-bar' : ''}${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
       empty: feedLoading && !feedData ? 'loading' : feedSubTab === 'resolved' ? 'resolved' : 'caught-up',
       mounted() {
         feedMounted = true

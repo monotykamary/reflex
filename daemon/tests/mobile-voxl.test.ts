@@ -2089,6 +2089,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(r2.vid.paused).toBe(true)
     expect(r2.vid.playCalls).toBe(0)
     expect(posEl.textContent).toBe('1/2')
+    expect(feedStageEl.classList.contains('has-story-bar')).toBe(true)
 
     // 1. User taps Fullscreen on Reel 1's video (Android Chrome requestFullscreen path)
     const expandBtn = {
@@ -2162,6 +2163,7 @@ describe('web client runtime boot smoke tests', () => {
     trackEl.scrollTop = 844
     fireIo([{target: r2.reel, isIntersecting: true, intersectionRatio: 0.95}])
     expect(posEl.textContent).toBe('2/2')
+    expect(feedStageEl.classList.contains('has-story-bar')).toBe(false)
     expect(r1.vid.paused).toBe(true)
     expect(r2.vid.paused).toBe(false)
 
