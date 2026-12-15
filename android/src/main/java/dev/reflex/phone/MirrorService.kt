@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 
 class MirrorService : Service() {
     companion object {
+        var joined = false; private set
         var code: String? = null; private set
         private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS)
             .followRedirects(false).followSslRedirects(false).build()
@@ -85,6 +86,7 @@ class MirrorService : Service() {
                         if (ended) return@post
                         when {
                             text == "joined" && !connected -> {
+                                joined = true
                                 connected = true
                                 notifications.notify(1, notification("Connected to $host"))
                                 fullSize()
@@ -198,6 +200,7 @@ class MirrorService : Service() {
     }
     override fun onDestroy() {
         ended = true
+        joined = false
         code = null
         main.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(locked) }
