@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ScanActivity : ComponentActivity() {
+    private val mirror by lazy { intent.getBooleanExtra("mirror", false) }
     private val analysis = Executors.newSingleThreadExecutor()
     private val found = AtomicBoolean(false)
     private lateinit var preview: PreviewView
@@ -26,7 +27,8 @@ class ScanActivity : ComponentActivity() {
     private lateinit var settings: TextView
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) openCamera() else {
-            status.text = "Camera access is off. Allow it in Settings, or go back to open a QR image."
+            status.text = if (mirror) "Allow camera access in Settings or go back and choose Share with PIN."
+                else "Camera access is off. Allow it in Settings, or go back to open a QR image."
             settings.visibility = View.VISIBLE
         }
     }
@@ -48,7 +50,7 @@ class ScanActivity : ComponentActivity() {
         val view = column().apply {
             pad(24)
             gravity = Gravity.CENTER
-            item(label("Scan pairing code",26,ink,true).apply { gravity = Gravity.CENTER })
+            item(label(if (mirror) "Scan viewer QR" else "Scan pairing code",26,ink,true).apply { gravity = Gravity.CENTER })
             item(frame,28,size,size)
             item(status,24)
             item(settings,24)
@@ -68,7 +70,9 @@ class ScanActivity : ComponentActivity() {
     }
 
     private fun openCamera() {
-        status.text = "Keep the whole code inside the frame."
+        status.text = if (mirror)
+            "Open Desktops → Android on your paired Mac and scan the code on your own screen."
+        else "Keep the whole code inside the frame."
         val provider = ProcessCameraProvider.getInstance(this)
         provider.addListener({
             if (isFinishing || isDestroyed) return@addListener
@@ -103,7 +107,8 @@ class ScanActivity : ComponentActivity() {
                     true
                 }
             } catch (_: Exception) {
-                status.text = "Camera unavailable. Go back and open a QR image or paste a link."
+                status.text = if (mirror) "Camera unavailable. Go back and choose Share with PIN."
+                    else "Camera unavailable. Go back and open a QR image or paste a link."
             }
         }, mainExecutor)
     }

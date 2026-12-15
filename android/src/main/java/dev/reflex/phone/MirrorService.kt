@@ -99,7 +99,11 @@ class MirrorService : Service() {
                     }
                 }
                 override fun onClosing(ws: WebSocket, status: Int, reason: String) {
-                    main.post { finish("Viewer disconnected") }
+                    main.post {
+                        if (!joined && Pairing.viewerTicket(code.orEmpty()) != null)
+                            finish("Viewer QR expired or unavailable. Scan a new code on your paired Mac.")
+                        else finish("Viewer disconnected")
+                    }
                 }
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                     main.post { finish("Connection failed. Check Tailscale, pairing and Reflex version.") }
