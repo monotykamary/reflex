@@ -51,6 +51,7 @@ try {
     stateSocket.send(JSON.stringify(state))
   }
   await page.addInitScript(() => {
+    localStorage.setItem('reflex.feed.pos', JSON.stringify({subTab: 'all', reels: {all: 'old'}}))
     const playing = (window.playing = new Set())
     const proto = HTMLMediaElement.prototype
     Object.defineProperty(proto, 'paused', {
@@ -140,6 +141,8 @@ try {
   assert.ok(await page.evaluate(() => window.spinner === document.querySelector('.agent-row .working i')))
   await page.emulateMedia({colorScheme: 'dark'})
   await tab('feed').click()
+  await page.locator('[data-feed-subtab="forYou"][aria-pressed="true"]').waitFor()
+  assert.equal(await page.locator('[data-feed-subtab]').count(), 2)
   async function checkEmptyFeed(title) {
     await page.getByText(title, {exact: true}).waitFor()
     const [header, heading, detail] = await Promise.all([
@@ -215,6 +218,28 @@ try {
   await page.evaluate(() => window.retired.play())
   await active('third')
   assert.ok(await page.evaluate(() => window.retired.paused))
+  const table = '| Machine | Status |\n|---|---|\n| Workbench | Already current, verified and returned to suspended state |'
+  publish([{...first, media: [], body: table}])
+  const wrap = page.locator('.reel-table-wrap .md-table-wrap')
+  await page.locator('.md-table-wrap.fade-right:not(.fade-left)').waitFor()
+  await wrap.evaluate(el => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 })
+  await page.locator('.md-table-wrap.fade-left.fade-right').waitFor()
+  await wrap.evaluate(el => { el.scrollLeft = el.scrollWidth })
+  await page.locator('.md-table-wrap.fade-left:not(.fade-right)').waitFor()
+  publish([{...first, media: [], body: '| A | B |\n|---|---|\n| 1 | 2 |'}])
+  await page.locator('.md-table-wrap:not(.fade-left):not(.fade-right)').waitFor()
+  async function checkInsets(expected) {
+    await page.waitForFunction((inset) => {
+      const stage = document.querySelector('#feedStage').getBoundingClientRect()
+      const top = document.querySelector('.reel-tabs').getBoundingClientRect().top - stage.top
+      const bottom = stage.bottom - document.querySelector('.reel-overlay .reel-reply-form').getBoundingClientRect().bottom
+      return Math.abs(top - inset) < 0.1 && Math.abs(bottom - inset) < 0.1
+    }, expected)
+  }
+  await checkInsets(14)
+  publish([{...first, media: [...first.media, ...second.media]}])
+  await page.locator('.reel-stories').waitFor()
+  await checkInsets(18.5)
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
   await tab('desktops').click()

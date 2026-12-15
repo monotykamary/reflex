@@ -821,6 +821,22 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(mini.findPost(miniPost.id)?.status).toBe('resolved')
   })
 
+  test('feed reads and posts with only their own author as a candidate spend no decision calls', async () => {
+    let calls = 0
+    const rt = new FeedRuntime({
+      home: '/tmp', data: mkTmp(), agents: () => [], prompt: async () => true,
+      callDecision: async () => { calls++; return '' },
+    })
+    runtimes.push(rt)
+    const own = await rt.createPost({title: 'Personal update', kind: 'update', authorKind: 'user'})
+    const visible = await rt.createPost({title: 'Check the preview', kind: 'review', authorPane: 't1', mentions: ['user']})
+    const full = rt.userFeedSnapshot()
+    expect(full.all.map(p => p.id)).toContain(own.id)
+    expect(full.forYou.map(p => p.id)).toEqual([visible.id])
+    expect(rt.userFeedSnapshot({includeAll: false})).toEqual({...full, all: []})
+    expect(calls).toBe(0)
+  })
+
   test('minimizes Decisions API calls: 0 calls for routine turns, direct --to user posts, slash commands, and peer syncs; <=1 batched call for 20-agent broadcasts', async () => {
     const dir = mkTmp()
     const now = 1_700_000_000_000

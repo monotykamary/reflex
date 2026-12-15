@@ -14,7 +14,6 @@ import UniformTypeIdentifiers
 
 enum InboxTab: String, CaseIterable, Identifiable {
     case forYou = "For You"
-    case all = "All"
     case resolved = "Resolved"
     var id: String { rawValue }
 }
@@ -127,7 +126,6 @@ struct InboxView: View {
     private var visibleFeedPosts: [FeedPostInfo] {
         switch model.tab {
         case .forYou: return store.feed.forYou
-        case .all: return store.feed.all
         case .resolved: return store.feed.resolved
         }
     }
@@ -343,7 +341,6 @@ struct InboxView: View {
                     let count: Int = {
                         switch t {
                         case .forYou: return liveAsks.count + store.feed.forYou.count
-                        case .all: return store.feed.all.count
                         case .resolved: return store.feed.resolved.count
                         }
                     }()
@@ -458,8 +455,8 @@ struct InboxView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, ReelHeaderLayout.inset)
-        .padding(.top, hasStoryBar ? 2 * ReelHeaderLayout.gap + ReelHeaderLayout.barHeight : ReelHeaderLayout.gap)
+        .padding(.horizontal, ReelLayout.inset)
+        .padding(.top, hasStoryBar ? ReelLayout.controlsWithProgress : ReelLayout.controls)
         .padding(.bottom, 10)
         .animation(reduce ? nil : Motion.swap, value: hasStoryBar)
         .animation(reduce ? nil : Motion.swap, value: model.hudHidden)
@@ -485,12 +482,12 @@ struct InboxView: View {
                 Image(systemName: model.tab == .resolved ? "tray" : "checkmark.circle")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Tone.done)
-                Text(model.tab == .forYou ? "All clear" : model.tab == .all ? "No board posts yet" : "Nothing resolved yet")
+                Text(model.tab == .forYou ? "All clear" : "Nothing resolved yet")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(model.tab == .forYou
                      ? "Nothing needs you right now. Agents can post decisions, images, video, or audio via `reflex post`."
-                     : "Posts across your sessions, projects, and machines appear here.")
+                     : "Resolved posts from your sessions appear here.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -654,6 +651,7 @@ private struct FeedReelCard: View {
     @ObservedObject private var store = Store.shared
     @ObservedObject private var inbox = InboxModel.shared
     @StateObject private var mediaCtrl = ReelMediaController()
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.colorScheme) private var scheme
     @State private var slideIndex = 0
     @State private var expanded = false
@@ -913,8 +911,7 @@ private struct FeedReelCard: View {
                     VStack {
                         Spacer()
                         ReelScrubBar(controller: mediaCtrl, onDark: isCinema)
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 3)
+                            .padding(.horizontal, ReelLayout.inset)
                     }
                 }
 
@@ -1347,9 +1344,10 @@ private struct FeedReelCard: View {
             attachmentPreviewStrip(onDark: isCinema)
             replyComposer(inSheet: false)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ReelLayout.inset)
         .padding(.top, isCinema ? 56 : 24)
-        .padding(.bottom, activeIsPlayable ? 18 : 14)
+        .padding(.bottom, activeIsPlayable ? ReelLayout.controlsWithProgress : ReelLayout.controls)
+        .animation(reduce ? nil : Motion.swap, value: activeIsPlayable)
         .background {
             if isCinema {
                 LinearGradient(

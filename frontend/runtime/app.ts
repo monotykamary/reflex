@@ -318,11 +318,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // For You Feed state
   const FEED_POS_KEY = 'reflex.feed.pos'
-  const VALID_FEED_SUBTABS = new Set(['forYou', 'all', 'resolved'])
+  const VALID_FEED_SUBTABS = new Set(['forYou', 'resolved'])
   let feedData = null
   let feedLoading = false
   let lastFeedRev = -1
-  let feedSubTab = 'forYou' // 'forYou' | 'all' | 'resolved'
+  let feedSubTab = 'forYou' // 'forYou' | 'resolved'
   let feedDrafts = {}
   let feedAttachments = {} // draftKey -> Array<{path, url, name}>
   let feedSending = new Set()
@@ -345,7 +345,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let feedMuted = true
   let feedHudHidden = false
   let feedActiveReelId = ''
-  let feedActiveReelByTab = {forYou: '', all: '', resolved: ''}
+  let feedActiveReelByTab = {forYou: '', resolved: ''}
   let feedNeedsScrollRestore = false
   let feedScrollRestoreUntil = 0
   let feedScrollRestoreTimers = []
@@ -978,9 +978,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (activeTab === 'feed') render()
     }
     try {
-      const res = await api('/api/feed?scope=user&limit=80')
+      const res = await api('/api/feed?scope=user&limit=80&includeAll=0')
       if (request !== feedRequest) return
-      if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.all) || Array.isArray(res.posts))) {
+      if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.posts))) {
         feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
@@ -992,11 +992,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function feedLists() {
-    if (!feedData) return {forYou: [], all: [], resolved: []}
-    if (Array.isArray(feedData.forYou) || Array.isArray(feedData.all)) {
+    if (!feedData) return {forYou: [], resolved: []}
+    if (Array.isArray(feedData.forYou)) {
       return {
-        forYou: Array.isArray(feedData.forYou) ? feedData.forYou : [],
-        all: Array.isArray(feedData.all) ? feedData.all : [],
+        forYou: feedData.forYou,
         resolved: Array.isArray(feedData.resolved) ? feedData.resolved : [],
       }
     }
@@ -1004,7 +1003,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const open = posts.filter((p) => p.status === 'open')
     return {
       forYou: open.filter((p) => (p.userUrgency || p.userTier) !== 'ignore'),
-      all: open,
       resolved: posts.filter((p) => p.status !== 'open'),
     }
   }
@@ -1012,7 +1010,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function applyLocalPostStatus(postId, status) {
     if (!feedData) return
     let moved = null
-    for (const key of ['forYou', 'all', 'posts']) {
+    for (const key of ['forYou', 'posts']) {
       if (!Array.isArray(feedData[key])) continue
       const idx = feedData[key].findIndex((x) => x.id === postId)
       if (idx >= 0) {
@@ -1033,7 +1031,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function findFeedPostById(postId) {
     if (!feedData || !postId) return null
-    for (const key of ['forYou', 'all', 'posts', 'resolved']) {
+    for (const key of ['forYou', 'posts', 'resolved']) {
       if (!Array.isArray(feedData[key])) continue
       const hit = feedData[key].find((x) => x.id === postId)
       if (hit) return hit
@@ -1047,7 +1045,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function appendLocalPostReply(postId, reply) {
     if (!feedData) return
-    for (const key of ['forYou', 'all', 'posts', 'resolved']) {
+    for (const key of ['forYou', 'posts', 'resolved']) {
       if (!Array.isArray(feedData[key])) continue
       const p = feedData[key].find((x) => x.id === postId)
       if (p) {
@@ -2502,7 +2500,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return blocks
   }
 
-  function renderFeedMd(raw) {
+  function renderFeedMd(raw, feed = false) {
     const blocks = parseMdBlocks(raw)
     return blocks
       .map((b) => {
@@ -2533,7 +2531,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           const body = b.rows.length
             ? `<tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMd(c)}</td>`).join('')}</tr>`).join('')}</tbody>`
             : ''
-          return `<div class="md-table-wrap"><table class="md-table">${head}${body}</table></div>`
+          const table = `<div class="md-table-wrap"><table class="md-table">${head}${body}</table></div>`
+          return feed ? `<div class="reel-table-wrap">${table}</div>` : table
         }
         if (b.type === 'rule') {
           return `<hr class="md-hr">`
@@ -2993,7 +2992,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           ${
             bodyText
               ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" data-feed-expand="${esc(post.id)}">${
-                  hasVisuals && !expanded ? renderFeedMdCompact(bodyText) : renderFeedMd(bodyText)
+                  hasVisuals && !expanded ? renderFeedMdCompact(bodyText) : renderFeedMd(bodyText, true)
                 }</div>`
               : ''
           }
@@ -3102,8 +3101,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function buildFeedItems() {
     const s = state
     const qs = s && feedSubTab === 'forYou' ? s.inbox.filter(asks) : []
-    const {forYou: forYouPosts, all: openPosts, resolved: resolvedPosts} = feedLists()
-    const visible = feedSubTab === 'forYou' ? forYouPosts : feedSubTab === 'all' ? openPosts : resolvedPosts
+    const {forYou: forYouPosts, resolved: resolvedPosts} = feedLists()
+    const visible = feedSubTab === 'forYou' ? forYouPosts : resolvedPosts
     const items = []
     for (const qItem of qs) items.push({type: 'live', id: `live_${qItem.id}`, item: qItem})
     for (const post of visible) items.push({type: 'post', id: post.id, post})
@@ -3111,7 +3110,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       items: readingOrder.reconcile(feedSubTab, items),
       counts: {
         forYou: forYouPosts.length + (s ? s.inbox.filter(asks).length : 0),
-        all: openPosts.length,
         resolved: resolvedPosts.length,
       },
     }
@@ -3122,7 +3120,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
       <div class="reel-tabs" role="tablist">
         <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
-        <button type="button" data-feed-subtab="all" aria-pressed="${feedSubTab === 'all'}">All${counts.all ? ` <span class="cnt">${counts.all}</span>` : ''}</button>
         <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
       </div>
     </div>
@@ -3577,7 +3574,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
     }
     const filesEl = reel.querySelector?.('[data-reel-files]')
-    if (filesEl) syncReelFilesFades(filesEl)
+    if (filesEl) syncReelFades(filesEl)
     const draftInps = reel.querySelectorAll?.('[data-feed-draft]') || []
     for (const draftInp of draftInps) {
       const authorName = draftInp.dataset?.authorName || postObj?.authorName || 'Agent'
@@ -3656,7 +3653,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  function syncReelFilesFades(el) {
+  function syncReelFades(el) {
     if (!el || !el.classList) return
     const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0))
     const left = el.scrollLeft || 0
@@ -3664,7 +3661,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const showRight = max > 2 && left < max - 2
     el.classList.toggle('fade-left', showLeft)
     el.classList.toggle('fade-right', showRight)
-    const wrap = el.closest?.('.reel-files-wrap')
+    const wrap = el.parentElement
     if (wrap?.classList) {
       wrap.classList.toggle('fade-left', showLeft)
       wrap.classList.toggle('fade-right', showRight)
@@ -3673,12 +3670,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function bindReelInteractions(reel) {
     if (!reel || typeof reel.querySelectorAll !== 'function') return
-    const filesEl = reel.querySelector('[data-reel-files]')
-    if (filesEl && !filesEl._boundFilesFade) {
-      filesEl._boundFilesFade = true
-      filesEl.addEventListener('scroll', () => syncReelFilesFades(filesEl), {passive: true})
-      syncReelFilesFades(filesEl)
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncReelFilesFades(filesEl))
+    for (const el of reel.querySelectorAll('[data-reel-files], .reel-table-wrap > .md-table-wrap')) {
+      if (el._boundFade) continue
+      el._boundFade = true
+      const sync = () => syncReelFades(el)
+      el.addEventListener('scroll', sync, {passive: true})
+      sync()
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(sync)
+        observer.observe(el)
+        if (el.firstElementChild) observer.observe(el.firstElementChild)
+      }
     }
     const carousel = reel.querySelector('[data-feed-carousel]')
     if (carousel && !carousel._boundCarousel) {
@@ -5646,7 +5648,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   window.addEventListener(
     'resize',
     () => {
-      for (const f of $('shell')?.querySelectorAll?.<HTMLElement>('[data-reel-files]') || []) syncReelFilesFades(f)
+      for (const f of $('shell')?.querySelectorAll?.<HTMLElement>('[data-reel-files]') || []) syncReelFades(f)
     },
     {passive: true},
   )

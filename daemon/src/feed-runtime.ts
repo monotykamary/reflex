@@ -1029,7 +1029,7 @@ export class FeedRuntime {
     return {rev: this.rev, open, urgent}
   }
 
-  userFeedSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean} = {}) {
+  userFeedSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean; includeAll?: boolean} = {}) {
     const now = this.now()
     const limit = opts.limit ?? 80
     const proj = (opts.project ?? '').toLowerCase()
@@ -1044,9 +1044,10 @@ export class FeedRuntime {
         return b.updatedAt - a.updatedAt
       })
 
-    const allOpen = this.posts
-      .filter((p) => p.status === 'open' && matchProj(p))
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    // The two-tab UI skips the chronological list. Keep it for existing API clients.
+    const all = opts.includeAll === false ? [] : opts.includeClosed
+      ? this.posts.filter(matchProj)
+      : this.posts.filter((p) => p.status === 'open' && matchProj(p)).sort((a, b) => b.updatedAt - a.updatedAt)
 
     const resolved = this.posts
       .filter((p) => p.status !== 'open' && matchProj(p))
@@ -1059,7 +1060,7 @@ export class FeedRuntime {
       projects,
       prefs: this.prefs,
       forYou: openForYou.slice(0, limit),
-      all: (opts.includeClosed ? this.posts.filter(matchProj) : allOpen).slice(0, limit),
+      all: all.slice(0, limit),
       resolved: resolved.slice(0, Math.min(40, limit)),
     }
   }
@@ -2309,8 +2310,9 @@ export class FeedRuntime {
     const view = this.postView(post)
     const subs: FeedSubscriberProfile[] = []
 
-    // Include user only on originating Mac and only when not directly mentioned.
-    if (options.includeUser !== false && this.explicitTargetFor(post, 'user') !== 'direct') {
+    // The author cannot receive their own post, so never ask the model to rank it for them.
+    const userIsAuthor = !post.authorPane && post.authorKind === 'user'
+    if (options.includeUser !== false && !userIsAuthor && this.explicitTargetFor(post, 'user') !== 'direct') {
       subs.push(this.userProfile())
     }
 
@@ -3267,6 +3269,8 @@ export class FeedRuntime {
       } else if (!machine && session && (a.kind === 'pi' || a.kind === 'pi-fabric')) {
         markdown = await readPiFinalAnswer(this.host.home, a.kind, a.profile, session, a.cwd, now).catch(() => null)
       }
+      // An explicit post can arrive while waiting for the transcript to flush.
+      if (this.now() - rec.lastExplicitPostAt < EXPLICIT_PASSIVE_SUPPRESS_MS) return
       const turnText = markdown ?? (a.kind === 'codex' ? codexScreenAnswer(a.screen) : cleanTurnBody(a.screen))
       if (turnText.length < 28) return
       const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)

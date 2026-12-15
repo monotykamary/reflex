@@ -100,7 +100,7 @@ struct Client {
 
     func feed(project: String? = nil) async -> FeedSnapshotResponse? {
         let q = project.flatMap { $0.isEmpty ? nil : "&project=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
-        return try? await get("/api/feed?scope=user\(q)", as: FeedSnapshotResponse.self)
+        return try? await get("/api/feed?scope=user&includeAll=0\(q)", as: FeedSnapshotResponse.self)
     }
 
     @discardableResult
@@ -781,9 +781,6 @@ final class Store: ObservableObject {
             )
             if let idx = feed.forYou.firstIndex(where: { $0.id == post.id }) {
                 feed.forYou[idx].replies.append(optimistic)
-            }
-            if let idx = feed.all.firstIndex(where: { $0.id == post.id }) {
-                feed.all[idx].replies.append(optimistic)
             }
             if let idx = feed.resolved.firstIndex(where: { $0.id == post.id }) {
                 feed.resolved[idx].replies.append(optimistic)
