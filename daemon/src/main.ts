@@ -335,7 +335,10 @@ export function stabilizeBlockedAgent(
   return {agent: cur, heldWorkingBlip: false}
 }
 
+import {PhoneRelay, type PhoneRole} from './phone.ts'
+
 export type WsData =
+  | {kind: 'phone'; role: PhoneRole}
   | {kind: 'state'}
   | {kind: 'paint'; deadline?: ReturnType<typeof setTimeout>; binding?: ReturnType<typeof bindPaint>}
   | {kind: 'term'; continuity?: boolean; handshake?: ReturnType<typeof setTimeout>; observerOnly?: boolean; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
@@ -411,6 +414,7 @@ export class Daemon {
   private recentClosedPanes = new Map<string, number>()
   private lastDownMachines = new Set<string>()
   private activityPingedAt = new Map<string, number>()
+  private phones = new PhoneRelay()
   private stateClients = new Set<ServerWebSocket<WsData>>()
   private lastPushedState = ''
   private pushScheduled = false
@@ -2176,6 +2180,15 @@ export class Daemon {
       })
     }
 
+    if (pathname === '/ws/phone/source' || pathname === '/ws/phone/viewer') {
+      if (!auth.authenticated || !auth.sameOrigin || !req.headers.get('origin') || auth.viaQueryToken) {
+        return new Response('Unauthorized', {status: auth.authenticated ? 403 : 401})
+      }
+      const role = pathname.endsWith('/source') ? 'source' : 'viewer'
+      if (server.upgrade(req, {data: {kind: 'phone', role}})) return undefined
+      return new Response('Upgrade failed', {status: 400})
+    }
+
     // WebSocket: live state push (/ws/state)
     if (pathname === '/ws/state') {
       if (!auth.authenticated || (auth.cookieAuth && !auth.sameOrigin)) {
@@ -2361,6 +2374,7 @@ export class Daemon {
         perMessageDeflate: false,
         open: (ws) => {
           const d = ws.data
+          if (d.kind === 'phone') return this.phones.open(ws, d.role)
           if (d.kind === 'paint') {
             d.deadline = setTimeout(() => ws.close(4003, 'paint bind timeout'), 15000)
             return
@@ -2414,6 +2428,7 @@ export class Daemon {
         },
         message: (ws, message) => {
           const d = ws.data
+          if (d.kind === 'phone') return this.phones.message(ws, message)
           if (d.kind === 'paint') {
             clearTimeout(d.deadline)
             if (d.binding) ws.close(4003, 'read only')
@@ -2450,6 +2465,7 @@ export class Daemon {
         },
         close: (ws) => {
           const d = ws.data
+          if (d.kind === 'phone') return this.phones.close(ws)
           if (d.kind === 'paint') {
             clearTimeout(d.deadline)
             d.binding?.close()

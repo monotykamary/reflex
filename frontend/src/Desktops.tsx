@@ -186,6 +186,9 @@ export function Desktops({screen: s}: {screen: DesktopState}) {
           </div>
         </div>
       )}
+      <div className="section">
+        <a className="btn" href="/phone.html" target="_blank" rel="noopener">View Android phone</a>
+      </div>
       {s.machines.length === 0 ? (
         <div className="section">
           <div className="group">
