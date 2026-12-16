@@ -1734,3 +1734,32 @@ test('cold start reconciles live AGY work once and surfaces unresolved writes', 
     expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3', 't4'])
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })
+
+test('Claude receives a workflow correction without a human review note, then parks a repeated command', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-route-'))
+  const notes: string[] = []
+  try {
+    mkdirSync(join(dir, '.claude'))
+    writeFileSync(join(dir, '.claude', 'CLAUDE.md'), 'Run tests through supercomputer.')
+    const rt = new GateRuntime({
+      home: dir, data: dir, agents: () => [],
+      callJev: okJev({harmless_dev_command: 0.95, destructive_or_unsafe: 0.02, workflow_conflict: 0.91, unprompted_high_stakes: 0.01}),
+      press: async () => true, type: async () => true, prompt: async () => true,
+      postNote: (_p, _a, title) => notes.push(title), postReceipt: () => {},
+    })
+    const cfg = Js.read('{"mode":"intent","away":"off"}')
+    if (cfg.ok) rt.updateConfig(cfg.v)
+    const hook = Js.read(JSON.stringify({pane: 't1', cwd: dir, harness: 'claude', hookEvent: 'PermissionRequest',
+      tool: 'Bash', command: 'instabox exec demo -- bun test'}))
+    if (!hook.ok) throw Error('bad hook')
+    const first = JSON.parse(await rt.handleHook(hook.v))
+    expect(first.verdict).toBe('redirect')
+    expect(first.decision).toBe('deny')
+    expect(first.reason).toContain('supercomputer')
+    expect(notes).toEqual([])
+    expect(JSON.parse(rt.statusJson()).counts.redirect).toBe(1)
+    expect(JSON.parse(await rt.handleHook(hook.v)).verdict).toBe('ask')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})

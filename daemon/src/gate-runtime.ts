@@ -155,7 +155,7 @@ function compactCmdHash(cmd: string): number {
 }
 
 function parseVerdict(s: string, fallback: GateVerdict = 'ask'): GateVerdict {
-  return s === 'approve' || s === 'defer' || s === 'reject_hard' || s === 'ask' ? s : fallback
+  return s === 'approve' || s === 'redirect' || s === 'defer' || s === 'reject_hard' || s === 'ask' ? s : fallback
 }
 
 function gateEventJson(e: GateEvent): string {
@@ -655,6 +655,7 @@ export class GateRuntime {
 
   private logCounts(activePanes: ReadonlySet<string>, activeSessions: ReadonlySet<string>) {
     let activeSession = 0
+    let redirect = 0
     let approve = 0
     let defer = 0
     let reject_hard = 0
@@ -663,16 +664,17 @@ export class GateRuntime {
       if (this.isEventActive(e, activePanes, activeSessions)) activeSession++
       const eff = effectiveLogVerdict(e.verdict, e.rawVerdict)
       if (eff === 'approve') approve++
+      else if (eff === 'redirect') redirect++
       else if (eff === 'defer') defer++
       else if (eff === 'reject_hard') reject_hard++
       else ask++
     }
-    return {total: this.events.length, activeSession, approve, defer, reject_hard, ask}
+    return {total: this.events.length, activeSession, approve, redirect, defer, reject_hard, ask}
   }
 
   queryLog(filter: GateLogFilter = {}): {
     events: GateEvent[]
-    counts: {total: number; activeSession: number; approve: number; defer: number; reject_hard: number; ask: number}
+    counts: {total: number; activeSession: number; approve: number; redirect: number; defer: number; reject_hard: number; ask: number}
     activePanes: string[]
     activeSessions: string[]
   } {
@@ -725,6 +727,7 @@ export class GateRuntime {
           Js.kv('total', Js.num(res.counts.total)),
           Js.kv('activeSession', Js.num(res.counts.activeSession)),
           Js.kv('approve', Js.num(res.counts.approve)),
+          Js.kv('redirect', Js.num(res.counts.redirect)),
           Js.kv('defer', Js.num(res.counts.defer)),
           Js.kv('reject_hard', Js.num(res.counts.reject_hard)),
           Js.kv('ask', Js.num(res.counts.ask)),
@@ -758,6 +761,7 @@ export class GateRuntime {
           Js.kv('total', Js.num(counts.total)),
           Js.kv('activeSession', Js.num(counts.activeSession)),
           Js.kv('approve', Js.num(counts.approve)),
+          Js.kv('redirect', Js.num(counts.redirect)),
           Js.kv('defer', Js.num(counts.defer)),
           Js.kv('reject_hard', Js.num(counts.reject_hard)),
           Js.kv('ask', Js.num(counts.ask)),
@@ -951,6 +955,7 @@ export class GateRuntime {
           Js.kv('pHarmless', Js.num(ev.scores.pHarmless)),
           Js.kv('pHighStakes', ev.scores.pHighStakes === null ? 'null' : Js.num(ev.scores.pHighStakes)),
           Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
+          ...(ev.scores.pWorkflowConflict === undefined ? [] : [Js.kv('pWorkflowConflict', Js.num(ev.scores.pWorkflowConflict))]),
           Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
         ])
       : 'null'
@@ -1223,7 +1228,7 @@ export class GateRuntime {
         })
         this.hookDecisions.set(pane, prevDecs.slice(-MAX_HOOK_DECISIONS))
       }
-      if (!isDeniedOverride && (ev.verdict === 'defer' || ev.verdict === 'reject_hard')) {
+      if (!isDeniedOverride && (ev.verdict === 'redirect' || ev.verdict === 'defer' || ev.verdict === 'reject_hard')) {
         this.panes.set(pane, stepPaneGate(paneState, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer: false}))
       }
       if (!this.cfg.shadow && !isDeniedOverride && ev.verdict === 'ask') {
@@ -1676,7 +1681,7 @@ export class GateRuntime {
       return
     }
 
-    if ((ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
+    if ((ev.verdict === 'redirect' || ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
 
       const needsAsyncSteer = analysis.isCodexAbort || !analysis.inlineReject
       const nextSt = stepPaneGate(this.paneState(a.pane), {

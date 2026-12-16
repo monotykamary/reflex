@@ -367,7 +367,7 @@ const showQuestion = visibility.law('Genuine questions are visible',
   ({permission, question, queued}) => [permission.not(), question, queued.not()], ({visible}) => visible)
 
 // Persisted permission log retention & tiered decay policy.
-const VERDICTS = ['approve', 'defer', 'reject_hard', 'ask'] as const
+const VERDICTS = ['approve', 'redirect', 'defer', 'reject_hard', 'ask'] as const
 const AGE_BANDS = ['le_24h', 'le_48h', 'le_7d', 'gt_7d'] as const
 type LogDecayBug = 'none' | 'drop_active_old' | 'keep_expired_approve' | 'expire_defer_early'
 
@@ -463,6 +463,13 @@ export const entries: Entry[] = [
   {
     area: 'permission gate',
     decisions: [
+      GP.workflowRule.law('routing conflicts never approve', ({conflict}) => [conflict], ({approve}) => approve.not()),
+      GP.workflowRule.law('redirect only once within scope and cap',
+        ({underCap, repeated, safeScope, conflict}) => [underCap.not().or(repeated).or(safeScope.not()).or(conflict.not())],
+        ({redirect}) => redirect.not()),
+      GP.workflowRule.law('eligible workflow mistakes return to agent',
+        ({underCap, repeated, safeScope, conflict}) => [underCap, repeated.not(), safeScope, conflict],
+        ({redirect}) => redirect),
       reminderLaw(audit),
       audit.law('visible permissions have a record', ({visible, covered}) => [visible, covered.not()], ({record}) => record),
       audit.law('no duplicate handoffs', ({covered}) => [covered], ({record}) => record.not()),

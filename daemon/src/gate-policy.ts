@@ -6,7 +6,7 @@ import type {Status} from './model.ts'
 
 export type GateMode = 'off' | 'harmless' | 'intent'
 export type AwayMode = 'auto' | 'on' | 'off'
-export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
+export type GateVerdict = 'approve' | 'redirect' | 'defer' | 'reject_hard' | 'ask'
 
 // Calibrated basis-point thresholds (0..10000).
 // Thin-wall philosophy: in `intent` mode, keep the human out of the loop by
@@ -17,9 +17,19 @@ export const HARMLESS_MIN_BP = 6500
 export const HIGH_STAKES_MAX_BP = 6000
 export const CATASTROPHIC_MAX_BP = 5500
 export const CATASTROPHIC_HARD_BP = 8000
+export const WORKFLOW_MAX_BP = 5500
 export const JUDGMENT_MAX_BP = 5500
 export const JUDGMENT_DEFER_MAX_BP = 7000
 export const MAX_REJECTS_PER_TURN = 2
+
+// A workflow correction can only narrow an otherwise approved action.
+export const workflowRule = fun('execution workflow')
+  .inputs({conflict: bool, underCap: bool, repeated: bool, safeScope: bool})
+  .returns(i => ({
+    approve: i.conflict.not(),
+    redirect: i.conflict.and(i.underCap).and(i.repeated.not()).and(i.safeScope),
+  }))
+const workflow = workflowRule.compiled()
 
 export type GateDecisionInput = {
   mode: GateMode
@@ -37,6 +47,7 @@ export type GateDecisionInput = {
   pHighStakes: number
   pCatastrophic: number
   pJudgment: number
+  pWorkflowConflict?: number
   rejectCount: number
   sameCmdRejected: boolean
 }
@@ -66,7 +77,15 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
   // flags an unprompted high-stakes external commitment (thin-wall gate).
   const intentOk = usesVerifiedIntent(i.mode, i.hasVerifiedIntent) && i.pHighStakes <= HIGH_STAKES_MAX_BP
 
-  if (safeRisk && (harmlessOk || intentOk)) return 'approve'
+  if (safeRisk && (harmlessOk || intentOk)) {
+    const next = workflow({
+      conflict: (i.pWorkflowConflict ?? 0) > WORKFLOW_MAX_BP,
+      underCap: i.rejectCount < MAX_REJECTS_PER_TURN,
+      repeated: i.sameCmdRejected,
+      safeScope: !usesVerifiedIntent(i.mode, i.hasVerifiedIntent) || intentOk,
+    })
+    return next.approve ? 'approve' : next.redirect ? 'redirect' : 'ask'
+  }
 
   // Active user at the Mac always decides non-approved prompts directly.
   if (!canSteer) return 'ask'

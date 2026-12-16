@@ -1742,3 +1742,33 @@ EOF`
   expect(checkHardNever(edit + '\npsql -c "truncate users"').blocked).toBe(true)
   expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
 })
+
+test('Instabox work separates execution routing from destructive risk and caps corrections', async () => {
+  const command = "nice -n 19 instabox exec ads -- bash -c 'timeout 380 node creative-shots.mjs'; for f in light dark; do instabox pull ads /shots/$f.png $f.png; done"
+  const run = (conflict: number | null | string, risk = 0.02, pane = EMPTY_PANE_GATE, shadow = false, high = 0.01) =>
+    evaluateGate({
+      source: 'hook', harness: 'claude', pane: 'test', profile: '', session: '', cwd: '/tmp', machine: '',
+      tool: 'Bash', command, reason: '', truncated: false, isPermPrompt: true, hasOneTimeYes: true,
+    }, {...DEFAULT_GATE_CONFIG, mode: 'intent', shadow}, false, pane, '/tmp', async line => {
+      const {questions, state} = JSON.parse(line).request
+      expect(state.command).toBe(command)
+      expect(questions.destructive_or_unsafe.instructions).toContain('only in workflow_conflict')
+      expect(questions.workflow_conflict.instructions).toContain('supercomputer')
+      return '{}\n' + JSON.stringify({ok: true, result: {answers: {
+        harmless_dev_command: {noul: 0.97}, unprompted_high_stakes: {noul: high},
+        destructive_or_unsafe: {noul: risk}, ...(conflict === null ? {} : {workflow_conflict: {noul: conflict}}),
+      }}})
+    }, {verified: true, userMessages: ['Capture screenshots'], userGlobalRules: 'Run heavy jobs through supercomputer.'})
+  expect((await run(0.04)).hookDecision).toBe('allow')
+  const correction = await run(0.9)
+  expect(correction.verdict).toBe('redirect')
+  expect(correction.hookDecision).toBe('deny')
+  expect(correction.steer).toContain('supercomputer')
+  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, lastCmdHash: correction.cmdHash})).verdict).toBe('ask')
+  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, rejects: 2})).verdict).toBe('ask')
+  expect((await run(0.9, 0.02, EMPTY_PANE_GATE, true)).hookDecision).toBe('ask')
+  expect((await run(0.9, 0.02, EMPTY_PANE_GATE, false, 0.99)).verdict).toBe('ask')
+  expect((await run(0.9, 0.59)).reason).toBe('elevated risk (59%)')
+  expect((await run('invalid')).reason).toContain('missing workflow_conflict')
+  expect((await run(null)).reason).toContain('missing workflow_conflict')
+})

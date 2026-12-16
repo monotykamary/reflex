@@ -100,6 +100,7 @@ Stop babysitting routine `bun test` and read-only prompts while staying complete
 - **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
 - For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
+- **Workflow corrections** send otherwise safe shell commands back to the agent if they conflict with your `supercomputer` execution or output rules. Repeating the same command or reaching two corrections in one turn brings the next conflict to you. Inspect corrections with `reflex permissions --verdict redirect`.
 - **Overnight away mode** blocks catastrophic commands while parking genuine judgment calls cleanly in your Inbox. Inspect every decision with `reflex permissions`.
 
 ### Other Macs, Cloud Sandboxes & Parallel Lanes

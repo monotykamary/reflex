@@ -1195,6 +1195,7 @@ private struct GateDecisionRow: View {
         let base: (String, Color) = {
             if event.source == "prompt" { return ("Needs review", Tone.route) }
             switch event.rawVerdict {
+            case "redirect": return ("Redirected", Tone.route)
             case "approve": return ("Approved", Tone.done)
             case "defer": return ("Deferred", Tone.route)
             case "reject_hard": return ("Blocked", Tone.blocked)

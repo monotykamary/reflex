@@ -52,7 +52,7 @@ def usage():
         "  reflex permissions state [--json]      View live Permission Guard state & counts\n\n"
         "Options:\n"
         "  --deferred           Filter to defer and reject_hard decisions\n"
-        "  --verdict LIST       Comma-separated verdicts: defer,reject_hard,ask,approve\n"
+        "  --verdict LIST       Comma-separated verdicts: defer,reject_hard,ask,approve,redirect\n"
         "  --pane PANE          Filter by pane id (e.g. t14m or workbench/t3)\n"
         "  --mine               Filter to current Reflex terminal ($HC_TERMINAL_ID)\n"
         "  --session ID         Filter by agent session id\n"
@@ -166,7 +166,7 @@ def load_offline():
                 except Exception:
                     pass
     events.sort(key=lambda e: e.get("at", 0), reverse=True)
-    counts = {"total": len(events), "activeSession": 0, "approve": 0, "defer": 0, "reject_hard": 0, "ask": 0}
+    counts = {"total": len(events), "activeSession": 0, "approve": 0, "redirect": 0, "defer": 0, "reject_hard": 0, "ask": 0}
     for e in events:
         v = e.get("verdict") or "ask"
         rv = e.get("rawVerdict") or v
@@ -227,7 +227,7 @@ if sub == "state":
         f"({counts.get('activeSession', 0)} active-session, "
         f"{counts.get('defer', 0)} deferred, "
         f"{counts.get('reject_hard', 0)} blocked, "
-        f"{counts.get('ask', 0)} escalated, "
+        f"{counts.get('redirect', 0)} redirected, {counts.get('ask', 0)} escalated, "
         f"{counts.get('approve', 0)} approved)"
     )
     print(f"File: {resp.get('logPath', log_path)}")
@@ -270,7 +270,7 @@ else:
 print(
     f"{hdr} · {counts.get('total', len(events))} logged "
     f"({counts.get('defer', 0)} deferred, {counts.get('reject_hard', 0)} blocked, "
-    f"{counts.get('ask', 0)} escalated, {counts.get('approve', 0)} approved)"
+    f"{counts.get('redirect', 0)} redirected, {counts.get('ask', 0)} escalated, {counts.get('approve', 0)} approved)"
 )
 
 if not events:
@@ -278,7 +278,7 @@ if not events:
     print(f"No {label} permission decisions found.")
     sys.exit(0)
 
-badges = {"approve": "APPROVED", "defer": "DEFERRED", "reject_hard": "BLOCKED", "ask": "ESCALATED"}
+badges = {"redirect": "REDIRECTED", "approve": "APPROVED", "defer": "DEFERRED", "reject_hard": "BLOCKED", "ask": "ESCALATED"}
 for e in events:
     at_ms = int(e.get("at") or 0)
     ts = datetime.datetime.fromtimestamp(at_ms / 1000.0).strftime("%Y-%m-%d %H:%M:%S") if at_ms > 0 else "unknown"
