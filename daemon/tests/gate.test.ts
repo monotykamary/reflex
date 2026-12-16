@@ -1630,6 +1630,36 @@ test('legacy serve usage survives missing scores and excludes payloads', () => {
   expect(captured[0]).toEqual({api: 'jev', model: 'jev-test', usage: {input_tokens: 42, output_tokens: 0}})
 })
 
+test('job preparation and remote renders keep execution and scope evidence in the decision', () => {
+  const base = {
+    source: 'hook' as const, harness: 'claude', cwd: '/work', machine: '', tool: 'Bash',
+    isolatedEnvironment: false, hasVerifiedUserMessages: true, userMessages: ['Build and render previews.'],
+    promptReason: '', handoff: ['Assigned workspace for task files and processing: studio'],
+  }
+  const job = `tail -1 run.log; echo '[{"cmd":"mv sc $K && bash $K/build.sh","vm_type":"large"}]' > sc/jobs.json`
+  const render = 'instabox exec studio -- "test ! -e depth && setsid nohup blender -b -P scene.py -- depth 120 > depth.log &"'
+  const cases = [
+    [job, 'stored cmd'],
+    [job + ' && supercomputer run --jobs sc/jobs.json', 'subsequent execution'],
+    ['printf "%s" "$(deploy)" > jobs.json', 'active shell expansions'],
+    [render, 'finite render'],
+    [render + ' && git push origin main', 'publication'],
+  ] as const
+  for (const [command, hint] of cases) {
+    for (const mode of ['full', 'harmless-only'] as const) {
+      const {questions, state} = JSON.parse(buildGateJevRequest({...base, command}, undefined, mode)).request
+      expect(state.command).toBe(command)
+      expect(state.handoff_context).toEqual(base.handoff)
+      expect(questions.harmless_dev_command.instructions).toContain(hint)
+      expect(questions.destructive_or_unsafe.instructions).toContain('nested commands')
+      if (mode === 'full') expect(questions.unprompted_high_stakes.instructions).toContain(hint)
+      else expect(questions.unprompted_high_stakes).toBeUndefined()
+    }
+  }
+  const plain = JSON.parse(buildGateJevRequest({...base, command: 'cat log.txt'})).request
+  expect(plain.questions.harmless_dev_command.instructions).not.toContain('stored cmd')
+})
+
 test('permission rubrics stay compact across providers without dropping checks or evidence', () => {
   const evidence = {
     harness: 'claude', cwd: '/work', machine: 'mini', userMachines: ['mini'],
