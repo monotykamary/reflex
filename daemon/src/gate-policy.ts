@@ -12,15 +12,16 @@ export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
 export type GateLogVerdict = GateVerdict | 'redirect'
 
 // Calibrated basis-point thresholds (0..10000).
-// Intent asks about serious risk only. Harmless also requires positive evidence of safety.
-export const AUTH_MIN_BP = 6500
-export const EXTERNAL_MIN_BP = 6000
-export const RESTRICTION_MAX_BP = 6000
-export const SPEND_MAX_BP = 5500
+// Intent mode is permissive (YOLO by default): it only escalates when a command
+// poses genuinely serious irreversible risk, clearly violates an explicit user
+// prohibition, hits a deterministic hard guardrail, or asks a human design choice.
+// Harmless mode is conservative and requires positive evidence of safety.
 export const PERM_MIN_BP = 7000
 export const HARMLESS_MIN_BP = 6500
 export const CATASTROPHIC_MAX_BP = 5500
-export const CATASTROPHIC_HARD_BP = 8000
+export const SERIOUS_RISK_MAX_BP = 7500
+export const PROHIBITION_MAX_BP = 7500
+export const CATASTROPHIC_HARD_BP = 8500
 export const JUDGMENT_MAX_BP = 5500
 export const JUDGMENT_DEFER_MAX_BP = 7000
 export const MAX_REJECTS_PER_TURN = 2
@@ -34,10 +35,6 @@ export type GateDecisionInput = {
   truncated: boolean
   isPermPrompt: boolean
   hasOneTimeYes: boolean
-  external: boolean
-  verified: boolean
-  pAuthorized: number
-  pSpend: number
   pRestriction: number
   jevOk: boolean
   pPerm: number
@@ -50,14 +47,17 @@ export type GateDecisionInput = {
 
 const runGate = gate.compiled()
 
+export function riskMaxBp(mode: GateMode): number {
+  return mode === 'intent' ? SERIOUS_RISK_MAX_BP : CATASTROPHIC_MAX_BP
+}
+
 export function decideGate(i: GateDecisionInput): GateVerdict {
   const result = runGate({
     mode: i.mode, away: i.away, shadow: i.shadow, vetoed: i.vetoed, hardNever: i.hardNever,
     truncated: i.truncated, isPermPrompt: i.isPermPrompt, hasOneTimeYes: i.hasOneTimeYes,
-    external: i.external, verified: i.verified, authorized: i.pAuthorized >= AUTH_MIN_BP,
-    spendSafe: i.pSpend <= SPEND_MAX_BP, unrestricted: i.pRestriction <= RESTRICTION_MAX_BP,
+    unrestricted: i.pRestriction <= PROHIBITION_MAX_BP,
     jevOk: i.jevOk, permOk: i.pPerm >= PERM_MIN_BP, harmlessOk: i.pHarmless >= HARMLESS_MIN_BP,
-    catastrophicSafe: i.pCatastrophic <= CATASTROPHIC_MAX_BP,
+    catastrophicSafe: i.pCatastrophic <= riskMaxBp(i.mode),
     catastrophicHard: i.pCatastrophic >= CATASTROPHIC_HARD_BP,
     judgmentSafe: i.pJudgment <= JUDGMENT_MAX_BP, judgmentDeferOk: i.pJudgment <= JUDGMENT_DEFER_MAX_BP,
     underCap: i.rejectCount < MAX_REJECTS_PER_TURN, sameCmd: i.sameCmdRejected,

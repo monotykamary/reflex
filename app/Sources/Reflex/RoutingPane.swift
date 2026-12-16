@@ -15,7 +15,7 @@ private struct JevProviderInfo: Identifiable {
     var envVar: String { Settings.jevKeyVariable(id) }
 
     static let all: [JevProviderInfo] = [
-        JevProviderInfo(id: "typesafe", name: "TypeSafe Jev", subtitle: "Direct Jev API",
+        JevProviderInfo(id: "typesafe", name: "TypeSafe Jev", subtitle: "jev-1.16.0 · 0.10+",
                         symbol: "sparkle", tint: Tone.route),
         JevProviderInfo(id: "gemini", name: "Gemini Decision", subtitle: "gemini-decision-2 · 0.10+",
                         symbol: "sparkles", tint: Color(red: 0.26, green: 0.52, blue: 0.96)),
@@ -50,7 +50,7 @@ private enum GateModeInfo: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "Every permission prompt asks you directly."
         case .harmless: return "Approves clearly safe checks and read commands."
-        case .intent: return "Approves routine work by default. Checks for serious harm and explicit limits."
+        case .intent: return "Approves autonomous work by default. Only asks for severe risks, hard guardrails, or explicit stops."
         }
     }
 

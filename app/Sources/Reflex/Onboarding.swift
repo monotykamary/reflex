@@ -579,11 +579,10 @@ final class Onboarding: ObservableObject {
     // MARK: jev-fabric's version
 
     /// The oldest jev-fabric a provider works with.
-    static func jevMinimum(_ provider: String, longContext: Bool = false) -> String? {
+    static func jevMinimum(_ provider: String) -> String? {
         switch provider {
-        case "gemini", "openai": return "0.10.0"
+        case "typesafe", "gemini", "openai": return "0.10.0"
         case "subq": return "0.7.0"
-        case "typesafe": return longContext ? "0.10.0" : nil
         default: return nil
         }
     }
@@ -1033,7 +1032,7 @@ final class Onboarding: ObservableObject {
 
     /// Too old for the provider in use: routing fails until it is updated.
     var jevTooOld: Bool {
-        guard let v = jevVersion, let need = Onboarding.jevMinimum(Settings.shared.jevProvider, longContext: Settings.shared.jevLongContext) else { return false }
+        guard let v = jevVersion, let need = Onboarding.jevMinimum(Settings.shared.jevProvider) else { return false }
         return Onboarding.older(v, than: need)
     }
 
@@ -1048,7 +1047,7 @@ final class Onboarding: ObservableObject {
         guard let v = jevVersion else { return nil }
         if working == Tool.jev.rawValue { return "Downloading and checking it…" }
         if let why = failures[Tool.jev.rawValue] { return "Didn't update: \(why)" }
-        if jevTooOld, let need = Onboarding.jevMinimum(Settings.shared.jevProvider, longContext: Settings.shared.jevLongContext) {
+        if jevTooOld, let need = Onboarding.jevMinimum(Settings.shared.jevProvider) {
             return "This is \(v). \(Onboarding.providerName(Settings.shared.jevProvider)) needs \(need) or later."
         }
         if jevBehind, let l = jevLatest { return "This is \(v); \(l) is out." }

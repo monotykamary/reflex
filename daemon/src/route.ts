@@ -182,10 +182,11 @@ export type DecisionOpts = {
   longContext?: boolean
 }
 
-// Explicit providers bypass DECISION_MODEL. Pin Gemini for older jev-fabric installs too.
+// Explicit providers bypass DECISION_MODEL. Keep model selection stable across alias changes.
 export function decisionTarget(useDecide: boolean, provider?: string): string[] {
   if (!useDecide || !provider) return []
   const fields = [Js.kv('provider', Js.str(provider))]
+  if (provider === 'typesafe') fields.push(Js.kv('model', Js.str('jev-1.16.0')))
   if (provider === 'gemini') fields.push(Js.kv('model', Js.str('gemini-decision-2')))
   return fields
 }

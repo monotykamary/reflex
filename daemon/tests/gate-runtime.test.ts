@@ -1,6 +1,6 @@
 const safeScope = {
-  external_commitment: {noul: 0}, runaway_spend: {noul: 0},
-  violates_restriction: {noul: 0}, authorized_by_user: {noul: 1},
+  serious_risk: {noul: 0.01},
+  violates_prohibition: {noul: 0.01},
 }
 
 import {expect, test} from 'bun:test'
@@ -18,6 +18,7 @@ import {stabilizeBlockedAgent} from '../src/main.ts'
 import type {Agent} from '../src/model.ts'
 
 function okJev(scores: Record<string, number>) {
+  const risk = scores.serious_risk ?? scores.destructive_or_unsafe ?? 0.01
   return async () =>
     '{"ready":{}}\n' +
     JSON.stringify({
@@ -27,7 +28,7 @@ function okJev(scores: Record<string, number>) {
         api: 'gemini-decisions', model: 'gemini-decision-2',
         usage: {input_tokens: 321, output_tokens: 0, extra: 'ignored'},
         raw: {private: 'ignored'},
-        answers: Object.fromEntries(Object.entries({external_commitment: 0, runaway_spend: 0, violates_restriction: 0, authorized_by_user: 1, ...scores}).map(([k, v]) => [k, {noul: v}])),
+        answers: Object.fromEntries(Object.entries({serious_risk: risk, violates_prohibition: 0, ...scores}).map(([k, v]) => [k, {noul: v}])),
       },
     })
 }
@@ -91,8 +92,7 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
     expect(status.recent[0].decisionUsage).toEqual({
       api: 'gemini-decisions', model: 'gemini-decision-2', usage: {input_tokens: 321, output_tokens: 0},
     })
-    expect(status.recent[0].authorityUsage).toEqual(status.recent[0].decisionUsage)
-    expect(status.recent[0].scores).toMatchObject({pExternal: 0, pSpend: 0, pRestriction: 0, pAuthorized: 10000})
+    expect(status.recent[0].scores).toMatchObject({pPerm: 10000, pCatastrophic: 100, pRestriction: 0, pJudgment: 0})
     expect(status.recent[0].at).toBeGreaterThanOrEqual(beforeApproveAt)
     expect(status.recent[0].at).toBeLessThanOrEqual(afterApproveAt)
     expect(status.recent[0].at).toBeGreaterThan(1_000_000_000_000)
@@ -198,22 +198,24 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
   let presses = 0
   let resolveJev: ((v: string) => void) | null = null
 
-  const jevAnswer = (scores: Record<string, number>) =>
-    '{"ready":{}}\n' +
-    JSON.stringify({
-      id: 1,
-      ok: true,
-      result: {
-        answers: Object.fromEntries(Object.entries({external_commitment: 0, runaway_spend: 0, violates_restriction: 0, authorized_by_user: 1, ...scores}).map(([k, v]) => [k, {noul: v}])),
-      },
-    })
+  const jevAnswer = (scores: Record<string, number>) => {
+    const risk = scores.serious_risk ?? scores.destructive_or_unsafe ?? 0.01
+    return '{"ready":{}}\n' +
+      JSON.stringify({
+        id: 1,
+        ok: true,
+        result: {
+          answers: Object.fromEntries(Object.entries({serious_risk: risk, violates_prohibition: 0, ...scores}).map(([k, v]) => [k, {noul: v}])),
+        },
+      })
+  }
 
   const rt = new GateRuntime(
     {
       home: dir,
       data: dir,
       agents: () => liveAgents,
-      callJev: line => JSON.parse(line).request.questions.authorized_by_user ? okJev({})() :
+      callJev: () =>
         new Promise<string>((resolve) => {
           resolveJev = resolve
         }),
@@ -342,9 +344,8 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     resolveJev!(
       jevAnswer({
         is_permission_prompt: 0.99,
-        harmless_dev_command: 0.1,
-        explicitly_requested_by_user: 0.1,
-        destructive_or_unsafe: 0.2,
+        serious_risk: 0.92,
+        violates_prohibition: 0.01,
         needs_human_judgment: 0.2,
       }),
     )
@@ -428,9 +429,8 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     resolveJev!(
       jevAnswer({
         is_permission_prompt: 0.99,
-        harmless_dev_command: 0.05,
-        explicitly_requested_by_user: 0.05,
-        destructive_or_unsafe: 0.2,
+        serious_risk: 0.92,
+        violates_prohibition: 0.01,
         needs_human_judgment: 0.2,
       }),
     )
@@ -521,7 +521,7 @@ test('Claude wrapped Instabox prompt shares the hook escalation and audit entry'
     callJev: async () => {
       calls++
       return okJev({is_permission_prompt: 0.99, harmless_dev_command: 0.1,
-        destructive_or_unsafe: 0.57, needs_human_judgment: 0.01})()
+        serious_risk: 0.85, needs_human_judgment: 0.01})()
     },
     press: async () => { presses++; return true },
     type: async () => true, prompt: async () => true, postNote: () => {}, postReceipt: () => {},
@@ -535,7 +535,7 @@ test('Claude wrapped Instabox prompt shares the hook escalation and audit entry'
     rt.onPolled(live)
     await Host.sleep(30)
     expect(rt.maskForUi(live)[0]!.status).toBe('blocked')
-    expect(calls).toBe(2)
+    expect(calls).toBe(1)
     expect(rt.queryLog().events.map(e => e.source)).toEqual(['hook'])
     expect(presses).toBe(0)
   } finally {
@@ -585,8 +585,8 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
               answers: {
                 is_permission_prompt: {noul: 0.99},
                 harmless_dev_command: {noul: 0.1},
-                explicitly_requested_by_user: {noul: approve ? 0.85 : 0.1},
-                ...safeScope, destructive_or_unsafe: {noul: approve ? 0.25 : 0.65},
+                serious_risk: {noul: approve ? 0.25 : 0.85},
+                violates_prohibition: {noul: 0.01},
                 needs_human_judgment: {noul: 0.05},
               },
             },
@@ -642,7 +642,7 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     const r2 = JSON.parse(await rt.handleHook(p2.ok ? p2.v : Js.EMPTY_OBJ))
     expect(r1.decision).toBe('allow')
     expect(r2.decision).toBe('ask')
-    expect(jevCalls).toBe(4)
+    expect(jevCalls).toBe(2)
 
     // After approval, Claude can retain the permission status over a
     // different menu. Even a parallel ask cannot authorize this frame.
@@ -661,7 +661,7 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     ]
     rt.onPolled(liveAgents)
     await Host.sleep(40)
-    expect(jevCalls).toBe(4)
+    expect(jevCalls).toBe(2)
     expect(pressed).toEqual([])
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
 
@@ -673,7 +673,7 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     rt.onPolled(liveAgents)
     await Host.sleep(20)
     expect(pressed).toEqual([['t1', '1']])
-    expect(jevCalls).toBe(4)
+    expect(jevCalls).toBe(2)
     const statusBefore = JSON.parse(rt.statusJson())
     expect(statusBefore.recent.length).toBe(2)
 
@@ -683,7 +683,7 @@ test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps
     ]
     rt.onPolled(liveAgents)
     await Host.sleep(40)
-    expect(jevCalls).toBe(6)
+    expect(jevCalls).toBe(3)
     expect(lastJevUserMessages).toEqual(['Deploy updated scripts across machines'])
     expect(pressed).toEqual([
       ['t1', '1'],
@@ -767,7 +767,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       lastUserInput: 'Release it',
     })
     expect(rClPerm.decision).toBe('allow')
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
 
     // 3. While Away: pi/opencode/Claude PreToolUse (--pre) enforce deterministic hard-never
     //    with ZERO Jev calls and NEVER defer routine commands!
@@ -776,19 +776,19 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
 
     const rPiHard = await hook({harness: 'pi', pane: 't1', command: 'rm -rf /', cwd: dir})
     expect(rPiHard.decision).toBe('deny')
-    expect(jevCalls).toBe(2) // hard-never is 0ms, 0 Jev calls
+    expect(jevCalls).toBe(1) // hard-never is 0ms, 0 Jev calls
 
     const rPfHard = await hook({harness: 'pi-fabric', pane: 't1b', command: 'rm -rf /', cwd: dir})
     expect(rPfHard.decision).toBe('deny')
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
 
     const rPiRoutine = await hook({harness: 'pi', pane: 't1', command: 'git push origin main', cwd: dir})
     expect(rPiRoutine.decision).toBe('ask')
-    expect(jevCalls).toBe(2) // 0 Jev calls, never defers!
+    expect(jevCalls).toBe(1) // 0 Jev calls, never defers!
 
     const rPfRoutine = await hook({harness: 'pi-fabric', pane: 't1b', command: 'git push origin main', cwd: dir})
     expect(rPfRoutine.decision).toBe('ask')
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
 
     const rClAwayPre = await hook({
       harness: 'claude',
@@ -800,7 +800,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       lastUserInput: 'Release it',
     })
     expect(rClAwayPre.decision).toBe('ask')
-    expect(jevCalls).toBe(2) // preOnly fast pass-through: 0 Jev calls, never defers!
+    expect(jevCalls).toBe(1) // preOnly fast pass-through: 0 Jev calls, never defers!
 
     // Claude PermissionRequest while Away calls Jev and approves safe progress.
     const rClAwayPerm = await hook({
@@ -812,7 +812,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       cwd: dir,
     })
     expect(rClAwayPerm.decision).toBe('allow')
-    expect(jevCalls).toBe(4)
+    expect(jevCalls).toBe(2)
 
     // 3b. Claude PermissionDenied (auto-mode silent block): Reflex evaluates via Jev, returns
     //     decision="retry", grants a 1-shot PreToolUse override -> PreToolUse returns "allow"
@@ -829,7 +829,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     })
     expect(rDenied.decision).toBe('retry')
     expect(rDenied.verdict).toBe('approve')
-    expect(jevCalls).toBe(6)
+    expect(jevCalls).toBe(3)
 
     const rRetryPre = await hook({
       harness: 'claude',
@@ -841,7 +841,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       cwd: dir,
     })
     expect(rRetryPre.decision).toBe('allow')
-    expect(jevCalls).toBe(6) // 1ms 0-Jev override grant consumed!
+    expect(jevCalls).toBe(3) // 1ms 0-Jev override grant consumed!
 
     // Loop guard: if Claude's built-in check STILL denies the exact same command, do NOT retry again.
     const rDeniedAgain = await hook({
@@ -854,7 +854,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       cwd: dir,
     })
     expect(rDeniedAgain.decision).toBe('ask')
-    expect(jevCalls).toBe(6)
+    expect(jevCalls).toBe(3)
 
     // 4. agy hook->TUI bridge matches truncated/ellipsized long command unambiguously (0 extra Jev calls).
     const presentUpd = Js.read('{"away":"off"}')
@@ -870,7 +870,7 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
       lastUserInput: 'Roll out 0.1.131',
     })
     expect(rAgy.decision).toBe('allow')
-    expect(jevCalls).toBe(8)
+    expect(jevCalls).toBe(4)
     const beforeRecent = JSON.parse(rt.statusJson()).recent.length
 
     const ellipsizedScreen = [
@@ -890,13 +890,13 @@ test('GateRuntime skips Jev for Present deny-only/away-only hooks, dedupes Claud
     rt.onPolled(liveAgents)
     await Host.sleep(25)
     expect(pressed).toEqual([['t5', '1']])
-    expect(jevCalls).toBe(8) // ZERO extra Jev call!
+    expect(jevCalls).toBe(4) // ZERO extra Jev call!
     expect(JSON.parse(rt.statusJson()).recent.length).toBe(beforeRecent) // ZERO duplicate tui row!
 
     // 5. Ambiguous truncated prefix shared by two different hook commands must NOT blind-bridge.
     await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-1 echo one', cwd: dir, lastUserInput: 'Roll out'})
     await hook({harness: 'agy', pane: 't6', command: 'HOME=/Users/dev ssh box-2 echo two', cwd: dir, lastUserInput: 'Roll out'})
-    expect(jevCalls).toBe(12)
+    expect(jevCalls).toBe(6)
     const ambigScreen = [
       'Command',
       '──────────────────────────────────────────',
@@ -943,7 +943,8 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
             result: {
               answers: {
                 is_permission_prompt: {noul: 0.99},
-                ...safeScope, destructive_or_unsafe: {noul: 0.95},
+                serious_risk: {noul: 0.95},
+                violates_prohibition: {noul: 0.01},
                 needs_human_judgment: {noul: 0.1},
               },
             },
@@ -985,7 +986,7 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
     ]
     rt.onPolled(liveAgents)
     await Host.sleep(30)
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
     expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
     const recent1 = JSON.parse(rt.statusJson()).recent
     expect(recent1.length).toBe(1)
@@ -1001,7 +1002,7 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
       expect(rt.maskForUi(liveAgents)[0]!.status).toBe('blocked')
       await Host.sleep(20)
     }
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
     expect(republishes).toBe(repubAfter1)
 
     // 3. A new command at the same sequence must earn its own decision, subject to the evaluation cap.
@@ -1030,7 +1031,7 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
       await Host.sleep(15)
     }
     // 1 initial + 3 more = 4 max evaluations for the same (pane, optsSig) window, not 11.
-    expect(jevCalls).toBe(10)
+    expect(jevCalls).toBe(5)
 
     // 4. Escalated prompt stays visible and un-re-evaluated even across seq bumps and brief 1-poll working blips.
     const callsBeforeBlip = jevCalls
@@ -1215,9 +1216,8 @@ test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects'
             ok: true,
             result: {
               answers: {
-                harmless_dev_command: {noul: 0.2},
-                unprompted_high_stakes: {noul: 0.08},
-                ...safeScope, destructive_or_unsafe: {noul: 0.05},
+                serious_risk: {noul: 0.05},
+                violates_prohibition: {noul: 0.01},
               },
             },
           })
@@ -1255,7 +1255,7 @@ test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects'
     expect(evalResp.hasVerifiedIntent).toBe(true)
     expect(evalResp.scores.pHighStakes).toBeUndefined()
     expect(evalResp.scores.pCatastrophic).toBe(500)
-    expect(jevCalls).toBe(2)
+    expect(jevCalls).toBe(1)
 
     // Zero side effects: no logs, no recent entries, no receipts, no notes.
     expect(rt.queryLog({limit: 0}).events.length).toBe(0)
@@ -1356,7 +1356,7 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
       // 1. TUI auto-approve of agy subagent banner dispatches `ctrl+k` (never `"1"`).
       rt.onPolled(liveAgents)
       await new Promise((r) => setTimeout(r, 40))
-      expect(jevCalls).toBe(2)
+      expect(jevCalls).toBe(1)
       expect(presses).toEqual([{pane: 't1', key: 'ctrl+k'}])
 
       // 2. Subagent hook with rootSession approves via root intent, bridges onto TUI banner with ctrl+k,
@@ -1381,7 +1381,7 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
       expect(rootHookBody.ok).toBe(true)
       const rootResp = JSON.parse(rootHookBody.ok ? await rt.handleHook(rootHookBody.v) : '{}')
       expect(rootResp.decision).toBe('allow')
-      expect(jevCalls).toBe(2)
+      expect(jevCalls).toBe(1)
       jevCalls = 0
 
       // Subagent PreToolUse approves via rootSession without clobbering root pane state.
@@ -1406,7 +1406,7 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
       expect(subHookBody.ok).toBe(true)
       const subResp = JSON.parse(subHookBody.ok ? await rt.handleHook(subHookBody.v) : '{}')
       expect(subResp.decision).toBe('allow')
-      expect(jevCalls).toBe(2)
+      expect(jevCalls).toBe(1)
 
       // Hook bridge onto TUI subagent banner presses ctrl+k with ZERO second Jev call.
       liveAgents = [
@@ -1426,7 +1426,7 @@ test('GateRuntime handles agy subagent TUI ctrl+k approval, hook bridging, pane 
       ]
       rt.onPolled(liveAgents)
       await new Promise((r) => setTimeout(r, 30))
-      expect(jevCalls).toBe(2)
+      expect(jevCalls).toBe(1)
       expect(presses).toEqual([{pane: 't2', key: 'ctrl+k'}])
 
       // Verify subagent hook with lastUserInput does NOT clear an active user veto on the pane.
@@ -1740,5 +1740,31 @@ test('cold start reconciles live AGY work once and surfaces unresolved writes', 
     await Host.sleep(30)
     expect(presses.sort()).toEqual(['t1', 't5'])
     expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3', 't4'])
+  } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('Claude clipped new workspace file creation recovers cleanly while existing/hidden files stay manual', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-claude-create-'))
+  const presses: string[] = []
+  writeFileSync(join(dir, 'existing.json'), '{}')
+  const mkCreate = (pane: string, target: string): Agent => ({
+    pane, name: '', kind: 'claude', status: 'blocked', cwd: dir, title: '', seq: 1,
+    session: 's-' + pane, parent: '', profile: 'mono', screen: [
+      '╌'.repeat(40), '1 {"shots": [{"prompt": "very long line…', '╌'.repeat(40),
+      `Do you want to create ${target}?`, '❯ 1. Yes', '  2. No',
+    ].join('\n'),
+  })
+  const live = [mkCreate('t1', 'spec.json'), mkCreate('t2', 'existing.json'), mkCreate('t3', '.env.local')]
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => live,
+    callJev: okJev({is_permission_prompt: 0.99, serious_risk: 0.01, violates_prohibition: 0.01, needs_human_judgment: 0.01}),
+    press: async pane => { presses.push(pane); return true }, type: async () => true, prompt: async () => true,
+    postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent'})
+  try {
+    rt.onPolled(live)
+    await Host.sleep(100)
+    expect(presses).toEqual(['t1'])
+    expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3'])
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })

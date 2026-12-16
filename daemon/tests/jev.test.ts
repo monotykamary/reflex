@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {budgetExhausted, jevEnv, JevSession, needsRespawn, responseId, withRequestId} from '../src/jev.ts'
 import {decisionOpts, pingRequest} from '../src/main.ts'
+import {buildGateJevRequest} from '../src/gate.ts'
+import {buildPassiveExtractRequest} from '../src/feed-decision.ts'
 import * as R from '../src/route.ts'
 
 test('jev framing helpers: rewrite id, extract responseId, detect budget respawn', () => {
@@ -100,8 +102,27 @@ echo '{"ok":true,"result":{"answers":{"ready":{"noul":0.95}}}}'
   }
 })
 
+test('TypeSafe pins Jev 1.16 across setup, routing, feed and guard with either context setting', () => {
+  for (const jevLongContext of [false, true]) {
+    const opts = decisionOpts({jevProvider: 'typesafe', jevLongContext})
+    const lines = [
+      pingRequest(opts),
+      R.request('fix', '/', [], [], [], '', opts),
+      buildPassiveExtractRequest({pane:'t1', name:'worker', kind:'claude', cwd:'/', title:''}, '', '', 'done', [], [], opts),
+      buildGateJevRequest({source:'hook', harness:'claude', cwd:'/', machine:'', isolatedEnvironment:false,
+        hasVerifiedUserMessages:false, userMessages:[], tool:'Bash', command:'pwd', promptReason:''}, opts),
+    ]
+    for (const line of lines) {
+      const {op, request} = JSON.parse(line)
+      expect(op).toBe('decide')
+      expect(request.provider).toBe('typesafe')
+      expect(request.model).toBe('jev-1.16.0')
+      expect(request.providerOptions).toEqual(jevLongContext ? {longContext:true} : undefined)
+    }
+  }
+})
+
 test('decide protocol: gemini, openai, typesafe longContext, 1-folder fallback, errors, refusals and budget recycle', async () => {
-  expect(decisionOpts({jevProvider: 'typesafe', jevLongContext: false})).toEqual({useDecide: false, provider: 'typesafe', longContext: false})
   expect(decisionOpts({jevProvider: 'typesafe', jevLongContext: true})).toEqual({useDecide: true, provider: 'typesafe', longContext: true})
   expect(decisionOpts({jevProvider: 'gemini', jevLongContext: false})).toEqual({useDecide: true, provider: 'gemini', longContext: false})
   expect(decisionOpts({jevProvider: 'openai', jevLongContext: false})).toEqual({useDecide: true, provider: 'openai', longContext: false})

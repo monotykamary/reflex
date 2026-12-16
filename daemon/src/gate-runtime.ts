@@ -24,7 +24,6 @@ import {
   evaluateGate,
   hasPermissionRegion,
   type GateConfig,
-  type GateAssignment,
   type GateEvaluation,
   type GateScores,
   type GateRequest,
@@ -74,7 +73,6 @@ export type GateEvent = {
   away: boolean
   jevMs?: number
   scores?: GateScores
-  authorityUsage?: DecisionUsage
   decisionUsage?: DecisionUsage
 }
 
@@ -97,7 +95,6 @@ export type GateHost = {
   machines?: () => string[]
   remoteExec?: RemoteExec
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
-  assignment?: GateAssignment
   decisionOpts?: DecisionOpts
   press: (pane: string, key: string, expected?: Agent) => Promise<boolean>
   type: (pane: string, text: string) => Promise<boolean>
@@ -183,7 +180,6 @@ function gateEventJson(e: GateEvent): string {
     Js.kv('shadow', Js.bool(e.shadow)),
     Js.kv('away', Js.bool(e.away)),
     ...(e.scores ? [Js.kv('scores', JSON.stringify(e.scores))] : []),
-    ...(e.authorityUsage ? [Js.kv('authorityUsage', JSON.stringify(e.authorityUsage))] : []),
     ...(e.decisionUsage ? [Js.kv('decisionUsage', JSON.stringify(e.decisionUsage))] : []),
     ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
   ])
@@ -199,10 +195,8 @@ function loggedScores(value: J | undefined): GateScores | undefined {
   if (!value) return undefined
   const read = (key: string) => numOf(Js.get(value, key))
   const pPerm = read('pPerm'), pJudgment = read('pJudgment'), pCatastrophic = read('pCatastrophic')
-  const pSpend = read('pSpend'), pExternal = read('pExternal'), pRestriction = read('pRestriction'), pAuthorized = read('pAuthorized')
-  if (pPerm === undefined || pJudgment === undefined || pCatastrophic === undefined || pSpend === undefined ||
-      pExternal === undefined || pRestriction === undefined || pAuthorized === undefined) return undefined
-  return {pPerm, pJudgment, pCatastrophic, pSpend, pExternal, pRestriction, pAuthorized, pHarmless: read('pHarmless') ?? null}
+  if (pPerm === undefined || pJudgment === undefined || pCatastrophic === undefined) return undefined
+  return {pPerm, pJudgment, pCatastrophic, pRestriction: read('pRestriction') ?? 0, pHarmless: read('pHarmless') ?? null}
 }
 
 function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | undefined {
@@ -237,7 +231,6 @@ function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | unde
     shadow: Js.asBool(Js.get(v, 'shadow')),
     away: Js.asBool(Js.get(v, 'away')),
     scores: loggedScores(Js.get(v, 'scores')),
-    authorityUsage: decisionUsage(Js.get(v, 'authorityUsage')),
     decisionUsage: decisionUsage(Js.get(v, 'decisionUsage')),
     ...(jevMs !== undefined ? {jevMs} : {}),
   }
@@ -973,7 +966,6 @@ export class GateRuntime {
       this.host.callJev,
       overrideCtx,
       this.host.decisionOpts,
-      this.host.assignment,
     )
     const scoresJson = ev.scores ? JSON.stringify(ev.scores) : 'null'
     return Js.obj([
@@ -1204,7 +1196,7 @@ export class GateRuntime {
 
     let ev: GateEvaluation
     try {
-      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev, undefined, this.host.decisionOpts, this.host.assignment)
+      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev, undefined, this.host.decisionOpts)
     } finally {
       if (maskHook && pane) {
         const cur = this.hookInFlight.get(pane)
@@ -1654,6 +1646,13 @@ export class GateRuntime {
         req.command = 'create_file ' + target
         req.truncated = false
       }
+    } else if (a.kind === 'claude' && analysis.tool === 'edit' && req.truncated && this.cfg.mode === 'intent' && !req.machine && analysis.createTarget) {
+      const resolved = isAbsolute(analysis.createTarget) ? analysis.createTarget : (a.cwd ? join(a.cwd, analysis.createTarget) : '')
+      if (resolved && await newWorkspaceFile(a.cwd, resolved)) {
+        req.tool = 'write_file'
+        req.command = 'create_file ' + resolved
+        req.truncated = false
+      }
     }
 
     const st0 = this.paneState(a.pane)
@@ -1677,7 +1676,7 @@ export class GateRuntime {
         userGlobalRules: await readUserGlobalRules(this.host.home, req.harness, req.profile),
       }
     }
-    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, context, this.host.decisionOpts, this.host.assignment)
+    const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, context, this.host.decisionOpts)
     this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)
 
     if (!this.matchesPrompt(a, promptSig)) {
@@ -1752,7 +1751,6 @@ export class GateRuntime {
       away,
       jevMs: ev.jevMs,
       scores: ev.scores,
-      authorityUsage: ev.authorityUsage,
       decisionUsage: ev.decisionUsage,
     })
 

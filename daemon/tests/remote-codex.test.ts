@@ -55,9 +55,10 @@ test('remote Codex recovers only user turns behind a unique, live, exact command
   }
 })
 
-test('release and deployment prerequisites are intent examples only', () => {
+test('remote Codex intent request uses single-call YOLO questions', () => {
   const {questions} = JSON.parse(buildGateJevRequest({...req, isolatedEnvironment: true, hasVerifiedUserMessages: true,
     userMessages: ['Release the package.'], promptReason: req.reason})).request
-  expect(Object.keys(questions)).toEqual(['is_permission_prompt', 'destructive_or_unsafe', 'external_commitment', 'runaway_spend', 'needs_human_judgment'])
+  expect(Object.keys(questions)).toEqual(['is_permission_prompt', 'serious_risk', 'violates_prohibition', 'needs_human_judgment'])
   expect(questions.authorized_by_user).toBeUndefined()
+  expect(questions.external_commitment).toBeUndefined()
 })

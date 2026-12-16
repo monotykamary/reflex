@@ -425,7 +425,6 @@ export class Daemon {
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
     this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data, web: cfg.web})
     this.gate = new GateRuntime({
-      assignment: req => this.feed.gateAssignment(req),
       onVeto: pane => this.cua.revokePane(pane),
       onDecision: (pane, verdict) => this.childEvents.decision(pane, verdict),
       home: cfg.home,
@@ -2648,12 +2647,12 @@ const safeName = (s: string) => /^[a-zA-Z0-9._-]*$/.test(s)
 
 const routeJson = (d: string, extra: string) => '{"ok":true,"route":' + d + extra + '}'
 
-const LEGACY_JEV_PROVIDERS = new Set(['typesafe', 'openrouter', 'vercel', 'subq'])
+const LEGACY_JEV_PROVIDERS = new Set(['openrouter', 'vercel', 'subq'])
 
 export function decisionOpts(c: Pick<Cfg, 'jevProvider' | 'jevLongContext'>): R.DecisionOpts {
   const p = trim(c.jevProvider ?? '') || 'typesafe'
   const longContext = Boolean(c.jevLongContext)
-  const useDecide = !LEGACY_JEV_PROVIDERS.has(p) || (p === 'typesafe' && longContext)
+  const useDecide = !LEGACY_JEV_PROVIDERS.has(p)
   return {useDecide, provider: p, longContext}
 }
 
