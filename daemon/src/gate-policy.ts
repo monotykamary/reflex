@@ -82,7 +82,11 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
       conflict: (i.pWorkflowConflict ?? 0) > WORKFLOW_MAX_BP,
       underCap: i.rejectCount < MAX_REJECTS_PER_TURN,
       repeated: i.sameCmdRejected,
-      safeScope: !usesVerifiedIntent(i.mode, i.hasVerifiedIntent) || intentOk,
+      // A very likely routine command can be returned for correction even
+      // when the model also counted routing as high stakes. External effects
+      // have pHarmless zeroed by the evaluator. This never grants permission.
+      safeScope: !usesVerifiedIntent(i.mode, i.hasVerifiedIntent) || intentOk ||
+        (i.pHarmless >= 9000 && i.pHighStakes < 9000),
     })
     return next.approve ? 'approve' : next.redirect ? 'redirect' : 'ask'
   }
