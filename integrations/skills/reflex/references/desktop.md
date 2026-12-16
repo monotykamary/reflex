@@ -6,8 +6,8 @@ for a separate Linux GUI when the user wants an isolated lane. Select
 Keep the same `--on` and unique `--session NAME` across calls.
 
 Start with `reflex cua --on MACHINE --session NAME request --observe` for screen
-reads, or omit `--observe` for control. Tell the user which desktop and access
-to review in Desktops. Wait for active status. Request `--existing-profile`
+reads, or omit `--observe` for control. Local and linked Mac requests activate immediately. Check the returned state.
+If pending, tell the user which desktop and access to review in Desktops and wait for active status. Request `--existing-profile`
 only when authorized to use a signed-in Chromium profile. Release before
 changing scope. Never approve your own request.
 

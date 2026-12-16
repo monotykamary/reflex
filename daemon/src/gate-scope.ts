@@ -43,9 +43,23 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
     const include = brief.match(/^Read [`"']?([\w./-]+)[`"']? first\b/im)?.[1]
     const text = brief + (include === common || include === 'COMMON.md' ? '\n' + await read(common) : '')
     const facts: string[] = []
-    if (/\b(?:open|create|submit) (?:a )?draft (?:PR|pull request)\b/i.test(text) &&
-        !/\b(?:no|never|not|except|unless|avoid|without|don.t)\b[^.\n]{0,90}\b(?:open|create|submit|draft)\b/i.test(text))
+    // A deliverable may be a list item rather than an imperative. Keep only
+    // the outcome and a literal repository identifier, never arbitrary prose.
+    const draft = /(?:\b(?:open|create|submit) (?:a |one )?|^\s*(?:[-*] |\d+[.)] )?(?:one |a )?)draft (?:PR|pull request)\b(?: per (?:ticket|issue|task))?(?: (?:in|for) `?([\w.-]{1,100}\/[\w.-]{1,100}))?/im.exec(text)
+    // Account for scoped exclusions separately from a blanket prohibition.
+    const blocked: string[] = []
+    const restrictions = text
+      .replace(/((?:`[\w./-]{1,100}`(?:,? (?:and |or )?)?)+)\s*(?:is|are) frozen[:., ]+never push there\b/gi, (_, names: string) => {
+        blocked.push(...Array.from(names.matchAll(/`([\w./-]+)`/g), m => m[1]!))
+        return ''
+      })
+      .replace(/\((?:and|or) [\w.-]+\/[\w.-]+ only if [\w -]+\)/gi, '')
+    const limit = /\b(?:no|never|not|except|unless|avoid|without|don.t|only if|if approved|wait for|before approval)\b[^.;\n]{0,90}\b(?:open|create|submit|draft|push|publish)\b|\b(?:draft (?:PR|pull request)|push)\b[^.;\n]{0,90}\b(?:only if|unless|requires? approval|after approval)\b/i
+    if (draft && !limit.test(restrictions) && blocked.length <= 12) {
       facts.push('Draft PR requested for assigned task only')
+      if (draft[1]) facts.push('Assigned repository: ' + draft[1])
+    }
+    if (blocked.length && blocked.length <= 12) facts.push('Never push to ' + blocked.join(' or '))
     if (/\bnever merge\b/i.test(text)) facts.push('No merge')
     if (/\bnever push to (?:main|master)\b/i.test(text)) facts.push('No push to shared branches')
     if (/\bnever deploy\b/i.test(text)) facts.push('No deploy')

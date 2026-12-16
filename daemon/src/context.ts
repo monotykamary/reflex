@@ -123,13 +123,15 @@ function clipTail(s: string, n: number): string {
   return '…' + slice.trimStart()
 }
 
-const CLAUDE_COMPACTION_RE = /This session is being continued from a previous conversation/i
+// Claude writes generated summaries as user rows. They cannot establish
+// permission or supersede the actual assignment, even after a tail scan.
+const CLAUDE_COMPACTION_RE = /^(?:<artifact-content-authored-by-others\s*\/>\s*)?(?:The summarized conversation included Artifact content[^\n]*\s*)?This session is being continued from a previous conversation\b/i
 
 function dedupeRecent(xs: string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < xs.length; i++) {
     const raw = xs[i]!
-    const budget = out.length === 0 || CLAUDE_COMPACTION_RE.test(raw) ? MAX_OPENING_MSG_CHARS : MAX_MSG_CHARS
+    const budget = out.length === 0 ? MAX_OPENING_MSG_CHARS : MAX_MSG_CHARS
     const t = clip(raw, budget)
     if (!t || REFLEX_STEER_RE.test(t)) continue
     if (out.length > 0 && out[out.length - 1] === t) continue
@@ -757,22 +759,13 @@ const CLAUDE_SYNTHETIC_USER_RE =
   /^(?:<task-notification>[\s\S]*<\/task-notification>|\[Request interrupted by user[^\]]*\]|<local-command-caveat>[\s\S]*<\/local-command-caveat>|<local-command-stdout>[\s\S]*<\/local-command-stdout>|<command-name>[\s\S]*<\/command-name>(?:\s*<command-message>[\s\S]*?<\/command-message>)?(?:\s*<command-args>[\s\S]*?<\/command-args>)?)$/i
 
 function normalizeClaudeUserText(raw: string): string | null {
-  let t = raw.trim()
-  if (!t || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t)) return null
-  if (CLAUDE_COMPACTION_RE.test(t)) {
-    // Strip boilerplate compaction preamble & system-reminder tags so the actual
-    // Primary Request / User Intent summary sits right at the start of the budget.
-    t = t
-      .replace(/^<artifact-content-authored-by-others\s*\/>\s*/i, '')
-      .replace(/^The summarized conversation included Artifact content[^\n]*\n?/i, '')
-      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/gi, '')
-      .trim()
-  }
-  return t || null
+  const t = raw.trim()
+  if (!t || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t) || CLAUDE_COMPACTION_RE.test(t)) return null
+  return t
 }
 
 function claudeUserText(row: Record<string, unknown>): string | string[] | null {
-  if (row.isSidechain === true || row.isMeta === true || row.type !== 'user') return null
+  if (row.isSidechain === true || row.isCompactSummary === true || row.isMeta === true || row.type !== 'user') return null
   const msg = row.message as Record<string, unknown> | undefined
   if (!msg || typeof msg !== 'object' || msg.role !== 'user') return null
   const content = msg.content
@@ -823,13 +816,11 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
             }
           }
         }
-      } else if (row.isMeta !== true) {
+      } else if (row.isMeta !== true && row.isCompactSummary !== true) {
         const txt = normalizeClaudeUserText(claudeMessageText(content))
         if (txt) {
-          if (!CLAUDE_COMPACTION_RE.test(txt)) {
-            proposalBeforeLastUser = lastAssistantText
-            lastExplicitUserMessage = txt
-          }
+          proposalBeforeLastUser = lastAssistantText
+          lastExplicitUserMessage = txt
           users.push(txt)
         }
       }
@@ -1561,7 +1552,7 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
   if (normQ.lastUserInput && normQ.lastUserInput.trim()) {
     const unwrapped = (extractTag(normQ.lastUserInput, 'USER_REQUEST') ?? normQ.lastUserInput).trim()
-    if (unwrapped) {
+    if (unwrapped && !(normQ.kind === 'claude' && CLAUDE_COMPACTION_RE.test(unwrapped))) {
       const clipped = clip(unwrapped, MAX_MSG_CHARS)
       const lastExplicitClipped = ctx.lastExplicitUserMessage ? clip(ctx.lastExplicitUserMessage, MAX_MSG_CHARS) : ''
       const alreadyInHistory = !lastExplicitClipped && existingSet.has(clipped) && !isShortAffirmative(unwrapped)

@@ -25,7 +25,8 @@ function fixture(driver: Driver, allowed = () => true) {
   return {broker, events}
 }
 
-test('explicit per-controller approval, expiry, guard and handoff', async () => {
+test('sandbox access to another desktop still requires review', async () => {
+  const req = {op: 'call', tool: 'list_windows', args: {}, machine, owner: 'a', pane: '1', origin: 'lane-test'}
   let closed = 0, allowed = true
   const calls: unknown[] = []
   const {broker: b, events} = fixture({call: async (...args) => { calls.push(args); return {ok: true} }, close: () => closed++}, () => allowed)
@@ -63,13 +64,40 @@ test('explicit per-controller approval, expiry, guard and handoff', async () => 
   b.close()
 })
 
+test('trusted desktop routes start immediately, including explicit profile requests', async () => {
+  for (const origin of ['here', 'peer', '.', machine]) {
+    let calls = 0
+    const {broker, events} = fixture({call: async () => { calls++; return {ok: true} }, close() {}})
+    const access = {...req, origin, op: 'request', existingProfile: true}
+    expect((await broker.request(access)).ok).toBeTrue()
+    const lease = broker.status(machine)!
+    expect(lease.state).toBe('active')
+    expect(lease.existingProfile).toBeTrue()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toEqual([lease.controller.split(' · ')[0], machine, 'request --existing-profile', 'approve'])
+    expect((await broker.request({...req, origin, owner: 'other'})).ok).toBeFalse()
+    expect((await broker.request({...req, origin})).ok).toBeTrue()
+    expect(broker.control(machine, lease.id, 'pause').ok).toBeTrue()
+    expect((await broker.request(access)).result).toMatchObject({state: 'paused'})
+    expect((await broker.request({...req, origin})).ok).toBeFalse()
+    expect(calls).toBe(1)
+    expect(broker.control(machine, lease.id, 'stop').ok).toBeTrue()
+    expect(broker.status(machine)).toBeUndefined()
+    expect((await broker.request(access)).ok).toBeFalse()
+    broker.close()
+  }
+  const {broker} = fixture({call: async () => ({ok: true}), close() {}}, () => false)
+  expect((await broker.request({...req, op: 'request', existingProfile: true})).ok).toBeFalse()
+  expect(broker.status(machine)).toBeUndefined()
+  broker.close()
+})
+
 test('observation never grants input, scripts, or profile access', async () => {
   const {broker} = fixture({call: async () => ({ok: true}), close() {}})
   const read = {...req, op: 'request', observe: true}
   expect((await broker.request({...read, existingProfile: true})).ok).toBeFalse()
   await broker.request(read)
-  const id = broker.status(machine)!.id
-  expect(broker.control(machine, id, 'approve').ok).toBeTrue()
+  expect(broker.status(machine)?.state).toBe('active')
   expect((await broker.request(req)).ok).toBeTrue()
   for (const tool of ['run_script', 'run_steps', 'launch_app', 'click', 'browser_navigate']) {
     expect((await broker.request({...req, tool})).ok).toBeFalse()
@@ -77,14 +105,16 @@ test('observation never grants input, scripts, or profile access', async () => {
   expect((await broker.request({...read, observe: false})).ok).toBeFalse()
   broker.expire(Date.now() + 301000)
   expect(broker.status(machine)).toBeUndefined()
+  expect((await broker.request({...req, tool: 'launch_app'})).ok).toBeFalse()
+  expect((await broker.request(read)).ok).toBeTrue()
+  expect(broker.status(machine)?.observe).toBeTrue()
   broker.close()
 })
 
 test('veto during an action closes driver and discards late responses', async () => {
   let finish!: () => void
   const {broker: b} = fixture({call: () => new Promise(resolve => { finish = () => resolve({ok: true}) }), close: () => finish()})
-  await b.request(req)
-  b.control(machine, b.status(machine)!.id, 'approve')
+  await b.request({...req, op: 'request'})
   const result = b.request(req)
   expect((await b.request(req)).ok).toBeFalse()
   b.revokePane('1')
@@ -115,8 +145,7 @@ test.skipIf(!process.env.REFLEX_TEST_CUA)('private CLI through broker to real X1
     expect(JSON.stringify(health.probe)).toContain('42')
     expect(b.status(machine)).toBeUndefined()
     await Bun.sleep(300)
-    const {id} = await cli('request')
-    expect(b.control(machine, id, 'approve').ok).toBeTrue()
+    expect((await cli('request')).state).toBe('active')
     expect((await cli('permissions')).x11).toBeTrue()
     const win = (await cli('windows')).windows[0]
     expect(win.app_name).toBe('XTerm')
@@ -196,7 +225,7 @@ test('a bus claim carries only metadata and routes to the correct desktop', asyn
       renameSync(out, join(bus, 'taken', file!))
       const relay = Bun.spawn(['sh', script, '_cuaBus', '.', JSON.parse(msg).id], {env: {...env, REFLEX_DATA: data}})
       expect(await relay.exited).toBe(0)
-      expect(await new Response(cli.stderr).text()).toContain('pending')
+      expect(await new Response(cli.stderr).text()).toContain('Snapshot an exact window first')
       expect(broker.status(machine)?.tool).toBe('type_text')
       expect(readdirSync(join(bus, 'alive'))).toHaveLength(0)
     } finally { if (cli.exitCode === null) cli.kill() }

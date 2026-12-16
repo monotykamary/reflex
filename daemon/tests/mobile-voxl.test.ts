@@ -466,7 +466,7 @@ process.on('SIGTERM', () => {
       expect(csrfPost.status).toBe(403)
 
       const machine = 'this-mac'
-      const pending = await d.cua.request({op: 'request', machine, owner: 'smoke', existingProfile: true})
+      const pending = await d.cua.request({op: 'request', machine, owner: 'smoke', origin: 'lane-test', existingProfile: true})
       expect(pending.ok).toBeTrue()
       const id = d.cua.status(machine)!.id
       const control = (headers: Record<string,string>, action = 'approve') => fetch(base + '/api/desktops/control', {

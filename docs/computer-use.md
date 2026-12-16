@@ -9,7 +9,6 @@ Run these commands in the same terminal. Set a stable, unique session name when 
 ```sh
 reflex cua ls
 reflex cua --on workbench --session review request --observe
-# In Reflex Desktops, review the machine and controller, then choose Allow viewing.
 reflex cua --on workbench --session review status
 reflex cua --on workbench --session review windows
 reflex cua --on workbench --session review screenshot --out desktop.png
@@ -23,7 +22,6 @@ Screenshots are written on the caller's machine. Use a new filename each time. O
 ```sh
 reflex lane new checkout --desktop --repo .
 reflex cua --on lane-checkout --session checkout request
-# After Allow control in Desktops
 reflex cua --on lane-checkout --session checkout windows
 reflex cua --on lane-checkout --session checkout snapshot --app Chromium
 reflex cua --on lane-checkout --session checkout handoff
@@ -35,10 +33,10 @@ The lane uses a fresh Instabox default image with an X11 desktop, skips source-m
 
 ## Control and supervision
 
-- A request appears in Feed and Desktops. Check the source, session and target before approving. Pending requests expire after two minutes. An approved or paused session expires after five minutes without activity. Status checks do not keep it alive.
-- Each broker allows one controller and one operation at a time per desktop. An action attempted before approval creates a pending request. Reflex never replays it. Run it again after approval.
-- The Mac menu-bar indicator opens Desktops. The phone and Mac show the current or last operation. **Take over** pauses the controller and opens the stream. **Resume** permits fresh calls. **Stop** ends access. The CLI can surrender control with `handoff` or `release`. Stopping a stream alone does not end automation. Starting a read-only stream revokes full control.
-- Full control permits actions across apps, including typing, launching apps and running driver scripts. Treat it as access to everything reachable from the desktop. The optional `request --existing-profile` asks for the driver's additional signed-in Chromium profile grant, visibly marked in Desktops. Ordinary control can still interact with visible browser windows. Release before changing permissions.
+- Reflex starts control immediately for local clients and linked Mac peers. A sandbox can use its own desktop. A request relayed from a sandbox to a different desktop still goes to Feed and Desktops for review. Pending requests expire after two minutes. Reflex never replays a pending action.
+- The first driver call without a session starts full control by default. Request `--observe` first for read-only access. Each desktop allows one controller and one operation at a time. Active and paused sessions expire after five minutes of inactivity. Status checks do not extend them.
+- The Mac menu-bar indicator opens Desktops. The phone and Mac show the current or last operation. **Take over** pauses the controller and opens the stream. **Resume** permits fresh calls. **Stop** ends access and blocks the stopped controller from immediately reconnecting. The CLI can surrender control with `handoff` or `release`. Stopping a stream alone does not end automation. Starting a read-only stream revokes full control.
+- Full control permits actions across apps, including typing, launching apps and running driver scripts. Treat it as access to everything reachable from the desktop. The optional `request --existing-profile` enables signed-in Chromium access on trusted routes without a second prompt, visibly marked in Desktops. Ordinary control can still interact with visible browser windows. Release before changing permissions.
 - Switching controllers, takeover and permission vetoes invalidate the active worker. Actions already delivered can take effect. After a disconnect or interruption, inspect the desktop before retrying. A remote interruption depends on the transport reaching the worker.
 - Use one session per agent. By default the CLI uses HC_TERMINAL_ID, REFLEX_SESSION_ID or the parent process ID. Labels and pane IDs coordinate agents sharing an OS account. They do not isolate mutually untrusted processes on that account. Only give trusted users the authenticated Reflex dashboard or access to a machine's local account.
 
@@ -48,20 +46,20 @@ Run `reflex cua --help` for syntax. All commands accept `--on MACHINE` and `--se
 
 | Command | Use |
 | --- | --- |
-| `ls`, `status`, `permissions` | Discover desktops, check the current session, or inspect driver permissions after approval. |
+| `ls`, `status`, `permissions` | Discover desktops, check the current session, or inspect driver permissions during a session. |
 | `apps`, `windows [--app NAME]` | Find a target. An app substring must match one window for a snapshot. |
 | `snapshot --pid PID --window ID [--query TEXT]` | Read a window and remember that exact target. Accessibility coverage varies, especially on Linux without AT-SPI. |
 | `click TOKEN`, `type -`, `key cmd+l` | Use a fresh element token, read text from stdin, or send a shortcut. Use `ctrl+l` on Linux. |
 | `screenshot --out PATH` | Save a private PNG. Add a window target to limit the capture. |
 | `call TOOL JSON`, `run FILE`, `script FILE` | Call an allowed driver operation, execute JSON action steps or run a driver JavaScript function body. Use `-` for stdin. |
 
-For example, after control is approved, run `printf '%s' 'return (await cua.listWindows()).length' | reflex cua script -`. Use a batch for known actions and a script for branching. Keep private input out of shell history, terminal logs and command arguments. The broker limits requests to 128 KiB and replies to 16 MiB.
+For example, with control active, run `printf '%s' 'return (await cua.listWindows()).length' | reflex cua script -`. Use a batch for known actions and a script for branching. Keep private input out of shell history, terminal logs and command arguments. The broker limits requests to 128 KiB and replies to 16 MiB.
 
 ## Deployment and privacy
 
 The signed Mac app bundles Cua Driver 0.73.7. The build downloads the universal archive and verifies its SHA-256 checksum. The app launches the server directly on demand, with a private socket, standard permissions and telemetry disabled. No standalone driver installation, MCP configuration or new public listener is needed. Grant **Reflex** Accessibility and Screen Recording in macOS Privacy & Security, then relaunch Reflex if grants changed. The embedded driver suppresses automatic permission prompts. The app's grants are separate from any standalone driver grants.
 
-Local CLI requests use a user-only Unix socket. On a moved session the Reflex mailbox routes through its supervising Mac. The default target is the calling machine. Use `--on here` for that supervising Mac. A remote Mac needs the updated app in /Applications and its own approval on the first operation. Update the CLI on existing sandboxes with `reflex skill install --on NAME`. Instabox uses the existing SSH route and a private worker. First use fetches a checksum-verified Linux binary into ~/.local/share/reflex/cua. Python 3.8+ and curl are required.
+Local CLI requests use a user-only Unix socket. On a moved session the Reflex mailbox routes through its supervising Mac. The default target is the calling machine. Use `--on here` for that supervising Mac. A remote Mac needs the updated app in /Applications and macOS Accessibility and Screen Recording permissions. Update the CLI on existing sandboxes with `reflex skill install --on NAME`. Instabox uses the existing SSH route and a private worker. First use fetches a checksum-verified Linux binary into ~/.local/share/reflex/cua. Python 3.8+ and curl are required.
 
 The broker logs machine and tool names to Permission Guard. It omits arguments, screens and typed text. Mailbox requests and responses can briefly exist in private files on the calling machine. The CLI, terminal, model provider, remote host, desktop apps and any saved screenshots remain part of your trust boundary. Running an agent on a hosted box still uses that provider's infrastructure. Reflex adds no hosted desktop service.
 
@@ -73,13 +71,12 @@ Bun is required on the calling machine. Reflex ships the type checker, ES librar
 reflex cua doctor
 reflex cua check workflow/examples/windows.ts
 reflex cua prove workflow/examples/review.ts --model workflow/examples/guard.ts
-# After approving desktop control
 reflex cua --on workbench script workflow/examples/review.ts --model workflow/examples/guard.ts
 reflex cua --on workbench script --host workflow/examples/host.ts
 ```
 
 - The default runtime is the driver's QuickJS sandbox. Write an async function body with `cua` in scope or a module that exports a default function accepting `cua: Cua`. Static imports are bundled on the caller. Use pure JS dependencies that fit the 64 KiB script limit and 32 MiB heap. Return JSON. The driver limits actions to 100 calls in 30 seconds by default. Set `--max-calls` up to 500 and `--timeout-ms` up to 120000.
-- For trusted orchestration, `--host` runs the module in Bun on the caller. Its `HostCua` client provides `call(tool, args, machine?)`, `status(machine?)` and `handoff(machine?)`. Each requested desktop needs its own approval. The budget counts client calls. The host process allowance includes 30 seconds for compilation. Host code has the full privileges of the caller and can act outside this client. Only use trusted workflows and dependencies.
+- For trusted orchestration, `--host` runs the module in Bun on the caller. Its `HostCua` client provides `call(tool, args, machine?)`, `status(machine?)` and `handoff(machine?)`. Each desktop has a separate session. The budget counts client calls. The host process allowance includes 30 seconds for compilation. Host code has the full privileges of the caller and can act outside this client. Only use trusted workflows and dependencies.
 - Both `check` and `prove` typecheck and bundle without running the workflow. They return the bundle hash and kernel-checked laws. Without a model these cover only Reflex's approval, observation and budget decision. No proof is claimed for arbitrary TypeScript, the behavior of applications, or the correspondence of observed inputs to the real world.
 - **A model runs locally even during checking.** Explicitly supply a trusted model with `--model`. Its default factory receives the bundled gdp-wired API. Return `{decision, laws}` for a fun or `{rule, laws, stepLaws}` for a state machine. The workflow imports `decide` or `init` and `step` from `reflex:policy`. Reflex refuses an absent import, missing proofs, unchecked laws or proofs requiring reachability assumptions. The generated implementation of that model is included in the bundle. Review how the workflow uses it. Merely importing a policy cannot enforce a call site.
-- `script` repeats the checks before dispatch. A workflow with its own model must supply the same model path again. The permission broker independently enforces live approval and vetoes. Use `doctor` locally on each Mac or `--on workbench doctor` to run a fixed permission check and arithmetic probe on an idle desktop.
+- `script` repeats the checks before dispatch. A workflow with its own model must supply the same model path again. The permission broker independently enforces active sessions and vetoes. Use `doctor` locally on each Mac or `--on workbench doctor` to run a fixed permission check and arithmetic probe on an idle desktop.

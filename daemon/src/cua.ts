@@ -170,7 +170,7 @@ export function openDriver(machine: DesktopMachine, id: string, home: string, sc
     call: async (tool, args) => {
       if (profile || observe) {
         const approval = await send('request')
-        if (!approval.ok || (approval.result as Args)?.state !== 'active') return fail('Approve the access request on the target Mac first.')
+        if (!approval.ok || (approval.result as Args)?.state !== 'active') return fail('Desktop access is unavailable or paused on the target Mac.')
       }
       if (closed) return fail('Controller revoked')
       return send('call', tool, args)
@@ -203,6 +203,9 @@ interface Host {
 }
 
 export class CuaBroker {
+  // Stop must also stop a peer whose supervisor keeps sending calls.
+  private stopped = new Map<string, string>()
+  private expired = new Map<string, string>()
   private diagnostics = new Map<string, Driver>()
   private leases = new Map<string, Lease>()
   private server?: Server
@@ -257,7 +260,10 @@ export class CuaBroker {
     this.expire()
     const lease = this.leases.get(machine)
     if (!lease || lease.id !== id) return fail('Desktop request expired. Refresh Desktops.')
-    if (action === 'stop') this.revoke(machine)
+    if (action === 'stop') {
+      this.stopped.set(machine, JSON.stringify([lease.origin, lease.pane, lease.owner]))
+      this.revoke(machine)
+    }
     else if (action === 'pause' && lease.state === 'active') this.revoke(machine, true)
     else if ((action === 'approve' && lease.state === 'pending') || (action === 'resume' && lease.state === 'paused')) {
       if (!this.host.allowed(lease.pane, machine, lease.observe)) return fail('Permission Guard or a read-only desktop blocks control')
@@ -271,7 +277,10 @@ export class CuaBroker {
 
   expire(now = Date.now()) {
     for (const [machine, lease] of this.leases) {
-      if (now - lease.last > (lease.state === 'pending' ? 120_000 : 300_000)) this.revoke(machine)
+      if (now - lease.last > (lease.state === 'pending' ? 120_000 : 300_000)) {
+        this.expired.set(machine, JSON.stringify([lease.origin, lease.pane, lease.owner]))
+        this.revoke(machine)
+      }
     }
   }
 
@@ -341,15 +350,28 @@ export class CuaBroker {
       return fail('Desktop changed. Request fresh access.')
     }
     if (!lease) {
+      const controller = JSON.stringify([origin, source, owner])
+      if (this.expired.get(machine) === controller && op !== 'request') return fail('Desktop session expired. Request fresh access.')
+      if (this.stopped.get(machine) === controller) return fail('Desktop session stopped. Start a new session.')
+      // Local and peer calls arrive over the user-only socket. The mailbox
+      // relay sets origin itself. A sandbox may use its own desktop, but
+      // moving from it to another machine still needs the supervisor.
+      const trusted = origin === 'here' || origin === 'peer' || origin === '.' ||
+        origin === machine || machines.some(m => m.id === origin && m.online && m.os === 'macos')
       lease = {
         id: randomUUID(), observe, existingProfile: op === 'request' && raw.existingProfile === true,
-        origin, pane: source, owner, tool: name, target: destination.target, state: 'pending', last: Date.now(), busy: false,
+        origin, pane: source, owner, tool: name, target: destination.target, state: trusted ? 'active' : 'pending', last: Date.now(), busy: false,
       }
+      if (this.expired.get(machine) === controller) this.expired.delete(machine)
       this.leases.set(machine, lease)
       this.indicator(lease)
-      this.host.audit(source, machine, name, 'ask')
-      const access = observe ? 'Screen observation' : lease.existingProfile ? 'Desktop control with signed-in Chromium profile' : 'Desktop control'
-      this.host.notify(source, machine, access + ' requested. Review the controller in Desktops.')
+      if (trusted) {
+        this.host.audit(source, machine, lease.existingProfile ? 'request --existing-profile' : observe ? 'request --observe' : 'request', 'approve')
+      } else {
+        this.host.audit(source, machine, name, 'ask')
+        const access = observe ? 'Screen observation' : lease.existingProfile ? 'Desktop control with signed-in Chromium profile' : 'Desktop control'
+        this.host.notify(source, machine, access + ' requested. Review the controller in Desktops.')
+      }
     }
     if (lease.owner !== owner || lease.pane !== source || lease.origin !== origin) return fail('Another controller holds this desktop')
     if (op === 'request') {

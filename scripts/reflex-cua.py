@@ -12,8 +12,8 @@
 --model executes a trusted local gdp-wired model during compilation.
 
 After a snapshot, click/type/key use that exact window unless you specify
-another one. Read from stdin with - for private text. Requests are approved
-in Reflex Desktops. A handoff pauses automation until the user resumes it.
+another one. Read from stdin with - for private text. Local and linked Mac sessions start
+automatically. Review pending requests in Desktops. A handoff pauses automation until the user resumes it.
 """
 import argparse
 import base64
