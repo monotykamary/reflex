@@ -24,6 +24,7 @@ import {
   evaluateGate,
   hasPermissionRegion,
   type GateConfig,
+  type GateAssignment,
   type GateEvaluation,
   type GateRequest,
   normalizeForPromptSig,
@@ -93,7 +94,7 @@ export type GateHost = {
   machines?: () => string[]
   remoteExec?: RemoteExec
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
-  assignment?: (req: GateRequest) => {path: string; parent: string; constraints: string[]} | undefined
+  assignment?: GateAssignment
   decisionOpts?: DecisionOpts
   press: (pane: string, key: string) => Promise<boolean>
   type: (pane: string, text: string) => Promise<boolean>

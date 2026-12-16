@@ -60,3 +60,39 @@ test('proof evidence requires matching draft query, ticket, repo, body and PR nu
     expect(await facts()).not.toContain('draft org/site#')
   } finally { rmSync(root, {recursive: true, force: true}) }
 })
+
+test('bounded retries carry the current parent conditions and matching session metrics only', async () => {
+  const {parentLimits} = await import('../src/feed-runtime.ts')
+  const {evaluateGate, DEFAULT_GATE_CONFIG} = await import('../src/gate.ts')
+  const {EMPTY_PANE_GATE} = await import('../src/gate-policy.ts')
+  const update = {...post, title: 'One probe', body: 'Pass below 2. If drift fails, one more seed. Cap: 2. No upscale.'}
+  for (const patch of [{authorSession:'different'}, {status:'resolved' as const}, {at:5}, {supersededBy:'new'},
+    {cwd:'/wrong'}, {body:'Stop work.'}, {body:'retry' + 'x'.repeat(2500)}]) {
+    expect(parentLimits([{...update,...patch},update],child,'root')).toBeUndefined()
+  }
+  const home = mkdtempSync(join(tmpdir(), 'gate-retry-'))
+  try {
+    const transcriptPath = join(home,'child.jsonl')
+    const row = (content:unknown, at=15) => JSON.stringify({type:'user', timestamp:new Date(at).toISOString(),message:{role:'user',content}})
+    const report = (file:string) => [{type:'tool_result',content:'resolution\n' + JSON.stringify({video:file, drift_pct:33.92, secret_score:123, note:'PRIVATE'})}]
+    const history = [row('Read documents/handoff/task.md and do it. Report with reflex post --for parent'),
+      row('<hc from="t1 parent">New post in the feed: one probe only.</hc>'),
+      row(report('old.mp4'),11),row(report('probe.mp4')),row([{type:'tool_result',content:'z'.repeat(530000)}])]
+    for (const newer of [false,true]) {
+      writeFileSync(transcriptPath,[...history, ...(newer ? [row('Stop here.')] : [])].join('\n'))
+      let checked = false
+      await evaluateGate({source:'hook', harness:'claude', pane:'t2',profile:'work',session:'child',cwd:home,machine:'',
+        transcriptPath,tool:'Bash',command:'runner render probe2',reason:'Second seed',truncated:false,isPermPrompt:true,hasOneTimeYes:true},
+        {...DEFAULT_GATE_CONFIG,mode:'intent'},false,EMPTY_PANE_GATE,home,async line=>{
+          const {state,questions} = JSON.parse(line).request
+          expect(state.parent_limits?.body).toBe(newer ? undefined : update.body)
+          expect(state.reported_metrics).toEqual(newer ? undefined : [{at:15,file:'probe.mp4',values:{drift_pct:33.92}}])
+          expect(line).not.toContain('PRIVATE')
+          if (!newer) expect(questions.unprompted_high_stakes.instructions).toContain('missing evidence')
+          checked = true
+          return '{}'
+        },undefined,undefined,()=>parentLimits([update],child,'root'))
+      expect(checked).toBe(true)
+    }
+  } finally { rmSync(home,{recursive:true,force:true}) }
+})

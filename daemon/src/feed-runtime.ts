@@ -192,6 +192,17 @@ type ChildContact = {
   resumedPane?: string
 }
 
+// A short feed notification may omit the retry condition or a tighter cap.
+// Only the latest direct post from the live parent can clarify those limits.
+export function parentLimits(posts: readonly FeedPost[], c: ChildContact, parentSession: string) {
+  if (!parentSession || !c.session || c.cancelled || c.finished) return
+  const p = posts.find(p => p.childPane === c.pane && p.authorPane === c.parent && p.source === 'explicit')
+  if (!p || p.authorSession !== parentSession || p.cwd !== c.cwd || p.machine || !(p.at >= Number(c.created)) ||
+      p.kind !== 'update' || p.status !== 'open' || p.supersededBy || p.replies.length ||
+      p.body.length > 2400 || p.title.length > 240 || !/\b(?:cap|limit|budget|retry|retries|one more|at most)\b/i.test(p.body)) return
+  return {parent: c.parent, limits: {at: p.at, title: p.title, body: p.body}}
+}
+
 export function parentAssignment(posts: readonly FeedPost[], c: ChildContact, parentSession: string) {
   if (!parentSession || !c.session || c.cancelled || c.finished) return
   // Newest first. Preserve bounded addenda as constraints, never as
@@ -844,10 +855,14 @@ export class FeedRuntime {
   gateAssignment(req: {pane: string; session: string; cwd: string; harness: string; profile: string}) {
     const c = this.contacts.get(req.pane)
     if (!c || !c.parent || !req.session || c.finished || c.cancelled || c.session !== req.session ||
-        c.kind !== req.harness || c.profile !== req.profile || c.cwd !== req.cwd) return
+        c.kind !== req.harness || c.profile !== req.profile) return
     const parent = this.host.agents().find(a => a.pane === c.parent)
     if (!parent?.session) return
-    return parentAssignment(this.posts, c, parent.session)
+    if (c.cwd === req.cwd) {
+      const task = parentAssignment(this.posts, c, parent.session)
+      if (task) return task
+    } else if (!c.cwd || !req.cwd.startsWith(c.cwd + '/') || req.cwd.split('/').includes('..')) return
+    return parentLimits(this.posts, c, parent.session)
   }
 
   private parentOf(pane: string) {

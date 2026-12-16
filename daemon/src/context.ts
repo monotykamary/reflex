@@ -14,7 +14,11 @@ export type PendingToolCommand = {
   reason?: string
 }
 
+export type Measurement = {at: number; file: string; values: Record<string, number>}
+
 export type SessionContext = {
+  measurements?: Measurement[]
+  feedNoticeAt?: number
   draftReceipts?: DraftReceipt[]
   // Directory recorded on the actual assignment, before later shell cd calls.
   assignmentCwd?: string
@@ -801,6 +805,37 @@ function claudeUserText(row: Record<string, unknown>): string | string[] | null 
   return normalizeClaudeUserText(claudeMessageText(content))
 }
 
+// Keep only numeric evaluation results tied to a named artifact. These can
+// explain a retry, never supply instructions, credentials or authorization.
+function collectMeasurements(row: Record<string, unknown>, out: Measurement[]) {
+  if (row.type !== 'user' || row.isSidechain || row.isMeta || typeof row.timestamp !== 'string') return
+  const at = Date.parse(row.timestamp)
+  const content = (row.message as {content?: unknown})?.content
+  if (!Number.isFinite(at) || !Array.isArray(content)) return
+  for (const part of content) {
+    if (part?.type !== 'tool_result' || part.is_error || typeof part.content !== 'string' || part.content.length > 4096) continue
+    for (const line of part.content.split('\n')) {
+      if (!line.startsWith('{') || line.length > 1024) continue
+      try {
+        const record = JSON.parse(line)
+        const file = record.file ?? record.video ?? record.image ?? record.artifact
+        if (typeof file !== 'string' || !/^[\w.-]{1,96}$/.test(file)) continue
+        const values: Record<string, number> = {}
+        for (const [key, value] of Object.entries(record)) {
+          if (typeof value === 'number' && Number.isFinite(value) && /^[a-z][a-z0-9_]{0,47}$/i.test(key) &&
+              /(?:^|_)(?:score|error|drift|accuracy|loss|quality|p\d\d|median|mean)(?:_|$)/i.test(key) &&
+              !/token|secret|password|key|credential/i.test(key)) values[key] = value
+        }
+        if (Object.keys(values).length) {
+          out.push({at, file, values})
+          out.sort((a, b) => b.at - a.at)
+          out.length = Math.min(out.length, 3)
+        }
+      } catch { /* Non-JSON output. */ }
+    }
+  }
+}
+
 async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const path =
     (q.transcriptPath && (await isExistingFile(q.transcriptPath)) ? q.transcriptPath : '') ||
@@ -817,6 +852,13 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   }
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
   const draftReceipts: DraftReceipt[] = []
+  const measurements: Measurement[] = []
+  let feedNotice: {text: string; at: number} | undefined
+  const recordNotice = (row: Record<string, unknown>, text: string) => {
+    if (!text.startsWith('<hc from="') || typeof row.timestamp !== 'string') return
+    const at = Date.parse(row.timestamp)
+    if (Number.isFinite(at) && (!feedNotice || at > feedNotice.at)) feedNotice = {text, at}
+  }
   const askCallIds = new Set<string>()
   const answered = new Set<string>()
   let lastAssistantText = ''
@@ -830,6 +872,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
       const content = msg.content
       const isToolResult = Array.isArray(content) && (content as Record<string, unknown>[]).some((p) => p?.type === 'tool_result')
       if (isToolResult) {
+        collectMeasurements(row, measurements)
         for (const p of content as Record<string, unknown>[]) {
           if (p?.type === 'tool_result') {
             if (typeof p.tool_use_id === 'string') answered.add(p.tool_use_id)
@@ -853,6 +896,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
         if (txt) {
           proposalBeforeLastUser = lastAssistantText
           lastExplicitUserMessage = txt
+          recordNotice(row, txt)
           if (!tailRead.startOffset && !users.length) recordOpening(row, txt)
           users.push(txt)
         }
@@ -873,7 +917,12 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const tailDeduped = dedupeRecent(users)
   const earlier =
     tailRead.startOffset > 0 && tailDeduped.length < MAX_USER_MESSAGES
-      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], claudeUserText, MAX_USER_MESSAGES - tailDeduped.length)
+      ? await scanEarlierUserMessages(path, tailRead.startOffset, ['"user"'], row => {
+          collectMeasurements(row, measurements)
+          const text = claudeUserText(row)
+          if (typeof text === 'string') recordNotice(row, text)
+          return text
+        }, MAX_USER_MESSAGES - tailDeduped.length)
       : []
   const opening =
     tailRead.startOffset > 0
@@ -949,6 +998,8 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    measurements,
+    feedNoticeAt: feedNotice && feedNotice.text === allUsers.at(-1) ? feedNotice.at : undefined,
     draftReceipts: draftReceipts.slice(-8),
     assignmentCwd: assignment && allUsers.at(-1) === assignment.text ? assignment.cwd : undefined,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
@@ -1611,6 +1662,8 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   return {
     userMessages: merged,
     draftReceipts: ctx.draftReceipts,
+    measurements: ctx.measurements,
+    feedNoticeAt: merged.at(-1) === ctx.userMessages.at(-1) ? ctx.feedNoticeAt : undefined,
     assignmentCwd: merged.at(-1) === ctx.userMessages.at(-1) ? ctx.assignmentCwd : undefined,
     userGlobalRules,
     precedingAssistantProposal,
