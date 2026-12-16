@@ -10,8 +10,8 @@ android {
         applicationId = "dev.reflex.phone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.1.6-control"
+        versionCode = 9
+        versionName = "1.1.7-control"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

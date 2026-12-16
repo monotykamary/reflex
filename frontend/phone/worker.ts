@@ -82,14 +82,14 @@ function post(m: FromWorker, transfer: Transferable[] = []) {
 	self.postMessage(m, transfer);
 }
 
-function connect() {
+function connect(browser = false) {
 	const sock = new WebSocket(url);
 	ws = sock;
 	sock.binaryType = 'arraybuffer';
 	sock.addEventListener('open', () => {
-		sock.send(code);
+		sock.send(browser ? 'browser:' + code : code);
 		// A pending viewer can only send its initial request until the phone joins.
-		if (code === 'qr') return;
+		if (browser || code === 'qr') return;
 		code = '';
 		send(cmd.video(wantVideo));
 		send(cmd.audio(wantAudio));
@@ -394,7 +394,7 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 			code = m.code;
 			presentToMain = m.presentToMain;
 			ctx = get2dContext(canvas);
-			connect();
+			connect(m.browser);
 			break;
 		case 'send':
 			send(m.d);

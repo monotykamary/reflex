@@ -7081,6 +7081,38 @@ test('phone relay requires same-origin auth, consumes a code once and closes bot
     socket.send(ticket)
     await rejected
   }
+  for (const method of ['qr', '87654321']) {
+    const panel = await connect('viewer')
+    const phone = await connect('source')
+    const started = next(phone)
+    let handoff
+    if (method === 'qr') {
+      const invitation = next(panel)
+      panel.send('browser:qr')
+      const {ticket} = JSON.parse(String(await invitation))
+      handoff = next(panel)
+      phone.send(ticket)
+    } else {
+      phone.send(method)
+      handoff = next(panel)
+      panel.send('browser:' + method)
+    }
+    const redirect = JSON.parse(String(await handoff))
+    expect(redirect.t).toBe('handoff')
+    expect(redirect.ticket).toMatch(/^reflex-view:[0-9a-f]{32}$/)
+    await rejectTicket('source', redirect.ticket)
+    await rejectTicket('viewer', 'browser:' + redirect.ticket)
+    const browser = await connect('viewer')
+    browser.send(redirect.ticket)
+    expect(await started).toBe('joined')
+    await rejectTicket('viewer', redirect.ticket)
+    const frame = next(browser)
+    phone.send('hello')
+    expect(await frame).toBe('hello')
+    const stopped = closed(phone)
+    browser.close()
+    await stopped
+  }
   const {screen, ticket} = await invite()
   await rejectTicket('viewer', ticket)
   const device = await connect('source')

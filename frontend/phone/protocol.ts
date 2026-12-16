@@ -53,6 +53,7 @@ export interface Hello {
 /** JSON text messages from the server. */
 export type ServerMessage =
 	| { t: 'invite'; ticket: string }
+	| { t: 'handoff'; ticket: string }
 	| Hello
 	| { t: 'ping'; s: number }
 	| { t: 'clip'; d: string }
@@ -136,7 +137,7 @@ export type FromWorker =
 
 /** Page -> worker. */
 export type ToWorker =
-	| { t: 'init'; code: string; canvas: OffscreenCanvas; url: string; presentToMain: boolean }
+	| { t: 'init'; code: string; browser?: boolean; canvas: OffscreenCanvas; url: string; presentToMain: boolean }
 	| { t: 'send'; d: string }
 	| { t: 'sendBin'; d: ArrayBuffer }
 	| { t: 'video'; on: boolean }

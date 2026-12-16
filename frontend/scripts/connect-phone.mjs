@@ -56,7 +56,7 @@ try {
     const page = await browser.newPage(options)
     page.setDefaultTimeout(6000)
     await page.route(origin + '/**', serve)
-    const paired = page.waitForRequest(origin + '/api/pair')
+    const paired = page.waitForResponse(origin + '/api/pair')
     await page.goto(url, {waitUntil: 'commit'})
     if (platform === 'Android') {
       const button = page.getByRole('button', {name: 'Continue in browser'})

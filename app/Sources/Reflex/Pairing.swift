@@ -280,14 +280,15 @@ private struct AndroidMirror: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let id: UUID
         let done: () -> Void
+        let browser = DesktopStream.prefersBrowser
         var request: Task<Void, Never>?
 
         init(id: UUID, done: @escaping () -> Void) { self.id = id; self.done = done }
 
-        func load(_ viewer: WKWebView, pin: Bool) {
+        func load(_ viewer: WKWebView, pin: Bool, handoff: String? = nil) {
             request = Task { [weak viewer] in
                 let response = await Client.local.authGrant()
-                guard !Task.isCancelled, let viewer else { return }
+                guard !Task.isCancelled, Pairing.shared.viewerID == id, let viewer else { return }
                 guard let response, response.ok, let grant = response.grant else {
                     failed(viewer)
                     return
@@ -297,7 +298,18 @@ private struct AndroidMirror: NSViewRepresentable {
                 parts.host = "127.0.0.1"
                 parts.port = Int(Settings.shared.port)
                 parts.path = "/phone.html"
-                parts.queryItems = [URLQueryItem(name: "g", value: grant), URLQueryItem(name: "method", value: pin ? "pin" : "qr")]
+                parts.queryItems = [URLQueryItem(name: "g", value: grant)]
+                if let handoff {
+                    parts.fragment = handoff
+                    guard Pairing.shared.shown, let url = parts.url, NSWorkspace.shared.open(url) else {
+                        failed(viewer)
+                        return
+                    }
+                    done()
+                    return
+                }
+                parts.queryItems?.append(URLQueryItem(name: "method", value: pin ? "pin" : "qr"))
+                if browser { parts.queryItems?.append(URLQueryItem(name: "browser", value: "1")) }
                 guard let url = parts.url else { failed(viewer); return }
                 viewer.load(URLRequest(url: url))
             }
@@ -329,6 +341,11 @@ private struct AndroidMirror: NSViewRepresentable {
             guard message.frameInfo.isMainFrame, let event = message.body as? String,
                   let viewer = message.webView, viewer.window != nil,
                   Pairing.shared.shown, Pairing.shared.viewerID == id else { return }
+            if browser, event.range(of: #"^reflex-view:[0-9a-f]{32}\z"#, options: .regularExpression) != nil {
+                detach(viewer)
+                load(viewer, pin: false, handoff: event)
+                return
+            }
             guard event == "connected" else {
                 if Pairing.shared.phase != .pin { Pairing.shared.viewerEvent(event) }
                 return

@@ -291,11 +291,22 @@ final class TailnetState: ObservableObject {
 ///   URL (zero SSH tunnel, zero hairpinning through this Mac).
 @MainActor
 enum DesktopStream {
+    static let browserKey = "openStreamsInBrowser"
+    static var prefersBrowser: Bool { UserDefaults.standard.bool(forKey: browserKey) }
+
     static func open(_ machine: String = "this-mac", title: String? = nil) {
-        openInBrowser(machine)
+        launch(machine, title: title, browser: prefersBrowser)
     }
 
     static func openInBrowser(_ machine: String = "this-mac") {
+        launch(machine, title: nil, browser: true)
+    }
+
+    private static func launch(_ machine: String, title: String?, browser: Bool) {
+        func present(_ url: URL) {
+            if browser { NSWorkspace.shared.open(url) }
+            else { DesktopStreamWindowController.open(machine: machine, title: title, url: url) }
+        }
         AppDelegate.current?.dismissOverlays()
         let encoded = machine.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machine
         let port = Settings.shared.port
@@ -304,11 +315,11 @@ enum DesktopStream {
             defer { DesktopsModel.shared.launching.remove(machine) }
             if let res = await Client.local.desktopLaunch(machine),
                res.ok, let raw = res.url, let url = URL(string: raw) {
-                NSWorkspace.shared.open(url)
+                present(url)
                 return
             }
             if let fallback = await resolveLocalFallbackURL(path: "/desktop/\(encoded)/", port: port) {
-                NSWorkspace.shared.open(fallback)
+                present(fallback)
             }
         }
     }

@@ -1800,6 +1800,14 @@
     const tools = document.getElementById('tools')
     if (!tools) return
     const fsBtn = document.getElementById('fs-btn')
+    if (nativeHost && fsBtn && !fsBtn.dataset.reflexFullscreen) {
+      fsBtn.dataset.reflexFullscreen = 'true'
+      fsBtn.addEventListener('click', event => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        window.webkit.messageHandlers.reflexNative.postMessage({action: 'toggleFullscreen'})
+      }, true)
+    }
     const filesBtn = document.getElementById('files-btn')
     const insertTool = (el) => {
       if (fsBtn && typeof tools.insertBefore === 'function' && fsBtn.parentNode === tools) {

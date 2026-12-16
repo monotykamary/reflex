@@ -13,6 +13,10 @@ The APK includes the mobile workspace, screen sharing, playback audio and remote
 5. Move the pointer to the top edge to reveal the floating controls. If you chose **Include app audio** on the phone, click the speaker to listen. Click again to mute. The green speaker means audio is on. Android 1.1.2 and later pause playback capture while muted. Earlier versions mute only in the viewer.
 6. To finish, click **Disconnect**, choose **Stop sharing** in the phone menu or use the Android sharing notification. Turning off the screen also stops the session. Start a new share to reconnect.
 
+On the Mac, machine streams and Android mirrors open in their own windows by default. Use the green window button or the viewer’s fullscreen control. To use the default browser for both, enable **Settings → Phone → Stream Windows → Open in browser** before connecting. The browser has 30 seconds to pick up an Android share.
+
+Android 1.1.7 remembers the audio and control switches separately for each Mac after you approve capture. Both start off for a new Mac. You can change them before each share. Android still asks for screen capture permission, and Reflex confirms remote control separately.
+
 ## View a machine in fullscreen
 
 Open Desktops and start a Mac or Linux desktop stream. Tap **Toggle fullscreen** in the streaming controls. Swipe from a screen edge to reveal the system controls. Use Android Back to return to the same stream without disconnecting.

@@ -81,7 +81,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp grok default holder refresh keys token keychain"
-        case .phone: return "remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
+        case .phone: return "browser window android mirror remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
         case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream instabox boat sandbox cli update"
         case .about: return "version"
         }
@@ -1588,6 +1588,7 @@ private struct MachineActions: View {
 // MARK: - Phone
 
 private struct PhonePane: View {
+    @AppStorage(DesktopStream.browserKey) private var openInBrowser = false
     @ObservedObject var s = Settings.shared
     @ObservedObject var tailnet = TailnetState.shared
     @ObservedObject var o = Onboarding.shared
@@ -1662,6 +1663,11 @@ private struct PhonePane: View {
                 }
             }
             .onAppear { tailnet.refresh(); o.refresh(); o.askLatest() }
+            Section("Stream Windows") {
+                Toggle(isOn: $openInBrowser) {
+                    RowLabel("Open in browser", "Open machine streams and Android mirrors in your default browser. When off, each stream opens in its own Reflex window.")
+                }
+            }
             Section("Desktop Streaming & Audio") {
                 CheckRow(ok: Onboarding.shared.voxlInstalled, title: "voxl installed",
                          detail: Onboarding.shared.voxlInstalled ? Onboarding.shared.voxlDetail : Onboarding.shared.installDetail(.voxl),

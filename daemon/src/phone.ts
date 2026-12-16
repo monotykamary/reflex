@@ -8,7 +8,7 @@ type Peer = {
   getBufferedAmount(): number
 }
 
-type Link = {role: PhoneRole; timer?: ReturnType<typeof setTimeout>; code?: string; peer?: Peer}
+type Link = {role: PhoneRole; browser?: boolean; timer?: ReturnType<typeof setTimeout>; code?: string; peer?: Peer}
 
 export class PhoneRelay {
   private links = new Map<Peer, Link>()
@@ -50,6 +50,15 @@ export class PhoneRelay {
       return
     }
     if (link.code || typeof data !== 'string') return this.end(ws)
+    if (link.role === 'viewer' && /^reflex-view:[0-9a-f]{32}$/.test(data)) {
+      const phone = this.waiting.get(data)
+      if (!phone) return this.end(ws)
+      return this.join(phone, ws, data)
+    }
+    if (link.role === 'viewer' && /^browser:(qr|[0-9]{8})$/.test(data)) {
+      link.browser = true
+      data = data.slice('browser:'.length)
+    }
     if (link.role === 'viewer' && data === 'qr') {
       const ticket = 'reflex-mirror:' + crypto.randomUUID().replaceAll('-', '')
       this.wait(ws, link, ticket)
@@ -77,15 +86,26 @@ export class PhoneRelay {
     this.join(phone, ws, data)
   }
 
-  private wait(ws: Peer, link: Link, code: string) {
+  private wait(ws: Peer, link: Link, code: string, ttl = 120000) {
     clearTimeout(link.timer)
     link.code = code
     this.waiting.set(code, ws)
-    link.timer = setTimeout(() => this.end(ws), 120000)
+    link.timer = setTimeout(() => this.end(ws), ttl)
   }
 
   private join(phone: Peer, viewer: Peer, code: string) {
     this.waiting.delete(code)
+    const panel = this.links.get(viewer)!
+    if (panel.browser) {
+      // Consume the invite now, but start capture only when the browser arrives.
+      clearTimeout(panel.timer)
+      this.links.delete(viewer)
+      const ticket = 'reflex-view:' + crypto.randomUUID().replaceAll('-', '')
+      this.wait(phone, this.links.get(phone)!, ticket, 30000)
+      if (!viewer.sendText(JSON.stringify({t: 'handoff', ticket}))) this.end(phone)
+      viewer.close(1000, 'Opening browser')
+      return
+    }
     for (const [ws, peer] of [[phone, viewer], [viewer, phone]] as const) {
       const link = this.links.get(ws)!
       clearTimeout(link.timer)

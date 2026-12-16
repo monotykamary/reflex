@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private var files: ValueCallback<Array<Uri>>? = null
     private var viewerTicket: String? = null
     private var control = false
+    private var sharingHost: String? = null
     private var audio = false
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("viewerTicket", viewerTicket)
         outState.putBoolean("control", control)
+        outState.putString("sharingHost", sharingHost)
         outState.putBoolean("audio", audio)
     }
 
@@ -68,6 +70,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         viewerTicket = state?.getString("viewerTicket")
         control = state?.getBoolean("control") ?: false
+        sharingHost = state?.getString("sharingHost")
         audio = state?.getBoolean("audio") ?: false
         root = FrameLayout(this)
         edge(root)
@@ -387,6 +390,7 @@ class MainActivity : Activity() {
     }
 
     private fun options(ticket: String? = null) {
+        val host = origin ?: return
         viewerTicket = ticket
         val detail = if (ticket == null) "Only share with someone you trust. Locking the phone ends the session."
             else "Share with the viewer you scanned on ${origin?.removePrefix("https://")}? Only continue if you opened it yourself."
@@ -397,12 +401,13 @@ class MainActivity : Activity() {
                 setTextColor(ink)
                 minHeight = dp(52)
             }
-            val sound = toggle("Include app audio")
+            val sound = toggle("Include app audio").apply { isChecked = prefs.getBoolean("audio:$host", false) }
             item(sound,16)
-            val input = toggle("Allow remote control")
+            val input = toggle("Allow remote control").apply { isChecked = prefs.getBoolean("control:$host", false) }
             item(input)
             item(action("Continue",true) {
                 d.dismiss()
+                sharingHost = host
                 audio = sound.isChecked
                 control = input.isChecked
                 if (control) consent() else prepare()
@@ -476,13 +481,16 @@ class MainActivity : Activity() {
             return
         }
         if (id != 3 || result != RESULT_OK || data == null) return
-        val host = origin ?: return
+        val host = sharingHost ?: return
+        sharingHost = null
+        if (host != origin) return
         val cookie = sessionCookie(host) ?: return toast("Pair again before sharing")
         val code = viewerTicket ?: (10000000 + SecureRandom().nextInt(90000000)).toString()
         viewerTicket = null
         startForegroundService(Intent(this, MirrorService::class.java)
             .putExtra("grant", data).putExtra("cookie", cookie).putExtra("host", host)
             .putExtra("control", control).putExtra("audio", audio).putExtra("code", code))
+        prefs.edit().putBoolean("audio:$host", audio).putBoolean("control:$host", control).apply()
 
     }
 

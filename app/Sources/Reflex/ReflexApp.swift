@@ -683,7 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !covered { self.closeMenuPanel() }
             self.configureStatusItem()
         }
-        edge.ownFullScreen = { DesktopStreamWindowController.fullScreenScreens() }
+        edge.ownFullScreen = { DesktopStreamWindowController.fullScreenScreens() + MirrorWindowController.fullScreenScreens() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil,

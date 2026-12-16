@@ -7,7 +7,9 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/main.swift" <<'SWIFT'
 import WebKit
 
-@MainActor enum AppDelegate {
+@MainActor final class AppDelegate {
+    static var current: AppDelegate? { nil }
+    func refreshFullScreenRail() {}
     static func activateSelf() {} // Avoid switching away from the user's app.
 }
 
@@ -23,6 +25,11 @@ import WebKit
             let window = viewer.window!
             owner = window.windowController
             precondition(window.isVisible && owner != nil && !window.isReleasedWhenClosed)
+            precondition(window.styleMask.contains(.titled) && !window.styleMask.contains(.fullSizeContentView))
+            precondition(window.collectionBehavior.contains(.fullScreenPrimary))
+            precondition(window.standardWindowButton(.zoomButton)?.isEnabled == true)
+            let close = window.standardWindowButton(.closeButton)!
+            precondition(!viewer.bounds.intersects(close.convert(close.bounds, to: viewer)))
             if iteration % 2 == 0 {
                 viewer.loadHTMLString("Disconnected", baseURL: nil)
             }

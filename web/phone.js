@@ -30,6 +30,16 @@ input.onkeydown = event => {
 
 // The Mac draws its own combined QR. The browser viewer stays mirror-only.
 const nativeMethod = mirrorPanel && new URLSearchParams(location.search).get('method')
+const browser = !!nativeMethod && new URLSearchParams(location.search).get('browser') === '1'
+const fullscreen = $('#fullscreen')
+fullscreen.hidden = !nativeMethod && !document.fullscreenEnabled
+fullscreen.onclick = () => {
+  const native = window.webkit?.messageHandlers?.reflexFullscreen
+  if (native) native.postMessage('toggle')
+  else if (document.fullscreenElement) document.exitFullscreen()
+  else document.documentElement.requestFullscreen()
+  canvas?.focus()
+}
 if (nativeMethod) {
   changeMethod.hidden = true
 }
@@ -134,6 +144,11 @@ function connect(code) {
   worker = new Worker('/phone-worker.js')
   worker.onerror = () => end('Video worker failed')
   worker.onmessage = ({data:m}) => {
+    if (browser && m.t === 'handoff' && /^reflex-view:[0-9a-f]{32}$/.test(m.ticket)) {
+      end('')
+      mirrorPanel.postMessage(m.ticket)
+      return
+    }
     if (m.t === 'status' && m.s === 'closed') return end(canvas.isConnected
       ? 'Session closed. Check the code or start sharing again.' : 'QR code expired or disconnected.')
     if (m.t === 'qr' && !canvas.isConnected && m.image?.startsWith('data:image/gif;base64,')) {
@@ -165,7 +180,7 @@ function connect(code) {
       status.textContent = mode + ' · ' + Math.round(m.fps) + ' fps'
     }
   }
-  worker.postMessage({t:'init', canvas:surface, url:url.href, code, presentToMain:false}, [surface])
+  worker.postMessage({t:'init', canvas:surface, url:url.href, code, browser, presentToMain:false}, [surface])
 }
 function showAudio(on) {
   audio.setAttribute('aria-pressed', String(on))
@@ -259,4 +274,8 @@ function installPointer(el) {
   }
 }
 
-chooseMethod(nativeMethod !== 'pin')
+const handoff = location.hash.slice(1)
+if (!nativeMethod && /^reflex-view:[0-9a-f]{32}$/.test(handoff)) {
+  history.replaceState(null, '', location.pathname + location.search)
+  connect(handoff)
+} else chooseMethod(nativeMethod !== 'pin')

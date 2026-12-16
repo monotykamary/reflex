@@ -576,17 +576,16 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
 
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         win.title = "\(title) — Reflex Desktop"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isMovableByWindowBackground = false
+        win.isReleasedWhenClosed = false
+        win.tabbingMode = .disallowed
         win.backgroundColor = NSColor(srgbRed: 0.043, green: 0.043, blue: 0.051, alpha: 1)
         win.collectionBehavior = [.fullScreenPrimary, .managed]
-        win.minSize = NSSize(width: 640, height: 420)
+        win.contentMinSize = NSSize(width: 640, height: 420)
         win.contentView = wv
         win.center()
 
@@ -654,7 +653,8 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
     // MARK: WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any],
+        guard message.frameInfo.isMainFrame, matchesStream(message.frameInfo.securityOrigin),
+              let body = message.body as? [String: Any],
               let action = body["action"] as? String else { return }
         switch action {
         case "toggleFullscreen":
@@ -668,6 +668,12 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
+    private func matchesStream(_ origin: WKSecurityOrigin) -> Bool {
+        guard let url = lastURL, url.scheme == origin.protocol, url.host == origin.host else { return false }
+        let standard = origin.protocol == "https" ? 443 : 80
+        return (url.port ?? standard) == (origin.port == 0 ? standard : origin.port)
+    }
+
     // MARK: WKUIDelegate & WKNavigationDelegate
 
     func webView(
@@ -677,6 +683,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         type: WKMediaCaptureType,
         decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
+        guard frame.isMainFrame, matchesStream(origin) else { return decisionHandler(.deny) }
         switch type {
         case .microphone:
             let st = AVCaptureDevice.authorizationStatus(for: .audio)
