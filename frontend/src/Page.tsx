@@ -89,8 +89,8 @@ export function Content({screen}: {screen: Screen | null}) {
         <div>
           <b>{screen.used ? 'This code has been used' : 'Pair with your Mac'}</b>
           {screen.used
-            ? 'Each code works once, for ten minutes. Make a new one on your Mac. Open Desktops on the rail → Pair QR.'
-            : 'On your Mac, open Desktops on the rail → Pair QR, and scan the QR code.'}
+            ? 'Each code works once. Scan the current code in Desktops → Connect Phone on your Mac.'
+            : 'On your Mac, open Desktops on the rail → Connect Phone, and scan the QR code.'}
         </div>
       </div>
     )

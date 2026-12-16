@@ -110,7 +110,7 @@ struct DesktopsCard: View {
                 .buttonStyle(Pressable())
                 .help("Refresh Macs")
 
-                headerButton("Pair QR", icon: "qrcode", action: openQR)
+                headerButton("Connect Phone", icon: "qrcode", action: openQR)
                     .help("Pair a phone or mirror Android")
             }
 

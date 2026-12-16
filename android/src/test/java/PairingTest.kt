@@ -12,9 +12,23 @@ class PairingTest {
             val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 540, 540)
             val pixels = IntArray(540*540) { if (qr[it%540,it/540]) 0 else -1 }
             val image = RGBLuminanceSource(540,540,pixels)
-            assertEquals(link, Pairing.parse(Pairing.decode(image)!!))
-            assertEquals(link, Pairing.parse(Pairing.decode(image.invert())!!))
+            assertEquals(Pairing.Invitation(link.substringBefore("/?"), key, null), Pairing.invitation(Pairing.decode(image)!!))
+            assertEquals(Pairing.Invitation(link.substringBefore("/?"), key, null), Pairing.invitation(Pairing.decode(image.invert())!!))
         }
+    }
+    @Test fun singleScanKeepsTheTwoPermissionsSeparate() {
+        val base = "https://mini.example.ts.net:8443"
+        val viewer = "abcdef0987654321".repeat(2)
+        val link = "$base/connect.html#$key.$viewer"
+        val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 220, 220)
+        val image = RGBLuminanceSource(220,220,IntArray(220*220) { if (qr[it%220,it/220]) 0 else -1 })
+        assertEquals(Pairing.Invitation(base,key,"reflex-mirror:$viewer"), Pairing.invitation(Pairing.decode(image)!!))
+        assertEquals(Pairing.Invitation(base,key,null), Pairing.invitation("$base/connect.html#$key"))
+        assertNull(Pairing.viewerTicket(link))
+        for (invalid in listOf(link.dropLast(1), "$link.$viewer", link.replace("#", "?p=x#"),
+                link.replace("https:", "http:"), link.replace("ts.net","ts.net.example.org"),
+                link.replace(":8443",":7777"), link.replace("mini.", "user@mini.")))
+            assertNull(Pairing.invitation(invalid))
     }
     @Test fun viewerQRIsSeparateFromPairing() {
         val ticket = "reflex-mirror:$key"
@@ -24,8 +38,8 @@ class PairingTest {
         val image = RGBLuminanceSource(300,300,IntArray(90000) { if (qr[it%300,it/300]) 0 else -1 })
         assertEquals(ticket, Pairing.viewerTicket(Pairing.decode(image)!!))
         assertEquals(ticket, Pairing.viewerTicket(ticket))
-        assertNull(Pairing.parse(ticket))
-        assertNull(Pairing.parse(link))
+        assertNull(Pairing.invitation(ticket))
+        assertNull(Pairing.invitation(link))
         for (invalid in listOf(release, "$release?$ticket", "$link/extra", "https://example.org/#$ticket",
                 link.replace("github.com", "github.com.example.org"), link.replace("https:", "http:")))
             assertNull(Pairing.viewerTicket(invalid))
@@ -34,8 +48,8 @@ class PairingTest {
     }
     @Test fun rejectsUntrustedLinks() {
         for (host in listOf("http://mac.ts.net","https://mac.ts.net.evil.org","https://mac.ts.net:123",
-            "https://user@mac.ts.net","https://mac.ts.net/other")) assertNull(Pairing.parse("$host/?p=$key"))
-        assertNull(Pairing.parse("https://mac.ts.net/?p=$key&p=$key"))
-        assertNull(Pairing.parse("https://mac.ts.net/?p=abc"))
+            "https://user@mac.ts.net","https://mac.ts.net/other")) assertNull(Pairing.invitation("$host/?p=$key"))
+        assertNull(Pairing.invitation("https://mac.ts.net/?p=$key&p=$key"))
+        assertNull(Pairing.invitation("https://mac.ts.net/?p=abc"))
     }
 }

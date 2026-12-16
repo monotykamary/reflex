@@ -1,45 +1,33 @@
 import SwiftUI
 import WebKit
 
-// "Take Reflex with you": a QR the phone's camera opens. It holds a one-time
-// code, never the phone token: reflexd trades the code for the token once
-// (see /api/pair) and the code is wiped after ten minutes either way.
-
+// Pairing and viewing have independent one-use secrets. Only the Mac joins
+// them in a QR, and only the Android scanner needs the viewer half.
 @MainActor
 final class Pairing: ObservableObject {
     static let shared = Pairing()
 
-    enum Mode { case pair, mirror }
-    @Published private(set) var mode: Mode = .pair
-    @Published var enteringPIN = false
-
-    func select(_ mode: Mode) {
-        guard mode != self.mode else { return }
-        if mode == .pair {
-            start()
-        } else {
-            reset()
-            enteringPIN = false
-            self.mode = .mirror
-        }
-    }
-
-    enum Phase: Equatable { case preparing, ready(url: String), paired, expired, failed(String) }
+    enum Phase: Equatable { case preparing, ready(String), paired, pin, failed(String) }
     @Published private(set) var phase: Phase = .preparing
+    @Published private(set) var viewerID: UUID?
+    @Published private(set) var ticket: String?
     @Published var shown = false
     @Published var cardSize: CGSize = .zero
 
-    static let lifetime: TimeInterval = 600
     private var file: URL { Settings.supportDir.appendingPathComponent("pair.txt") }
     private var code = ""
     private var watch: Timer?
     private var expires = Date.distantPast
+    private var viewerDeadline = Date.distantPast
 
-    /// A fresh code; the phone remote comes on if it was off (scanning is
-    /// the ask).
+    func enterPIN() {
+        stop()
+        phase = .pin
+        viewerID = UUID()
+    }
+
     func start() {
         stop()
-        mode = .pair
         phase = .preparing
         let s = Settings.shared
         if !s.remote {
@@ -47,8 +35,6 @@ final class Pairing: ObservableObject {
             Daemon.shared.restart()
         }
         code = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
-        try? code.write(to: file, atomically: true, encoding: .utf8)
-        expires = Date().addingTimeInterval(Pairing.lifetime)
         let code = self.code
         Task {
             // Wait for reflexd (it restarts when the remote just came on) and
@@ -68,107 +54,113 @@ final class Pairing: ObservableObject {
                 guard self.code == code else { return }
                 TailnetState.shared.recordHTTPS(url: https.url, port: https.port, error: https.error)
                 if let httpsURL = https.url {
-                    phase = .ready(url: "\(httpsURL)/?p=\(code)")
+                    issue(httpsURL)
                     return
                 }
             }
             let host = tailnet?.host ?? Remote.addresses.first ?? "127.0.0.1"
-            phase = .ready(url: "http://\(host):\(s.port)/?p=\(code)")
+            issue("http://\(host):\(s.port)")
+        }
+    }
+
+    private func issue(_ base: String) {
+        do {
+            try code.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            phase = .failed("Couldn’t create a pairing code. Close this panel and try again.")
+            return
+        }
+        phase = .ready("\(base)/connect.html#\(code)")
+        expires = Date().addingTimeInterval(120)
+        // The Android app only accepts Tailscale HTTPS. LAN pairing still
+        // works in a browser even if WebKit or the viewer is unavailable.
+        if base.hasPrefix("https://") {
+            viewerDeadline = Date().addingTimeInterval(10)
+            viewerID = UUID()
         }
         watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.check() }
         }
     }
 
-    private func check() {
-        guard !code.isEmpty else { return }
-        if Date() > expires { stop(); phase = .expired; return }
-        // reflexd wiped the file: the phone has it.
-        if case .ready = phase, (try? String(contentsOf: file, encoding: .utf8))?.isEmpty == true {
-            code = ""
-            watch?.invalidate()
-            phase = .paired
+    func viewerEvent(_ event: String) {
+        if event == "unavailable" {
+            viewerID = nil
+            ticket = nil
+        } else if event.range(of: #"^reflex-mirror:[0-9a-f]{32}\z"#, options: .regularExpression) != nil {
+            ticket = String(event.suffix(32))
         }
     }
 
-    /// Forget the code (Done, expiry, or a new one).
+    private func check() {
+        guard shown, watch != nil else { return }
+        if case .ready = phase, (try? String(contentsOf: file, encoding: .utf8))?.isEmpty == true {
+            // Keep the original socket alive while Android asks for capture consent.
+            phase = .paired
+            code = ""
+        }
+        if ticket == nil && viewerID != nil && Date() > viewerDeadline { viewerID = nil }
+        if Date() >= expires {
+            if phase == .paired { stop() } else { start() }
+        }
+    }
+
     func stop() {
         watch?.invalidate()
         watch = nil
+        viewerID = nil
+        ticket = nil
         code = ""
         try? FileManager.default.removeItem(at: file)
     }
 
-    /// Clear any previously displayed QR so reopening the card never flashes
-    /// an expired code from the previous session.
     func reset() {
         stop()
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) { mode = .pair; phase = .preparing }
+        phase = .preparing
     }
-
-    var remaining: Int { max(0, Int(expires.timeIntervalSinceNow / 60.0.rounded(.up))) }
 }
 
-/// Both tabs own a single-use code. Only the selected tab stays active.
 struct PairingCard: View {
     @ObservedObject var pairing = Pairing.shared
-    @ObservedObject var tailnet = TailnetState.shared
-    @Environment(\.accessibilityReduceMotion) private var reduce
     var done: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
-            Picker("Phone action", selection: Binding(get: { pairing.mode }, set: pairing.select)) {
-                Text("Pair Phone").tag(Pairing.Mode.pair)
-                Text("Mirror Android").tag(Pairing.Mode.mirror)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-
-            VStack(spacing: 6) {
-                Text(pairing.mode == .pair ? "Take Reflex with you" : "Mirror your Android")
-                    .font(.system(size: 18, weight: .semibold))
-                Text(instructions)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(height: 64)
-
-            // Both tabs use a 252 pt well, a 14 pt gap and a 58 pt footer.
-            ZStack(alignment: .top) {
+            Text("Connect Phone")
+                .font(.system(size: 18, weight: .semibold))
+            Text(instructions)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Color.primary.opacity(0.06))
-                    .frame(width: 252, height: 252)
-                if pairing.mode == .pair {
-                    VStack(spacing: 14) {
-                        pairingCode
-                        Text(footnote)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(height: 58)
-                    }
-                } else {
-                    AndroidMirror(done: done)
-                        .frame(width: 252, height: 324)
+                // Keep this view in the same position across ready → paired.
+                if let id = pairing.viewerID {
+                    AndroidMirror(id: id, pin: pairing.phase == .pin, done: done)
+                        .id(id)
+                        .allowsHitTesting(pairing.phase == .pin)
                 }
+                pairingCode
             }
-
-            if pairing.mode == .pair {
-                doneButton.keyboardShortcut(.defaultAction)
-            } else {
-                doneButton
+            .frame(width: 252, height: 252)
+            Text(footnote)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(pairing.phase == .pin ? "Scan QR instead" : "Enter PIN instead") {
+                if pairing.phase == .pin { pairing.start() } else { pairing.enterPIN() }
             }
+            .buttonStyle(.plain)
+            .font(.system(size: 13, weight: .semibold))
+            doneButton
         }
         .padding(20)
         .frame(width: 300)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { pairing.cardSize = $0 }
-        .onAppear { tailnet.refresh() }
     }
 
     private var doneButton: some View {
@@ -183,61 +175,47 @@ struct PairingCard: View {
     }
 
     private var instructions: String {
-        if pairing.mode == .pair {
-            return "Scan with your phone’s camera. It signs you in, and your agents come along."
+        switch pairing.phase {
+        case .pin: return "Tap Share with PIN on your phone, then enter the eight digits here."
+        case .paired: return "You can now open your Reflex sessions on this phone."
+        default: return "Scan with your camera to open Reflex, or use the Android app to share your screen."
         }
-        return pairing.enteringPIN
-            ? "Tap Share with PIN on your phone, then enter the eight digits here."
-            : "In Reflex, open Settings → Android → Manage and tap Scan to share."
     }
 
-    private var pairingCode: some View {
-        ZStack {
-            switch pairing.phase {
-            case .preparing:
-                ProgressView().controlSize(.regular)
-            case .ready(let url):
-                if let img = Remote.qr(url) {
-                    Image(nsImage: img).interpolation(.none).resizable()
-                        .frame(width: 196, height: 196)
-                        .padding(12)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .id(url)
-                        .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.97)))
-                }
-            case .paired:
-                VStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 44, weight: .regular))
-                        .foregroundStyle(Tone.done)
-                        .symbolEffect(.bounce, value: pairing.phase == .paired)
-                    Text("Your phone is in").font(.system(size: 14, weight: .semibold))
-                }
-                .transition(.opacity)
-            case .expired:
-                VStack(spacing: 10) {
-                    Text("This code expired").font(.system(size: 14, weight: .semibold))
-                    Button("New Code") { pairing.start() }.buttonStyle(.plain)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .rayPill(Capsule())
-                }
-            case .failed(let why):
-                Text(why).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+    @ViewBuilder private var pairingCode: some View {
+        switch pairing.phase {
+        case .preparing:
+            ProgressView()
+        case .ready(let link):
+            if pairing.viewerID != nil && pairing.ticket == nil {
+                ProgressView()
+            } else if let img = Remote.qr(link + (pairing.ticket.map { "." + $0 } ?? "")) {
+                Image(nsImage: img).interpolation(.none).resizable()
+                    .frame(width: 202, height: 202)
+                    .padding(16)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityLabel("One-time phone connection code")
             }
+        case .paired:
+            VStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44)).foregroundStyle(Tone.done)
+                Text("Phone connected").font(.system(size: 14, weight: .semibold))
+            }
+        case .failed(let why):
+            Text(why).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+        case .pin: EmptyView()
         }
-        .frame(width: 252, height: 252)
-        .animation(pairing.phase == .preparing ? nil : Motion.enter, value: pairing.phase)
     }
 
     private var footnote: String {
         switch pairing.phase {
-        case .paired: return "Add the page to your Home Screen to keep it one tap away."
-        case .ready(let url) where url.hasPrefix("https://"):
-            return "Encrypted over Tailscale HTTPS — unlocks live Mac desktop streaming, clipboard & keyboard lock. Works once, expires in 10 min."
-        default:
-            return tailnet.current == nil
-                ? "The link works once and expires in 10 minutes. Your phone must be on the same Wi-Fi."
-                : "The link works once and expires in 10 minutes. Enable HTTPS in Tailscale DNS to unlock desktop streaming."
+        case .paired:
+            return pairing.viewerID == nil ? "You’re ready to use Reflex."
+                : "For Android sharing, keep this open and approve capture on your phone."
+        case .pin: return "Only enter a PIN from your own phone."
+        case .ready where pairing.viewerID == nil: return "Browser pairing only. Use Tailscale HTTPS for Android sharing or enter a PIN."
+        default: return "Grants access to your sessions. The code refreshes every two minutes."
         }
     }
 }
@@ -257,12 +235,10 @@ struct PairingHost: View {
             .offset(x: pairing.shown || reduce ? 0 : 14)
             .blur(radius: pairing.shown || reduce ? 0 : 3)
             .animation(pairing.shown ? Motion.enter : Motion.exit, value: pairing.shown)
-            // It stays while you pick up your phone (no click-away); once the
-            // phone is in, it goes on its own.
-            .onChange(of: pairing.phase) { _, phase in
-                guard phase == .paired else { return }
+            .onChange(of: pairing.phase == .paired && pairing.viewerID == nil) { _, finished in
+                guard finished else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                    if pairing.phase == .paired && pairing.shown { done() }
+                    if pairing.shown && pairing.phase == .paired && pairing.viewerID == nil { done() }
                 }
             }
     }
@@ -271,9 +247,11 @@ struct PairingHost: View {
 /// The QR belongs to the viewer socket. Move the same web view into a
 /// resizable window on connection so the phone never needs a second scan.
 private struct AndroidMirror: NSViewRepresentable {
+    let id: UUID
+    let pin: Bool
     var done: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+    func makeCoordinator() -> Coordinator { Coordinator(id: id, done: done) }
 
     func makeNSView(context: Context) -> NSView {
         let host = NSView()
@@ -285,7 +263,7 @@ private struct AndroidMirror: NSViewRepresentable {
         viewer.setValue(false, forKey: "drawsBackground")
         viewer.navigationDelegate = context.coordinator
         host.addSubview(viewer)
-        context.coordinator.load(viewer)
+        context.coordinator.load(viewer, pin: pin)
         return host
     }
 
@@ -301,12 +279,13 @@ private struct AndroidMirror: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let id: UUID
         let done: () -> Void
         var request: Task<Void, Never>?
 
-        init(done: @escaping () -> Void) { self.done = done }
+        init(id: UUID, done: @escaping () -> Void) { self.id = id; self.done = done }
 
-        func load(_ viewer: WKWebView) {
+        func load(_ viewer: WKWebView, pin: Bool) {
             request = Task { [weak viewer] in
                 let response = await Client.local.authGrant()
                 guard !Task.isCancelled, let viewer else { return }
@@ -319,7 +298,7 @@ private struct AndroidMirror: NSViewRepresentable {
                 parts.host = "127.0.0.1"
                 parts.port = Int(Settings.shared.port)
                 parts.path = "/phone.html"
-                parts.queryItems = [URLQueryItem(name: "g", value: grant)]
+                parts.queryItems = [URLQueryItem(name: "g", value: grant), URLQueryItem(name: "method", value: pin ? "pin" : "qr")]
                 guard let url = parts.url else { failed(viewer); return }
                 viewer.load(URLRequest(url: url))
             }
@@ -336,21 +315,25 @@ private struct AndroidMirror: NSViewRepresentable {
 
         private func failed(_ viewer: WKWebView) {
             detach(viewer)
+            guard Pairing.shared.viewerID == id else { return }
+            if Pairing.shared.phase != .pin {
+                Pairing.shared.viewerEvent("unavailable")
+                return
+            }
             viewer.loadHTMLString("""
                 <style>body{color-scheme:light dark;font:14px system-ui;text-align:center;padding-top:120px}</style>
-                Couldn’t reach Reflex. Switch tabs to try again.
+                Couldn’t reach Reflex. Reopen Connect Phone to try again.
                 """, baseURL: nil)
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let event = message.body as? String,
                   let viewer = message.webView, viewer.window != nil,
-                  Pairing.shared.shown, Pairing.shared.mode == .mirror else { return }
-            if event == "pin" || event == "qr" {
-                Pairing.shared.enteringPIN = event == "pin"
+                  Pairing.shared.shown, Pairing.shared.viewerID == id else { return }
+            guard event == "connected" else {
+                if Pairing.shared.phase != .pin { Pairing.shared.viewerEvent(event) }
                 return
             }
-            guard event == "connected" else { return }
             detach(viewer)
             viewer.removeFromSuperview()
             done()

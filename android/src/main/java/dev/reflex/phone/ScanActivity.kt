@@ -71,7 +71,7 @@ class ScanActivity : ComponentActivity() {
 
     private fun openCamera() {
         status.text = if (mirror)
-            "Open Desktops → Android on your paired Mac and scan the code on your own screen."
+            "Open Desktops → Connect Phone on your Mac and scan the code on your own screen."
         else "Keep the whole code inside the frame."
         val provider = ProcessCameraProvider.getInstance(this)
         provider.addListener({

@@ -134,7 +134,7 @@ function onText(s: string) {
 		// needs the ticket, so keep it out of the HTTP request.
 		qr.addData(`https://github.com/monotykamary/reflex/releases/latest#${m.ticket}`);
 		qr.make();
-		post({ t: 'qr', image: qr.createDataURL(6, 24) });
+		post({ t: 'qr', ticket: m.ticket, image: qr.createDataURL(6, 24) });
 		return;
 	}
 	if (m.t === 'ping') {

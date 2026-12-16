@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Connect to Reflex</title>
+<script>
+try {
+  const theme = localStorage.getItem('reflex.appearance')
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+} catch { /* Use the system theme if storage is disabled. */ }
+</script>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/styles.css">
+<style>
+html { scrollbar-gutter:auto }
+.lock { min-height:100dvh; padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom)) }
+section { width:min(100%,352px); min-width:0; padding:28px 24px; background:var(--surface);
+  border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow) }
+img { display:block; margin:auto; border-radius:14px }
+h1 { font-size:22px; letter-spacing:-.5px; margin:16px 0 4px; color:var(--ink) }
+#host { display:block; font:13px/1.5 var(--mono); overflow-wrap:anywhere }
+p { margin:18px 0 22px; font-size:14px; line-height:1.5; text-wrap:pretty }
+.btn { width:100%; min-height:48px; text-decoration:none; font-size:15px }
+button { margin-top:10px }
+</style>
+<main hidden class="lock">
+  <section>
+    <img src="/icon-192.png" alt="" width="64" height="64">
+    <h1>Connect to Reflex</h1>
+    <span id="host"></span>
+    <p>Scan a fresh code from Desktops → Connect Phone on your Mac.</p>
+    <a class="btn primary" href="https://github.com/monotykamary/reflex/releases/latest/download/Reflex-Android-Control.apk" rel="noreferrer">Install APK</a>
+    <button class="btn" hidden>Continue in browser</button>
+  </section>
+</main>
+<script>
+// Neither code is sent in the landing request. Only the app uses the viewer ticket.
+const match = /^#([0-9a-f]{32})(?:\.[0-9a-f]{32})?$/.exec(location.hash)
+history.replaceState(null, '', location.pathname)
+const openBrowser = () => location.replace('/#pair=' + match[1])
+if (match && !/Android/i.test(navigator.userAgent)) {
+  openBrowser()
+} else {
+  document.querySelector('#host').textContent = location.host
+  if (match) {
+    document.querySelector('p').textContent = location.protocol === 'https:'
+      ? 'Scan the code in the Android app to share your screen, or open your sessions in the browser.'
+      : 'Continue in your browser to open your sessions. The Android app requires Tailscale HTTPS.'
+    const button = document.querySelector('button')
+    button.hidden = false
+    button.onclick = openBrowser
+  }
+  document.querySelector('main').hidden = false
+}
+</script>
+</html>

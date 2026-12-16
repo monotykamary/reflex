@@ -20,7 +20,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.SecureRandom
 
 @Suppress("DEPRECATION")
@@ -191,7 +190,7 @@ class MainActivity : Activity() {
             pad(28,24)
             item(art,0,MATCH_PARENT,dp(244))
             item(label("Pair your Mac",32,ink,true).apply { letterSpacing = -.035f },10,WRAP_CONTENT)
-            item(label("Connect both devices to Tailscale. On your Mac, open Reflex and choose Desktops → Pair QR.",16,muted).apply {
+            item(label("Connect both devices to Tailscale. On your Mac, open Reflex and choose Desktops → Connect Phone.",16,muted).apply {
                 gravity = Gravity.CENTER
                 setLineSpacing(dp(5).toFloat(),1f)
             },14)
@@ -222,9 +221,9 @@ class MainActivity : Activity() {
     }
 
     private fun paste() {
-        sheet("Pairing link","Paste the HTTPS link from your Mac’s Pair QR window.") { d ->
+        sheet("Pairing link","Paste the HTTPS link from your Mac’s Connect Phone window.") { d ->
             val input = EditText(context).apply {
-                hint = "https://…ts.net/?p=…"
+                hint = "https://…ts.net/connect.html#…"
                 isSingleLine = true
                 setTextColor(ink)
                 setHintTextColor(muted)
@@ -268,18 +267,48 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun sessionCookie(host: String) = CookieManager.getInstance().getCookie(host)
+        ?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("reflex_session=") }
+
     private fun connect(link: String) {
-        val url = Pairing.parse(link)?.toHttpUrlOrNull() ?: return problem("Check the pairing link",
-            "Use a fresh HTTPS code from Reflex → Desktops → Pair QR. If the link starts with http://, enable Tailscale HTTPS on the Mac first.")
-        val base = url.toString().substringBefore("/?")
-        sheet("Trust this Mac?", "Confirm this is your Tailscale address. Reflex will remember this Mac on your phone.") { d ->
-            item(label(base.removePrefix("https://"),16,tint,true).apply { setTextIsSelectable(true) },18)
-            item(action("Pair with Mac",true) { d.dismiss(); exchange(base,url.queryParameter("p")!!) },24)
+        if (pairing || MirrorService.code != null) return
+        val invite = Pairing.invitation(link) ?: return problem("Check the pairing link",
+            "Use a fresh HTTPS code from Reflex → Desktops → Connect Phone. If the link starts with http://, enable Tailscale HTTPS on the Mac first.")
+        val cookie = if (origin == invite.base && invite.ticket != null) sessionCookie(invite.base) else null
+        if (cookie == null) return confirmMac(invite)
+
+        // A remembered address alone doesn't prove the session is still valid.
+        pairing = true
+        val request = Request.Builder().url("${invite.base}/api/auth/cookie")
+            .header("Cookie", cookie).header("Origin", invite.base).build()
+        tasks.execute {
+            val status = runCatching { client.newCall(request).execute().use { it.code } }.getOrNull()
+            runOnUiThread {
+                pairing = false
+                if (isDestroyed || isFinishing || origin != invite.base || MirrorService.code != null) return@runOnUiThread
+                when (status) {
+                    200 -> options(invite.ticket)
+                    401, 403 -> confirmMac(invite)
+                    else -> toast("Can’t reach your Mac. Check Tailscale and try again.")
+                }
+            }
+        }
+    }
+
+    private fun confirmMac(invite: Pairing.Invitation) {
+        val switching = origin != null && origin != invite.base
+        val title = if (switching) "Switch to this Mac?" else "Trust this Mac?"
+        val detail = if (switching) "This replaces ${origin?.removePrefix("https://")} as your Mac. Confirm the new Tailscale address."
+            else "Confirm this is your Tailscale address. Reflex will remember this Mac on your phone."
+        sheet(title, detail) { d ->
+            item(label(invite.base.removePrefix("https://"),16,tint,true).apply { setTextIsSelectable(true) },18)
+            item(action(if (switching) "Switch Mac" else "Pair with Mac",true) { d.dismiss(); exchange(invite) },24)
             item(action("Cancel") { d.dismiss() },10)
         }
     }
 
-    private fun exchange(base: String, token: String) {
+    private fun exchange(invite: Pairing.Invitation) {
+        val (base, token, ticket) = invite
         if (pairing || MirrorService.code != null) return
         pairing = true
         val progress = ProgressBar(this)
@@ -305,7 +334,7 @@ class MainActivity : Activity() {
                 dialog.dismiss()
                 pairing = false
                 if (sessionCookie == null) {
-                    if (expired) problem("Code expired","Open Pair QR on your Mac to generate a new one-time code.")
+                    if (expired) problem("Code expired","Open Connect Phone on your Mac to generate a new one-time code.")
                     else problem("Can’t reach your Mac","Check Tailscale on both devices and make sure Reflex is running.")
                 } else {
                     val cookies = CookieManager.getInstance()
@@ -316,7 +345,7 @@ class MainActivity : Activity() {
                         prefs.edit().putString("origin",base).apply()
                         web.clearHistory()
                         home()
-                        toast("Paired. Open Settings → Android to share your screen.")
+                        if (ticket != null) options(ticket) else toast("Paired with your Mac.")
                     }
                 }
             }
@@ -343,7 +372,7 @@ class MainActivity : Activity() {
     }
 
     private fun showCode(code: String) {
-        sheet("Connect a viewer","On your Mac, open Desktops → Android and enter this code within two minutes.") { d ->
+        sheet("Connect a viewer","On your Mac, open Desktops → Connect Phone → Enter PIN instead and enter this code within two minutes.") { d ->
             session = d
             item(label(code.chunked(4).joinToString(" "),32,tint,true).apply {
                 typeface = Typeface.MONOSPACE
@@ -377,6 +406,7 @@ class MainActivity : Activity() {
                 control = input.isChecked
                 if (control) consent() else prepare()
             },22)
+            if (ticket != null) item(action("Not now") { d.dismiss(); viewerTicket = null },10)
         }
     }
 
@@ -432,9 +462,9 @@ class MainActivity : Activity() {
         }
         if (id == 7) {
             if (result != RESULT_OK || origin == null || MirrorService.code != null) return
-            val ticket = Pairing.viewerTicket(data?.getStringExtra("link").orEmpty())
-                ?: return toast("Scan the viewer QR in Desktops → Android on your paired Mac")
-            options(ticket)
+            val link = data?.getStringExtra("link") ?: return
+            val ticket = Pairing.viewerTicket(link)
+            if (ticket != null) options(ticket) else connect(link)
             return
         }
         if (id == 5 || id == 6) {
@@ -446,8 +476,7 @@ class MainActivity : Activity() {
         }
         if (id != 3 || result != RESULT_OK || data == null) return
         val host = origin ?: return
-        val cookie = CookieManager.getInstance().getCookie(host)?.split(";")?.map { it.trim() }
-            ?.firstOrNull { it.startsWith("reflex_session=") } ?: return toast("Pair again before sharing")
+        val cookie = sessionCookie(host) ?: return toast("Pair again before sharing")
         val code = viewerTicket ?: (10000000 + SecureRandom().nextInt(90000000)).toString()
         viewerTicket = null
         startForegroundService(Intent(this, MirrorService::class.java)

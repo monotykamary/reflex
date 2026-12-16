@@ -78,9 +78,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   } else {
     token = store.get('reflex.token', '')
   }
-  const pairCode = qs.get('p')
+  const pairFragment = /^#pair=([0-9a-f]{32})$/.exec(location.hash)
+  const pairCode = pairFragment?.[1] || qs.get('p')
   let pairError = ''
-  if (pairCode) history.replaceState(null, '', location.pathname + location.hash)
+  if (pairCode) history.replaceState(null, '', location.pathname + (pairFragment ? '' : location.hash))
 
   let authed = !!token
   let offline = false

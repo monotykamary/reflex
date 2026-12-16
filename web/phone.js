@@ -28,6 +28,12 @@ input.onkeydown = event => {
   if (event.key === 'Delete' && input.selectionStart === 4) input.setSelectionRange(5, 5)
 }
 
+// The Mac draws its own combined QR. The browser viewer stays mirror-only.
+const nativeMethod = mirrorPanel && new URLSearchParams(location.search).get('method')
+if (nativeMethod) {
+  changeMethod.hidden = true
+}
+
 let hideTimer
 function revealTools() {
   tools.classList.remove('idle')
@@ -45,6 +51,9 @@ function send(d) {
   if (control) worker?.postMessage({t:'send', d})
 }
 function end(reason) {
+  if (reason && nativeMethod === 'qr' && document.documentElement.classList.contains('mirror-panel')) {
+    mirrorPanel.postMessage('unavailable')
+  }
   clearTimeout(timer)
   if (worker) {
     worker.onmessage = worker.onerror = null
@@ -70,6 +79,9 @@ function chooseMethod(qr) {
   end('')
   input.value = ''
   scan.hidden = !qr
+  if (nativeMethod === 'qr' && document.documentElement.classList.contains('mirror-panel')) {
+    document.documentElement.classList.add('native-qr')
+  }
   if (document.documentElement.classList.contains('mirror-panel')) mirrorPanel.postMessage(qr ? 'qr' : 'pin')
   $('form').hidden = $('#instructions').hidden = qr
   changeMethod.textContent = qr ? 'Enter PIN instead' : 'Scan QR instead'
@@ -125,6 +137,10 @@ function connect(code) {
     if (m.t === 'status' && m.s === 'closed') return end(canvas.isConnected
       ? 'Session closed. Check the code or start sharing again.' : 'QR code expired or disconnected.')
     if (m.t === 'qr' && !canvas.isConnected && m.image?.startsWith('data:image/gif;base64,')) {
+      if (nativeMethod === 'qr' && document.documentElement.classList.contains('mirror-panel')) {
+        mirrorPanel.postMessage(m.ticket)
+        return
+      }
       invite.src = m.image
       invite.hidden = false
       $('#expires').textContent = 'Single use · Expires in 2 minutes'
@@ -132,7 +148,8 @@ function connect(code) {
     if (m.t === 'hello') {
       if (!canvas.isConnected) showStream()
       if (document.documentElement.classList.contains('mirror-panel')) {
-        document.documentElement.classList.remove('mirror-panel')
+        changeMethod.hidden = false
+        document.documentElement.classList.remove('mirror-panel', 'native-qr')
         mirrorPanel.postMessage('connected')
       }
       control = m.readOnly === false
@@ -242,4 +259,4 @@ function installPointer(el) {
   }
 }
 
-chooseMethod(true)
+chooseMethod(nativeMethod !== 'pin')

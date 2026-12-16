@@ -17,14 +17,23 @@ object Pairing {
     fun viewerTicket(text: String): String? =
         text.removePrefix(releaseLink).takeIf { viewer.matches(it) }
 
-    fun parse(text: String): String? {
+    data class Invitation(val base: String, val code: String, val ticket: String?)
+
+    // The Mac puts both single-use codes in the fragment. Only the validated
+    // Mac origin can receive either code, never a host supplied by the ticket.
+    private val combined = Regex("([0-9a-f]{32})(?:[.]([0-9a-f]{32}))?")
+    fun invitation(text: String): Invitation? {
         val url = text.trim().toHttpUrlOrNull() ?: return null
         if (!url.isHttps || !url.host.endsWith(".ts.net") || url.port !in ports ||
-            url.username.isNotEmpty() || url.password.isNotEmpty() || url.encodedPath != "/" ||
-            url.fragment != null || url.querySize != 1) return null
+            url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        val base = url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().removeSuffix("/")
+        if (url.encodedPath == "/connect.html" && url.query == null) {
+            val parts = combined.matchEntire(url.encodedFragment ?: return null) ?: return null
+            return Invitation(base, parts.groupValues[1], parts.groups[2]?.let { "reflex-mirror:${it.value}" })
+        }
+        if (url.encodedPath != "/" || url.fragment != null || url.querySize != 1) return null
         val token = url.queryParameter("p") ?: return null
-        if (!code.matches(token)) return null
-        return url.newBuilder().query("p=$token").build().toString()
+        return if (code.matches(token)) Invitation(base, token, null) else null
     }
 
     fun decode(source: LuminanceSource, thorough: Boolean = false): String? {
