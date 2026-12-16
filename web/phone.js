@@ -8,7 +8,6 @@ const invite = $('#invite')
 const scan = $('#scan')
 const changeMethod = $('#switch')
 const mirrorPanel = window.webkit?.messageHandlers?.reflexMirror
-if (mirrorPanel) document.documentElement.classList.add('mirror-panel')
 try {
   const theme = localStorage.getItem('reflex.appearance')
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
@@ -71,6 +70,7 @@ function chooseMethod(qr) {
   end('')
   input.value = ''
   scan.hidden = !qr
+  if (document.documentElement.classList.contains('mirror-panel')) mirrorPanel.postMessage(qr ? 'qr' : 'pin')
   $('form').hidden = $('#instructions').hidden = qr
   changeMethod.textContent = qr ? 'Enter PIN instead' : 'Scan QR instead'
   if (qr) {

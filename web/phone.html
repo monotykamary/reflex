@@ -4,6 +4,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Android · Reflex</title>
+<script>
+// The deferred viewer module can arrive after the first paint.
+if (window.webkit?.messageHandlers?.reflexMirror) document.documentElement.classList.add('mirror-panel')
+</script>
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
 <style>
@@ -33,10 +37,19 @@ form .btn { height:40px; font-size:14px }
 /* The Mac pairing panel supplies the surface, title and outer padding. */
 html.mirror-panel, .mirror-panel body { background:transparent }
 .mirror-panel main { padding:0 }
-.mirror-panel #join { padding:0; background:none; border:0; box-shadow:none; font-size:13px }
-.mirror-panel #join > img, .mirror-panel h1 { display:none }
-.mirror-panel #invite { width:204px }
-.mirror-panel p { margin-bottom:14px }
+/* Match PairingCard's native QR well and footer, even before the worker replies. */
+.mirror-panel #join {
+  position:relative; display:grid; place-content:center; gap:12px; height:100dvh;
+  padding:0 16px 72px; background:none; border:0; box-shadow:none; font-size:13px
+}
+.mirror-panel #message:empty, .mirror-panel #join > img, .mirror-panel h1, .mirror-panel p { display:none }
+.mirror-panel #join #invite { width:220px; border-radius:14px }
+.mirror-panel #expires, .mirror-panel #switch {
+  position:absolute; left:50%; transform:translateX(-50%); margin:0; white-space:nowrap
+}
+.mirror-panel #expires { bottom:44px; font-size:11.5px }
+.mirror-panel #switch { bottom:0; height:32px; font-size:13px }
+.mirror-panel #message:not(:empty) { margin:0 }
 main.streaming { position:fixed; inset:0; min-height:0; padding:0; background:#09090b; grid-template:100% / 100% }
 canvas { max-width:100%; max-height:100%; min-width:0; min-height:0; touch-action:none; outline:none }
 #tools {

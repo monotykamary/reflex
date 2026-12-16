@@ -11,6 +11,7 @@ final class Pairing: ObservableObject {
 
     enum Mode { case pair, mirror }
     @Published private(set) var mode: Mode = .pair
+    @Published var enteringPIN = false
 
     func select(_ mode: Mode) {
         guard mode != self.mode else { return }
@@ -18,6 +19,7 @@ final class Pairing: ObservableObject {
             start()
         } else {
             reset()
+            enteringPIN = false
             self.mode = .mirror
         }
     }
@@ -125,12 +127,40 @@ struct PairingCard: View {
             .labelsHidden()
             .pickerStyle(.segmented)
 
+            VStack(spacing: 6) {
+                Text(pairing.mode == .pair ? "Take Reflex with you" : "Mirror your Android")
+                    .font(.system(size: 18, weight: .semibold))
+                Text(instructions)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(height: 64)
+
+            // Both tabs use a 252 pt well, a 14 pt gap and a 58 pt footer.
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: 252, height: 252)
+                if pairing.mode == .pair {
+                    VStack(spacing: 14) {
+                        pairingCode
+                        Text(footnote)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(height: 58)
+                    }
+                } else {
+                    AndroidMirror(done: done)
+                        .frame(width: 252, height: 324)
+                }
+            }
+
             if pairing.mode == .pair {
-                pairingContent
                 doneButton.keyboardShortcut(.defaultAction)
             } else {
-                AndroidMirror(done: done)
-                    .frame(height: 402)
                 doneButton
             }
         }
@@ -152,21 +182,17 @@ struct PairingCard: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder private var pairingContent: some View {
-        VStack(spacing: 6) {
-            Text("Take Reflex with you")
-                .font(.system(size: 18, weight: .semibold))
-            Text("Scan with your phone’s camera. It signs you in, and your agents come along.")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+    private var instructions: String {
+        if pairing.mode == .pair {
+            return "Scan with your phone’s camera. It signs you in, and your agents come along."
         }
-        .padding(.top, 4)
+        return pairing.enteringPIN
+            ? "Tap Share with PIN on your phone, then enter the eight digits here."
+            : "In Reflex, open Settings → Android → Manage and tap Scan to share."
+    }
 
+    private var pairingCode: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
             switch pairing.phase {
             case .preparing:
                 ProgressView().controlSize(.regular)
@@ -201,12 +227,6 @@ struct PairingCard: View {
         }
         .frame(width: 252, height: 252)
         .animation(pairing.phase == .preparing ? nil : Motion.enter, value: pairing.phase)
-
-        Text(footnote)
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var footnote: String {
@@ -323,9 +343,14 @@ private struct AndroidMirror: NSViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, message.body as? String == "connected",
+            guard message.frameInfo.isMainFrame, let event = message.body as? String,
                   let viewer = message.webView, viewer.window != nil,
                   Pairing.shared.shown, Pairing.shared.mode == .mirror else { return }
+            if event == "pin" || event == "qr" {
+                Pairing.shared.enteringPIN = event == "pin"
+                return
+            }
+            guard event == "connected" else { return }
             detach(viewer)
             viewer.removeFromSuperview()
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 720),
