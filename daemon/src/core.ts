@@ -345,9 +345,13 @@ export function codexFolderAccess(screen: string, pane: string) {
 export function arrowFolderAccess(screen: string, pane: string, kind?: string) {
   if (!screen.includes('Yes, I trust this folder')) return
   const rows = lines(screen.trimEnd()).map(stripBox).filter(Boolean)
+  // agy can render its model and effort below the navigation controls.
+  // Only skip that specific status line, never a composer or later output.
+  const navigation = /^↑\/↓ Navigate\s*·\s*enter Confirm(?:\s+.*)?$/i
+  if (navigation.test(rows.at(-2) ?? '') &&
+      /^Gemini\s+[\w .()-]+\s+·\s+(?:minimal|low|medium|high|xhigh|max)$/i.test(rows.at(-1) ?? '')) rows.pop()
   const footer = rows.at(-1) ?? ''
-  // agy right-aligns the current model and effort on the footer row.
-  const agy = /^↑\/↓ Navigate\s*·\s*enter Confirm(?:\s+.*)?$/i.test(footer)
+  const agy = navigation.test(footer)
   if (kind && kind !== (agy ? 'agy' : 'claude')) return
   if (!agy && !/^Enter to confirm\s*·\s*Esc to cancel$/i.test(footer)) return
   const menu = rows.slice(-3, -1)

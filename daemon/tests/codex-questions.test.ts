@@ -214,6 +214,17 @@ test('read visible working panes and recheck the question before sending a digit
     const startupState = poll(emptyState(0), agy!)
     const item = startupState.inbox[0]!
     const running = {...working, kind: 'agy' as const}
+    visible = agyFolder.replace(/Confirm +Gemini/, 'Confirm\n                                  Gemini')
+    const [split] = await daemon.screens([running], [])
+    expect(split).toMatchObject({status: 'blocked', blockKind: 'question'})
+    expect(poll(emptyState(0), split!).inbox).toEqual([item])
+    const remote = {...split!, pane: 'desk-1/t42', profile: 'mono'}
+    const [shown] = daemon.gate.maskForUi([remote])
+    expect(shown?.status).toBe('blocked')
+    expect(poll(emptyState(0), shown!).inbox[0]?.opts[0]?.action).toMatchObject({pane: remote.pane, folderChoice: '1'})
+    expect(Core.arrowFolderAccess(visible + '\n› Composer', 't1')).toBeUndefined()
+    expect(Core.arrowFolderAccess(visible.replace('Gemini 4 Neon', 'Other output'), 't1')).toBeUndefined()
+    visible = agyFolder
     const [waiting] = await daemon.screens([running], [agy!])
     expect(waiting?.status).toBe('blocked')
     expect(poll(startupState, waiting!).inbox).toEqual([item])
