@@ -110,10 +110,8 @@ struct DesktopsCard: View {
                 .buttonStyle(Pressable())
                 .help("Refresh Macs")
 
-                headerButton("Android", icon: "iphone") { DesktopStream.openWebApp(phone: true) }
-                    .help("View a shared Android screen")
                 headerButton("Pair QR", icon: "qrcode", action: openQR)
-                    .help("Pair Phone with QR")
+                    .help("Pair a phone or mirror Android")
             }
 
             // Macs list

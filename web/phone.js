@@ -7,6 +7,8 @@ const message = $('#message')
 const invite = $('#invite')
 const scan = $('#scan')
 const changeMethod = $('#switch')
+const mirrorPanel = window.webkit?.messageHandlers?.reflexMirror
+if (mirrorPanel) document.documentElement.classList.add('mirror-panel')
 try {
   const theme = localStorage.getItem('reflex.appearance')
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
@@ -129,6 +131,10 @@ function connect(code) {
     }
     if (m.t === 'hello') {
       if (!canvas.isConnected) showStream()
+      if (document.documentElement.classList.contains('mirror-panel')) {
+        document.documentElement.classList.remove('mirror-panel')
+        mirrorPanel.postMessage('connected')
+      }
       control = m.readOnly === false
       mode = control ? 'Control enabled' : 'View only'
       status.textContent = mode

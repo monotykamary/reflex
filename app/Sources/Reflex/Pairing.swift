@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 // "Take Reflex with you": a QR the phone's camera opens. It holds a one-time
 // code, never the phone token: reflexd trades the code for the token once
@@ -7,6 +8,19 @@ import SwiftUI
 @MainActor
 final class Pairing: ObservableObject {
     static let shared = Pairing()
+
+    enum Mode { case pair, mirror }
+    @Published private(set) var mode: Mode = .pair
+
+    func select(_ mode: Mode) {
+        guard mode != self.mode else { return }
+        if mode == .pair {
+            start()
+        } else {
+            reset()
+            self.mode = .mirror
+        }
+    }
 
     enum Phase: Equatable { case preparing, ready(url: String), paired, expired, failed(String) }
     @Published private(set) var phase: Phase = .preparing
@@ -23,6 +37,7 @@ final class Pairing: ObservableObject {
     /// the ask).
     func start() {
         stop()
+        mode = .pair
         phase = .preparing
         let s = Settings.shared
         if !s.remote {
@@ -88,14 +103,13 @@ final class Pairing: ObservableObject {
         stop()
         var t = Transaction()
         t.disablesAnimations = true
-        withTransaction(t) { phase = .preparing }
+        withTransaction(t) { mode = .pair; phase = .preparing }
     }
 
     var remaining: Int { max(0, Int(expires.timeIntervalSinceNow / 60.0.rounded(.up))) }
 }
 
-/// The card beside the rail, after getone's: title, a line, the code, the
-/// promise (once, ten minutes), Done.
+/// Both tabs own a single-use code. Only the selected tab stays active.
 struct PairingCard: View {
     @ObservedObject var pairing = Pairing.shared
     @ObservedObject var tailnet = TailnetState.shared
@@ -104,76 +118,95 @@ struct PairingCard: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            VStack(spacing: 6) {
-                Text("Take Reflex with you")
-                    .font(.system(size: 18, weight: .semibold))
-                Text("Scan with your phone’s camera. It signs you in, and your agents come along.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            Picker("Phone action", selection: Binding(get: { pairing.mode }, set: pairing.select)) {
+                Text("Pair Phone").tag(Pairing.Mode.pair)
+                Text("Mirror Android").tag(Pairing.Mode.mirror)
             }
-            .padding(.top, 4)
+            .labelsHidden()
+            .pickerStyle(.segmented)
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                switch pairing.phase {
-                case .preparing:
-                    ProgressView().controlSize(.regular)
-                case .ready(let url):
-                    if let img = Remote.qr(url) {
-                        Image(nsImage: img).interpolation(.none).resizable()
-                            .frame(width: 196, height: 196)
-                            .padding(12)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .id(url)
-                            .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.97)))
-                    }
-                case .paired:
-                    VStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 44, weight: .regular))
-                            .foregroundStyle(Tone.done)
-                            .symbolEffect(.bounce, value: pairing.phase == .paired)
-                        Text("Your phone is in").font(.system(size: 14, weight: .semibold))
-                    }
-                    .transition(.opacity)
-                case .expired:
-                    VStack(spacing: 10) {
-                        Text("This code expired").font(.system(size: 14, weight: .semibold))
-                        Button("New Code") { pairing.start() }.buttonStyle(.plain)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .rayPill(Capsule())
-                    }
-                case .failed(let why):
-                    Text(why).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-                }
+            if pairing.mode == .pair {
+                pairingContent
+                doneButton.keyboardShortcut(.defaultAction)
+            } else {
+                AndroidMirror(done: done)
+                    .frame(height: 402)
+                doneButton
             }
-            .frame(width: 252, height: 252)
-            .animation(pairing.phase == .preparing ? nil : Motion.enter, value: pairing.phase)
-
-            Text(footnote)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button(action: done) {
-                Text("Done")
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                    .rayPill(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.defaultAction)
         }
         .padding(20)
         .frame(width: 300)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { pairing.cardSize = $0 }
         .onAppear { tailnet.refresh() }
+    }
+
+    private var doneButton: some View {
+        Button(action: done) {
+            Text("Done")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .rayPill(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var pairingContent: some View {
+        VStack(spacing: 6) {
+            Text("Take Reflex with you")
+                .font(.system(size: 18, weight: .semibold))
+            Text("Scan with your phone’s camera. It signs you in, and your agents come along.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+            switch pairing.phase {
+            case .preparing:
+                ProgressView().controlSize(.regular)
+            case .ready(let url):
+                if let img = Remote.qr(url) {
+                    Image(nsImage: img).interpolation(.none).resizable()
+                        .frame(width: 196, height: 196)
+                        .padding(12)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .id(url)
+                        .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.97)))
+                }
+            case .paired:
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 44, weight: .regular))
+                        .foregroundStyle(Tone.done)
+                        .symbolEffect(.bounce, value: pairing.phase == .paired)
+                    Text("Your phone is in").font(.system(size: 14, weight: .semibold))
+                }
+                .transition(.opacity)
+            case .expired:
+                VStack(spacing: 10) {
+                    Text("This code expired").font(.system(size: 14, weight: .semibold))
+                    Button("New Code") { pairing.start() }.buttonStyle(.plain)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .rayPill(Capsule())
+                }
+            case .failed(let why):
+                Text(why).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+            }
+        }
+        .frame(width: 252, height: 252)
+        .animation(pairing.phase == .preparing ? nil : Motion.enter, value: pairing.phase)
+
+        Text(footnote)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var footnote: String {
@@ -212,5 +245,99 @@ struct PairingHost: View {
                     if pairing.phase == .paired && pairing.shown { done() }
                 }
             }
+    }
+}
+
+/// The QR belongs to the viewer socket. Move the same web view into a
+/// resizable window on connection so the phone never needs a second scan.
+private struct AndroidMirror: NSViewRepresentable {
+    var done: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeNSView(context: Context) -> NSView {
+        let host = NSView()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(context.coordinator, name: "reflexMirror")
+        let viewer = WKWebView(frame: host.bounds, configuration: config)
+        viewer.autoresizingMask = [.width, .height]
+        viewer.setValue(false, forKey: "drawsBackground")
+        viewer.navigationDelegate = context.coordinator
+        host.addSubview(viewer)
+        context.coordinator.load(viewer)
+        return host
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.request?.cancel()
+        if let viewer = view.subviews.first as? WKWebView {
+            coordinator.detach(viewer)
+            viewer.stopLoading()
+            viewer.loadHTMLString("", baseURL: nil)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let done: () -> Void
+        var request: Task<Void, Never>?
+
+        init(done: @escaping () -> Void) { self.done = done }
+
+        func load(_ viewer: WKWebView) {
+            request = Task { [weak viewer] in
+                let response = await Client.local.authGrant()
+                guard !Task.isCancelled, let viewer else { return }
+                guard let response, response.ok, let grant = response.grant else {
+                    failed(viewer)
+                    return
+                }
+                var parts = URLComponents()
+                parts.scheme = "http"
+                parts.host = "127.0.0.1"
+                parts.port = Int(Settings.shared.port)
+                parts.path = "/phone.html"
+                parts.queryItems = [URLQueryItem(name: "g", value: grant)]
+                guard let url = parts.url else { failed(viewer); return }
+                viewer.load(URLRequest(url: url))
+            }
+        }
+
+        func detach(_ viewer: WKWebView) {
+            viewer.configuration.userContentController.removeScriptMessageHandler(forName: "reflexMirror")
+            viewer.navigationDelegate = nil
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            failed(webView)
+        }
+
+        private func failed(_ viewer: WKWebView) {
+            detach(viewer)
+            viewer.loadHTMLString("""
+                <style>body{color-scheme:light dark;font:14px system-ui;text-align:center;padding-top:120px}</style>
+                Couldn’t reach Reflex. Switch tabs to try again.
+                """, baseURL: nil)
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, message.body as? String == "connected",
+                  let viewer = message.webView, viewer.window != nil,
+                  Pairing.shared.shown, Pairing.shared.mode == .mirror else { return }
+            detach(viewer)
+            viewer.removeFromSuperview()
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 720),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Mirror Android"
+            window.contentMinSize = NSSize(width: 300, height: 360)
+            window.contentView = viewer
+            window.center()
+            done()
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(viewer)
+        }
     }
 }

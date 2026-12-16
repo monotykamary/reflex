@@ -1182,7 +1182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hideSidePanels(except: .pairing)
         if pairing == nil {
             let view = PairingHost(done: { [weak self] in self?.hidePairing() })
-            let p = Panels.floating(view, size: NSSize(width: 332, height: 560), key: true)
+            let p = Panels.floating(view, size: NSSize(width: 332, height: 600), key: true)
             p.onEscape = { [weak self] in self?.hidePairing() }
             pairing = p
         }
@@ -1190,8 +1190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pairingTicket += 1
         let ticket = pairingTicket
         let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
-        let y = min(max((railY ?? s.midY) - 280, s.minY), s.maxY - 560)
-        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 332).rounded(), y: y.rounded(), width: 332, height: 560), display: true)
+        let y = min(max((railY ?? s.midY) - 300, s.minY), s.maxY - 600)
+        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 332).rounded(), y: y.rounded(), width: 332, height: 600), display: true)
         TailnetState.shared.refresh()
         Pairing.shared.start()
         w.contentView?.layoutSubtreeIfNeeded()
