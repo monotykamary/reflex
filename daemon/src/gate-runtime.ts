@@ -222,6 +222,16 @@ function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | unde
   }
 }
 
+// Claude sometimes renders a left gutter on every wrapped command line.
+// Use this alternate spelling only to reuse a request for human review.
+// A literal box character must never transfer an approval to another command.
+function claudeReviewCommand(command: string): string {
+  const lines = command.split('\n')
+  return lines.every(line => /^│(?:\s|$)/.test(line))
+    ? lines.map(line => line.slice(1).trimStart()).join('\n')
+    : command
+}
+
 // Match a TUI-scraped (possibly wrapped or ellipsized) command against a verified
 // full hook command: exact compact match first, else unambiguous prefix match.
 function findUniqueHookMatch(decs: readonly HookDecision[], screenCmd: string, now: number): number {
@@ -1341,7 +1351,14 @@ export class GateRuntime {
       const scrHash = compactCmdHash(analysis.command)
       const decs = this.hookDecisions.get(a.pane)
       if (decs && decs.length > 0 && analysis.tool !== 'edit' && analysis.tool !== 'permission') {
-        const matchIdx = findUniqueHookMatch(decs, analysis.command, now)
+        let matchIdx = findUniqueHookMatch(decs, analysis.command, now)
+        if (matchIdx < 0 && a.kind === 'claude') {
+          const clean = claudeReviewCommand(analysis.command)
+          if (clean !== analysis.command) {
+            const candidate = findUniqueHookMatch(decs, clean, now)
+            if (decs[candidate]?.verdict === 'ask') matchIdx = candidate
+          }
+        }
         if (matchIdx >= 0) {
           const dec = decs[matchIdx]!
           if (dec.verdict === 'ask') {
@@ -1415,9 +1432,11 @@ export class GateRuntime {
     // Only a matching human decision can cover this wait. Never borrow
     // an unrelated parallel hook, a shadow score, or a previous observation.
     const loggedKey = normalizeForPromptSig(clip(command, COMMAND_LOG_CLIP))
+    const reviewKey = a.kind === 'claude' ? normalizeForPromptSig(clip(claudeReviewCommand(command), COMMAND_LOG_CLIP)) : loggedKey
     const match = !retained && key && this.events.find(e => e.at >= (reminderSince ?? at) - HOOK_DEDUPE_MS &&
       e.pane === a.pane && e.session === a.session && e.source !== 'prompt' && !e.shadow &&
-      e.rawVerdict === 'ask' && e.verdict === 'ask' && normalizeForPromptSig(e.command) === loggedKey)
+      e.rawVerdict === 'ask' && e.verdict === 'ask' &&
+      (normalizeForPromptSig(e.command) === loggedKey || (e.source === 'hook' && normalizeForPromptSig(e.command) === reviewKey)))
     if (retained && key) prior.command = key
     if (match) this.handoffs.set(a.pane, {session: a.session, command: key, id: match.id})
     if (!needsPermissionAudit(!reminder, reminder, retained || Boolean(match))) return

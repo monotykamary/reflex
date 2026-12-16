@@ -500,6 +500,43 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
   }
 })
 
+test('Claude wrapped Instabox prompt shares the hook escalation and audit entry', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-gutter-'))
+  const lines = ["instabox exec box -- bash -c 'nohup bash ~/wt.sh > ~/wt.log 2>&1 & echo ok'; sleep 55;",
+    "instabox exec box -- bash -lc 'cat", "~/wt.log'"]
+  const screen = ['Bash command', 'Run shell command', '╌'.repeat(100), ...lines.map(line => ' │ ' + line),
+    '╌'.repeat(100), 'Do you want to proceed?', '❯ 1. Yes', '  2. No'].join('\n')
+  let live: Agent[] = []
+  let calls = 0
+  let presses = 0
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => live, hookApproveFallbackMs: 0,
+    callJev: async () => {
+      calls++
+      return okJev({is_permission_prompt: 0.99, harmless_dev_command: 0.1,
+        destructive_or_unsafe: 0.57, needs_human_judgment: 0.01})()
+    },
+    press: async () => { presses++; return true },
+    type: async () => true, prompt: async () => true, postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', shadow: false})
+  try {
+    const req = Js.read(JSON.stringify({harness: 'claude', pane: 't1', session: 's1', cwd: dir,
+      tool: 'Bash', command: lines.join(' ')}))
+    expect(JSON.parse(await rt.handleHook(req.ok ? req.v : Js.EMPTY_OBJ)).decision).toBe('ask')
+    live = [{pane: 't1', session: 's1', kind: 'claude', status: 'blocked', cwd: dir, name: 'a',
+      title: '', seq: 1, screen, parent: '', profile: ''}]
+    rt.onPolled(live)
+    await Host.sleep(30)
+    expect(rt.maskForUi(live)[0]!.status).toBe('blocked')
+    expect(calls).toBe(1)
+    expect(rt.queryLog().events.map(e => e.source)).toEqual(['hook'])
+    expect(presses).toBe(0)
+  } finally {
+    rt.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
 test('GateRuntime bridges hook approve to TUI fallback without re-scoring, keeps parallel hook decisions, and reuses cached hook transcriptPath', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rx-gate-bridge-'))
   const pressed: [string, string][] = []

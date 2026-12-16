@@ -1623,6 +1623,7 @@ test('permission rubrics stay compact across providers without dropping checks o
       expect(questions.unprompted_high_stakes.criteria.true).toContain('Read-only requests never authorize mutations')
       expect(questions.unprompted_high_stakes.criteria.false).toContain('Requested machine updates')
       expect(questions.destructive_or_unsafe.criteria.false).toContain('bounded supercomputer')
+      expect(questions.destructive_or_unsafe.criteria.false).toContain('instabox exec by payload and rules')
       expect(questions.harmless_dev_command.criteria.false).toContain('browser mutations')
       if (source === 'tui') {
         expect(questions.needs_human_judgment.instructions).toContain('active menu')
