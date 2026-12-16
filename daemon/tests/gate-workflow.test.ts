@@ -59,3 +59,24 @@ test('delivery still requires intent and cannot cover a second action', () => {
   }
   expect(isDelivery('scp -S wrapper file host:/tmp')).toBe(false)
 })
+
+test('publication still requires authorization for the exact target even with a high harmless score', async () => {
+  for (const authorized of [true, false]) {
+    const result = await evaluateGate({
+      source: 'hook', harness: 'claude', pane: 't1', profile: '', session: '', cwd: '/tmp', machine: '',
+      tool: 'Bash', command: 'gh release create v1 build.dmg --notes-file notes.md', reason: '',
+      truncated: false, isPermPrompt: true, hasOneTimeYes: true,
+    }, {...DEFAULT_GATE_CONFIG, mode: 'intent'}, false, EMPTY_PANE_GATE, '/tmp', async line => {
+      const {questions, state} = JSON.parse(line).request
+      expect(state.execution_context).toContain('exact target')
+      expect(questions.workflow_conflict).toBeUndefined()
+      expect(questions.unprompted_high_stakes).toBeDefined()
+      expect(questions.destructive_or_unsafe.instructions).toContain('compute routing')
+      return '{}\n' + JSON.stringify({ok: true, result: {answers: {
+        harmless_dev_command: {noul: 0.99}, unprompted_high_stakes: {noul: authorized ? 0.01 : 0.99},
+        destructive_or_unsafe: {noul: 0.05},
+      }}})
+    }, {verified: true, userMessages: [authorized ? 'Publish v1 with build.dmg.' : 'Only run tests.'], userGlobalRules: 'Use supercomputer.'})
+    expect(result.verdict).toBe(authorized ? 'approve' : 'ask')
+  }
+})
