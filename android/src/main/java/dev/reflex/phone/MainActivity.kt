@@ -56,8 +56,20 @@ class MainActivity : Activity() {
         }
     }
 
+    // Android can recreate this activity while its capture prompt is open.
+    // Keep the scanned viewer instead of silently falling back to a PIN.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("viewerTicket", viewerTicket)
+        outState.putBoolean("control", control)
+        outState.putBoolean("audio", audio)
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        viewerTicket = state?.getString("viewerTicket")
+        control = state?.getBoolean("control") ?: false
+        audio = state?.getBoolean("audio") ?: false
         root = FrameLayout(this)
         edge(root)
         fullscreen = DesktopFullscreen(window, root)

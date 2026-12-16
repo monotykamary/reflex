@@ -130,7 +130,9 @@ function onText(s: string) {
 		if (code !== 'qr' || !/^reflex-mirror:[0-9a-f]{32}$/.test(m.ticket)) return;
 		code = '';
 		const qr = qrcode(0, 'M');
-		qr.addData(m.ticket);
+		// Ordinary cameras open the APK release. Only the in-app scanner
+		// needs the ticket, so keep it out of the HTTP request.
+		qr.addData(`https://github.com/monotykamary/reflex/releases/latest#${m.ticket}`);
 		qr.make();
 		post({ t: 'qr', image: qr.createDataURL(6, 24) });
 		return;

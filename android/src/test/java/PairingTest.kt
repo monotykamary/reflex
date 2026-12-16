@@ -18,10 +18,17 @@ class PairingTest {
     }
     @Test fun viewerQRIsSeparateFromPairing() {
         val ticket = "reflex-mirror:$key"
-        val qr = QRCodeWriter().encode(ticket, BarcodeFormat.QR_CODE, 300, 300)
+        val release = "https://github.com/monotykamary/reflex/releases/latest"
+        val link = "$release#$ticket"
+        val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 300, 300)
         val image = RGBLuminanceSource(300,300,IntArray(90000) { if (qr[it%300,it/300]) 0 else -1 })
         assertEquals(ticket, Pairing.viewerTicket(Pairing.decode(image)!!))
+        assertEquals(ticket, Pairing.viewerTicket(ticket))
         assertNull(Pairing.parse(ticket))
+        assertNull(Pairing.parse(link))
+        for (invalid in listOf(release, "$release?$ticket", "$link/extra", "https://example.org/#$ticket",
+                link.replace("github.com", "github.com.example.org"), link.replace("https:", "http:")))
+            assertNull(Pairing.viewerTicket(invalid))
         for (invalid in listOf("12345678", "https://mini.ts.net/?p=$key", "$ticket/extra", ticket.dropLast(1)))
             assertNull(Pairing.viewerTicket(invalid))
     }

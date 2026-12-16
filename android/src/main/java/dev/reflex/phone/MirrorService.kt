@@ -22,6 +22,7 @@ class MirrorService : Service() {
             .followRedirects(false).followSslRedirects(false).build()
     }
     private val main = Handler(Looper.getMainLooper())
+    private var screenLock: PowerManager.WakeLock? = null
     private var projection: MediaProjection? = null
     private var screen: VirtualDisplay? = null
     private var video: MediaCodec? = null
@@ -59,6 +60,16 @@ class MirrorService : Service() {
             .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
     }
 
+    // FLAG_KEEP_SCREEN_ON stops working when the user switches to the app
+    // being shared. Allow dimming, and never wake a manually locked phone.
+    @android.annotation.SuppressLint("WakelockTimeout")
+    @Suppress("DEPRECATION")
+    private fun keepScreenOn() {
+        screenLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Reflex:Mirror")
+        screenLock?.acquire()
+    }
+
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent, flags: Int, id: Int): Int {
         if (intent.action == "stop") { finish("Sharing stopped"); return START_NOT_STICKY }
@@ -75,6 +86,7 @@ class MirrorService : Service() {
             projection = p
             p.registerCallback(callback, main)
             registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            keepScreenOn()
             displayManager.registerDisplayListener(listener, main)
             if (intent.getBooleanExtra("audio", false)) sound = Playback(p)
             val request = Request.Builder().url("$host/ws/phone/source")
@@ -205,6 +217,8 @@ class MirrorService : Service() {
     }
     override fun onDestroy() {
         ended = true
+        screenLock?.takeIf { it.isHeld }?.release()
+        screenLock = null
         joined = false
         code = null
         main.removeCallbacksAndMessages(null)

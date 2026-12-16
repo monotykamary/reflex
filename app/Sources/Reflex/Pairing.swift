@@ -353,16 +353,8 @@ private struct AndroidMirror: NSViewRepresentable {
             guard event == "connected" else { return }
             detach(viewer)
             viewer.removeFromSuperview()
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 720),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: false)
-            window.title = "Mirror Android"
-            window.contentMinSize = NSSize(width: 300, height: 360)
-            window.contentView = viewer
-            window.center()
             done()
-            window.makeKeyAndOrderFront(nil)
-            window.makeFirstResponder(viewer)
+            MirrorWindowController.open(viewer)
         }
     }
 }
