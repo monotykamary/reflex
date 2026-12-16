@@ -1045,12 +1045,40 @@ function codexAssistantText(row: Record<string, unknown>): string | null {
   return null
 }
 
-const codexSessionId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const sessionUUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+// agy wraps cells into separate terminal rows and moves links to footnotes.
+// Never use the cwd/mtime fallback here. Only a completed, tool-free response
+// from this session can supply the original Markdown.
+export async function agyCompletions(home: string, profile: string, session: string, latestOnly = false): Promise<{at: number; body: string}[]> {
+  if (!sessionUUID.test(session) || /[\\/]/.test(profile) || /^\.{1,2}$/.test(normalizeProfile(profile))) return []
+  const roots = await harnessRoots(home, 'agy', profile, join(home, '.gemini', 'antigravity-cli'), ['home', '.gemini', 'antigravity-cli'])
+  for (const root of roots) {
+    const tail = await readTail(join(root, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl'))
+    if (!tail) continue
+    const answers: {at: number; body: string}[] = []
+    for (const line of tail.trimEnd().split('\n').reverse()) {
+      if (!line.trim()) continue
+      const row = parseJsonValue(line) as Record<string, unknown> | null
+      if (row?.type === 'SYSTEM_MESSAGE' && row.source === 'SYSTEM') continue
+      const body = row && agyAssistantText(row)
+      const at = typeof row?.created_at === 'string' ? Date.parse(row.created_at) : NaN
+      if (row?.status === 'DONE' && body && Number.isFinite(at) &&
+          !(Array.isArray(row.tool_calls) && row.tool_calls.length) &&
+          !(Array.isArray(row.truncated_fields) && row.truncated_fields.includes('content'))) {
+        answers.push({at, body})
+      }
+      if (latestOnly) break
+    }
+    return answers
+  }
+  return []
+}
 
 // A late session ID may arrive after the next turn has started. Only repair
 // from completed turns near the original capture, never the latest answer.
 export async function codexCompletions(home: string, profile: string, session: string): Promise<{at: number; body: string}[]> {
-  if (!codexSessionId.test(session)) return []
+  if (!sessionUUID.test(session)) return []
   const path = await findCodexTranscript(home, profile, session, '')
   if (!path?.endsWith(session + '.jsonl')) return []
   const tail = await readTail(path, 4 * 1024 * 1024)
@@ -1072,7 +1100,7 @@ export async function codexCompletions(home: string, profile: string, session: s
 // Feed cards need the original Markdown. Never guess the session by cwd here:
 // several Codex panes can finish in the same checkout at once.
 export async function readCodexFinalAnswer(home: string, profile: string, session: string, now: number): Promise<string | null> {
-  if (!codexSessionId.test(session)) return null
+  if (!sessionUUID.test(session)) return null
   const path = await findCodexTranscript(home, profile, session, '')
   if (!path || !path.endsWith(session + '.jsonl')) return null
   const tail = await readTail(path)

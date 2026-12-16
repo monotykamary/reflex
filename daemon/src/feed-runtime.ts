@@ -17,7 +17,7 @@ import {createServer, type Server, type Socket} from 'node:net'
 import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
-import {codexCompletions, readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
+import {agyCompletions, codexCompletions, readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
 import * as Core from './core.ts'
 import {
   buildFeedScoreRequest,
@@ -114,6 +114,7 @@ export type FeedPost = {
   resolvedBy?: string
   codexFallbackAt?: number
   codexMarkdown?: boolean
+  agyMarkdown?: boolean
   childWait?: string
   turnSig?: string
 }
@@ -399,7 +400,8 @@ export function codexScreenAnswer(screen: string): string {
   return cleanTurnBody(rows.join('\n'))
 }
 
-function needsCodexRepair(p: FeedPost): boolean {
+function needsMarkdownRepair(p: FeedPost): boolean {
+  if (p.authorKind === 'agy') return p.source === 'passive' && !p.agyMarkdown && /│.*│/.test(p.body)
   return p.source === 'passive' && p.authorKind === 'codex' && !p.codexMarkdown &&
     (p.codexFallbackAt !== undefined || /(?:^|\n)\s*› Ask Codex to do anything/m.test(p.body))
 }
@@ -2613,7 +2615,7 @@ export class FeedRuntime {
         }
       }
 
-      if (sid && a.kind === 'codex' && !paneMachine(a.pane)) this.repairCodex(a, sid)
+      if (sid && (a.kind === 'codex' || a.kind === 'agy') && !paneMachine(a.pane)) this.repairMarkdown(a, sid)
       const prev = this.prevAgentStatus.get(a.pane)
       this.prevAgentStatus.set(a.pane, a.status)
 
@@ -2996,11 +2998,12 @@ export class FeedRuntime {
       }
 
       // The originating Mac can recover a terminal fallback after it synced.
-      if (remote.codexMarkdown && needsCodexRepair(local) && local.turnSig && local.turnSig === remote.turnSig &&
+      if ((local.authorKind === 'agy' ? remote.agyMarkdown : remote.codexMarkdown) && needsMarkdownRepair(local) && local.turnSig && local.turnSig === remote.turnSig &&
           remote.originHost === local.originHost && (!local.authorSession || local.authorSession === remote.authorSession)) {
         local.title = remote.title
         local.body = remote.body
-        local.codexMarkdown = true
+        if (local.authorKind === 'agy') local.agyMarkdown = true
+        else local.codexMarkdown = true
         changed = true
       }
 
@@ -3212,26 +3215,30 @@ export class FeedRuntime {
 
   // Read once per session for all cards awaiting metadata. A terminal can
   // outlive its agent, so require both the same session and matching content.
-  private repairCodex(a: Agent, sid: string) {
+  private repairMarkdown(a: Agent, sid: string) {
     const now = this.now()
-    const pending = this.posts.filter(p => !p.machine && p.authorPane === a.pane && p.authorSession === sid &&
-      (p.authorProfile ?? '') === a.profile && needsCodexRepair(p) && (this.repairAfter.get(p) ?? 0) <= now)
+    const pending = this.posts.filter(p => !p.machine && p.authorKind === a.kind && p.authorPane === a.pane && p.authorSession === sid &&
+      (p.authorProfile ?? '') === a.profile && needsMarkdownRepair(p) && (this.repairAfter.get(p) ?? 0) <= now)
     if (!pending.length) return
     // One extra read if the writer is still flushing a just-finished turn.
     for (const p of pending) {
       const retry = !this.repairAfter.has(p) && now - p.at < 10_000
       this.repairAfter.set(p, retry ? now + 5000 : Infinity)
     }
-    void codexCompletions(this.host.home, a.profile, sid).then(answers => {
+    const completions = a.kind === 'agy' ? agyCompletions : codexCompletions
+    void completions(this.host.home, a.profile, sid).then(answers => {
       for (const p of pending) {
-        if (p.authorSession !== sid || !needsCodexRepair(p) || !this.posts.includes(p)) continue
+        if (p.authorSession !== sid || !needsMarkdownRepair(p) || !this.posts.includes(p)) continue
         const at = p.codexFallbackAt ?? p.at
+        // Break at hyphens where agy wraps long branch names across cells.
+        const comparable = (text: string) => a.kind === 'agy' ? text.replace(/[-/]/g, ' ') : text
         const matches = answers.filter(r => r.at >= at - 30_000 && r.at <= at + 5000 &&
-          FP.tokenizeFeedText(r.body).length >= 4 && FP.tokenOverlapRatio(p.body, r.body) >= 0.8)
+          FP.tokenizeFeedText(r.body).length >= 4 && FP.tokenOverlapRatio(comparable(p.body), comparable(r.body)) >= 0.8)
         if (matches.length !== 1) continue
         p.body = matches[0]!.body.slice(0, 16_000)
         p.title = summarizeTurnTitle(p.body, p.project, p.kind, p.media)
-        p.codexMarkdown = true
+        if (a.kind === 'agy') p.agyMarkdown = true
+        else p.codexMarkdown = true
         p.updatedAt = Math.max(p.updatedAt + 1, this.now())
         this.bumpRev()
       }
@@ -3266,6 +3273,9 @@ export class FeedRuntime {
           if (session) markdown = await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
           if (markdown) break
         }
+      } else if (!machine && session && a.kind === 'agy') {
+        const [answer] = await agyCompletions(this.host.home, a.profile, session, true).catch(() => [])
+        if (answer && Math.abs(now - answer.at) <= 120_000) markdown = answer.body
       } else if (!machine && session && (a.kind === 'pi' || a.kind === 'pi-fabric')) {
         markdown = await readPiFinalAnswer(this.host.home, a.kind, a.profile, session, a.cwd, now).catch(() => null)
       }

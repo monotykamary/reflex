@@ -356,6 +356,33 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(post?.title).toBe('Should we keep AGENTS.md on all four machines?')
   })
 
+  test('agy restores wrapped tables from the matching completed answer and syncs the repair', async () => {
+    const home = mkTmp()
+    const session = crypto.randomUUID()
+    const dir = join(home, '.reflex', 'profiles', 'agy', 'work', 'home', '.gemini', 'antigravity-cli', 'brain', session, '.system_generated', 'logs')
+    mkdirSync(dir, {recursive: true})
+    const a = mkAgent({pane: 't1', kind: 'agy', profile: 'work', session})
+    const opts = {home, data: home, selfHost: 'air', agents: () => [a], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false}
+    const rt = new FeedRuntime(opts)
+    const peer = new FeedRuntime({...opts, data: mkTmp(), selfHost: 'mini', agents: () => []})
+    runtimes.push(rt, peer)
+    const body = '1 │ #123[1] │ feature-long- │ main │ +556 (8 files) │ branch │'
+    const post = await rt.createPost({authorPane: a.pane, kind: 'discovery', title: '1 │ #123', body, turnSig: 'same', source: 'passive'})
+    peer.mergeRemoteSync({fromHost: 'air', posts: rt.exportSyncPosts()})
+    const answer = 'Opened the draft for review.\n\n| PR | Branch | Base | Diff |\n|---|---|---|---|\n| [#123](https://example.com/123) | feature-long-branch | main | +556 (8 files) |'
+    const next = 'Should we merge the other release now?\n\n| Status | Count |\n|---|---|\n| Open | 5 |'
+    writeFileSync(join(dir, 'transcript.jsonl'), [answer, next].map(content => JSON.stringify({
+      created_at: new Date(post.at).toISOString(), type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content, thinking: 'private',
+    })).join('\n'))
+    rt.onPolled([a])
+    rt.onPolled([{...a, status: 'idle', screen: 'Flattened terminal text'}])
+    for (let i = 0; i < 50 && (!rt.findPost(post.id)?.agyMarkdown || rt.exportSyncPosts().length < 2); i++) await Bun.sleep(10)
+    expect(rt.findPost(post.id)?.body).toBe(answer)
+    expect(rt.exportSyncPosts().some(p => p.body === next)).toBe(true)
+    peer.mergeRemoteSync({fromHost: 'air', posts: rt.exportSyncPosts()})
+    expect(peer.findPost(post.id)?.body).toBe(answer)
+  })
+
   test('Pi passive cards use the final Markdown table without terminal stats, tools or thinking', async () => {
     const home = mkTmp()
     const session = join(home, 'time_' + crypto.randomUUID() + '.jsonl')
