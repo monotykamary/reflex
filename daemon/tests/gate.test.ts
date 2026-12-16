@@ -457,25 +457,25 @@ test('screen prompt analyzer heals soft-wrapped paths, multi-line reasons, and C
     'the previous /Applications/Reflex.app bundle outside the workspace.',
     'Requesting permission for:',
     '  sh',
-    '/Users/dev/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-80',
+    '/Users/developer-01/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-80',
     '00-000000000001/scratch/install-app-100.sh',
     '',
     'Run this command?',
     '> 1. Yes, run command',
     "  2. Yes, and always allow in this conversation for commands that start with 'sh",
-    "/Users/dev/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/bra...'",
+    "/Users/developer-01/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/bra...'",
     '  4. No, cancel',
   ].join('\n')
   const a1 = analyzeScreenPrompt(wrappedPathScreen, Core.options(wrappedPathScreen, 't1'))
   expect(a1.isPermissionPrompt).toBe(true)
   expect(a1.command).toBe(
-    'sh /Users/dev/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/scratch/install-app-100.sh',
+    'sh /Users/developer-01/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/scratch/install-app-100.sh',
   )
   expect(a1.reason).toBe(
     'The script quits the running Reflex application outside this session and replaces and deletes the previous /Applications/Reflex.app bundle outside the workspace.',
   )
-  expect(extractScriptPath(a1.command, '/tmp', '/Users/dev')).toBe(
-    '/Users/dev/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/scratch/install-app-100.sh',
+  expect(extractScriptPath(a1.command, '/tmp', '/Users/developer-01')).toBe(
+    '/Users/developer-01/.reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/scratch/install-app-100.sh',
   )
 
   const wrappedWordScreen = [
