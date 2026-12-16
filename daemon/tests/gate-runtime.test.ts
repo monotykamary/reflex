@@ -1088,6 +1088,7 @@ test('GateRuntime persists gate-log.jsonl across restarts, preserves running ses
 
   // Seed persisted log with mixed active/ended ages before daemon starts.
   const seeded = [
+    {id: 'legacy', at: now - HOUR, pane: 't10', session: 'old', cwd: '/work', harness: 'claude', source: 'hook', verdict: 'redirect', rawVerdict: 'redirect', command: 'make', reason: 'workflow correction', shadow: false, away: false},
     // Running session event that is 12 days old: MUST be preserved!
     {id: 'run-old', at: now - 12 * DAY, pane: 't14m', session: 'sess-live', cwd: '/w/acme', harness: 'claude', profile: 'mono', source: 'hook', verdict: 'defer', rawVerdict: 'defer', command: 'git push origin feat/waves', reason: 'deferred while away for morning review', steer: 'User is away right now.', shadow: false, away: true},
     // Ended session deferred event (3 days old < 7d): MUST stay!
@@ -1132,7 +1133,7 @@ test('GateRuntime persists gate-log.jsonl across restarts, preserves running ses
   const rt1 = makeRt()
   try {
     // Before first poll, nothing is prematurely expired (so long-running sessions survive restart).
-    expect(rt1.queryLog({limit: 0}).events.length).toBe(7)
+    expect(rt1.queryLog({limit: 0}).events.length).toBe(8)
 
     // First poll identifies live session `t14m` / `sess-live` and prunes decayed ended-session entries.
     rt1.onPolled(liveAgents)
@@ -1172,6 +1173,8 @@ test('GateRuntime persists gate-log.jsonl across restarts, preserves running ses
       const reloaded = JSON.parse(rt2.queryLogJson({verdicts: ['defer', 'reject_hard']}))
       expect(reloaded.ok).toBe(true)
       expect(reloaded.events.length).toBe(3)
+      expect(reloaded.counts.redirect).toBe(1)
+      expect(rt2.queryLog({verdicts: ['redirect']}).events.map(e => e.id)).toEqual(['legacy'])
       expect(reloaded.counts.reject_hard).toBe(1)
       expect(reloaded.counts.defer).toBe(2)
       expect(reloaded.activePanes).toEqual(['t14m'])
@@ -1733,48 +1736,4 @@ test('cold start reconciles live AGY work once and surfaces unresolved writes', 
     expect(presses.sort()).toEqual(['t1', 't5'])
     expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3', 't4'])
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
-})
-
-test('Claude receives a workflow correction without a human review note, and stops retries per action', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rx-gate-route-'))
-  const notes: string[] = []
-  try {
-    mkdirSync(join(dir, '.claude'))
-    writeFileSync(join(dir, '.claude', 'CLAUDE.md'), 'Run tests through supercomputer.')
-    const rt = new GateRuntime({
-      home: dir, data: dir, agents: () => [],
-      callJev: okJev({harmless_dev_command: 0.95, destructive_or_unsafe: 0.02, workflow_conflict: 0.91, unprompted_high_stakes: 0.01}),
-      press: async () => true, type: async () => true, prompt: async () => true,
-      postNote: (_p, _a, title) => notes.push(title), postReceipt: () => {},
-    })
-    const cfg = Js.read('{"mode":"intent","away":"off"}')
-    if (cfg.ok) rt.updateConfig(cfg.v)
-    const hook = Js.read(JSON.stringify({pane: 't1', cwd: dir, harness: 'claude', hookEvent: 'PermissionRequest',
-      tool: 'Bash', command: 'instabox exec demo -- bun test'}))
-    if (!hook.ok) throw Error('bad hook')
-    const first = JSON.parse(await rt.handleHook(hook.v))
-    expect(first.verdict).toBe('redirect')
-    expect(first.decision).toBe('deny')
-    expect(first.reason).toContain('supercomputer')
-    expect(notes).toEqual([])
-    expect(JSON.parse(rt.statusJson()).counts.redirect).toBe(1)
-    for (let i = 0; i < 8; i++) {
-      const next = Js.read(JSON.stringify({pane: 't1', cwd: dir, harness: 'claude', hookEvent: 'PermissionRequest',
-        tool: 'Bash', command: 'instabox exec demo -- bun test file' + i}))
-      if (!next.ok) throw Error('bad hook')
-      const correction = JSON.parse(await rt.handleHook(next.v))
-      expect(correction.verdict).toBe('redirect')
-      expect(correction.reason).toContain('Rework')
-    }
-    const repeat = JSON.parse(await rt.handleHook(hook.v))
-    expect(repeat.verdict).toBe('redirect')
-    expect(repeat.decision).toBe('deny')
-    expect(repeat.reason).toContain('Stop retrying')
-    expect(JSON.parse(rt.statusJson()).counts.ask).toBe(0)
-    rt.noteUserTurn('t1')
-    expect(JSON.parse(await rt.handleHook(hook.v)).reason).toContain('Rework')
-    expect(notes).toEqual([])
-  } finally {
-    rmSync(dir, {recursive: true, force: true})
-  }
 })

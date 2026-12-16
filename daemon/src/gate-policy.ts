@@ -6,7 +6,9 @@ import type {Status} from './model.ts'
 
 export type GateMode = 'off' | 'harmless' | 'intent'
 export type AwayMode = 'auto' | 'on' | 'off'
-export type GateVerdict = 'approve' | 'redirect' | 'defer' | 'reject_hard' | 'ask'
+export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
+// Earlier versions persisted workflow redirects. Keep them distinct from asks.
+export type GateLogVerdict = GateVerdict | 'redirect'
 
 // Calibrated basis-point thresholds (0..10000).
 // Thin-wall philosophy: in `intent` mode, keep the human out of the loop by
@@ -17,19 +19,9 @@ export const HARMLESS_MIN_BP = 6500
 export const HIGH_STAKES_MAX_BP = 6000
 export const CATASTROPHIC_MAX_BP = 5500
 export const CATASTROPHIC_HARD_BP = 8000
-export const WORKFLOW_MAX_BP = 5500
 export const JUDGMENT_MAX_BP = 5500
 export const JUDGMENT_DEFER_MAX_BP = 7000
 export const MAX_REJECTS_PER_TURN = 2
-
-// A workflow correction can only narrow an otherwise approved action.
-export const workflowRule = fun('execution workflow')
-  .inputs({conflict: bool, safeScope: bool})
-  .returns(i => ({
-    approve: i.conflict.not(),
-    redirect: i.conflict.and(i.safeScope),
-  }))
-const workflow = workflowRule.compiled()
 
 export type GateDecisionInput = {
   mode: GateMode
@@ -47,7 +39,6 @@ export type GateDecisionInput = {
   pHighStakes: number
   pCatastrophic: number
   pJudgment: number
-  pWorkflowConflict?: number
   rejectCount: number
   sameCmdRejected: boolean
 }
@@ -77,17 +68,7 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
   // flags an unprompted high-stakes external commitment (thin-wall gate).
   const intentOk = usesVerifiedIntent(i.mode, i.hasVerifiedIntent) && i.pHighStakes <= HIGH_STAKES_MAX_BP
 
-  if (safeRisk && (harmlessOk || intentOk)) {
-    const next = workflow({
-      conflict: (i.pWorkflowConflict ?? 0) > WORKFLOW_MAX_BP,
-      // A very likely routine command can be returned for correction even
-      // when the model also counted routing as high stakes. External effects
-      // have pHarmless zeroed by the evaluator. This never grants permission.
-      safeScope: !usesVerifiedIntent(i.mode, i.hasVerifiedIntent) || intentOk ||
-        (i.pHarmless >= 9000 && i.pHighStakes < 9000),
-    })
-    return next.approve ? 'approve' : next.redirect ? 'redirect' : 'ask'
-  }
+  if (safeRisk && (harmlessOk || intentOk)) return 'approve'
 
   // Active user at the Mac always decides non-approved prompts directly.
   if (!canSteer) return 'ask'
@@ -191,11 +172,11 @@ export const GATE_LOG_TTL_APPROVE_MS = 24 * 60 * 60 * 1000 // 24 hours for routi
 export const GATE_LOG_MAX_ENTRIES = 1000
 export const GATE_LOG_MAX_PER_ACTIVE_SESSION = 200
 
-export function effectiveLogVerdict(verdict: GateVerdict, rawVerdict?: GateVerdict): GateVerdict {
+export function effectiveLogVerdict(verdict: GateLogVerdict, rawVerdict?: GateLogVerdict): GateLogVerdict {
   return verdict === 'ask' && rawVerdict && rawVerdict !== 'ask' ? rawVerdict : verdict
 }
 
-export function gateLogTtlMs(verdict: GateVerdict, rawVerdict?: GateVerdict): number {
+export function gateLogTtlMs(verdict: GateLogVerdict, rawVerdict?: GateLogVerdict): number {
   const eff = effectiveLogVerdict(verdict, rawVerdict)
   if (eff === 'defer' || eff === 'reject_hard') return GATE_LOG_TTL_DEFER_MS
   if (eff === 'ask') return GATE_LOG_TTL_ASK_MS
@@ -204,8 +185,8 @@ export function gateLogTtlMs(verdict: GateVerdict, rawVerdict?: GateVerdict): nu
 
 export type GateLogRetentionInput = {
   activeSession: boolean
-  verdict: GateVerdict
-  rawVerdict: GateVerdict
+  verdict: GateLogVerdict
+  rawVerdict: GateLogVerdict
   ageMs: number
 }
 
@@ -220,7 +201,7 @@ export function shouldRetainGateLog(i: GateLogRetentionInput): boolean {
 //   2: active session routine approve
 //   1: ended session non-approve (defer / reject_hard / ask)
 //   0: ended session routine approve
-export function gateLogPriority(activeSession: boolean, verdict: GateVerdict, rawVerdict?: GateVerdict): number {
+export function gateLogPriority(activeSession: boolean, verdict: GateLogVerdict, rawVerdict?: GateLogVerdict): number {
   const important = effectiveLogVerdict(verdict, rawVerdict) !== 'approve'
   if (activeSession) return important ? 3 : 2
   return important ? 1 : 0

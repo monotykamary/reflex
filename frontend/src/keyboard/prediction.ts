@@ -40,7 +40,7 @@ const COMMON_WORDS = (
   'full real wrong fast slow small large long short high low state props data text name path port host ' +
   'url key keys token auth user server client local remote cache proxy build watch focus click tap zone ' +
   'zones dynamic layout style styles theme font size width height scale offset rect view panel sheet ' +
-  'claude codex agy reflex herdr voxl localterm instabox supercomputer tmux vim nvim nano echo cat head ' +
+  'claude codex agy reflex herdr voxl localterm instabox tmux vim nvim nano echo cat head ' +
   'tail less mkdir chmod chown kill env pwd sed awk'
 ).split(' ')
 
@@ -80,7 +80,6 @@ const SUBCOMMANDS: Record<string, string[]> = {
   herdr: ['agent', 'list', 'attach', 'send', 'status', 'stop'],
   reflex: ['status', 'start', 'stop', 'restart', 'logs', 'pair'],
   instabox: ['create', 'ssh', 'exec', 'ls', 'rm', 'pause', 'resume', 'snapshot', 'fork'],
-  supercomputer: ['run', 'batch', 'status', 'reap', 'image'],
 }
 
 const CLI_FLAGS = [

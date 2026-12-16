@@ -66,18 +66,12 @@ list of every file you read to decide (the manifest's `inputs`).
   (`bunx`, `uvx`, a local path). Install what they need there (bun, uv, a tool
   at the same `~` path). Don't copy the file itself or `credentials.json`:
   `reflex creds` copies both on every move, with `~` mapped.
-- **supercomputer.** If `supercomputer` is on PATH here, install it there
-  (it needs bun): `git clone https://github.com/monotykamary/supercomputer
-  ~/.local/share/supercomputer/src && ~/.local/share/supercomputer/src/install.sh`.
-  It runs on instabox with the box's own instabox login, so it has no
-  settings or keys of its own to copy; a repo's `supercomputer.toml` says
-  what its boxes need. Check it there with `supercomputer --help` (no batch:
-  it would make boxes).
 - **cswap** (claude-swap): leave it out of the template. `reflex creds`
   installs it on each machine Reflex makes, imports the accounts and
   activates the one active here.
 - **The CLIs the user's instructions rely on** (`gh`, `bun`, `uv`, a linter):
-  install those that are missing.
+  install those that are missing. Include a job runner only if the user or
+  project requires it. Follow its documented installation steps.
 - `reflex setup skill --on $NAME`, so the agent there has this skill too.
 
 **No secrets in the template.** It is a snapshot the user may share one day.
@@ -96,13 +90,14 @@ out and say so in `notes`. Don't stop for it.
 Verify on the machine, and put each check in the manifest:
 `claude --version`, `pi --version` and `pi list` (and `pi -p ok` printing no
 extension warnings), `codex --version`, every
-mcporter server's command found (`command -v`), `supercomputer --help`.
+mcporter server's command found (`command -v`), and `--version` or `--help` for any
+configured runner. Avoid starting jobs during verification.
 
 Write the manifest here, in a temp file:
 
 ```json
 {
-  "installed": ["pi packages: npm:pi-tps, npm:pi-retry, ...", "bun, supercomputer"],
+  "installed": ["pi packages: npm:pi-tps, npm:pi-retry, ...", "bun"],
   "checks": ["pi list: 24 packages", "claude 2.x", "..."],
   "inputs": ["~/.pi/agent/settings.json", "~/.mcporter/mcporter.json", "~/.claude/settings.json"],
   "secrets": ["~/.pi/agent/extensions/fireworks.json"],

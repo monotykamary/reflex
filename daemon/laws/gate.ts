@@ -443,8 +443,8 @@ const logRetentionHeld = () =>
     return {
       retain: GP.shouldRetainGateLog({
         activeSession,
-        verdict: verdict as GP.GateVerdict,
-        rawVerdict: rawVerdict as GP.GateVerdict,
+        verdict: verdict as GP.GateLogVerdict,
+        rawVerdict: rawVerdict as GP.GateLogVerdict,
         ageMs,
       }),
     }
@@ -463,13 +463,6 @@ export const entries: Entry[] = [
   {
     area: 'permission gate',
     decisions: [
-      GP.workflowRule.law('routing conflicts never approve', ({conflict}) => [conflict], ({approve}) => approve.not()),
-      GP.workflowRule.law('only redirect workflow mistakes within scope',
-        ({safeScope, conflict}) => [safeScope.not().or(conflict.not())],
-        ({redirect}) => redirect.not()),
-      GP.workflowRule.law('eligible workflow mistakes return to agent',
-        ({safeScope, conflict}) => [safeScope, conflict],
-        ({redirect}) => redirect),
       reminderLaw(audit),
       audit.law('visible permissions have a record', ({visible, covered}) => [visible, covered.not()], ({record}) => record),
       audit.law('no duplicate handoffs', ({covered}) => [covered], ({record}) => record.not()),

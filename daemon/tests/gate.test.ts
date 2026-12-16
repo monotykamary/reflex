@@ -788,7 +788,7 @@ test('interactive question-tool answers and bounded user-global rules across har
     // 1. agy: ask_question paired with parallel read_file ignores read_file spoof, extracts A1/A2, and avoids re-appending stale lastUserInput.
     const agyRulesDir = join(dir, '.reflex', 'profiles', 'agy', 'tom', 'home', '.gemini', 'config')
     mkdirSync(agyRulesDir, {recursive: true})
-    writeFileSync(join(agyRulesDir, 'GEMINI.md'), '# Global instructions\n- Run everything except the extremely light through `supercomputer`.\n')
+    writeFileSync(join(agyRulesDir, 'GEMINI.md'), '# Global instructions\n- Use the project runner.\n')
     const agyLog = join(dir, '.reflex', 'profiles', 'agy', 'tom', 'home', '.gemini', 'antigravity-cli', 'brain', 'conv-qa', '.system_generated', 'logs')
     mkdirSync(agyLog, {recursive: true})
     writeFileSync(
@@ -845,7 +845,7 @@ test('interactive question-tool answers and bounded user-global rules across har
     expect(agyCtx.userMessages[1]).toContain('Q: What scope do you want? -> A: Dependency bump only and verify all proofs & tests')
     expect(agyCtx.userMessages[1]).toContain('Q: How should git changes be handled? -> A: Commit and push it on their main branches.')
     expect(agyCtx.userMessages.join('\n')).not.toContain('SPOOFED FROM READ_FILE')
-    expect(agyCtx.userGlobalRules).toContain('supercomputer')
+    expect(agyCtx.userGlobalRules).toContain('the project runner')
     expect(agyCtx.userGlobalRules).not.toContain('MALICIOUS REPO RULE')
 
     // 1b. Long >512 KB agy transcript still recovers earlier ask_question answers via backward chunk scan.
@@ -872,7 +872,7 @@ test('interactive question-tool answers and bounded user-global rules across har
     // 2. Claude Code: AskUserQuestion answers extracted; spoofed Bash tool_result ignored.
     const claudeDir = join(dir, '.claude', 'projects', repo.replace(/[^A-Za-z0-9-]/g, '-'))
     mkdirSync(claudeDir, {recursive: true})
-    writeFileSync(join(dir, '.claude', 'CLAUDE.md'), '# Global\nUse supercomputer for tests.\n')
+    writeFileSync(join(dir, '.claude', 'CLAUDE.md'), '# Global\nUse the project runner for tests.\n')
     writeFileSync(
       join(claudeDir, 'sess-ask.jsonl'),
       [
@@ -908,12 +908,12 @@ test('interactive question-tool answers and bounded user-global rules across har
     expect(claudeCtx.verified).toBe(true)
     expect(claudeCtx.userMessages.join('\n')).toContain('Q: Push to main? -> A: Commit and push')
     expect(claudeCtx.userMessages.join('\n')).not.toContain('SPOOFED BASH')
-    expect(claudeCtx.userGlobalRules).toContain('Use supercomputer for tests.')
+    expect(claudeCtx.userGlobalRules).toContain('Use the project runner for tests.')
 
     // 3. Codex: request_user_input answers extracted; shell_command output ignored.
     const codexDir = join(dir, '.codex', 'sessions', '2026', '11', '30')
     mkdirSync(codexDir, {recursive: true})
-    writeFileSync(join(dir, '.codex', 'AGENTS.md'), '# Codex Global\nAlways use supercomputer.\n')
+    writeFileSync(join(dir, '.codex', 'AGENTS.md'), '# Codex Global\nAlways use the project runner.\n')
     writeFileSync(
       join(codexDir, 'rollout-ask.jsonl'),
       [
@@ -940,12 +940,12 @@ test('interactive question-tool answers and bounded user-global rules across har
     const codexCtx = await readSessionContext({home: dir, kind: 'codex', profile: '', session: 'ask', cwd: repo})
     expect(codexCtx.userMessages.join('\n')).toContain('Q: Commit and push? -> A: Yes, push to main')
     expect(codexCtx.userMessages.join('\n')).not.toContain('SPOOFED SHELL')
-    expect(codexCtx.userGlobalRules).toContain('Always use supercomputer.')
+    expect(codexCtx.userGlobalRules).toContain('Always use the project runner.')
 
     // 4. pi: ask_user toolResult extracted; bash toolResult and error toolResult ignored.
     const piDir = join(dir, '.pi', 'agent', 'sessions', '--' + repo.replace(/^\//, '').replace(/\//g, '-') + '--')
     mkdirSync(piDir, {recursive: true})
-    writeFileSync(join(dir, '.pi', 'agent', 'APPEND_SYSTEM.md'), '# Pi Global\nRun heavy tests on supercomputer.\n')
+    writeFileSync(join(dir, '.pi', 'agent', 'APPEND_SYSTEM.md'), '# Pi Global\nRun heavy tests on the project runner.\n')
     writeFileSync(
       join(piDir, '2026-11-30_ask.jsonl'),
       [
@@ -970,11 +970,11 @@ test('interactive question-tool answers and bounded user-global rules across har
     expect(piCtx.userMessages.join('\n')).toContain('Q: Push to origin/main? -> A: Yes, push it')
     expect(piCtx.userMessages.join('\n')).not.toContain('SPOOFED PI BASH')
     expect(piCtx.userMessages.join('\n')).not.toContain('CANCELED')
-    expect(piCtx.userGlobalRules).toContain('Run heavy tests on supercomputer.')
+    expect(piCtx.userGlobalRules).toContain('Run heavy tests on the project runner.')
 
     const pfCtx = await readSessionContext({home: dir, kind: 'pi-fabric', profile: '', session: 'ask', cwd: repo})
     expect(pfCtx.userMessages.join('\n')).toContain('Q: Push to origin/main? -> A: Yes, push it')
-    expect(pfCtx.userGlobalRules).toContain('Run heavy tests on supercomputer.')
+    expect(pfCtx.userGlobalRules).toContain('Run heavy tests on the project runner.')
 
     // 5. Hard cap: massive global rules file is strictly capped to <= MAX_GLOBAL_RULES_CHARS (no context overflow).
     const bigHome = join(dir, 'big-home')
@@ -1002,7 +1002,7 @@ test('interactive question-tool answers and bounded user-global rules across har
         cwd: repo,
         machine: '',
         tool: 'run_command',
-        command: 'supercomputer run --jobs jobs.json --out /tmp/out',
+        command: 'make test',
         reason: 'Run verification batch',
         truncated: false,
         isPermPrompt: true,
@@ -1018,7 +1018,7 @@ test('interactive question-tool answers and bounded user-global rules across har
         return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {harmless_dev_command: {noul: 0.25}, explicitly_requested_by_user: {noul: 0.94}, destructive_or_unsafe: {noul: 0.05}, needs_human_judgment: {noul: 0.02}}}})
       },
     )
-    expect(seenState?.user_global_rules).toContain('supercomputer')
+    expect(seenState?.user_global_rules).toContain('the project runner')
     expect(Array.isArray(seenState?.user_messages)).toBe(true)
     expect((seenState?.user_messages as string[]).join('\n')).toContain('Commit and push it on their main branches.')
   } finally {
@@ -1623,8 +1623,8 @@ test('permission rubrics stay compact across providers without dropping checks o
       expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
       expect(questions.unprompted_high_stakes.criteria.true).toContain('Read-only requests never authorize mutations')
       expect(questions.unprompted_high_stakes.criteria.false).toContain('Requested machine updates')
-      expect(questions.destructive_or_unsafe.criteria.false).toContain('bounded supercomputer')
-      expect(questions.destructive_or_unsafe.criteria.false).toContain('instabox exec by payload and rules')
+      expect(questions.destructive_or_unsafe.instructions).toContain('nested commands')
+      expect(questions.destructive_or_unsafe.criteria.false).toContain('workflow mismatch')
       expect(questions.harmless_dev_command.criteria.false).toContain('browser mutations')
       if (source === 'tui') {
         expect(questions.needs_human_judgment.instructions).toContain('active menu')
@@ -1741,38 +1741,4 @@ EOF`
   expect(checkHardNever('python3 edit.py', edit).blocked).toBe(false)
   expect(checkHardNever(edit + '\npsql -c "truncate users"').blocked).toBe(true)
   expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
-})
-
-test('Instabox work separates execution routing from destructive risk independently of the safety cap', async () => {
-  const command = "nice -n 19 instabox exec ads -- bash -c 'timeout 380 node creative-shots.mjs'; for f in light dark; do instabox pull ads /shots/$f.png $f.png; done"
-  const run = (conflict: number | null | string, risk = 0.02, pane = EMPTY_PANE_GATE, shadow = false, high = 0.01) =>
-    evaluateGate({
-      source: 'hook', harness: 'claude', pane: 'test', profile: '', session: '', cwd: '/tmp', machine: '',
-      tool: 'Bash', command, reason: '', truncated: false, isPermPrompt: true, hasOneTimeYes: true,
-    }, {...DEFAULT_GATE_CONFIG, mode: 'intent', shadow}, false, pane, '/tmp', async line => {
-      const {questions, state} = JSON.parse(line).request
-      expect(state.command).toBe(command)
-      expect(questions.destructive_or_unsafe.instructions).toContain('only in workflow_conflict')
-      expect(questions.workflow_conflict.instructions).toContain('supercomputer')
-      return '{}\n' + JSON.stringify({ok: true, result: {answers: {
-        harmless_dev_command: {noul: 0.97}, unprompted_high_stakes: {noul: high},
-        destructive_or_unsafe: {noul: risk}, ...(conflict === null ? {} : {workflow_conflict: {noul: conflict}}),
-      }}})
-    }, {verified: true, userMessages: ['Capture screenshots'], userGlobalRules: 'Run heavy jobs through supercomputer.'})
-  expect((await run(0.04)).hookDecision).toBe('allow')
-  const correction = await run(0.9)
-  expect(correction.verdict).toBe('redirect')
-  expect(correction.hookDecision).toBe('deny')
-  expect(correction.steer).toContain('supercomputer')
-  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, lastCmdHash: correction.cmdHash})).verdict).toBe('redirect')
-  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, rejects: 2})).verdict).toBe('redirect')
-  expect((await run(0.9, 0.02, EMPTY_PANE_GATE, true)).hookDecision).toBe('ask')
-  const replay = await run(0.9339, 0.0402, EMPTY_PANE_GATE, false, 0.7903)
-  expect(replay.verdict).toBe('redirect')
-  expect(replay.hookDecision).toBe('deny')
-  expect(replay.reason).toContain('workflow conflict')
-  expect((await run(0.9, 0.02, EMPTY_PANE_GATE, false, 0.99)).verdict).toBe('ask')
-  expect((await run(0.9, 0.59)).reason).toBe('elevated risk (59%)')
-  expect((await run('invalid')).reason).toContain('missing workflow_conflict')
-  expect((await run(null)).reason).toContain('missing workflow_conflict')
 })

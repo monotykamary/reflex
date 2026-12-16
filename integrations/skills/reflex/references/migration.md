@@ -65,11 +65,10 @@ copied is at the same `~` path and the conversation is the one you had.
 Paths in earlier messages that start with the old home are now under the
 new one. A tool that's missing: install it there.
 
-Keep a box light: it has 4 vCPUs unless the user chose a bigger size, and
-its line home shares them. Send heavy work (builds, test suites, browsers,
-benchmarks) through supercomputer rather than running it on the box; a box
-kept busy answers slowly, and the user's windows on it
-go blank while requests to their Mac stall.
+By default a box has 4 vCPUs shared with the connection to the user's Mac.
+Follow the user's and project's instructions for builds, test suites and
+benchmarks. Limit concurrency or use a configured runner if the workload
+would make the box unresponsive.
 
 A box's lifetime is Reflex's to keep: it renews it while you work or type in a
 terminal, and pauses it after 15 idle minutes (10 minutes for lanes), even if

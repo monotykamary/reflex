@@ -39,6 +39,7 @@ import {
   gateLogPriority,
   needsPermissionAudit,
   type GateMode,
+  type GateLogVerdict,
   type GateVerdict,
   type PaneGateState,
   showPrompt,
@@ -61,8 +62,8 @@ export type GateEvent = {
   harness: string
   profile?: string
   source: 'hook' | 'tui' | 'prompt'
-  verdict: GateVerdict
-  rawVerdict: GateVerdict
+  verdict: GateLogVerdict
+  rawVerdict: GateLogVerdict
   command: string
   reason: string
   steer?: string
@@ -154,7 +155,7 @@ function compactCmdHash(cmd: string): number {
   return t ? cmdHash32(t) : 0
 }
 
-function parseVerdict(s: string, fallback: GateVerdict = 'ask'): GateVerdict {
+function parseVerdict(s: string, fallback: GateLogVerdict = 'ask'): GateLogVerdict {
   return s === 'approve' || s === 'redirect' || s === 'defer' || s === 'reject_hard' || s === 'ask' ? s : fallback
 }
 
@@ -336,9 +337,6 @@ export class GateRuntime {
   private hookDecisions = new Map<string, HookDecision[]>()
   private retryGrants = new Map<string, RetryGrant[]>()
   private paneHookCtx = new Map<string, PaneHookContext>()
-  // Independent of hard denials. A repeated action is still denied, but gets
-  // a stop instruction instead of another automatic replan or a user prompt.
-  private corrections = new Map<string, Set<string>>()
   private pendingSteerText = new Map<string, string>() // pane -> steer prompt waiting for idle
   private pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private hookInFlight = new Map<string, number>()
@@ -440,7 +438,6 @@ export class GateRuntime {
     if (!pane) return
     const cur = this.paneState(pane)
     this.panes.set(pane, stepPaneGate(cur, {op: 'new_turn'}))
-    this.corrections.delete(pane)
     this.pendingSteerText.delete(pane)
     this.hookDecisions.delete(pane)
     this.retryGrants.delete(pane)
@@ -460,7 +457,6 @@ export class GateRuntime {
       clearTimeout(timer)
       this.pendingTimers.delete(pane)
     }
-    this.corrections.delete(pane)
     this.pendingSteerText.delete(pane)
     this.hookDecisions.delete(pane)
     this.retryGrants.delete(pane)
@@ -481,22 +477,6 @@ export class GateRuntime {
     this.hookInFlight.clear()
     this.escalatedPrompts.clear()
     this.tuiEvalStreak.clear()
-  }
-
-  private recordCorrection(req: GateRequest, ev: GateEvaluation) {
-    if (ev.verdict !== 'redirect' || !req.pane) return
-    const key = createHash('sha256').update(JSON.stringify([
-      req.session, req.agentId, req.cwd, req.tool, ev.command,
-    ])).digest('hex')
-    const actions = this.corrections.get(req.pane) ?? new Set<string>()
-    if (actions.has(key)) {
-      ev.reason = 'repeated supercomputer workflow conflict'
-      ev.steer = 'Stop retrying this action. Continue other safe work and report this workflow blocker in your summary. No permission request is needed.'
-      return
-    }
-    actions.add(key)
-    if (actions.size > 128) actions.delete(actions.values().next().value!)
-    this.corrections.set(req.pane, actions)
   }
 
   private paneState(pane: string): PaneGateState {
@@ -976,7 +956,6 @@ export class GateRuntime {
           Js.kv('pHarmless', Js.num(ev.scores.pHarmless)),
           Js.kv('pHighStakes', ev.scores.pHighStakes === null ? 'null' : Js.num(ev.scores.pHighStakes)),
           Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
-          ...(ev.scores.pWorkflowConflict === undefined ? [] : [Js.kv('pWorkflowConflict', Js.num(ev.scores.pWorkflowConflict))]),
           Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
         ])
       : 'null'
@@ -1219,7 +1198,6 @@ export class GateRuntime {
 
     const doneAt = Date.now()
     const isDeniedOverride = hookEvent === 'PermissionDenied'
-    if (!isDeniedOverride) this.recordCorrection(req, ev)
     const outDecision = isDeniedOverride ? (ev.verdict === 'approve' ? 'retry' : 'ask') : ev.hookDecision
 
     if (pane) {
@@ -1683,11 +1661,9 @@ export class GateRuntime {
       }
     }
     const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, context, this.host.decisionOpts)
-    const livePrompt = this.matchesPrompt(a, promptSig)
-    if (livePrompt) this.recordCorrection(req, ev)
     this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)
 
-    if (!livePrompt || !this.matchesPrompt(a, promptSig)) {
+    if (!this.matchesPrompt(a, promptSig)) {
       // Never act on a stale approval. Let the next poll evaluate the
       // current screen before publishing it, avoiding a one-frame ask.
       if (ev.verdict === 'approve' && !this.cfg.shadow) return
@@ -1705,17 +1681,14 @@ export class GateRuntime {
       return
     }
 
-    if ((ev.verdict === 'redirect' || ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
+    if ((ev.verdict === 'defer' || ev.verdict === 'reject_hard') && analysis.rejectKey && ev.steer) {
 
       const needsAsyncSteer = analysis.isCodexAbort || !analysis.inlineReject
       const current = this.paneState(a.pane)
-      const nextSt = ev.verdict === 'redirect'
-        ? {...current, pendingSteer: current.pendingSteer || needsAsyncSteer}
-        : stepPaneGate(current, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer})
+      const nextSt = stepPaneGate(current, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer})
       const pressed = await this.host.press(a.pane, analysis.rejectPress ?? analysis.rejectKey)
       if (!pressed) throw new Error('Automatic rejection could not be delivered')
       if (this.paneState(a.pane) !== current) return
-      if (ev.verdict === 'redirect') this.tuiEvalStreak.delete(a.pane)
       this.panes.set(a.pane, nextSt)
       if (needsAsyncSteer) this.pendingSteerText.set(a.pane, ev.steer)
       if (analysis.inlineReject && !analysis.isCodexAbort) {

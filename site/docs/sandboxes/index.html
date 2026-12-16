@@ -41,7 +41,7 @@
     <h2 id="template">2. Your private template snapshot</h2>
     <p>The first time you move a session to Instabox, Reflex asks your agent (via the bundled <code>reflex</code> skill) to build a private <strong>template snapshot</strong> inside your Instabox account matching your Mac’s setup:</p>
     <ul>
-      <li>Matches your Claude Code, pi, and Codex versions, converts local <code>pi</code> packages to published npm/git packages, installs runtime tools for <code>mcporter</code>, <code>supercomputer</code>, <code>gh</code>, <code>bun</code>, <code>uv</code>, and copies non-secret instructions (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, skills).</li>
+      <li>Matches your Claude Code, pi, and Codex versions, converts local <code>pi</code> packages to published npm/git packages, installs runtime tools for <code>mcporter</code>, <code>gh</code>, <code>bun</code>, <code>uv</code>, and copies non-secret instructions (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, skills).</li>
       <li><strong>Zero secrets in the snapshot:</strong> Reflex verifies no tokens or logins exist before saving <code>reflex setup snapshot</code>. Logins are synced per-machine separately via <code>reflex-keys</code> / <code>reflex creds</code>.</li>
       <li><strong>Automatic staleness detection:</strong> Reflex hashes the local config files in your template manifest and shows <strong>Changed here</strong> in Settings → Machines when a local file updates (offering <strong>Keep</strong> or <strong>Rebuild…</strong>).</li>
     </ul>
@@ -75,8 +75,8 @@ reflex lane fetch perf   # pulls every branch back as lane-perf/&lt;branch&gt;
 reflex lane rm perf      # refuses if any commits or work are unfetched/uncommitted</code></pre>
     </div>
     <div class="callout tip">
-      <strong class="c-title">Instant forks &amp; ovnfs</strong>
-      <p>Creating a lane from an existing Instabox box forks that box with every repo, dependency, and build cache already warm in seconds. Agents on a lane prefer <code>ovnfs</code> for extra parallel checkouts before landing branches back with <code>reflex lane fetch</code>.</p>
+      <strong class="c-title">Instant forks &amp; parallel checkouts</strong>
+      <p>Creating a lane from an existing Instabox box forks that box with every repo, dependency, and build cache already warm in seconds. Use your project’s checkout tools to give each agent its own workspace. Bring branches back with <code>reflex lane fetch</code>.</p>
     </div>
 
     <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>

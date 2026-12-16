@@ -1312,7 +1312,7 @@ creds() {
     copied="$copied $rel"
   done
   # boat's own login, the account's (the sandbox's token sees only that
-  # sandbox): supercomputer and boat there reach your images and machines.
+  # sandbox) lets Boat reach your images and machines.
   # The sandbox's token stays beside it.
   bc="$HOME/Library/Application Support/ascii/boat/config.json"
   if [ -f "$bc" ] && ours "$m"; then
