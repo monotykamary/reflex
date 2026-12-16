@@ -1699,6 +1699,10 @@ function extractScriptRefFromTokens(toks: readonly string[], cwd: string, home: 
   let argIdx = i + 1
   if (INTERPRETERS.has(headBase)) {
     let j = i + 1
+    // A standalone noexec flag parses a file without running its body.
+    // Leave ambiguous flag combinations to normal script inspection.
+    if (/^(?:bash|sh|dash|zsh)$/.test(headBase) && toks[j] === '-n' &&
+        toks[j + 1] && !toks[j + 1]!.startsWith('-') && !toks[j + 1]!.startsWith('+')) return null
     let readsStdin = false
     while (j < toks.length && toks[j]!.startsWith('-')) {
       // Inline code (`-c`, `-e`) is not a script file; `-s` may take `< script.sh`.

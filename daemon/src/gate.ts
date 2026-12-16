@@ -221,6 +221,11 @@ export function stripNonExecHeredocs(text: string): string {
   if (!text.includes('<<') && !text.includes('\n')) return text
   const rawLines = text.split('\n')
   const out: string[] = []
+  // An output filename ending in .sh is not a shell invocation. Only
+  // suppress literal file bodies with a quoted delimiter. Recheck them if
+  // the same command also consumes the newly written script.
+  const written: {name: string; body: string[]; start: number}[] = []
+  let literal: string[] | undefined
   let skipDelim: string | null = null
   let skipStripTabs = false
   for (const line of rawLines) {
@@ -229,7 +234,8 @@ export function stripNonExecHeredocs(text: string): string {
       if (candidate.trimEnd() === skipDelim) {
         skipDelim = null
         skipStripTabs = false
-      }
+        literal = undefined
+      } else literal?.push(line)
       continue
     }
     if (line.trimStart().startsWith('#')) continue
@@ -241,11 +247,20 @@ export function stripNonExecHeredocs(text: string): string {
       const after = line.slice(m.index + m[0].length)
       // Check the specific statement hosting `<<` (after any `;`, `&&`, `||`).
       const stmt = (before.split(/(?:;|&&|\|\|)/).pop() ?? '') + ' ' + after
-      if (delim && !EXEC_HEREDOC_RE.test(stmt)) {
+      const file = (m[2] || m[3]) && /^\s*cat\s+>>?\s*([\w./-]+)\s*$/.exec(stmt)
+      if (file && EXEC_HEREDOC_RE.test(stmt)) {
+        literal = []
+        written.push({name: posix.basename(file[1]!), body: literal, start: out.length})
+      }
+      if (delim && (literal || !EXEC_HEREDOC_RE.test(stmt))) {
         skipDelim = delim
         skipStripTabs = m[1] === '-'
       }
     }
+  }
+  for (const {name, body, start} of written) {
+    const rest = out.slice(start).join('\n')
+    if (skipDelim || rest.includes(name) || EXEC_HEREDOC_RE.test(rest)) return text
   }
   return out.join('\n')
 }

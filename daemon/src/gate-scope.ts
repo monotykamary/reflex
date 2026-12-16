@@ -61,6 +61,17 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
       const tickets = new Set(text.match(/\b[A-Z][A-Z0-9]{1,9}(?:-| )\d{1,8}\b/g))
       if (tickets.size && tickets.size <= 24) facts.push('Ticket references in brief: ' + [...tickets].join(', '))
     }
+    // Scope a requested reply to the single PR identified by the brief.
+    // Quoted review text and command examples are not delivery requests.
+    const targets = [...text.matchAll(/^PR ([\w.-]{1,100}\/[\w.-]{1,100}) #([1-9]\d{0,9})\b/gim)]
+    const reply = /^\s*(?:[-*] |\d+[.)] )?(?:reply|comment) on (?:the |this )?PR\b/im
+    if (targets.length === 1 && reply.test(text) &&
+        !/\b(?:never|no|not|avoid|unless|before approval|only if)\b[^.;\n]{0,90}\b(?:reply|comment|post)\b|\b(?:reply|comment)\b[^.;\n]{0,90}\b(?:only if|unless|after approval)\b/i.test(text)) {
+      const target = targets[0]!
+      facts.push('Reply requested only on PR ' + target[1] + '#' + target[2])
+      if (/\bno @mentions\b/i.test(text)) facts.push('No mentions')
+      if (/\bno review requests?\b/i.test(text)) facts.push('No review requests')
+    }
     if (blocked.length && blocked.length <= 12) facts.push('Never push to ' + blocked.join(' or '))
     if (/\bnever merge\b/i.test(text)) facts.push('No merge')
     if (/\bnever push to (?:main|master)\b/i.test(text)) facts.push('No push to shared branches')
