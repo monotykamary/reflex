@@ -270,11 +270,13 @@ class MainActivity : Activity() {
     private fun sessionCookie(host: String) = CookieManager.getInstance().getCookie(host)
         ?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("reflex_session=") }
 
-    private fun connect(link: String) {
+    private fun connect(link: String, shareWith: String? = null) {
         if (pairing || MirrorService.code != null) return
-        val invite = Pairing.invitation(link) ?: return problem("Check the pairing link",
+        val invite = Pairing.invitation(link, shareWith) ?: return problem("Check the pairing link",
             "Use a fresh HTTPS code from Reflex → Desktops → Connect Phone. If the link starts with http://, enable Tailscale HTTPS on the Mac first.")
-        val cookie = if (origin == invite.base && invite.ticket != null) sessionCookie(invite.base) else null
+        if (shareWith == invite.base && invite.ticket == null)
+            return toast("Open Connect Phone on your Mac and scan a fresh sharing code, or use a PIN.")
+        val cookie = if (origin == invite.base) sessionCookie(invite.base) else null
         if (cookie == null) return confirmMac(invite)
 
         // A remembered address alone doesn't prove the session is still valid.
@@ -287,7 +289,7 @@ class MainActivity : Activity() {
                 pairing = false
                 if (isDestroyed || isFinishing || origin != invite.base || MirrorService.code != null) return@runOnUiThread
                 when (status) {
-                    200 -> options(invite.ticket)
+                    200 -> if (invite.ticket != null) options(invite.ticket) else home()
                     401, 403 -> confirmMac(invite)
                     else -> toast("Can’t reach your Mac. Check Tailscale and try again.")
                 }
@@ -302,13 +304,12 @@ class MainActivity : Activity() {
             else "Confirm this is your Tailscale address. Reflex will remember this Mac on your phone."
         sheet(title, detail) { d ->
             item(label(invite.base.removePrefix("https://"),16,tint,true).apply { setTextIsSelectable(true) },18)
-            item(action(if (switching) "Switch Mac" else "Pair with Mac",true) { d.dismiss(); exchange(invite) },24)
+            item(action(if (switching) "Switch Mac" else "Pair with Mac",true) { d.dismiss(); exchange(invite.base, invite.code) },24)
             item(action("Cancel") { d.dismiss() },10)
         }
     }
 
-    private fun exchange(invite: Pairing.Invitation) {
-        val (base, token, ticket) = invite
+    private fun exchange(base: String, token: String) {
         if (pairing || MirrorService.code != null) return
         pairing = true
         val progress = ProgressBar(this)
@@ -345,7 +346,7 @@ class MainActivity : Activity() {
                         prefs.edit().putString("origin",base).apply()
                         web.clearHistory()
                         home()
-                        if (ticket != null) options(ticket) else toast("Paired with your Mac.")
+                        toast("Paired with your Mac.")
                     }
                 }
             }
@@ -464,12 +465,12 @@ class MainActivity : Activity() {
             if (result != RESULT_OK || origin == null || MirrorService.code != null) return
             val link = data?.getStringExtra("link") ?: return
             val ticket = Pairing.viewerTicket(link)
-            if (ticket != null) options(ticket) else connect(link)
+            if (ticket != null) options(ticket) else connect(link, shareWith = origin)
             return
         }
         if (id == 5 || id == 6) {
             if (result == RESULT_OK) {
-                if (id == 5) data?.getStringExtra("link")?.let(::connect)
+                if (id == 5) data?.getStringExtra("link")?.let { connect(it) }
                 else data?.data?.let(::readImage)
             }
             return

@@ -95,13 +95,14 @@ final class Pairing: ObservableObject {
     private func check() {
         guard shown, watch != nil else { return }
         if case .ready = phase, (try? String(contentsOf: file, encoding: .utf8))?.isEmpty == true {
-            // Keep the original socket alive while Android asks for capture consent.
+            // Pairing is complete. A later sharing request gets a fresh viewer.
             phase = .paired
-            code = ""
+            stop()
+            return
         }
         if ticket == nil && viewerID != nil && Date() > viewerDeadline { viewerID = nil }
         if Date() >= expires {
-            if phase == .paired { stop() } else { start() }
+            start()
         }
     }
 
@@ -178,7 +179,7 @@ struct PairingCard: View {
         switch pairing.phase {
         case .pin: return "Tap Share with PIN on your phone, then enter the eight digits here."
         case .paired: return "You can now open your Reflex sessions on this phone."
-        default: return "Scan with your camera to open Reflex, or use the Android app to share your screen."
+        default: return "Scan to pair your phone. To mirror a paired Android, choose Scan to share in the app."
         }
     }
 
@@ -210,9 +211,7 @@ struct PairingCard: View {
 
     private var footnote: String {
         switch pairing.phase {
-        case .paired:
-            return pairing.viewerID == nil ? "You’re ready to use Reflex."
-                : "For Android sharing, keep this open and approve capture on your phone."
+        case .paired: return "You’re ready to use Reflex."
         case .pin: return "Only enter a PIN from your own phone."
         case .ready where pairing.viewerID == nil: return "Browser pairing only. Use Tailscale HTTPS for Android sharing or enter a PIN."
         default: return "Grants access to your sessions. The code refreshes every two minutes."

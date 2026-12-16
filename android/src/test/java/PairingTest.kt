@@ -22,7 +22,12 @@ class PairingTest {
         val link = "$base/connect.html#$key.$viewer"
         val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 220, 220)
         val image = RGBLuminanceSource(220,220,IntArray(220*220) { if (qr[it%220,it/220]) 0 else -1 })
-        assertEquals(Pairing.Invitation(base,key,"reflex-mirror:$viewer"), Pairing.invitation(Pairing.decode(image)!!))
+        val scan = Pairing.decode(image)!!
+        val pairOnly = Pairing.Invitation(base, key, null)
+        assertEquals(pairOnly, Pairing.invitation(scan))
+        assertEquals(pairOnly, Pairing.invitation(scan, shareWith = "https://other.example.ts.net"))
+        assertEquals(pairOnly, Pairing.invitation(scan, shareWith = "https://mini.example.ts.net"))
+        assertEquals(Pairing.Invitation(base, key, "reflex-mirror:$viewer"), Pairing.invitation(scan, shareWith = base))
         assertEquals(Pairing.Invitation(base,key,null), Pairing.invitation("$base/connect.html#$key"))
         assertNull(Pairing.viewerTicket(link))
         for (invalid in listOf(link.dropLast(1), "$link.$viewer", link.replace("#", "?p=x#"),
