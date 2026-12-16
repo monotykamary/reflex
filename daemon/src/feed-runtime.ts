@@ -203,6 +203,17 @@ export function parentLimits(posts: readonly FeedPost[], c: ChildContact, parent
   return {parent: c.parent, limits: {at: p.at, title: p.title, body: p.body}}
 }
 
+// A newer progress note need not repeat a still-active spending constraint.
+export function recentParentUpdates(posts: readonly FeedPost[], c: ChildContact, session: string) {
+  if (!session || !c.session || c.finished || c.cancelled) return
+  const direct = posts.filter(p => p.childPane === c.pane && p.authorPane === c.parent &&
+    p.source === 'explicit' && p.at >= Number(c.created)).slice(0, 4)
+  if (!direct.length || direct.some(p => p.authorSession !== session || p.machine || p.cwd !== c.cwd ||
+    p.kind !== 'update' || p.status !== 'open' || p.supersededBy || p.replies.length ||
+    p.title.length > 240 || p.body.length > 2400)) return
+  return {parent: c.parent, updates: direct.reverse().map(({at,title,body}) => ({at,title,body}))}
+}
+
 export function parentAssignment(posts: readonly FeedPost[], c: ChildContact, parentSession: string) {
   if (!parentSession || !c.session || c.cancelled || c.finished) return
   // Newest first. Preserve bounded addenda as constraints, never as
@@ -862,7 +873,9 @@ export class FeedRuntime {
       const task = parentAssignment(this.posts, c, parent.session)
       if (task) return task
     } else if (!c.cwd || !req.cwd.startsWith(c.cwd + '/') || req.cwd.split('/').includes('..')) return
-    return parentLimits(this.posts, c, parent.session)
+    const limits = parentLimits(this.posts, c, parent.session)
+    const recent = recentParentUpdates(this.posts, c, parent.session)
+    return limits && recent ? {...limits, ...recent} : limits ?? recent
   }
 
   private parentOf(pane: string) {

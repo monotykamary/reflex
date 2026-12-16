@@ -403,6 +403,16 @@ export function endsInQueuedInput(screen: string): boolean {
   return queuedInputFooter.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1))
 }
 
+export function claudeChoiceFocus(screen: string) {
+  const rows = lines(screen)
+  const group = numberedGroups(rows, '').at(-1)
+  if (!group) return
+  const footer = rows.slice(group.end + 1).join('\n')
+  if (/send or clear your message to answer/i.test(footer))
+    return /ctrl\+s to stash/i.test(footer) ? 'draft' : undefined
+  if (group.marked && !/^\s*❯/m.test(footer) && nonEmptyAfter(rows, group.end) <= 6) return 'menu'
+}
+
 // The answers on a blocked agent's screen: the active (bottom-most) numbered
 // prompt, arrow menu, or subagent alert hotkey bar, with checkboxes getting a way on.
 export function options(screen: string, pane: string): Opt[] {
@@ -473,6 +483,10 @@ export const findAgent = (agents: readonly Agent[], pane: string): Agent | undef
 function sameAsk(p: Agent, cur: Agent): boolean {
   const was = optsSig(options(p.screen, ''))
   const now = optsSig(options(cur.screen, ''))
+  if (cur.kind === 'claude' && now && was === now && cur.screen.includes('Do you want to proceed?')) {
+    const prompt = (s: string) => s.slice(0, s.lastIndexOf('Do you want to proceed?')).split(/Bash command/).at(-1)!.trim()
+    return prompt(p.screen) === prompt(cur.screen)
+  }
   return was === now || isEmpty(now)
 }
 
@@ -588,6 +602,9 @@ function onAnswer(s: State, id: number, key: string): Out {
   if (!i) return {state: s, run: [], reply: errReply('no such item')}
   const o = findOpt(i.opts, key)
   if (!o) return {state: s, run: [], reply: errReply('no such option')}
+  const agent = findAgent(s.agents, i.pane)
+  if (agent?.kind === 'claude' && o.action.type === 'press' && /^[1-9]$/.test(o.action.key) && !o.action.expectedQuestion)
+    return enqueue(s, {...o.action, claudeScreen: agent.screen}, optLabel(i, o), i.id)
   return enqueue(s, o.action, optLabel(i, o), i.id)
 }
 

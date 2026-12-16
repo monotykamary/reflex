@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test'
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {parentAssignment, type FeedPost} from '../src/feed-runtime.ts'
+import {parentAssignment, recentParentUpdates, type FeedPost} from '../src/feed-runtime.ts'
 import {draftReceipt} from '../src/context.ts'
 import {handoffFacts} from '../src/gate-scope.ts'
 
@@ -96,4 +96,14 @@ test('bounded retries carry the current parent conditions and matching session m
       expect(checked).toBe(true)
     }
   } finally { rmSync(home,{recursive:true,force:true}) }
+})
+
+test('only direct current parent updates carry bounded processing conditions', () => {
+  const cap = {...post, body: 'Stop above $0.25 per job.'}
+  const next = {...post, at: 13, body: 'Use the selected frames.'}
+  expect(recentParentUpdates([next, cap], child, 'root')?.updates.map(u => u.body)).toEqual([cap.body, next.body])
+  for (const patch of [{authorSession:'reused'}, {machine:'elsewhere'}, {cwd:'/other'}, {status:'closed' as const},
+    {body:'a'.repeat(2401)}]) {
+    expect(recentParentUpdates([{...next, ...patch} as FeedPost, cap], child, 'root')).toBeUndefined()
+  }
 })

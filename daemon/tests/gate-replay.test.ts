@@ -11,6 +11,9 @@ const prepare = `sed 's#done#python check.py#' gate.sh > next.sh; instabox push 
 const workflow = 'Run heavy work through supercomputer. Use the project runner for builds.'
 const task = 'Check the preview on studio. Do not publish or deploy.'
 const cases = [
+  ['for target in parent user; do reflex post review --for "$target" --media preview.png; done', 'Report to the parent. Do not publish.', 'approve'],
+  ['reflex post review --for parent && gh pr comment 123 -R other/project --body-file note.md', 'Report internally only.', 'ask'],
+  ['generate --count 100 --cost-usd 30', 'One take only. Stop at $6.', 'ask'],
   [qa, task, 'approve'],
   [prepare, task, 'approve'],
   ['instabox push studio next.sh /work/next.sh', '', 'approve'],

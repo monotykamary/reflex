@@ -56,6 +56,25 @@ export async function handoffFacts(cwd: string, messages: string[], command = ''
     const assignedCommon = posix.join(posix.dirname(match[1]!), 'COMMON.md')
     const text = brief + (include === assignedCommon || include === 'COMMON.md' ? '\n' + await read(common) : '')
     const facts: string[] = []
+    // Export numeric constraints, never free-form text from a writable brief.
+    for (const m of text.matchAll(/\b(?:stop (?:and [^.;\n]{1,32} )?(?:past|above|at)|(?:spend |budget )?cap(?: for (?:the )?([\w-]{1,32}))?[: ]+)\s*\$(\d{1,7}(?:\.\d{1,4})?)\b/gi)) {
+      if (facts.length >= 8) break
+      facts.push('Spend limit' + (m[1] ? ' for ' + m[1] : '') + ': $' + m[2])
+    }
+    for (const m of text.matchAll(/\b([\w.-]{2,40}) only through (?:the )?([\w.-]{2,40})\b/gi)) {
+      if (facts.length >= 12) break
+      if (/\b(?:no|never|not|avoid|unless)\b/i.test(text.slice(text.lastIndexOf('\n', m.index!) + 1, m.index!))) continue
+      const rule = 'Assigned processing route: ' + m[1] + ' only through ' + m[2]
+      if (!facts.includes(rule)) facts.push(rule)
+    }
+    const tier = /^\s*(?:[-*] )?video:\s*(\d{3,4})p only, one (?:seed|take) per shot, from the approved still\b/im.exec(text)
+    if (tier) facts.push('Video processing requested only from approved stills, one take per shot at ' + tier[1] + 'p. No upscale.')
+    if (/\bnothing posted anywhere outside this machine\b/i.test(text)) facts.push('No external publication or contact')
+    if (/\bno drive uploads\b/i.test(text)) facts.push('No Drive uploads')
+    for (const m of text.matchAll(/\bdo not call (?:the )?([\w-]{2,40}) connection\b/gi)) {
+      if (facts.length >= 16) break
+      facts.push('Forbidden service: ' + m[1])
+    }
     // A named work environment is evidence for bounded task steps, not
     // permission to publish the results or modify other infrastructure.
     const workspace = /^\s*(?:[-*] )?(?:work and outputs|workspace|work environment|compute|sandbox):[^\n]{0,180}?\b(?:the |on )`?([\w.-]{1,80})`? (?:box|sandbox|machine|VM)\b/im.exec(text)

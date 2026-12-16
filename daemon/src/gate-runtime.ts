@@ -99,7 +99,7 @@ export type GateHost = {
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
   assignment?: GateAssignment
   decisionOpts?: DecisionOpts
-  press: (pane: string, key: string) => Promise<boolean>
+  press: (pane: string, key: string, expected?: Agent) => Promise<boolean>
   type: (pane: string, text: string) => Promise<boolean>
   prompt: (pane: string, text: string) => Promise<boolean>
   postNote: (pane: string, agent: string, title: string, body: string) => void
@@ -1580,7 +1580,7 @@ export class GateRuntime {
     const firePress = () => {
       this.pendingTimers.delete(a.pane)
       if (!this.matchesPrompt(a, promptSig)) return
-      void this.host.press(a.pane, key).catch(() => false).then((ok) => {
+      void this.host.press(a.pane, key, a).catch(() => false).then((ok) => {
         if (!ok && this.matchesPrompt(a, promptSig)) {
           this.escalatedPrompts.set(a.pane, {promptKey, promptSig, session: a.session, at: Date.now()})
           this.auditPermission(a, command, undefined, 'Automatic approval could not be delivered')
@@ -1703,7 +1703,7 @@ export class GateRuntime {
       const needsAsyncSteer = analysis.isCodexAbort || !analysis.inlineReject
       const current = this.paneState(a.pane)
       const nextSt = stepPaneGate(current, {op: 'guided_reject', cmdHash: ev.cmdHash, needsAsyncSteer})
-      const pressed = await this.host.press(a.pane, analysis.rejectPress ?? analysis.rejectKey)
+      const pressed = await this.host.press(a.pane, analysis.rejectPress ?? analysis.rejectKey, a)
       if (!pressed) throw new Error('Automatic rejection could not be delivered')
       if (this.paneState(a.pane) !== current) return
       this.panes.set(a.pane, nextSt)

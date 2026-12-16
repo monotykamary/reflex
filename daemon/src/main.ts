@@ -22,6 +22,7 @@ import * as FP from './feed-policy.ts'
 import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
 import {focusedPermission} from './permission-menus.ts'
+import {deliverClaudeChoice} from './claude-choice.ts'
 import {analyzeScreenPrompt, SUPPORTED_GATE_HARNESSES, sameBlockedPrompt} from './gate.ts'
 import {ChildEvents, graceMs} from './child-events.ts'
 import {GateRuntime} from './gate-runtime.ts'
@@ -434,7 +435,9 @@ export class Daemon {
       remoteExec: (machine, line) => Hc.execText(this.cfg.core, machine, line),
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       decisionOpts: decisionOpts(cfg),
-      press: async (pane, key) => {
+      press: async (pane, key, expected) => {
+        if (expected?.kind === 'claude' && /^[1-9]$/.test(key))
+          return this.claudeChoice(pane, key, expected.screen, false)
         this.noteAction(pane)
         return (await Term.press(at(this.cfg, pane), Term.bare(pane), key)).ok
       },
@@ -994,6 +997,18 @@ export class Daemon {
     return {ok: true, pane: r.v.pane, ...(session ? {session} : {})}
   }
 
+  private claudeChoice(pane: string, key: string, screen: string, manual: boolean) {
+    const sock = at(this.cfg, pane)
+    const target = Term.bare(pane)
+    return deliverClaudeChoice(pane, key, screen, manual, async () => {
+      const r = await Term.readPane(sock, target, 'visible', 0)
+      return r.ok ? r.v : ''
+    }, async k => {
+      this.noteAction(pane)
+      return (await Term.press(sock, target, k)).ok
+    }, () => Host.sleep(65))
+  }
+
   async perform(id: number, label: string, a: Action): Promise<Res<string>> {
     const c = this.cfg
     switch (a.type) {
@@ -1009,6 +1024,9 @@ export class Daemon {
         await this.ensureMachineAwake(Herdr.machine(a.pane), a.pane)
         // The turn can continue during the undo window. Never send a digit
         // into the composer or a different question after this one closes.
+        if (a.claudeScreen !== undefined)
+          return await this.claudeChoice(a.pane, a.key, a.claudeScreen, true)
+            ? Js.done('pressed ' + a.key) : Js.fail(1, 'Claude menu changed or editor still focused')
         if (a.expectedQuestion) {
           const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
           const folderChoice = a.folderChoice
@@ -1805,7 +1823,8 @@ export class Daemon {
         if (st.ok) {
           const inbox = Js.asList(Js.get(st.v, 'inbox'))
           let found = inbox.find((it) => Js.asU32(Js.get(it, 'id'), 0) === item)
-          if (!found && paneHint) {
+          // A stale Claude card must never answer the next identical menu.
+          if (!found && paneHint && this.rawAgents.find(a => a.pane === paneHint)?.kind !== 'claude') {
             found = inbox.find(
               (it) =>
                 Js.textAt(it, 'kind') === 'ask' &&

@@ -58,7 +58,7 @@ export type Action =
   // — then prompt it if text is set
   | {type: 'resume'; cwd: string; kind: string; session: string; mode: string; text: string; profile?: string}
   // press one key in an agent's pane, e.g. "1" to answer a numbered question
-  | {type: 'press'; pane: string; key: string; expectedQuestion?: string; folderChoice?: '1' | '2'}
+  | {type: 'press'; pane: string; key: string; expectedQuestion?: string; claudeScreen?: string; folderChoice?: '1' | '2'}
 
 // One answer an inbox item offers (pressed as 1, 2, 3...).
 export type Opt = {key: string; label: string; action: Action}

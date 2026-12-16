@@ -1889,3 +1889,44 @@ EOF`
   expect(checkHardNever(edit + '\npsql -c "truncate users"').blocked).toBe(true)
   expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
 })
+
+test('Claude answers require the original focused menu and never type through a pending draft', async () => {
+  const {deliverClaudeChoice} = await import('../src/claude-choice.ts')
+  const menu = 'Bash command\n  ls /tmp\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No'
+  const draft = menu.replace('❯ ', '  ') + '\n Send or clear your message to answer · ctrl+s to stash\n❯ 111'
+  const sent: string[] = []
+  const run = (manual: boolean, ...screens: string[]) => deliverClaudeChoice('p', '1', draft, manual,
+    async () => screens.shift() ?? draft, async k => {sent.push(k); return true}, async () => {})
+  expect(await run(false, draft)).toBe(false)
+  expect(await run(true, menu.replace('ls /tmp', 'ls /home'))).toBe(false)
+  expect(await run(true, menu.replace('❯ ', '  '))).toBe(false)
+  expect(sent).toEqual([])
+  expect(await run(true, draft, draft, menu)).toBe(true)
+  expect(sent).toEqual(['ctrl-s', '1'])
+  expect(await run(true, draft)).toBe(false)
+  expect(sent).toEqual(['ctrl-s', '1', 'ctrl-s'])
+  const tall = draft.replace('Bash command', 'continued command').replace('❯ 111', '❯ 111\n' + '─'.repeat(80))
+  const active = menu.replace('Bash command', 'continued command')
+  const confirm = (next: string) => deliverClaudeChoice('p', '1', tall, true,
+    async () => next, async () => true, async () => {})
+  expect(await confirm(active)).toBe(true)
+  expect(await confirm(active.replace('/tmp', '/other'))).toBe(false)
+})
+
+test('assigned budgets preserve limits and exclusions without forwarding unrelated brief text', async () => {
+  const {handoffFacts} = await import('../src/gate-scope.ts')
+  const root = mkdtempSync(join(tmpdir(), 'limits-'))
+  try {
+    mkdirSync(join(root, 'handoff'))
+    writeFileSync(join(root, 'handoff/task.md'), [
+      'Stop and tell me past $12. Cap for the bake-off: $6.',
+      '- Video: 480p ONLY, one seed per shot, from the approved still.',
+      'Provider only through Broker. Do not call the Legacy connection. SECRET',
+    ].join('\n'))
+    expect(await handoffFacts(root, ['Read handoff/task.md and do it.'])).toEqual([
+      'Spend limit: $12', 'Spend limit for bake-off: $6', 'Assigned processing route: Provider only through Broker',
+      'Video processing requested only from approved stills, one take per shot at 480p. No upscale.',
+      'Forbidden service: Legacy'])
+    expect(await handoffFacts(root, ['Review handoff/task.md'])).toEqual([])
+  } finally { rmSync(root, {recursive:true,force:true}) }
+})
