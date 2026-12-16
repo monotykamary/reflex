@@ -17,7 +17,7 @@ private struct JevProviderInfo: Identifiable {
     static let all: [JevProviderInfo] = [
         JevProviderInfo(id: "typesafe", name: "TypeSafe Jev", subtitle: "Direct Jev API",
                         symbol: "sparkle", tint: Tone.route),
-        JevProviderInfo(id: "gemini", name: "Gemini Decision", subtitle: "gemini-decision-1 · 0.10+",
+        JevProviderInfo(id: "gemini", name: "Gemini Decision", subtitle: "gemini-decision-2 · 0.10+",
                         symbol: "sparkles", tint: Color(red: 0.26, green: 0.52, blue: 0.96)),
         JevProviderInfo(id: "openai", name: "OpenAI Decisions", subtitle: "gpt-6-luna · 0.10+",
                         symbol: "circle.hexagongrid.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.50)),

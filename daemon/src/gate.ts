@@ -1112,7 +1112,7 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts, chec
   const questions = Js.obj(questionEntries)
   const useDecide = Boolean(opts?.useDecide)
   const reqFields: string[] = [
-    ...(useDecide && opts?.provider ? [jsonField('provider', Js.str(opts.provider))] : []),
+    ...R.decisionTarget(useDecide, opts?.provider),
     jsonField('state', Js.obj(stateFields)),
     jsonField('questions', questions),
     ...(useDecide && opts?.provider === 'typesafe' && opts?.longContext

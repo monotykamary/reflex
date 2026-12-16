@@ -78,7 +78,7 @@ function noulSpec(instructions: string, yesCriterion: string, noCriterion: strin
 function wrapDecisionRequest(stateJson: string, questionsJson: string, opts?: R.DecisionOpts): string {
   const useDecide = Boolean(opts?.useDecide)
   const reqFields: string[] = [
-    ...(useDecide && opts?.provider ? [jsonField('provider', Js.str(opts.provider))] : []),
+    ...R.decisionTarget(useDecide, opts?.provider),
     jsonField('state', stateJson),
     jsonField('questions', questionsJson),
     ...(useDecide && opts?.provider === 'typesafe' && opts?.longContext

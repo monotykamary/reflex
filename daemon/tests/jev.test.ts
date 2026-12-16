@@ -119,6 +119,7 @@ test('decide protocol: gemini, openai, typesafe longContext, 1-folder fallback, 
   const pingGemini = JSON.parse(pingRequest({useDecide: true, provider: 'gemini'}))
   expect(pingGemini.op).toBe('decide')
   expect(pingGemini.request.provider).toBe('gemini')
+  expect(pingGemini.request.model).toBe('gemini-decision-2')
   expect(pingGemini.request.providerOptions).toBeUndefined()
 
   const pingLong = JSON.parse(pingRequest({useDecide: true, provider: 'typesafe', longContext: true}))
@@ -131,6 +132,7 @@ test('decide protocol: gemini, openai, typesafe longContext, 1-folder fallback, 
   const reqGemini = JSON.parse(R.request('fix bug', '/Users/me', [], oneFolder, [], '', {useDecide: true, provider: 'gemini'}))
   expect(reqGemini.op).toBe('decide')
   expect(reqGemini.request.provider).toBe('gemini')
+  expect(reqGemini.request.model).toBe('gemini-decision-2')
   expect(Object.keys(reqGemini.request.questions.folder.criteria)).toEqual(['f0', 'none'])
 
   // Choosing 'none' falls back to choose instead of acting.

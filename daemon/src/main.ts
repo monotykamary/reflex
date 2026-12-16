@@ -2639,7 +2639,7 @@ export function decisionOpts(c: Pick<Cfg, 'jevProvider' | 'jevLongContext'>): R.
 
 export function pingRequest(opts: R.DecisionOpts): string {
   const reqFields: string[] = [
-    ...(opts.useDecide && opts.provider ? [Js.kv('provider', Js.str(opts.provider))] : []),
+    ...R.decisionTarget(opts.useDecide, opts?.provider),
     Js.kv('state', Js.str('Reflex setup check.')),
     Js.kv('questions', Js.obj([Js.kv('ready', Js.obj([Js.kv('type', Js.str('noul')), Js.kv('instructions', Js.str('Is this a setup check?'))]))])),
     ...(opts.useDecide && opts.provider === 'typesafe' && opts.longContext

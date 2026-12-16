@@ -19,7 +19,7 @@ function okJev(scores: Record<string, number>) {
       id: 1,
       ok: true,
       result: {
-        api: 'gemini-decisions', model: 'gemini-decision-1',
+        api: 'gemini-decisions', model: 'gemini-decision-2',
         usage: {input_tokens: 321, output_tokens: 0, extra: 'ignored'},
         raw: {private: 'ignored'},
         answers: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, {noul: v}])),
@@ -84,7 +84,7 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
     const status = JSON.parse(rt.statusJson())
     expect(status.recent.length).toBe(1)
     expect(status.recent[0].decisionUsage).toEqual({
-      api: 'gemini-decisions', model: 'gemini-decision-1', usage: {input_tokens: 321, output_tokens: 0},
+      api: 'gemini-decisions', model: 'gemini-decision-2', usage: {input_tokens: 321, output_tokens: 0},
     })
     expect(status.recent[0].at).toBeGreaterThanOrEqual(beforeApproveAt)
     expect(status.recent[0].at).toBeLessThanOrEqual(afterApproveAt)

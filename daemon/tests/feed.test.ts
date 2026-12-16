@@ -114,6 +114,7 @@ describe('For You feed policy & media path extraction', () => {
     const {line, keyToId} = buildFeedScoreRequest(post, subs, {useDecide: true, provider: 'gemini'})
     expect(line).toContain('"op":"decide"')
     expect(line).toContain('"provider":"gemini"')
+    expect(JSON.parse(line).request.model).toBe('gemini-decision-2')
 
     const fakeOut =
       '{"ready":{}}\n' +

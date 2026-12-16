@@ -1297,6 +1297,7 @@ test('gate decide protocol: gemini/openai probability answers, longContext opt-i
   const parsedReq = JSON.parse(reqLine)
   expect(parsedReq.op).toBe('decide')
   expect(parsedReq.request.provider).toBe('gemini')
+  expect(parsedReq.request.model).toBe('gemini-decision-2')
   expect(parsedReq.request.providerOptions).toBeUndefined()
 
   const longLine = buildGateJevRequest(
