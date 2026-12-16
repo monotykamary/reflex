@@ -4,6 +4,7 @@
 //   - Watches blocked TUI panes (Codex, unhooked panes, owned cloud boxes)
 //   - Enforces gdp-wired per-pane anti-thrash, veto, and stale-prompt invariants
 
+import {hostname} from 'node:os'
 import {createHash} from 'node:crypto'
 import {appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer, type Server, type Socket} from 'node:net'
@@ -487,7 +488,11 @@ export class GateRuntime {
   // User's known Reflex/herdr/boat machine names so Jev recognizes SSH/SCP
   // targets that belong to the user's own computers (e.g. mini, desk-1, workbench).
   private knownMachines(): string[] {
+    // Peer discovery excludes the host doing the work. Include its real
+    // name so a local install can be matched to a requested fleet update.
     const names = new Set<string>()
+    const local = hostname().replace(/\.local$/i, '')
+    if (local) names.add(local)
     for (const m of this.host.machines?.() ?? []) {
       const t = m.trim()
       if (t) names.add(t)

@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {execText} from '../src/hc.ts'
-import {tmpdir} from 'node:os'
+import {hostname, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {ChildEvents} from '../src/child-events.ts'
 import {DEFAULT_GATE_CONFIG} from '../src/gate.ts'
@@ -1202,7 +1202,7 @@ test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects'
       callJev: async (line) => {
         jevCalls++
         const parsed = JSON.parse(line)
-        expect(parsed.request.state.user_machines).toEqual(['desk-1', 'mini'])
+        expect(parsed.request.state.user_machines).toEqual([...new Set(['desk-1', 'mini', hostname().replace(/\.local$/i, '')])].sort())
         return (
           '{"ready":{}}\n' +
           JSON.stringify({
