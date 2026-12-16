@@ -38,7 +38,9 @@ button { margin-top:10px }
 <script>
 // Neither code is sent in the landing request. Only the app uses the viewer ticket.
 const match = /^#([0-9a-f]{32})(?:\.[0-9a-f]{32})?$/.exec(location.hash)
-history.replaceState(null, '', location.pathname)
+// In-app browsers hand the current URL to Chrome. Keep just the pairing
+// code until Continue replaces this page, discarding the app-only ticket.
+history.replaceState(null, '', location.pathname + (match ? '#' + match[1] : ''))
 const openBrowser = () => location.replace('/#pair=' + match[1])
 if (match && !/Android/i.test(navigator.userAgent)) {
   openBrowser()

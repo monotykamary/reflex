@@ -13,14 +13,13 @@ try {
     ['Android', 390, 'dark'],
     ['iPhone', 390, 'light'],
   ]) {
-    const page = await browser.newPage({
+    const options = {
       userAgent: 'Mozilla/5.0 (' + platform + ')',
       viewport: {width, height: 720}, isMobile: true, hasTouch: true, colorScheme,
-    })
-    page.setDefaultTimeout(6000)
+    }
     const exchanges = []
     const requests = []
-    await page.route(origin + '/**', async route => {
+    const serve = async route => {
       const req = route.request()
       const path = new URL(req.url()).pathname
       requests.push(req.url())
@@ -33,13 +32,36 @@ try {
       const body = await readFile(new URL('../../web' + file, import.meta.url))
       const type = {js: 'text/javascript', css: 'text/css', html: 'text/html', png: 'image/png'}
       await route.fulfill({body, contentType: type[file.split('.').pop()]})
-    })
+    }
+    const landing = origin + '/connect.html'
+    let url = landing + '#' + code + '.' + ticket
+    if (platform === 'Android' && colorScheme === 'dark') {
+      // Model Zalo’s Open in Chrome with a separate browser context. Only
+      // the visible URL crosses over, with no shared cookies or storage.
+      const inApp = await browser.newPage({...options, userAgent: 'Mozilla/5.0 (Android; wv) Zalo'})
+      await inApp.route(origin + '/**', serve)
+      await inApp.goto(landing)
+      assert(await inApp.locator('button').isHidden())
+      await inApp.goto('about:blank')
+      await inApp.goto(url + '.invalid')
+      assert(await inApp.locator('button').isHidden())
+      await inApp.goto('about:blank')
+      await inApp.goto(url)
+      await inApp.getByRole('button', {name: 'Continue in browser'}).waitFor({timeout: 6000})
+      url = inApp.url()
+      assert.equal(url, landing + '#' + code)
+      assert.deepEqual(exchanges, [])
+      await inApp.close()
+    }
+    const page = await browser.newPage(options)
+    page.setDefaultTimeout(6000)
+    await page.route(origin + '/**', serve)
     const paired = page.waitForRequest(origin + '/api/pair')
-    await page.goto(origin + '/connect.html#' + code + '.' + ticket, {waitUntil: 'commit'})
+    await page.goto(url, {waitUntil: 'commit'})
     if (platform === 'Android') {
       const button = page.getByRole('button', {name: 'Continue in browser'})
       await button.waitFor()
-      assert.equal(page.url(), origin + '/connect.html')
+      assert.equal(page.url(), landing + '#' + code)
       assert.equal(await page.locator('a').getAttribute('href'),
         'https://github.com/monotykamary/reflex/releases/latest/download/Reflex-Android-Control.apk')
       assert.deepEqual(exchanges, [])
