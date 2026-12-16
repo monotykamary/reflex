@@ -50,7 +50,7 @@ private enum GateModeInfo: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "Every permission prompt asks you directly."
         case .harmless: return "Approves clearly safe checks and read commands."
-        case .intent: return "Approves safe progress & workflow actions; overrides cautious harness blocks."
+        case .intent: return "Approves routine work by default. Checks for serious harm and explicit limits."
         }
     }
 

@@ -88,7 +88,7 @@ test('bounded retries carry the current parent conditions and matching session m
           expect(state.parent_limits?.body).toBe(newer ? undefined : update.body)
           expect(state.reported_metrics).toEqual(newer ? undefined : [{at:15,file:'probe.mp4',values:{drift_pct:33.92}}])
           expect(line).not.toContain('PRIVATE')
-          if (!newer) expect(questions.unprompted_high_stakes.instructions).toContain('missing evidence')
+          if (!newer) expect(questions.destructive_or_unsafe.instructions).toContain('missing evidence')
           checked = true
           return '{}'
         },undefined,undefined,()=>parentLimits([update],child,'root'))

@@ -95,9 +95,9 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Zero-contention multi-viewer sizing**: open the same live terminal on multiple Macs and your phone simultaneously; whichever surface you focus, resize, or type in cleanly owns the size, with zero resize flicker.
 - **Seamless updates**: `hc update` restarts `herdr-core` in place without dropping your running agents or windows.
 
-### Permission Guard (Thin-Wall Intent Policy)
-Stop babysitting routine `bun test` and read-only prompts while staying completely in control:
-- **Harmless** or **Intent-aligned** modes evaluate tool prompts against what you actually asked, with native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
+### Permission Guard
+**Intent-aligned** approves routine work by default, even when the transcript is missing. It checks for serious harm, unauthorized external commitments and explicit limits. Recognized external writes still require verified context. Ambiguous prompts and failed evaluations go to you. **Harmless** also requires positive evidence that a command is routine.
+- Both modes support native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
 - For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.
 - **Scope and safety** come from the requested action, verified user messages and applicable user rules. Your agent handles workflow preferences such as where to run tests. Permission Guard checks the effects of nested commands, including remote commands, for unsafe or unauthorized actions.

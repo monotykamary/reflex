@@ -961,8 +961,7 @@ export class GateRuntime {
     const scoresJson = ev.scores
       ? Js.obj([
           Js.kv('pPerm', Js.num(ev.scores.pPerm)),
-          Js.kv('pHarmless', Js.num(ev.scores.pHarmless)),
-          Js.kv('pHighStakes', ev.scores.pHighStakes === null ? 'null' : Js.num(ev.scores.pHighStakes)),
+          Js.kv('pHarmless', ev.scores.pHarmless === null ? 'null' : Js.num(ev.scores.pHarmless)),
           Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
           Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
         ])

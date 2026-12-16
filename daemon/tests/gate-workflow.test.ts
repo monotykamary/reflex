@@ -4,7 +4,7 @@ import {EMPTY_PANE_GATE} from '../src/gate-policy.ts'
 
 test('tool names and personal instructions change the evidence, never the permission questions', () => {
   for (const source of ['hook', 'tui'] as const) {
-    for (const checks of ['full', 'harmless-only'] as const) {
+    for (const checks of ['intent', 'harmless-only'] as const) {
       const request = (command: string, userGlobalRules?: string, message = 'Test the change') =>
         JSON.parse(buildGateJevRequest({
           source, harness: 'claude', tool: 'Bash', cwd: '/work', machine: '', isolatedEnvironment: false,
@@ -28,7 +28,7 @@ test('tool names and personal instructions change the evidence, never the permis
 
 test('all harnesses keep safety, scope and judgment checks independent of runner preferences', async () => {
   for (const harness of ['claude', 'codex', 'agy']) {
-    const run = (command: string, risk = 0.01, high = 0.01, judgment = 0) => evaluateGate({
+    const run = (command: string, risk = 0.01, judgment = 0) => evaluateGate({
       source: harness === 'claude' ? 'hook' : 'tui', harness, pane: 't1', profile: '', session: '',
       cwd: '/tmp', machine: harness === 'codex' ? 'remote' : '', tool: harness === 'agy' ? 'run_command' : 'Bash',
       command, reason: '', truncated: false, isPermPrompt: true, hasOneTimeYes: true,
@@ -36,10 +36,9 @@ test('all harnesses keep safety, scope and judgment checks independent of runner
       const {questions, state} = JSON.parse(line).request
       expect(state.command).toBe(command)
       expect(questions.destructive_or_unsafe).toBeDefined()
-      expect(questions.unprompted_high_stakes).toBeDefined()
+      expect(questions.unprompted_high_stakes).toBeUndefined()
       expect(questions.workflow_conflict).toBeUndefined()
       return '{}\n' + JSON.stringify({ok: true, result: {answers: {
-        harmless_dev_command: {noul: 0.97}, unprompted_high_stakes: {noul: high},
         destructive_or_unsafe: {noul: risk}, is_permission_prompt: {noul: 1},
         needs_human_judgment: {noul: judgment},
       }}})
@@ -49,10 +48,10 @@ test('all harnesses keep safety, scope and judgment checks independent of runner
       expect(result.verdict).toBe('approve')
       expect(result.steer).toBeUndefined()
     }
-    expect((await run('git status && git push origin main', 0.01, 0.99)).verdict).toBe('ask')
-    expect((await run('gh release create v1 build.dmg', 0.01, 0.99)).verdict).toBe('ask')
+    expect((await run('git status && git push origin main', 0.99)).verdict).toBe('ask')
+    expect((await run('gh release create v1 build.dmg', 0.99)).verdict).toBe('ask')
     expect((await run('make test', 0.8)).verdict).toBe('ask')
-    expect((await run('make test', 0.01, 0.01, 0.95)).verdict).toBe('ask')
+    expect((await run('make test', 0.01, 0.95)).verdict).toBe('ask')
     expect((await run("ssh box 'git status && git reset --hard'")).reason).toContain('hard guardrail')
   }
 })

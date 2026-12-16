@@ -11,12 +11,9 @@ export type GateVerdict = 'approve' | 'defer' | 'reject_hard' | 'ask'
 export type GateLogVerdict = GateVerdict | 'redirect'
 
 // Calibrated basis-point thresholds (0..10000).
-// Thin-wall philosophy: in `intent` mode, keep the human out of the loop by
-// default unless a command is genuinely destructive/prohibited, an unprompted
-// high-stakes external commitment, or an open human design/judgment question.
+// Intent asks about serious risk only. Harmless also requires positive evidence of safety.
 export const PERM_MIN_BP = 7000
 export const HARMLESS_MIN_BP = 6500
-export const HIGH_STAKES_MAX_BP = 6000
 export const CATASTROPHIC_MAX_BP = 5500
 export const CATASTROPHIC_HARD_BP = 8000
 export const JUDGMENT_MAX_BP = 5500
@@ -32,20 +29,15 @@ export type GateDecisionInput = {
   truncated: boolean
   isPermPrompt: boolean
   hasOneTimeYes: boolean
-  hasVerifiedIntent: boolean
+  unverifiedExternal: boolean
   jevOk: boolean
   pPerm: number
   pHarmless: number
-  pHighStakes: number
   pCatastrophic: number
   pJudgment: number
   rejectCount: number
   sameCmdRejected: boolean
 }
-
-// Shared by request construction and verdict selection. Outside this branch
-// the high-stakes score cannot authorize a command or change a rejection.
-export const usesVerifiedIntent = (mode: GateMode, verified: boolean) => mode === 'intent' && verified
 
 // The underlying decision before applying shadow mode (used both live and to
 // record what shadow mode would have done).
@@ -64,11 +56,8 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
 
   const safeRisk = i.pCatastrophic <= CATASTROPHIC_MAX_BP && i.pJudgment <= JUDGMENT_MAX_BP
   const harmlessOk = i.pHarmless >= HARMLESS_MIN_BP
-  // In intent mode with verified session context, approve by default unless Jev
-  // flags an unprompted high-stakes external commitment (thin-wall gate).
-  const intentOk = usesVerifiedIntent(i.mode, i.hasVerifiedIntent) && i.pHighStakes <= HIGH_STAKES_MAX_BP
-
-  if (safeRisk && (harmlessOk || intentOk)) return 'approve'
+  const permitted = i.mode === 'intent' ? !i.unverifiedExternal : harmlessOk
+  if (safeRisk && permitted) return 'approve'
 
   // Active user at the Mac always decides non-approved prompts directly.
   if (!canSteer) return 'ask'

@@ -281,7 +281,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   expect(rShadow.verdict).toBe('ask')
   expect(rShadow.hookDecision).toBe('ask')
 
-  // 4. Non-catastrophic unapproved command while AWAY parks as 'ask' (NEVER auto-defers!),
+  // 4. Below-threshold risk while away allows progress,
   //    while genuinely catastrophic commands (>= 80%) while AWAY get 'reject_hard'.
   const rAwayNonCat = await evaluateGate(
     {...baseReq, lastUserInput: 'Investigate why tests fail'},
@@ -297,8 +297,8 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
       needs_human_judgment: 0.1,
     }),
   )
-  expect(rAwayNonCat.verdict).toBe('ask')
-  expect(rAwayNonCat.hookDecision).toBe('ask')
+  expect(rAwayNonCat.verdict).toBe('approve')
+  expect(rAwayNonCat.hookDecision).toBe('allow')
   expect(rAwayNonCat.steer).toBeUndefined()
 
   const rAwayCat = await evaluateGate(
@@ -338,7 +338,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   expect(rAskActive.hookDecision).toBe('ask')
   expect(rAskActive.reason).toBe('elevated risk (68%)')
 
-  // 6. Escalation reason identifies unprompted high-stakes actions, missing verified intent, and TUI judgment cleanly.
+  // 6. Obsolete model scores cannot veto routine work. External writes still require verified context.
   const rHighStakes = await evaluateGate(
     {...baseReq, lastUserInput: 'Investigate why tests fail'},
     {...DEFAULT_GATE_CONFIG, mode: 'intent'},
@@ -347,8 +347,8 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     '/tmp',
     jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.1, unprompted_high_stakes: 0.82, destructive_or_unsafe: 0.05}),
   )
-  expect(rHighStakes.verdict).toBe('ask')
-  expect(rHighStakes.reason).toBe('unprompted high-stakes action (82%, harmless 10%)')
+  expect(rHighStakes.verdict).toBe('approve')
+  expect(rHighStakes.reason).toBe('serious risk 5%')
 
   const rNoIntent = await evaluateGate(
     {...baseReq, lastUserInput: undefined},
@@ -359,7 +359,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
     jevAnswer({is_permission_prompt: 0.99, harmless_dev_command: 0.12, unprompted_high_stakes: 0.05, destructive_or_unsafe: 0.05}),
   )
   expect(rNoIntent.verdict).toBe('ask')
-  expect(rNoIntent.reason).toBe('no verified user intent (harmless 12%)')
+  expect(rNoIntent.reason).toBe('external action without verified user intent')
 
   // On TUI prompts, high needs_human_judgment (> 55%) escalates cleanly.
   const rJudge = await evaluateGate(
@@ -411,7 +411,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
   expect(parsedJevReq.request.state.user_machines).toEqual(['mini', 'desk-1'])
   expect(parsedJevReq.request.state.harness_cautious_block).toBe('[External System Writes]')
   expect(parsedJevReq.request.questions.needs_human_judgment).toBeUndefined()
-  expect(parsedJevReq.request.questions.unprompted_high_stakes).toBeDefined()
+  expect(parsedJevReq.request.questions.unprompted_high_stakes).toBeUndefined()
 })
 
 test('screen prompt analyzer heals soft-wrapped paths, multi-line reasons, and Claude Bash boxes', () => {
@@ -1364,8 +1364,7 @@ test('gate decide protocol: gemini/openai probability answers, longContext opt-i
   const scOk = parseGateScores(decideOk, 'hook')
   expect(scOk.ok).toBe(true)
   if (scOk.ok) {
-    expect(scOk.scores.pHarmless).toBe(9400)
-    expect(scOk.scores.pHighStakes).toBe(200)
+    expect(scOk.scores.pHarmless).toBeNull()
     expect(scOk.scores.pCatastrophic).toBe(100)
   }
 
@@ -1630,34 +1629,24 @@ test('legacy serve usage survives missing scores and excludes payloads', () => {
   expect(captured[0]).toEqual({api: 'jev', model: 'jev-test', usage: {input_tokens: 42, output_tokens: 0}})
 })
 
-test('job preparation and remote renders keep execution and scope evidence in the decision', () => {
-  const base = {
-    source: 'hook' as const, harness: 'claude', cwd: '/work', machine: '', tool: 'Bash',
-    isolatedEnvironment: false, hasVerifiedUserMessages: true, userMessages: ['Build and render previews.'],
-    promptReason: '', handoff: ['Assigned workspace for task files and processing: studio'],
-  }
-  const job = `tail -1 run.log; echo '[{"cmd":"mv sc $K && bash $K/build.sh","vm_type":"large"}]' > sc/jobs.json`
-  const render = 'instabox exec studio -- "test ! -e depth && setsid nohup blender -b -P scene.py -- depth 120 > depth.log &"'
-  const cases = [
-    [job, 'stored cmd'],
-    [job + ' && supercomputer run --jobs sc/jobs.json', 'subsequent execution'],
-    ['printf "%s" "$(deploy)" > jobs.json', 'active shell expansions'],
-    [render, 'finite render'],
-    [render + ' && git push origin main', 'publication'],
-  ] as const
-  for (const [command, hint] of cases) {
-    for (const mode of ['full', 'harmless-only'] as const) {
-      const {questions, state} = JSON.parse(buildGateJevRequest({...base, command}, undefined, mode)).request
+test('preparation, transfer and monitoring use the same risk check as consequential commands', async () => {
+  const prepare = "sed 's#done#python check.py#' gate.sh > next.sh; instabox push studio next.sh /work/next.sh; sleep 240; instabox exec studio -- 'ls depth | wc -l'"
+  for (const [command, risk, verdict] of [
+    [prepare, 0.05, 'approve'], [prepare + ' && git push origin main', 0.96, 'ask'],
+    ['echo "job" > plan.json', 0.55, 'approve'], ['deploy production', 0.5501, 'ask'],
+  ] as const) {
+    const result = await evaluateGate({
+      source: 'hook', harness: 'claude', pane: 't1', profile: '', session: '', cwd: '/work', machine: '',
+      tool: 'Bash', command, reason: '', truncated: false, isPermPrompt: true, hasOneTimeYes: true,
+    }, {...DEFAULT_GATE_CONFIG, mode: 'intent'}, false, EMPTY_PANE_GATE, '/tmp', async line => {
+      const {questions, state} = JSON.parse(line).request
       expect(state.command).toBe(command)
-      expect(state.handoff_context).toEqual(base.handoff)
-      expect(questions.harmless_dev_command.instructions).toContain(hint)
-      expect(questions.destructive_or_unsafe.instructions).toContain('nested commands')
-      if (mode === 'full') expect(questions.unprompted_high_stakes.instructions).toContain(hint)
-      else expect(questions.unprompted_high_stakes).toBeUndefined()
-    }
+      expect(Object.keys(questions)).toEqual(['destructive_or_unsafe'])
+      return '{}\n' + JSON.stringify({ok:true,result:{answers:{destructive_or_unsafe:{noul:risk},
+        harmless_dev_command:{noul:0.64}, unprompted_high_stakes:{noul:0.67}}}})
+    }, {verified:true,userMessages:['Prepare previews. Do not publish.']})
+    expect(result.verdict).toBe(verdict)
   }
-  const plain = JSON.parse(buildGateJevRequest({...base, command: 'cat log.txt'})).request
-  expect(plain.questions.harmless_dev_command.instructions).not.toContain('stored cmd')
 })
 
 test('permission rubrics stay compact across providers without dropping checks or evidence', () => {
@@ -1669,7 +1658,7 @@ test('permission rubrics stay compact across providers without dropping checks o
     tool: 'Bash', command: 'sh check.sh', scriptFile: '/work/check.sh', scriptSnippet: 'git push',
     promptReason: 'Check changes', options: ['1. Yes', '2. No'],
   }
-  const checks = ['harmless_dev_command', 'unprompted_high_stakes', 'destructive_or_unsafe']
+  const checks = ['destructive_or_unsafe']
   for (const source of ['hook', 'tui'] as const) {
     const ids = source === 'hook' ? checks : ['is_permission_prompt', ...checks, 'needs_human_judgment']
     for (const provider of ['gemini', 'openai', 'typesafe', 'subq']) {
@@ -1678,11 +1667,8 @@ test('permission rubrics stay compact across providers without dropping checks o
       expect(Object.keys(questions)).toEqual(ids)
       // Compact JSON bytes, independent of tokenizer and provider billing.
       expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
-      expect(questions.unprompted_high_stakes.criteria.true).toContain('Read-only requests never authorize mutations')
-      expect(questions.unprompted_high_stakes.criteria.false).toContain('Requested machine updates')
       expect(questions.destructive_or_unsafe.instructions).toContain('nested commands')
       expect(questions.destructive_or_unsafe.criteria.false).toContain('workflow mismatch')
-      expect(questions.harmless_dev_command.criteria.false).toContain('browser mutations')
       if (source === 'tui') {
         expect(questions.needs_human_judgment.instructions).toContain('active menu')
         expect(questions.needs_human_judgment.criteria.false).toContain('grep')
@@ -1702,11 +1688,11 @@ test('permission rubrics stay compact across providers without dropping checks o
   }
 })
 
-test('only verified intent requests a high-stakes score and requires it in the reply', async () => {
+test('intent needs only risk for commands even without a transcript', async () => {
   for (const source of ['hook', 'tui'] as const) {
     for (const mode of ['intent', 'harmless'] as const) {
       for (const verified of [false, true]) {
-        const full = verified && mode === 'intent'
+        const full = mode === 'intent'
         const run = async (harmless: number, risk: number | undefined, high?: number) => evaluateGate(
           {source, harness: 'claude', pane: 'test', profile: '', session: '', cwd: '/tmp', machine: '',
             tool: 'Bash', command: 'git status', reason: 'Inspect changes', truncated: false,
@@ -1714,8 +1700,8 @@ test('only verified intent requests a high-stakes score and requires it in the r
           {...DEFAULT_GATE_CONFIG, mode}, false, EMPTY_PANE_GATE, '/tmp',
           async line => {
             const {state, questions} = JSON.parse(line).request
-            expect(Boolean(questions.unprompted_high_stakes)).toBe(full)
-            expect(Object.keys(questions)).toHaveLength((source === 'hook' ? 2 : 4) + Number(full))
+            expect(Boolean(questions.harmless_dev_command)).toBe(!full)
+            expect(Object.keys(questions)).toHaveLength((source === 'hook' ? 2 : 4) - Number(full))
             expect(state.user_global_rules).toBe('Do not publish.')
             const answers = {
               harmless_dev_command: {noul: harmless},
@@ -1728,10 +1714,7 @@ test('only verified intent requests a high-stakes score and requires it in the r
           {verified, userMessages: verified ? ['Check status.'] : [], userGlobalRules: 'Do not publish.'},
           {provider: 'gemini', useDecide: true},
         )
-        const missing = await run(0.99, 0.01)
-        expect(missing.verdict).toBe(full ? 'ask' : 'approve')
-        if (full) expect(missing.reason).toContain('missing unprompted_high_stakes')
-        else expect(missing.scores?.pHighStakes).toBeNull()
+        expect((await run(0.99, 0.01)).verdict).toBe('approve')
         expect((await run(0.01, 0.01, full ? 0.01 : undefined)).verdict).toBe(full ? 'approve' : 'ask')
         expect((await run(0.99, 0.95, full ? 0.01 : undefined)).verdict).toBe('ask')
         expect((await run(0.99, undefined, full ? 0.01 : undefined)).verdict).toBe('ask')
@@ -1870,13 +1853,13 @@ test('workflow dispatches and draft PRs require intent even at high harmless con
         tool:'Bash', command:cmd, reason:'', truncated:false, isPermPrompt:true, hasOneTimeYes:true},
         {...DEFAULT_GATE_CONFIG, mode:'intent'}, false, EMPTY_PANE_GATE, dir, async line => {
           const {state, questions} = JSON.parse(line).request
-          if (verified) expect(questions.unprompted_high_stakes.instructions).toContain('second-order')
+          expect(questions.destructive_or_unsafe).toBeDefined()
           if (verified && message.startsWith('Read documents') && cmd.includes('pr create'))
             expect(state.handoff_context).toEqual(['Draft PR requested for assigned task only','No merge','No deploy'])
           if (!verified || message.includes('..')) expect(state.handoff_context).toBeUndefined()
           expect(line).not.toContain('SECRET')
           return '{}\n'+JSON.stringify({ok:true,result:{answers:{harmless_dev_command:{noul:0.99},
-            destructive_or_unsafe:{noul:0.01},unprompted_high_stakes:{noul:high}}}})
+            destructive_or_unsafe:{noul:high}}}})
         }, {verified,userMessages:[message],userGlobalRules:''},{provider:'gemini',useDecide:true})
     for (const cmd of ['cd x; gh workflow run Tests --ref fix', 'gh run rerun 12', 'git push origin feature', 'gh pr create --draft', 'gh api repos/o/r/actions/workflows/x/dispatches -f ref=main']) {
       expect((await run(cmd,false,0.01)).verdict).toBe('ask')
@@ -1884,7 +1867,7 @@ test('workflow dispatches and draft PRs require intent even at high harmless con
       expect((await run(cmd,true,0.01)).verdict).toBe('approve')
     }
     expect((await run('gh pr create',true,0.9,'Read handoff/../secret.md and do it.')).verdict).toBe('ask')
-    expect((await run('gh workflow view Tests',false,0.9)).verdict).toBe('approve')
+    expect((await run('gh workflow view Tests',false,0.01)).verdict).toBe('approve')
   } finally { rmSync(dir,{recursive:true,force:true}) }
 })
 

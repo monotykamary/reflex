@@ -39,7 +39,7 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
       is_permission_prompt: 0.99,
       harmless_dev_command: 0.96,
       explicitly_requested_by_user: 0.9,
-      catastrophic_or_unexpected: 0.01,
+      destructive_or_unsafe: 0.01,
       needs_human_judgment: 0.02,
     }),
     press: async () => true,
@@ -306,7 +306,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.96,
         explicitly_requested_by_user: 0.9,
-        catastrophic_or_unexpected: 0.01,
+        destructive_or_unsafe: 0.01,
         needs_human_judgment: 0.01,
       }),
     )
@@ -337,7 +337,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.1,
         explicitly_requested_by_user: 0.1,
-        catastrophic_or_unexpected: 0.2,
+        destructive_or_unsafe: 0.2,
         needs_human_judgment: 0.2,
       }),
     )
@@ -359,7 +359,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
       is_permission_prompt: 0.99,
       harmless_dev_command: 0.96,
       explicitly_requested_by_user: 0.9,
-      catastrophic_or_unexpected: 0.01,
+      destructive_or_unsafe: 0.01,
       needs_human_judgment: 0.01,
     }))
     resolveJev = null
@@ -375,7 +375,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
     expect(resolveJev).not.toBeNull()
     const approval = jevAnswer({
       is_permission_prompt: 0.99, harmless_dev_command: 0.96,
-      explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.01, needs_human_judgment: 0.01,
+      explicitly_requested_by_user: 0.9, destructive_or_unsafe: 0.01, needs_human_judgment: 0.01,
     })
     const beforeRedraw = {presses, republishes}
     rt.onPolled([{...original, status: 'working', screen: ''}])
@@ -423,7 +423,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.05,
         explicitly_requested_by_user: 0.05,
-        catastrophic_or_unexpected: 0.2,
+        destructive_or_unsafe: 0.2,
         needs_human_judgment: 0.2,
       }),
     )
@@ -469,7 +469,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.96,
         explicitly_requested_by_user: 0.9,
-        catastrophic_or_unexpected: 0.01,
+        destructive_or_unsafe: 0.01,
         needs_human_judgment: 0.01,
       }),
     )
@@ -488,7 +488,7 @@ test('GateRuntime masks auto-approved permission prompts in UI and unmasks immed
         is_permission_prompt: 0.99,
         harmless_dev_command: 0.96,
         explicitly_requested_by_user: 0.9,
-        catastrophic_or_unexpected: 0.01,
+        destructive_or_unsafe: 0.01,
         needs_human_judgment: 0.01,
       }),
     )
@@ -936,9 +936,7 @@ test('GateRuntime evaluates Claude 2.1+ ticking auto-deny prompts once without f
             result: {
               answers: {
                 is_permission_prompt: {noul: 0.99},
-                harmless_dev_command: {noul: 0.1},
-                explicitly_requested_by_user: {noul: 0.25},
-                destructive_or_unsafe: {noul: 0.15},
+                destructive_or_unsafe: {noul: 0.95},
                 needs_human_judgment: {noul: 0.1},
               },
             },
@@ -1248,7 +1246,7 @@ test('GateRuntime op=eval runs dry-run policy evaluation with zero side effects'
     expect(evalResp.verdict).toBe('approve')
     expect(evalResp.decision).toBe('allow')
     expect(evalResp.hasVerifiedIntent).toBe(true)
-    expect(evalResp.scores.pHighStakes).toBe(800)
+    expect(evalResp.scores.pHighStakes).toBeUndefined()
     expect(evalResp.scores.pCatastrophic).toBe(500)
     expect(jevCalls).toBe(1)
 
@@ -1583,7 +1581,7 @@ test('failed automatic approval becomes a single reviewable prompt, even behind 
   const rt = new GateRuntime({
     home: dir, data: dir, agents: () => [a],
     callJev: okJev({is_permission_prompt: 0.99, harmless_dev_command: 0.96,
-      explicitly_requested_by_user: 0.9, catastrophic_or_unexpected: 0.01, needs_human_judgment: 0.01}),
+      explicitly_requested_by_user: 0.9, destructive_or_unsafe: 0.01, needs_human_judgment: 0.01}),
     press: async () => false, type: async () => false, prompt: async () => false,
     postNote: () => {}, postReceipt: () => {},
   }, {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', undoMs: 0})

@@ -58,7 +58,6 @@ test('remote Codex recovers only user turns behind a unique, live, exact command
 test('release and deployment prerequisites are intent examples only', () => {
   const {questions} = JSON.parse(buildGateJevRequest({...req, isolatedEnvironment: true, hasVerifiedUserMessages: true,
     userMessages: ['Release the package.'], promptReason: req.reason})).request
-  const scope = questions.unprompted_high_stakes.criteria.false
-  for (const step of ['non-force push', 'notarization', 'appcast', 'restarting', 'Fix/test alone']) expect(scope).toContain(step)
-  expect(questions.harmless_dev_command.criteria.false).toContain('Pushes')
+  expect(Object.keys(questions)).toEqual(['is_permission_prompt', 'destructive_or_unsafe', 'needs_human_judgment'])
+  expect(questions.destructive_or_unsafe.criteria.false).toContain('proportionate prerequisites')
 })

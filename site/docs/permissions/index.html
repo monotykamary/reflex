@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Permission Guard — Reflex Docs</title>
-<meta name="description" content="Configure Reflex Permission Guard, Thin-Wall Intent Policy, deterministic hard-never guardrails, Overnight Away mode, harness hooks, and audit logs.">
+<meta name="description" content="Configure Reflex Permission Guard, Intent-aligned mode, deterministic hard-never guardrails, Overnight Away mode, harness hooks, and audit logs.">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/docs/docs.css">
 </head>
@@ -26,7 +26,7 @@
 <div class="shell">
   <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
   <main class="doc">
-    <div class="crumb"><span>04 · Safety</span><span class="pill green">Thin-Wall Intent Policy</span></div>
+    <div class="crumb"><span>04 · Safety</span><span class="pill green">Intent-aligned mode</span></div>
     <h1>Permission Guard</h1>
     <p class="lead">Keep coding agents moving on routine reads, tests, and intent-aligned work while deterministic guardrails block destructive commands and real judgment calls still come to you.</p>
 
@@ -38,7 +38,7 @@
         <tbody>
           <tr><td><strong>Off</strong> (Default)</td><td>Every permission prompt comes directly to your edge rail, inbox, and phone.</td></tr>
           <tr><td><strong>Harmless</strong></td><td>Auto-approves clearly safe checks, reads, builds, and local dev commands (high harmless probability threshold). Anything mutating or uncertain asks you.</td></tr>
-          <tr><td><strong>Intent-aligned</strong></td><td>Uses Reflex’s <strong>Thin-Wall Intent Policy</strong>: when session user intent is verified, routine progress and workflow steps run automatically — even overriding cautious harness auto-blocks (such as Claude Code’s <code>PermissionDenied</code> with a 1-shot retry grant) while escalating genuine high-stakes or judgment calls.</td></tr>
+          <tr><td><strong>Intent-aligned</strong></td><td>Approves routine work by default, even without a transcript. Checks for serious harm, unauthorized external commitments and explicit limits. Recognized external writes still require verified context. Ambiguous prompts and failed evaluations go to you.</td></tr>
         </tbody>
       </table>
     </div>
