@@ -424,6 +424,7 @@ export class Daemon {
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
     this.voxl = new VoxlManager({home: cfg.home, coreSock: cfg.core, data: cfg.data, web: cfg.web})
     this.gate = new GateRuntime({
+      assignment: req => this.feed.gateAssignment(req),
       onVeto: pane => this.cua.revokePane(pane),
       onDecision: (pane, verdict) => this.childEvents.decision(pane, verdict),
       home: cfg.home,

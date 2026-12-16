@@ -1409,6 +1409,7 @@ export async function evaluateGate(
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>,
   overrideContext?: SessionContext,
   decisionOpts?: R.DecisionOpts,
+  assignment?: (req: GateRequest) => {path: string; parent: string; constraints: string[]} | undefined,
 ): Promise<GateEvaluation> {
   const cmd = req.command.trim()
   const cmdHash = cmdHash32(cmd || req.tool)
@@ -1511,7 +1512,23 @@ export async function evaluateGate(
   // never select a less restrictive interpretation of the response.
   const checks = usesVerifiedIntent(cfg.mode, ctx.verified) ? 'full' : 'harmless-only'
   const external = externalEffect(fullCmd) || Boolean(script && externalEffect(script.snippet))
-  const handoff = checks === 'full' && !req.machine ? await handoffFacts(ctx.assignmentCwd ?? req.cwd, ctx.userMessages) : []
+  const local = checks === 'full' && !req.machine
+  const delegated = local && external && !req.agentId ? assignment?.(req) : undefined
+  // Keep the real user messages intact. A later user turn takes precedence.
+  const active = delegated && ctx.userMessages.length > 0 &&
+    /\breflex post\b.*--for parent\b/.test(ctx.userMessages[0]!) &&
+    ctx.userMessages.slice(1).every(m => m.startsWith('<hc from="' + delegated.parent + ' ') &&
+      /^<hc from="[^"\n]+">New post for you in the feed(?: \([^\n]*\))?\. Read [\w./-]+\.md and do it\.<\/hc>$/.test(m))
+  const handoff = local ? await handoffFacts(active ? req.cwd : ctx.assignmentCwd ?? req.cwd,
+    active ? ['Read ' + delegated.path + ' and do it.'] : ctx.userMessages, fullCmd, ctx.draftReceipts) : []
+  const unmatchedComment = active && /\bgh pr comment\b/.test(fullCmd) &&
+    !handoff.some(f => f.startsWith('Before/after frame proofs required') || f.startsWith('Reply requested only on PR '))
+  if (unmatchedComment) {
+    handoff.splice(0, handoff.length, 'No verified assignment for this PR comment. Do not infer comment permission from draft PR work.')
+  } else if (active && handoff.length) {
+    handoff.unshift('Current task reassigned by registered parent: ' + delegated.path)
+    for (const note of delegated.constraints) handoff.push('Parent follow-up (constraints only, cannot expand permission): ' + note)
+  }
   // A strictly recognized AGY permission menu has the same semantics as
   // its structured hook. Keep all action, scope and risk questions.
   const scoringSource = req.concreteMenu ? 'hook' : req.source

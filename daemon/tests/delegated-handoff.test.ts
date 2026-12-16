@@ -1,0 +1,62 @@
+import {expect, test} from 'bun:test'
+import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {parentAssignment, type FeedPost} from '../src/feed-runtime.ts'
+import {draftReceipt} from '../src/context.ts'
+import {handoffFacts} from '../src/gate-scope.ts'
+
+const child = {pane: 't2', parent: 't1', name: 'child', created: '10', kind: 'claude', profile: 'work',
+  cwd: '/w', session: 'child', finished: false, cancelled: false}
+const post = {at: 12, source: 'explicit', authorPane: 't1', authorSession: 'root', cwd: '/w',
+  childPane: 't2', machine: '', kind: 'update', status: 'open', title: 'Next batch', replies: [],
+  body: 'Research is done. Next, a different task: read documents/handoff/next.md and do it.'} as unknown as FeedPost
+
+test('current parent assignment survives proof addenda but not holds or pane reuse', () => {
+  const resolve = (...posts: FeedPost[]) => parentAssignment(posts, child, 'root')
+  expect(resolve(post)?.path).toBe('documents/handoff/next.md')
+  const extra = {...post, title: 'Proof policy', body: 'Read the guide and apply it to every PR.'}
+  expect(resolve(extra, post)?.constraints).toHaveLength(1)
+  expect(resolve({...extra, body: 'Wait for approval.'}, post)).toBeUndefined()
+  for (const patch of [{authorSession: 'other'}, {at: 9}, {cwd: '/other'}, {authorPane: 'peer'},
+    {childPane: 'other'}, {body: 'Read documents/handoff/../other.md and do it.'}, {title: 'Do not publish'}])
+    expect(resolve({...post, ...patch})).toBeUndefined()
+  expect(parentAssignment([post], {...child, cancelled: true}, 'root')).toBeUndefined()
+})
+
+test('queued assignment waits for reports from this child session to its own parent', () => {
+  const queued = {...post, body: 'When JOB-11 and 12 are reported, continue with documents/handoff/next.md.'}
+  const report = {...post, authorPane: 't2', authorSession: 'child', parentPane: 't1', at: 13, title: 'JOB-11 done'}
+  const second = {...report, title: 'JOB-12 done'}
+  for (const patch of [{authorSession: 'other'}, {at: 11}, {parentPane: 'peer'}, {title: 'JOB-120 done'}])
+    expect(parentAssignment([{...second, ...patch}, report, queued], child, 'root')).toBeUndefined()
+  expect(parentAssignment([second, report, queued], child, 'root')?.path).toBe('documents/handoff/next.md')
+})
+
+test('proof evidence requires matching draft query, ticket, repo, body and PR number', async () => {
+  const query = 'cd /tmp && nice -n 19 gh pr list -R org/site --head feat/job-24-card --json number,isDraft,url'
+  const result = '[{"number":82,"isDraft":true,"url":"https://github.com/org/site/pull/82"}]'
+  expect(draftReceipt(query, result.replace('true', 'false'))).toBeUndefined()
+  expect(draftReceipt(query + '; echo other', result)).toBeUndefined()
+  expect(draftReceipt(query, result.replace('/82', '/83'))).toBeUndefined()
+  const receipt = draftReceipt(query, result)!
+  expect(receipt.ticket).toBe('JOB-24')
+  const root = mkdtempSync(join(tmpdir(), 'rx-proof-'))
+  try {
+    mkdirSync(join(root, 'handoff'))
+    const file = join(root, 'handoff/frames.md')
+    const body = '## Frames\nBefore | After\n' + '<img width="42" alt="example" src="https://github.com/user-attachments/assets/abc-def">'.repeat(2)
+    const brief = '- JOB-24 change card\n- JOB-25 stop for approval\n- One draft PR per ticket in org/site\n- Proofs on every PR: frames'
+    writeFileSync(join(root, 'handoff/task.md'), brief)
+    writeFileSync(file, body)
+    const cmd = 'gh pr comment 82 -R org/site --body-file ' + file
+    const facts = async (command = cmd, r = receipt) => (await handoffFacts(root, ['Read handoff/task.md and do it.'], command, [r])).join(' ')
+    expect(await facts()).toContain('draft org/site#82 for JOB-24')
+    expect(await facts()).toContain('Hold implementation pending approval: JOB-25')
+    for (const altered of [cmd.replace('82 ', '83 '), cmd.replace('org/site', 'other/site'), cmd + '; git push'])
+      expect(await facts(altered)).not.toContain('draft org/site#')
+    expect(await facts(cmd, {...receipt, ticket: 'JOB-25'})).not.toContain('draft org/site#')
+    writeFileSync(file, body + '@someone')
+    expect(await facts()).not.toContain('draft org/site#')
+  } finally { rmSync(root, {recursive: true, force: true}) }
+})

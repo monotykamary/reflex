@@ -15,6 +15,7 @@ export type PendingToolCommand = {
 }
 
 export type SessionContext = {
+  draftReceipts?: DraftReceipt[]
   // Directory recorded on the actual assignment, before later shell cd calls.
   assignmentCwd?: string
   userMessages: string[]
@@ -763,6 +764,21 @@ function parseClaudeQuestionResult(
 const CLAUDE_SYNTHETIC_USER_RE =
   /^(?:<task-notification>[\s\S]*<\/task-notification>|\[Request interrupted by user[^\]]*\]|<local-command-caveat>[\s\S]*<\/local-command-caveat>|<local-command-stdout>[\s\S]*<\/local-command-stdout>|<command-name>[\s\S]*<\/command-name>(?:\s*<command-message>[\s\S]*?<\/command-message>)?(?:\s*<command-args>[\s\S]*?<\/command-args>)?)$/i
 
+// A prior structured query can identify a target, never grant permission.
+// Keep only a single draft result for the exact repo and ticket branch.
+export type DraftReceipt = {repo: string; number: number; ticket: string}
+export function draftReceipt(command: string, output: string): DraftReceipt | undefined {
+  const query = /^(?:cd \/tmp && )?(?:nice -n \d+ )?gh pr list (?:-R|--repo) ([\w.-]+\/[\w.-]+) --head [\w./-]*?\b([a-z][a-z0-9]{1,9}-\d{1,8})\b[\w./-]* --json [a-z,]+$/i.exec(command)
+  if (!query || output.length > 1500) return
+  try {
+    const rows = JSON.parse(output.split('\n')[0]!)
+    const r = rows[0]
+    if (Array.isArray(rows) && rows.length === 1 && r?.isDraft === true && Number.isSafeInteger(r.number) &&
+        r.number > 0 && r.url === 'https://github.com/' + query[1] + '/pull/' + r.number)
+      return {repo: query[1]!, number: r.number, ticket: query[2]!.toUpperCase()}
+  } catch {}
+}
+
 function normalizeClaudeUserText(raw: string): string | null {
   const t = raw.trim()
   if (!t || FEED_WAKEUP.test(t) || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t) || CLAUDE_COMPACTION_RE.test(t)) return null
@@ -800,6 +816,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
         (row.cwd === q.cwd || q.cwd.startsWith(row.cwd + '/'))) assignment = {text, cwd: row.cwd}
   }
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
+  const draftReceipts: DraftReceipt[] = []
   const askCallIds = new Set<string>()
   const answered = new Set<string>()
   let lastAssistantText = ''
@@ -817,6 +834,11 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
           if (p?.type === 'tool_result') {
             if (typeof p.tool_use_id === 'string') answered.add(p.tool_use_id)
             if (row.isMeta !== true) {
+              if (!p.is_error && typeof p.content === 'string' && p.content.startsWith('[{')) {
+                const call = calls.findLast(c => c.id === p.tool_use_id && c.name === 'Bash')
+                const receipt = call && draftReceipt(String(call.input.command), p.content)
+                if (receipt) draftReceipts.push(receipt)
+              }
               const knownAsk = typeof p.tool_use_id === 'string' && askCallIds.has(p.tool_use_id)
               const qa = parseClaudeQuestionResult(row, p, knownAsk)
               if (qa.length > 0) {
@@ -927,6 +949,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    draftReceipts: draftReceipts.slice(-8),
     assignmentCwd: assignment && allUsers.at(-1) === assignment.text ? assignment.cwd : undefined,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
@@ -1587,6 +1610,7 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
   return {
     userMessages: merged,
+    draftReceipts: ctx.draftReceipts,
     assignmentCwd: merged.at(-1) === ctx.userMessages.at(-1) ? ctx.assignmentCwd : undefined,
     userGlobalRules,
     precedingAssistantProposal,

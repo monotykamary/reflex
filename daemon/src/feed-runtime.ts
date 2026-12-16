@@ -192,6 +192,33 @@ type ChildContact = {
   resumedPane?: string
 }
 
+export function parentAssignment(posts: readonly FeedPost[], c: ChildContact, parentSession: string) {
+  if (!parentSession || !c.session || c.cancelled || c.finished) return
+  // Newest first. Preserve bounded addenda as constraints, never as
+  // independent grants. A replacement, pause or ambiguous update wins.
+  const constraints: string[] = []
+  for (const post of posts) {
+    if (post.childPane !== c.pane || post.authorPane !== c.parent || post.source !== 'explicit') continue
+    if (post.authorSession !== parentSession || post.cwd !== c.cwd || post.machine ||
+        !(post.at >= Number(c.created)) || post.kind !== 'update' || post.status !== 'open' ||
+        post.supersededBy || post.replies.length || post.body.length > 900) return
+    const direct = /^(?:[^.!?\n]{1,180}[.!] )?(?:Next(?:, [^:\n]{1,80})?: )?(?:please )?(?:read|follow|implement) ([\w./-]+\.md) and (?:do it|implement it|follow it)\.?$/i.exec(post.body)
+    const queued = /^When ([A-Z][A-Z0-9]{1,9})-(\d{1,8}) and (\d{1,8}) are reported, continue with ([\w./-]+\.md)\.?$/.exec(post.body)
+    if (queued && !queued.slice(2, 4).every(id => posts.some(p =>
+      p.source === 'explicit' && p.authorPane === c.pane && p.authorSession === c.session &&
+      p.parentPane === c.parent && p.at > post.at && p.title.startsWith(queued[1] + '-' + id + ' ')))) return
+    const path = direct?.[1] ?? queued?.[4]
+    if (!path && constraints.length < 2 && /\bproof\b/i.test(post.title) && /\bapply it to (?:every|each|all) (?:PR|pull request)/i.test(post.body) &&
+        !/\b(?:stop|wait|hold|pause|cancel|approval|unless|instead|do not|never|don.t|except|forbid)\b/i.test(post.title + ' ' + post.body)) {
+      constraints.unshift('Each assigned PR must carry its own proof. Existing scope limits still apply.')
+      continue
+    }
+    if (!path || !/^(?:documents\/)?handoffs?\/(?:[\w-]+\/)*[\w.-]+\.md$/.test(path) ||
+        /\b(?:stop|wait|only|unless|except|never|avoid|not|do[n’']?t|hold|approval|before|if|no)\b/i.test(post.title + ' ' + post.body)) return
+    return {path, parent: c.parent, constraints}
+  }
+}
+
 // Retire only untouched machine-generated notices from older daemons.
 // Keep conversations, including ones that started on a status card.
 function obsoleteChildNotice(p: FeedPost): boolean {
@@ -810,6 +837,17 @@ export class FeedRuntime {
       child.cancelled = true
       this.schedulePersist()
     }
+  }
+
+  // Resolve only a direct assignment from the registered parent. Never
+  // treat a wake-up, a copied feed message or an arbitrary peer as authority.
+  gateAssignment(req: {pane: string; session: string; cwd: string; harness: string; profile: string}) {
+    const c = this.contacts.get(req.pane)
+    if (!c || !c.parent || !req.session || c.finished || c.cancelled || c.session !== req.session ||
+        c.kind !== req.harness || c.profile !== req.profile || c.cwd !== req.cwd) return
+    const parent = this.host.agents().find(a => a.pane === c.parent)
+    if (!parent?.session) return
+    return parentAssignment(this.posts, c, parent.session)
   }
 
   private parentOf(pane: string) {

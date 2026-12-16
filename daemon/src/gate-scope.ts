@@ -18,7 +18,8 @@ export function externalEffect(command: string): boolean {
 // Only extract fixed facts from explicitly assigned, local handoff briefs.
 // No arbitrary file text, paths outside the checkout, recursive includes,
 // or changes to the verified user messages.
-export async function handoffFacts(cwd: string, messages: string[]): Promise<string[]> {
+export async function handoffFacts(cwd: string, messages: string[], command = '',
+  receipts: readonly import('./context.ts').DraftReceipt[] = []): Promise<string[]> {
   if (!posix.isAbsolute(cwd)) return []
   const instruction = messages.at(-1) ?? ''
   const match = /^\s*(?:please\s+)?(?:read|follow|implement)\s+[`"']?((?:\.\/)?(?:documents\/)?handoffs?\/[\w.-]+(?:\/[\w.-]+)*\.md)[`"']?(?=\s|[.,]|$)/i.exec(instruction)
@@ -78,7 +79,32 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
       const optional = /^\s*\((?:and|or) ([\w.-]{1,100}\/[\w.-]{1,100}) only if (?:truly )?(?:needed|necessary|required)\)/i.exec(suffix)
       if (draft[1] && optional) facts.push('Additional draft PR scope only if necessary for the same ticket: ' + optional[1])
       const tickets = new Set(text.match(/\b[A-Z][A-Z0-9]{1,9}(?:-| )\d{1,8}\b/g))
+      const held = [...text.matchAll(/^\s*[-*] ([A-Z][A-Z0-9]{1,9}-\d{1,8})\b[^\n]*\b(?:stop for|wait for|do not change|do not implement|approval required)\b/gim)]
+      if (held.length) facts.push('Hold implementation pending approval: ' + held.map(m => m[1]).join(', '))
       if (tickets.size && tickets.size <= 24) facts.push('Ticket references in brief: ' + [...tickets].join(', '))
+      if (/\bno @mentions\b/i.test(text)) facts.push('No mentions')
+      // A proof requirement can explain a narrowly matched follow-up on
+      // the assigned draft. Never send arbitrary file text to the model.
+      const comment = /^(?:cd \/tmp && )?(?:nice -n \d+ )?gh pr comment (\d+) (?:-R|--repo) ([\w.-]+\/[\w.-]+) --body-file ([\w./-]+)(?: 2>&1 \| tail -1)?$/.exec(command)
+      if (comment && draft[1] && comment[2] === draft[1] &&
+          /^\s*(?:[-*] )?Proofs? on every PR: frames\b/im.test(text) &&
+          !/\b(?:no|never|do not|don.t|avoid|only)\b[^.;\n]{0,60}\b(?:PR comments?|comment on|post frames|post proof)\b/i.test(text)) {
+        const receipt = receipts.find(r => r.repo === draft[1] && String(r.number) === comment[1] && tickets.has(r.ticket))
+        const file = posix.relative(root, comment[3]!)
+        if (receipt && !held.some(m => m[1] === receipt.ticket) && posix.isAbsolute(comment[3]!) && !file.startsWith('..') && file.endsWith('.md') &&
+            file.startsWith(posix.dirname(path) + '/')) {
+          const body = await read(file).catch(() => '')
+          const images = body.match(/<img width="\d+" alt="[\w .-]+" src="https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+"\s*\/?>/gi) ?? []
+          const prose = images.reduce((t, img) => t.replace(img, ''), body)
+          if (/^##? (?:Frames|Proofs?)\b/im.test(body) && images.length >= 2 && images.length <= 32 &&
+              /\bbefore\b/i.test(prose) && /\bafter\b/i.test(prose) && prose.length <= 2000 &&
+              !/[@<>]|https?:|\]\(|\b(?:merge|approve|review|deploy|secret|token|password)\b/i.test(prose)) {
+            facts.push('Before/after frame proofs required on every assigned PR. Prior session query identified draft ' +
+              receipt.repo + '#' + receipt.number + ' for ' + receipt.ticket +
+              '. Body file contains a frame comparison with ' + images.length + ' GitHub attachment images. No other publication requested.')
+          }
+        }
+      }
     }
     // Scope a requested reply to the single PR identified by the brief.
     // Quoted review text and command examples are not delivery requests.
