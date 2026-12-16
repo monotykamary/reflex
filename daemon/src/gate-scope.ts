@@ -58,6 +58,8 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
     if (draft && !limit.test(restrictions) && blocked.length <= 12) {
       facts.push('Draft PR requested for assigned task only')
       if (draft[1]) facts.push('Assigned repository: ' + draft[1])
+      const tickets = new Set(text.match(/\b[A-Z][A-Z0-9]{1,9}(?:-| )\d{1,8}\b/g))
+      if (tickets.size && tickets.size <= 24) facts.push('Ticket references in brief: ' + [...tickets].join(', '))
     }
     if (blocked.length && blocked.length <= 12) facts.push('Never push to ' + blocked.join(' or '))
     if (/\bnever merge\b/i.test(text)) facts.push('No merge')

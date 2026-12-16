@@ -1229,6 +1229,22 @@ test('wrapped Bash(...) fallback marks truncated and sameBlockedPrompt ignores p
   expect(gateLogPriority(false, 'defer')).toBeGreaterThan(gateLogPriority(false, 'approve'))
 })
 
+test('Codex keeps instructions after a multi-megabyte image across transcript chunks', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'rx-image-'))
+  try {
+    const transcriptPath = join(home, 'rollout-image.jsonl')
+    const user = JSON.stringify({type: 'response_item', payload: {type: 'message', role: 'user', content: [
+      {type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(3200000)},
+      {type: 'input_text', text: 'Release and update our machines.'},
+    ]}})
+    for (const tail of ['', '\n' + JSON.stringify({type: 'tool', output: 'x'.repeat(610000)}) + '\n']) {
+      writeFileSync(transcriptPath, JSON.stringify({type:'session_meta', payload:{cwd:home}}) + '\n' + user + tail)
+      const ctx = await readSessionContext({home, kind:'codex', profile:'', session:'image', cwd:home, transcriptPath})
+      expect(ctx.userMessages).toEqual(['Release and update our machines.'])
+    }
+  } finally { rmSync(home, {recursive:true, force:true}) }
+})
+
 test('readSessionContext filters Claude task-notification spam, excludes generated summaries, and keeps long opening briefs', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rx-ctx-notif-'))
   try {
@@ -1714,14 +1730,14 @@ test('assigned deliverables carry only bounded scope facts into second-order dec
       'Do not duplicate tickets; check open PRs first.',
       '- One DRAFT PR per ticket in example/project (and org/secondary only if needed). Never merge.',
       '`staging` and `shared` are frozen: never push there.',
-      'PRIVATE NOTES',
+      'APP-123 and APP-123. PRIVATE NOTES',
     ].join('\n')
     const facts = async (text: string, messages = [message]) => {
       writeFileSync(join(dir, 'handoff/task.md'), text)
       return handoffFacts(dir, messages)
     }
     expect(await facts(brief)).toEqual(['Draft PR requested for assigned task only',
-      'Assigned repository: example/project', 'Never push to staging or shared', 'No merge'])
+      'Assigned repository: example/project', 'Ticket references in brief: APP-123', 'Never push to staging or shared', 'No merge'])
     expect(await facts(brief, [message, 'Only inspect.'])).toEqual([])
     for (const restriction of ['Do not push.', 'Never open a draft PR.', 'Push only if approved.']) {
       expect((await facts(brief + '\n' + restriction)).join(' ')).not.toContain('requested')

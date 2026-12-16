@@ -194,7 +194,8 @@ async function readTailWithOffset(path: string, maxBytes = TAIL_BYTES): Promise<
         if (nl >= 0) {
           return {text: slice.subarray(nl + 1).toString('utf8'), startOffset: start + nl + 1}
         }
-        return {text: slice.toString('utf8'), startOffset: start}
+        // No complete row in the tail. Let the backward scan recover the entire record.
+        return {text: '', startOffset: st.size}
       }
       return {text: slice.toString('utf8'), startOffset: 0}
     } finally {
@@ -233,7 +234,10 @@ async function scanEarlierUserMessages(
   try {
     let pos = stopOffset
     let scanned = 0
-    let carry: Buffer = Buffer.alloc(0)
+    // Multimodal turns can span many chunks. Keep slices within the scan
+    // budget and join once at a record boundary, without dropping the text
+    // after a large embedded image or repeatedly copying its base64 bytes.
+    let carry: Buffer[] = []
     while (pos > 0 && scanned < MAX_INTENT_SCAN_BYTES && earlier.length < need) {
       const chunkLen = Math.min(pos, TAIL_BYTES)
       pos -= chunkLen
@@ -241,20 +245,14 @@ async function scanEarlierUserMessages(
       const buf = Buffer.allocUnsafe(chunkLen)
       const {bytesRead} = await fh.read(buf, 0, chunkLen, pos)
       const slice = buf.subarray(0, bytesRead)
-      const combined = carry.length > 0 ? Buffer.concat([slice, carry]) : slice
-      let completeText = ''
-      if (pos > 0) {
-        const nl = combined.indexOf(10)
-        if (nl < 0) {
-          carry = combined.length <= 2 * 1024 * 1024 ? combined : Buffer.alloc(0)
-          continue
-        }
-        carry = combined.subarray(0, nl)
-        completeText = combined.subarray(nl + 1).toString('utf8')
-      } else {
-        completeText = combined.toString('utf8')
-        carry = Buffer.alloc(0)
+      const nl = pos > 0 ? slice.indexOf(10) : -1
+      if (pos > 0 && nl < 0) {
+        carry.push(slice)
+        continue
       }
+      const complete = slice.subarray(nl + 1)
+      const completeText = (carry.length ? Buffer.concat([complete, ...carry.reverse()]) : complete).toString('utf8')
+      carry = nl < 0 ? [] : [slice.subarray(0, nl)]
       onChunkStart?.()
       const chunkUsers: string[] = []
       for (const raw of completeText.split('\n')) {
