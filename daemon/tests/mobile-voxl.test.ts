@@ -5287,19 +5287,28 @@ describe('web client runtime boot smoke tests', () => {
     // First pixel (0,0) on scanline 0 has left=0, above=0, upperLeft=0 under all PNG filters.
     expect(rawPixels[4]).toBe(0)
 
+    let keyFaceWrites = 0
     const makeKbdEl = (tag = 'div') => {
       const classes = new Set<string>()
       const attrs = new Map<string, string>()
       const listeners: Record<string, Array<(e: any) => void>> = {}
       let html = ''
+      let text = ''
       const el: any = {
         tagName: tag.toUpperCase(),
         children: [] as any[],
-        textContent: '',
+        get textContent() {
+          return text
+        },
+        set textContent(v: string) {
+          if (el.parentElement?.dataset.keyId) keyFaceWrites++
+          text = v
+        },
         get innerHTML() {
           return html
         },
         set innerHTML(v: string) {
+          if (el.parentElement?.dataset.keyId) keyFaceWrites++
           html = String(v)
           if (html === '') el.children.length = 0
         },
@@ -5542,7 +5551,10 @@ describe('web client runtime boot smoke tests', () => {
     const qCenter = centerOf('1-0')
     const yRect = keyRects.get('1-5')!
     const uRect = keyRects.get('1-6')!
+    // Ordinary taps should leave all key labels and SVGs mounted.
+    keyFaceWrites = 0
     tapAt(qCenter.x, qCenter.y)
+    expect(keyFaceWrites).toBe(0)
     expect(emitted.at(-1)).toBe('q')
     // Rim tap 2px inside 'y' on the side closest to 'u'
     tapAt(yRect.left + yRect.width - 2, yRect.top + yRect.height / 2)
@@ -5632,6 +5644,25 @@ describe('web client runtime boot smoke tests', () => {
     expect(Math.abs(st.offset.x)).toBeLessThanOrEqual(3.5)
     ctrl.resetContext()
     expect(ctrl.getTapZoneState().offset).toEqual({x: 0, y: 0})
+
+    // Modifier changes still update the affected faces and revert after one key.
+    const shift = centerOf('3-0')
+    const qFace = host.children[2].children[0].children.at(-1)
+    const deleteFace = host.children[4].children[8].children.at(-1)
+    const originalDelete = deleteFace.innerHTML
+    tapAt(shift.x, shift.y)
+    expect(qFace.textContent).toBe('Q')
+    tapAt(qCenter.x, qCenter.y)
+    expect(emitted.at(-1)).toBe('Q')
+    expect(qFace.textContent).toBe('q')
+
+    const fnCorner = {clientX: ctrlC.x + 24, clientY: ctrlC.y - 24}
+    fire('pointerdown', {clientX: ctrlC.x, clientY: ctrlC.y})
+    fire('pointermove', fnCorner)
+    fire('pointerup', fnCorner)
+    expect(deleteFace.innerHTML).not.toBe(originalDelete)
+    tapAt(qCenter.x, qCenter.y)
+    expect(deleteFace.innerHTML).toBe(originalDelete)
 
     ctrl.destroy()
     expect(host.children.length).toBe(0)

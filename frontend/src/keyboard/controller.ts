@@ -151,27 +151,33 @@ export function create(container: HTMLElement, opts: Options = {}) {
     repeatTimers.delete(pointerId)
   }
 
+  // The initial layout already shows the unmodified labels. Keep those nodes
+  // mounted across ordinary taps, including both halves of a pointer gesture.
+  let displayed = effectiveMods()
   const syncUI = () => {
     const eff = effectiveMods()
     const shiftActive = isOn(eff.shift)
     const fnActive = isOn(eff.function)
     const cmdActive = isOn(eff.command)
 
-    for (const {el, key} of letterRefs) {
-      el.textContent = shiftActive ? key.toUpperCase() : key
+    if (shiftActive !== isOn(displayed.shift)) {
+      for (const {el, key} of letterRefs) {
+        el.textContent = shiftActive ? key.toUpperCase() : key
+      }
+      for (const {el, glyph} of shiftAltRefs) {
+        el.textContent = shiftActive && glyph.shiftLabel ? glyph.shiftLabel : glyph.label
+      }
     }
-    for (const {el, glyph} of fnAltRefs) {
-      el.textContent = fnActive && glyph.fnLabel ? glyph.fnLabel : glyph.label
-    }
-    for (const {el, glyph} of shiftAltRefs) {
-      el.textContent = shiftActive && glyph.shiftLabel ? glyph.shiftLabel : glyph.label
-    }
-    if (shiftFaceEl) {
+    if (shiftFaceEl && (eff.shift === 'locked') !== (displayed.shift === 'locked')) {
       shiftFaceEl.textContent = eff.shift === 'locked' ? '⇪' : '⇧'
     }
-    if (backspaceFaceEl) {
-      backspaceFaceEl.innerHTML = fnActive ? ICONS.forwardDelete : ICONS.delete
+    if (fnActive !== isOn(displayed.function)) {
+      for (const {el, glyph} of fnAltRefs) {
+        el.textContent = fnActive && glyph.fnLabel ? glyph.fnLabel : glyph.label
+      }
+      if (backspaceFaceEl) backspaceFaceEl.innerHTML = fnActive ? ICONS.forwardDelete : ICONS.delete
     }
+    displayed = eff
 
     const modState = (primary: Mode, secondary: Mode) => {
       if (primary === 'locked' || secondary === 'locked') return 'locked'
