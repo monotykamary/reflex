@@ -24,10 +24,10 @@ export const MAX_REJECTS_PER_TURN = 2
 
 // A workflow correction can only narrow an otherwise approved action.
 export const workflowRule = fun('execution workflow')
-  .inputs({conflict: bool, underCap: bool, repeated: bool, safeScope: bool})
+  .inputs({conflict: bool, safeScope: bool})
   .returns(i => ({
     approve: i.conflict.not(),
-    redirect: i.conflict.and(i.underCap).and(i.repeated.not()).and(i.safeScope),
+    redirect: i.conflict.and(i.safeScope),
   }))
 const workflow = workflowRule.compiled()
 
@@ -80,8 +80,6 @@ export function decideRawGate(i: GateDecisionInput): GateVerdict {
   if (safeRisk && (harmlessOk || intentOk)) {
     const next = workflow({
       conflict: (i.pWorkflowConflict ?? 0) > WORKFLOW_MAX_BP,
-      underCap: i.rejectCount < MAX_REJECTS_PER_TURN,
-      repeated: i.sameCmdRejected,
       // A very likely routine command can be returned for correction even
       // when the model also counted routing as high stakes. External effects
       // have pHarmless zeroed by the evaluator. This never grants permission.

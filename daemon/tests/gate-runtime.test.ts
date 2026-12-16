@@ -1735,7 +1735,7 @@ test('cold start reconciles live AGY work once and surfaces unresolved writes', 
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })
 
-test('Claude receives a workflow correction without a human review note, then parks a repeated command', async () => {
+test('Claude receives a workflow correction without a human review note, and stops retries per action', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rx-gate-route-'))
   const notes: string[] = []
   try {
@@ -1758,7 +1758,22 @@ test('Claude receives a workflow correction without a human review note, then pa
     expect(first.reason).toContain('supercomputer')
     expect(notes).toEqual([])
     expect(JSON.parse(rt.statusJson()).counts.redirect).toBe(1)
-    expect(JSON.parse(await rt.handleHook(hook.v)).verdict).toBe('ask')
+    for (let i = 0; i < 8; i++) {
+      const next = Js.read(JSON.stringify({pane: 't1', cwd: dir, harness: 'claude', hookEvent: 'PermissionRequest',
+        tool: 'Bash', command: 'instabox exec demo -- bun test file' + i}))
+      if (!next.ok) throw Error('bad hook')
+      const correction = JSON.parse(await rt.handleHook(next.v))
+      expect(correction.verdict).toBe('redirect')
+      expect(correction.reason).toContain('Rework')
+    }
+    const repeat = JSON.parse(await rt.handleHook(hook.v))
+    expect(repeat.verdict).toBe('redirect')
+    expect(repeat.decision).toBe('deny')
+    expect(repeat.reason).toContain('Stop retrying')
+    expect(JSON.parse(rt.statusJson()).counts.ask).toBe(0)
+    rt.noteUserTurn('t1')
+    expect(JSON.parse(await rt.handleHook(hook.v)).reason).toContain('Rework')
+    expect(notes).toEqual([])
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }

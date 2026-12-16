@@ -2144,9 +2144,20 @@ prof_exec() { # prof_exec COMMAND...: run in the profile
 # Explicit Electron user data gives each profile its own single-instance
 # lock. LaunchServices otherwise hands every project to the first Codex.
 prof_codex_app() {
-  _app=/Applications/Codex.app
-  [ -d "$_app" ] || _app="$HOME/Applications/Codex.app"
-  [ -d "$_app" ] || die "Install Codex.app in Applications before launching a profile"
+  # The Codex desktop bundle can also be named ChatGPT.app. The standalone
+  # ChatGPT client has a different identifier and cannot use a Codex profile.
+  _app=
+  for _dir in /Applications "$HOME/Applications"; do
+    for _name in Codex.app ChatGPT.app; do
+      _bundle="$_dir/$_name"
+      [ -d "$_bundle" ] || continue
+      _id=$(plutil -extract CFBundleIdentifier raw -o - "$_bundle/Contents/Info.plist" 2>/dev/null) || continue
+      [ "$_id" = com.openai.codex ] || continue
+      _app=$_bundle
+      break 2
+    done
+  done
+  [ -n "$_app" ] || die "Codex desktop (com.openai.codex) not found in /Applications or ~/Applications. Install the desktop app or omit 'app' for the terminal."
   _project=$(CDPATH= cd -P -- "${1:-.}" && pwd -P) || die "codex app: cannot open ${1:-.}"
   _desktop="$P/desktop"
   mkdir -p -m 700 "$_desktop"

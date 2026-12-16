@@ -4,6 +4,12 @@ Design notes, 2026-11-24. The credential holder is built in keys/ (below); profi
 
 ## Profiles
 
+On macOS, run `reflex run 'codex[work]' app .` to open the current project in the
+desktop app using the named profile. Replace `.` with another project directory
+or omit it for the current directory. Reflex checks for the `com.openai.codex`
+bundle under either `Codex.app` or `ChatGPT.app` in `/Applications` and
+`~/Applications`. For a terminal session, run `reflex run 'codex[work]'`.
+
 A profile is one harness plus one name: `@claude[work]`, `@codex[personal]`. Bare `@claude` is the
 user's real home and login, untouched. A profile exists only where there is an account for it.
 

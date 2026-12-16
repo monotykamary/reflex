@@ -1743,7 +1743,7 @@ EOF`
   expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
 })
 
-test('Instabox work separates execution routing from destructive risk and caps corrections', async () => {
+test('Instabox work separates execution routing from destructive risk independently of the safety cap', async () => {
   const command = "nice -n 19 instabox exec ads -- bash -c 'timeout 380 node creative-shots.mjs'; for f in light dark; do instabox pull ads /shots/$f.png $f.png; done"
   const run = (conflict: number | null | string, risk = 0.02, pane = EMPTY_PANE_GATE, shadow = false, high = 0.01) =>
     evaluateGate({
@@ -1764,8 +1764,8 @@ test('Instabox work separates execution routing from destructive risk and caps c
   expect(correction.verdict).toBe('redirect')
   expect(correction.hookDecision).toBe('deny')
   expect(correction.steer).toContain('supercomputer')
-  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, lastCmdHash: correction.cmdHash})).verdict).toBe('ask')
-  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, rejects: 2})).verdict).toBe('ask')
+  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, lastCmdHash: correction.cmdHash})).verdict).toBe('redirect')
+  expect((await run(0.9, 0.02, {...EMPTY_PANE_GATE, rejects: 2})).verdict).toBe('redirect')
   expect((await run(0.9, 0.02, EMPTY_PANE_GATE, true)).hookDecision).toBe('ask')
   const replay = await run(0.9339, 0.0402, EMPTY_PANE_GATE, false, 0.7903)
   expect(replay.verdict).toBe('redirect')

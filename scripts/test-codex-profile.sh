@@ -27,7 +27,17 @@ test "$(launch features list)" = "t123:features list"
 mkdir -p "$d/Applications/Codex.app" "$d/project space"
 printf '%s\n' '#!/bin/sh' 'echo Darwin' > "$d/uname"
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@"' > "$d/open"
-chmod +x "$d/uname" "$d/open"
+cat > "$d/plutil" <<'STUB'
+#!/bin/sh
+for plist do :; done
+case "$plist" in
+  "$HOME"/Applications/*.app/Contents/Info.plist) cat "$plist" ;;
+  *) exit 1 ;;
+esac
+STUB
+mkdir -p "$d/Applications/Codex.app/Contents"
+echo com.openai.codex > "$d/Applications/Codex.app/Contents/Info.plist"
+chmod +x "$d/uname" "$d/open" "$d/plutil"
 p="$d/.reflex/profiles/codex/test"
 launch app "$d/project space" > "$d/args"
 grep -Fx "CODEX_HOME=$p/codex" "$d/args"
@@ -40,3 +50,16 @@ if launch app "$d/missing" 2>/dev/null; then exit 1; fi
 sh scripts/reflex.sh profile default 'codex[test]' >/dev/null
 sh scripts/reflex.sh run codex app | grep -Fx "REFLEX_HARNESS_PROFILE=codex[test]"
 sh scripts/reflex.sh run 'codex[other]' app | grep -Fx "CODEX_HOME=$d/.reflex/profiles/codex/other/codex"
+
+# A renamed Codex bundle should work, but never send profile data to the
+# unrelated standalone ChatGPT app, even if both filenames are present.
+grep -Fx "$d/Applications/Codex.app" "$d/args"
+mv "$d/Applications/Codex.app" "$d/Applications/ChatGPT.app"
+launch app > "$d/renamed"
+grep -Fx "$d/Applications/ChatGPT.app" "$d/renamed"
+grep -Fx "CODEX_HOME=$p/codex" "$d/renamed"
+grep -Fx "CODEX_ELECTRON_USER_DATA_PATH=$p/desktop" "$d/renamed"
+grep -Fx -- "--open-project=$(pwd -P)" "$d/renamed"
+echo com.openai.chat > "$d/Applications/ChatGPT.app/Contents/Info.plist"
+if launch app > "$d/missing" 2>&1; then exit 1; fi
+grep -F 'Codex desktop (com.openai.codex) not found' "$d/missing"
