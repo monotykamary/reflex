@@ -6412,21 +6412,31 @@ describe('web client runtime boot smoke tests', () => {
     for (const fn of wsListeners.open || []) fn({})
     for (const fn of wsListeners.message || []) fn({data: JSON.stringify({type: 'replay-end'})})
 
+    // Keep the simulated link above the fast-echo cutoff for both predictions.
+    let now = 1000
+    ctrl._echo.now = () => now
     // Typing 'h' shows optimistic overlay immediately before remote echo arrives
     ctrl.sendInput('h')
     expect(sentMsgs.some((m) => m.type === 'input' && m.data === 'h')).toBe(true)
     expect(overlayEl.hidden).toBe(false)
+    expect(ctrl.term.options.cursorInactiveStyle).toBe('none')
     expect(overlayEl.innerHTML).toContain('term-echo-ch')
     expect(overlayEl.innerHTML).toContain('>h<')
 
     // Remote echo arrives -> xterm writes 'h' -> callback reconciles and hides overlay
+    now += 100
     const echoBytes = new TextEncoder().encode('h')
     for (const fn of wsListeners.message || []) fn({data: echoBytes.buffer})
     expect(overlayEl.hidden).toBe(true)
+    expect(ctrl.term.options.cursorInactiveStyle).toBe('outline')
 
-    // Disabling optimistic echo suppresses predictions immediately
-    ctrl.setOptimisticEcho(false)
+    // Disabling mid-prediction must also restore the real cursor.
     ctrl.sendInput('i')
+    expect(ctrl.term.options.cursorInactiveStyle).toBe('none')
+    ctrl.setOptimisticEcho(false)
+    expect(overlayEl.hidden).toBe(true)
+    expect(ctrl.term.options.cursorInactiveStyle).toBe('outline')
+    ctrl.sendInput('j')
     expect(overlayEl.hidden).toBe(true)
 
     ctrl.destroy()

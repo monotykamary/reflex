@@ -592,6 +592,7 @@
       const term = new TermCtor({
         cursorBlink: true,
         cursorStyle: 'bar',
+        cursorInactiveStyle: 'outline',
         fontFamily: TERM_FONT_FAMILY,
         fontSize: this.fontSize,
         lineHeight: this.lineHeight,
@@ -783,7 +784,12 @@
     _renderEchoOverlay(state) {
       const el = this._echoEl
       if (!el) return
-      if (!state || !state.text) {
+      // The phone keyboard leaves xterm unfocused. Its outline can peek above
+      // the DOM overlay at fractional scales. Only switch on visibility changes
+      // since changing an xterm option redraws the terminal.
+      const visible = !!state?.text
+      if (el.hidden === visible) this.term.options.cursorInactiveStyle = visible ? 'none' : 'outline'
+      if (!visible) {
         el.hidden = true
         el.innerHTML = ''
         return
