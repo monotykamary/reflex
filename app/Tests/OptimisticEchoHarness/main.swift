@@ -515,6 +515,31 @@ do {
     check(OptimisticEchoEngine.findTypingAnchor(htop) == nil, "htop stays blocked")
 }
 
+// agy: repeated input between muted rules, with partial remote echoes.
+do {
+    let h = Harness()
+    let rule = String(repeating: "─", count: 80)
+    h.screen.put(19, 0, rule, isMuted: true)
+    h.screen.put(20, 0, "> chec")
+    h.screen.put(21, 0, rule, isMuted: true)
+    h.screen.cursorX = 6
+    h.screen.cursorY = 19
+    h.engine.handleInput("3")
+    check(h.engine.overlayState == nil, "a muted divider cannot become a placeholder")
+    h.screen.cursorY = 20
+    for _ in 0..<8 { h.engine.handleInput("3") }
+    h.screen.put(20, 6, "333")
+    h.screen.cursorX = 9
+    h.engine.onOutputApplied()
+    let span = h.engine.overlayState
+    check(span?.row == 20 && span?.col == 9 && span?.text == "33333",
+          "agy keeps only the unconfirmed suffix on the input row")
+    h.screen.put(20, 9, "33333")
+    h.screen.cursorX = 14
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "the final echo releases the caret immediately")
+}
+
 // A redraw can shift the whole editor before a single predicted key echoes.
 for hidden in [true, false] {
     let h = Harness()

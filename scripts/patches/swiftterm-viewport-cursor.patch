@@ -1,0 +1,12 @@
+--- a/Sources/SwiftTerm/Terminal.swift
++++ b/Sources/SwiftTerm/Terminal.swift
+@@ -6429,3 +6429,9 @@
++    /// Same row coordinates as getLine(row:) and the macOS caret. The
++    /// cursor can be outside the viewport while browsing scrollback.
++    public var viewportCursorRow: Int {
++        buffer.yBase + buffer.y - buffer.yDisp
++    }
++
+     /**
+      * Zero-based (row, column) of cursor location relative to visible part of display.
+      * Returns: a tuple, where the first element contains the column (x) and the second the row (y) where the cursor is.

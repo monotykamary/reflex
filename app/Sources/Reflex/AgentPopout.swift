@@ -1260,7 +1260,7 @@ private struct SwiftTermEchoScreen: EchoScreen {
     var isAlternate: Bool { terminal.isCurrentBufferAlternate }
     var isScrolledUp: Bool { view.canScroll && view.scrollPosition < 0.999 }
     var cursorX: Int { terminal.getCursorLocation().x }
-    var cursorY: Int { terminal.getCursorLocation().y }
+    var cursorY: Int { terminal.viewportCursorRow }
 
     private static func nsColorToRGB(_ c: NSColor) -> UInt32? {
         guard let s = c.usingColorSpace(.sRGB) else { return nil }

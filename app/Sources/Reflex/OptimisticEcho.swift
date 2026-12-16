@@ -376,7 +376,10 @@ final class OptimisticEchoEngine {
         isCursorBgCell: Bool
     ) -> EchoAnchor? {
         guard row >= 0, row < screen.rows, col >= 0, col < screen.cols - 1 else { return nil }
-        guard !isSensitivePrompt(screen, row: row, col: col) else { return nil }
+        // A muted divider can otherwise look like a long placeholder while
+        // a remote editor is repainting its input box.
+        guard !isRuleLine(screen.rowText(row)),
+              !isSensitivePrompt(screen, row: row, col: col) else { return nil }
 
         if screen.isAlternate {
             if looksLikePagerOrEditor(screen) { return nil }
@@ -771,6 +774,7 @@ final class OptimisticEchoEngine {
         guard let old = anchor else { return }
         let liveCursor = Self.locateLiveCursor(screen, preferredRow: old.row, preferFake: old.wasFakeCursor)
         guard trackPromptRowShift(screen, live: liveCursor), var a = anchor,
+              !Self.isRuleLine(screen.rowText(a.row)),
               !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
             clearPrediction()
             suspended = false

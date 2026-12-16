@@ -34,6 +34,19 @@ final class InlineEmulationTests: TerminalDelegate {
         return out
     }
 
+    @Test func predictiveCursorTracksVisibleInputAfterScroll() {
+        let t = terminal(cols: 16, rows: 5)
+        t.feed(text: "old\r\nheader\r\n────────────\r\n> chec\r\n────────────\r\n\u{1b}[3;7H")
+        #expect(t.viewportCursorRow == 2)
+        t.buffer.yDisp -= 1
+        #expect(t.getCursorLocation().y == 2)
+        #expect(rowText(t, 2) == "────────────")
+        #expect(t.viewportCursorRow == 3)
+        #expect(rowText(t, t.viewportCursorRow) == "> chec")
+        t.feed(text: "333")
+        #expect(rowText(t, t.viewportCursorRow) == "> chec333")
+    }
+
     @Test func pendingWrapCursorUpAndVPAClearPendingWrap() {
         let t1 = terminal()
         t1.feed(text: "0123456789\r\n" + String(repeating: "─", count: 10) + "\u{1b}[1AZ")
