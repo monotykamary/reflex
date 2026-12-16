@@ -15,6 +15,8 @@ export type PendingToolCommand = {
 }
 
 export type SessionContext = {
+  // Directory recorded on the actual assignment, before later shell cd calls.
+  assignmentCwd?: string
   userMessages: string[]
   userGlobalRules?: string
   precedingAssistantProposal?: string
@@ -127,10 +129,15 @@ function clipTail(s: string, n: number): string {
 // permission or supersede the actual assignment, even after a tail scan.
 const CLAUDE_COMPACTION_RE = /^(?:<artifact-content-authored-by-others\s*\/>\s*)?(?:The summarized conversation included Artifact content[^\n]*\s*)?This session is being continued from a previous conversation\b/i
 
+// Feed wake-ups carry an untrusted title. Only discard the exact envelope,
+// never a following user instruction or the body of a real follow-up.
+const FEED_WAKEUP = /^<hc from="[^"\n]+">New post for you in the feed \([^\n]*\)\. Read it with: reflex feed<\/hc>$/
+
 function dedupeRecent(xs: string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < xs.length; i++) {
     const raw = xs[i]!
+    if (FEED_WAKEUP.test(raw.trim())) continue
     const budget = out.length === 0 ? MAX_OPENING_MSG_CHARS : MAX_MSG_CHARS
     const t = clip(raw, budget)
     if (!t || REFLEX_STEER_RE.test(t)) continue
@@ -758,7 +765,7 @@ const CLAUDE_SYNTHETIC_USER_RE =
 
 function normalizeClaudeUserText(raw: string): string | null {
   const t = raw.trim()
-  if (!t || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t) || CLAUDE_COMPACTION_RE.test(t)) return null
+  if (!t || FEED_WAKEUP.test(t) || CLAUDE_SYNTHETIC_USER_RE.test(t) || REFLEX_STEER_RE.test(t) || CLAUDE_COMPACTION_RE.test(t)) return null
   return t
 }
 
@@ -787,6 +794,11 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const tailRead = await readTailWithOffset(path)
   if (!tailRead) return {userMessages: [], verified: false}
   const users: string[] = []
+  let assignment: {text: string; cwd: string} | undefined
+  const recordOpening = (row: Record<string, unknown>, text: string) => {
+    if (typeof row.cwd === 'string' && isAbsolute(row.cwd) && row.cwd !== '/' &&
+        (row.cwd === q.cwd || q.cwd.startsWith(row.cwd + '/'))) assignment = {text, cwd: row.cwd}
+  }
   const calls: {id: string; name: string; input: Record<string, unknown>}[] = []
   const askCallIds = new Set<string>()
   const answered = new Set<string>()
@@ -819,6 +831,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
         if (txt) {
           proposalBeforeLastUser = lastAssistantText
           lastExplicitUserMessage = txt
+          if (!tailRead.startOffset && !users.length) recordOpening(row, txt)
           users.push(txt)
         }
       }
@@ -844,6 +857,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
     tailRead.startOffset > 0
       ? await readOpeningUserMessage(path, (r) => {
           const u = claudeUserText(r)
+          if (typeof u === 'string') recordOpening(r, u)
           return typeof u === 'string' ? u : u?.[0] ?? null
         })
       : null
@@ -913,6 +927,7 @@ async function readClaudeContext(q: ContextQuery): Promise<RawSessionContext> {
   const last = recentPending.at(-1)
   return {
     userMessages: allUsers,
+    assignmentCwd: assignment && allUsers.at(-1) === assignment.text ? assignment.cwd : undefined,
     proposalBeforeLastUser: proposalBeforeLastUser || undefined,
     lastAssistantText: lastAssistantText || undefined,
     lastExplicitUserMessage: lastExplicitUserMessage || undefined,
@@ -1572,12 +1587,13 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
   return {
     userMessages: merged,
+    assignmentCwd: merged.at(-1) === ctx.userMessages.at(-1) ? ctx.assignmentCwd : undefined,
     userGlobalRules,
     precedingAssistantProposal,
     pendingCommand: ctx.pendingCommand,
     pendingReason: ctx.pendingReason,
     pendingCommands: ctx.pendingCommands,
-    verified: ctx.verified || extra.length > 0,
+    verified: merged.length > 0 && (ctx.verified || extra.length > 0),
   }
 }
 

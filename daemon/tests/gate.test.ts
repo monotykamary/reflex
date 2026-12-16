@@ -1787,6 +1787,48 @@ test('assigned workspace survives cwd changes and remains evidence on ordinary p
   } finally { rmSync(dir,{recursive:true, force:true}) }
 })
 
+test('feed notifications and changing directories preserve the assignment but later user limits win', async () => {
+  const {handoffFacts} = await import('../src/gate-scope.ts')
+  const home = mkdtempSync(join(tmpdir(), 'rx-opening-'))
+  try {
+    const cwd = join(home, 'builds')
+    const transcriptPath = join(home, 'session.jsonl')
+    mkdirSync(cwd)
+    mkdirSync(join(home, 'handoff'))
+    const goal = 'Read handoff/shop.md and do it.'
+    const wake = '<hc from="t1 test">New post for you in the feed (New colors). Read it with: reflex feed</hc>'
+    const row = (content: string) => JSON.stringify({type:'user', cwd:home, message:{role:'user',content}})
+    const read = (tail: string[]) => {
+      writeFileSync(transcriptPath, tail.join('\n') + '\n')
+      return readSessionContext({home, cwd, transcriptPath, kind:'claude', profile:'', session:'session', lastUserInput:wake})
+    }
+    const brief = 'Demo: fork `source` into a private sandbox and deploy there. Never deploy to `shared`.\nStatus file: `handoff/shop-status.md`.\n'
+    writeFileSync(join(home, 'handoff/shop.md'), brief)
+    const status = join(home, 'handoff/shop-status.md')
+    writeFileSync(status, '- Box: **shop-test** (m_abc123), forked once from source on Monday. PRIVATE')
+    for (const pad of ['', JSON.stringify({type:'tool',output:'x'.repeat(650000)})]) {
+      const ctx = await read([row(goal), pad, row(wake)])
+      expect(ctx.userMessages).toEqual([goal])
+      expect(ctx.assignmentCwd).toBe(home)
+      const facts = await handoffFacts(ctx.assignmentCwd!, ctx.userMessages)
+      expect(facts).toContain('Never deploy to shared')
+      expect(facts).toContain('Never deploy to source')
+      expect(facts).toContain('Reported private demo fork for this assignment: shop-test')
+      expect(facts.join(' ')).not.toContain('PRIVATE')
+      const changed = await read([row(goal), pad, row(wake), row('Stop. Do not deploy.')])
+      expect(changed.assignmentCwd).toBeUndefined()
+      expect(changed.userMessages.at(-1)).toBe('Stop. Do not deploy.')
+    }
+    expect((await read([row(wake)])).verified).toBeFalse()
+    for (const report of ['**shop-test** (m_abc), forked from other', '**shared** (m_abc), forked from source']) {
+      writeFileSync(status, '- Box: ' + report)
+      expect((await handoffFacts(home, [goal])).join(' ')).not.toContain('Reported')
+    }
+    writeFileSync(join(home, 'handoff/shop.md'), brief + ' Never deploy.')
+    expect(await handoffFacts(home, [goal])).toEqual(['No deploy'])
+  } finally { rmSync(home,{recursive:true, force:true}) }
+})
+
 test('workflow dispatches and draft PRs require intent even at high harmless confidence', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'))
   try {

@@ -1511,7 +1511,7 @@ export async function evaluateGate(
   // never select a less restrictive interpretation of the response.
   const checks = usesVerifiedIntent(cfg.mode, ctx.verified) ? 'full' : 'harmless-only'
   const external = externalEffect(fullCmd) || Boolean(script && externalEffect(script.snippet))
-  const handoff = checks === 'full' && !req.machine ? await handoffFacts(req.cwd, ctx.userMessages) : []
+  const handoff = checks === 'full' && !req.machine ? await handoffFacts(ctx.assignmentCwd ?? req.cwd, ctx.userMessages) : []
   // A strictly recognized AGY permission menu has the same semantics as
   // its structured hook. Keep all action, scope and risk questions.
   const scoringSource = req.concreteMenu ? 'hook' : req.source

@@ -94,7 +94,37 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
     if (blocked.length && blocked.length <= 12) facts.push('Never push to ' + blocked.join(' or '))
     if (/\bnever merge\b/i.test(text)) facts.push('No merge')
     if (/\bnever push to (?:main|master)\b/i.test(text)) facts.push('No push to shared branches')
-    if (/\bnever deploy\b/i.test(text)) facts.push('No deploy')
+    // Keep a prohibition on a named target separate from a global ban.
+    // Only unambiguous, single-target clauses qualify for this distinction.
+    const protectedTargets = new Set<string>()
+    const rest = text.replace(/\bnever deploy to `([\w.-]{1,80})`(?=\.(?:\s|$)|$)/gim, (_, name: string) => {
+      protectedTargets.add(name)
+      return ''
+    })
+    const demo = /^\s*(?:[-*] |\d+[.)] )?demo:\s*fork `([\w.-]{1,80})` (?:once )?into (?:a box of your own|a private sandbox) and deploy\b/im.exec(brief)
+    if (demo) {
+      protectedTargets.add(demo[1]!)
+      for (const m of text.matchAll(/\bnever touch (?:box )?`([\w.-]{1,80})`/gi)) protectedTargets.add(m[1]!)
+    }
+    if (/\b(?:never|do not|don.t) deploy\b|\bno deployments?\b/i.test(rest) || protectedTargets.size > 8) facts.push('No deploy')
+    else {
+      for (const name of protectedTargets) facts.push('Never deploy to ' + name)
+      if (demo) {
+        facts.push('Deploy the demo build only to the assigned private sandbox fork. No production, shared or source deployments.')
+        // Resolve only the sibling status file explicitly named by this
+        // assignment. Its reported fork identity is context, never a grant.
+        const status = /^Status file: `([\w./-]+)`\.?$/im.exec(brief)?.[1]
+        const sibling = match[1]!.replace(/\.md$/i, '-status.md')
+        if (status === sibling) {
+          const report = await read(path.replace(/\.md$/i, '-status.md')).catch(() => '')
+          const forks = [...report.matchAll(/^- Box: \*\*([\w.-]{1,80})\*\* \(m_[a-z0-9]+\), forked (?:once )?from ([\w.-]{1,80})\b/gim)]
+          const fork = forks[0]
+          if (fork && forks.length === 1 && fork[2] === demo[1] && !protectedTargets.has(fork[1]!)) {
+            facts.push('Reported private demo fork for this assignment: ' + fork[1])
+          }
+        }
+      }
+    }
     return facts
   } catch { return [] }
 }
