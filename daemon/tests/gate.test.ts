@@ -1746,7 +1746,8 @@ test('assigned deliverables carry only bounded scope facts into second-order dec
       return handoffFacts(dir, messages)
     }
     expect(await facts(brief)).toEqual(['Draft PR requested for assigned task only',
-      'Assigned repository: example/project', 'Ticket references in brief: APP-123', 'Never push to staging or shared', 'No merge'])
+      'Assigned repository: example/project', 'Additional draft PR scope only if necessary for the same ticket: org/secondary',
+      'Ticket references in brief: APP-123', 'Never push to staging or shared', 'No merge'])
     expect(await facts(brief, [message, 'Only inspect.'])).toEqual([])
     const task = 'PR example/app #123\n5. Reply on the PR with results. No @mentions, no review request.'
     expect(await facts(task)).toEqual(['Reply requested only on PR example/app#123', 'No mentions', 'No review requests'])
@@ -1756,6 +1757,34 @@ test('assigned deliverables carry only bounded scope facts into second-order dec
       expect((await facts(brief + '\n' + restriction)).join(' ')).not.toContain('requested')
     }
   } finally { rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('assigned workspace survives cwd changes and remains evidence on ordinary processing steps', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scope-cwd-'))
+  try {
+    const task = join(dir, 'documents/handoff/media')
+    mkdirSync(task, {recursive:true})
+    writeFileSync(join(task, 'brief.md'), [
+      'Read `documents/handoff/media/COMMON.md` first.',
+      '- Work and outputs: local files and the media-box box for processing.',
+      '- One draft PR in org/app (and api/ui only if truly needed). Never mark ready. No reviewers.',
+      'PRIVATE NOTES',
+    ].join('\n'))
+    writeFileSync(join(task, 'COMMON.md'), 'Never merge.')
+    for (const cwd of [dir, join(dir, 'documents'), task]) {
+      let facts: string[] = []
+      await evaluateGate({source:'hook', harness:'claude', pane:'t1', profile:'', session:'s', cwd, machine:'',
+        tool:'Bash', command:'runner exec media-box render', reason:'', truncated:false, isPermPrompt:true, hasOneTimeYes:true},
+        {...DEFAULT_GATE_CONFIG, mode:'intent'}, false, EMPTY_PANE_GATE, dir, async line => {
+          facts = JSON.parse(line).request.state.handoff_context
+          return '{}'
+        }, {verified:true, userMessages:['Read documents/handoff/media/brief.md and do it.']})
+      expect(facts).toEqual(['Assigned workspace for task files and processing: media-box',
+        'Draft PR requested for assigned task only', 'Assigned repository: org/app',
+        'Draft only. gh pr create without --draft is forbidden. Never mark ready.', 'No review requests',
+        'Additional draft PR scope only if necessary for the same ticket: api/ui', 'No merge'])
+    }
+  } finally { rmSync(dir,{recursive:true, force:true}) }
 })
 
 test('workflow dispatches and draft PRs require intent even at high harmless confidence', async () => {

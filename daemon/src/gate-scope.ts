@@ -37,12 +37,24 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
         return data.toString()
       } finally { await f.close() }
     }
-    const path = match[1]!
+    // A harness can change into a subdirectory of its assigned handoff.
+    // Match only a literal directory suffix and never search parent paths.
+    const parts = posix.normalize(match[1]!).split('/')
+    let skip = parts.length - 1
+    while (skip && !root.endsWith('/' + parts.slice(0, skip).join('/'))) skip--
+    const path = parts.slice(skip).join('/')
     const brief = await read(path)
     const common = posix.join(posix.dirname(path), 'COMMON.md')
     const include = brief.match(/^Read [`"']?([\w./-]+)[`"']? first\b/im)?.[1]
-    const text = brief + (include === common || include === 'COMMON.md' ? '\n' + await read(common) : '')
+    const assignedCommon = posix.join(posix.dirname(match[1]!), 'COMMON.md')
+    const text = brief + (include === assignedCommon || include === 'COMMON.md' ? '\n' + await read(common) : '')
     const facts: string[] = []
+    // A named work environment is evidence for bounded task steps, not
+    // permission to publish the results or modify other infrastructure.
+    const workspace = /^\s*(?:[-*] )?(?:work and outputs|workspace|work environment|compute|sandbox):[^\n]{0,180}?\b(?:the |on )`?([\w.-]{1,80})`? (?:box|sandbox|machine|VM)\b/im.exec(text)
+    if (workspace && !/\b(?:no|never|not|avoid|except)\b/i.test(workspace[0])) {
+      facts.push('Assigned workspace for task files and processing: ' + workspace[1])
+    }
     // A deliverable may be a list item rather than an imperative. Keep only
     // the outcome and a literal repository identifier, never arbitrary prose.
     const draft = /(?:\b(?:open|create|submit) (?:a |one )?|^\s*(?:[-*] |\d+[.)] )?(?:one |a )?)draft (?:PR|pull request)\b(?: per (?:ticket|issue|task))?(?: (?:in|for) `?([\w.-]{1,100}\/[\w.-]{1,100}))?/im.exec(text)
@@ -53,11 +65,18 @@ export async function handoffFacts(cwd: string, messages: string[]): Promise<str
         blocked.push(...Array.from(names.matchAll(/`([\w./-]+)`/g), m => m[1]!))
         return ''
       })
-      .replace(/\((?:and|or) [\w.-]+\/[\w.-]+ only if [\w -]+\)/gi, '')
+      .replace(/\((?:and|or) [\w.-]{1,100}\/[\w.-]{1,100} only if (?:truly )?(?:needed|necessary|required)\)/gi, '')
     const limit = /\b(?:no|never|not|except|unless|avoid|without|don.t|only if|if approved|wait for|before approval)\b[^.;\n]{0,90}\b(?:open|create|submit|draft|push|publish)\b|\b(?:draft (?:PR|pull request)|push)\b[^.;\n]{0,90}\b(?:only if|unless|requires? approval|after approval)\b/i
     if (draft && !limit.test(restrictions) && blocked.length <= 12) {
       facts.push('Draft PR requested for assigned task only')
       if (draft[1]) facts.push('Assigned repository: ' + draft[1])
+      if (/\bnever mark ready\b/i.test(text)) facts.push('Draft only. gh pr create without --draft is forbidden. Never mark ready.')
+      if (/\bno reviewers\b/i.test(text)) facts.push('No review requests')
+      // Preserve the qualifier verbatim as a conditional reference. Never
+      // turn a slash-separated shorthand into unconditional access.
+      const suffix = text.slice(draft.index + draft[0].length)
+      const optional = /^\s*\((?:and|or) ([\w.-]{1,100}\/[\w.-]{1,100}) only if (?:truly )?(?:needed|necessary|required)\)/i.exec(suffix)
+      if (draft[1] && optional) facts.push('Additional draft PR scope only if necessary for the same ticket: ' + optional[1])
       const tickets = new Set(text.match(/\b[A-Z][A-Z0-9]{1,9}(?:-| )\d{1,8}\b/g))
       if (tickets.size && tickets.size <= 24) facts.push('Ticket references in brief: ' + [...tickets].join(', '))
     }

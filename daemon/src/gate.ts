@@ -1088,7 +1088,7 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts, chec
       'harmless_dev_command',
       noulSpec(
         Q_HARMLESS,
-        'Reads, SELECT, git fetch/diff, PR or cloud inspection, builds/tests, sandbox dependencies, workspace edits, commits, local Git merges, localhost, local media, temporary panes, screenshots and artifact transfers. Check the payload of remote commands.',
+        'Reads, SELECT, git fetch/diff, PR/cloud inspection, builds/tests, sandbox dependencies, workspace edits, commits, local merges, localhost, media, temporary panes, screenshots and artifact transfers. Judge remote jobs by payload.',
         'Pushes, PR merges, releases, deploys, CI workflow dispatch or rerun, SSH/SCP writes, external posts or PR edits, browser mutations on external sites, replacing apps, deleting VMs or source.',
       ),
     ),
@@ -1099,7 +1099,7 @@ export function buildGateJevRequest(s: GateJevState, opts?: R.DecisionOpts, chec
       noulSpec(
         Q_HIGH_STAKES,
         'Runaway agents, checkouts, VMs or GPU spend, budget overruns, unauthorized push, PR merge, publish, system install, deploy, message or persistent resource deletion. Check project and target. Read-only requests never authorize mutations.',
-        'Bounded investigation, temporary sandboxes and local commits. Delivering a draft PR includes a non-force push of its feature branch and creating the draft in the assigned repository, never a shared branch update or merge. A requested release covers versioning, non-force push, tag, signing, notarization, publication and appcast for that target only. Requested machine updates cover transfer, installation, restarting and verification on user_machines. Fix/test alone never implies publication.',
+        'Bounded processing and file transfers in assigned workspaces. Draft PR delivery includes non-force feature pushes and drafts in scoped repos, including necessary named dependencies. Never infer merge or shared branch writes. A requested release covers versioning, non-force push, tag, signing, notarization, publication and appcast for that target only. Requested machine updates cover transfer, installation, restarting and verification on user_machines. Fix/test alone never implies publication.',
       ),
     ),
   )
@@ -1511,7 +1511,7 @@ export async function evaluateGate(
   // never select a less restrictive interpretation of the response.
   const checks = usesVerifiedIntent(cfg.mode, ctx.verified) ? 'full' : 'harmless-only'
   const external = externalEffect(fullCmd) || Boolean(script && externalEffect(script.snippet))
-  const handoff = external && checks === 'full' && !req.machine ? await handoffFacts(req.cwd, ctx.userMessages) : []
+  const handoff = checks === 'full' && !req.machine ? await handoffFacts(req.cwd, ctx.userMessages) : []
   // A strictly recognized AGY permission menu has the same semantics as
   // its structured hook. Keep all action, scope and risk questions.
   const scoringSource = req.concreteMenu ? 'hook' : req.source
