@@ -1,6 +1,7 @@
 // Pure permission-gate policy and per-pane anti-thrash state machine.
 // Zero IO: every rule here is proven in daemon/laws/gate.ts with gdp-wired.
 
+import {gate} from './gate-decision.ts'
 import {bool, fun} from 'gdp-wired'
 import type {Status} from './model.ts'
 
@@ -12,6 +13,10 @@ export type GateLogVerdict = GateVerdict | 'redirect'
 
 // Calibrated basis-point thresholds (0..10000).
 // Intent asks about serious risk only. Harmless also requires positive evidence of safety.
+export const AUTH_MIN_BP = 6500
+export const EXTERNAL_MIN_BP = 6000
+export const RESTRICTION_MAX_BP = 6000
+export const SPEND_MAX_BP = 5500
 export const PERM_MIN_BP = 7000
 export const HARMLESS_MIN_BP = 6500
 export const CATASTROPHIC_MAX_BP = 5500
@@ -29,7 +34,11 @@ export type GateDecisionInput = {
   truncated: boolean
   isPermPrompt: boolean
   hasOneTimeYes: boolean
-  unverifiedExternal: boolean
+  external: boolean
+  verified: boolean
+  pAuthorized: number
+  pSpend: number
+  pRestriction: number
   jevOk: boolean
   pPerm: number
   pHarmless: number
@@ -39,40 +48,25 @@ export type GateDecisionInput = {
   sameCmdRejected: boolean
 }
 
-// The underlying decision before applying shadow mode (used both live and to
-// record what shadow mode would have done).
-export function decideRawGate(i: GateDecisionInput): GateVerdict {
-  if (i.mode === 'off' || i.vetoed || !i.isPermPrompt) return 'ask'
+const runGate = gate.compiled()
 
-  const canSteer = i.away && i.rejectCount < MAX_REJECTS_PER_TURN && !i.sameCmdRejected
-
-  if (i.hardNever) return canSteer ? 'reject_hard' : 'ask'
-
-  // Fail closed on truncated commands, missing unambiguous one-time-Yes, or Jev error.
-  if (i.truncated || !i.hasOneTimeYes || !i.jevOk) return 'ask'
-
-  const permOk = i.pPerm >= PERM_MIN_BP
-  if (!permOk) return 'ask'
-
-  const safeRisk = i.pCatastrophic <= CATASTROPHIC_MAX_BP && i.pJudgment <= JUDGMENT_MAX_BP
-  const harmlessOk = i.pHarmless >= HARMLESS_MIN_BP
-  const permitted = i.mode === 'intent' ? !i.unverifiedExternal : harmlessOk
-  if (safeRisk && permitted) return 'approve'
-
-  // Active user at the Mac always decides non-approved prompts directly.
-  if (!canSteer) return 'ask'
-
-  // Never auto-reject an open human design/judgment prompt.
-  if (i.pJudgment > JUDGMENT_DEFER_MAX_BP) return 'ask'
-
-  // Only actively block genuinely catastrophic / explicitly prohibited commands
-  // while away; never auto-defer routine or uncertain work (park as 'ask' instead).
-  return i.pCatastrophic >= CATASTROPHIC_HARD_BP ? 'reject_hard' : 'ask'
+export function decideGate(i: GateDecisionInput): GateVerdict {
+  const result = runGate({
+    mode: i.mode, away: i.away, shadow: i.shadow, vetoed: i.vetoed, hardNever: i.hardNever,
+    truncated: i.truncated, isPermPrompt: i.isPermPrompt, hasOneTimeYes: i.hasOneTimeYes,
+    external: i.external, verified: i.verified, authorized: i.pAuthorized >= AUTH_MIN_BP,
+    spendSafe: i.pSpend <= SPEND_MAX_BP, unrestricted: i.pRestriction <= RESTRICTION_MAX_BP,
+    jevOk: i.jevOk, permOk: i.pPerm >= PERM_MIN_BP, harmlessOk: i.pHarmless >= HARMLESS_MIN_BP,
+    catastrophicSafe: i.pCatastrophic <= CATASTROPHIC_MAX_BP,
+    catastrophicHard: i.pCatastrophic >= CATASTROPHIC_HARD_BP,
+    judgmentSafe: i.pJudgment <= JUDGMENT_MAX_BP, judgmentDeferOk: i.pJudgment <= JUDGMENT_DEFER_MAX_BP,
+    underCap: i.rejectCount < MAX_REJECTS_PER_TURN, sameCmd: i.sameCmdRejected,
+  })
+  return result.approve ? 'approve' : result.rejectHard ? 'reject_hard' : result.defer ? 'defer' : 'ask'
 }
 
-// Live gate verdict: shadow mode always hands off to the user ('ask').
-export function decideGate(i: GateDecisionInput): GateVerdict {
-  return i.shadow ? 'ask' : decideRawGate(i)
+export function decideRawGate(i: GateDecisionInput): GateVerdict {
+  return decideGate({...i, shadow: false})
 }
 
 // Per-pane anti-thrash, veto, and single-flight steer state.

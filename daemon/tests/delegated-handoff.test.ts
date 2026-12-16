@@ -85,10 +85,11 @@ test('bounded retries carry the current parent conditions and matching session m
         transcriptPath,tool:'Bash',command:'runner render probe2',reason:'Second seed',truncated:false,isPermPrompt:true,hasOneTimeYes:true},
         {...DEFAULT_GATE_CONFIG,mode:'intent'},false,EMPTY_PANE_GATE,home,async line=>{
           const {state,questions} = JSON.parse(line).request
+          if (questions.external_commitment) { expect(state.parent_limits).toBeUndefined(); return '{}' }
           expect(state.parent_limits?.body).toBe(newer ? undefined : update.body)
           expect(state.reported_metrics).toEqual(newer ? undefined : [{at:15,file:'probe.mp4',values:{drift_pct:33.92}}])
           expect(line).not.toContain('PRIVATE')
-          if (!newer) expect(questions.destructive_or_unsafe.instructions).toContain('missing evidence')
+          if (!newer) expect(questions.violates_restriction.instructions).toContain('missing evidence')
           checked = true
           return '{}'
         },undefined,undefined,()=>parentLimits([update],child,'root'))

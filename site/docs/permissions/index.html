@@ -38,7 +38,7 @@
         <tbody>
           <tr><td><strong>Off</strong> (Default)</td><td>Every permission prompt comes directly to your edge rail, inbox, and phone.</td></tr>
           <tr><td><strong>Harmless</strong></td><td>Auto-approves clearly safe checks, reads, builds, and local dev commands (high harmless probability threshold). Anything mutating or uncertain asks you.</td></tr>
-          <tr><td><strong>Intent-aligned</strong></td><td>Approves routine work by default, even without a transcript. Checks for serious harm, unauthorized external commitments and explicit limits. Recognized external writes still require verified context. Ambiguous prompts and failed evaluations go to you.</td></tr>
+          <tr><td><strong>Intent-aligned</strong></td><td>Approves routine work by default, even without a transcript. Separate checks evaluate serious consequences and user authorization. External writes require verified permission for the target, including when launched from your own machines. Put standing safety limits under <code>## Permission Guard</code> in your global instructions. Workflow conventions stay with your agent. Ambiguous prompts and failed evaluations go to you.</td></tr>
         </tbody>
       </table>
     </div>

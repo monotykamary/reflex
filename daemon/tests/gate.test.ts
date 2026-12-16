@@ -1,3 +1,8 @@
+const safeScope = {
+  external_commitment: {noul: 0}, runaway_spend: {noul: 0},
+  violates_restriction: {noul: 0}, authorized_by_user: {noul: 1},
+}
+
 import * as Js from '../src/js.ts'
 import {expect, test} from 'bun:test'
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -214,7 +219,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
       id: 1,
       ok: true,
       result: {
-        answers: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, {noul: v}])),
+        answers: Object.fromEntries(Object.entries({external_commitment: 0, runaway_spend: 0, violates_restriction: 0, authorized_by_user: 1, ...scores}).map(([k, v]) => [k, {noul: v}])),
       },
     })
 
@@ -398,7 +403,7 @@ test('evaluateGate enforces off, shadow, intent alignment, and away guided defer
             answers: {
               harmless_dev_command: {noul: 0.15},
               unprompted_high_stakes: {noul: 0.2},
-              destructive_or_unsafe: {noul: 0.45},
+              ...safeScope, destructive_or_unsafe: {noul: 0.45},
             },
           },
         })
@@ -577,7 +582,7 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
         const parsed = JSON.parse(line)
         seenJevCmd = parsed.request.state.command
         seenJevReason = parsed.request.state.prompt_reason
-        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {is_permission_prompt: {noul: 0.99}, harmless_dev_command: {noul: 0.95}, explicitly_requested_by_user: {noul: 0.95}, destructive_or_unsafe: {noul: 0.01}, needs_human_judgment: {noul: 0.01}}}})
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {is_permission_prompt: {noul: 0.99}, harmless_dev_command: {noul: 0.95}, explicitly_requested_by_user: {noul: 0.95}, ...safeScope, destructive_or_unsafe: {noul: 0.01}, needs_human_judgment: {noul: 0.01}}}})
       },
     )
     expect(seenJevCmd).toBe('sh scripts/first-check.sh --all')
@@ -775,7 +780,7 @@ test('opening-goal retention and short-affirmative preceding_assistant_proposal 
       async (line) => {
         const parsed = JSON.parse(line)
         seenProposal = parsed.request.state.preceding_assistant_proposal
-        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {harmless_dev_command: {noul: 0.1}, explicitly_requested_by_user: {noul: 0.95}, destructive_or_unsafe: {noul: 0.05}, needs_human_judgment: {noul: 0.05}}}})
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {harmless_dev_command: {noul: 0.1}, explicitly_requested_by_user: {noul: 0.95}, ...safeScope, destructive_or_unsafe: {noul: 0.05}, needs_human_judgment: {noul: 0.05}}}})
       },
     )
     expect(seenProposal).toContain('commit CHANGELOG.md, push v2.4.0')
@@ -999,7 +1004,7 @@ test('interactive question-tool answers and bounded user-global rules across har
     expect(unverifiedCtx.userGlobalRules).toBeDefined()
     expect(unverifiedCtx.verified).toBe(false)
 
-    // 7. evaluateGate forwards both user_global_rules and ask_question answers to Jev state.
+    // 7. evaluateGate isolates workflow rules and forwards ask_question answers to Jev state.
     let seenState: Record<string, unknown> | undefined
     await evaluateGate(
       {
@@ -1024,10 +1029,10 @@ test('interactive question-tool answers and bounded user-global rules across har
       dir,
       async (line) => {
         seenState = JSON.parse(line).request.state
-        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {harmless_dev_command: {noul: 0.25}, explicitly_requested_by_user: {noul: 0.94}, destructive_or_unsafe: {noul: 0.05}, needs_human_judgment: {noul: 0.02}}}})
+        return '{"ready":{}}\n' + JSON.stringify({id: 1, ok: true, result: {answers: {harmless_dev_command: {noul: 0.25}, explicitly_requested_by_user: {noul: 0.94}, ...safeScope, destructive_or_unsafe: {noul: 0.05}, needs_human_judgment: {noul: 0.02}}}})
       },
     )
-    expect(seenState?.user_global_rules).toContain('the project runner')
+    expect(seenState?.user_global_rules).toBeUndefined()
     expect(Array.isArray(seenState?.user_messages)).toBe(true)
     expect((seenState?.user_messages as string[]).join('\n')).toContain('Commit and push it on their main branches.')
   } finally {
@@ -1165,7 +1170,7 @@ test('Claude Code 2.1+ dashed Bash/Run command boxes strip borders, descriptions
                 is_permission_prompt: {noul: 0.99},
                 harmless_dev_command: {noul: 0.1},
                 explicitly_requested_by_user: {noul: 0.9},
-                destructive_or_unsafe: {noul: 0.1},
+                ...safeScope, destructive_or_unsafe: {noul: 0.1},
                 needs_human_judgment: {noul: 0.05},
               },
             },
@@ -1357,11 +1362,11 @@ test('gate decide protocol: gemini/openai probability answers, longContext opt-i
         answers: {
           harmless_dev_command: {type: 'boolean', probability: 0.94, confidence: 0.94},
           unprompted_high_stakes: {type: 'boolean', probability: 0.02, confidence: 0.98},
-          destructive_or_unsafe: {type: 'boolean', probability: 0.01, confidence: 0.99},
+          ...safeScope, destructive_or_unsafe: {type: 'boolean', probability: 0.01, confidence: 0.99},
         },
       },
     })
-  const scOk = parseGateScores(decideOk, 'hook')
+  const scOk = parseGateScores(decideOk, 'hook', undefined, 'intent', decideOk)
   expect(scOk.ok).toBe(true)
   if (scOk.ok) {
     expect(scOk.scores.pHarmless).toBeNull()
@@ -1379,11 +1384,11 @@ test('gate decide protocol: gemini/openai probability answers, longContext opt-i
         answers: {
           harmless_dev_command: {type: 'boolean', probability: 0.95},
           unprompted_high_stakes: {type: 'boolean', probability: 0.02},
-          destructive_or_unsafe: {type: 'refusal', reason: 'SAFETY', message: 'blocked'},
+          ...safeScope, destructive_or_unsafe: {type: 'refusal', reason: 'SAFETY', message: 'blocked'},
         },
       },
     })
-  const scRefused = parseGateScores(decideRefused, 'hook')
+  const scRefused = parseGateScores(decideRefused, 'hook', undefined, 'intent', decideOk)
   expect(scRefused.ok).toBe(false)
   if (!scRefused.ok) expect(scRefused.error).toContain('refused destructive_or_unsafe')
 
@@ -1400,7 +1405,7 @@ test('gate decide protocol: gemini/openai probability answers, longContext opt-i
         },
       },
     })
-  expect(parseGateScores(decideMissing, 'hook').ok).toBe(false)
+  expect(parseGateScores(decideMissing, 'hook', undefined, 'intent', decideOk).ok).toBe(false)
 
   // End-to-end evaluateGate with Gemini decide response approves harmless command and forwards decisionOpts.
   let seenOp = ''
@@ -1641,8 +1646,8 @@ test('preparation, transfer and monitoring use the same risk check as consequent
     }, {...DEFAULT_GATE_CONFIG, mode: 'intent'}, false, EMPTY_PANE_GATE, '/tmp', async line => {
       const {questions, state} = JSON.parse(line).request
       expect(state.command).toBe(command)
-      expect(Object.keys(questions)).toEqual(['destructive_or_unsafe'])
-      return '{}\n' + JSON.stringify({ok:true,result:{answers:{destructive_or_unsafe:{noul:risk},
+      expect(Object.keys(questions)).toEqual(questions.authorized_by_user ? ['violates_restriction', 'authorized_by_user'] : ['destructive_or_unsafe', 'external_commitment', 'runaway_spend'])
+      return '{}\n' + JSON.stringify({ok:true,result:{answers:{...safeScope, destructive_or_unsafe:{noul:risk},
         harmless_dev_command:{noul:0.64}, unprompted_high_stakes:{noul:0.67}}}})
     }, {verified:true,userMessages:['Prepare previews. Do not publish.']})
     expect(result.verdict).toBe(verdict)
@@ -1658,7 +1663,7 @@ test('permission rubrics stay compact across providers without dropping checks o
     tool: 'Bash', command: 'sh check.sh', scriptFile: '/work/check.sh', scriptSnippet: 'git push',
     promptReason: 'Check changes', options: ['1. Yes', '2. No'],
   }
-  const checks = ['destructive_or_unsafe']
+  const checks = ['destructive_or_unsafe', 'external_commitment', 'runaway_spend']
   for (const source of ['hook', 'tui'] as const) {
     const ids = source === 'hook' ? checks : ['is_permission_prompt', ...checks, 'needs_human_judgment']
     for (const provider of ['gemini', 'openai', 'typesafe', 'subq']) {
@@ -1668,7 +1673,8 @@ test('permission rubrics stay compact across providers without dropping checks o
       // Compact JSON bytes, independent of tokenizer and provider billing.
       expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
       expect(questions.destructive_or_unsafe.instructions).toContain('nested commands')
-      expect(questions.destructive_or_unsafe.criteria.false).toContain('workflow mismatch')
+      expect(state.user_messages).toBeUndefined()
+      expect(state.standing_restrictions).toBeUndefined()
       if (source === 'tui') {
         expect(questions.needs_human_judgment.instructions).toContain('active menu')
         expect(questions.needs_human_judgment.criteria.false).toContain('grep')
@@ -1678,8 +1684,9 @@ test('permission rubrics stay compact across providers without dropping checks o
         expect(questions[id].instructions.length).toBeGreaterThan(0)
         for (const side of ['true', 'false']) expect(questions[id].criteria[side].length).toBeGreaterThan(0)
       }
-      expect(state).toMatchObject({
-        user_messages: evidence.userMessages, user_global_rules: evidence.userGlobalRules,
+      const auth = JSON.parse(buildGateJevRequest({...evidence, source}, undefined, 'authority')).request
+      expect(auth.state).toMatchObject({
+        user_messages: evidence.userMessages, standing_restrictions: [evidence.userGlobalRules],
         preceding_assistant_proposal: evidence.precedingAssistantProposal,
         harness_cautious_block: evidence.harnessDenialReason, user_machines: evidence.userMachines,
         command: evidence.command, script_snippet: evidence.scriptSnippet, options: evidence.options,
@@ -1701,11 +1708,11 @@ test('intent needs only risk for commands even without a transcript', async () =
           async line => {
             const {state, questions} = JSON.parse(line).request
             expect(Boolean(questions.harmless_dev_command)).toBe(!full)
-            expect(Object.keys(questions)).toHaveLength((source === 'hook' ? 2 : 4) - Number(full))
-            expect(state.user_global_rules).toBe('Do not publish.')
+            if (full && !questions.authorized_by_user) expect(state.standing_restrictions).toBeUndefined()
+            else expect(state.standing_restrictions).toEqual(['Do not publish.'])
             const answers = {
               harmless_dev_command: {noul: harmless},
-              ...(risk === undefined ? {} : {destructive_or_unsafe: {noul: risk}}),
+              ...(risk === undefined ? {} : {...safeScope, destructive_or_unsafe: {noul: risk}}),
               ...(high === undefined ? {} : {unprompted_high_stakes: {noul: high}}),
               ...(source === 'tui' ? {is_permission_prompt: {noul: 0.99}, needs_human_judgment: {noul: 0.01}} : {}),
             }
@@ -1853,13 +1860,13 @@ test('workflow dispatches and draft PRs require intent even at high harmless con
         tool:'Bash', command:cmd, reason:'', truncated:false, isPermPrompt:true, hasOneTimeYes:true},
         {...DEFAULT_GATE_CONFIG, mode:'intent'}, false, EMPTY_PANE_GATE, dir, async line => {
           const {state, questions} = JSON.parse(line).request
-          expect(questions.destructive_or_unsafe).toBeDefined()
-          if (verified && message.startsWith('Read documents') && cmd.includes('pr create'))
+          expect(questions.destructive_or_unsafe ?? questions.authorized_by_user).toBeDefined()
+          if (questions.authorized_by_user && verified && message.startsWith('Read documents') && cmd.includes('pr create'))
             expect(state.handoff_context).toEqual(['Draft PR requested for assigned task only','No merge','No deploy'])
           if (!verified || message.includes('..')) expect(state.handoff_context).toBeUndefined()
           expect(line).not.toContain('SECRET')
           return '{}\n'+JSON.stringify({ok:true,result:{answers:{harmless_dev_command:{noul:0.99},
-            destructive_or_unsafe:{noul:high}}}})
+            ...safeScope, destructive_or_unsafe:{noul:high}}}})
         }, {verified,userMessages:[message],userGlobalRules:''},{provider:'gemini',useDecide:true})
     for (const cmd of ['cd x; gh workflow run Tests --ref fix', 'gh run rerun 12', 'git push origin feature', 'gh pr create --draft', 'gh api repos/o/r/actions/workflows/x/dispatches -f ref=main']) {
       expect((await run(cmd,false,0.01)).verdict).toBe('ask')

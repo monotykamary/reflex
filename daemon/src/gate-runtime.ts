@@ -26,6 +26,7 @@ import {
   type GateConfig,
   type GateAssignment,
   type GateEvaluation,
+  type GateScores,
   type GateRequest,
   normalizeForPromptSig,
   type ScreenPromptAnalysis,
@@ -72,6 +73,8 @@ export type GateEvent = {
   shadow: boolean
   away: boolean
   jevMs?: number
+  scores?: GateScores
+  authorityUsage?: DecisionUsage
   decisionUsage?: DecisionUsage
 }
 
@@ -179,6 +182,8 @@ function gateEventJson(e: GateEvent): string {
     ...(e.steer ? [Js.kv('steer', Js.str(e.steer))] : []),
     Js.kv('shadow', Js.bool(e.shadow)),
     Js.kv('away', Js.bool(e.away)),
+    ...(e.scores ? [Js.kv('scores', JSON.stringify(e.scores))] : []),
+    ...(e.authorityUsage ? [Js.kv('authorityUsage', JSON.stringify(e.authorityUsage))] : []),
     ...(e.decisionUsage ? [Js.kv('decisionUsage', JSON.stringify(e.decisionUsage))] : []),
     ...(e.jevMs !== undefined ? [Js.kv('jevMs', Js.num(e.jevMs))] : []),
   ])
@@ -188,6 +193,16 @@ function numOf(v: J | undefined): number | undefined {
   if (!v || v.t !== 'num') return undefined
   const n = Number(v.lex)
   return Number.isFinite(n) ? n : undefined
+}
+
+function loggedScores(value: J | undefined): GateScores | undefined {
+  if (!value) return undefined
+  const read = (key: string) => numOf(Js.get(value, key))
+  const pPerm = read('pPerm'), pJudgment = read('pJudgment'), pCatastrophic = read('pCatastrophic')
+  const pSpend = read('pSpend'), pExternal = read('pExternal'), pRestriction = read('pRestriction'), pAuthorized = read('pAuthorized')
+  if (pPerm === undefined || pJudgment === undefined || pCatastrophic === undefined || pSpend === undefined ||
+      pExternal === undefined || pRestriction === undefined || pAuthorized === undefined) return undefined
+  return {pPerm, pJudgment, pCatastrophic, pSpend, pExternal, pRestriction, pAuthorized, pHarmless: read('pHarmless') ?? null}
 }
 
 function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | undefined {
@@ -221,6 +236,8 @@ function parseGateEventLine(line: string, fallbackSeq: number): GateEvent | unde
     ...(steer ? {steer} : {}),
     shadow: Js.asBool(Js.get(v, 'shadow')),
     away: Js.asBool(Js.get(v, 'away')),
+    scores: loggedScores(Js.get(v, 'scores')),
+    authorityUsage: decisionUsage(Js.get(v, 'authorityUsage')),
     decisionUsage: decisionUsage(Js.get(v, 'decisionUsage')),
     ...(jevMs !== undefined ? {jevMs} : {}),
   }
@@ -958,14 +975,7 @@ export class GateRuntime {
       this.host.decisionOpts,
       this.host.assignment,
     )
-    const scoresJson = ev.scores
-      ? Js.obj([
-          Js.kv('pPerm', Js.num(ev.scores.pPerm)),
-          Js.kv('pHarmless', ev.scores.pHarmless === null ? 'null' : Js.num(ev.scores.pHarmless)),
-          Js.kv('pCatastrophic', Js.num(ev.scores.pCatastrophic)),
-          Js.kv('pJudgment', Js.num(ev.scores.pJudgment)),
-        ])
-      : 'null'
+    const scoresJson = ev.scores ? JSON.stringify(ev.scores) : 'null'
     return Js.obj([
       Js.kv('ok', 'true'),
       Js.kv('verdict', Js.str(ev.verdict)),
@@ -1741,6 +1751,8 @@ export class GateRuntime {
       shadow: this.cfg.shadow,
       away,
       jevMs: ev.jevMs,
+      scores: ev.scores,
+      authorityUsage: ev.authorityUsage,
       decisionUsage: ev.decisionUsage,
     })
 

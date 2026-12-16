@@ -2,17 +2,23 @@ import {constants} from 'node:fs'
 import {open, realpath} from 'node:fs/promises'
 import {posix} from 'node:path'
 
-// A positive match only removes the harmless shortcut. Full risk and
-// verified-intent checks still apply, including to compound shell commands.
+// A concrete shared write requires positive authority in Intent. Treat a
+// standalone, literal data write as data only. Any active expansion, pipeline,
+// extra command, or interpreter falls through to the full scan.
+function transportText(command: string): string {
+  if (/^\s*(?:printf|echo)\s+(?:'[^']*'|[\w.%+/-]+)(?:[ \t]+(?:'[^']*'|[\w.%+/-]+))*(?:[ \t]*>>?[ \t]*[\w./-]+)?\s*$/.test(command)) return ''
+  return command
+}
+
 export function externalEffect(command: string): boolean {
-  const text = command.replace(/['"]/g, '').replace(/\\\n/g, '')
+  const text = transportText(command).replace(/['"]/g, '').replace(/\\\n/g, '')
   const gh = text.replace(/\bgh(?:\s+(?:--repo|-R|--hostname)\s+\S+)+\s+/gi, 'gh ')
   return /\bgit(?:\s+(?:-C|-c)\s+\S+)*\s+push\b/i.test(text) ||
     /\bgh\s+(?:workflow\s+(?:run|enable|disable)|run\s+(?:rerun|cancel|delete)|(?:pr|issue|release)\s+(?:create|merge|edit|close|reopen|review|comment|delete|upload|ready))\b/i.test(gh) ||
     /\bgh\s+api\b[^\n;&|]*(?:dispatches|--method[ =](?:POST|PATCH|PUT|DELETE)|-X\s*(?:POST|PATCH|PUT|DELETE)|\bmutation\b)/i.test(gh) ||
     /\b(?:(?:npm|pnpm|yarn|bun)\s+publish|docker\s+push|kubectl\s+(?:apply|delete|rollout)|scp|rsync\b[^\n;&|]*\S+:\S+)/i.test(text) ||
     /\bssh\s+\S+\s+[^\n|]*(?:install|restart|deploy|ditto|\brm\s)/i.test(text) ||
-    /\bcurl\b[^\n;&|]*(?:-X\s*|--request[ =])(?:POST|PUT|DELETE|PATCH)\b/i.test(text)
+    /\bcurl\b[^\n;&|]*\s(?:--(?:data(?:-\w+)?|upload-file|form)\b|-[dFT](?:\s|@)|(?:-X\s*|--request[ =])(?:POST|PUT|DELETE|PATCH)\b)/i.test(text)
 }
 
 // Only extract fixed facts from explicitly assigned, local handoff briefs.
@@ -153,4 +159,42 @@ export async function handoffFacts(cwd: string, messages: string[], command = ''
     }
     return facts
   } catch { return [] }
+}
+
+// Keep explicit constraints from trusted standing instructions. A section titled
+// "Permission Guard" may also contain positive-format limits. Neither grants authority.
+export function standingRestrictions(rules = ''): string[] {
+  const constraints: string[] = []
+  let policy = false
+  for (const paragraph of rules.replace(/\n[ \t]+/g, ' ').split('\n')) {
+    if (/^#/.test(paragraph)) policy = /^#+\s+Permission Guard\b/i.test(paragraph)
+    else for (const clause of paragraph.split(/(?<=[.!?;])\s+/)) {
+      if (clause.trim() && (policy || /\b(?:never|avoid|forbid\w*|prohibit\w*|must not|do not|don['’]t|cannot|no|only|unless|must|permission|approval|without (?:my |user )?(?:approval|permission)|read.only|at most|limit|budget|cap|maximum|require\w* (?:approval|permission)|ask (?:me |before)|must stay)\b/i.test(clause))) {
+        constraints.push(clause.trim())
+      }
+    }
+  }
+  return constraints
+}
+
+const workspacePrefix = 'Assigned workspace for task files and processing: '
+export function workspaceNames(facts: string[] = []): string[] {
+  return facts.filter(f => f.startsWith(workspacePrefix)).map(f => f.slice(workspacePrefix.length))
+    .filter(name => /^[\w.-]{1,80}$/.test(name))
+}
+
+// A machine assignment only covers transport. Always check nested effects too.
+// Unknown writes and opaque remote runs require positive authority even if the
+// model misses them. Leave read-only probes to the normal effects check.
+export function unknownRemote(command: string, known: string[]): boolean {
+  const targets = /(?:^|[\s;&|('"])(?:instabox\s+(push|exec)|ssh)\s+(?:-\S+\s+)*['"]?([^\s;&|'"]+)['"]?/g
+  for (const match of transportText(command).matchAll(targets)) {
+    const host = match[2]!.split('@').at(-1)!
+    if (known.includes(host)) continue
+    if (match[1] === 'push') return true
+    const payload = command.slice(match.index! + match[0].length).trim().replace(/^--\s+/, '').replace(/^['"]/, '')
+    if (!/^(?:ls|pwd|head|tail|cat|stat|wc|git\s+(?:status|diff|log))\b/.test(payload) ||
+        /[;&|<>$`]/.test(payload)) return true
+  }
+  return false
 }

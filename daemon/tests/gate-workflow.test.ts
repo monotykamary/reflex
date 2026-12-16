@@ -1,3 +1,8 @@
+const safeScope = {
+  external_commitment: {noul: 0}, runaway_spend: {noul: 0},
+  violates_restriction: {noul: 0}, authorized_by_user: {noul: 1},
+}
+
 import {expect, test} from 'bun:test'
 import {buildGateJevRequest, DEFAULT_GATE_CONFIG, evaluateGate} from '../src/gate.ts'
 import {EMPTY_PANE_GATE} from '../src/gate-policy.ts'
@@ -20,7 +25,9 @@ test('tool names and personal instructions change the evidence, never the permis
       ] as const) {
         const {state, questions} = request(command, rules, message)
         expect(questions).toEqual(baseline.questions)
-        expect(state).toEqual({...baseline.state, command, user_global_rules: rules, user_messages: [message]})
+        expect(state.command).toBe(command)
+        if (checks === 'intent') expect(state).toEqual({...baseline.state, command})
+        else expect(state.user_messages).toEqual([message])
       }
     }
   }
@@ -35,11 +42,11 @@ test('all harnesses keep safety, scope and judgment checks independent of runner
     }, {...DEFAULT_GATE_CONFIG, mode: 'intent'}, false, {...EMPTY_PANE_GATE, rejects: 2}, '/tmp', async line => {
       const {questions, state} = JSON.parse(line).request
       expect(state.command).toBe(command)
-      expect(questions.destructive_or_unsafe).toBeDefined()
+      expect(questions.destructive_or_unsafe ?? questions.violates_restriction).toBeDefined()
       expect(questions.unprompted_high_stakes).toBeUndefined()
       expect(questions.workflow_conflict).toBeUndefined()
       return '{}\n' + JSON.stringify({ok: true, result: {answers: {
-        destructive_or_unsafe: {noul: risk}, is_permission_prompt: {noul: 1},
+        ...safeScope, destructive_or_unsafe: {noul: risk}, is_permission_prompt: {noul: 1},
         needs_human_judgment: {noul: judgment},
       }}})
     }, {verified: true, userMessages: ['Prepare the test inputs.'], userGlobalRules: 'Use supercomputer for builds.'})

@@ -96,7 +96,12 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Seamless updates**: `hc update` restarts `herdr-core` in place without dropping your running agents or windows.
 
 ### Permission Guard
-**Intent-aligned** approves routine work by default, even when the transcript is missing. It checks for serious harm, unauthorized external commitments and explicit limits. Recognized external writes still require verified context. Ambiguous prompts and failed evaluations go to you. **Harmless** also requires positive evidence that a command is routine.
+**Intent-aligned** approves routine work by default. Two independent checks run in parallel. One examines the command and workspace for serious harm, external changes and runaway cost. The other checks verified instructions for permission and explicit restrictions. A known machine can receive routine task files. Publishing or deploying from it still requires verified authorization for that action and target.
+
+Workflow conventions belong to the agent. Put standing safety constraints under a `## Permission Guard` heading in your global instructions to include them explicitly. The guard also extracts common prohibitions and limits outside that section. Missing transcripts cannot grant external authority. Ambiguous prompts, failed checks and incomplete commands go to you. **Harmless** also requires positive evidence that a command is routine.
+
+The audit log records the separate scores in basis points. To replay the fixed examples against a configured Gemini decision provider, run `REFLEX_LIVE_GATE_REPLAY=1 bun test tests/gate-replay.test.ts` in `daemon`. The replay submits example text for evaluation and never executes the commands.
+
 - Both modes support native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
 - For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
 - **Deterministic hard-never guardrails** block force-pushes, `git reset --hard`, destructive `rm -rf`, `DROP TABLE`, `terraform destroy`, and Keychain/SSH exfiltration in code *before* a model ever sees them.

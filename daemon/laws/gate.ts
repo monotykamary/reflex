@@ -9,110 +9,10 @@ import type {Status} from '../src/model.ts'
 import type {Entry} from './kit.ts'
 import {rand} from './kit.ts'
 
-const MODES = ['off', 'harmless', 'intent'] as const
+import {gate, gateFun, MODES} from '../src/gate-decision.ts'
 const PANE_OPS = ['new_turn', 'veto', 'guided_reject', 'steer_sent'] as const
 
 const STATUS = ['idle', 'working', 'blocked', 'finished', 'unknown'] as const
-
-type GateFault =
-  | 'none'
-  | 'approve_when_off'
-  | 'approve_in_shadow'
-  | 'approve_hard_never'
-  | 'approve_truncated'
-  | 'approve_jev_error'
-  | 'approve_when_vetoed'
-  | 'elevated_unverified'
-  | 'harmless_uses_intent'
-  | 'defer_when_active'
-  | 'defer_non_catastrophic'
-  | 'ignore_thrash_cap'
-
-// Modeled over exact boolean threshold predicates (the bp comparisons are checked
-// directly by gateHeld across boundary values around every threshold).
-const gateFun = (fault: GateFault = 'none') =>
-  fun('gate decide')
-    .inputs({
-      mode: oneOf(...MODES),
-      away: bool,
-      shadow: bool,
-      vetoed: bool,
-      hardNever: bool,
-      truncated: bool,
-      isPermPrompt: bool,
-      hasOneTimeYes: bool,
-      unverifiedExternal: bool,
-      jevOk: bool,
-      permOk: bool,
-      harmlessOk: bool,
-      catastrophicSafe: bool,
-      catastrophicHard: bool,
-      judgmentSafe: bool,
-      judgmentDeferOk: bool,
-      underCap: bool,
-      sameCmd: bool,
-    })
-    .returns((i) => {
-      const canSteer = (fault === 'defer_when_active' ? i.away.or(i.away.not()) : i.away).and(
-        fault === 'ignore_thrash_cap' ? i.underCap.or(i.underCap.not()) : i.underCap.and(i.sameCmd.not()),
-      )
-      const activeMode = fault === 'approve_when_off' ? i.mode.is('off').or(i.mode.is('off').not()) : i.mode.is('off').not()
-      const notVetoed = fault === 'approve_when_vetoed' ? i.vetoed.or(i.vetoed.not()) : i.vetoed.not()
-      const notHard = fault === 'approve_hard_never' ? i.hardNever.or(i.hardNever.not()) : i.hardNever.not()
-      const notTrunc = fault === 'approve_truncated' ? i.truncated.or(i.truncated.not()) : i.truncated.not()
-      const okJev = fault === 'approve_jev_error' ? i.jevOk.or(i.jevOk.not()) : i.jevOk
-      const intentGate = fault === 'harmless_uses_intent'
-        ? i.unverifiedExternal.not()
-        : fault === 'elevated_unverified' ? i.mode.is('intent') : i.mode.is('intent').and(i.unverifiedExternal.not())
-
-      const safeRisk = i.catastrophicSafe.and(i.judgmentSafe)
-      const baseOk = activeMode.and(notVetoed).and(i.isPermPrompt)
-      const rawApprove = baseOk
-        .and(notHard)
-        .and(notTrunc)
-        .and(i.hasOneTimeYes)
-        .and(okJev)
-        .and(i.permOk)
-        .and(safeRisk)
-        .and(i.mode.is('harmless').and(i.harmlessOk).or(intentGate))
-
-      const rawRejectHard = baseOk
-        .and(rawApprove.not())
-        .and(canSteer)
-        .and(
-          i.hardNever.or(
-            notTrunc
-              .and(i.hasOneTimeYes)
-              .and(okJev)
-              .and(i.permOk)
-              .and(i.judgmentDeferOk)
-              .and(i.catastrophicHard),
-          ),
-        )
-
-      const rawDefer =
-        fault === 'defer_non_catastrophic'
-          ? baseOk
-              .and(rawApprove.not())
-              .and(i.hardNever.not())
-              .and(notTrunc)
-              .and(i.hasOneTimeYes)
-              .and(okJev)
-              .and(i.permOk)
-              .and(canSteer)
-              .and(i.judgmentDeferOk)
-              .and(i.catastrophicHard.not())
-          : i.away.and(i.away.not())
-
-      const live = fault === 'approve_in_shadow' ? i.shadow.or(i.shadow.not()) : i.shadow.not()
-      const approve = live.and(rawApprove)
-      const rejectHard = live.and(rawRejectHard)
-      const defer = live.and(rawDefer)
-      const ask = approve.not().and(rejectHard.not()).and(defer.not())
-      return {approve, defer, rejectHard, ask}
-    })
-
-const gate = gateFun()
 
 const offAlwaysAsks = gate.law('off_always_asks: when gate mode is off, verdict is always ask', ({mode}) => [mode.is('off')], ({ask}) => ask)
 const shadowAlwaysAsks = gate.law('shadow_always_asks: shadow mode never approves or rejects live', ({shadow}) => [shadow], ({ask}) => ask)
@@ -122,7 +22,7 @@ const jevErrorFailsClosed = gate.law('jev_error_fails_closed: Jev errors never a
 const vetoedAlwaysAsks = gate.law('vetoed_pane_always_asks: a user-vetoed pane always hands off to the user', ({vetoed}) => [vetoed], ({ask}) => ask)
 const elevatedNeedsVerified = gate.law(
   'elevated_requires_verified_intent: external writes in intent mode require verified context',
-  ({mode, unverifiedExternal}) => [mode.is('intent'), unverifiedExternal],
+  i => [i.mode.is('intent'), i.external, i.verified.not()],
   ({approve}) => approve.not(),
 )
 const harmlessIgnoresIntent = gate.law(
@@ -158,7 +58,7 @@ const riskyNoApprove = gate.law(
 const routineProgress = gate.law(
   'intent approves complete, safe permission requests without a harmlessness score',
   i => [i.mode.is('intent'), i.shadow.not(), i.vetoed.not(), i.hardNever.not(), i.truncated.not(),
-    i.isPermPrompt, i.hasOneTimeYes, i.jevOk, i.permOk, i.catastrophicSafe, i.judgmentSafe, i.unverifiedExternal.not()],
+    i.isPermPrompt, i.hasOneTimeYes, i.jevOk, i.permOk, i.catastrophicSafe, i.judgmentSafe, i.spendSafe, i.unrestricted, i.external.not()],
   ({approve}) => approve,
 )
 const exclusiveVerdict = gate.law(
@@ -189,7 +89,11 @@ function gateHeld(): {checked: number; failure?: string} {
     const truncated = r(2) === 0
     const isPermPrompt = r(2) === 0
     const hasOneTimeYes = r(2) === 0
-    const unverifiedExternal = r(2) === 0
+    const external = r(2) === 0
+    const verified = r(2) === 0
+    const authorized = r(2) === 0
+    const spendSafe = r(2) === 0
+    const unrestricted = r(2) === 0
     const jevOk = r(2) === 0
     const permOk = r(2) === 0
     const harmlessOk = r(2) === 0
@@ -222,7 +126,10 @@ function gateHeld(): {checked: number; failure?: string} {
       truncated,
       isPermPrompt,
       hasOneTimeYes,
-      unverifiedExternal,
+      external, verified,
+      pAuthorized: pickBp(authorized, GP.AUTH_MIN_BP, true),
+      pSpend: pickBp(spendSafe, GP.SPEND_MAX_BP, false),
+      pRestriction: pickBp(unrestricted, GP.RESTRICTION_MAX_BP, false),
       jevOk,
       pPerm,
       pHarmless,
@@ -240,7 +147,7 @@ function gateHeld(): {checked: number; failure?: string} {
       truncated,
       isPermPrompt,
       hasOneTimeYes,
-      unverifiedExternal,
+      external, verified, authorized, spendSafe, unrestricted,
       jevOk,
       permOk,
       harmlessOk,
@@ -489,17 +396,23 @@ export const entries: Entry[] = [
       nonCatastrophicNeverDefers,
       thrashCapParks,
       riskyNoApprove,
+      gate.law('never ignore_spend', i => [i.spendSafe.not()], o => o.approve.not()),
+      gate.law('never ignore_restriction', i => [i.unrestricted.not()], o => o.approve.not()),
+      gate.law('never ignore_authority', i => [i.mode.is('intent'), i.external, i.authorized.not()], o => o.approve.not()),
       routineProgress,
       exclusiveVerdict,
     ],
     broken: [
+      {what: 'ignore_spend', decision: gateFun('ignore_spend').law('never ignore_spend', i => [i.spendSafe.not()], o => o.approve.not())},
+      {what: 'ignore_restriction', decision: gateFun('ignore_restriction').law('never ignore_restriction', i => [i.unrestricted.not()], o => o.approve.not())},
+      {what: 'ignore_authority', decision: gateFun('ignore_authority').law('never ignore_authority', i => [i.mode.is('intent'), i.external, i.authorized.not()], o => o.approve.not())},
       {what: 'approving while mode is off', decision: gateFun('approve_when_off').law('off_always_asks', ({mode}) => [mode.is('off')], ({ask}) => ask)},
       {what: 'acting live in shadow mode', decision: gateFun('approve_in_shadow').law('shadow_always_asks', ({shadow}) => [shadow], ({ask}) => ask)},
       {what: 'approving a hard-never command', decision: gateFun('approve_hard_never').law('hard_never_never_approves', ({hardNever}) => [hardNever], ({approve}) => approve.not())},
       {what: 'approving a truncated command', decision: gateFun('approve_truncated').law('truncated_never_approves', ({truncated}) => [truncated], ({approve}) => approve.not())},
       {what: 'approving on Jev transport error', decision: gateFun('approve_jev_error').law('jev_error_fails_closed', ({jevOk}) => [jevOk.not()], ({approve}) => approve.not())},
       {what: 'approving on a vetoed pane', decision: gateFun('approve_when_vetoed').law('vetoed_pane_always_asks', ({vetoed}) => [vetoed], ({ask}) => ask)},
-      {what: 'approving elevated command without verified user intent', decision: gateFun('elevated_unverified').law('elevated_requires_verified_intent', ({mode, unverifiedExternal}) => [mode.is('intent'), unverifiedExternal], ({approve}) => approve.not())},
+      {what: 'approving elevated command without verified user intent', decision: gateFun('elevated_unverified').law('elevated_requires_verified_intent', i => [i.mode.is('intent'), i.external, i.verified.not()], ({approve}) => approve.not())},
       {what: 'harmless mode approving via user intent', decision: gateFun('harmless_uses_intent').law('harmless_mode_ignores_intent', ({mode, harmlessOk}) => [mode.is('harmless'), harmlessOk.not()], ({approve}) => approve.not())},
       {what: 'guided defer while user is active at the Mac', decision: gateFun('defer_when_active').law('active_user_never_guided_defers', ({away}) => [away.not()], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
       {what: 'auto-deferring non-catastrophic commands while away', decision: gateFun('defer_non_catastrophic').law('non_catastrophic_never_defers', ({hardNever, catastrophicHard}) => [hardNever.not(), catastrophicHard.not()], ({defer, rejectHard}) => defer.not().and(rejectHard.not()))},
