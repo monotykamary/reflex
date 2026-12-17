@@ -128,3 +128,17 @@ esc to cancel                      Gemini 4 Neon · xhigh`
   expect(parse(card.replace('        may lose', 'may lose')).truncated).toBe(true)
   expect(parse(card.replace('        may lose', '        … 7 more lines (f for full diff)\n        may lose')).truncated).toBe(true)
 })
+
+test('Claude command menus require focus and keep scrolled commands manual', () => {
+  const menu = `Bash command
+  echo visible
+Do you want to proceed?
+  1. Yes
+❯ 2. No
+Tab to amend · Esc to cancel`
+  expect(focusedPermission('claude', menu)).toBe(true)
+  expect(focusedPermission('claude', menu.replace('2. No', '2. Other'))).toBe(false)
+  const clipped = menu.replace('Tab to amend', '↑ 508 more lines\nTab to amend')
+  expect(parse(clipped)).toMatchObject({isPermissionPrompt: true, truncated: true, tool: 'permission'})
+  expect(parse(clipped).oneTimeYesKey).toBeUndefined()
+})

@@ -201,6 +201,26 @@ test('read visible working panes and recheck the question before sending a digit
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['up', 'enter']})
     expect((await daemon.perform(8, '', back!.action)).ok).toBe(true)
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['esc']})
+    const proceed = `  echo final line
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ A quote after an opening brace in this command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+ ↑ 508 more lines
+ tab to amend · ctrl+x to report unwanted prompt · esc to cancel`
+    visible = proceed
+    const liveClaude = {...working, kind: 'claude' as const}
+    const [prompt] = await daemon.screens([liveClaude], [liveClaude])
+    expect(prompt).toMatchObject({status: 'blocked', blockKind: 'permission'})
+    const ask = poll(emptyState(0), prompt!).inbox[0]!
+    expect(ask.opts.map(o => o.key)).toEqual(['1', '2', '3'])
+    for (const stale of [proceed + '\n❯ draft', proceed.replace('❯ 1.', '  1.'), proceed.replace('esc to cancel', '')]) {
+      visible = stale
+      expect((await daemon.screens([liveClaude], [prompt!]))[0]?.status).toBe('working')
+    }
     visible = claudeFolder
     const [claude] = await daemon.screens([{...starting, kind: 'claude'}], [])
     const yes = poll(emptyState(0), claude!).inbox[0]!.opts[1]!.action

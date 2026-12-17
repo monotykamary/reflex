@@ -23,6 +23,21 @@ export function openCodeMenu(rows: readonly string[]) {
   return rows.slice(at, buttons).map(r => r.trim()).join('\n')
 }
 
+// Claude can keep reporting "working" while a command prompt owns input.
+// A long command can scroll the entire Bash heading off the visible screen.
+export function claudeProceed(rows: readonly string[]) {
+  const tail = rows.slice(-16).map(r => r.trim()).filter(Boolean)
+  const at = tail.lastIndexOf('Do you want to proceed?')
+  if (at < 0 || !/\besc to cancel$/i.test(tail.at(-1) ?? '')) return
+  const menu = tail.slice(at + 1, -1)
+  const clipped = /^↑\s*\d+ more lines?$/i.test(menu.at(-1) ?? '')
+  if (clipped) menu.pop()
+  if (!/^(?:❯\s*)?1\. Yes$/.test(menu[0] ?? '') ||
+      !/^(?:❯\s*)?[2-9]\. No$/.test(menu.at(-1) ?? '') ||
+      menu.filter(r => /^❯\s*[1-9]\. /.test(r)).length !== 1) return
+  return {clipped}
+}
+
 export function focusedPermission(kind: string, screen: string): boolean {
   const rows = screen.trimEnd().split('\n')
   const tail = rows.slice(-14).map(r => r.trim()).filter(Boolean)
@@ -39,6 +54,7 @@ export function focusedPermission(kind: string, screen: string): boolean {
         choices.some(r => /^› [1-9]\. /.test(r)) &&
         /^›?\s*[2-9]\. No, (?:and tell Codex|cancel)/.test(/^enter (?:confirm|to confirm)/i.test(last) ? tail.at(-2) ?? '' : last)
     case 'claude':
+      if (claudeProceed(rows)) return true
       return first > 0 && /^Do you want to (?:make this edit to|create|overwrite|delete) .+\?$/.test(tail[first - 1]!) &&
         choices.some(r => /^❯ [1-9]\. /.test(r)) && /\bEsc to cancel/i.test(last)
     case 'pi':
