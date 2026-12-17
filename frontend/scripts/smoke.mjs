@@ -237,6 +237,14 @@ try {
     }, expected)
   }
   await checkInsets(14)
+  const railGap = await page.locator('.reel-overlay .reel-reply-form').evaluate(form => {
+    const label = form.closest('.reel').querySelector('.reel-rail .reel-rbtn:last-child .reel-rlabel')
+    form.style.minHeight = '100px'
+    const gap = form.getBoundingClientRect().top - label.getBoundingClientRect().bottom
+    form.style.removeProperty('min-height')
+    return gap
+  })
+  assert.ok(railGap >= 10, 'action labels must clear a tall reply field')
   publish([{...first, media: [...first.media, ...second.media]}])
   await page.locator('.reel-stories').waitFor()
   await checkInsets(18.5)

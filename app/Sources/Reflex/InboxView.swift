@@ -886,7 +886,7 @@ private struct FeedReelCard: View {
                     }
                 }
 
-                // Layer 2: Bottom overlay with title, description, options & reply composer
+                // Layer 2: Post content, reply composer and action rail
                 VStack(spacing: 0) {
                     Spacer(minLength: hasMedia ? 80 : 56)
                     bottomOverlay
@@ -894,18 +894,7 @@ private struct FeedReelCard: View {
                 .opacity(inbox.hudHidden || showComments ? 0 : 1)
                 .allowsHitTesting(!inbox.hudHidden && !showComments)
 
-                // Layer 3: Right-side overlaid TikTok / Reels action rail (+ compact Sound/Fullscreen controls)
-                VStack {
-                    Spacer()
-                    rightActionRail
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 66)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .opacity(inbox.hudHidden || showComments ? 0 : 1)
-                .allowsHitTesting(!inbox.hudHidden && !showComments)
-
-                // Layer 4: TikTok / Instagram / Facebook bottom-edge hairline scrubber
+                // Layer 3: TikTok / Instagram / Facebook bottom-edge hairline scrubber
                 if activeIsPlayable && !showComments {
                     VStack {
                         Spacer()
@@ -914,7 +903,7 @@ private struct FeedReelCard: View {
                     }
                 }
 
-                // Layer 5: Instagram-style Comments Bottom Sheet
+                // Layer 4: Instagram-style Comments Bottom Sheet
                 if showComments {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -1291,6 +1280,7 @@ private struct FeedReelCard: View {
 
     private var bottomOverlay: some View {
         let copy = FeedMarkdown.reelCopy(title: post.title, body: post.body, source: post.source)
+        let railInset: CGFloat = 54
         return VStack(alignment: .leading, spacing: 9) {
             ReelPostContent {
                 VStack(alignment: .leading, spacing: 9) {
@@ -1298,7 +1288,7 @@ private struct FeedReelCard: View {
                     postOptions
                 }
             }
-            .padding(.trailing, 54)
+            .padding(.trailing, railInset)
 
             if hasMedia && (expanded || copy.body.count > 130 || copy.body.contains("\n")) {
                 Button(expanded ? "Show less" : "Read more") {
@@ -1323,6 +1313,7 @@ private struct FeedReelCard: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(isCinema ? Color.black.opacity(0.76) : Color.primary.opacity(0.07), in: Capsule())
                 .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.2) : Color.primary.opacity(0.12), lineWidth: 0.6))
+                .padding(.trailing, railInset)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
@@ -1338,10 +1329,18 @@ private struct FeedReelCard: View {
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(isCinema ? Color.black.opacity(0.62) : Color.primary.opacity(0.06), in: Capsule())
                 .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.16) : Color.primary.opacity(0.1), lineWidth: 0.6))
+                .padding(.trailing, railInset)
             }
 
             attachmentPreviewStrip(onDark: isCinema)
+                .padding(.trailing, railInset)
             replyComposer(inSheet: false)
+                .overlay(alignment: .topTrailing) {
+                    // Keep the last label above the field as the draft wraps.
+                    rightActionRail
+                        .fixedSize()
+                        .alignmentGuide(.top) { $0[.bottom] + 12 }
+                }
         }
         .padding(.horizontal, ReelLayout.inset)
         .padding(.top, isCinema ? 56 : 24)

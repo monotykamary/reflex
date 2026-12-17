@@ -2898,7 +2898,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const closedPillHtml = !isOpen
       ? `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
       : ''
-    const composerHtml = `${closedPillHtml}${attachTrayHtml}<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
+    const composerHtml = `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
           <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
           <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
           <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
@@ -2981,8 +2981,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
     const displayTitle = feedDisplayTitle(post.title, bodyText, post.source)
 
-    return `<div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
-      <div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
+    return `<div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
         <div class="reel-copy">
           <div class="reel-author-line">
             <span class="reel-handle">@${esc(authorName)}</span>
@@ -3007,7 +3006,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           ${filesHtml}
         </div>
         ${optsHtml}
-        ${composerHtml}
+        ${closedPillHtml}
+        ${attachTrayHtml}
+        <div class="reel-composer">
+          <div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
+          ${composerHtml}
+        </div>
       </div>
       ${vbarHtml}
       ${commentsSheetHtml}`

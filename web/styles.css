@@ -3961,6 +3961,22 @@ html.feed-mode #feedTop {
   pointer-events: auto;
 }
 
+/* Follow the reply field's top edge at any height or safe-area inset. */
+.reel-composer {
+  position: relative;
+  flex: none;
+}
+
+.reel-composer > .reel-rail {
+  bottom: calc(100% + 12px);
+  right: 0;
+}
+
+.reel-overlay > .reel-attach-tray,
+.reel-overlay > .reel-closed-pill {
+  margin-right: 56px;
+}
+
 .reel-rbtn {
   display: flex;
   flex-direction: column;
