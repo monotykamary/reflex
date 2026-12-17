@@ -286,11 +286,10 @@ struct InboxView: View {
             LivePromptReelCard(
                 item: item,
                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }) ?? "",
-                reply: (item.isQueuedCodexQuestion || item.isCodexFolderAccess) ? item.body : reply(item),
+                reply: (item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess) ? item.body : reply(item),
                 now: nowMs,
                 pending: store.state.pending.first { $0.item == item.id },
                 answer: { store.answer(item: item, key: $0) },
-                dismiss: { store.dismiss([item.id]) },
                 open: { if !item.pane.isEmpty { openPane(item.pane) } }
             )
         case .post(let post):
@@ -578,9 +577,7 @@ struct InboxView: View {
                 replyFocusedPostId = p.id
             }
         case "e":
-            if case .live(let item) = currentReel {
-                store.dismiss([item.id])
-            } else if case .post(let post) = currentReel, post.status == "open", model.tab == .forYou {
+            if case .post(let post) = currentReel, post.status == "open", model.tab == .forYou {
                 store.markFeedRead(post)
             }
         case let d where d.count == 1 && "123456789".contains(d):
@@ -2135,7 +2132,6 @@ private struct LivePromptReelCard: View {
     let now: Int
     let pending: PendingInfo?
     let answer: (String) -> Void
-    let dismiss: () -> Void
     let open: () -> Void
 
     @ObservedObject private var inbox = InboxModel.shared
@@ -2177,7 +2173,7 @@ private struct LivePromptReelCard: View {
                             Circle().fill(Tone.blocked).frame(width: 6, height: 6)
                         }
 
-                        if !item.title.isEmpty {
+                        if !item.title.isEmpty && item.title != "needs you" {
                             Text(FeedMarkdown.inline(item.title, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: scheme == .dark))
                                 .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
                                 .lineSpacing(2)
@@ -2243,7 +2239,7 @@ private struct LivePromptReelCard: View {
             .opacity(inbox.hudHidden ? 0 : 1)
             .allowsHitTesting(!inbox.hudHidden)
 
-            // Right rail: Open terminal + Dismiss
+            // Live prompts stay pending until the terminal moves on.
             VStack {
                 Spacer()
                 VStack(spacing: 10) {
@@ -2271,32 +2267,6 @@ private struct LivePromptReelCard: View {
                                 if h { hoveredTip = "Open terminal (⏎)" }
                                 else if hoveredTip == "Open terminal (⏎)" { hoveredTip = nil }
                             }
-                        }
-                    }
-                    Button(action: dismiss) {
-                        VStack(spacing: 3) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 36, height: 36)
-                                .background(.regularMaterial, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.85))
-                                .overlay(alignment: .trailing) {
-                                    if hoveredTip == "Dismiss prompt" {
-                                        askTooltipPill("Dismiss prompt")
-                                            .offset(x: -46)
-                                    }
-                                }
-                            Text("Skip")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { h in
-                        withAnimation(Motion.micro) {
-                            if h { hoveredTip = "Dismiss prompt" }
-                            else if hoveredTip == "Dismiss prompt" { hoveredTip = nil }
                         }
                     }
                 }

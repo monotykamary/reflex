@@ -522,6 +522,11 @@ function itemFor(c: Change, id: number, now: number, a: Agent): Item | undefined
     const draft = claudeChoiceFocus(a.screen) === 'draft'
     if (hidden) return {...item, opts: [], body:
       `Command · ${hidden} lines hidden. ${draft ? 'Draft focused. ' : ''}Open terminal to review.`}
+    // A complete terminal frame can still lose the command heading in
+    // the 24-line inbox preview. Never offer an answer on that fragment.
+    if (a.screen.includes('Do you want to proceed?') &&
+        /^\s*(?:Bash|Run) command\b/m.test(a.screen.trim()) && !/^\s*(?:Bash|Run) command\b/m.test(body.trim()))
+      return {...item, opts: [], body: 'Command preview incomplete. Open terminal to review.'}
     // Capture the frame that created this item, before any click or undo delay.
     for (const o of opts) if (o.action.type === 'press' && /^[1-9]$/.test(o.action.key))
       o.action = {...o.action, claudeScreen: a.screen}

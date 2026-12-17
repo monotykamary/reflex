@@ -2561,7 +2561,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     resume: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
     reply: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
     check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
-    dismiss: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
     soundOn: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
     soundOff: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
     expand: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
@@ -3011,7 +3010,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function liveSnapshot(item, s): ReelSnapshot {
     const pend = s.pending.find((p) => p.item === item.id)
-    const g = gist(item.body)
+    const g = item.options.length ? gist(item.body) : item.body
     const ag = s.agents.find((a) => a.pane === item.pane)
     const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((item.agent || '').split(' · ')[0], true)
     const cls = item.kind === 'route' ? 'handoff' : 'decision'
@@ -3032,10 +3031,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
                 </button>`
               : ''
           }
-          <button type="button" class="reel-rbtn" data-dismiss="${item.id}" title="Dismiss prompt" aria-label="Dismiss">
-            <span class="reel-ricon">${REEL_ICONS.dismiss}</span>
-            <span class="reel-rlabel">Skip</span>
-          </button>
         </div>
         <div class="reel-overlay">
           <div class="reel-copy">
@@ -3044,7 +3039,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
               <span class="feed-kind ${cls}">Needs you</span>
               <span class="feed-urgent-dot" title="Live prompt"></span>
             </div>
-            <h3 class="reel-title">${esc(item.title || item.agent || 'Waiting on you')}</h3>
+            ${item.title && item.title !== 'needs you' ? `<h3 class="reel-title">${esc(item.title)}</h3>` : ''}
             ${g ? `<div class="reel-desc">${esc(g)}</div>` : ''}
           </div>
           ${

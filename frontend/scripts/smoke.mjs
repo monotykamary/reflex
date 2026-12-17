@@ -178,6 +178,13 @@ try {
   await checkEmptyFeed('No history yet')
   await page.locator('[data-feed-subtab="forYou"]').click()
   await checkEmptyFeed('All caught up')
+  state.inbox = [{id: 42, pane: 'demo', kind: 'ask', agent: 'claude', title: 'needs you',
+    body: 'Command · 7 lines hidden. Open terminal to review.', options: []}]
+  state.pending = []
+  publish([])
+  await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
+  assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
+  state.inbox = []
   publish([post('read-test')])
   await page.locator('[data-feed-read="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
