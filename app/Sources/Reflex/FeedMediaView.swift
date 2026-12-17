@@ -843,6 +843,8 @@ private struct StoryProgressBar: View {
                                     : (onDark ? Color.white : Color.primary)
                             )
                             .frame(width: geo.size.width * CGFloat(fill))
+                    }
+                    .overlay(alignment: .leading) {
                         if hasNote && fill < 0.08 {
                             Circle()
                                 .fill(Color(red: 0.38, green: 0.62, blue: 1.0))
