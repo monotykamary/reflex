@@ -18,7 +18,8 @@ export function externalEffect(command: string): boolean {
     /\bgh\s+api\b[^\n;&|]*(?:dispatches|--method[ =](?:POST|PATCH|PUT|DELETE)|-X\s*(?:POST|PATCH|PUT|DELETE)|\bmutation\b)/i.test(gh) ||
     /\b(?:(?:npm|pnpm|yarn|bun)\s+publish|docker\s+push|kubectl\s+(?:apply|delete|rollout)|scp|rsync\b[^\n;&|]*\S+:\S+)/i.test(text) ||
     /\bssh\s+\S+\s+[^\n|]*(?:install|restart|deploy|ditto|\brm\s)/i.test(text) ||
-    /\bcurl\b[^\n;&|]*\s(?:--(?:data(?:-\w+)?|upload-file|form)\b|-[dFT](?:\s|@)|(?:-X\s*|--request[ =])(?:POST|PUT|DELETE|PATCH)\b)/i.test(text)
+    /\bcurl\b[^\n;&|]*\s(?:--(?:data(?:-\w+)?|upload-file|form)\b|-[dFT](?:\s|@)|(?:-X\s*|--request[ =])(?:POST|PUT|DELETE|PATCH)\b)/i.test(text) ||
+    /\b(?:curl|wget)\b[^;\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/i.test(text)
 }
 
 // Extract explicit standing limits ONLY from a dedicated `# Permission Guard`

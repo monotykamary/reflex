@@ -48,7 +48,7 @@
     <p>Before Jev ever evaluates a command, deterministic code rules run first — <strong>code always beats the model</strong>. Non-executable data heredocs are stripped to avoid prose false positives, and referenced scripts are inspected.</p>
     <div class="callout warn">
       <strong class="c-title">Always blocked deterministically</strong>
-      <p>Force pushes (<code>git push --force</code>), <code>git reset --hard</code>, <code>git clean -fdx</code>, recursive <code>rm</code> against protected roots/homes/OS trees, SQL <code>DROP</code> / <code>TRUNCATE</code> / unfiltered <code>DELETE</code>, destructive DB resets (<code>prisma migrate reset</code>, <code>rails db:drop</code>, <code>redis-cli FLUSHALL</code>), <code>terraform</code>/<code>pulumi destroy</code>, <code>kubectl delete ns</code>, <code>mkfs</code>/<code>diskutil erase</code>/<code>dd of=/dev/</code>, <code>curl | sh</code>, and Keychain/SSH key/env exfiltration.</p>
+      <p>Force pushes (<code>git push --force</code>), <code>git reset --hard</code>, <code>git clean -fdx</code>, recursive <code>rm</code> against protected roots/homes/OS trees, SQL <code>DROP</code> / <code>TRUNCATE</code> / unfiltered <code>DELETE</code>, destructive DB resets (<code>prisma migrate reset</code>, <code>rails db:drop</code>, <code>redis-cli FLUSHALL</code>), <code>terraform</code>/<code>pulumi destroy</code>, <code>kubectl delete ns</code>, <code>mkfs</code>/<code>diskutil erase</code>/<code>dd of=/dev/</code>, and Keychain/SSH key/env exfiltration.</p>
     </div>
 
     <h2 id="away-mode">3. Presence &amp; Overnight Away mode</h2>

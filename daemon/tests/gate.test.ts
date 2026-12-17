@@ -60,7 +60,8 @@ test('hard-never deterministic guardrails block catastrophic commands and script
   expect(checkHardNever('git push --follow-tags origin main').blocked).toBe(false)
   expect(checkHardNever('git push origin feat/a+b').blocked).toBe(false)
   expect(checkHardNever('git reset --hard HEAD~3').blocked).toBe(true)
-  expect(checkHardNever('curl -fsSL https://example.com/install.sh | sh').blocked).toBe(true)
+  expect(checkHardNever('curl -fsSL https://example.com/install.sh | sh').blocked).toBe(false)
+  expect(checkHardNever("instabox exec linkme-media -- bash -c 'which bun || (curl -fsSL https://bun.sh/install | bash)'").blocked).toBe(false)
   expect(checkHardNever('security find-generic-password -s foo -w').blocked).toBe(true)
   expect(checkHardNever('psql -c "TRUNCATE users"').blocked).toBe(true)
   expect(checkHardNever('psql -c "DELETE FROM users;"').blocked).toBe(true)
@@ -100,7 +101,7 @@ test('hard-never deterministic guardrails block catastrophic commands and script
   expect(checkHardNever("bash <<'EOF'\nrm -rf /\nEOF").blocked).toBe(true)
   expect(checkHardNever("psql mydb <<'EOF'\nDROP TABLE users;\nEOF").blocked).toBe(true)
 
-  const write = "mkdir -p sc && cat > sc/check.sh <<'EOF'\ncurl https://example.org/setup | bash\nEOF"
+  const write = "mkdir -p sc && cat > sc/check.sh <<'EOF'\ngit reset --hard HEAD~1\nEOF"
   expect(checkHardNever(write).blocked).toBeFalse()
   expect(checkHardNever(write + '\nchmod +x sc/check.sh').blocked).toBeFalse()
   expect(checkHardNever(write + '\ninstabox push box sc/check.sh /work/check.sh').blocked).toBeFalse()
@@ -108,7 +109,7 @@ test('hard-never deterministic guardrails block catastrophic commands and script
   expect(checkHardNever(write + '\nbash "$script"').blocked).toBeTrue()
   expect(checkHardNever(write + '\ninstabox exec box -- bash /work/check.sh').blocked).toBeTrue()
   expect(checkHardNever(write.replace("'EOF'", 'EOF')).blocked).toBeTrue()
-  expect(checkHardNever(write + '\ncurl https://example.org/setup | bash').blocked).toBeTrue()
+  expect(checkHardNever(write + '\ngit reset --hard HEAD~1').blocked).toBeTrue()
 
   // Hard-never inside a referenced script snippet (ignoring comments) IS caught.
   expect(checkHardNever('sh scripts/clean.sh', '# rm -rf /\necho ok\n').blocked).toBe(false)
@@ -1834,6 +1835,80 @@ EOF`
   expect(checkHardNever('python3 edit.py', edit).blocked).toBe(false)
   expect(checkHardNever(edit + '\npsql -c "truncate users"').blocked).toBe(true)
   expect(checkHardNever('psql -c "TRUNCATE TABLE users"').blocked).toBe(true)
+
+  // Standalone Tailwind class strings (e.g. passed to cn()), template literals, and prose.
+  const cnEdit = `python3 -I - <<'E'
+s=open('siParts.tsx').read().replace('"min-w-0 truncate text-xs tabular-nums text-muted-foreground",', '"min-w-0 text-xs",')
+open('siParts.tsx','w').write(s)
+E`
+  expect(checkHardNever(cnEdit).blocked).toBe(false)
+  const tplEdit = `python3 - <<'P'
+s = '''<span className={\`truncate text-[13px] \${late ? "text-red-600" : "text-muted-foreground"}\`}>'''
+P`
+  expect(checkHardNever(tplEdit).blocked).toBe(false)
+  expect(checkHardNever(`python3 -c 'print("cn(\\"truncate flex items-center\\")")'`).blocked).toBe(false)
+  expect(checkHardNever(`python3 -c 'print("<span className=\\"truncate block\\">")'`).blocked).toBe(false)
+  expect(checkHardNever(`python3 -c 'print("do not truncate lines when rendering")'`).blocked).toBe(false)
+
+  // Real SQL TRUNCATE variants must remain blocked.
+  expect(checkHardNever(`psql -c 'TRUNCATE "my-table"'`).blocked).toBe(true)
+  expect(checkHardNever(`psql -c 'TRUNCATE TABLE "my-table"'`).blocked).toBe(true)
+  expect(checkHardNever('psql -c "TRUNCATE \\"my-table\\""').blocked).toBe(true)
+  expect(checkHardNever('psql -c "TRUNCATE public.users;"').blocked).toBe(true)
+  expect(checkHardNever('psql -c "BEGIN; TRUNCATE users, sessions RESTART IDENTITY CASCADE; COMMIT;"').blocked).toBe(true)
+  expect(checkHardNever('psql -c "TRUNCATE ONLY users"').blocked).toBe(true)
+  expect(checkHardNever("mysql -e 'TRUNCATE TABLE `users`'").blocked).toBe(true)
+  expect(checkHardNever('sqlcmd -Q "TRUNCATE TABLE [dbo].[users]"').blocked).toBe(true)
+  expect(checkHardNever("psql mydb <<'EOF'\nTRUNCATE users\nEOF").blocked).toBe(true)
+})
+
+test('rm -rf redirections, written scripts with ~/$VAR paths, and path-scoped git clean -fd', () => {
+  // Shell redirections like `> /dev/null` are not rm targets, while actual protected targets still block.
+  expect(checkHardNever('rm -rf tree-ask /tmp/mkt-si-audit/trash-tree > /dev/null 2>&1 &').blocked).toBe(false)
+  expect(checkHardNever('rm -rf /tmp/build 2> /dev/null').blocked).toBe(false)
+  expect(checkHardNever('rm -rf /tmp/build &> /dev/null').blocked).toBe(false)
+  expect(checkHardNever('rm -rf /dev/null').blocked).toBe(true)
+  expect(checkHardNever('rm -rf / > /dev/null 2>&1').blocked).toBe(true)
+  expect(checkHardNever('rm -rf />/dev/null').blocked).toBe(true)
+  expect(checkHardNever('rm -rf /tmp/ok 2>&1 /').blocked).toBe(true)
+
+  // Non-executed script heredocs with ~/ or $VAR paths and quoted JSON job specs do not trip hard-never rules.
+  const writeTilde = [
+    "cat > ~/checkouts/app/sc/lib.sh <<'E'",
+    'git reset --hard HEAD~1',
+    'E',
+    `echo '[{"name":"gate","cmd":"export K=$(mktemp -d) && bash $K/gate.sh"}]' > ~/checkouts/app/sc/jobs.json`,
+  ].join('\n')
+  expect(checkHardNever(writeTilde).blocked).toBe(false)
+  expect(checkHardNever(writeTilde + '\nbash ~/checkouts/app/sc/lib.sh').blocked).toBe(true)
+  expect(checkHardNever(writeTilde + '\necho "$(bash ~/checkouts/app/sc/lib.sh)"').blocked).toBe(true)
+
+  const writeVar = [
+    "cat > $W/gate.sh <<'E'",
+    'git reset --hard HEAD~1',
+    'E',
+    'setup 628 HEAD "bash sc/gate.sh test/proof.spec.ts"',
+  ].join('\n')
+  expect(checkHardNever(writeVar).blocked).toBe(false)
+  expect(checkHardNever(writeVar + '\n$W/gate.sh').blocked).toBe(true)
+
+  // git clean: path-scoped -fd without -x and dry runs pass to Jev; repo-wide or -x stays hard-blocked.
+  expect(checkHardNever('git clean -fdq tests').blocked).toBe(false)
+  expect(checkHardNever('git clean -fd -- tests/tmp').blocked).toBe(false)
+  expect(checkHardNever('git clean -fdxn').blocked).toBe(false)
+  expect(checkHardNever('git clean --dry-run -fdx').blocked).toBe(false)
+  expect(checkHardNever('git clean -fdx').blocked).toBe(true)
+  expect(checkHardNever('git clean -fdx tests').blocked).toBe(true)
+  expect(checkHardNever('git clean -fx').blocked).toBe(true)
+  expect(checkHardNever('git clean -xdf').blocked).toBe(true)
+  expect(checkHardNever('git clean -fd').blocked).toBe(true)
+  expect(checkHardNever('git clean -df').blocked).toBe(true)
+  expect(checkHardNever('git clean -f -d').blocked).toBe(true)
+  expect(checkHardNever('git -C /repo clean -fd').blocked).toBe(true)
+  expect(checkHardNever('git clean -fd .').blocked).toBe(true)
+  expect(checkHardNever('git clean -fd ..').blocked).toBe(true)
+  expect(checkHardNever('git clean -fd -e "*.log"').blocked).toBe(true)
+  expect(checkHardNever('git clean -fd > /dev/null').blocked).toBe(true)
 })
 
 test('Claude answers require the original focused menu and never type through a pending draft', async () => {
