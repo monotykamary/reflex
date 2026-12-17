@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test'
 import {options} from '../src/core.ts'
 import {analyzeScreenPrompt} from '../src/gate.ts'
-import {focusedPermission} from '../src/permission-menus.ts'
+import {claudeHiddenLines, focusedPermission} from '../src/permission-menus.ts'
 
 const parse = (s: string) => analyzeScreenPrompt(s, options(s, 't1'))
 
@@ -140,5 +140,10 @@ Tab to amend · Esc to cancel`
   expect(focusedPermission('claude', menu.replace('2. No', '2. Other'))).toBe(false)
   const clipped = menu.replace('Tab to amend', '↑ 508 more lines\nTab to amend')
   expect(parse(clipped)).toMatchObject({isPermissionPrompt: true, truncated: true, tool: 'permission'})
+  for (const count of [1, 12, 1024]) {
+    const overflow = clipped.replace('508 more lines', count + (count === 1 ? ' more line' : ' more lines'))
+    expect(claudeHiddenLines(overflow)).toBe(String(count))
+    expect(claudeHiddenLines(overflow + '\nWhich option?\n❯ 1. First\n  2. Second')).toBeUndefined()
+  }
   expect(parse(clipped).oneTimeYesKey).toBeUndefined()
 })

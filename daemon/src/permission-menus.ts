@@ -25,10 +25,16 @@ export function openCodeMenu(rows: readonly string[]) {
 
 // The overflow marker outlives menu focus when Claude opens its editor.
 export function claudeHiddenLines(screen: string) {
-  const at = screen.lastIndexOf('Do you want to proceed?')
-  if (at < 0) return
-  const tail = screen.slice(at).split(/send or clear your message to answer|esc to cancel/i, 1)[0]!
-  return /^\s*↑\s*(\d+) more lines?\s*$/im.exec(tail)?.[1]
+  const rows = screen.split('\n').map(r => r.trim()).filter(Boolean)
+  const at = rows.lastIndexOf('Do you want to proceed?')
+  if (at < 0 || !/^(?:❯\s*)?1\. Yes$/.test(rows[at + 1] ?? '')) return
+  // Ignore a previous prompt in scrollback and overflow markers in a draft.
+  const end = rows.findIndex((r, i) => i > at && /^↑\s*\d+ more lines?$/i.test(r))
+  if (end < 0 || !/^(?:❯\s*)?[2-9]\. No$/.test(rows[end - 1] ?? '')) return
+  const after = rows.slice(end + 1)
+  const footer = after.findIndex(r => /^send or clear your message to answer/i.test(r))
+  if (after.slice(0, footer < 0 ? after.length : footer).some(r => /^(?:❯\s*)?1\. /.test(r))) return
+  return rows[end]!.match(/\d+/)![0]
 }
 
 // Claude can keep reporting "working" while a command prompt owns input.
