@@ -284,9 +284,9 @@ struct FeedSnapshotResponse: Codable, Equatable {
     var projects: [String]
     var prefs: FeedPrefsInfo?
     var forYou: [FeedPostInfo]
-    var resolved: [FeedPostInfo]
+    var history: [FeedPostInfo]
 
-    static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, forYou: [], resolved: [])
+    static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, forYou: [], history: [])
 }
 
 struct StateInfo: Codable {

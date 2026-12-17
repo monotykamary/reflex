@@ -23,6 +23,14 @@ export function openCodeMenu(rows: readonly string[]) {
   return rows.slice(at, buttons).map(r => r.trim()).join('\n')
 }
 
+// The overflow marker outlives menu focus when Claude opens its editor.
+export function claudeHiddenLines(screen: string) {
+  const at = screen.lastIndexOf('Do you want to proceed?')
+  if (at < 0) return
+  const tail = screen.slice(at).split(/send or clear your message to answer|esc to cancel/i, 1)[0]!
+  return /^\s*↑\s*(\d+) more lines?\s*$/im.exec(tail)?.[1]
+}
+
 // Claude can keep reporting "working" while a command prompt owns input.
 // A long command can scroll the entire Bash heading off the visible screen.
 export function claudeProceed(rows: readonly string[]) {

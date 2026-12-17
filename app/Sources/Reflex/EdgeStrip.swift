@@ -1876,6 +1876,7 @@ struct QuestionCard: View {
                         if item.kind == "route" { return "Pick where your request goes" }
                         if !m.isEmpty, lifetime.resuming.contains(m) { return "Resuming \(m)…" }
                         if !m.isEmpty, lifetime.isDown(m) { return "\(m) paused · answering or opening resumes it" }
+                        if item.body.hasSuffix("Draft focused · answering will stash it") { return "Draft focused · answering will stash it" }
                         return "Waiting for your answer · \(agent.map { $0.remote ? "\($0.folder) on \($0.machine)" : $0.folder } ?? "")"
                     }()
                     Text(sub)

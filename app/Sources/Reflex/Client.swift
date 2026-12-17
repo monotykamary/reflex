@@ -133,20 +133,8 @@ struct Client {
     }
 
     @discardableResult
-    func feedResolve(id: String, note: String = "") async -> Bool {
-        var payload: [String: Any] = ["id": id]
-        if !note.isEmpty { payload["note"] = note }
-        return (try? await post("/api/feed/resolve", payload, as: OkReply.self))?.ok ?? false
-    }
-
-    @discardableResult
-    func feedDismiss(id: String, lessLikeThis: Bool = false) async -> Bool {
-        (try? await post("/api/feed/dismiss", ["id": id, "lessLikeThis": lessLikeThis], as: OkReply.self))?.ok ?? false
-    }
-
-    @discardableResult
-    func feedSnooze(id: String, minutes: Int = 60) async -> Bool {
-        (try? await post("/api/feed/snooze", ["id": id, "minutes": minutes], as: OkReply.self))?.ok ?? false
+    func feedRead(id: String, replyIds: [String]) async -> Bool {
+        (try? await post("/api/feed/read", ["id": id, "replyIds": replyIds], as: OkReply.self))?.ok ?? false
     }
 
     /// Fetch media bytes for a remote machine's image/video via reflexd's authenticated `/api/media`.
@@ -779,8 +767,8 @@ final class Store: ObservableObject {
             if let idx = feed.forYou.firstIndex(where: { $0.id == post.id }) {
                 feed.forYou[idx].replies.append(optimistic)
             }
-            if let idx = feed.resolved.firstIndex(where: { $0.id == post.id }) {
-                feed.resolved[idx].replies.append(optimistic)
+            if let idx = feed.history.firstIndex(where: { $0.id == post.id }) {
+                feed.history[idx].replies.append(optimistic)
             }
         }
         Task {
@@ -803,29 +791,9 @@ final class Store: ObservableObject {
         }
     }
 
-    func resolveFeed(_ post: FeedPostInfo, note: String = "") {
-        feed.forYou.removeAll { $0.id == post.id }
-        syncLocalFeedCount()
+    func markFeedRead(_ post: FeedPostInfo) {
         Task {
-            _ = await Client.local.feedResolve(id: post.id, note: note)
-            await refreshFeed()
-        }
-    }
-
-    func dismissFeed(_ post: FeedPostInfo, lessLikeThis: Bool = false) {
-        feed.forYou.removeAll { $0.id == post.id }
-        syncLocalFeedCount()
-        Task {
-            _ = await Client.local.feedDismiss(id: post.id, lessLikeThis: lessLikeThis)
-            await refreshFeed()
-        }
-    }
-
-    func snoozeFeed(_ post: FeedPostInfo, minutes: Int = 60) {
-        feed.forYou.removeAll { $0.id == post.id }
-        syncLocalFeedCount()
-        Task {
-            _ = await Client.local.feedSnooze(id: post.id, minutes: minutes)
+            await Client.local.feedRead(id: post.id, replyIds: post.replies.map(\.id))
             await refreshFeed()
         }
     }

@@ -4,7 +4,7 @@
 // All policy decisions flow through GatePolicy.decideGate (proven with
 // gdp-wired in daemon/laws/gate.ts).
 
-import {claudeProceed, fabricMenu, openCodeMenu} from './permission-menus.ts'
+import {claudeHiddenLines, fabricMenu, openCodeMenu} from './permission-menus.ts'
 import {externalEffect, permissionGuardRules} from './gate-scope.ts'
 import {posix} from 'node:path'
 import {readReferencedScript, readSessionContext} from './context.ts'
@@ -633,7 +633,7 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
   const ls = lines(screen).map((l) => l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
   // A scrolled command tail cannot establish what would run. Keep the
   // visible context for review and identity, without an automatic Yes key.
-  if (claudeProceed(ls)?.clipped) {
+  if (claudeHiddenLines(ls.join('\n'))) {
     const end = ls.findLastIndex(row => row.trim() === 'Do you want to proceed?')
     return {isPermissionPrompt: true, inlineReject: false, isCodexAbort: false,
       tool: 'permission', command: ls.slice(Math.max(0, end - 40), end).join('\n').trim(), reason: '', truncated: true}

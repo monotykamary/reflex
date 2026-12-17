@@ -1026,7 +1026,7 @@ export class Daemon {
         // into the composer or a different question after this one closes.
         if (a.claudeScreen !== undefined)
           return await this.claudeChoice(a.pane, a.key, a.claudeScreen, true)
-            ? Js.done('pressed ' + a.key) : Js.fail(1, 'Claude menu changed or editor still focused')
+            ? Js.done('pressed ' + a.key) : Js.fail(1, 'Claude answer unconfirmed. Check the terminal before retrying.')
         if (a.expectedQuestion) {
           const live = await Term.readPane(at(c, a.pane), Term.bare(a.pane), 'visible', 0)
           const folderChoice = a.folderChoice
@@ -1111,7 +1111,9 @@ export class Daemon {
         // owns input. Only a live, focused menu can override that status.
         if (working && a.kind === 'agy' && r.ok && Core.arrowFolderAccess(screen, a.pane, a.kind))
           return {...a, status: 'blocked' as const, blockKind: 'question', screen}
-        if (r.ok && focusedPermission(a.kind, screen) &&
+        const draftPermission = a.kind === 'claude' && Core.claudeChoiceFocus(screen) === 'draft' &&
+          screen.includes('Do you want to proceed?')
+        if (r.ok && (focusedPermission(a.kind, screen) || draftPermission) &&
             analyzeScreenPrompt(screen, Core.options(screen, a.pane)).isPermissionPrompt)
           return {...a, status: 'blocked' as const, blockKind: 'permission', screen}
         return {...a, screen}
@@ -1919,6 +1921,10 @@ export class Daemon {
         })
         return ok(JSON.stringify(res))
       }
+      case '/api/feed/read': {
+        const ids = Js.asList(Js.get(body, 'replyIds')).map(Js.textOf)
+        return ok(JSON.stringify({ok: this.feed.markRead(t('id'), ids)}))
+      }
       case '/api/feed/resolve': {
         const post = this.feed.resolvePost(t('id'), orElse(t('by'), 'user'), t('note'))
         return ok(JSON.stringify(post ? {ok: true, post} : {ok: false, error: 'post not found'}))
@@ -2607,6 +2613,7 @@ const ENDPOINTS = new Set([
   '/api/feed/post',
   '/api/feed/open',
   '/api/feed/reply',
+  '/api/feed/read',
   '/api/feed/resolve',
   '/api/feed/dismiss',
   '/api/feed/snooze',

@@ -365,6 +365,20 @@ check(claudeDashed?.code == "S=/tmp/work; rm -rf $S/gate\ninstabox push lane $S/
       "claude dashed code: \(String(describing: claudeDashed?.code))")
 check(claudeDashed?.question == "Do you want to proceed?", "claude dashed question: \(String(describing: claudeDashed?.question))")
 
+let clippedClaude = """
+  trailing shell command
+  date
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+   1. Yes
+   2. No
+↑ 69 more lines
+ Send or clear your message to answer · ctrl+s to stash
+ ❯ 1
+"""
+let clippedAsk = Asks.fromScreen(makeItem([("1", "Yes"), ("2", "No")]), clippedClaude)
+check(clippedAsk?.header == "Command" && clippedAsk?.code == nil, "clipped Claude: \(String(describing: clippedAsk))")
+
 // 13. agy propagated subagent approval alert card: badge, unwrapped command, formatted hotkey choices
 let agySubagentApprovalScreen = """
 │ self needs approval for Bash

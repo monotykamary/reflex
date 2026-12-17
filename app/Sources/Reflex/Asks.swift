@@ -390,6 +390,12 @@ final class Asks: ObservableObject {
             return AskDetail(header: "Folder access", question: question ?? "Trust this folder?", code: path)
         }
         guard let anchor = optionsAnchor(rawLines, item: item) else { return nil }
+        if rawLines[..<anchor.start].last(where: { !stripBox($0).isEmpty }).map({ stripBox($0) }) == "Do you want to proceed?",
+           rawLines[anchor.start...].contains(where: {
+               stripBox($0).range(of: #"^↑\s*\d+ more lines?$"#, options: .regularExpression) != nil
+           }) {
+            return AskDetail(header: "Command", question: "Part of this command is hidden. Open terminal to review.")
+        }
         let sec = extractSection(rawLines, above: anchor.start)
         let sectionText = sec.lines.joined(separator: "\n")
         let isPerm = prompting(sectionText) || sec.ruleHeader != nil
@@ -758,7 +764,9 @@ final class Asks: ObservableObject {
                 while j >= 0, stripBox(rawLines[j]).isEmpty { j -= 1 }
                 if j >= 0 {
                     let cand = stripBox(rawLines[j])
-                    if isShortHeader(cand) { ruleHeader = cand }
+                    // An unmatched closing dash belongs to a scrolled command.
+                    // The preceding row is shell text, even if it is just "date".
+                    if !isDashedRule(t) && isShortHeader(cand) { ruleHeader = cand }
                 }
                 break
             }

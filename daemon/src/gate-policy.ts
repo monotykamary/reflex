@@ -219,3 +219,15 @@ export const agyReview = fun('AGY live permission recovery')
     }
   })
 export const reviewAgy = agyReview.compiled()
+
+// One decision per observed frame. After a digit we only observe, never retry.
+export const claudeAnswer = fun('Claude answer delivery')
+  .inputs({same: bool, clipped: bool, menu: bool, draft: bool, manual: bool, first: bool, sent: bool})
+  .returns(({same, clipped, menu, draft, manual, first, sent}) => {
+    const active = same.and(clipped.not()).and(sent.not())
+    return {
+      press: active.and(menu).and(draft.not()),
+      stash: active.and(manual).and(first).and(draft).and(menu.not()),
+    }
+  })
+export const decideClaudeAnswer = claudeAnswer.compiled()

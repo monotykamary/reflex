@@ -109,6 +109,7 @@ export type FeedPost = {
   userUrgency: FeedUrgency
   userReason: string
   userSeenAt?: number
+  userSeenReplies?: string[]
   snoozedUntil?: number
   resolvedAt?: number
   resolvedBy?: string
@@ -190,6 +191,14 @@ type ChildContact = {
   finished: boolean
   cancelled: boolean
   resumedPane?: string
+}
+
+// Reading is personal. A concurrently arriving reply must survive a stale click
+// or a sync from a peer with a faster clock.
+function isRead(p: FeedPost) {
+  if (p.userSeenAt === undefined) return false
+  const seen = new Set(p.userSeenReplies)
+  return p.replies.every(r => r.author === 'user' || seen.has(r.id))
 }
 
 // Retire only untouched machine-generated notices from older daemons.
@@ -1024,7 +1033,7 @@ export class FeedRuntime {
     for (const p of this.posts) {
       if (p.status !== 'open') continue
       if (p.snoozedUntil && p.snoozedUntil > now) continue
-      if (p.userUrgency === 'ignore') continue
+      if (p.userUrgency === 'ignore' || isRead(p)) continue
       open++
       if (p.userUrgency === 'urgent') urgent++
     }
@@ -1038,7 +1047,7 @@ export class FeedRuntime {
     const matchProj = (p: FeedPost) => !proj || p.project.toLowerCase() === proj
 
     const openForYou = this.posts
-      .filter((p) => p.status === 'open' && p.userUrgency !== 'ignore' && (!p.snoozedUntil || p.snoozedUntil <= now) && matchProj(p))
+      .filter((p) => p.status === 'open' && !isRead(p) && p.userUrgency !== 'ignore' && (!p.snoozedUntil || p.snoozedUntil <= now) && matchProj(p))
       .sort((a, b) => {
         const uDiff = (b.userUrgency === 'urgent' ? 1 : 0) - (a.userUrgency === 'urgent' ? 1 : 0)
         if (uDiff !== 0) return uDiff
@@ -1064,6 +1073,9 @@ export class FeedRuntime {
       forYou: openForYou.slice(0, limit),
       all: all.slice(0, limit),
       resolved: resolved.slice(0, Math.min(40, limit)),
+      history: this.posts.filter(p => matchProj(p) && (p.status !== 'open' || isRead(p)))
+        .sort((a, b) => (b.resolvedAt ?? b.userSeenAt ?? b.updatedAt) - (a.resolvedAt ?? a.userSeenAt ?? a.updatedAt))
+        .slice(0, limit),
     }
   }
 
@@ -2057,6 +2069,19 @@ export class FeedRuntime {
     }
   }
 
+  markRead(id: string, replyIds: readonly string[]): boolean {
+    const post = this.findPost(id)
+    if (!post || post.status !== 'open') return false
+    const visible = new Set(replyIds)
+    if (post.replies.some(r => r.author !== 'user' && !visible.has(r.id))) return false
+    if (!isRead(post)) {
+      post.userSeenAt = this.now()
+      post.userSeenReplies = post.replies.filter(r => r.author !== 'user').map(r => r.id)
+      this.bumpRev()
+    }
+    return true
+  }
+
   resolvePost(id: string, by: string, note = ''): FeedPost | undefined {
     const post = this.findPost(id)
     if (!post) return undefined
@@ -2807,7 +2832,7 @@ export class FeedRuntime {
 
   exportSyncPosts(limit = MAX_SYNC_POSTS): FeedPost[] {
     return [...this.posts]
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .sort((a, b) => Math.max(b.updatedAt, b.userSeenAt ?? 0) - Math.max(a.updatedAt, a.userSeenAt ?? 0))
       .slice(0, limit)
       .map((p) => ({...p, originHost: p.originHost || this.selfHost}))
   }
@@ -3017,6 +3042,18 @@ export class FeedRuntime {
         local.resumedAt = remote.resumedAt
         local.updatedAt = Math.max(local.updatedAt, remote.updatedAt)
         changed = true
+      }
+
+      // Merge acknowledgments independently of the shared task lifecycle.
+      if (remote.userSeenAt !== undefined) {
+        const ids = new Set(local.userSeenReplies)
+        for (const id of remote.userSeenReplies ?? []) ids.add(id)
+        if (local.userSeenAt === undefined || remote.userSeenAt > local.userSeenAt || ids.size > (local.userSeenReplies?.length ?? 0)) {
+          local.userSeenAt = Math.max(local.userSeenAt ?? 0, remote.userSeenAt)
+          local.userSeenReplies = [...ids]
+          changed = true
+          updated++
+        }
       }
 
       // Snooze LWW while open

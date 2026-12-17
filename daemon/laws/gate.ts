@@ -353,7 +353,27 @@ const audit = auditFun()
 const reminderLaw = (f: typeof audit) => f.law('every uncovered reminder gets a record',
   ({reminder, covered}) => [reminder, covered.not()], ({record}) => record)
 
+const answer = GP.claudeAnswer
+const noDraftDigit = (f: typeof answer) => f.law('A draft cannot receive a digit', i => [i.draft], o => o.press.not())
+const once = (f: typeof answer) => f.law('After dispatch no more keys are sent', i => [i.sent], o => o.press.or(o.stash).not())
+const bound = (f: typeof answer) => f.law('Changed or clipped commands receive no keys',
+  i => [i.same.not().or(i.clipped)], o => o.press.or(o.stash).not())
 export const entries: Entry[] = [
+  {
+    area: 'Claude answer delivery',
+    decisions: [noDraftDigit(answer), once(answer), bound(answer),
+      answer.law('Only a focused menu accepts digits', i => [i.menu.not()], o => o.press.not()),
+      answer.law('Only manual answers may stash once on the first draft frame',
+        i => [i.manual.and(i.first).and(i.draft).and(i.menu.not()).not()], o => o.stash.not()),
+      answer.law('A matching focused complete menu accepts the first digit',
+        i => [i.same, i.menu, i.draft.not(), i.clipped.not(), i.sent.not()], o => o.press)],
+    broken: [
+      {what: 'typing through draft focus', decision: noDraftDigit(answer.returns(i => ({press: i.same, stash: i.draft})))},
+      {what: 'resending during verification', decision: once(answer.returns(i => ({press: i.menu, stash: i.draft})))},
+      {what: 'ignoring clipping', decision: bound(answer.returns(i => ({press: i.same.and(i.menu), stash: i.same.and(i.draft)})))},
+    ],
+    held: [{against: 'compiled Claude answer delivery', run: () => answer.compare(GP.decideClaudeAnswer), exhaustive: true}],
+  },
   {
     area: 'permission gate',
     decisions: [

@@ -8,7 +8,7 @@ import * as Core from '../src/core.ts'
 import * as Ix from '../src/folders.ts'
 import * as Herdr from '../src/herdr.ts'
 import type {Agent, Folder, Opt} from '../src/model.ts'
-import {actionJson} from '../src/model.ts'
+import {actionJson, emptyState} from '../src/model.ts'
 import * as P from '../src/past.ts'
 import * as R from '../src/route.ts'
 
@@ -301,4 +301,19 @@ test('harness: earlier sessions of one harness, on one machine', () => {
     'codex: ' + ids(P.harness('codex', xs)),
   ]
   expect(out.map((l) => l + '\n').join('')).toBe(golden('harness'))
+})
+
+test('Claude clipped card is terminal-only with either menu or draft focus', () => {
+  const menu = 'continued command\ndate\n╌╌╌╌\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don’t ask again for: cat *\n  3. Auto\n  4. No'
+  const draft = menu.replace('❯ ', '  ') + '\n↑ 69 more lines\nSend or clear your message to answer · ctrl+s to stash\n────\n❯ 1\n────\nmanual mode on'
+  const poll = (screen: string, s = emptyState(0)) => Core.step(s, {m: 'polled', ok: true, agents: [{
+    kind: 'claude', status: 'blocked', screen, pane: 'p', seq: 1, cwd: '/', title: '', session: 's', parent: '', profile: '', name: '',
+  }]}).state
+  const pending = poll(draft)
+  expect(pending.inbox[0]).toMatchObject({opts: [], body: 'Command · 69 lines hidden. Draft focused. Open terminal to review.'})
+  const clipped = poll(menu + '\n↑ 69 more lines\nEsc to cancel', pending)
+  expect(clipped.inbox[0]).toMatchObject({opts: [], body: 'Command · 69 lines hidden. Open terminal to review.'})
+  const full = poll(menu, clipped)
+  expect(full.inbox[0]?.opts[0]?.action).toMatchObject({claudeScreen: menu})
+  expect(poll(menu.replace('date','other'), full).inbox[0]?.id).not.toBe(full.inbox[0]?.id)
 })

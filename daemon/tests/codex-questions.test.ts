@@ -216,7 +216,12 @@ test('read visible working panes and recheck the question before sending a digit
     const [prompt] = await daemon.screens([liveClaude], [liveClaude])
     expect(prompt).toMatchObject({status: 'blocked', blockKind: 'permission'})
     const ask = poll(emptyState(0), prompt!).inbox[0]!
-    expect(ask.opts.map(o => o.key)).toEqual(['1', '2', '3'])
+    expect(ask.opts).toEqual([])
+    expect(ask.body).toContain('508 lines hidden')
+    visible = proceed.replace('❯ 1.', '  1.').replace(/ tab to amend.*/, ' Send or clear your message to answer · ctrl+s to stash\n❯ 1')
+    const [draft] = await daemon.screens([liveClaude], [prompt!])
+    expect(draft?.status).toBe('blocked')
+    expect(poll(emptyState(0), draft!).inbox[0]?.body).toContain('Draft focused')
     for (const stale of [proceed + '\n❯ draft', proceed.replace('❯ 1.', '  1.'), proceed.replace('esc to cancel', '')]) {
       visible = stale
       expect((await daemon.screens([liveClaude], [prompt!]))[0]?.status).toBe('working')

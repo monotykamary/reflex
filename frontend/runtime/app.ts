@@ -982,7 +982,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const res = await api('/api/feed?scope=user&limit=80&includeAll=0')
       if (request !== feedRequest) return
       if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.posts))) {
-        feedData = res
+        feedData = {...res, resolved: res.history ?? res.resolved}
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
     } catch {}
@@ -1271,46 +1271,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  async function resolveFeedPost(postId) {
-    applyLocalPostStatus(postId, 'resolved')
-    render(true)
+  async function markFeedRead(postId) {
+    const post = findFeedPostById(postId)
+    if (!post) return
     try {
-      await api('/api/feed/resolve', {id: postId, by: 'user'})
-      toast('Marked resolved')
-      await refreshFeed(true)
-      render(true)
+      const res = await api('/api/feed/read', {id: postId, replyIds: (post.replies || []).map(r => r.id)})
+      if (!res.ok) toast('Post changed. Review the latest replies.', {bad: true})
     } catch {
-      toast('Could not resolve post', {bad: true})
-      void refreshFeed(true)
+      toast('Could not mark post as read', {bad: true})
     }
-  }
-
-  async function snoozeFeedPost(postId, minutes = 60) {
-    applyLocalPostStatus(postId, 'snoozed')
+    await refreshFeed(true)
     render(true)
-    try {
-      await api('/api/feed/snooze', {id: postId, minutes})
-      toast(`Snoozed for ${minutes}m`)
-      await refreshFeed(true)
-      render(true)
-    } catch {
-      toast('Could not snooze post', {bad: true})
-      void refreshFeed(true)
-    }
-  }
-
-  async function dismissFeedPost(postId, lessLikeThis = false) {
-    applyLocalPostStatus(postId, 'dismissed')
-    render(true)
-    try {
-      await api('/api/feed/dismiss', {id: postId, lessLikeThis})
-      toast(lessLikeThis ? 'Dismissed — showing less like this' : 'Dismissed')
-      await refreshFeed(true)
-      render(true)
-    } catch {
-      toast('Could not dismiss post', {bad: true})
-      void refreshFeed(true)
-    }
   }
 
   // ---------- Media Lightbox (Pinch-to-Zoom, Double-Tap Zoom, Pan & Wheel Zoom) ----------
@@ -2590,8 +2561,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     resume: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
     reply: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
     check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
-    clock: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`,
-    thumbsDown: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>`,
     dismiss: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
     soundOn: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
     soundOff: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
@@ -2789,22 +2758,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
       <span class="reel-rlabel">${replies.length ? String(replies.length) : 'Reply'}</span>
     </button>`)
-    if (isOpen) {
-      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-resolve="${esc(post.id)}" title="Mark resolved" aria-label="Mark resolved">
+    if (isOpen && feedSubTab === 'forYou') {
+      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-read="${esc(post.id)}" title="Mark as read" aria-label="Mark as read">
         <span class="reel-ricon">${REEL_ICONS.check}</span>
-        <span class="reel-rlabel">Done</span>
-      </button>`)
-      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-snooze="${esc(post.id)}" title="Snooze 1 hour" aria-label="Snooze 1 hour">
-        <span class="reel-ricon">${REEL_ICONS.clock}</span>
-        <span class="reel-rlabel">Snooze</span>
-      </button>`)
-      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-less="${esc(post.id)}" title="Less like this" aria-label="Less like this">
-        <span class="reel-ricon">${REEL_ICONS.thumbsDown}</span>
-        <span class="reel-rlabel">Less</span>
-      </button>`)
-      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-dismiss="${esc(post.id)}" title="Dismiss" aria-label="Dismiss">
-        <span class="reel-ricon">${REEL_ICONS.dismiss}</span>
-        <span class="reel-rlabel">Skip</span>
+        <span class="reel-rlabel">Read</span>
       </button>`)
     }
 
@@ -3127,7 +3084,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
       <div class="reel-tabs" role="tablist">
         <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
-        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">Resolved${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
+        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">History${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
       </div>
     </div>
     <div class="reel-top-actions">
@@ -6185,24 +6142,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       void replyToFeedPost(id, label, key)
       return
     }
-    const fRes = target.closest<HTMLElement>('[data-feed-resolve]')
-    if (fRes) {
-      void resolveFeedPost(fRes.dataset.feedResolve)
-      return
-    }
-    const fSnz = target.closest<HTMLElement>('[data-feed-snooze]')
-    if (fSnz) {
-      void snoozeFeedPost(fSnz.dataset.feedSnooze, 60)
-      return
-    }
-    const fLess = target.closest<HTMLElement>('[data-feed-less]')
-    if (fLess) {
-      void dismissFeedPost(fLess.dataset.feedLess, true)
-      return
-    }
-    const fDis = target.closest<HTMLElement>('[data-feed-dismiss]')
-    if (fDis) {
-      void dismissFeedPost(fDis.dataset.feedDismiss, false)
+    const read = target.closest<HTMLElement>('[data-feed-read]')
+    if (read) {
+      void markFeedRead(read.dataset.feedRead)
       return
     }
 

@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 
 enum InboxTab: String, CaseIterable, Identifiable {
     case forYou = "For You"
-    case resolved = "Resolved"
+    case resolved = "History"
     var id: String { rawValue }
 }
 
@@ -126,7 +126,7 @@ struct InboxView: View {
     private var visibleFeedPosts: [FeedPostInfo] {
         switch model.tab {
         case .forYou: return store.feed.forYou
-        case .resolved: return store.feed.resolved
+        case .resolved: return store.feed.history
         }
     }
 
@@ -314,9 +314,7 @@ struct InboxView: View {
                         onResult: onResult
                     )
                 },
-                onResolve: { store.resolveFeed(post) },
-                onSnooze: { store.snoozeFeed(post, minutes: 60) },
-                onDismiss: { less in store.dismissFeed(post, lessLikeThis: less) },
+                onRead: { store.markFeedRead(post) },
                 onOpen: { onError in
                     Task {
                         if let err = await store.openFeedAuthor(post, openPane: openPane) {
@@ -340,7 +338,7 @@ struct InboxView: View {
                     let count: Int = {
                         switch t {
                         case .forYou: return liveAsks.count + store.feed.forYou.count
-                        case .resolved: return store.feed.resolved.count
+                        case .resolved: return store.feed.history.count
                         }
                     }()
                     Button {
@@ -481,12 +479,12 @@ struct InboxView: View {
                 Image(systemName: model.tab == .resolved ? "tray" : "checkmark.circle")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Tone.done)
-                Text(model.tab == .forYou ? "All clear" : "Nothing resolved yet")
+                Text(model.tab == .forYou ? "All clear" : "No history yet")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(model.tab == .forYou
                      ? "Nothing needs you right now. Agents can post decisions, images, video, or audio via `reflex post`."
-                     : "Resolved posts from your sessions appear here.")
+                     : "Read and closed posts appear here.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -582,8 +580,8 @@ struct InboxView: View {
         case "e":
             if case .live(let item) = currentReel {
                 store.dismiss([item.id])
-            } else if case .post(let post) = currentReel, post.status == "open" {
-                store.dismissFeed(post, lessLikeThis: false)
+            } else if case .post(let post) = currentReel, post.status == "open", model.tab == .forYou {
+                store.markFeedRead(post)
             }
         case let d where d.count == 1 && "123456789".contains(d):
             if case .live(let item) = currentReel, item.options.contains(where: { $0.key == d }) {
@@ -642,9 +640,7 @@ private struct FeedReelCard: View {
     let isActive: Bool
     var replyFocus: FocusState<String?>.Binding
     let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
-    let onResolve: () -> Void
-    let onSnooze: () -> Void
-    let onDismiss: (Bool) -> Void
+    let onRead: () -> Void
     let onOpen: (@escaping (String) -> Void) -> Void
 
     @ObservedObject private var store = Store.shared
@@ -978,11 +974,8 @@ private struct FeedReelCard: View {
                     inbox.commentsOpenPostId = showComments ? nil : post.id
                 }
             }
-            if post.status == "open" {
-                railButton(symbol: "checkmark", label: "Done", tip: "Mark resolved", action: onResolve)
-                railButton(symbol: "clock", label: "Snooze", tip: "Snooze 1 hour", action: onSnooze)
-                railButton(symbol: "hand.thumbsdown", label: "Less", tip: "Less like this") { onDismiss(true) }
-                railButton(symbol: "xmark", label: "Skip", tip: "Dismiss") { onDismiss(false) }
+            if post.status == "open" && inbox.tab == .forYou {
+                railButton(symbol: "checkmark", label: "Read", tip: "Mark as read (E)", action: onRead)
             }
         }
     }

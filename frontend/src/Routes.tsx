@@ -150,7 +150,7 @@ function Reel({item, retire}: {item: ReelState; retire: FeedState['retire']}) {
 }
 const emptyMessages = {
   loading: ['Loading your feed…', 'Fetching decisions, reviews, and media from your agents.'],
-  resolved: ['No resolved items yet', 'Answered decisions and completed reviews show up here.'],
+  resolved: ['No history yet', 'Read and closed posts show up here.'],
   'caught-up': [
     'All caught up',
     'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.',

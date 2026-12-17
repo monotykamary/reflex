@@ -294,6 +294,36 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.exportSyncPosts().map(p => p.body)).toEqual([body])
   })
 
+  test('Read syncs separately from resolution and a new reply survives stale reads', async () => {
+    const home = mkTmp()
+    const opts = {home, data: home, selfHost: 'air', agents: () => [mkAgent({pane: 't1'})],
+      callDecision: async () => '', prompt: async () => true, enableDecisionModel: false}
+    const rt = new FeedRuntime(opts)
+    const peer = new FeedRuntime({...opts, data: mkTmp(), selfHost: 'mini', agents: () => []})
+    runtimes.push(rt, peer)
+    const post = await rt.createPost({title: 'Review', body: 'Check this', kind: 'decision', authorPane: 't1', mentions: ['user']})
+    const before = rt.userFeedSnapshot()
+    expect(before.forYou).toHaveLength(1)
+    const prefs = JSON.stringify(before.prefs)
+    peer.mergeRemoteSync({fromHost: 'air', posts: structuredClone(rt.exportSyncPosts())})
+    expect(rt.markRead(post.id, [])).toBe(true)
+    const read = rt.userFeedSnapshot()
+    expect(read).toMatchObject({open: 0, urgent: 0, resolved: [], forYou: [], history: [{id: post.id, status: 'open'}]})
+    expect(JSON.stringify(read.prefs)).toBe(prefs)
+    expect(rt.markRead(post.id, [])).toBe(true)
+    expect(rt.summary().rev).toBe(read.rev)
+    const old = structuredClone(rt.exportSyncPosts())
+    peer.mergeRemoteSync({fromHost: 'air', posts: old})
+    expect(peer.summary().open).toBe(0)
+    const reply = await rt.replyToPost(post.id, {author: 't2', body: 'New detail', resolve: false, via: 'agent'})
+    expect(reply.ok).toBe(true)
+    rt.mergeRemoteSync({fromHost: 'mini', posts: peer.exportSyncPosts()})
+    expect(rt.markRead(post.id, [])).toBe(false)
+    expect(rt.userFeedSnapshot().forYou).toHaveLength(1)
+    expect(rt.markRead(post.id, post.replies.map(r => r.id))).toBe(true)
+    expect(rt.summary().open).toBe(0)
+  })
+
   test('after restart a late session repairs only the matching Codex card and syncs its Markdown', async () => {
     const home = mkTmp()
     const dir = join(home, '.codex', 'sessions')

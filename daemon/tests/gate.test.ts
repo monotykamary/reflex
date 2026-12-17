@@ -1922,14 +1922,26 @@ test('Claude answers require the original focused menu and never type through a 
   expect(await run(true, menu.replace('ls /tmp', 'ls /home'))).toBe(false)
   expect(await run(true, menu.replace('❯ ', '  '))).toBe(false)
   expect(sent).toEqual([])
-  expect(await run(true, draft, draft, menu)).toBe(true)
+  expect(await run(true, draft, draft, menu, menu, 'working')).toBe(true)
   expect(sent).toEqual(['ctrl-s', '1'])
   expect(await run(true, draft)).toBe(false)
   expect(sent).toEqual(['ctrl-s', '1', 'ctrl-s'])
+  sent.length = 0
+  expect(await run(true, menu, draft)).toBe(false)
+  expect(sent).toEqual([])
+  expect(await run(true, menu, menu, draft)).toBe(false)
+  expect(sent).toEqual(['1'])
+  sent.length = 0
+  expect(await run(true, ...Array(12).fill(menu))).toBe(false)
+  expect(sent).toEqual(['1'])
+  sent.length = 0
+  const clipped = menu + '\n↑ 69 more lines\nEsc to cancel'
+  expect(await run(true, clipped)).toBe(false)
+  expect(sent).toEqual([])
   const tall = draft.replace('Bash command', 'continued command').replace('❯ 111', '❯ 111\n' + '─'.repeat(80))
   const active = menu.replace('Bash command', 'continued command')
   const confirm = (next: string) => deliverClaudeChoice('p', '1', tall, true,
-    async () => next, async () => true, async () => {})
+    async () => next, async () => {next = 'working'; return true}, async () => {})
   expect(await confirm(active)).toBe(true)
   expect(await confirm(active.replace('/tmp', '/other'))).toBe(false)
 })

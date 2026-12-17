@@ -2498,12 +2498,12 @@ describe('web client runtime boot smoke tests', () => {
 
     const app1 = await bootInstance()
 
-    // 1. Before entering Resolved, the header omits All even when an older server sends it
+    // 1. Before entering History, the header omits All even when an older server sends it
     expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('For You <span class="cnt">1</span>')
     expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).not.toContain('data-feed-subtab="all"')
-    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('Resolved <span class="cnt">3</span>')
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('History <span class="cnt">3</span>')
 
-    // 2. Switch to Resolved and scroll down to p_res2 (2/3, offsetTop 844)
+    // 2. Switch to History and scroll down to p_res2 (2/3, offsetTop 844)
     const clickTarget = (sel: string, dataset: Record<string, string>) => {
       const el: any = {dataset, closest: (q: string) => (q === sel ? el : null)}
       return el
@@ -2521,7 +2521,7 @@ describe('web client runtime boot smoke tests', () => {
     app1.fireIo([{target: app1.resReels[1], isIntersecting: true, intersectionRatio: 0.95}])
     expect(app1.posEl.textContent).toBe('2/3')
 
-    // 3. Exit For You (Back -> Agents) and come back to For You -> restores Resolved @ p_res2!
+    // 3. Exit For You (Back -> Agents) and come back to For You -> restores History @ p_res2!
     await click(app1.docListeners, clickTarget('[data-feed-back]', {feedBack: ''}))
     await click(app1.docListeners, clickTarget('[data-tab]', {tab: 'feed'}))
 
@@ -2537,12 +2537,12 @@ describe('web client runtime boot smoke tests', () => {
     app1.fireIo([{target: app1.resReels[2], isIntersecting: true, intersectionRatio: 0.95}])
     expect(app1.posEl.textContent).toBe('3/3')
 
-    // 5. Cold reload (new VM reusing localStorage) boots straight back into Resolved @ p_res3!
+    // 5. Cold reload (new VM reusing localStorage) boots straight back into History @ p_res3!
     const app2 = await bootInstance()
     expect(app2.trackEl.scrollTop).toBe(1688)
     expect(app2.posEl.textContent).toBe('3/3')
 
-    // 6. Tapping/double-clicking the already-active Resolved sub-tab pill scrolls cleanly back to top (1/3)
+    // 6. Tapping/double-clicking the already-active History sub-tab pill scrolls cleanly back to top (1/3)
     //    and ignores intermediate IntersectionObserver ticks during the smooth scroll animation
     await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
     expect(app2.trackEl.scrollTop).toBe(0)

@@ -3,7 +3,7 @@
 // (the undo window, exactly-once dispatch, inbox transitions) is a plain
 // function that laws/ states facts about and proves.
 
-import {fabricMenu, openCodeMenu} from './permission-menus.ts'
+import {claudeHiddenLines, fabricMenu, openCodeMenu} from './permission-menus.ts'
 import * as Js from './js.ts'
 import type {Action, Agent, Dispatch, Item, Msg, Opt, Out, Receipt, Reply, Sort, State, Status} from './model.ts'
 import {dispatchJson, stateJson} from './model.ts'
@@ -485,7 +485,9 @@ function sameAsk(p: Agent, cur: Agent): boolean {
   const now = optsSig(options(cur.screen, ''))
   if (cur.kind === 'claude' && now && was === now && cur.screen.includes('Do you want to proceed?')) {
     const prompt = (s: string) => s.slice(0, s.lastIndexOf('Do you want to proceed?')).split(/Bash command/).at(-1)!.trim()
-    return prompt(p.screen) === prompt(cur.screen)
+    return prompt(p.screen) === prompt(cur.screen) &&
+      claudeHiddenLines(p.screen) === claudeHiddenLines(cur.screen) &&
+      claudeChoiceFocus(p.screen) === claudeChoiceFocus(cur.screen)
   }
   return was === now || isEmpty(now)
 }
@@ -511,8 +513,20 @@ export function baseName(path: string): string {
 const agentLabel = (kind: string, cwd: string) => kind + ' · ' + baseName(cwd)
 
 function itemFor(c: Change, id: number, now: number, a: Agent): Item | undefined {
-  if (c === 'blocked')
-    return {id, kind: 'ask', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'needs you', body: tailLines(a.screen, 24), opts: options(a.screen, a.pane), at: now}
+  if (c === 'blocked') {
+    const item = {id, kind: 'ask' as const, pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'needs you', at: now}
+    const opts = options(a.screen, a.pane)
+    const body = tailLines(a.screen, 24)
+    if (a.kind !== 'claude') return {...item, body, opts}
+    const hidden = claudeHiddenLines(a.screen)
+    const draft = claudeChoiceFocus(a.screen) === 'draft'
+    if (hidden) return {...item, opts: [], body:
+      `Command · ${hidden} lines hidden. ${draft ? 'Draft focused. ' : ''}Open terminal to review.`}
+    // Capture the frame that created this item, before any click or undo delay.
+    for (const o of opts) if (o.action.type === 'press' && /^[1-9]$/.test(o.action.key))
+      o.action = {...o.action, claudeScreen: a.screen}
+    return {...item, body: draft ? body + '\nDraft focused · answering will stash it' : body, opts}
+  }
   if (c === 'finished')
     return {id, kind: 'ready', pane: a.pane, agent: agentLabel(a.kind, a.cwd), title: 'finished', body: tailLines(a.screen, 10), opts: [], at: now}
   return undefined
@@ -604,7 +618,7 @@ function onAnswer(s: State, id: number, key: string): Out {
   if (!o) return {state: s, run: [], reply: errReply('no such option')}
   const agent = findAgent(s.agents, i.pane)
   if (agent?.kind === 'claude' && o.action.type === 'press' && /^[1-9]$/.test(o.action.key) && !o.action.expectedQuestion)
-    return enqueue(s, {...o.action, claudeScreen: agent.screen}, optLabel(i, o), i.id)
+    return enqueue(s, {...o.action, claudeScreen: o.action.claudeScreen ?? agent.screen}, optLabel(i, o), i.id)
   return enqueue(s, o.action, optLabel(i, o), i.id)
 }
 

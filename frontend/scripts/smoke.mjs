@@ -45,6 +45,7 @@ try {
     second = post('second', 'audio'),
     third = post('third')
   let posts = []
+  let history = []
   const publish = (next) => {
     posts = next
     state.feed.rev++
@@ -98,6 +99,14 @@ try {
             },
           },
         })
+      if (path === '/api/feed/read') {
+        const {id, replyIds} = route.request().postDataJSON()
+        assert.deepEqual(replyIds, [])
+        history = posts.filter(p => p.id === id)
+        posts = posts.filter(p => p.id !== id)
+        state.feed.rev++
+        return route.fulfill({json: {ok: true}})
+      }
       if (path === '/api/feed')
         return route.fulfill({
           json: {
@@ -106,6 +115,7 @@ try {
             forYou: posts,
             all: posts.length ? posts : [first, second],
             resolved: [],
+            history,
             open: 2,
           },
         })
@@ -161,12 +171,23 @@ try {
     [390, 844],
   ]) {
     await page.setViewportSize({width, height})
+    await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
     await checkEmptyFeed('All caught up')
   }
   await page.locator('[data-feed-subtab="resolved"]').click()
-  await checkEmptyFeed('No resolved items yet')
+  await checkEmptyFeed('No history yet')
   await page.locator('[data-feed-subtab="forYou"]').click()
   await checkEmptyFeed('All caught up')
+  publish([post('read-test')])
+  await page.locator('[data-feed-read="read-test"]').waitFor()
+  assert.equal(await page.locator('[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
+  await page.locator('[data-feed-read="read-test"]').click()
+  await checkEmptyFeed('All caught up')
+  await page.locator('[data-feed-subtab="resolved"]').click()
+  await page.locator('[data-reel-id="read-test"]').waitFor()
+  assert.equal(await page.locator('[data-feed-read]').count(), 0)
+  await page.locator('[data-feed-subtab="forYou"]').click()
+  history = []
   publish([first, second])
   const active = (id) =>
     page.waitForFunction(
