@@ -114,7 +114,6 @@ struct Client {
         body: String,
         choiceKey: String? = nil,
         images: [String] = [],
-        imagesOnTarget: Bool = false,
         resolve: Bool = true,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
@@ -125,7 +124,6 @@ struct Client {
         if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
         if !images.isEmpty {
             payload["images"] = images
-            if imagesOnTarget { payload["imagesOnTarget"] = true }
         }
         if let mediaPath, !mediaPath.isEmpty { payload["mediaPath"] = mediaPath }
         if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
@@ -752,7 +750,6 @@ final class Store: ObservableObject {
         text: String,
         choiceKey: String? = nil,
         images: [String] = [],
-        imagesOnTarget: Bool = false,
         resolve: Bool = true,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
@@ -760,10 +757,10 @@ final class Store: ObservableObject {
         mediaCount: Int? = nil,
         onResult: ((FeedReplyResponse?) -> Void)? = nil
     ) {
-        if resolve {
+        if resolve && images.isEmpty {
             feed.forYou.removeAll { $0.id == post.id }
             syncLocalFeedCount()
-        } else {
+        } else if images.isEmpty {
             let nowMs = Int(Date().timeIntervalSince1970 * 1000)
             let optimistic = FeedReplyInfo(
                 id: "r_local_\(nowMs)_\(post.replies.count + 1)",
@@ -792,7 +789,6 @@ final class Store: ObservableObject {
                 body: text,
                 choiceKey: choiceKey,
                 images: images,
-                imagesOnTarget: imagesOnTarget,
                 resolve: resolve,
                 mediaPath: mediaPath,
                 mediaDisplayPath: mediaDisplayPath,

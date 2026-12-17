@@ -1195,9 +1195,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         : Boolean(choiceKey) || (isPostOpen && visuals.length === 0 && !inSheet)
 
     feedSending.add(postId)
-    delete feedDrafts[dKey]
-    delete feedDrafts[postId]
-    delete feedAttachments[dKey]
     render(true)
     try {
       const res = await api('/api/feed/reply', {
@@ -1213,6 +1210,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         resolve: shouldResolve,
       })
       feedSending.delete(postId)
+      if (res?.ok && !choiceKey) {
+        delete feedDrafts[dKey]
+        delete feedDrafts[postId]
+        delete feedAttachments[dKey]
+      }
       if (!res?.ok) {
         toast(res?.error || 'Could not send reply', {bad: true})
       } else if (shouldResolve) {

@@ -300,13 +300,12 @@ struct InboxView: View {
                 now: nowMs,
                 isActive: isActive,
                 replyFocus: $replyFocusedPostId,
-                onReply: { text, key, images, imagesOnTarget, resolve, media, mediaIndex, mediaCount, onResult in
+                onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, onResult in
                     store.replyFeed(
                         post: post,
                         text: text,
                         choiceKey: key,
                         images: images,
-                        imagesOnTarget: imagesOnTarget,
                         resolve: resolve,
                         mediaPath: media?.path,
                         mediaDisplayPath: media?.displayPath,
@@ -642,7 +641,7 @@ private struct FeedReelCard: View {
     let now: Int
     let isActive: Bool
     var replyFocus: FocusState<String?>.Binding
-    let onReply: (String, String?, [String], Bool, Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
+    let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
     let onResolve: () -> Void
     let onSnooze: () -> Void
     let onDismiss: (Bool) -> Void
@@ -1238,7 +1237,7 @@ private struct FeedReelCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(post.options) { opt in
                     Button {
-                        onReply(opt.label, opt.key, [], false, true, nil, nil, nil) { _ in }
+                        onReply(opt.label, opt.key, [], true, nil, nil, nil) { _ in }
                     } label: {
                         HStack(spacing: 9) {
                             Text(opt.key)
@@ -1983,70 +1982,35 @@ private struct FeedReelCard: View {
         let shortName = activeShortName
         let multi = post.visualMedia.count > 1
 
-        slideDrafts[key] = ""
-        slideAttachments[key] = nil
-        if resolveNow || !showComments {
-            replyFocus.wrappedValue = nil
-        }
-
-        let willResume = !isAuthorLive && canResumeAuthor
-        let finish: ([String], Bool) -> Void = { paths, onTarget in
-            let imgNote = paths.isEmpty ? "" : (paths.count == 1 ? " (+1 image)" : " (+\(paths.count) images)")
-            if !resolveNow {
-                if willResume {
-                    sentBannerTask?.cancel()
-                    withAnimation(Motion.micro) {
-                        sentBanner = "Resuming \(post.authorName) & sending…"
-                    }
-                } else {
-                    let label = media != nil
-                        ? "Sent on \(multi ? "\(idx1 ?? 1)/\(total ?? 1) · " : "")\(shortName)\(imgNote)"
-                        : "Reply sent\(imgNote)"
-                    showBanner(label)
-                }
-            }
-            onReply(t, nil, paths, onTarget, resolveNow, media, idx1, total) { res in
-                guard !resolveNow else { return }
-                if let res, !res.ok {
-                    showBanner(res.error ?? "Could not send reply")
-                } else if res?.resumed == true {
-                    let label = media != nil
-                        ? "Resumed & sent on \(multi ? "\(idx1 ?? 1)/\(total ?? 1) · " : "")\(shortName)\(imgNote)"
-                        : "Resumed \(post.authorName) & sent\(imgNote)"
-                    showBanner(label)
-                } else if willResume {
-                    let label = media != nil
-                        ? "Sent on \(multi ? "\(idx1 ?? 1)/\(total ?? 1) · " : "")\(shortName)\(imgNote)"
-                        : "Reply sent\(imgNote)"
-                    showBanner(label)
-                }
-            }
-        }
-
-        if !attached.isEmpty && !post.machine.isEmpty {
-            let urls = attached.map(\.url)
-            let machine = post.machine
+        let paths = attached.map(\.url.path)
+        let imgNote = paths.isEmpty ? "" : (paths.count == 1 ? " (+1 image)" : " (+\(paths.count) images)")
+        if paths.isEmpty {
+            slideDrafts[key] = ""
+        } else {
             copyingImages = true
-            sentBannerTask?.cancel()
-            withAnimation(Motion.micro) {
-                sentBanner = "Sending \(urls.count == 1 ? "image" : "\(urls.count) images") to \(machine)…"
-            }
-            Task {
-                let copied = (try? await Attachments.copy(urls, to: machine))
-                await MainActor.run {
-                    copyingImages = false
-                    if let copied, !copied.isEmpty {
-                        finish(copied, true)
-                    } else {
-                        // Fall back to local paths (daemon will also retry copy over hc).
-                        finish(urls.map(\.path), false)
-                    }
-                }
-            }
-            return
+        }
+        if resolveNow || !showComments { replyFocus.wrappedValue = nil }
+        if !isAuthorLive && canResumeAuthor {
+            showBanner("Resuming \(post.authorName) & sending…")
         }
 
-        finish(attached.map(\.url.path), true)
+        onReply(t, nil, paths, resolveNow, media, idx1, total) { res in
+            copyingImages = false
+            guard let res, res.ok else {
+                showBanner(res?.error ?? "Could not confirm reply. Check the thread before retrying.")
+                return
+            }
+            if !paths.isEmpty {
+                slideDrafts[key] = ""
+                slideAttachments[key] = nil
+            }
+            guard !resolveNow else { return }
+            let action = res.resumed == true ? "Resumed & sent" : "Sent"
+            let label = media != nil
+                ? "\(action) on \(multi ? "\(idx1 ?? 1)/\(total ?? 1) · " : "")\(shortName)\(imgNote)"
+                : "\(res.resumed == true ? "Resumed \(post.authorName) & sent" : "Reply sent")\(imgNote)"
+            showBanner(label)
+        }
     }
 
     private func replyStoryLabel(_ r: FeedReplyInfo) -> String? {

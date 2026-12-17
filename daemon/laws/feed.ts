@@ -4,6 +4,7 @@
 // the production code in daemon/src/feed-policy.ts.
 
 import {bool, fun, max, min, nat, oneOf, rule, when} from 'gdp-wired'
+import {imageBatch} from '../src/feed-images.ts'
 import * as FP from '../src/feed-policy.ts'
 import type {AgentDeliveryOp, ExplicitTarget, FeedKind, FeedPostStatus, FeedUrgency} from '../src/feed-policy.ts'
 import type {Entry} from './kit.ts'
@@ -618,7 +619,25 @@ const directReplyHeld = () =>
 
 void max
 
+const fallback = fun('silent local fallback')
+  .inputs({requested: nat, verified: nat, sameTarget: bool})
+  .returns(({sameTarget}) => ({send: sameTarget}))
+const complete = (policy: typeof imageBatch) => policy.law(
+  'every requested image must be verified',
+  ({requested, verified}) => [requested.eq(verified).not()], ({send}) => send.not(),
+)
+
 export const entries: Entry[] = [
+  {
+    area: 'feed image transfer',
+    decisions: [
+      complete(imageBatch),
+      imageBatch.law('changed destination blocks delivery', ({sameTarget}) => [sameTarget.not()], ({send}) => send.not()),
+      imageBatch.law('complete batch can proceed', ({sameTarget, requested, verified}) => [sameTarget, requested.eq(verified)], ({send}) => send),
+    ],
+    broken: [{what: 'sending a local path after remote copy failure', decision: complete(fallback)}],
+    held: [],
+  },
   {
     area: 'for you feed routing',
     decisions: [authorNeverNotified, duplicateNeverEnqueued, closedNeverEnqueued, directAlwaysUrgent, ignoreNeverEnqueues, onlyUrgentInterrupts],

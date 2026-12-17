@@ -13,11 +13,12 @@ import {renameSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
 import {tmpdir} from 'node:os'
-import {dirname, extname, join} from 'node:path'
+import {dirname, join} from 'node:path'
 import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
+import {prepareFeedImages} from './feed-images.ts'
 import * as FP from './feed-policy.ts'
 import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
 import * as Ix from './folders.ts'
@@ -1634,29 +1635,16 @@ export class Daemon {
     return cached
   }
 
-  private async copyLocalImageToMachine(localPath: string, machine: string): Promise<string | null> {
-    if (!machine || !existsSync(localPath)) return null
-    try {
-      const buf = readFileSync(localPath)
-      if (buf.length === 0 || buf.length > 12 * 1024 * 1024) return null
-      const ext = extname(localPath).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'png'
-      const name = `image-${randomBytes(6).toString('hex')}.${ext}`
-      const line = `d="\${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)}"; d="\${d:-/tmp/}"; d="\${d%/}/Reflex"; mkdir -p "$d" && cat > "$d/${name}" && printf '%s' "$d/${name}"`
-      const params = Js.obj([
-        Js.kv('on', Js.str(machine)),
-        Js.kv('line', Js.str(line)),
-        Js.kv('input', Js.str(buf.toString('base64'))),
-        Js.kv('timeout', '45'),
-      ])
-      const res = await Hc.call(this.cfg.core, 'machine.exec', params, 50_000)
-      if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return null
-      const outB64 = Js.textAt(res.v, 'stdout')
-      if (!outB64) return null
-      const remotePath = Buffer.from(outB64, 'base64').toString('utf8').trim()
-      return remotePath.startsWith('/') ? remotePath : null
-    } catch {
-      return null
-    }
+  private async runImageCopy(machine: string, line: string, input: Buffer): Promise<string | null> {
+    const params = Js.obj([
+      Js.kv('on', Js.str(machine)),
+      Js.kv('line', Js.str(line)),
+      Js.kv('input', Js.str(input.toString('base64'))),
+      Js.kv('timeout', '30'),
+    ])
+    const res = await Hc.call(this.cfg.core, 'machine.exec', params, 35_000)
+    if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return null
+    return Buffer.from(Js.textAt(res.v, 'stdout'), 'base64').toString('utf8')
   }
 
   async serveMedia(req: Request, rawPath: string, machine: string): Promise<Response> {
@@ -1898,22 +1886,23 @@ export class Daemon {
           if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>
         } catch {}
         const postId = String(parsed.id ?? '')
-        const rawImages = Array.isArray(parsed.images)
-          ? parsed.images.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 8)
-          : []
-        const existingPost = this.feed.findPost(postId)
-        const images: string[] = []
-        for (const p of rawImages) {
-          // If the reply targets an agent on a remote machine and the attached image is
-          // a local upload (e.g. from Web/Mobile /api/upload), wake the machine if paused
-          // and copy it there so the remote agent can read the image path natively.
-          if (existingPost?.machine && !parsed.imagesOnTarget && existsSync(p)) {
-            await this.ensureMachineAwake(existingPost.machine)
-            const copied = await this.copyLocalImageToMachine(p, existingPost.machine)
-            images.push(copied ?? p)
-          } else {
-            images.push(p)
-          }
+        const rawImages = parsed.images ?? []
+        if (!Array.isArray(rawImages) || rawImages.length > 8 ||
+            rawImages.some(p => typeof p !== 'string' || !p.trim())) {
+          return ok(JSON.stringify({ok: false, error: 'Expected up to eight image paths'}))
+        }
+        const machine = this.feed.findPost(postId)?.machine
+        let images = rawImages.map(p => p.trim())
+        if (machine && images.length) {
+          // Only local originals can establish the expected digest. A client
+          // flag claiming the paths are already remote cannot bypass verification.
+          await this.ensureMachineAwake(machine)
+          const copied = parsed.imagesOnTarget ? null : await prepareFeedImages(
+            images, (line, input) => this.runImageCopy(machine, line, input),
+            () => this.feed.findPost(postId)?.machine === machine,
+          )
+          if (!copied) return ok(JSON.stringify({ok: false, error: 'Could not verify all images on ' + machine + '. Reply not sent. Retry with local images.'}))
+          images = copied
         }
         const res = await this.feed.replyToPost(postId, {
           author: typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim() : 'user',
