@@ -1705,6 +1705,8 @@ test('permission rubrics stay compact across providers without dropping checks o
       // Compact JSON bytes, independent of tokenizer and provider billing.
       expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
       expect(questions.serious_risk.instructions).toContain('nested commands')
+      expect(questions.serious_risk.criteria.false).toContain('second-order steps')
+      expect(questions.serious_risk.criteria.false).toContain('non-force push')
       expect(state).toMatchObject({
         user_messages: evidence.userMessages,
         permission_guard_rules: ['Do not push to main.'],

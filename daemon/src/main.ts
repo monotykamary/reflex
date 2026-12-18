@@ -483,7 +483,7 @@ export class Daemon {
     })
     this.cua = new CuaBroker({
       machines: () => this.voxl.discoverMachines(),
-      open: (machine, id, profile, observe) => openDriver(machine, id, cfg.home, Host.env('REFLEX_CUA_SCRIPTS', 'scripts'), profile, observe),
+      open: (machine, id, profile, observe, foreground) => openDriver(machine, id, cfg.home, Host.env('REFLEX_CUA_SCRIPTS', 'scripts'), profile, observe, foreground),
       allowed: (pane, machine, observe) => this.gate.allowComputerUse(pane) && (observe || !this.voxl.isReadOnly(machine)),
       audit: (...args) => this.gate.auditComputerUse(...args),
       notify: (pane, machine, message) => {

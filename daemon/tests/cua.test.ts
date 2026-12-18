@@ -123,6 +123,43 @@ test('veto during an action closes driver and discards late responses', async ()
   b.close()
 })
 
+test('live apps and computer respect observe-only boundaries and foreground opt-in', async () => {
+  const opened: {profile: boolean; observe: boolean; foreground: boolean}[] = []
+  const calls: unknown[] = []
+  const broker = new CuaBroker({
+    machines: async () => [desktop],
+    open: (_m, _id, profile, observe, foreground = false) => {
+      opened.push({profile, observe, foreground})
+      return {call: async (tool, args) => { calls.push([tool, args]); return {ok: true, result: {content: []}} }, close() {}}
+    },
+    allowed: () => true,
+    audit() {},
+    notify() {},
+  })
+  try {
+    // Observe-only refuses --foreground, allows read-only live ops, blocks launch/actions.
+    expect((await broker.request({...req, op: 'request', observe: true, foreground: true})).ok).toBeFalse()
+    expect((await broker.request({...req, op: 'request', observe: true})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'apps', args: {}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'apps', args: {select: 42}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {stop: true}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'apps', args: {launch: 'Safari'}})).ok).toBeFalse()
+    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: [10, 10]}]}})).ok).toBeFalse()
+    expect(opened).toEqual([{profile: false, observe: true, foreground: false}])
+
+    // Release and request foreground control: propagates foreground flag and permits live actions.
+    expect((await broker.request({...req, op: 'release'})).ok).toBeTrue()
+    expect((await broker.request({...req, op: 'request', foreground: true})).ok).toBeTrue()
+    expect(broker.status(machine)?.foreground).toBeTrue()
+    expect((await broker.request({...req, tool: 'apps', args: {launch: 'Safari'}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: [10, 10]}]}})).ok).toBeTrue()
+    expect(opened[1]).toEqual({profile: false, observe: false, foreground: true})
+  } finally {
+    broker.close()
+  }
+})
+
 test.skipIf(!process.env.REFLEX_TEST_CUA)('private CLI through broker to real X11 driver', async () => {
   const data = mkdtempSync('/tmp/rx-test-')
   const scripts = resolve(import.meta.dir, '../../scripts')

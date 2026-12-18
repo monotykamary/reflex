@@ -1,10 +1,11 @@
 """reflex cua [--on MACHINE] [--session NAME] COMMAND
 
-  ls | status | request [--observe | --existing-profile] | release | handoff | stop
+  ls | status | request [--observe | --existing-profile] [--foreground] | release | handoff | stop
   doctor | apps | windows [--app NAME] | permissions
   snapshot --app NAME [--query TEXT]   or --pid PID --window ID
   click ELEMENT_TOKEN | type TEXT | key cmd+l
   screenshot --out PATH                full desktop, or specify a window
+  live [select PID | launch NAME | view [--out PATH] | act VIEW JSON|- [--out PATH] | stop]
   call TOOL [JSON|-] | run FILE|- | script FILE.js|-
   check | prove | script FILE.ts [--model TRUSTED.ts] [--host]
 
@@ -12,8 +13,11 @@
 --model executes a trusted local gdp-wired model during compilation.
 
 After a snapshot, click/type/key use that exact window unless you specify
-another one. Read from stdin with - for private text. Local and linked Mac sessions start
-automatically. Review pending requests in Desktops. A handoff pauses automation until the user resumes it.
+another one. `live` uses Cua Driver's persistent live window watcher (ScreenCaptureKit /
+XDamage) with single-use views and up to 12 guarded actions per call. Pass `--foreground`
+on `request` to permit focus changes and real pointer movement in live mode. Read from
+stdin with - for private text. Local and linked Mac sessions start automatically. Review
+pending requests in Desktops. A handoff pauses automation until the user resumes it.
 """
 import argparse
 import base64
@@ -127,6 +131,7 @@ def cli(argv):
     access = parser.add_mutually_exclusive_group()
     access.add_argument("--observe", action="store_true", help="request screen and window reads only")
     access.add_argument("--existing-profile", action="store_true", help="request signed-in Chromium profile access too")
+    parser.add_argument("--foreground", action="store_true", help="allow foreground focus/pointer delivery in live mode")
     parser.add_argument("command")
     parser.add_argument("params", nargs="*")
     a = parser.parse_intermixed_args(argv)
@@ -147,7 +152,7 @@ def cli(argv):
     def call(tool, args):
         return request("call", tool=tool, args=args)
     cmd, params = a.command, a.params
-    count = {"check": (1,), "prove": (1,), "call": (1, 2), "run": (1,), "script": (1,), "type": (1,), "click": (1,), "key": (1,)}
+    count = {"check": (1,), "prove": (1,), "call": (1, 2), "run": (1,), "script": (1,), "type": (1,), "click": (1,), "key": (1,), "live": (0, 1, 2, 3)}
     if len(params) not in count.get(cmd, (0,)):
         parser.error("Wrong number of arguments for " + cmd)
     if not 1 <= a.max_calls <= 500 or not 1 <= a.timeout_ms <= 120000:
@@ -173,12 +178,66 @@ def cli(argv):
         if cmd != "script" or a.host:
             return compiled
         return call("run_script", dict(compiled, max_calls=a.max_calls, timeout_ms=a.timeout_ms))
-    if a.out and cmd != "screenshot":
-        parser.error("--out is for screenshots")
-    if (a.existing_profile or a.observe) and cmd != "request":
+    if a.out and cmd not in ("screenshot", "live"):
+        parser.error("--out is for screenshots and live views")
+    if (a.existing_profile or a.observe or a.foreground) and cmd != "request":
         parser.error("Permission options require an explicit request")
+    if a.observe and a.foreground:
+        parser.error("--foreground requires control (cannot be combined with --observe)")
     if cmd == "request":
-        return request(cmd, existingProfile=a.existing_profile, observe=a.observe)
+        return request(cmd, existingProfile=a.existing_profile, observe=a.observe, foreground=a.foreground)
+    if cmd == "live":
+        def save_live_image(result):
+            if not a.out or not isinstance(result, dict):
+                return result
+            blocks = result.get("content")
+            if not isinstance(blocks, list):
+                return result
+            saved = None
+            kept = []
+            for b in blocks:
+                if saved is None and isinstance(b, dict) and b.get("type") == "image" and isinstance(b.get("data"), str):
+                    raw_img = base64.b64decode(b["data"], validate=True)
+                    if not (raw_img.startswith(b"\x89PNG\r\n\x1a\n") or raw_img.startswith(b"\xff\xd8\xff")):
+                        raise ValueError("Expected PNG or JPEG image")
+                    with open(a.out, "xb") as dest:
+                        dest.write(raw_img)
+                    saved = {"path": a.out, "bytes": len(raw_img), "mimeType": b.get("mimeType", "")}
+                else:
+                    kept.append(b)
+            out = dict(result, content=kept)
+            if saved is not None:
+                out["image"] = saved
+            return out
+        sub = params[0] if params else ("select" if a.pid is not None or a.app else "apps")
+        if sub == "apps" and len(params) <= 1:
+            return call("apps", {})
+        if sub == "select":
+            if len(params) == 2:
+                pid = int(params[1])
+            elif len(params) <= 1 and a.pid is not None:
+                pid = a.pid
+            elif len(params) <= 1 and a.app:
+                wins = call("list_windows", {"app": a.app})["windows"]
+                pids = sorted({w["pid"] for w in wins})
+                if len(pids) != 1:
+                    parser.error("No unique app match. Run `reflex cua live` and pass `live select PID`.")
+                pid = pids[0]
+            else:
+                parser.error("Usage: reflex cua live select PID  (or --app NAME)")
+            return call("apps", {"select": pid})
+        if sub == "launch" and len(params) == 2:
+            return call("apps", {"launch": params[1]})
+        if sub == "view" and len(params) == 1:
+            return save_live_image(call("computer", {}))
+        if sub == "act" and len(params) == 3:
+            actions = json.loads((sys.stdin.read() or "[]") if params[2] == "-" else params[2])
+            if isinstance(actions, dict) and "actions" in actions:
+                actions = actions["actions"]
+            return save_live_image(call("computer", {"view": int(params[1]), "actions": actions}))
+        if sub == "stop" and len(params) == 1:
+            return call("computer", {"stop": True})
+        parser.error("Usage: reflex cua live [select PID | launch NAME | view [--out PATH] | act VIEW JSON|- [--out PATH] | stop]")
     if cmd in ("ls", "doctor", "status", "release", "handoff", "stop"):
         return request(cmd)
     if cmd == "apps":

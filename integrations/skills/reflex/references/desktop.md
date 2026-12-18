@@ -12,6 +12,9 @@ only when authorized to use a signed-in Chromium profile. Release before
 changing scope. Never approve your own request.
 
 Use `windows`, then `snapshot --pid PID --window ID` or `snapshot --app NAME`.
+For fast live window observation (ScreenCaptureKit on macOS, XDamage on Linux),
+use `live` (`live select PID`, `live view [--out PATH]`, `live act VIEW ACTIONS`,
+`live stop`; request `--foreground` only when visible focus/pointer delivery is authorized).
 Use fresh tokens for `click TOKEN`, stdin for `type -`, and `key ctrl+l` for
 a shortcut. Use `screenshot --out PATH` only when needed. Batch known actions
 with `run steps.json`, or use `script flow.js` for branching. A pending or

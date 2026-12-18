@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -14,11 +15,11 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.73.7"
+VERSION = "0.77.0"
 ARCHIVES = {
-    "darwin-universal": "5a20e20d1decb87a411edbc9bacc5da3496761abd09033a50fba56fe5876c9b9",
-    "linux-x86_64": "dd1fe766084961b7b13117b87321d7fc501ace870eb2d50330ef94921ba1081e",
-    "linux-arm64": "78fb9aa5808d9957a5d2fa1f6d65bd490ca1a724806760a71d38c51afd26d680",
+    "darwin-universal": "b7287e58db2aa112f7479d49e9772b4a930667e1540680ce1ba7c14d5da3e0e7",
+    "linux-x86_64": "e933536b476c778008f545bdd39e08aa0274fd8d4a6e7ca5dc80bf386949efb9",
+    "linux-arm64": "8bf5f14eea036e9cb035adac3785fcdd43ffdf4a511fd327475c9a815e49817f",
 }
 
 
@@ -71,9 +72,99 @@ def desktop_env():
     return env
 
 
+LIVE_TOOLS = {"apps", "computer"}
+
+
+class PackedLiveClient:
+    """Persistent packed_mcp_stream connection so XDamage watches live between turns."""
+
+    def __init__(self, sock_path, foreground=False):
+        self.sock_path = str(sock_path)
+        self.foreground = bool(foreground)
+        self.sock = None
+        self.stream = None
+        self.next_id = 1
+
+    def _send(self, obj):
+        self.stream.write((json.dumps(obj, separators=(",", ":")) + "\n").encode())
+        self.stream.flush()
+
+    def _recv(self):
+        line = self.stream.readline(16 * 1024 * 1024 + 1)
+        if not line or len(line) > 16 * 1024 * 1024:
+            raise RuntimeError("Live driver stream closed or oversized")
+        return json.loads(line)
+
+    def _connect(self):
+        if self.sock is not None:
+            return
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(130)
+        s.connect(self.sock_path)
+        self.sock = s
+        self.stream = s.makefile("rwb", buffering=0)
+        self._send({"method": "packed_mcp_stream", "args": {"foreground": self.foreground}})
+        ack = self._recv()
+        if not ack.get("ok"):
+            self.close()
+            raise RuntimeError(ack.get("error") or "packed_mcp_stream unavailable")
+        self._send({
+            "jsonrpc": "2.0",
+            "id": self._alloc_id(),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "reflex", "version": VERSION},
+            },
+        })
+        init = self._recv()
+        if "error" in init:
+            self.close()
+            raise RuntimeError(init["error"].get("message") or "Live MCP initialize failed")
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _alloc_id(self):
+        rid = self.next_id
+        self.next_id += 1
+        return rid
+
+    def call(self, tool, args):
+        self._connect()
+        rid = self._alloc_id()
+        self._send({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+        while True:
+            msg = self._recv()
+            if msg.get("id") != rid:
+                continue
+            if "error" in msg:
+                return {"ok": False, "error": "Driver refused or failed the call", "detail": msg["error"]}
+            result = msg.get("result")
+            if isinstance(result, dict) and result.get("isError"):
+                return {"ok": False, "error": "Driver refused or failed the call", "detail": result}
+            return {"ok": True, "result": result}
+
+    def close(self):
+        try:
+            if self.stream is not None:
+                self.stream.close()
+        except OSError:
+            pass
+        try:
+            if self.sock is not None:
+                self.sock.close()
+        except OSError:
+            pass
+        self.stream = None
+        self.sock = None
+
+
 def serve():
     env = desktop_env()
     binary = linux_driver()
+    flags = set(sys.argv[1:])
+    profile = "profile" in flags
+    foreground = "foreground" in flags
     lock = (binary.parent.parent / "desktop.lock").open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -87,10 +178,12 @@ def serve():
         daemon = subprocess.Popen([binary, "serve", "--embedded", "--socket", sock,
                                    "--pid-file", Path(temp) / "driver.pid", "--permission-mode", "standard",
                                    "--no-automation-prompts"] +
-                                  (["--grant", "existing-profile"] if sys.argv[1:] == ["profile"] else []),
+                                  (["--grant", "existing-profile"] if profile else []),
                                   env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        live = PackedLiveClient(sock, foreground=foreground)
         def shutdown(*_):
+            live.close()
             if daemon.poll() is None:
                 daemon.terminate()
             raise SystemExit(0)
@@ -119,6 +212,14 @@ def serve():
                 req = json.loads(raw)
                 if daemon.poll() is not None:
                     raise RuntimeError("Cua Driver disconnected")
+                if req["tool"] in LIVE_TOOLS:
+                    try:
+                        reply = live.call(req["tool"], req["args"])
+                    except Exception as exc:
+                        live.close()
+                        reply = {"ok": False, "error": str(exc)[:240]}
+                    print(json.dumps(reply, separators=(",", ":")), flush=True)
+                    continue
                 result = subprocess.run([binary, "call", "--socket", sock, req["tool"]],
                                         input=json.dumps(req["args"]).encode(), env=env,
                                         capture_output=True, timeout=130)
@@ -133,6 +234,7 @@ def serve():
                     reply = {"ok": True, "result": data}
                 print(json.dumps(reply, separators=(",", ":")), flush=True)
         finally:
+            live.close()
             if daemon.poll() is None:
                 daemon.terminate()
                 try:
