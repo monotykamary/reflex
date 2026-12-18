@@ -26,6 +26,7 @@ import java.security.SecureRandom
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val origin get() = prefs.getString("origin", null)
+    private var keyFeedback: WebMessagePort? = null
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
     private lateinit var fullscreen: DesktopFullscreen
@@ -86,10 +87,14 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
         }
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                closeKeyFeedback()
+            }
             override fun onPageFinished(view: WebView, url: String) {
                 if (!trusted(Uri.parse(url))) return
                 CookieManager.getInstance().flush()
                 view.evaluateJavascript(phoneSettings, null)
+                connectKeyFeedback(view)
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && !isFinishing && !isDestroyed) {
@@ -142,6 +147,29 @@ class MainActivity : Activity() {
             }
         }
         home()
+    }
+
+    // Give only the paired top-level document a port. The page cannot select
+    // a vibration pattern or override Android's touch feedback preference.
+    private fun connectKeyFeedback(view: WebView) {
+        val target = origin ?: return
+        if (!trusted(Uri.parse(view.url ?: ""))) return
+        closeKeyFeedback()
+        val ports = view.createWebMessageChannel()
+        keyFeedback = ports[0]
+        ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (port !== keyFeedback || message.data != "press" || !view.hasWindowFocus() ||
+                    !view.isShown || !trusted(Uri.parse(view.url ?: ""))) return
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+        })
+        view.postWebMessage(WebMessage("reflex-key-feedback", arrayOf(ports[1])), Uri.parse(target))
+    }
+
+    private fun closeKeyFeedback() {
+        keyFeedback?.close()
+        keyFeedback = null
     }
 
     private fun trusted(uri: Uri) = uri.scheme == "https" && "https://${uri.authority}" == origin
@@ -515,6 +543,7 @@ class MainActivity : Activity() {
         client.dispatcher.cancelAll()
         files?.onReceiveValue(null)
         root.removeView(web)
+        closeKeyFeedback()
         web.destroy()
         super.onDestroy()
     }
