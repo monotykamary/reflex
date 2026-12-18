@@ -1905,6 +1905,8 @@ skill() {
     rsh "$m" 'chmod 755 "$HOME/.local/bin/reflex"' >/dev/null
     # And reflex-keys, which receives the logins the holder keeps current.
     keys_send "$m"
+    # Install Permission Guard hooks for remote hook forwarding (skipped on Macs with Reflex.app).
+    gate_send "$m" install >/dev/null 2>&1 || true
     echo "installed the reflex skill and command on $m"
     return
   fi
@@ -2421,9 +2423,51 @@ run_agent() {
   hc run --no-notify "$@"
 }
 
+gate_send() { # gate_send MACHINE [install|uninstall|status] [ARGS...]
+  _gm=$1; shift
+  _gsub=${1:-}; [ $# -gt 0 ] && shift || true
+  [ -x "$HERE/reflex-gate.sh" ] || return 0
+  # Leave a Mac that already runs its own Reflex.app alone.
+  if [ "$_gsub" = install ] || [ -z "$_gsub" ]; then
+    rsh "$_gm" '[ -L "$HOME/.local/bin/reflex-gate" ] && [ "$(uname)" = Darwin ] && readlink "$HOME/.local/bin/reflex-gate" | grep -q "/Reflex\.app/"' >/dev/null 2>&1 && return 0
+    put "$_gm" "$HERE/reflex-gate.sh" .local/lib/reflex/scripts/reflex-gate.sh
+    [ -f "$HERE/../integrations/pi/reflex-gate.ts" ] && put "$_gm" "$HERE/../integrations/pi/reflex-gate.ts" .local/lib/reflex/integrations/pi/reflex-gate.ts
+    [ -f "$HERE/../integrations/opencode/reflex-gate.ts" ] && put "$_gm" "$HERE/../integrations/opencode/reflex-gate.ts" .local/lib/reflex/integrations/opencode/reflex-gate.ts
+    rsh "$_gm" 'chmod 755 "$HOME/.local/lib/reflex/scripts/reflex-gate.sh"' >/dev/null || return 1
+  fi
+  [ -n "$_gsub" ] || return 0
+  _gargs=""
+  for _ga in "$@"; do _gargs="$_gargs $(q "$_ga")"; done
+  rsh "$_gm" "if [ -x \"\$HOME/.local/lib/reflex/scripts/reflex-gate.sh\" ]; then \"\$HOME/.local/lib/reflex/scripts/reflex-gate.sh\" $(q "$_gsub")$_gargs; elif [ -x \"\$HOME/.local/bin/reflex-gate\" ]; then \"\$HOME/.local/bin/reflex-gate\" $(q "$_gsub")$_gargs; else echo 'reflex-gate not installed on $_gm' >&2; exit 1; fi"
+}
+
 gate() {
+  # Support `reflex gate install|uninstall|status --on MACHINE [ARGS...]`.
+  case ${1:-} in
+    install|uninstall|status)
+      _gsub=$1; shift
+      _gon=""
+      _gn=$#
+      while [ "$_gn" -gt 0 ]; do
+        if [ "$1" = --on ] && [ "$_gn" -ge 2 ]; then
+          _gon=$2; shift 2; _gn=$((_gn - 2)); continue
+        fi
+        set -- "$@" "$1"; shift; _gn=$((_gn - 1))
+      done
+      if [ -n "$_gon" ]; then
+        gate_send "$_gon" "$_gsub" "$@"
+        return $?
+      fi
+      set -- "$_gsub" "$@"
+      ;;
+  esac
   if [ -x "$HERE/reflex-gate.sh" ]; then
     exec "$HERE/reflex-gate.sh" "$@"
+  fi
+  if [ -x "$HOME/.local/lib/reflex/scripts/reflex-gate.sh" ]; then
+    case ${1:-} in
+      install|uninstall|status) exec "$HOME/.local/lib/reflex/scripts/reflex-gate.sh" "$@" ;;
+    esac
   fi
   # On remote boxes (instabox / lanes) without a local reflexd, read-only log
   # inspection goes over the bus to the Mac running Reflex.

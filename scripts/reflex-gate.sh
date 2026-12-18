@@ -663,6 +663,7 @@ HARNESS="$SUB"
 
 SOCK="${REFLEX_GATE_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/gate.sock}"
 FEED_SOCK="${REFLEX_FEED_SOCKET:-${REFLEX_DATA:-$REAL_HOME/Library/Application Support/Reflex}/feed.sock}"
+BRIDGE_DIR="${REFLEX_GATE_BRIDGE:-$REAL_HOME/.reflex/gate}"
 
 
 PANE="${HC_TERMINAL_ID:-${HERDR_PANE_ID:-}}"
@@ -680,9 +681,9 @@ done
 
 # Pass the script via -c (never a heredoc) so stdin stays attached to the hook payload.
 exec python3 -c '
-import json, os, socket, sys, time
+import json, os, re, socket, sys, time
 
-harness, sock_path, feed_sock_path, pane, profile, pre_only_flag = sys.argv[1:7]
+harness, sock_path, feed_sock_path, pane, profile, pre_only_flag, bridge_dir = sys.argv[1:8]
 pre_only = pre_only_flag == "1"
 
 def fetch_feed_hint():
@@ -895,37 +896,123 @@ elif harness == "codex":
 else:
     sys.exit(0)
 
-# Keep the original harness request open through a daemon restart. A
-# missing socket or EOF is not a decision. Never replay an answered hook.
+# Query local gate.sock (with restart recovery) or fall back to the remote
+# bridge (~/.reflex/gate) when running on an owned remote box without reflexd.
 resp = {}
-deadline = time.monotonic() + (1.0 if pre_only else 18.0)
-delay = 0.05
-wire = (json.dumps(req) + "\n").encode("utf-8")
-while time.monotonic() < deadline:
+used_bridge = False
+bridge_file = os.path.join(bridge_dir, "bridge.json") if bridge_dir else ""
+safe_pane = re.sub(r"[^A-Za-z0-9_.:-]", "_", pane)[:64]
+retry_marker = os.path.join(bridge_dir, f"retry.{safe_pane}") if (bridge_dir and safe_pane) else ""
+
+def read_bridge_state():
+    if not bridge_file or not os.path.isfile(bridge_file):
+        return None
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(max(0.01, deadline - time.monotonic()))
-            s.connect(sock_path)
-            s.sendall(wire)
-            buf = bytearray()
-            while b"\n" not in buf and len(buf) < 1048576:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    break
-                s.settimeout(left)
-                b = s.recv(65536)
-                if not b:
-                    break
-                buf.extend(b)
-            if buf.strip():
-                resp = json.loads(buf.split(b"\n", 1)[0])
-                break
-    except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
-        pass
-    except (ValueError, OSError):
-        break
-    time.sleep(max(0, min(delay, deadline - time.monotonic())))
-    delay = min(0.4, delay * 2)
+        with open(bridge_file, "r", encoding="utf-8") as f:
+            b = json.load(f)
+        if not isinstance(b, dict):
+            return None
+        ts = float(b.get("ts") or 0)
+        if time.time() - ts > 15.0:
+            return None
+        return b
+    except Exception:
+        return None
+
+def query_local_socket(timeout_sec):
+    deadline = time.monotonic() + timeout_sec
+    delay = 0.05
+    wire = (json.dumps(req) + "\n").encode("utf-8")
+    while time.monotonic() < deadline:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(max(0.01, deadline - time.monotonic()))
+                s.connect(sock_path)
+                s.sendall(wire)
+                buf = bytearray()
+                while b"\n" not in buf and len(buf) < 1048576:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    s.settimeout(left)
+                    b = s.recv(65536)
+                    if not b:
+                        break
+                    buf.extend(b)
+                if buf.strip():
+                    return json.loads(buf.split(b"\n", 1)[0])
+        except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+            pass
+        except (ValueError, OSError):
+            break
+        time.sleep(max(0, min(delay, deadline - time.monotonic())))
+        delay = min(0.4, delay * 2)
+    return {}
+
+def query_remote_bridge(timeout_sec):
+    req_dir = os.path.join(bridge_dir, "req")
+    res_dir = os.path.join(bridge_dir, "res")
+    os.makedirs(req_dir, mode=0o700, exist_ok=True)
+    os.makedirs(res_dir, mode=0o700, exist_ok=True)
+    req_id = f"{int(time.time() * 1000)}-{os.getpid()}-{os.urandom(6).hex()}"
+    req_tmp = os.path.join(req_dir, req_id + ".tmp")
+    req_path = os.path.join(req_dir, req_id + ".json")
+    res_path = os.path.join(res_dir, req_id + ".json")
+    try:
+        fd = os.open(req_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, json.dumps(req).encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(req_tmp, req_path)
+        deadline = time.monotonic() + timeout_sec
+        started = time.monotonic()
+        last_check = started
+        while time.monotonic() < deadline:
+            if os.path.isfile(res_path):
+                try:
+                    with open(res_path, "r", encoding="utf-8", errors="replace") as f:
+                        txt = f.read().strip()
+                    if txt:
+                        return json.loads(txt)
+                except Exception:
+                    return {}
+            now = time.monotonic()
+            if now - last_check >= 0.5:
+                last_check = now
+                if read_bridge_state() is None:
+                    return {}
+            step = 0.015 if (now - started) < 0.5 else 0.05
+            time.sleep(max(0.0, min(step, deadline - now)))
+    except Exception:
+        return {}
+    finally:
+        for p in (req_tmp, req_path, res_path):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+    return {}
+
+if os.path.exists(sock_path):
+    resp = query_local_socket(1.0 if pre_only else 18.0)
+elif bridge_file and os.path.isfile(bridge_file):
+    bstate = read_bridge_state()
+    if bstate and bstate.get("mode") != "off":
+        skip_pre = False
+        if pre_only and not bstate.get("away"):
+            has_retry = False
+            if retry_marker and os.path.isfile(retry_marker):
+                try:
+                    has_retry = (time.time() - os.path.getmtime(retry_marker)) <= 20.0
+                except OSError:
+                    has_retry = False
+            skip_pre = not has_retry
+        if not skip_pre:
+            used_bridge = True
+            resp = query_remote_bridge(2.5 if pre_only else 18.0)
+elif os.environ.get("REFLEX_GATE_SOCKET") or os.path.isdir(os.path.dirname(sock_path)):
+    resp = query_local_socket(1.0 if pre_only else 18.0)
 
 decision = resp.get("decision") or "ask"
 reason = resp.get("reason") or resp.get("summary") or ""
@@ -933,6 +1020,12 @@ feed_hint = fetch_feed_hint() if (harness == "claude" and hook_event == "PreTool
 if harness == "claude" and hook_event == "PermissionDenied":
     if decision != "retry":
         sys.exit(0)
+    if used_bridge and retry_marker:
+        try:
+            fd = os.open(retry_marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
+        except OSError:
+            pass
     out = {
         "hookSpecificOutput": {
             "hookEventName": "PermissionDenied",
@@ -941,6 +1034,11 @@ if harness == "claude" and hook_event == "PermissionDenied":
     }
     sys.stdout.write(json.dumps(out) + "\n")
     sys.exit(0)
+if used_bridge and pre_only and decision == "allow" and retry_marker:
+    try:
+        os.unlink(retry_marker)
+    except OSError:
+        pass
 
 if decision not in ("allow", "deny"):
     if feed_hint:
@@ -995,4 +1093,4 @@ elif harness == "claude":
             hook_out["additionalContext"] = feed_hint
         out = {"hookSpecificOutput": hook_out}
     sys.stdout.write(json.dumps(out) + "\n")
-' "$HARNESS" "$SOCK" "$FEED_SOCK" "$PANE" "$PROFILE" "$PRE_ONLY"
+' "$HARNESS" "$SOCK" "$FEED_SOCK" "$PANE" "$PROFILE" "$PRE_ONLY" "$BRIDGE_DIR"

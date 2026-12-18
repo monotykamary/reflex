@@ -531,3 +531,80 @@ entries.push({
   ],
   held: [{against: 'compiled AGY permission recovery', run: () => review.compare(GP.reviewAgy), exhaustive: true}],
 })
+
+const remoteBridge = GP.remoteBridgePolicy
+const bridgeOwnedOnly = (f: typeof remoteBridge) => f.law(
+  'remote_bridge_owned_only: unowned remote machines are never bridged',
+  ({owned}) => [owned.not()],
+  ({bridge}) => bridge.not(),
+)
+const bridgeNoLocalGate = (f: typeof remoteBridge) => f.law(
+  'remote_bridge_respects_local_gate: machines with a live local Reflex gate are never bridged',
+  ({localGate}) => [localGate],
+  ({bridge}) => bridge.not(),
+)
+const bridgeRespectsOff = (f: typeof remoteBridge) => f.law(
+  'remote_bridge_respects_off: when Permission Guard is off no remote bridge runs',
+  ({modeOff}) => [modeOff],
+  ({bridge}) => bridge.not(),
+)
+
+const remoteHook = GP.remoteHookPolicy
+const hookOwnedOnly = (f: typeof remoteHook) => f.law(
+  'remote_hook_owned_only: unowned machines never have remote hooks accepted',
+  ({owned}) => [owned.not()],
+  ({accept}) => accept.not(),
+)
+const hookValidIdentifiers = (f: typeof remoteHook) => f.law(
+  'remote_hook_valid_ids: malformed request ids or cross-machine panes are rejected',
+  ({validId, validPane}) => [validId.not().or(validPane.not())],
+  ({accept}) => accept.not(),
+)
+const hookValidHarness = (f: typeof remoteHook) => f.law(
+  'remote_hook_valid_harness: unsupported harnesses or off mode are rejected',
+  ({validHarness, modeOff}) => [validHarness.not().or(modeOff)],
+  ({accept}) => accept.not(),
+)
+
+entries.push({
+  area: 'permission gate',
+  decisions: [
+    bridgeOwnedOnly(remoteBridge),
+    bridgeNoLocalGate(remoteBridge),
+    bridgeRespectsOff(remoteBridge),
+    remoteBridge.law(
+      'remote_bridge_requires_connection: disconnected machines are never bridged',
+      ({connected}) => [connected.not()],
+      ({bridge}) => bridge.not(),
+    ),
+    remoteBridge.law(
+      'remote_bridge_active_when_eligible: owned connected remote machines without a local gate are bridged',
+      ({owned, connected, modeOff, localGate}) => [owned, connected, modeOff.not(), localGate.not()],
+      ({bridge}) => bridge,
+    ),
+  ],
+  broken: [
+    {what: 'bridging unowned peer Macs', decision: bridgeOwnedOnly(remoteBridge.returns(i => ({bridge: i.connected.and(i.modeOff.not()).and(i.localGate.not())})))},
+    {what: 'hijacking a remote machine with its own local gate', decision: bridgeNoLocalGate(remoteBridge.returns(i => ({bridge: i.owned.and(i.connected).and(i.modeOff.not())})))},
+    {what: 'polling remote machines while guard is off', decision: bridgeRespectsOff(remoteBridge.returns(i => ({bridge: i.owned.and(i.connected).and(i.localGate.not())})))},
+  ],
+  held: [{against: 'compiled remote hook bridge policy', run: () => remoteBridge.compare(GP.canBridgeRemoteMachine), exhaustive: true}],
+}, {
+  area: 'permission gate',
+  decisions: [
+    hookOwnedOnly(remoteHook),
+    hookValidIdentifiers(remoteHook),
+    hookValidHarness(remoteHook),
+    remoteHook.law(
+      'remote_hook_accepts_valid: valid remote hooks on owned machines are accepted while guard is active',
+      ({owned, modeOff, validId, validPane, validHarness}) => [owned, modeOff.not(), validId, validPane, validHarness],
+      ({accept}) => accept,
+    ),
+  ],
+  broken: [
+    {what: 'accepting hooks from unowned machines', decision: hookOwnedOnly(remoteHook.returns(i => ({accept: i.modeOff.not().and(i.validId).and(i.validPane).and(i.validHarness)})))},
+    {what: 'accepting spoofed panes or invalid request ids', decision: hookValidIdentifiers(remoteHook.returns(i => ({accept: i.owned.and(i.modeOff.not()).and(i.validHarness)})))},
+    {what: 'accepting unknown harnesses', decision: hookValidHarness(remoteHook.returns(i => ({accept: i.owned.and(i.validId).and(i.validPane)})))},
+  ],
+  held: [{against: 'compiled remote hook acceptance policy', run: () => remoteHook.compare(GP.canAcceptRemoteHook), exhaustive: true}],
+})

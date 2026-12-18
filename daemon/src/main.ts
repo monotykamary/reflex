@@ -432,7 +432,12 @@ export class Daemon {
       data: cfg.data,
       agents: () => this.rawAgents,
       machines: () => this.knownMachineNames,
+      connectedMachines: () => this.coreMachines.filter((m) => m.state === 'connected').map((m) => m.name),
       remoteExec: (machine, line) => Hc.execText(this.cfg.core, machine, line),
+      remoteBridge: {
+        exec: (machine, argv, timeoutSec) => Hc.execArgv(this.cfg.core, machine, argv, timeoutSec),
+        writeFile: (machine, relPath, data) => Hc.writeFile(this.cfg.core, machine, relPath, data),
+      },
       callJev: (line, max, timeoutMs) => this.jev(line, max, timeoutMs),
       decisionOpts: decisionOpts(cfg),
       press: async (pane, key, expected) => {

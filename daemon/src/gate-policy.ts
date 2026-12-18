@@ -231,3 +231,21 @@ export const claudeAnswer = fun('Claude answer delivery')
     }
   })
 export const decideClaudeAnswer = claudeAnswer.compiled()
+
+// Remote hook forwarding: only bridge owned, connected remote machines that do
+// not run their own local Reflex gate, and only while Permission Guard is on.
+export const remoteBridgePolicy = fun('remote hook bridge eligibility')
+  .inputs({owned: bool, connected: bool, modeOff: bool, localGate: bool})
+  .returns(({owned, connected, modeOff, localGate}) => ({
+    bridge: owned.and(connected).and(modeOff.not()).and(localGate.not()),
+  }))
+export const canBridgeRemoteMachine = remoteBridgePolicy.compiled()
+
+// Never accept a forwarded remote hook with a spoofed/cross-machine pane,
+// malformed request id, unknown harness, or on an unowned machine.
+export const remoteHookPolicy = fun('remote hook acceptance')
+  .inputs({owned: bool, modeOff: bool, validId: bool, validPane: bool, validHarness: bool})
+  .returns(({owned, modeOff, validId, validPane, validHarness}) => ({
+    accept: owned.and(modeOff.not()).and(validId).and(validPane).and(validHarness),
+  }))
+export const canAcceptRemoteHook = remoteHookPolicy.compiled()

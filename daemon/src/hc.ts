@@ -50,6 +50,35 @@ export async function execText(sock: string, machine: string, line: string): Pro
   return Buffer.from(Js.textAt(res.v, 'stdout'), 'base64').toString('utf8')
 }
 
+export async function execArgv(
+  sock: string,
+  machine: string,
+  argv: readonly string[],
+  timeoutSec: number,
+): Promise<{ok: boolean; code: number; stdout: string}> {
+  const sec = Math.max(1, Math.min(600, Math.floor(timeoutSec)))
+  const params = Js.obj([
+    Js.kv('on', Js.str(machine)),
+    Js.kv('argv', Js.arr(argv.map(Js.str))),
+    Js.kv('timeout', String(sec)),
+  ])
+  const res = await call(sock, 'machine.exec', params, (sec + 5) * 1000)
+  if (!res.ok) return {ok: false, code: -1, stdout: ''}
+  const code = Js.asU32(Js.get(res.v, 'code'), 1)
+  const stdout = Buffer.from(Js.textAt(res.v, 'stdout'), 'base64').toString('utf8')
+  return {ok: true, code, stdout}
+}
+
+export async function writeFile(sock: string, machine: string, relPath: string, data: string): Promise<boolean> {
+  const params = Js.obj([
+    Js.kv('on', Js.str(machine)),
+    Js.kv('path', Js.str(relPath)),
+    Js.kv('data', Js.str(Buffer.from(data, 'utf8').toString('base64'))),
+  ])
+  const res = await call(sock, 'file.write', params, 5000)
+  return res.ok
+}
+
 // Reading terminals
 // -----------------
 

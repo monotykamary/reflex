@@ -3,6 +3,8 @@
 // overnight guardrails and Guided Defer apply inside Reflex terminals.
 // Strictly inert outside Reflex terminals (HC_TERMINAL_ID / HERDR_PANE_ID).
 // @ts-nocheck
+import crypto from "node:crypto";
+import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +25,77 @@ function gateSocket() {
   return path.join(data, "gate.sock");
 }
 
+function bridgeDir() {
+  return process.env.REFLEX_GATE_BRIDGE || path.join(realHome(), ".reflex", "gate");
+}
+
+function readBridgeState(dir) {
+  const f = path.join(dir, "bridge.json");
+  if (!fs.existsSync(f)) return null;
+  try {
+    const b = JSON.parse(fs.readFileSync(f, "utf8"));
+    if (!b || typeof b !== "object") return null;
+    if (Date.now() / 1000 - Number(b.ts || 0) > 15) return null;
+    return b;
+  } catch {
+    return null;
+  }
+}
+
+async function queryBridge(dir, payload, timeoutMs = 18000) {
+  const b = readBridgeState(dir);
+  // Deny-only harness: only away hard-never blocks act on opencode.
+  if (!b || b.mode === "off" || !b.away) return null;
+  const reqDir = path.join(dir, "req");
+  const resDir = path.join(dir, "res");
+  fs.mkdirSync(reqDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(resDir, { recursive: true, mode: 0o700 });
+  const id = `${Date.now()}-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+  const reqTmp = path.join(reqDir, `${id}.tmp`);
+  const reqPath = path.join(reqDir, `${id}.json`);
+  const resPath = path.join(resDir, `${id}.json`);
+  try {
+    fs.writeFileSync(reqTmp, JSON.stringify(payload), { mode: 0o600 });
+    fs.renameSync(reqTmp, reqPath);
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    let lastCheck = started;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(resPath)) {
+        try {
+          const txt = fs.readFileSync(resPath, "utf8").trim();
+          return txt ? JSON.parse(txt) : null;
+        } catch {
+          return null;
+        }
+      }
+      const now = Date.now();
+      if (now - lastCheck >= 500) {
+        lastCheck = now;
+        if (!readBridgeState(dir)) return null;
+      }
+      const step = now - started < 500 ? 15 : 50;
+      await new Promise((r) => setTimeout(r, Math.max(1, Math.min(step, deadline - now))));
+    }
+  } catch {
+    return null;
+  } finally {
+    for (const p of [reqTmp, reqPath, resPath]) {
+      try { fs.unlinkSync(p); } catch {}
+    }
+  }
+  return null;
+}
+
 async function queryGate(sock, payload, timeoutMs = 18000) {
+  if (fs.existsSync(sock)) return querySocket(sock, payload, timeoutMs);
+  const bdir = bridgeDir();
+  if (fs.existsSync(path.join(bdir, "bridge.json"))) return queryBridge(bdir, payload, timeoutMs);
+  if (process.env.REFLEX_GATE_SOCKET || fs.existsSync(path.dirname(sock))) return querySocket(sock, payload, timeoutMs);
+  return null;
+}
+
+async function querySocket(sock, payload, timeoutMs = 18000) {
   // Stay inside the original request lifetime. Feed hints never wait for a restart.
   const deadline = Date.now() + timeoutMs;
   let delay = 50;

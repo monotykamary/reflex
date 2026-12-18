@@ -12,8 +12,9 @@ import {dirname, join, relative, isAbsolute} from 'node:path'
 import {lstat, realpath} from 'node:fs/promises'
 import {focusedPermission} from './permission-menus.ts'
 import * as Core from './core.ts'
-import {normalizeProfile, readUserGlobalRules} from './context.ts'
+import {mergeRemoteSessionContext, normalizeProfile, readUserGlobalRules} from './context.ts'
 import {remoteCodexIntent, type RemoteExec} from './remote-codex.ts'
+import {RemoteGateBridge, type RemoteBridgeContext, type RemoteBridgeTransport} from './remote-gate.ts'
 import {paneMachine} from './folders.ts'
 import {
   analyzeScreenPrompt,
@@ -93,7 +94,10 @@ export type GateHost = {
   data: string
   agents: () => Agent[]
   machines?: () => string[]
+  connectedMachines?: () => string[]
   remoteExec?: RemoteExec
+  remoteBridge?: RemoteBridgeTransport
+  remoteBridgePollSec?: number
   callJev: (line: string, max: number, timeoutMs: number) => Promise<string>
   decisionOpts?: DecisionOpts
   press: (pane: string, key: string, expected?: Agent) => Promise<boolean>
@@ -365,6 +369,7 @@ export class GateRuntime {
   private appendsSinceCompact = 0
   private logDirty = false
   private sockServer: Server | null = null
+  private remoteBridge?: RemoteGateBridge
   readonly sockPath: string
   readonly logPath: string
 
@@ -376,6 +381,24 @@ export class GateRuntime {
     this.sockPath = join(host.data, 'gate.sock')
     this.logPath = join(host.data, 'gate-log.jsonl')
     this.loadPersistedLog()
+    if (host.remoteBridge) {
+      this.remoteBridge = new RemoteGateBridge({
+        ownsMachine: (m) => this.ownsPane(`${m}/_`),
+        transport: host.remoteBridge,
+        pollSec: host.remoteBridgePollSec,
+        onHook: async (_machine, pane, reqObj, ctx) => {
+          const parsed = Js.read(JSON.stringify({...reqObj, pane}))
+          if (!parsed.ok) return '{"ok":false,"decision":"ask","reason":"invalid remote hook payload"}'
+          return this.handleHook(parsed.v, ctx)
+        },
+      })
+    }
+  }
+
+  private syncRemoteBridges() {
+    if (!this.remoteBridge) return
+    const connected = this.host.connectedMachines ? this.host.connectedMachines() : []
+    this.remoteBridge.sync(connected, this.cfg.mode, this.isAway())
   }
 
   config(): GateConfig {
@@ -443,6 +466,7 @@ export class GateRuntime {
       this.onPolled(this.host.agents())
       this.host.republish?.()
     }
+    this.syncRemoteBridges()
     return this.config()
   }
 
@@ -785,6 +809,7 @@ export class GateRuntime {
           Js.kv('ask', Js.num(counts.ask)),
         ]),
       ),
+      Js.kv('remoteBridges', Js.arr((this.remoteBridge?.activeMachines() ?? []).map(Js.str))),
       Js.kv('recent', Js.arr(this.events.slice(0, MAX_STATUS_RECENT).map(gateEventJson))),
     ])
   }
@@ -806,12 +831,14 @@ export class GateRuntime {
           chmodSync(this.sockPath, 0o600)
         } catch {}
         this.sockServer = srv
+        this.syncRemoteBridges()
         resolve()
       })
     })
   }
 
   close() {
+    this.remoteBridge?.stop()
     for (const timer of this.pendingTimers.values()) clearTimeout(timer)
     this.pendingTimers.clear()
     this.clearAllMaskState()
@@ -980,10 +1007,13 @@ export class GateRuntime {
     ])
   }
 
-  // Evaluate a hook request (via gate.sock or HTTP POST /api/gate).
-  async handleHook(body: J): Promise<string> {
+  // Evaluate a hook request (via gate.sock, remote bridge, or HTTP POST /api/gate).
+  async handleHook(body: J, remoteCtx?: RemoteBridgeContext): Promise<string> {
     const t = (k: string) => Js.textAt(body, k)
     const pane = t('pane')
+    if (remoteCtx && (paneMachine(pane) !== remoteCtx.machine || !this.ownsPane(pane))) {
+      return Js.obj([Js.kv('ok', 'true'), Js.kv('decision', Js.str('ask')), Js.kv('verdict', Js.str('ask')), Js.kv('reason', Js.str('unowned remote pane'))])
+    }
     const agents = this.host.agents()
     const live = pane ? Core.findAgent(agents, pane) : undefined
 
@@ -996,12 +1026,12 @@ export class GateRuntime {
     const agentId = t('agentId')
     const isSubagent = Boolean((rootSession && session && rootSession !== session) || parentSession || agentId)
     const cwd = t('cwd') || live?.cwd || ''
-    const machine = pane ? paneMachine(pane) : ''
+    const machine = remoteCtx ? remoteCtx.machine : pane ? paneMachine(pane) : ''
     const tool = t('tool') || 'command'
     const command = t('command')
     const reason = t('reason')
     const denialReason = t('denialReason')
-    const transcriptPath = t('transcriptPath')
+    const transcriptPath = machine ? '' : t('transcriptPath')
     const lastUserInput = t('lastUserInput')
     const sandboxed = Js.asBool(Js.get(body, 'sandboxed'))
     const preOnly = Js.asBool(Js.get(body, 'preOnly')) || Js.asBool(Js.get(body, 'awayOnly'))
@@ -1196,7 +1226,19 @@ export class GateRuntime {
 
     let ev: GateEvaluation
     try {
-      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev, undefined, this.host.decisionOpts)
+      const overrideContext = machine
+        ? await mergeRemoteSessionContext(
+            {
+              home: this.host.home,
+              kind: harness,
+              profile,
+              lastUserInput: !isSubagent && lastUserInput ? lastUserInput : undefined,
+              reflexSent: pane ? this.sentHistory.get(pane) : undefined,
+            },
+            remoteCtx ?? {userMessages: []},
+          )
+        : undefined
+      ev = await evaluateGate(req, this.cfg, away, paneState, this.host.home, this.host.callJev, overrideContext, this.host.decisionOpts)
     } finally {
       if (maskHook && pane) {
         const cur = this.hookInFlight.get(pane)
@@ -1264,6 +1306,7 @@ export class GateRuntime {
   onPolled(agents: readonly Agent[]) {
     const now = Date.now()
     this.hasLiveAgents = true
+    this.syncRemoteBridges()
     if (this.lastCompactAt === 0 || now - this.lastCompactAt >= LOG_COMPACT_INTERVAL_MS) {
       this.pruneAndCompact(agents, this.lastCompactAt === 0 && this.events.length > 0, now)
     }
@@ -1675,6 +1718,16 @@ export class GateRuntime {
         verified: !!intent,
         userGlobalRules: await readUserGlobalRules(this.host.home, req.harness, req.profile),
       }
+    } else if (req.machine) {
+      context = await mergeRemoteSessionContext(
+        {
+          home: this.host.home,
+          kind: req.harness,
+          profile: req.profile,
+          reflexSent: this.sentHistory.get(a.pane),
+        },
+        {userMessages: []},
+      )
     }
     const ev = await evaluateGate(req, this.cfg, away, st0, this.host.home, this.host.callJev, context, this.host.decisionOpts)
     this.afterDecision('tui', a.pane, req.session, a.kind || 'agent', req.profile, a.cwd, away, ev)

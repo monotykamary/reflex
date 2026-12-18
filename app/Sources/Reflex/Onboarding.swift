@@ -308,11 +308,15 @@ final class Onboarding: ObservableObject {
         let script = Onboarding.gateScript.path
         let env = Daemon.shared.childEnvironment()
         let args = ["install"] + harnesses + ["--json"]
+        let remotes = CoreMachines.known.filter { $0.state == "connected" && Boat.made($0.name) }.map(\.name)
         Task {
             let st = await Blocking.run { Onboarding.runGateScript(script: script, args, env: env) }
             await MainActor.run {
                 if let st { self.gateHooks = st }
                 self.gateHooksBusy = false
+            }
+            for m in remotes {
+                _ = try? await Boat.reflex(["gate", "install", "--on", m] + harnesses, timeout: 60)
             }
         }
     }
@@ -323,11 +327,15 @@ final class Onboarding: ObservableObject {
         let script = Onboarding.gateScript.path
         let env = Daemon.shared.childEnvironment()
         let args = ["uninstall"] + harnesses + ["--json"]
+        let remotes = CoreMachines.known.filter { $0.state == "connected" && Boat.made($0.name) }.map(\.name)
         Task {
             let st = await Blocking.run { Onboarding.runGateScript(script: script, args, env: env) }
             await MainActor.run {
                 if let st { self.gateHooks = st }
                 self.gateHooksBusy = false
+            }
+            for m in remotes {
+                _ = try? await Boat.reflex(["gate", "uninstall", "--on", m] + harnesses, timeout: 60)
             }
         }
     }

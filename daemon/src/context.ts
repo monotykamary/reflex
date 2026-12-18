@@ -1586,6 +1586,59 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
 }
 
+// Assemble session context for a remote pane without ever reading the
+// controller Mac's local transcripts. Uses controller-side userGlobalRules,
+// Reflex's sent-prompt log, trusted hook lastUserInput, and bounded user-only
+// messages extracted on the remote box.
+export async function mergeRemoteSessionContext(
+  q: {home: string; kind: string; profile: string; lastUserInput?: string; reflexSent?: string[]},
+  remote: {
+    userMessages: string[]
+    proposalBeforeLastUser?: string
+    lastAssistantText?: string
+    lastExplicitUserMessage?: string
+  },
+): Promise<SessionContext> {
+  const profile = normalizeProfile(q.profile)
+  const userGlobalRules = await readUserGlobalRules(q.home, q.kind, profile)
+  const baseUsers = dedupeRecent(remote.userMessages)
+  const existingSet = new Set(baseUsers)
+  const extra: string[] = []
+  if (q.reflexSent && q.reflexSent.length > 0) {
+    for (const s of q.reflexSent) {
+      const clipped = clip(s, MAX_MSG_CHARS)
+      if (clipped && !existingSet.has(clipped)) extra.push(s)
+    }
+  }
+  if (q.lastUserInput && q.lastUserInput.trim()) {
+    const unwrapped = (extractTag(q.lastUserInput, 'USER_REQUEST') ?? q.lastUserInput).trim()
+    if (unwrapped && !(q.kind === 'claude' && CLAUDE_COMPACTION_RE.test(unwrapped))) {
+      const clipped = clip(unwrapped, MAX_MSG_CHARS)
+      const lastExplicitClipped = remote.lastExplicitUserMessage ? clip(remote.lastExplicitUserMessage, MAX_MSG_CHARS) : ''
+      const alreadyInHistory = !lastExplicitClipped && existingSet.has(clipped) && !isShortAffirmative(unwrapped)
+      if (clipped && clipped !== lastExplicitClipped && !alreadyInHistory) {
+        extra.push(unwrapped)
+      }
+    }
+  }
+  const merged = dedupeRecent([...baseUsers, ...extra])
+  const lastUser = merged.at(-1) ?? ''
+  let precedingAssistantProposal: string | undefined
+  if (isShortAffirmative(lastUser)) {
+    const transcriptHasLast = baseUsers.at(-1) === lastUser
+    const rawProposal = transcriptHasLast ? remote.proposalBeforeLastUser : remote.lastAssistantText || remote.proposalBeforeLastUser
+    if (rawProposal && rawProposal.trim()) {
+      precedingAssistantProposal = clipTail(rawProposal, MAX_PROPOSAL_CHARS)
+    }
+  }
+  return {
+    userMessages: merged,
+    userGlobalRules,
+    precedingAssistantProposal,
+    verified: merged.length > 0,
+  }
+}
+
 // Local script sniffer: when a command runs a local script file (e.g.
 // `sh scripts/test.sh`, `python3 /path/probe.py`, `./build/install.sh`),
 // read a bounded snippet so Jev judges the actual script body, not a filename.
