@@ -497,7 +497,7 @@ struct ProfilesPane: View {
         } header: {
             Text("Accounts")
         } footer: {
-            Text("Sign in again on the Mac listed as the refresh owner. Reflex opens Terminal there and shares the updated login with your other machines. Usage is each plan's, as Claude, ChatGPT and Antigravity report it, read every few minutes: where a plan has both, a bar is its week and the bright line through it its 5 hours. Hover a bar for its numbers.")
+            Text("On the Mac listed as the refresh owner, open the ••• menu and choose Sign in again. Reflex opens Terminal and shares the updated login with your other machines. Usage is each plan's, as Claude, ChatGPT and Antigravity report it, read every few minutes: where a plan has both, a bar is its week and the bright line through it its 5 hours. Hover a bar for its numbers.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }
@@ -626,7 +626,6 @@ private struct LoginCard: View {
         if let e = login.error { return e }
         var parts: [String] = (usage?.plan).map { [$0] } ?? []
         if let t = login.expires { parts.append("token \(Self.left(t))") }
-        if let t = login.loginEnds { parts.append("sign-in ends in \(Self.days(t))") }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
         switch login.login {
         case "none", "missing": return "No local login"
@@ -644,9 +643,51 @@ private struct LoginCard: View {
         return "\(Int(s / 86400))d left"
     }
 
-    static func days(_ ms: Double) -> String {
-        let d = Int((ms / 1000 - Date().timeIntervalSince1970) / 86400)
-        return d <= 0 ? "under a day" : d == 1 ? "1 day" : "\(d) days"
+    // Older reflex-keys versions and cached cards can use either wording.
+    private var inlineWarnings: [String] {
+        (login.warnings ?? []).filter { warning in
+            guard login.loginEnds != nil else { return true }
+            return !["Login ends ", "Login ended ", "the login ends "].contains { warning.hasPrefix($0) }
+        }
+    }
+
+    private func expiryIcon(_ ms: Double) -> some View {
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        let expired = date <= .now
+        let soon = date.timeIntervalSinceNow < 5 * 86400
+        let when = date.formatted(date: .abbreviated, time: .shortened)
+        let detail = expired ? "Sign-in expired on \(when)." : "Sign-in expires on \(when) (\(Self.left(ms)))."
+        let tip = detail + (soon ? " Sign in again on \(owner)." : "")
+        return Image(systemName: expired ? "exclamationmark.circle.fill" : soon ? "clock.badge.exclamationmark" : "clock")
+            .font(.system(size: 14))
+            .foregroundStyle(expired ? Color.red : soon ? Tone.blocked : Color.secondary)
+            .frame(width: 22, height: 24)
+            .contentShape(Rectangle())
+            .accessibilityLabel(tip)
+            .help(tip)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 2) {
+            if let end = login.loginEnds { expiryIcon(end) }
+            if login.here == "holder" {
+                Menu {
+                    Button("Sign in again", systemImage: "arrow.clockwise") { Task { await signIn() } }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .disabled(opening)
+                .accessibilityLabel("Actions for \(login.profile)")
+                .help("Profile actions")
+            }
+        }
     }
 
     var body: some View {
@@ -662,24 +703,16 @@ private struct LoginCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Circle().fill(tone).frame(width: 6, height: 6)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
-                        Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+                        Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
+                actions.frame(height: 38, alignment: .top)
             }
-            HStack {
-                Label("Refresh owner · \(owner)", systemImage: "desktopcomputer")
-                    .font(.system(size: 11, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if login.here == "holder" {
-                    Button("Sign in again") { Task { await signIn() } }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .disabled(opening)
-                        .help("Open Terminal to sign in to \(login.profile) on this Mac")
-                }
-            }
-            ForEach(login.warnings ?? [], id: \.self) { w in
+            Label("Refresh owner · \(owner)", systemImage: "desktopcomputer")
+                .font(.system(size: 11, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(inlineWarnings, id: \.self) { w in
                 Label(w, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Tone.blocked)

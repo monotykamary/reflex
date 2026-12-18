@@ -5,8 +5,9 @@ Design notes, 2026-11-24. The credential holder is built in keys/ (below); profi
 ## Signing in again
 
 In **Settings → Profiles**, find the **Refresh owner** on the account card.
-On that Mac, click **Sign in again** and follow the prompts in Terminal or
-your browser. Pi and Pi Fabric ask which provider to renew. Reflex shares the
+Hover over the clock to see when sign-in expires. On the owner Mac, open
+the **•••** menu, choose **Sign in again**, and follow the prompts in Terminal
+or your browser. Pi and Pi Fabric ask which provider to renew. Reflex shares the
 updated login through its usual sync process. You don't need to seed it again.
 
 The button runs `reflex profile relogin 'claude[work]'` with the exact key from
