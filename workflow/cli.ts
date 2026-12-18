@@ -89,7 +89,7 @@ async function compile() {
   if (!arg.host) return {script}
   let used = 0
   const dispatch = async (op: string, machine = arg.machine, tool?: string, args?: unknown) => {
-    if (!admit({approved: true, observing: false, read: false, used, limit: arg.maxCalls}).allow)
+    if (!admit({approved: true, observing: false, read: false, profile: false, needsProfile: false, used, limit: arg.maxCalls}).allow)
       throw Error('Workflow call budget exhausted')
     used++
     if (typeof machine !== 'string' || !/^[\w.-]+$/.test(machine)) throw Error('Invalid machine')

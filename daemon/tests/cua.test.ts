@@ -3,7 +3,7 @@ import {admissionLaws, makeAdmission} from '../src/cua-policy.ts'
 import {expect, test} from 'bun:test'
 import {writeFileSync, mkdtempSync, rmSync, statSync} from 'node:fs'
 import {join, resolve} from 'node:path'
-import {CuaBroker, openDriver, type Driver} from '../src/cua.ts'
+import {CuaBroker, driverPayload, openDriver, type Driver} from '../src/cua.ts'
 
 test('desktop admission laws are checked and a broken guard is refuted', () => {
   for (const law of admissionLaws()) {
@@ -99,9 +99,12 @@ test('observation never grants input, scripts, or profile access', async () => {
   await broker.request(read)
   expect(broker.status(machine)?.state).toBe('active')
   expect((await broker.request(req)).ok).toBeTrue()
-  for (const tool of ['run_script', 'run_steps', 'launch_app', 'click', 'browser_navigate']) {
-    expect((await broker.request({...req, tool})).ok).toBeFalse()
+  for (const tool of ['run_script', 'run_steps', 'launch_app', 'click', 'browser_navigate', 'browser_prepare']) {
+    const args = tool === 'browser_prepare' ? {pid: 123, window_id: 9, strategy: {kind: 'existing_profile'}} : {}
+    expect((await broker.request({...req, tool, args})).ok).toBeFalse()
   }
+  expect((await broker.request({...req, tool: 'browser_prepare', args: {allow_launch: true, profile: {mode: 'isolated_new'}}})).ok).toBeFalse()
+  expect((await broker.request({...req, tool: 'browser_prepare', args: {pid: 123}})).ok).toBeFalse()
   expect((await broker.request({...read, observe: false})).ok).toBeFalse()
   broker.expire(Date.now() + 301000)
   expect(broker.status(machine)).toBeUndefined()
@@ -121,6 +124,105 @@ test('veto during an action closes driver and discards late responses', async ()
   expect((await result).ok).toBeFalse()
   expect(b.status(machine)).toBeUndefined()
   b.close()
+})
+
+test('browser_prepare enforces existing-profile grant and strict argument validation', async () => {
+  const existingArgs = {pid: 123, window_id: 9, strategy: {kind: 'existing_profile'}}
+  const isolatedArgs = {allow_launch: true, profile: {mode: 'isolated_new'}}
+
+  // No lease yet: existing_profile is refused without creating a stray lease.
+  {
+    const calls: unknown[] = []
+    const {broker} = fixture({call: async (...args) => { calls.push(args); return {ok: true} }, close() {}})
+    const refused = await broker.request({...req, tool: 'browser_prepare', args: existingArgs})
+    expect(refused.ok).toBeFalse()
+    expect(broker.status(machine)).toBeUndefined()
+    expect(calls).toHaveLength(0)
+
+    // Standard control lease allows isolated browser_prepare, but refuses existing_profile.
+    expect((await broker.request({...req, op: 'request'})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'browser_prepare', args: existingArgs})).ok).toBeFalse()
+    expect((await broker.request({...req, tool: 'browser_prepare', args: isolatedArgs})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'browser_prepare', args: {allow_launch: true, profile: {mode: 'isolated_named', name: 'work_1-a'}}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'browser_prepare', args: {pid: 123}})).ok).toBeTrue()
+    expect(calls).toEqual([
+      ['browser_prepare', isolatedArgs],
+      ['browser_prepare', {allow_launch: true, profile: {mode: 'isolated_named', name: 'work_1-a'}}],
+      ['browser_prepare', {pid: 123}],
+    ])
+    broker.close()
+  }
+
+  // Explicit --existing-profile lease allows strategy.kind === existing_profile (and pauses/pending still block it).
+  {
+    const calls: unknown[] = []
+    const {broker} = fixture({call: async (...args) => { calls.push(args); return {ok: true} }, close() {}})
+    expect((await broker.request({...req, origin: 'lane-test', op: 'request', existingProfile: true})).ok).toBeTrue()
+    const id = broker.status(machine)!.id
+    expect((await broker.request({...req, origin: 'lane-test', tool: 'browser_prepare', args: existingArgs})).ok).toBeFalse()
+    expect(broker.control(machine, id, 'approve').ok).toBeTrue()
+    expect((await broker.request({...req, origin: 'lane-test', tool: 'browser_prepare', args: existingArgs})).ok).toBeTrue()
+    const fgArgs = {...existingArgs, delivery_mode: 'foreground'}
+    expect((await broker.request({...req, origin: 'lane-test', tool: 'browser_prepare', args: fgArgs})).ok).toBeTrue()
+    expect(calls).toEqual([
+      ['browser_prepare', existingArgs],
+      ['browser_prepare', fgArgs],
+    ])
+    broker.close()
+  }
+
+  // Malformed or untrusted browser_prepare arguments are rejected before dispatch.
+  {
+    const calls: unknown[] = []
+    const {broker} = fixture({call: async (...args) => { calls.push(args); return {ok: true} }, close() {}})
+    expect((await broker.request({...req, op: 'request', existingProfile: true})).ok).toBeTrue()
+    const invalid: Record<string, unknown>[] = [
+      {},
+      {pid: 0},
+      {pid: -1},
+      {pid: 1.5},
+      {pid: '123'},
+      {pid: 123, strategy: {kind: 'existing_profile'}},
+      {window_id: 9, strategy: {kind: 'existing_profile'}},
+      {pid: 123, window_id: 9, strategy: 'existing_profile'},
+      {pid: 123, window_id: 9, strategy: {kind: 'other'}},
+      {pid: 123, window_id: 9, strategy: {kind: 'existing_profile', extra: true}},
+      {...existingArgs, allow_launch: true},
+      {...existingArgs, profile: {mode: 'isolated_new'}},
+      {...existingArgs, delivery_mode: 'other'},
+      {...existingArgs, session: 'hijack'},
+      {...existingArgs, user_data_dir: '/Users/me/Chrome'},
+      {...existingArgs, socket: '/tmp/other.sock'},
+      {...existingArgs, executable_path: '/tmp/evil'},
+      {...isolatedArgs, delivery_mode: 'foreground'},
+      {...isolatedArgs, args: ['--no-sandbox']},
+      {allow_launch: true},
+      {pid: 123, profile: {mode: 'isolated_new'}},
+      {allow_launch: true, profile: {mode: 'existing'}},
+      {allow_launch: true, profile: {mode: 'isolated_new', name: 'bad'}},
+      {allow_launch: true, profile: {mode: 'isolated_named'}},
+      {allow_launch: true, profile: {mode: 'isolated_named', name: ''}},
+      {allow_launch: true, profile: {mode: 'isolated_named', name: '../escape'}},
+      {allow_launch: true, profile: {mode: 'isolated_named', name: 'a/b'}},
+      {allow_launch: true, profile: {mode: 'isolated_named', name: 'a'.repeat(65)}},
+      {allow_launch: true, profile: {mode: 'isolated_new', path: '/tmp/p'}},
+    ]
+    for (const args of invalid) {
+      expect((await broker.request({...req, tool: 'browser_prepare', args})).ok).toBeFalse()
+    }
+    // Nested browser_prepare in run_steps is also rejected.
+    expect((await broker.request({...req, tool: 'run_steps', args: {steps: [{tool: 'browser_prepare', args: existingArgs}]}})).ok).toBeFalse()
+    expect((await broker.request({...req, tool: 'run_steps', args: {steps: [{browser_prepare: existingArgs}]}})).ok).toBeFalse()
+    expect(calls).toHaveLength(0)
+    broker.close()
+  }
+
+  // Driver payloads bind the lease session to browser tools without mutating caller args.
+  const frozen = Object.freeze({...existingArgs})
+  expect(driverPayload('browser_prepare', frozen, 'lease-1')).toEqual({...existingArgs, session: 'lease-1'})
+  expect(driverPayload('get_browser_state', {pid: 123, window_id: 9}, 'lease-1')).toEqual({pid: 123, window_id: 9, session: 'lease-1'})
+  expect(driverPayload('browser_click', {target_id: 't1', tab_id: 'tab1', ref: 'r1'}, 'lease-1')).toEqual({target_id: 't1', tab_id: 'tab1', ref: 'r1', session: 'lease-1'})
+  expect(driverPayload('list_windows', {pid: 123}, 'lease-1')).toEqual({pid: 123})
 })
 
 test.skipIf(!process.env.REFLEX_TEST_CUA)('private CLI through broker to real X11 driver', async () => {
