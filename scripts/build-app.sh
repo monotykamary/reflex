@@ -20,6 +20,7 @@ echo "Reflex web: building"
 (
   cd frontend
   "$bun" install --frozen-lockfile
+  "$bun" run laws
   "$bun" run typecheck
   "$bun" run build
 )

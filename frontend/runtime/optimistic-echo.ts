@@ -311,7 +311,7 @@
     const atCell = screen.getCell(row, col)
     const nextCell = col + 1 < screen.cols ? screen.getCell(row, col + 1) : null
     const atIsPlaceholder =
-      !isBlank(atCell) && (isCellMuted(atCell) || (wasFakeCursor && (isBlank(nextCell) || isCellMuted(nextCell))))
+      !isBlank(atCell) && (isCellMuted(atCell) || (wasFakeCursor && !isBlank(nextCell) && isCellMuted(nextCell)))
 
     // Never stomp non-muted real text during mid-line insertion.
     if (!isBlank(atCell) && !atIsPlaceholder) return null
@@ -384,6 +384,7 @@
     return {
       row,
       col,
+      stopCol,
       maxLen,
       placeholderClearCols,
       surfaceBg,
@@ -653,6 +654,9 @@
     declare probePending: boolean
     declare frozen: boolean
     declare suspended: boolean
+    declare suspendSnap: {row: number; col: number; rowText: string} | null
+    declare untrackedChars: string[]
+    declare overflowChars: string[]
     declare disposed: boolean
     declare emaRttMs: number
     declare jitterMs: number
@@ -681,6 +685,9 @@
       this.probePending = false
       this.frozen = false
       this.suspended = false
+      this.suspendSnap = null
+      this.untrackedChars = []
+      this.overflowChars = []
       this.disposed = false
       this.emaRttMs = null
       this.jitterMs = 0
@@ -744,6 +751,7 @@
       const had = this.anchor !== null || this.pending.length > 0
       this.anchor = null
       this.pending = []
+      this.overflowChars = []
       if (!keepPopped) this.recentlyPopped = []
       this.frozen = false
       this.lastProgressMs = 0
@@ -755,6 +763,60 @@
       this.silentProbe = null
       this.probePending = false
       this.suspended = false
+      this.suspendSnap = null
+      this.untrackedChars = []
+    }
+
+    _captureSuspendSnap(screen) {
+      if (!screen) return null
+      const live = locateLiveCursor(screen, screen.cursorY, screen.cursorHidden)
+      if (!live) return null
+      return {row: live.row, col: live.col, rowText: screen.getRowText(live.row)}
+    }
+
+    _enterSuspended(screen = null) {
+      this.suspended = true
+      this.untrackedChars = []
+      this.suspendSnap = this._captureSuspendSnap(screen || this.readScreen())
+    }
+
+    _promptChangedFromSnap(screen) {
+      if (!this.suspendSnap || !screen) return true
+      const live = locateLiveCursor(screen, this.suspendSnap.row, screen.cursorHidden)
+      if (!live) return true
+      return (
+        live.row !== this.suspendSnap.row ||
+        live.col !== this.suspendSnap.col ||
+        screen.getRowText(live.row) !== this.suspendSnap.rowText
+      )
+    }
+
+    _untrackedTailMatched(screen) {
+      const n = this.untrackedChars.length
+      if (n === 0) return true
+      if (!screen) return false
+      const preferredRow = this.suspendSnap ? this.suspendSnap.row : screen.cursorY
+      const live = locateLiveCursor(screen, preferredRow, screen.cursorHidden)
+      if (!live || live.col < n) return false
+      for (let i = 0; i < n; i++) {
+        const cell = screen.getCell(live.row, live.col - n + i)
+        if (isCellMuted(cell) || cellChar(cell) !== this.untrackedChars[i]) return false
+      }
+      return true
+    }
+
+    _tryReleaseSuspend(screen) {
+      if (!this.suspended) return
+      if (this.untrackedChars.length > 0) {
+        if (this._untrackedTailMatched(screen)) {
+          this.suspended = false
+          this.untrackedChars = []
+          this.suspendSnap = null
+        }
+      } else if (this._promptChangedFromSnap(screen)) {
+        this.suspended = false
+        this.suspendSnap = null
+      }
     }
 
     // Sample only a confirmed cell. A transport ACK may precede PTY echo
@@ -824,6 +886,8 @@
       const burstStart = now - this.lastInputMs > BURST_IDLE_MS
       if (burstStart && this.pending.length === 0 && !this.frozen) {
         this.suspended = false
+        this.suspendSnap = null
+        this.untrackedChars = []
         this.probePending = false
       }
       this.lastInputMs = now
@@ -835,6 +899,10 @@
 
       // Optimistic Backspace while unconfirmed predictions are pending.
       if (isBackspace(chunk)) {
+        if (this.overflowChars.length > 0) {
+          this.overflowChars.pop()
+          return
+        }
         if (this.pending.length > 0 && this.anchor) {
           const popped = this.pending.pop()
           const poppedCol = this.anchor.col + this.pending.length
@@ -853,7 +921,11 @@
         this.silentProbe = null
         this.probePending = false
         this.recentlyPopped = []
-        this.suspended = true
+        if (this.suspended && this.untrackedChars.length > 0) {
+          this.untrackedChars.pop()
+        } else {
+          this._enterSuspended()
+        }
         return
       }
 
@@ -865,7 +937,7 @@
         this.recentlyPopped = []
         if (this.pending.length > 0 && this.anchor) {
           this.frozen = true
-          this.suspended = true
+          this._enterSuspended()
           this._cancelTimers()
           const freezeDelay = Math.min(FREEZE_CAP_MS, Math.max(FREEZE_MAX_MS, Math.round(this._echoBudget() + 80)))
           this.freezeId = this.setTimer(() => {
@@ -874,7 +946,7 @@
           }, freezeDelay)
           this._emitRender()
         } else {
-          this.suspended = true
+          this._enterSuspended()
         }
         return
       }
@@ -885,15 +957,29 @@
         this.silentProbe = null
         this.probePending = false
         this._clearPrediction(false)
-        this.suspended = true
+        this._enterSuspended()
         return
       }
 
-      if (this.suspended || now < this.cooldownUntilMs) return
+      if (this.suspended) {
+        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push(chunk)
+        return
+      }
+
+      if (now < this.cooldownUntilMs) {
+        this.suspended = true
+        this.suspendSnap = this._captureSuspendSnap(this.readScreen())
+        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push(chunk)
+        return
+      }
 
       // Continuing an active prediction span.
       if (this.anchor && this.pending.length > 0) {
-        if (this.pending.length >= this.anchor.maxLen) return
+        const limit = Math.min(MAX_PENDING, Math.max(0, this.anchor.stopCol - this.anchor.col - 1))
+        if (this.pending.length >= limit) {
+          if (this.overflowChars.length < MAX_PENDING) this.overflowChars.push(chunk)
+          return
+        }
         this.pending.push({ch: chunk, sentAt: now})
         this._rearmWatchdog()
         this._emitRender()
@@ -1045,12 +1131,12 @@
 
       if (this.frozen) {
         this._clearPrediction(false)
-        this.suspended = false
+        this._tryReleaseSuspend(screen)
         return
       }
 
       if (this.pending.length === 0 || !this.anchor) {
-        this.suspended = false
+        this._tryReleaseSuspend(screen)
         return
       }
 
@@ -1142,7 +1228,7 @@
 
         if (indent === 0) {
           a.col += confirmed
-          a.maxLen = Math.max(0, a.maxLen - confirmed)
+          a.maxLen = Math.min(MAX_PENDING, Math.max(0, a.stopCol - a.col - 1))
           a.placeholderClearCols = Math.max(0, a.placeholderClearCols - confirmed)
           a.origCells.splice(0, confirmed)
           if (a.placeholderClearCols > 0) {
@@ -1164,8 +1250,18 @@
         this.pending.splice(0, confirmed)
 
         if (this.pending.length === 0) {
+          const overflow = this.overflowChars.slice()
           this._clearPrediction(false)
-          this.suspended = false
+          if (overflow.length > 0) {
+            this.suspended = true
+            this.untrackedChars = overflow
+            this.suspendSnap = this._captureSuspendSnap(screen)
+            this._tryReleaseSuspend(screen)
+          } else {
+            this.suspended = false
+            this.untrackedChars = []
+            this.suspendSnap = null
+          }
         } else {
           this._rearmWatchdog()
           this._emitRender()
@@ -1225,8 +1321,19 @@
       }
 
       // True mismatch (autocomplete, mode switch, vim command, etc.): clear cleanly.
+      // If additional predicted characters were already sent behind the mismatched
+      // head, keep them in the suspend barrier so new typing won't anchor behind them.
+      const remainingTail = this.pending.slice(1).map((p) => p.ch)
       this._clearPrediction(false)
-      this.suspended = false
+      if (remainingTail.length > 0) {
+        this.suspended = true
+        this.untrackedChars = remainingTail.slice(0, MAX_PENDING)
+        this.suspendSnap = this._captureSuspendSnap(screen)
+      } else {
+        this.suspended = false
+        this.untrackedChars = []
+        this.suspendSnap = null
+      }
       this.consecutiveMismatches++
       if (this.consecutiveMismatches >= 2) {
         this.cooldownUntilMs = now + COOLDOWN_MS

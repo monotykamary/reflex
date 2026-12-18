@@ -8,7 +8,7 @@
     "doctor": "react-doctor . --yes --no-telemetry --verbose --blocking error",
     "test": "bun test tests",
     "smoke": "node scripts/smoke.mjs",
-    "laws": "node laws/modifiers.ts",
+    "laws": "node laws/modifiers.ts && node laws/optimistic-echo.ts",
     "check": "bun run laws && bun run typecheck && bun run build && bun run test && bun run doctor"
   },
   "dependencies": {

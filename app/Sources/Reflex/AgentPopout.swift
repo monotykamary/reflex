@@ -850,10 +850,12 @@ final class AgentTerminalView: LocalProcessTerminalView {
     /// A new process starts with legacy keys: whatever a killed client pushed
     /// (`CSI > flags u`) was never popped, so pop it all.
     func resetKeys() {
-        cursorHidden = false
         hasScreenOutput = false
         echoEngine?.reset()
-        feed(text: "\u{1b}[<99u")
+        // Sync SwiftTerm's internal cursorHidden to false alongside the view so
+        // the next CSI ?25l always triggers hideCursor(source:).
+        feed(text: "\u{1b}[?25h\u{1b}[<99u")
+        cursorHidden = false
     }
 
     // MARK: Optimistic typing
@@ -970,7 +972,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
     override func dataReceived(slice: ArraySlice<UInt8>) {
         if !slice.isEmpty { hasScreenOutput = true }
         super.dataReceived(slice: slice)
-        if let e = echoEngine, e.needsReconcile {
+        if let e = echoEngine, e.needsReconcile, !getTerminal().synchronizedOutputActive {
             e.onOutputApplied()
         }
     }
@@ -1000,7 +1002,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
         feeding = true
         defer { feeding = false }
         feed(byteArray: bytes)
-        if let e = echoEngine, e.needsReconcile {
+        if let e = echoEngine, e.needsReconcile, !getTerminal().synchronizedOutputActive {
             e.onOutputApplied()
         }
     }
@@ -1010,7 +1012,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
         feeding = true
         defer { feeding = false }
         feed(text: text)
-        if let e = echoEngine, e.needsReconcile {
+        if let e = echoEngine, e.needsReconcile, !getTerminal().synchronizedOutputActive {
             e.onOutputApplied()
         }
     }
@@ -1259,6 +1261,7 @@ private struct SwiftTermEchoScreen: EchoScreen {
     var rows: Int { terminal.rows }
     var isAlternate: Bool { terminal.isCurrentBufferAlternate }
     var isScrolledUp: Bool { view.canScroll && view.scrollPosition < 0.999 }
+    var isSyncing: Bool { terminal.synchronizedOutputActive }
     var cursorX: Int { terminal.getCursorLocation().x }
     var cursorY: Int { terminal.viewportCursorRow }
 

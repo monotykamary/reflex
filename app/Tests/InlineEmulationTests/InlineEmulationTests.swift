@@ -47,6 +47,27 @@ final class InlineEmulationTests: TerminalDelegate {
         #expect(rowText(t, t.viewportCursorRow) == "> chec333")
     }
 
+    @Test func blankResetWithShowCursorKeepsDelegateCursorVisibilityInLockstep() {
+        final class CursorSpy: TerminalDelegate {
+            var hidden = false
+            func send(source: Terminal, data: ArraySlice<UInt8>) {}
+            func showCursor(source: Terminal) { hidden = false }
+            func hideCursor(source: Terminal) { hidden = true }
+        }
+        let spy = CursorSpy()
+        let t = Terminal(delegate: spy, options: TerminalOptions(cols: 20, rows: 5))
+        t.feed(text: "\u{1b}[?25l")
+        #expect(spy.hidden == true)
+
+        // CorePaint.blank appends CSI ?25h after ESC c so both terminal and delegate
+        // return to visible before the next paint emits CSI ?25l.
+        t.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[?1049l\u{1b}c\u{1b}[?25h")
+        #expect(spy.hidden == false)
+
+        t.feed(text: "\u{1b}[?25l")
+        #expect(spy.hidden == true)
+    }
+
     @Test func pendingWrapCursorUpAndVPAClearPendingWrap() {
         let t1 = terminal()
         t1.feed(text: "0123456789\r\n" + String(repeating: "─", count: 10) + "\u{1b}[1AZ")

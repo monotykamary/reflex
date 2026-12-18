@@ -34,6 +34,7 @@ protocol EchoScreen {
     var themeBgRGB: UInt32 { get }
     var isAlternate: Bool { get }
     var isScrolledUp: Bool { get }
+    var isSyncing: Bool { get }
     var cursorHidden: Bool { get }
     var cursorX: Int { get }
     var cursorY: Int { get }
@@ -43,6 +44,7 @@ protocol EchoScreen {
 
 extension EchoScreen {
     var themeBgRGB: UInt32 { 0x1a1b26 }
+    var isSyncing: Bool { false }
 }
 
 struct EchoOverlayState: Equatable {
@@ -66,6 +68,7 @@ struct EchoOverlayState: Equatable {
 struct EchoAnchor {
     var row: Int
     var col: Int
+    let stopCol: Int
     var maxLen: Int
     var placeholderClearCols: Int
     let surfaceBg: UInt32?
@@ -80,12 +83,17 @@ final class OptimisticEchoEngine {
     static let rttThresholdMs: Double = 45
     static let rttFastSkipMs: Double = 25
     static let rttStaleMs: Double = 10_000
+    static let maxRttSampleMs: Double = 5_000
     static let burstIdleMs: Double = 400
     static let emaAlpha: Double = 0.3
     static let watchdogMs: Double = 1_200
+    static let watchdogMaxMs: Double = 2_400
+    static let maxSpanAgeMs: Double = 6_000
     static let freezeMaxMs: Double = 400
+    static let freezeCapMs: Double = 1_200
     static let cooldownMs: Double = 5_000
     static let poppedTtlMs: Double = 600
+    static let poppedMaxTtlMs: Double = 2_000
     static let maxPending = 64
 
     private static let passwordRe = try! NSRegularExpression(
@@ -106,9 +114,13 @@ final class OptimisticEchoEngine {
     private static let pagerStatusRe = try! NSRegularExpression(
         pattern: #"^(?::|lines\s+\d+|Manual page|\(END\)|byte\s+\d+)"#
     )
+    private static let nanoStatusRe = try! NSRegularExpression(pattern: #"\^G\s+(?:Get\s+)?Help\b|\^X\s+Exit\b"#)
+    private static let emacsModelineRe = try! NSRegularExpression(pattern: #"^-[A-Z?:*-]{3,}[:-]"#)
     private static let htopRe = try! NSRegularExpression(pattern: #"F1Help.*F10Quit|^\s*PID\s+USER\s+"#)
     private static let ruleGlyphs: Set<Character> = ["─", "━", "═", "╌", "┄", "▀", "▄"]
     private static let borderChars: Set<Character> = ["│", "┃", "║", "▏", "▕", "┤", "╡", "╢", "╣", "┐", "┘", "╮", "╯"]
+    private static let maskChars: Set<Character> = ["*", "•", "●"]
+    private static let rowShiftOffsets = [-1, 1, -2, 2, -3, 3, -4, 4]
 
     private struct PendingChar {
         let ch: Character
@@ -116,17 +128,27 @@ final class OptimisticEchoEngine {
     }
 
     private struct PoppedChar {
+        var row: Int
         let col: Int
         let ch: Character
         let at: Double
     }
 
-    private struct SilentProbe {
+    private struct SuspendSnap {
         let row: Int
+        let col: Int
+        let rowText: String
+    }
+
+    private struct SilentProbe {
+        var row: Int
         let col: Int
         let ch: Character
         let origCh: Character
         let sentAt: Double
+        let prefixStart: Int
+        let prefixBeforeCol: String
+        let hadRuleAbove: Bool
     }
 
     private let readScreen: () -> EchoScreen?
@@ -146,10 +168,16 @@ final class OptimisticEchoEngine {
     private var pending: [PendingChar] = []
     private var recentlyPopped: [PoppedChar] = []
     private var silentProbe: SilentProbe?
+    private var probePending = false
     private var frozen = false
     private var suspended = false
+    private var suspendSnap: SuspendSnap?
+    private var untrackedChars: [Character] = []
+    private var overflowChars: [Character] = []
     private(set) var emaRttMs: Double?
+    private var jitterMs: Double = 0
     private var lastRttSampleMs: Double = 0
+    private var lastProgressMs: Double = 0
     private var lastInputMs: Double = -1_000_000
     private var cooldownUntilMs: Double = 0
     private var consecutiveMismatches = 0
@@ -276,11 +304,12 @@ final class OptimisticEchoEngine {
     }
 
     private static func looksLikePagerOrEditor(_ screen: EchoScreen) -> Bool {
-        let bottomStart = max(0, screen.rows - 2)
+        let bottomStart = max(0, screen.rows - 3)
         for r in bottomStart..<screen.rows {
             let t = screen.rowText(r).trimmingCharacters(in: .whitespaces)
             if t.isEmpty { continue }
-            if matches(vimStatusRe, t) || matches(pagerStatusRe, t) || matches(htopRe, t) {
+            if matches(vimStatusRe, t) || matches(pagerStatusRe, t) || matches(htopRe, t) ||
+               matches(nanoStatusRe, t) || matches(emacsModelineRe, t) {
                 return true
             }
         }
@@ -392,7 +421,7 @@ final class OptimisticEchoEngine {
         let nextCell = col + 1 < screen.cols ? screen.cell(row: row, col: col + 1) : .blank
         let atIsPlaceholder =
             !atCell.isBlank &&
-            (atCell.isMuted || (wasFakeCursor && (nextCell.isBlank || nextCell.isMuted)))
+            (atCell.isMuted || (wasFakeCursor && !nextCell.isBlank && nextCell.isMuted))
 
         // Never hide non-muted real text during mid-line insertion.
         if !atCell.isBlank && !atIsPlaceholder { return nil }
@@ -455,6 +484,7 @@ final class OptimisticEchoEngine {
         return EchoAnchor(
             row: row,
             col: col,
+            stopCol: stopCol,
             maxLen: maxLen,
             placeholderClearCols: placeholderClearCols,
             surfaceBg: surfaceBg,
@@ -507,9 +537,34 @@ final class OptimisticEchoEngine {
         return live.row == row && live.col > col
     }
 
-    private func nextEma(_ sample: Double) -> Double {
-        guard let prev = emaRttMs else { return sample }
-        return prev * (1.0 - Self.emaAlpha) + sample * Self.emaAlpha
+    private func recordEcho(_ rtt: Double, now: Double) {
+        let clamped = min(Self.maxRttSampleMs, max(0.0, rtt.isFinite ? rtt : 0.0))
+        let prev: Double? = (now - lastRttSampleMs) > Self.rttStaleMs ? nil : emaRttMs
+        if let prev {
+            jitterMs = 0.75 * jitterMs + 0.25 * abs(clamped - prev)
+            emaRttMs = prev * (1.0 - Self.emaAlpha) + clamped * Self.emaAlpha
+        } else {
+            jitterMs = 0
+            emaRttMs = clamped
+        }
+        lastRttSampleMs = now
+    }
+
+    private func echoBudget() -> Double {
+        (emaRttMs ?? 0.0) + 2.0 * jitterMs
+    }
+
+    private func poppedTtlMs() -> Double {
+        min(Self.poppedMaxTtlMs, max(Self.poppedTtlMs, (2.0 * echoBudget()).rounded()))
+    }
+
+    private func prunePopped(_ now: Double) {
+        guard !recentlyPopped.isEmpty else { return }
+        let ttl = poppedTtlMs()
+        recentlyPopped.removeAll { (now - $0.at) > ttl }
+        if recentlyPopped.count > Self.maxPending {
+            recentlyPopped.removeFirst(recentlyPopped.count - Self.maxPending)
+        }
     }
 
     private func cancelTimers() {
@@ -523,34 +578,90 @@ final class OptimisticEchoEngine {
         }
     }
 
-    private func clearPrediction() {
+    private func clearPrediction(keepPopped: Bool = false) {
         cancelTimers()
         let had = anchor != nil || !pending.isEmpty
         anchor = nil
         pending.removeAll()
-        recentlyPopped.removeAll()
+        overflowChars.removeAll()
+        if !keepPopped { recentlyPopped.removeAll() }
         frozen = false
+        lastProgressMs = 0
         if had { onRender(nil) }
     }
 
     func reset() {
-        clearPrediction()
+        clearPrediction(keepPopped: false)
         silentProbe = nil
+        probePending = false
         suspended = false
+        suspendSnap = nil
+        untrackedChars.removeAll()
+    }
+
+    private func captureSuspendSnap(_ screen: EchoScreen?) -> SuspendSnap? {
+        guard let screen, !screen.isSyncing,
+              let live = Self.locateLiveCursor(screen, preferredRow: screen.cursorY, preferFake: screen.cursorHidden) else {
+            return nil
+        }
+        return SuspendSnap(row: live.row, col: live.col, rowText: screen.rowText(live.row))
+    }
+
+    private func enterSuspended(_ screen: EchoScreen? = nil) {
+        suspended = true
+        untrackedChars.removeAll()
+        suspendSnap = captureSuspendSnap(screen ?? readScreen())
+    }
+
+    private func promptChangedFromSnap(_ screen: EchoScreen?) -> Bool {
+        guard let snap = suspendSnap, let screen else { return true }
+        guard let live = Self.locateLiveCursor(screen, preferredRow: snap.row, preferFake: screen.cursorHidden) else {
+            return true
+        }
+        return live.row != snap.row || live.col != snap.col || screen.rowText(live.row) != snap.rowText
+    }
+
+    private func untrackedTailMatched(_ screen: EchoScreen?) -> Bool {
+        let n = untrackedChars.count
+        if n == 0 { return true }
+        guard let screen else { return false }
+        let preferredRow = suspendSnap?.row ?? screen.cursorY
+        guard let live = Self.locateLiveCursor(screen, preferredRow: preferredRow, preferFake: screen.cursorHidden),
+              live.col >= n else { return false }
+        for i in 0..<n {
+            let cell = screen.cell(row: live.row, col: live.col - n + i)
+            if cell.isMuted || cell.ch != untrackedChars[i] { return false }
+        }
+        return true
+    }
+
+    private func tryReleaseSuspend(_ screen: EchoScreen?) {
+        guard suspended else { return }
+        if !untrackedChars.isEmpty {
+            if untrackedTailMatched(screen) {
+                suspended = false
+                untrackedChars.removeAll()
+                suspendSnap = nil
+            }
+        } else if promptChangedFromSnap(screen) {
+            suspended = false
+            suspendSnap = nil
+        }
     }
 
     private func rearmWatchdog() {
-        if let t = watchdogToken {
-            cancelTimer(t)
-            watchdogToken = nil
-        }
-        guard let oldest = pending.first?.sentAt else { return }
-        let delay = max(40.0, Self.watchdogMs - (nowMs() - oldest))
+        cancelTimers()
+        guard enabled, let oldest = pending.first?.sentAt else { return }
+        let now = nowMs()
+        let progressBudget = min(Self.watchdogMaxMs, max(Self.watchdogMs, (3.0 * echoBudget()).rounded()))
+        let progressBase = max(oldest, lastProgressMs > 0 ? lastProgressMs : oldest)
+        let deadline = min(progressBase + progressBudget, oldest + Self.maxSpanAgeMs)
+        let delay = min(Self.watchdogMaxMs, max(40.0, deadline - now))
         watchdogToken = scheduleTimer(delay) { [weak self] in
             guard let self else { return }
             self.watchdogToken = nil
             if !self.pending.isEmpty {
-                self.clearPrediction()
+                self.clearPrediction(keepPopped: false)
                 self.cooldownUntilMs = self.nowMs() + Self.cooldownMs
             }
         }
@@ -559,15 +670,12 @@ final class OptimisticEchoEngine {
     private func shouldPredictImmediately(_ now: Double) -> Bool {
         let rttStale = emaRttMs == nil || (now - lastRttSampleMs) > Self.rttStaleMs
         if isRemote {
-            if let rtt = emaRttMs, !rttStale, rtt < Self.rttFastSkipMs {
+            if emaRttMs != nil && !rttStale && echoBudget() < Self.rttFastSkipMs {
                 return false
             }
             return true
         }
-        if let rtt = emaRttMs, rtt > Self.rttThresholdMs {
-            return true
-        }
-        return false
+        return !rttStale && echoBudget() > Self.rttThresholdMs
     }
 
     func handleInput(_ bytes: ArraySlice<UInt8>) {
@@ -582,20 +690,28 @@ final class OptimisticEchoEngine {
         let burstStart = (now - lastInputMs) > Self.burstIdleMs
         if burstStart && pending.isEmpty && !frozen {
             suspended = false
+            suspendSnap = nil
+            untrackedChars.removeAll()
+            probePending = false
         }
         lastInputMs = now
 
         if frozen {
-            clearPrediction()
+            clearPrediction(keepPopped: false)
         }
 
         // Optimistic Backspace while unconfirmed predictions are pending.
         if text == "\u{7f}" || text == "\u{08}" {
+            if !overflowChars.isEmpty {
+                overflowChars.removeLast()
+                return
+            }
             if !pending.isEmpty, let a = anchor {
                 let popped = pending.removeLast()
-                recentlyPopped.append(PoppedChar(col: a.col + pending.count, ch: popped.ch, at: now))
+                recentlyPopped.append(PoppedChar(row: a.row, col: a.col + pending.count, ch: popped.ch, at: now))
+                prunePopped(now)
                 if pending.isEmpty {
-                    clearPrediction()
+                    clearPrediction(keepPopped: true)
                 } else {
                     rearmWatchdog()
                     onRender(overlayState)
@@ -603,129 +719,200 @@ final class OptimisticEchoEngine {
                 return
             }
             silentProbe = nil
-            suspended = true
+            probePending = false
+            recentlyPopped.removeAll()
+            if suspended && !untrackedChars.isEmpty {
+                untrackedChars.removeLast()
+            } else {
+                enterSuspended()
+            }
             return
         }
 
-        // Enter freezes the pending span until the next PTY frame (capped at 400 ms).
+        // Enter freezes the pending span until the next PTY frame (adaptive cap).
         if text == "\r" || text == "\n" {
             silentProbe = nil
+            probePending = false
+            recentlyPopped.removeAll()
             if !pending.isEmpty && anchor != nil {
                 frozen = true
-                suspended = true
-                if let t = watchdogToken {
-                    cancelTimer(t)
-                    watchdogToken = nil
-                }
-                freezeToken = scheduleTimer(Self.freezeMaxMs) { [weak self] in
+                enterSuspended()
+                cancelTimers()
+                let freezeDelay = min(Self.freezeCapMs, max(Self.freezeMaxMs, (echoBudget() + 80.0).rounded()))
+                freezeToken = scheduleTimer(freezeDelay) { [weak self] in
                     guard let self else { return }
                     self.freezeToken = nil
-                    if self.frozen { self.clearPrediction() }
+                    if self.frozen { self.clearPrediction(keepPopped: false) }
                 }
                 onRender(overlayState)
             } else {
-                suspended = true
+                enterSuspended()
             }
             return
         }
 
         guard let ch = Self.isSingleCellPrintable(text) else {
             silentProbe = nil
-            clearPrediction()
-            suspended = true
+            probePending = false
+            clearPrediction(keepPopped: false)
+            enterSuspended()
             return
         }
 
-        if suspended || now < cooldownUntilMs { return }
+        if suspended {
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            return
+        }
+
+        if now < cooldownUntilMs {
+            suspended = true
+            suspendSnap = captureSuspendSnap(readScreen())
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            return
+        }
 
         if let a = anchor, !pending.isEmpty {
-            guard pending.count < a.maxLen else { return }
+            let limit = min(Self.maxPending, max(0, a.stopCol - a.col - 1))
+            if pending.count >= limit {
+                if overflowChars.count < Self.maxPending { overflowChars.append(ch) }
+                return
+            }
             pending.append(PendingChar(ch: ch, sentAt: now))
             rearmWatchdog()
             onRender(overlayState)
             return
         }
 
-        guard let screen = readScreen(), let newAnchor = Self.findTypingAnchor(screen) else { return }
+        guard let screen = readScreen() else { return }
+        if screen.isSyncing {
+            suspended = true
+            suspendSnap = nil
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            return
+        }
+        guard let newAnchor = Self.findTypingAnchor(screen) else { return }
 
         if !shouldPredictImmediately(now) {
-            let rttStale = emaRttMs == nil || (now - lastRttSampleMs) > Self.rttStaleMs
-            if burstStart && rttStale && ch != " " {
+            if burstStart && ch == " " {
+                probePending = true
+            } else if (burstStart || probePending) && silentProbe == nil && ch != " " {
+                probePending = false
                 silentProbe = SilentProbe(
                     row: newAnchor.row,
                     col: newAnchor.col,
                     ch: ch,
                     origCh: newAnchor.origCells.first?.ch ?? " ",
-                    sentAt: now
+                    sentAt: now,
+                    prefixStart: newAnchor.prefixStart,
+                    prefixBeforeCol: newAnchor.prefixBeforeCol,
+                    hadRuleAbove: newAnchor.hadRuleAbove
                 )
             }
             return
         }
 
         silentProbe = nil
+        probePending = false
         anchor = newAnchor
         pending = [PendingChar(ch: ch, sentAt: now)]
-        recentlyPopped.removeAll()
+        prunePopped(now)
+        recentlyPopped.removeAll { $0.row != newAnchor.row }
+        lastProgressMs = now
         rearmWatchdog()
         onRender(overlayState)
     }
 
+    private func trackRowShift(
+        _ screen: EchoScreen,
+        row: inout Int,
+        col: Int,
+        prefixStart: Int,
+        prefixBeforeCol: String,
+        hadRuleAbove: Bool,
+        live: (row: Int, col: Int)? = nil
+    ) -> Bool {
+        // Bottom-pinned editors grow upward. The old prefix or top rule can
+        // move independently of the insertion point, even at column zero.
+        if let live, abs(live.row - row) <= 4, live.row >= 0, live.row < screen.rows,
+           Self.rowHasPromptContext(screen, row: live.row, allowShellHash: !screen.isAlternate) {
+            guard live.col >= col else { return false } // wrapped, wait for a fresh anchor
+            let prefix = Self.slicePrefix(screen.rowText(live.row), start: prefixStart, end: col)
+            guard prefix == prefixBeforeCol else { return false }
+            row = live.row
+            return true
+        }
+        if !prefixBeforeCol.isEmpty {
+            let cur = Self.slicePrefix(screen.rowText(row), start: prefixStart, end: col)
+            if cur == prefixBeforeCol { return true }
+            for dr in Self.rowShiftOffsets {
+                let r = row + dr
+                guard r >= 0, r < screen.rows else { continue }
+                if Self.slicePrefix(screen.rowText(r), start: prefixStart, end: col) == prefixBeforeCol {
+                    row = r
+                    return true
+                }
+            }
+            return false
+        }
+        if hadRuleAbove {
+            if row > 0 && Self.isRuleLine(screen.rowText(row - 1)) { return true }
+            for dr in Self.rowShiftOffsets {
+                let r = row + dr
+                guard r > 0, r < screen.rows else { continue }
+                if Self.isRuleLine(screen.rowText(r - 1)) {
+                    row = r
+                    return true
+                }
+            }
+            return false
+        }
+        return true
+    }
+
     private func reconcileSilentProbe(_ screen: EchoScreen, now: Double) {
-        guard let p = silentProbe else { return }
+        guard var p = silentProbe else { return }
         if (now - p.sentAt) > 1500 {
             silentProbe = nil
             return
         }
-        let cell = screen.cell(row: p.row, col: p.col)
-        if cell.ch == p.ch && (p.origCh != p.ch || !cell.isMuted) {
-            let rtt = max(0, now - p.sentAt)
-            emaRttMs = nextEma(rtt)
-            lastRttSampleMs = now
+        guard trackRowShift(
+            screen,
+            row: &p.row,
+            col: p.col,
+            prefixStart: p.prefixStart,
+            prefixBeforeCol: p.prefixBeforeCol,
+            hadRuleAbove: p.hadRuleAbove
+        ), !Self.isSensitivePrompt(screen, row: p.row, col: p.col) else {
             silentProbe = nil
-        } else if cell.ch != p.origCh {
+            return
+        }
+        silentProbe = p
+        let cell = screen.cell(row: p.row, col: p.col)
+        if cell.ch == p.ch && !cell.isMuted {
+            recordEcho(max(0, now - p.sentAt), now: now)
+            silentProbe = nil
+        } else if cell.ch != p.origCh && !cell.isMuted {
             silentProbe = nil
         }
     }
 
     private func trackPromptRowShift(_ screen: EchoScreen, live: (row: Int, col: Int)?) -> Bool {
         guard var a = anchor else { return false }
-        // Bottom-pinned editors grow upward. The old prefix or top rule can
-        // move independently of the insertion point, even at column zero.
-        if let live, abs(live.row - a.row) <= 4, live.row >= 0, live.row < screen.rows,
-           Self.rowHasPromptContext(screen, row: live.row, allowShellHash: !screen.isAlternate) {
-            guard live.col >= a.col else { return false } // wrapped, wait for a fresh anchor
-            let prefix = Self.slicePrefix(screen.rowText(live.row), start: a.prefixStart, end: a.col)
-            guard prefix == a.prefixBeforeCol else { return false }
-            a.row = live.row
-            anchor = a
-            return true
-        }
-        if !a.prefixBeforeCol.isEmpty {
-            let cur = Self.slicePrefix(screen.rowText(a.row), start: a.prefixStart, end: a.col)
-            if cur == a.prefixBeforeCol { return true }
-            for dr in [-1, 1, -2, 2] {
-                let r = a.row + dr
-                guard r >= 0, r < screen.rows else { continue }
-                if Self.slicePrefix(screen.rowText(r), start: a.prefixStart, end: a.col) == a.prefixBeforeCol {
-                    a.row = r
-                    anchor = a
-                    return true
-                }
+        let oldRow = a.row
+        guard trackRowShift(
+            screen,
+            row: &a.row,
+            col: a.col,
+            prefixStart: a.prefixStart,
+            prefixBeforeCol: a.prefixBeforeCol,
+            hadRuleAbove: a.hadRuleAbove,
+            live: live
+        ) else { return false }
+        anchor = a
+        if a.row != oldRow && !recentlyPopped.isEmpty {
+            for i in recentlyPopped.indices where recentlyPopped[i].row == oldRow {
+                recentlyPopped[i].row = a.row
             }
-            return false
-        }
-        if a.hadRuleAbove {
-            if a.row > 0 && Self.isRuleLine(screen.rowText(a.row - 1)) { return true }
-            for dr in [-1, 1, -2, 2] {
-                let r = a.row + dr
-                guard r > 0, r < screen.rows else { continue }
-                if Self.isRuleLine(screen.rowText(r - 1)) {
-                    a.row = r
-                    anchor = a
-                    return true
-                }
-            }
-            return false
         }
         return true
     }
@@ -749,25 +936,28 @@ final class OptimisticEchoEngine {
     func onOutputApplied() {
         let now = nowMs()
         let screen = readScreen()
+        if let screen, screen.isSyncing { return }
 
         if let screen {
             reconcileSilentProbe(screen, now: now)
         }
 
         if frozen {
-            clearPrediction()
-            suspended = false
+            clearPrediction(keepPopped: false)
+            tryReleaseSuspend(screen)
             return
         }
 
         guard !pending.isEmpty, anchor != nil else {
-            suspended = false
+            tryReleaseSuspend(screen)
             return
         }
 
         guard let screen, !screen.isScrolledUp, !(screen.isAlternate && Self.looksLikePagerOrEditor(screen)) else {
-            clearPrediction()
+            clearPrediction(keepPopped: false)
             suspended = false
+            untrackedChars.removeAll()
+            suspendSnap = nil
             return
         }
 
@@ -776,8 +966,10 @@ final class OptimisticEchoEngine {
         guard trackPromptRowShift(screen, live: liveCursor), var a = anchor,
               !Self.isRuleLine(screen.rowText(a.row)),
               !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
-            clearPrediction()
+            clearPrediction(keepPopped: false)
             suspended = false
+            untrackedChars.removeAll()
+            suspendSnap = nil
             return
         }
 
@@ -788,7 +980,7 @@ final class OptimisticEchoEngine {
                 onRender(overlayState)
             }
         }
-        recentlyPopped.removeAll { (now - $0.at) > Self.poppedTtlMs }
+        prunePopped(now)
 
         func charConfirmedAt(_ idx: Int) -> Bool {
             let c = a.col + idx
@@ -801,8 +993,11 @@ final class OptimisticEchoEngine {
             if expected == " " {
                 return Self.cursorPast(liveCursor, row: a.row, col: c)
             }
+            if cell.isMuted {
+                return Self.cursorPast(liveCursor, row: a.row, col: c)
+            }
             if sameAsOrig {
-                return Self.cursorPast(liveCursor, row: a.row, col: c) || (!cell.isMuted && (orig?.isMuted ?? false))
+                return Self.cursorPast(liveCursor, row: a.row, col: c) || (orig?.isMuted ?? false)
             }
             return true
         }
@@ -824,7 +1019,7 @@ final class OptimisticEchoEngine {
             // Resample bounds, placeholder and background at the real caret.
             guard let fresh = Self.findTypingAnchor(screen), fresh.row == a.row, fresh.col == liveCursor.col,
                   pending.count - confirmed <= fresh.maxLen else {
-                clearPrediction()
+                clearPrediction(keepPopped: false)
                 return
             }
             recentlyPopped.removeAll()
@@ -838,18 +1033,32 @@ final class OptimisticEchoEngine {
 
         if confirmed > 0 {
             let sampleSentAt = pending[confirmed - 1].sentAt
-            emaRttMs = nextEma(max(0, now - sampleSentAt))
-            lastRttSampleMs = now
+            recordEcho(max(0, now - sampleSentAt), now: now)
+            lastProgressMs = now
             consecutiveMismatches = 0
 
             if indent == 0 {
                 a.col += confirmed
-                a.maxLen = max(0, a.maxLen - confirmed)
+                a.maxLen = min(Self.maxPending, max(0, a.stopCol - a.col - 1))
                 a.placeholderClearCols = max(0, a.placeholderClearCols - confirmed)
                 if confirmed <= a.origCells.count {
                     a.origCells.removeFirst(confirmed)
                 } else {
                     a.origCells.removeAll()
+                }
+                if a.placeholderClearCols > 0 {
+                    var hasPlaceholder = false
+                    let limit = min(screen.cols, a.col + a.placeholderClearCols)
+                    if a.col < limit {
+                        for c in a.col..<limit {
+                            let cell = screen.cell(row: a.row, col: c)
+                            if !cell.isBlank && cell.isMuted {
+                                hasPlaceholder = true
+                                break
+                            }
+                        }
+                    }
+                    if !hasPlaceholder { a.placeholderClearCols = 0 }
                 }
                 let rowText = screen.rowText(a.row)
                 a.prefixStart = max(0, a.col - 8)
@@ -859,8 +1068,18 @@ final class OptimisticEchoEngine {
             pending.removeFirst(confirmed)
 
             if pending.isEmpty {
-                clearPrediction()
-                suspended = false
+                let overflow = overflowChars
+                clearPrediction(keepPopped: false)
+                if !overflow.isEmpty {
+                    suspended = true
+                    untrackedChars = overflow
+                    suspendSnap = captureSuspendSnap(screen)
+                    tryReleaseSuspend(screen)
+                } else {
+                    suspended = false
+                    untrackedChars.removeAll()
+                    suspendSnap = nil
+                }
             } else {
                 rearmWatchdog()
                 onRender(overlayState)
@@ -870,6 +1089,18 @@ final class OptimisticEchoEngine {
 
         let headCell = screen.cell(row: a.row, col: a.col)
         let headOrig = a.origCells.first
+        let headExpected = pending[0].ch
+
+        if Self.maskChars.contains(headCell.ch) && !Self.maskChars.contains(headExpected) && !headCell.isMuted {
+            clearPrediction(keepPopped: false)
+            suspended = false
+            untrackedChars.removeAll()
+            suspendSnap = nil
+            cooldownUntilMs = now + Self.cooldownMs
+            consecutiveMismatches = 0
+            return
+        }
+
         let headUnchanged = headOrig.map {
             headCell.ch == $0.ch && headCell.isMuted == $0.isMuted && headCell.isInverse == $0.isInverse
         } ?? false
@@ -879,7 +1110,7 @@ final class OptimisticEchoEngine {
             return
         }
 
-        if recentlyPopped.contains(where: { $0.col == a.col && $0.ch == headCell.ch }) {
+        if recentlyPopped.contains(where: { $0.row == a.row && $0.col == a.col && $0.ch == headCell.ch }) {
             return
         }
 
@@ -888,9 +1119,24 @@ final class OptimisticEchoEngine {
             return
         }
 
-        // True mismatch: clear cleanly and enter cooldown after consecutive mismatches.
-        clearPrediction()
-        suspended = false
+        // Dim/muted inline autosuggestion ahead of cursor: never treat as a mismatch.
+        if headCell.isMuted && !Self.cursorPast(liveCursor, row: a.row, col: a.col) {
+            return
+        }
+
+        // True mismatch: clear cleanly, preserving any trailing in-flight chars
+        // in the suspend barrier so subsequent input won't anchor behind them.
+        let remainingTail = Array(pending.dropFirst().map(\.ch).prefix(Self.maxPending))
+        clearPrediction(keepPopped: false)
+        if !remainingTail.isEmpty {
+            suspended = true
+            untrackedChars = remainingTail
+            suspendSnap = captureSuspendSnap(screen)
+        } else {
+            suspended = false
+            untrackedChars.removeAll()
+            suspendSnap = nil
+        }
         consecutiveMismatches += 1
         if consecutiveMismatches >= 2 {
             cooldownUntilMs = now + Self.cooldownMs

@@ -536,3 +536,137 @@ test('late editor indentation moves pending text with or without a partial echo'
     }
   }
 })
+
+test('continuous typing past 64 characters keeps predicting without cutting off or dropping chars', () => {
+  const api = loadEchoApi()
+  let nowMs = 1000
+  const screen = makeGrid(120, 24)
+  screen.put(5, 0, '$ ')
+  screen.cursorY = 5
+  screen.cursorX = 2
+  const echo = new api.OptimisticEcho({
+    enabled: true,
+    isRemote: true,
+    readScreen: () => screen,
+    onRender: () => {},
+    now: () => nowMs,
+    setTimer: () => 1,
+    clearTimer: () => {},
+  })
+
+  // Type 90 characters while remote echoes lag 2 chars behind (pending never hits 0).
+  const text = 'abcdefghijklmnopqrstuvwxyz'.repeat(4).slice(0, 90)
+  for (let i = 0; i < text.length; i++) {
+    nowMs += 40
+    echo.onInput(text[i]!)
+    if (i >= 2) {
+      const echoedIdx = i - 2
+      screen.put(5, 2 + echoedIdx, text[echoedIdx]!)
+      screen.cursorX = 2 + echoedIdx + 1
+      echo.onOutputApplied()
+    }
+    const state = echo.getOverlayState()
+    expect(state).not.toBeNull()
+    if (i >= 2) {
+      expect(state!.col).toBe(2 + i - 1)
+      expect(state!.text).toBe(text.slice(i - 1, i + 1))
+    }
+  }
+  expect(echo.consecutiveMismatches).toBe(0)
+})
+
+test('suspend barrier ignores spinner ticks and prevents typing behind in-flight chars after backspace', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ hello ')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 8
+
+  // Backspace on already-echoed text suspends prediction.
+  h.echo.onInput('\x7f')
+  h.advance(30)
+
+  // Unrelated spinner tick on another row must NOT release suspend.
+  h.screen.put(2, 0, '✻ Working')
+  h.echo.onOutputApplied()
+
+  // User types 'w', 'o' before Backspace echoes.
+  h.echo.onInput('w')
+  h.advance(30)
+  h.echo.onInput('o')
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Backspace echoes first (row changes, but 'wo' is still in flight): must stay suspended!
+  h.advance(60)
+  h.screen.put(5, 7, ' ')
+  h.screen.cursorX = 7
+  h.echo.onOutputApplied()
+
+  // Typing 'r' now must NOT anchor at col 7 behind in-flight 'w' and 'o'.
+  h.echo.onInput('r')
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // 'w', 'o', 'r' echo -> untracked tail matches immediately before cursor -> resumes cleanly!
+  h.advance(40)
+  h.screen.put(5, 7, 'wor')
+  h.screen.cursorX = 10
+  h.echo.onOutputApplied()
+
+  h.echo.onInput('l')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 10, text: 'l'})
+  expect(h.echo.consecutiveMismatches).toBe(0)
+})
+
+test('fake cursor moved left onto last real character never overwrites it as a placeholder', () => {
+  const api = loadEchoApi()
+  const screen = makeGrid(80, 24)
+  screen.isAlternate = true
+  screen.cursorHidden = true
+  screen.put(19, 0, '─'.repeat(60))
+  screen.put(20, 0, '❯ hell')
+  screen.put(20, 6, 'o', {isInverse: true})
+  screen.put(21, 0, '─'.repeat(60))
+
+  // 'o' is non-muted real text followed by blank cells: must NOT anchor on top of 'o'.
+  expect(api.findTypingAnchor(screen)).toBeNull()
+
+  // By contrast, a non-muted fake cursor on the first char of a muted placeholder still anchors.
+  screen.clearRow(20)
+  screen.put(20, 0, '❯ ')
+  screen.put(20, 2, 'A', {isInverse: true, isMuted: false})
+  screen.put(20, 3, 'sk anything...', {isMuted: true})
+  const anchor = api.findTypingAnchor(screen)
+  expect(anchor).not.toBeNull()
+  expect(anchor.col).toBe(2)
+  expect(anchor.placeholderClearCols).toBe('Ask anything...'.length)
+})
+
+test('Enter followed by unrelated spinner tick keeps suspend barrier until prompt changes', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '❯ ls')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 4
+
+  h.echo.onInput('a')
+  h.echo.onInput('\r')
+  expect(h.echo.getOverlayState()?.showCaret).toBe(false)
+
+  // Spinner ticks before Enter is processed: frozen overlay clears, but suspend stays active.
+  h.advance(40)
+  h.screen.put(2, 0, '✻ Running')
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Typing immediately before Enter settles must not anchor on the old prompt line.
+  h.echo.onInput('n')
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Once Enter + 'n' land on the new prompt row, prediction resumes cleanly.
+  h.advance(60)
+  h.screen.put(6, 0, '❯ n')
+  h.screen.cursorY = 6
+  h.screen.cursorX = 3
+  h.echo.onOutputApplied()
+
+  h.echo.onInput('e')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 6, col: 3, text: 'e'})
+})

@@ -7,6 +7,7 @@ final class FakeScreen: EchoScreen {
     let rows: Int
     var isAlternate = false
     var isScrolledUp = false
+    var isSyncing = false
     var cursorHidden = false
     var cursorX = 0
     var cursorY = 0
@@ -52,7 +53,7 @@ final class FakeTimer: AnyObject {
 
 final class Harness {
     var now: Double = 1000
-    let screen = FakeScreen()
+    let screen: FakeScreen
     var renders: [EchoOverlayState?] = []
     private var timers: [FakeTimer] = []
     lazy var engine: OptimisticEchoEngine = {
@@ -77,7 +78,8 @@ final class Harness {
     private let initialEnabled: Bool
     private let initialRemote: Bool
 
-    init(isRemote: Bool = true, enabled: Bool = true) {
+    init(isRemote: Bool = true, enabled: Bool = true, cols: Int = 80, rows: Int = 24) {
+        self.screen = FakeScreen(cols: cols, rows: rows)
         self.initialRemote = isRemote
         self.initialEnabled = enabled
         _ = engine
@@ -623,6 +625,180 @@ do {
     check(h.engine.overlayState == nil, "wrap clears the old span instead of following its prefix")
     h.engine.handleInput("z")
     check(h.engine.overlayState?.row == 20 && h.engine.overlayState?.col == 3, "prediction resumes on the continuation")
+}
+
+// 11. Continuous typing past 64 characters keeps predicting without cutoff
+do {
+    let h = Harness(isRemote: true, cols: 120, rows: 24)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+    let chars = Array(String(repeating: "abcdefghijklmnopqrstuvwxyz", count: 4).prefix(90))
+    var allOk = true
+    for i in 0..<chars.count {
+        h.advance(40)
+        h.engine.handleInput(String(chars[i]))
+        if i >= 2 {
+            let echoedIdx = i - 2
+            h.screen.put(5, 2 + echoedIdx, String(chars[echoedIdx]))
+            h.screen.cursorX = 2 + echoedIdx + 1
+            h.engine.onOutputApplied()
+        }
+        guard let st = h.engine.overlayState else { allOk = false; break }
+        if i >= 2 && (st.col != 2 + i - 1 || st.text != String(chars[(i - 1)...i])) {
+            allOk = false
+            break
+        }
+    }
+    check(allOk, "continuous typing past 64 chars keeps predicting smoothly without dropping chars")
+}
+
+// 12. Suspend barrier blocks spinner ticks and typing behind in-flight chars after backspace
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ hello ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 8
+
+    h.engine.handleInput("\u{7f}")
+    h.advance(30)
+    h.screen.put(2, 0, "✻ Working")
+    h.engine.onOutputApplied()
+
+    h.engine.handleInput("w")
+    h.advance(30)
+    h.engine.handleInput("o")
+    check(h.engine.overlayState == nil, "spinner tick does not release suspend after backspace")
+
+    h.advance(60)
+    h.screen.put(5, 7, " ")
+    h.screen.cursorX = 7
+    h.engine.onOutputApplied()
+
+    h.engine.handleInput("r")
+    check(h.engine.overlayState == nil, "partial backspace echo does not allow anchoring behind in-flight chars")
+
+    h.advance(40)
+    h.screen.put(5, 7, "wor")
+    h.screen.cursorX = 10
+    h.engine.onOutputApplied()
+
+    h.engine.handleInput("l")
+    check(h.engine.overlayState?.col == 10 && h.engine.overlayState?.text == "l",
+          "prediction resumes cleanly once in-flight untracked tail lands before cursor")
+}
+
+// 13. Muted inline autosuggestions neither falsely confirm nor cause false mismatches
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+
+    for ch in "git s" { h.engine.handleInput(String(ch)) }
+    h.advance(160)
+    h.screen.put(5, 2, "g")
+    h.screen.put(5, 3, "it status", isMuted: true)
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 3 && h.engine.overlayState?.text == "it s" && h.engine.emaRttMs == 160,
+          "muted autosuggestion does not falsely confirm un-echoed input or poison RTT")
+
+    h.engine.reset()
+    h.screen.clearRow(5)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorX = 2
+    for ch in "grep" { h.engine.handleInput(String(ch)) }
+    h.advance(150)
+    h.screen.put(5, 2, "g")
+    h.screen.put(5, 3, "it status", isMuted: true)
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    h.advance(50)
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.text == "rep", "non-matching muted autosuggestion does not mismatch")
+}
+
+// 14. Progress-aware watchdog, rapid backspace-to-empty, fast-to-slow burst re-probe, and fake-cursor last-char safety
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ ")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 2
+    let word = Array("abcdefghij")
+    for ch in word {
+        h.engine.handleInput(String(ch))
+        h.advance(20)
+    }
+    h.advance(700)
+    for i in 0..<6 {
+        h.screen.put(5, 2 + i, String(word[i]))
+        h.screen.cursorX = 3 + i
+        h.engine.onOutputApplied()
+        h.advance(300)
+    }
+    check(h.engine.overlayState?.text == "ghij", "adaptive watchdog drains cleanly past 1200ms while progress continues")
+    h.advance(2450)
+    check(h.engine.overlayState == nil, "adaptive watchdog still expires boundedly on stall")
+
+    // Rapid backspace-to-empty (a⌫b) suppresses delayed 'a' echo
+    let b = Harness(isRemote: true)
+    b.screen.put(5, 0, "$ ")
+    b.screen.cursorY = 5
+    b.screen.cursorX = 2
+    b.engine.handleInput("a")
+    b.engine.handleInput("\u{7f}")
+    b.engine.handleInput("b")
+    b.advance(120)
+    b.screen.put(5, 2, "a")
+    b.screen.cursorX = 3
+    b.engine.onOutputApplied()
+    check(b.engine.overlayState?.text == "b", "backspace-to-empty preserves recentlyPopped across rapid retype")
+
+    // Fast-to-slow remote link re-probes on next burst (even with leading space) without 10s lockout
+    let p = Harness(isRemote: true)
+    p.screen.put(5, 0, "$ ")
+    p.screen.cursorY = 5
+    p.screen.cursorX = 2
+    p.engine.handleInput("x")
+    p.advance(10)
+    p.screen.put(5, 2, "x")
+    p.screen.cursorX = 3
+    p.engine.onOutputApplied()
+    check(p.engine.emaRttMs == 10, "fast remote echo measured")
+
+    p.advance(500) // new burst, well within 10s rttStaleMs
+    p.engine.handleInput(" ")
+    p.screen.cursorX = 4
+    p.engine.handleInput("y")
+    check(p.engine.overlayState == nil, "fast remote link arms silent probe on next burst after leading space")
+    p.advance(140)
+    p.screen.put(5, 4, "y")
+    p.screen.cursorX = 5
+    p.engine.onOutputApplied()
+    p.engine.handleInput("z")
+    check(p.engine.overlayState?.text == "z", "remote link re-enables prediction immediately when latency rises")
+
+    // Fake cursor on last real char before blank cell is NOT overwritten
+    let fc = FakeScreen()
+    fc.isAlternate = true
+    fc.cursorHidden = true
+    fc.put(19, 0, String(repeating: "─", count: 60))
+    fc.put(20, 0, "❯ hell")
+    fc.put(20, 6, "o", isInverse: true)
+    fc.put(21, 0, String(repeating: "─", count: 60))
+    check(OptimisticEchoEngine.findTypingAnchor(fc) == nil, "fake cursor on last real char does not overwrite it")
+
+    // DEC 2026 synchronized update skips mid-frame reconcile and avoids anchoring mid-frame
+    let sy = Harness(isRemote: true)
+    sy.screen.put(5, 0, "$ ")
+    sy.screen.cursorY = 5
+    sy.screen.cursorX = 2
+    sy.engine.handleInput("a")
+    sy.screen.isSyncing = true
+    sy.screen.clearRow(5)
+    sy.engine.onOutputApplied()
+    check(sy.engine.overlayState?.text == "a", "mid-sync DEC 2026 frame does not wipe active prediction")
 }
 
 print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")

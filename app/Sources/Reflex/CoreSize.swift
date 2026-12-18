@@ -20,7 +20,9 @@ import Foundation
 /// Code) painted again kept the old frame wherever the new one is blank — a
 /// stale footer, a separator gone. So that screen is cleared, then the reset.
 enum CorePaint {
-    static let blank = "\u{1b}[?1049h\u{1b}[2J\u{1b}[?1049l\u{1b}c"
+    // SwiftTerm's ESC c preserves `terminal.cursorHidden`; append CSI ?25h so
+    // both the terminal and view start visible in lockstep before the next paint.
+    static let blank = "\u{1b}[?1049h\u{1b}[2J\u{1b}[?1049l\u{1b}c\u{1b}[?25h"
 }
 
 struct CoreSize {
