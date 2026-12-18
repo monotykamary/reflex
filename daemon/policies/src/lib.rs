@@ -211,13 +211,14 @@ export!(Batch, BatchInput, batch, (same, complete), o => o.send as u32);
 
 gdp_fun! {
     pub fn Admission {
-        inputs { approved: Bool, observing: Bool, read: Bool, remaining: Bool }
-        returns { allow: bool = approved && (!observing || read) && remaining }
+        inputs { approved: Bool, observing: Bool, read: Bool, remaining: Bool, profile: Bool, needs_profile: Bool }
+        returns { allow: bool = approved && (!observing || read) && remaining && (!needs_profile || profile) }
         law authorized("approval and budget required") { out.allow => (approved && remaining) }
+        law grant("existing profile requires grant") { (needs_profile && !profile) => !out.allow }
         law observer("observers can only read") { (observing && !read) => !out.allow }
     }
 }
-export!(Admission, AdmissionInput, admit, (approved, observing, read, remaining), o => o.allow as u32);
+export!(Admission, AdmissionInput, admit, (approved, observing, read, remaining, profile, needs_profile), o => o.allow as u32);
 
 gdp_fun! {
     pub fn Ownership {
