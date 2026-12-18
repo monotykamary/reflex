@@ -14,14 +14,23 @@ const fail = (error: string): Reply => ({ok: false, error})
 const success = (result: unknown): Reply => ({ok: true, result})
 const maxResponse = 16 * 1024 * 1024
 const safeName = /^[a-zA-Z0-9_.@:/-]{1,128}$/
+const safeProfileName = /^[a-zA-Z0-9_-]{1,64}$/
 const reads = new Set(['list_windows', 'list_apps', 'get_window_state', 'get_desktop_state', 'check_permissions'])
+const browserTools = new Set([
+  'get_browser_state', 'browser_prepare', 'browser_click', 'browser_type',
+  'browser_select', 'browser_navigate', 'browser_dialog', 'browser_pointer',
+])
+const browserPrepareKeys = new Set(['pid', 'window_id', 'allow_launch', 'delivery_mode', 'profile', 'strategy'])
 const tools = new Set((
   'list_apps list_windows get_window_state get_accessibility_tree get_desktop_state check_permissions get_guide ' +
   'get_screen_size get_cursor_position get_browser_state get_agent_cursor_state verify_state zoom ' +
   'click double_click right_click drag scroll move_cursor type_text set_value hotkey press_key invoke_menu ' +
-  'launch_app bring_to_front set_window_frame browser_click browser_type browser_select browser_navigate ' +
+  'launch_app bring_to_front set_window_frame browser_prepare browser_click browser_type browser_select browser_navigate ' +
   'browser_dialog browser_pointer run_steps run_script'
 ).split(' '))
+
+const positiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const plainObject = (value: unknown): value is Args => !!value && typeof value === 'object' && !Array.isArray(value)
 
 // Do not let an untrusted client supply driver options, local output files,
 // permission changes or a session belonging to a different controller.
@@ -29,8 +38,41 @@ function checkTree(value: unknown, depth = 0): boolean {
   if (depth > 24) return false
   if (!value || typeof value !== 'object') return true
   return Object.entries(value).every(([key, child]) =>
-    !['__proto__', 'constructor', 'prototype', 'session', 'screenshot_out_file', 'debug_image_out'].includes(key) &&
-    (key !== 'tool' || tools.has(String(child))) && checkTree(child, depth + 1))
+    !['__proto__', 'constructor', 'prototype', 'session', 'screenshot_out_file', 'debug_image_out', 'browser_prepare'].includes(key) &&
+    (key !== 'tool' || (tools.has(String(child)) && child !== 'browser_prepare')) && checkTree(child, depth + 1))
+}
+
+function checkBrowserPrepare(args: Args): boolean {
+  if (!Object.keys(args).every(key => browserPrepareKeys.has(key))) return false
+  if (args.pid !== undefined && !positiveInt(args.pid)) return false
+  if (args.window_id !== undefined && !positiveInt(args.window_id)) return false
+  if (args.allow_launch !== undefined && typeof args.allow_launch !== 'boolean') return false
+  if (args.delivery_mode !== undefined && args.delivery_mode !== 'background' && args.delivery_mode !== 'foreground') return false
+  if (args.profile !== undefined) {
+    if (!plainObject(args.profile)) return false
+    const {mode, name} = args.profile
+    if (!Object.keys(args.profile).every(key => key === 'mode' || key === 'name')) return false
+    if (mode === 'isolated_new') {
+      if (name !== undefined) return false
+    } else if (mode === 'isolated_named') {
+      if (typeof name !== 'string' || !safeProfileName.test(name)) return false
+    } else return false
+  }
+  if (args.strategy !== undefined) {
+    if (!plainObject(args.strategy)) return false
+    const keys = Object.keys(args.strategy)
+    if (keys.length !== 1 || keys[0] !== 'kind' || args.strategy.kind !== 'existing_profile') return false
+    if (!positiveInt(args.pid) || !positiveInt(args.window_id)) return false
+    if (args.profile !== undefined || args.allow_launch === true) return false
+    return true
+  }
+  if (args.delivery_mode !== undefined) return false
+  if (args.allow_launch === true) return args.profile !== undefined
+  return args.profile === undefined && positiveInt(args.pid)
+}
+
+export function driverPayload(tool: string, args: Args, session: string): Args {
+  return browserTools.has(tool) ? {...args, session} : args
 }
 
 export interface Driver {
@@ -121,7 +163,7 @@ class MacDriver implements Driver {
     if (this.closed || !existsSync(sock)) return fail('Desktop driver unavailable. Release and request again.')
     const p = Bun.spawn([this.binary, 'call', '--socket', sock, tool], {
       env: {HOME: process.env.HOME, CUA_DRIVER_EMBEDDED: '1', CUA_DRIVER_RS_HOME: this.dir, DO_NOT_TRACK: '1'},
-      stdin: new Blob([JSON.stringify(args)]), stdout: 'pipe', stderr: 'ignore',
+      stdin: new Blob([JSON.stringify(driverPayload(tool, args, this.key))]), stdout: 'pipe', stderr: 'ignore',
     })
     const timer = setTimeout(() => p.kill(), 130000)
     try {
@@ -335,8 +377,10 @@ export class CuaBroker {
     }
     const args = raw.args as Args
     if (op !== 'request' && (op !== 'call' || typeof tool !== 'string' || !tools.has(tool) || !args ||
-      Array.isArray(args) || typeof args !== 'object' || !checkTree(args))) return fail('Unsupported computer use operation or arguments')
+      Array.isArray(args) || typeof args !== 'object' || !checkTree(args) ||
+      (tool === 'browser_prepare' && !checkBrowserPrepare(args)))) return fail('Unsupported computer use operation or arguments')
     const name = op === 'request' ? 'request' : String(tool)
+    const needsProfile = name === 'browser_prepare' && plainObject(args.strategy) && args.strategy.kind === 'existing_profile'
     let lease = this.leases.get(machine)
     const observe = op === 'request' && raw.observe === true
     if (observe && raw.existingProfile) return fail('Profile access requires control')
@@ -353,6 +397,7 @@ export class CuaBroker {
       const controller = JSON.stringify([origin, source, owner])
       if (this.expired.get(machine) === controller && op !== 'request') return fail('Desktop session expired. Request fresh access.')
       if (this.stopped.get(machine) === controller) return fail('Desktop session stopped. Start a new session.')
+      if (needsProfile) return fail('Signed-in Chromium profile access requires request --existing-profile.')
       // Local and peer calls arrive over the user-only socket. The mailbox
       // relay sets origin itself. A sandbox may use its own desktop, but
       // moving from it to another machine still needs the supervisor.
@@ -381,9 +426,13 @@ export class CuaBroker {
     const read = reads.has(name) && Object.keys(args).every(key =>
       ['app', 'pid', 'window_id', 'query', 'include_screenshot', 'include_accessibility_tree',
         'max_elements', 'max_depth', 'max_image_dimension', 'prompt'].includes(key))
-    if (!admit({approved: lease.state === 'active', observing: lease.observe, read, used: Number(lease.busy), limit: 1}).allow) {
+    if (!admit({
+      approved: lease.state === 'active', observing: lease.observe, read,
+      profile: lease.existingProfile, needsProfile, used: Number(lease.busy), limit: 1,
+    }).allow) {
       if (lease.state !== 'active') return fail(`Desktop ${machine} is ${lease.state}. Review Desktops before retrying.`)
-      return fail(lease.busy ? 'Another call is in progress' : 'This session has observation access only.')
+      if (lease.busy) return fail('Another call is in progress')
+      return fail(lease.observe ? 'This session has observation access only.' : 'Signed-in Chromium profile access requires request --existing-profile.')
     }
     if (name === 'check_permissions') {
       args.prompt = false

@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 VERSION = "0.73.7"
@@ -84,6 +85,7 @@ def serve():
     with tempfile.TemporaryDirectory(prefix="rxcu-", dir="/tmp") as temp:
         env["CUA_DRIVER_RS_HOME"] = temp
         sock = Path(temp) / "driver.sock"
+        session = uuid.uuid4().hex
         daemon = subprocess.Popen([binary, "serve", "--embedded", "--socket", sock,
                                    "--pid-file", Path(temp) / "driver.pid", "--permission-mode", "standard",
                                    "--no-automation-prompts"] +
@@ -119,8 +121,11 @@ def serve():
                 req = json.loads(raw)
                 if daemon.poll() is not None:
                     raise RuntimeError("Cua Driver disconnected")
-                result = subprocess.run([binary, "call", "--socket", sock, req["tool"]],
-                                        input=json.dumps(req["args"]).encode(), env=env,
+                tool, args = req["tool"], req["args"]
+                if tool == "get_browser_state" or tool.startswith("browser_"):
+                    args = dict(args, session=session)
+                result = subprocess.run([binary, "call", "--socket", sock, tool],
+                                        input=json.dumps(args).encode(), env=env,
                                         capture_output=True, timeout=130)
                 try:
                     data = json.loads(result.stdout)
