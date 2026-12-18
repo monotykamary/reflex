@@ -45,7 +45,7 @@ export interface SettingsState extends Preferences {
   connection: string
 }
 const options = [
-  ['preview', 'Key callout popup', 'Magnified preview above finger.', 'preview'],
+  ['preview', 'Key callout popup', 'Show a magnified key on holds and swipes.', 'preview'],
   ['haptics', 'Haptic feedback', 'Subtle vibration on key taps.', 'haptics'],
   ['repeat', 'Key repeat', 'Hold a key or arrow to repeat.', 'repeat'],
   ['dynamicZones', 'Dynamic tap zones', 'Expand likely next keys and adapt to thumb offset.', 'dynamic-zones'],

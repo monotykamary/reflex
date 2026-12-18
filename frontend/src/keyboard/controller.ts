@@ -34,6 +34,7 @@ import {
 export type Scale = 'compact' | 'normal' | 'tall'
 export interface Options {
   onData?: (data: string) => void
+  onHaptic?: () => boolean
   getHaptics?: () => boolean
   getPreview?: () => boolean
   getRepeat?: () => boolean
@@ -83,6 +84,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const heldMods = {shift: 0, control: 0, alternate: 0}
   const gestures = new Map<number, Gesture>()
   const repeatTimers = new Map<number, Repeat>()
+  const previewTimers = new Map<number, Timer>()
   const callouts = new Map<number, HTMLElement>()
   const keyEls = new Map<string, HTMLElement>()
   const keyCells = new Map<string, Cell>()
@@ -112,7 +114,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
   container.appendChild(calloutLayer)
 
   const buzz = (ms = 8) => {
-    if (getHaptics() && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (!getHaptics() || opts.onHaptic?.()) return
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
         navigator.vibrate(ms)
       } catch {}
@@ -154,8 +157,18 @@ export function create(container: HTMLElement, opts: Options = {}) {
   // The initial layout already shows the unmodified labels. Keep those nodes
   // mounted across ordinary taps, including both halves of a pointer gesture.
   let displayed = effectiveMods()
+  let initialized = false
   const syncUI = () => {
     const eff = effectiveMods()
+    if (
+      initialized &&
+      eff.shift === displayed.shift &&
+      eff.function === displayed.function &&
+      eff.command === displayed.command &&
+      eff.control === displayed.control &&
+      eff.alternate === displayed.alternate
+    ) return
+    initialized = true
     const shiftActive = isOn(eff.shift)
     const fnActive = isOn(eff.function)
     const cmdActive = isOn(eff.command)
@@ -238,15 +251,16 @@ export function create(container: HTMLElement, opts: Options = {}) {
       callouts.clear()
       return
     }
-    const cr = container.getBoundingClientRect()
-    const liveIds = new Set(gestures.keys())
+    let cr: DOMRect | undefined
     for (const [pid, el] of callouts) {
-      if (!liveIds.has(pid)) {
+      if (!gestures.has(pid)) {
         el.remove()
         callouts.delete(pid)
       }
     }
     for (const [pid, g] of gestures) {
+      if (previewTimers.has(pid) && !g.selectedDir && g.keyId === g.activeKeyId) continue
+      cr ??= container.getBoundingClientRect()
       const text = calloutLabelFor(g)
       if (!text) continue
       let el = callouts.get(pid)
@@ -256,7 +270,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
         calloutLayer.appendChild(el)
         callouts.set(pid, el)
       }
-      el.textContent = text
+      if (el.textContent !== text) el.textContent = text
       const rect = g.activeRect
       const estW = Math.max(rect.width + 16, Math.ceil(text.length * 13) + 22)
       const half = estW / 2
@@ -382,7 +396,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
     st.timeout = setTimeout(() => {
       if (!gestures.has(pointerId)) return
       st.fired = true
-      buzz(4)
       fireRepeat(pointerId)
       st.interval = setInterval(() => {
         if (!gestures.has(pointerId)) {
@@ -396,7 +409,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
   }
 
   const handleSpecialAction = (action: Action) => {
-    buzz(8)
     switch (action) {
       case 'shift':
         modifiers.shift = transitions.shiftTap[modifiers.shift]
@@ -558,6 +570,16 @@ export function create(container: HTMLElement, opts: Options = {}) {
       heldMods[gesture.heldMod]++
     }
     gestures.set(e.pointerId, gesture)
+    buzz()
+    // Quick taps get an immediate highlight. Show a popup for holds and swipes
+    // without flashing a large overlay for every letter in a typing burst.
+    if (getPreview()) {
+      const id = e.pointerId
+      previewTimers.set(id, setTimeout(() => {
+        previewTimers.delete(id)
+        syncCallouts()
+      }, 90))
+    }
 
     if (!isMod) {
       startRepeat(e.pointerId)
@@ -673,6 +695,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
     if (shiftHold.pointerId === e.pointerId) clearShiftHold()
     if (!g) return
 
+    clearTimeout(previewTimers.get(e.pointerId))
+    previewTimers.delete(e.pointerId)
     gestures.delete(e.pointerId)
 
     if (cancelled) {
@@ -713,7 +737,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
 
     const eff = effectiveMods()
     const out = buildCharOutput(g.selected ?? active.center, eff)
-    buzz(6)
     tapModel.recordOutput(out, eff)
     if (getDynamicZones() && active.type === 'char' && (active.grow ?? 1) <= 1 && active.icon !== 'space') {
       if (isTap && !isDragCorrect && g.selected === active.center) {
@@ -775,6 +798,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
     destroy() {
       clearShiftHold()
       for (const pid of [...repeatTimers.keys()]) clearRepeat(pid)
+      for (const timer of previewTimers.values()) clearTimeout(timer)
+      previewTimers.clear()
       gestures.clear()
       tapModel.reset()
       touchOffset.x = 0

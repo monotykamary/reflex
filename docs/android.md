@@ -4,6 +4,10 @@ Install the signed **Reflex-Android-Control.apk** from [GitHub Releases](https:/
 
 The APK includes the mobile workspace, screen sharing, playback audio and remote control. Install it over either previous edition to keep your pairing. Remote input stays off until you grant Accessibility access and choose **Allow remote control** for a share. Keep Google Play Protect enabled.
 
+## Code Keys
+
+With Reflex for Android 1.1.8 and Mac 0.1.277 or newer, Code Keys uses Android’s keyboard tap feedback. Enable **Haptic feedback** in Reflex settings and touch feedback in Android settings. The phone must support haptics. Quick taps highlight the key immediately. Hold or swipe to see the magnified preview.
+
 ## Connect
 
 1. Connect the Mac and phone to the same Tailscale network. Enable HTTPS in Reflex → Settings → Phone.

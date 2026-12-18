@@ -185,6 +185,28 @@ try {
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
   state.inbox = []
+  publish([{...post('long-question'), media: [], body: 'A long question with details. '.repeat(90),
+    options: [1, 2, 3].map(key => ({key: String(key), label: 'A choice with a long description that wraps'}))}])
+  await page.locator('[data-feed-choice="long-question"]').first().waitFor()
+  for (const [width, height] of [[360, 614], [614, 280], [390, 844]]) {
+    await page.setViewportSize({width, height})
+    await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
+    const layout = await page.evaluate(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect()
+      const desc = document.querySelector('.reel-desc')
+      const options = document.querySelector('.reel-opts')
+      desc.scrollTop = desc.scrollHeight
+      options.scrollTop = options.scrollHeight
+      return {
+        visible: rect('.reel-author-line').top >= rect('#feedHeader').bottom &&
+          rect('.reel-reply-form').bottom <= innerHeight,
+        readable: desc.clientHeight > 0 && desc.scrollTop > 0 &&
+          desc.scrollTop + desc.clientHeight >= desc.scrollHeight - 1,
+        choices: rect('.reel-opt:last-child').bottom <= rect('.reel-reply-form').top,
+      }
+    })
+    assert.deepEqual(layout, {visible: true, readable: true, choices: true}, JSON.stringify({width, height, layout}))
+  }
   publish([post('read-test')])
   await page.locator('[data-feed-read="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
@@ -308,6 +330,29 @@ try {
   await page.locator('#sKbdBtn').click()
   await page.waitForSelector('.rkbd-key')
   assert.equal(await page.locator('.rkbd-key').count(), 42)
+  const fast = await page.evaluate(() => {
+    const channel = new MessageChannel()
+    window.pulses = []
+    channel.port1.onmessage = e => window.pulses.push(e.data)
+    window.dispatchEvent(new MessageEvent('message', {data: 'reflex-key-feedback', ports: [channel.port2]}))
+    const key = document.querySelector('[data-key-id="1-0"]')
+    const box = key.getBoundingClientRect()
+    const init = {pointerId: 5, bubbles: true, clientX: box.x + box.width/2, clientY: box.y + box.height/2}
+    for (let i = 0; i < 12; i++) {
+      key.dispatchEvent(new PointerEvent('pointerdown', init))
+      if (document.querySelector('.rkbd-callout') || getComputedStyle(key).transform !== 'none') return false
+      key.dispatchEvent(new PointerEvent('pointerup', init))
+    }
+    return key.isConnected
+  })
+  assert.ok(fast)
+  await page.waitForFunction(() => window.pulses.length === 12)
+  assert.ok(await page.evaluate(() => window.pulses.every(x => x === 'press')))
+  await page.locator('[data-key-id="1-0"]').hover()
+  await page.mouse.down()
+  await page.locator('.rkbd-callout').waitFor()
+  await page.mouse.up()
+  await page.locator('.rkbd-callout').waitFor({state: 'detached'})
   await page.locator('[data-key-id="3-0"]').tap()
   assert.equal(await page.locator('[data-key-id="1-0"] .main').textContent(), 'Q')
   await page.locator('[data-key-id="1-0"]').tap()
@@ -323,14 +368,19 @@ try {
   await page.waitForSelector('.rkbd[data-scale="tall"]')
   await page.locator('#kbdSheet [data-toggle-dynamic-zones]').click()
   assert.equal(await page.evaluate(() => localStorage.getItem('reflex.dynamicZones')), '1')
+  await page.locator('#kbdSheet [data-toggle-haptics]').click()
   await page.locator('#kbdSheetClose').click()
+  const beforeMutedTap = await page.evaluate(() => window.pulses.length)
+  await page.locator('[data-key-id="1-0"]').tap()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await page.evaluate(() => window.pulses.length), beforeMutedTap)
   await page.locator('#sKbdBtn').click()
   await page.waitForSelector('.rkbd-key', {state: 'detached'})
   await page.locator('#sBack').click()
   await tab('settings').click()
   await page.locator('[data-signout]').click()
   await page.getByText('Pair with your Mac', {exact: true}).waitFor()
-  assert.deepEqual(inputs, ['Q'])
+  assert.deepEqual(inputs, [...Array(13).fill('q'), 'Q', 'q'])
   assert.deepEqual(errors, [])
   console.log('Chromium mobile hydration, navigation, preferences, terminal, Code Keys and sign-out passed')
 } finally {

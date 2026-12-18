@@ -2135,7 +2135,8 @@ button:disabled {
   font: 500 var(--key-font)/1 var(--sans);
   color: inherit;
   touch-action: none;
-  transition: background-color 0.06s ease, transform 0.06s ease;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 80ms ease-out;
 }
 
 .rkbd-row.bottom .rkbd-key {
@@ -2174,7 +2175,7 @@ button:disabled {
 
 .rkbd-key.down {
   background: var(--ov2);
-  transform: scale(0.96);
+  transition: none;
 }
 
 .rkbd-key.primary.down {
@@ -4101,7 +4102,7 @@ html.feed-mode #feedTop {
 }
 
 .reel.text-only .reel-overlay {
-  top: calc(env(safe-area-inset-top) + 56px);
+  top: calc(var(--header-top) + 56px);
   padding-top: 14px;
   justify-content: flex-end;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.24) 55%, transparent 100%);
@@ -4483,10 +4484,35 @@ html.feed-mode #feedTop {
   cursor: pointer;
 }
 
-.reel.text-only .reel-desc {
-  max-height: 54dvh;
+/* Fit the copy to this reel after the choices, attachments and composer
+   have taken their space. A long title or choice list can scroll as well. */
+.reel.text-only .reel-copy {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow-wrap: anywhere;
+}
+
+.reel.text-only .reel-copy > :not(.reel-desc) {
+  flex: none;
+}
+
+.reel.text-only .reel-desc {
+  min-height: min(3lh, 100%);
+  overflow-y: auto;
+  cursor: auto;
+}
+
+.reel.text-only .reel-opts {
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.reel.text-only .reel-opt {
+  flex: none;
+  overflow-wrap: anywhere;
 }
 
 .reel-desc.clamped {

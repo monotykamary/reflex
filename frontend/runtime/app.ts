@@ -2949,7 +2949,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           ${displayTitle ? `<h3 class="reel-title">${renderInlineMd(displayTitle)}</h3>` : ''}
           ${
             bodyText
-              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" data-feed-expand="${esc(post.id)}">${
+              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" ${hasVisuals ? `data-feed-expand="${esc(post.id)}"` : ''}>${
                   hasVisuals && !expanded ? renderFeedMdCompact(bodyText) : renderFeedMd(bodyText, true)
                 }</div>`
               : ''
