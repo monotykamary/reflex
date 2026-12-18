@@ -801,5 +801,74 @@ do {
     check(sy.engine.overlayState?.text == "a", "mid-sync DEC 2026 frame does not wipe active prediction")
 }
 
+// 15. Deleting many words and immediately typing promotes remaining suffix on first echoed char
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "❯ what old words to delete here")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 31
+
+    h.engine.handleInput("\u{17}")
+    h.engine.handleInput("\u{17}")
+    for _ in 0..<15 { h.engine.handleInput("\u{7f}") }
+    h.advance(30)
+
+    for ch in "that works fast" {
+        h.engine.handleInput(String(ch))
+        h.advance(30)
+    }
+    check(h.engine.overlayState == nil, "stays suspended while deletes drain before typed chars echo")
+
+    // Surviving '❯ what' ends with 't' (unchanged from before delete): must NOT falsely promote!
+    h.screen.clearRow(5)
+    h.screen.put(5, 0, "❯ what")
+    h.screen.cursorX = 6
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "surviving pre-delete char does not falsely trigger promotion")
+
+    // Coalesced final delete + first typed char 't' at col 2 immediately promotes 'hat works fast'!
+    h.screen.clearRow(5)
+    h.screen.put(5, 0, "❯ t")
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 3 && h.engine.overlayState?.text == "hat works fast",
+          "first echoed char after deleting words immediately promotes remaining in-flight suffix")
+
+    h.engine.handleInput("!")
+    check(h.engine.overlayState?.col == 3 && h.engine.overlayState?.text == "hat works fast!",
+          "continued typing appends smoothly to promoted prediction without pausing")
+}
+
+// 16. Multiple rapid backspaces stay suspended until all deletes land, then promote on first char
+do {
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "$ alpha beta")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 12
+
+    for _ in 0..<5 { h.engine.handleInput("\u{7f}") }
+    h.advance(50)
+    h.screen.put(5, 10, "  ")
+    h.screen.cursorX = 10
+    h.engine.onOutputApplied()
+
+    h.engine.handleInput("x")
+    h.engine.handleInput("y")
+    check(h.engine.overlayState == nil, "partial backspace drain does not allow premature anchoring")
+
+    h.advance(50)
+    h.screen.put(5, 7, "   ")
+    h.screen.cursorX = 7
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "waits for first typed char after deletes finish")
+
+    h.advance(40)
+    h.screen.put(5, 7, "x")
+    h.screen.cursorX = 8
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 8 && h.engine.overlayState?.text == "y",
+          "promotes remaining suffix immediately once first typed char echoes")
+}
+
 print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")
 exit(fails == 0 ? 0 : 1)

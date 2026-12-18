@@ -655,8 +655,9 @@
     declare frozen: boolean
     declare suspended: boolean
     declare suspendSnap: {row: number; col: number; rowText: string} | null
-    declare untrackedChars: string[]
-    declare overflowChars: string[]
+    declare untrackedChars: {ch: string; sentAt: number}[]
+    declare pendingDeletes: number
+    declare overflowChars: {ch: string; sentAt: number}[]
     declare disposed: boolean
     declare emaRttMs: number
     declare jitterMs: number
@@ -687,6 +688,7 @@
       this.suspended = false
       this.suspendSnap = null
       this.untrackedChars = []
+      this.pendingDeletes = 0
       this.overflowChars = []
       this.disposed = false
       this.emaRttMs = null
@@ -765,6 +767,7 @@
       this.suspended = false
       this.suspendSnap = null
       this.untrackedChars = []
+      this.pendingDeletes = 0
     }
 
     _captureSuspendSnap(screen) {
@@ -777,45 +780,140 @@
     _enterSuspended(screen = null) {
       this.suspended = true
       this.untrackedChars = []
+      this.pendingDeletes = 0
       this.suspendSnap = this._captureSuspendSnap(screen || this.readScreen())
     }
 
-    _promptChangedFromSnap(screen) {
-      if (!this.suspendSnap || !screen) return true
-      const live = locateLiveCursor(screen, this.suspendSnap.row, screen.cursorHidden)
-      if (!live) return true
-      return (
-        live.row !== this.suspendSnap.row ||
-        live.col !== this.suspendSnap.col ||
-        screen.getRowText(live.row) !== this.suspendSnap.rowText
-      )
+    _matchedUntrackedPrefix(screen, live) {
+      const n = this.untrackedChars.length
+      if (n === 0 || !screen || !live || live.col < 1) return 0
+      const snap = this.suspendSnap
+      const sameRow = !!(snap && live.row === snap.row)
+
+      const cellsMatchPrefix = (k) => {
+        if (k <= 0 || k > n || live.col < k) return false
+        for (let i = 0; i < k; i++) {
+          const cell = screen.getCell(live.row, live.col - k + i)
+          if (isCellMuted(cell) || cellChar(cell) !== this.untrackedChars[i].ch) return false
+        }
+        return true
+      }
+
+      // Fast path: cursor advanced rightward on the same row.
+      if (sameRow && live.col > snap.col) {
+        const delta = live.col - snap.col
+        if (delta <= n && cellsMatchPrefix(delta)) return delta
+        // Also catch a coalesced first-char retype whose previous cell matched,
+        // now confirmed because the cursor moved right on the next char.
+        const maxK = Math.min(n, live.col)
+        for (let k = maxK; k > delta; k--) {
+          if (cellsMatchPrefix(k)) return k
+        }
+      }
+
+      // Coalesced path (delete + first typed char in one frame, or row changed after Enter/wrap).
+      const rowText = screen.getRowText(live.row)
+      if (sameRow && live.col === snap.col && rowText === snap.rowText) return 0
+
+      const prevRowText = sameRow ? snap.rowText : null
+      const maxK = Math.min(n, live.col)
+      for (let k = maxK; k >= 1; k--) {
+        if (!cellsMatchPrefix(k)) continue
+        let hasProof = false
+        for (let i = 0; i < k; i++) {
+          const ch = this.untrackedChars[i].ch
+          if (ch === ' ') continue
+          if (prevRowText === null) {
+            hasProof = true
+            break
+          }
+          const c = live.col - k + i
+          if (prevRowText[c] !== ch) {
+            hasProof = true
+            break
+          }
+        }
+        if (hasProof) return k
+      }
+      return 0
     }
 
-    _untrackedTailMatched(screen) {
-      const n = this.untrackedChars.length
-      if (n === 0) return true
-      if (!screen) return false
+    _tryReleaseSuspend(screen, now) {
+      if (!this.suspended) return
+      if (!screen) return
       const preferredRow = this.suspendSnap ? this.suspendSnap.row : screen.cursorY
       const live = locateLiveCursor(screen, preferredRow, screen.cursorHidden)
-      if (!live || live.col < n) return false
-      for (let i = 0; i < n; i++) {
-        const cell = screen.getCell(live.row, live.col - n + i)
-        if (isCellMuted(cell) || cellChar(cell) !== this.untrackedChars[i]) return false
-      }
-      return true
-    }
 
-    _tryReleaseSuspend(screen) {
-      if (!this.suspended) return
       if (this.untrackedChars.length > 0) {
-        if (this._untrackedTailMatched(screen)) {
-          this.suspended = false
-          this.untrackedChars = []
-          this.suspendSnap = null
+        const matched = this._matchedUntrackedPrefix(screen, live)
+        if (matched > 0) {
+          const matchedSentAt = this.untrackedChars[matched - 1].sentAt
+          this._recordEcho(Math.max(0, now - matchedSentAt), now)
+          const remaining = this.untrackedChars.slice(matched)
+          this.pendingDeletes = 0
+          if (remaining.length === 0) {
+            this.suspended = false
+            this.untrackedChars = []
+            this.suspendSnap = null
+            return
+          }
+          // Promote the remaining in-flight suffix straight into a live prediction span
+          // so rapid delete-then-type catches up on the very first echoed character.
+          if (now >= this.cooldownUntilMs && this._shouldPredictImmediately(now)) {
+            const fresh = findTypingAnchor(screen)
+            if (fresh) {
+              this.suspended = false
+              this.untrackedChars = []
+              this.suspendSnap = null
+              this.silentProbe = null
+              this.probePending = false
+              this.anchor = fresh
+              const fit = Math.min(MAX_PENDING, fresh.maxLen)
+              this.pending = remaining.slice(0, fit)
+              this.overflowChars = remaining.slice(fit, fit + MAX_PENDING)
+              this._prunePopped(now)
+              this.recentlyPopped = this.recentlyPopped.filter((p) => p.row === fresh.row)
+              this.lastProgressMs = now
+              this._rearmWatchdog()
+              this._emitRender()
+              return
+            }
+          }
+          this.untrackedChars = remaining
+          if (live) this.suspendSnap = {row: live.row, col: live.col, rowText: screen.getRowText(live.row)}
+          return
         }
-      } else if (this._promptChangedFromSnap(screen)) {
+        if (live) {
+          if (this.suspendSnap && live.row === this.suspendSnap.row && live.col < this.suspendSnap.col) {
+            this.pendingDeletes = Math.max(0, this.pendingDeletes - (this.suspendSnap.col - live.col))
+          }
+          this.suspendSnap = {row: live.row, col: live.col, rowText: screen.getRowText(live.row)}
+        }
+        return
+      }
+
+      if (!this.suspendSnap || !live) {
+        this.suspended = false
+        this.pendingDeletes = 0
+        this.suspendSnap = null
+        return
+      }
+      const sameRow = live.row === this.suspendSnap.row
+      const rowText = screen.getRowText(live.row)
+      const changed = !sameRow || live.col !== this.suspendSnap.col || rowText !== this.suspendSnap.rowText
+      if (!changed) return
+      if (sameRow && live.col < this.suspendSnap.col) {
+        this.pendingDeletes = Math.max(0, this.pendingDeletes - (this.suspendSnap.col - live.col))
+      } else if (!sameRow) {
+        this.pendingDeletes = Math.max(0, this.pendingDeletes - 1)
+      } else {
+        this.pendingDeletes = 0
+      }
+      if (this.pendingDeletes === 0) {
         this.suspended = false
         this.suspendSnap = null
+      } else {
+        this.suspendSnap = {row: live.row, col: live.col, rowText}
       }
     }
 
@@ -888,6 +986,7 @@
         this.suspended = false
         this.suspendSnap = null
         this.untrackedChars = []
+        this.pendingDeletes = 0
         this.probePending = false
       }
       this.lastInputMs = now
@@ -923,8 +1022,11 @@
         this.recentlyPopped = []
         if (this.suspended && this.untrackedChars.length > 0) {
           this.untrackedChars.pop()
+        } else if (this.suspended) {
+          this.pendingDeletes = Math.min(MAX_PENDING, this.pendingDeletes + 1)
         } else {
           this._enterSuspended()
+          this.pendingDeletes = 1
         }
         return
       }
@@ -962,14 +1064,15 @@
       }
 
       if (this.suspended) {
-        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push(chunk)
+        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push({ch: chunk, sentAt: now})
         return
       }
 
       if (now < this.cooldownUntilMs) {
         this.suspended = true
+        this.pendingDeletes = 0
         this.suspendSnap = this._captureSuspendSnap(this.readScreen())
-        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push(chunk)
+        if (this.untrackedChars.length < MAX_PENDING) this.untrackedChars.push({ch: chunk, sentAt: now})
         return
       }
 
@@ -977,7 +1080,7 @@
       if (this.anchor && this.pending.length > 0) {
         const limit = Math.min(MAX_PENDING, Math.max(0, this.anchor.stopCol - this.anchor.col - 1))
         if (this.pending.length >= limit) {
-          if (this.overflowChars.length < MAX_PENDING) this.overflowChars.push(chunk)
+          if (this.overflowChars.length < MAX_PENDING) this.overflowChars.push({ch: chunk, sentAt: now})
           return
         }
         this.pending.push({ch: chunk, sentAt: now})
@@ -1131,12 +1234,12 @@
 
       if (this.frozen) {
         this._clearPrediction(false)
-        this._tryReleaseSuspend(screen)
+        this._tryReleaseSuspend(screen, now)
         return
       }
 
       if (this.pending.length === 0 || !this.anchor) {
-        this._tryReleaseSuspend(screen)
+        this._tryReleaseSuspend(screen, now)
         return
       }
 
@@ -1254,11 +1357,13 @@
           this._clearPrediction(false)
           if (overflow.length > 0) {
             this.suspended = true
+            this.pendingDeletes = 0
             this.untrackedChars = overflow
             this.suspendSnap = this._captureSuspendSnap(screen)
-            this._tryReleaseSuspend(screen)
+            this._tryReleaseSuspend(screen, now)
           } else {
             this.suspended = false
+            this.pendingDeletes = 0
             this.untrackedChars = []
             this.suspendSnap = null
           }
@@ -1323,14 +1428,16 @@
       // True mismatch (autocomplete, mode switch, vim command, etc.): clear cleanly.
       // If additional predicted characters were already sent behind the mismatched
       // head, keep them in the suspend barrier so new typing won't anchor behind them.
-      const remainingTail = this.pending.slice(1).map((p) => p.ch)
+      const remainingTail = this.pending.slice(1)
       this._clearPrediction(false)
       if (remainingTail.length > 0) {
         this.suspended = true
+        this.pendingDeletes = 0
         this.untrackedChars = remainingTail.slice(0, MAX_PENDING)
         this.suspendSnap = this._captureSuspendSnap(screen)
       } else {
         this.suspended = false
+        this.pendingDeletes = 0
         this.untrackedChars = []
         this.suspendSnap = null
       }

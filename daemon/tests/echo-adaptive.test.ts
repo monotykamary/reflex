@@ -670,3 +670,77 @@ test('Enter followed by unrelated spinner tick keeps suspend barrier until promp
   h.echo.onInput('e')
   expect(h.echo.getOverlayState()).toMatchObject({row: 6, col: 3, text: 'e'})
 })
+
+test('deleting many words and immediately typing promotes remaining suffix on the very first echoed char', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '❯ what old words to delete here')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 31
+
+  // Delete many words with repeated Ctrl-W / Backspace (including extra backspaces past prompt),
+  // then immediately start typing a continuous sentence without pausing.
+  h.echo.onInput('\x17')
+  h.echo.onInput('\x17')
+  for (let i = 0; i < 15; i++) h.echo.onInput('\x7f')
+  h.advance(30)
+
+  for (const ch of 'that works fast') {
+    h.echo.onInput(ch)
+    h.advance(30)
+  }
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Intermediate delete drain leaves '❯ what' (which ends with 't', matching 'that'[0]!),
+  // but 't' at col 5 was unchanged from before the delete -> must NOT falsely promote yet!
+  h.screen.clearRow(5)
+  h.screen.put(5, 0, '❯ what')
+  h.screen.cursorX = 6
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Remaining delete finishes leaving '❯ ', then the very first typed char 't' echoes at col 2!
+  h.screen.clearRow(5)
+  h.screen.put(5, 0, '❯ t')
+  h.screen.cursorX = 3
+  h.echo.onOutputApplied()
+
+  // Immediately promotes the remaining in-flight suffix ('hat works fast') into live prediction!
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 3, text: 'hat works fast'})
+
+  // Continuing to type without any pause appends immediately to the promoted overlay.
+  h.echo.onInput('!')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 3, text: 'hat works fast!'})
+  expect(h.echo.consecutiveMismatches).toBe(0)
+})
+
+test('repeated backspaces stay suspended until all deletes land, then promote on first typed char', () => {
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '$ alpha beta')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 12
+
+  // 5 backspaces sent rapidly while remote echoes only 2 at first.
+  for (let i = 0; i < 5; i++) h.echo.onInput('\x7f')
+  h.advance(50)
+  h.screen.put(5, 10, '  ')
+  h.screen.cursorX = 10
+  h.echo.onOutputApplied()
+
+  // Only 2 of 5 backspaces landed: typing 'x', 'y' must NOT anchor prematurely at col 10!
+  h.echo.onInput('x')
+  h.echo.onInput('y')
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Remaining 3 backspaces land (col 7), then 'x' echoes (col 8) -> immediately promotes 'y' at col 8!
+  h.advance(50)
+  h.screen.put(5, 7, '   ')
+  h.screen.cursorX = 7
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  h.advance(40)
+  h.screen.put(5, 7, 'x')
+  h.screen.cursorX = 8
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 8, text: 'y'})
+})

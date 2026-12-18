@@ -100,39 +100,58 @@ const brokenSpan = proveSteps(
 assert(!brokenSpan.proven, 'decaying maxLen variant must be refuted')
 
 // ---------------------------------------------------------------------------
-// 2. Suspend & untracked in-flight barrier
+// 2. Suspend barrier, multi-delete drain, and fast prefix promotion
 // ---------------------------------------------------------------------------
-// Bug: `onOutputApplied()` unconditionally set `suspended = false` on any
-// output frame when `pending` was empty (including unrelated spinner ticks or
-// earlier echoes while newer unpredicted chars were still in flight), letting
+// Bug A (v0.1.278): `onOutputApplied()` unconditionally set `suspended = false`
+// on any output frame when `pending` was empty (including spinner ticks or
+// partial echoes while newer unpredicted chars were still in flight), letting
 // subsequent keystrokes anchor behind already-typed characters.
-// Fix: while `suspended`, count unpredicted printable keystrokes in `untracked`.
-// Output may clear `suspended` only if:
-//   - `untracked == 0 && promptChanged`, or
-//   - `untracked > 0 && tailMatched` (the screen before the live cursor now
-//     contains the untracked suffix).
-// An idle burst boundary (`idle`) always recovers cleanly.
+// Bug B (v0.1.279): requiring ALL `untracked` chars to finish echoing before
+// releasing `suspended` kept prediction off for an entire sentence whenever
+// the user deleted words and immediately typed continuously faster than RTT.
+// Fix: track both `pendingDeletes` (in-flight backspaces) and `untracked`
+// (in-flight printable chars). On the first echoed prefix (`matchedPrefix >= 1`)
+// of `untracked`, FIFO guarantees all prior deletes finished: immediately
+// promote the remaining suffix (`untracked - matchedPrefix`) into an active
+// prediction span (`promoted`) and release `suspended` with zero pause!
 
-const suspendPolicy = (unsafeClear = false) =>
+const suspendPolicy = (mode: 'fixed' | 'unsafeClear' | 'fullTailOnly' = 'fixed') =>
   rule('echo suspend barrier')
     .inputs({
       op: oneOf(...SUSPEND_OPS),
       promptChanged: bool,
-      tailMatched: bool,
+      deleteDelta: nat,
+      matchedPrefix: nat,
+      canPromote: bool,
     })
     .state({
       suspended: bool.from(false),
       untracked: 0,
+      pendingDeletes: 0,
+      promoted: 0,
     })
-    .step(({op, promptChanged, tailMatched, suspended, untracked}) => {
-      const canResume = unsafeClear
-        ? promptChanged.or(promptChanged.not())
-        : when(untracked.eq(0), promptChanged, tailMatched)
-      const staySuspended = op
+    .step(({op, promptChanged, deleteDelta, matchedPrefix, canPromote, suspended, untracked, pendingDeletes}) => {
+      const m = when(matchedPrefix.gt(0).and(matchedPrefix.atMost(untracked)), matchedPrefix, 0)
+      const rem = untracked.minus(m)
+      const remDel = when(pendingDeletes.gt(deleteDelta), pendingDeletes.minus(deleteDelta), 0)
+      const fullMatched = m.gt(0).and(rem.eq(0))
+      const partialPromote =
+        mode === 'fullTailOnly'
+          ? m.gt(0).and(m.eq(0)) // always false in fullTailOnly variant
+          : m.gt(0).and(rem.gt(0)).and(canPromote)
+      const deleteDone = promptChanged.and(remDel.eq(0))
+      const canResume =
+        mode === 'unsafeClear'
+          ? promptChanged.or(promptChanged.not())
+          : when(untracked.eq(0), deleteDone, fullMatched.or(partialPromote))
+
+      const isOut = op.is('output')
+      const nextSuspended = op
         .is('control')
-        .or(op.is('output').and(suspended).and(canResume.not()))
+        .or(op.is('backspace'))
         .or(op.is('printable').and(suspended))
-        .or(op.is('backspace').and(suspended))
+        .or(isOut.and(suspended).and(canResume.not()))
+
       const nextUntracked = when(
         op.is('control'),
         0,
@@ -140,8 +159,16 @@ const suspendPolicy = (unsafeClear = false) =>
           op.is('printable'),
           when(suspended, min(MAX_PENDING, untracked.plus(1)), 0),
           when(
-            op.is('output'),
-            when(suspended, when(canResume, 0, untracked), 0),
+            isOut,
+            when(
+              suspended,
+              when(
+                canResume,
+                0,
+                when(untracked.gt(0).and(m.gt(0)), mode === 'fullTailOnly' ? untracked : rem, untracked),
+              ),
+              0,
+            ),
             when(
               op.is('idle'),
               0,
@@ -150,63 +177,126 @@ const suspendPolicy = (unsafeClear = false) =>
           ),
         ),
       )
+
+      const nextDeletes = when(
+        op.is('control'),
+        0,
+        when(
+          op.is('backspace'),
+          when(suspended.and(untracked.gt(0)), pendingDeletes, min(MAX_PENDING, pendingDeletes.plus(1))),
+          when(
+            isOut,
+            when(
+              suspended,
+              when(canResume.or(untracked.gt(0).and(m.gt(0))), 0, when(untracked.eq(0), remDel, pendingDeletes)),
+              0,
+            ),
+            when(op.is('idle'), 0, pendingDeletes),
+          ),
+        ),
+      )
+
+      const nextPromoted = when(isOut.and(suspended).and(partialPromote), rem, 0)
+
       return {
-        suspended: staySuspended,
+        suspended: nextSuspended,
         untracked: nextUntracked,
+        pendingDeletes: nextDeletes,
+        promoted: nextPromoted,
       }
     })
 
-const suspendModel = suspendPolicy(false)
+const suspendModel = suspendPolicy('fixed')
 const noSpinnerRelease = (m: typeof suspendModel) =>
   m.stepLaw(
     'unrelated output frame never clears suspend',
     (_, a) => a.suspended,
-    (b) => b.op.is('output').and(b.suspended).and(b.promptChanged.not()).and(b.tailMatched.not()),
+    (b) => b.op.is('output').and(b.suspended).and(b.promptChanged.not()).and(b.matchedPrefix.eq(0)),
   )
 const noInFlightRelease = (m: typeof suspendModel) =>
   m.stepLaw(
-    'partial output never clears suspend while untracked keystrokes remain unmatched',
-    (_, a) => a.suspended.and(a.untracked.gt(0)),
-    (b) => b.op.is('output').and(b.suspended).and(b.untracked.gt(0)).and(b.tailMatched.not()),
+    'output with zero prefix match never clears suspend while untracked chars are in flight',
+    (b, a) => a.suspended.and(a.untracked.eq(b.untracked)),
+    (b) => b.op.is('output').and(b.suspended).and(b.untracked.gt(0)).and(b.matchedPrefix.eq(0)),
+  )
+const fastPrefixPromote = (m: typeof suspendModel) =>
+  m.stepLaw(
+    'first echoed prefix immediately promotes remaining in-flight suffix into prediction',
+    (b, a) =>
+      a.suspended
+        .not()
+        .and(a.untracked.eq(0))
+        .and(a.pendingDeletes.eq(0))
+        .and(a.promoted.eq(b.untracked.minus(b.matchedPrefix))),
+    (b) =>
+      b.op
+        .is('output')
+        .and(b.suspended)
+        .and(b.untracked.gt(1))
+        .and(b.matchedPrefix.gt(0))
+        .and(b.matchedPrefix.lt(b.untracked))
+        .and(b.canPromote),
   )
 
 const suspendResult = proveSteps(
   suspendModel,
   [
-    suspendModel.law('untracked keystrokes only exist while suspended', (s) =>
-      s.suspended.not().implies(s.untracked.eq(0)),
+    suspendModel.law('untracked keystrokes and pending deletes only exist while suspended', (s) =>
+      s.suspended.not().implies(s.untracked.eq(0).and(s.pendingDeletes.eq(0))),
     ),
     suspendModel.law('untracked count stays bounded', (s) => s.untracked.atMost(MAX_PENDING)),
+    suspendModel.law('pendingDeletes stays bounded', (s) => s.pendingDeletes.atMost(MAX_PENDING)),
+    suspendModel.law('promoted suffix stays bounded', (s) => s.promoted.atMost(MAX_PENDING)),
   ],
   [
     noSpinnerRelease(suspendModel),
     noInFlightRelease(suspendModel),
+    fastPrefixPromote(suspendModel),
     suspendModel.stepLaw(
-      'matching the untracked tail releases suspend immediately',
-      (_, a) => a.suspended.not().and(a.untracked.eq(0)),
-      (b) => b.op.is('output').and(b.suspended).and(b.untracked.gt(0)).and(b.tailMatched),
+      'partial delete drain stays suspended until all pending backspaces land',
+      (_, a) => a.suspended.and(a.pendingDeletes.gt(0)),
+      (b) => b.op.is('output').and(b.suspended).and(b.untracked.eq(0)).and(b.pendingDeletes.gt(b.deleteDelta)),
     ),
     suspendModel.stepLaw(
-      'prompt change with zero untracked chars releases suspend immediately',
-      (_, a) => a.suspended.not().and(a.untracked.eq(0)),
-      (b) => b.op.is('output').and(b.suspended).and(b.untracked.eq(0)).and(b.promptChanged),
+      'matching the entire untracked tail releases suspend immediately',
+      (_, a) => a.suspended.not().and(a.untracked.eq(0)).and(a.pendingDeletes.eq(0)),
+      (b) => b.op.is('output').and(b.suspended).and(b.untracked.gt(0)).and(b.matchedPrefix.eq(b.untracked)),
+    ),
+    suspendModel.stepLaw(
+      'prompt change with all deletes drained releases suspend immediately',
+      (_, a) => a.suspended.not().and(a.untracked.eq(0)).and(a.pendingDeletes.eq(0)),
+      (b) =>
+        b.op
+          .is('output')
+          .and(b.suspended)
+          .and(b.untracked.eq(0))
+          .and(b.promptChanged)
+          .and(b.pendingDeletes.atMost(b.deleteDelta)),
     ),
     suspendModel.stepLaw(
       'idle burst boundary always recovers from suspend',
-      (_, a) => a.suspended.not().and(a.untracked.eq(0)),
+      (_, a) => a.suspended.not().and(a.untracked.eq(0)).and(a.pendingDeletes.eq(0)),
       (b) => b.op.is('idle'),
     ),
   ],
 )
 assert(suspendResult.proven && suspendResult.checked && !suspendResult.assumes, 'echo suspend barrier laws')
 
-const brokenSuspendModel = suspendPolicy(true)
-const brokenSuspend = proveSteps(
-  brokenSuspendModel,
-  [brokenSuspendModel.law('untracked bounded', (s) => s.untracked.atMost(MAX_PENDING))],
-  [noInFlightRelease(brokenSuspendModel)],
+const brokenSuspendUnsafe = suspendPolicy('unsafeClear')
+const brokenSuspendRes1 = proveSteps(
+  brokenSuspendUnsafe,
+  [brokenSuspendUnsafe.law('untracked bounded', (s) => s.untracked.atMost(MAX_PENDING))],
+  [noInFlightRelease(brokenSuspendUnsafe)],
 )
-assert(!brokenSuspend.proven, 'unsafe unconditional suspend-clear must be refuted')
+assert(!brokenSuspendRes1.proven, 'unsafe unconditional suspend-clear must be refuted')
+
+const brokenSuspendFullOnly = suspendPolicy('fullTailOnly')
+const brokenSuspendRes2 = proveSteps(
+  brokenSuspendFullOnly,
+  [brokenSuspendFullOnly.law('untracked bounded', (s) => s.untracked.atMost(MAX_PENDING))],
+  [fastPrefixPromote(brokenSuspendFullOnly)],
+)
+assert(!brokenSuspendRes2.proven, 'full-tail-only suspend policy must be refuted')
 
 // ---------------------------------------------------------------------------
 // 3. Character confirmation safety (muted autosuggestions & spaces)
@@ -511,5 +601,5 @@ const brokenProbe = proveSteps(
 assert(!brokenProbe.proven, 'stale-only probe policy must be refuted')
 
 console.log(
-  'optimistic-echo laws proven: span capacity, suspend barrier, char confirmation, anchor cell safety, cursor sync, watchdog progress, probe arming (all 7 buggy variants refuted)',
+  'optimistic-echo laws proven: span capacity, suspend barrier + fast prefix promotion, char confirmation, anchor cell safety, cursor sync, watchdog progress, probe arming (all 8 buggy variants refuted)',
 )

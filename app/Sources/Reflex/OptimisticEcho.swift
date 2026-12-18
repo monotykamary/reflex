@@ -172,8 +172,9 @@ final class OptimisticEchoEngine {
     private var frozen = false
     private var suspended = false
     private var suspendSnap: SuspendSnap?
-    private var untrackedChars: [Character] = []
-    private var overflowChars: [Character] = []
+    private var untrackedChars: [PendingChar] = []
+    private var pendingDeletes = 0
+    private var overflowChars: [PendingChar] = []
     private(set) var emaRttMs: Double?
     private var jitterMs: Double = 0
     private var lastRttSampleMs: Double = 0
@@ -597,6 +598,7 @@ final class OptimisticEchoEngine {
         suspended = false
         suspendSnap = nil
         untrackedChars.removeAll()
+        pendingDeletes = 0
     }
 
     private func captureSuspendSnap(_ screen: EchoScreen?) -> SuspendSnap? {
@@ -610,42 +612,141 @@ final class OptimisticEchoEngine {
     private func enterSuspended(_ screen: EchoScreen? = nil) {
         suspended = true
         untrackedChars.removeAll()
+        pendingDeletes = 0
         suspendSnap = captureSuspendSnap(screen ?? readScreen())
     }
 
-    private func promptChangedFromSnap(_ screen: EchoScreen?) -> Bool {
-        guard let snap = suspendSnap, let screen else { return true }
-        guard let live = Self.locateLiveCursor(screen, preferredRow: snap.row, preferFake: screen.cursorHidden) else {
+    private func matchedUntrackedPrefix(_ screen: EchoScreen, live: (row: Int, col: Int)?) -> Int {
+        let n = untrackedChars.count
+        guard n > 0, let live, live.col >= 1 else { return 0 }
+        let snap = suspendSnap
+        let sameRow = snap.map { live.row == $0.row } ?? false
+
+        func cellsMatchPrefix(_ k: Int) -> Bool {
+            guard k > 0, k <= n, live.col >= k else { return false }
+            for i in 0..<k {
+                let cell = screen.cell(row: live.row, col: live.col - k + i)
+                if cell.isMuted || cell.ch != untrackedChars[i].ch { return false }
+            }
             return true
         }
-        return live.row != snap.row || live.col != snap.col || screen.rowText(live.row) != snap.rowText
-    }
 
-    private func untrackedTailMatched(_ screen: EchoScreen?) -> Bool {
-        let n = untrackedChars.count
-        if n == 0 { return true }
-        guard let screen else { return false }
-        let preferredRow = suspendSnap?.row ?? screen.cursorY
-        guard let live = Self.locateLiveCursor(screen, preferredRow: preferredRow, preferFake: screen.cursorHidden),
-              live.col >= n else { return false }
-        for i in 0..<n {
-            let cell = screen.cell(row: live.row, col: live.col - n + i)
-            if cell.isMuted || cell.ch != untrackedChars[i] { return false }
-        }
-        return true
-    }
-
-    private func tryReleaseSuspend(_ screen: EchoScreen?) {
-        guard suspended else { return }
-        if !untrackedChars.isEmpty {
-            if untrackedTailMatched(screen) {
-                suspended = false
-                untrackedChars.removeAll()
-                suspendSnap = nil
+        // Fast path: cursor advanced rightward on the same row.
+        if sameRow, let snap, live.col > snap.col {
+            let delta = live.col - snap.col
+            if delta <= n && cellsMatchPrefix(delta) { return delta }
+            let maxK = min(n, live.col)
+            if maxK > delta {
+                for k in stride(from: maxK, through: delta + 1, by: -1) {
+                    if cellsMatchPrefix(k) { return k }
+                }
             }
-        } else if promptChangedFromSnap(screen) {
+        }
+
+        // Coalesced path (delete + first typed char in one frame, or row changed after Enter/wrap).
+        let rowText = screen.rowText(live.row)
+        if sameRow, let snap, live.col == snap.col, rowText == snap.rowText { return 0 }
+
+        let prevChars: [Character]? = sameRow ? snap.map { Array($0.rowText) } : nil
+        let maxK = min(n, live.col)
+        if maxK >= 1 {
+            for k in stride(from: maxK, through: 1, by: -1) {
+                guard cellsMatchPrefix(k) else { continue }
+                var hasProof = false
+                for i in 0..<k {
+                    let ch = untrackedChars[i].ch
+                    if ch == " " { continue }
+                    guard let prevChars else {
+                        hasProof = true
+                        break
+                    }
+                    let c = live.col - k + i
+                    if c >= prevChars.count || prevChars[c] != ch {
+                        hasProof = true
+                        break
+                    }
+                }
+                if hasProof { return k }
+            }
+        }
+        return 0
+    }
+
+    private func tryReleaseSuspend(_ screen: EchoScreen?, now: Double) {
+        guard suspended, let screen else { return }
+        let preferredRow = suspendSnap?.row ?? screen.cursorY
+        let live = Self.locateLiveCursor(screen, preferredRow: preferredRow, preferFake: screen.cursorHidden)
+
+        if !untrackedChars.isEmpty {
+            let matched = matchedUntrackedPrefix(screen, live: live)
+            if matched > 0 {
+                let matchedSentAt = untrackedChars[matched - 1].sentAt
+                recordEcho(max(0, now - matchedSentAt), now: now)
+                let remaining = Array(untrackedChars.dropFirst(matched))
+                pendingDeletes = 0
+                if remaining.isEmpty {
+                    suspended = false
+                    untrackedChars.removeAll()
+                    suspendSnap = nil
+                    return
+                }
+                // Promote the remaining in-flight suffix straight into a live prediction span
+                // so rapid delete-then-type catches up on the very first echoed character.
+                if now >= cooldownUntilMs && shouldPredictImmediately(now),
+                   let fresh = Self.findTypingAnchor(screen) {
+                    suspended = false
+                    untrackedChars.removeAll()
+                    suspendSnap = nil
+                    silentProbe = nil
+                    probePending = false
+                    anchor = fresh
+                    let fit = min(Self.maxPending, fresh.maxLen)
+                    pending = Array(remaining.prefix(fit))
+                    overflowChars = Array(remaining.dropFirst(fit).prefix(Self.maxPending))
+                    prunePopped(now)
+                    recentlyPopped.removeAll { $0.row != fresh.row }
+                    lastProgressMs = now
+                    rearmWatchdog()
+                    onRender(overlayState)
+                    return
+                }
+                untrackedChars = remaining
+                if let live {
+                    suspendSnap = SuspendSnap(row: live.row, col: live.col, rowText: screen.rowText(live.row))
+                }
+                return
+            }
+            if let live {
+                if let snap = suspendSnap, live.row == snap.row, live.col < snap.col {
+                    pendingDeletes = max(0, pendingDeletes - (snap.col - live.col))
+                }
+                suspendSnap = SuspendSnap(row: live.row, col: live.col, rowText: screen.rowText(live.row))
+            }
+            return
+        }
+
+        guard let snap = suspendSnap, let live else {
+            suspended = false
+            pendingDeletes = 0
+            suspendSnap = nil
+            return
+        }
+        let sameRow = live.row == snap.row
+        let rowText = screen.rowText(live.row)
+        let changed = !sameRow || live.col != snap.col || rowText != snap.rowText
+        guard changed else { return }
+        if sameRow && live.col < snap.col {
+            pendingDeletes = max(0, pendingDeletes - (snap.col - live.col))
+        } else if !sameRow {
+            pendingDeletes = max(0, pendingDeletes - 1)
+        } else {
+            pendingDeletes = 0
+        }
+        if pendingDeletes == 0 {
             suspended = false
             suspendSnap = nil
+        } else {
+            suspendSnap = SuspendSnap(row: live.row, col: live.col, rowText: rowText)
         }
     }
 
@@ -692,6 +793,7 @@ final class OptimisticEchoEngine {
             suspended = false
             suspendSnap = nil
             untrackedChars.removeAll()
+            pendingDeletes = 0
             probePending = false
         }
         lastInputMs = now
@@ -723,8 +825,11 @@ final class OptimisticEchoEngine {
             recentlyPopped.removeAll()
             if suspended && !untrackedChars.isEmpty {
                 untrackedChars.removeLast()
+            } else if suspended {
+                pendingDeletes = min(Self.maxPending, pendingDeletes + 1)
             } else {
                 enterSuspended()
+                pendingDeletes = 1
             }
             return
         }
@@ -760,21 +865,22 @@ final class OptimisticEchoEngine {
         }
 
         if suspended {
-            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(PendingChar(ch: ch, sentAt: now)) }
             return
         }
 
         if now < cooldownUntilMs {
             suspended = true
+            pendingDeletes = 0
             suspendSnap = captureSuspendSnap(readScreen())
-            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(PendingChar(ch: ch, sentAt: now)) }
             return
         }
 
         if let a = anchor, !pending.isEmpty {
             let limit = min(Self.maxPending, max(0, a.stopCol - a.col - 1))
             if pending.count >= limit {
-                if overflowChars.count < Self.maxPending { overflowChars.append(ch) }
+                if overflowChars.count < Self.maxPending { overflowChars.append(PendingChar(ch: ch, sentAt: now)) }
                 return
             }
             pending.append(PendingChar(ch: ch, sentAt: now))
@@ -786,8 +892,9 @@ final class OptimisticEchoEngine {
         guard let screen = readScreen() else { return }
         if screen.isSyncing {
             suspended = true
+            pendingDeletes = 0
             suspendSnap = nil
-            if untrackedChars.count < Self.maxPending { untrackedChars.append(ch) }
+            if untrackedChars.count < Self.maxPending { untrackedChars.append(PendingChar(ch: ch, sentAt: now)) }
             return
         }
         guard let newAnchor = Self.findTypingAnchor(screen) else { return }
@@ -944,18 +1051,19 @@ final class OptimisticEchoEngine {
 
         if frozen {
             clearPrediction(keepPopped: false)
-            tryReleaseSuspend(screen)
+            tryReleaseSuspend(screen, now: now)
             return
         }
 
         guard !pending.isEmpty, anchor != nil else {
-            tryReleaseSuspend(screen)
+            tryReleaseSuspend(screen, now: now)
             return
         }
 
         guard let screen, !screen.isScrolledUp, !(screen.isAlternate && Self.looksLikePagerOrEditor(screen)) else {
             clearPrediction(keepPopped: false)
             suspended = false
+            pendingDeletes = 0
             untrackedChars.removeAll()
             suspendSnap = nil
             return
@@ -968,6 +1076,7 @@ final class OptimisticEchoEngine {
               !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
             clearPrediction(keepPopped: false)
             suspended = false
+            pendingDeletes = 0
             untrackedChars.removeAll()
             suspendSnap = nil
             return
@@ -1072,11 +1181,13 @@ final class OptimisticEchoEngine {
                 clearPrediction(keepPopped: false)
                 if !overflow.isEmpty {
                     suspended = true
+                    pendingDeletes = 0
                     untrackedChars = overflow
                     suspendSnap = captureSuspendSnap(screen)
-                    tryReleaseSuspend(screen)
+                    tryReleaseSuspend(screen, now: now)
                 } else {
                     suspended = false
+                    pendingDeletes = 0
                     untrackedChars.removeAll()
                     suspendSnap = nil
                 }
@@ -1126,14 +1237,16 @@ final class OptimisticEchoEngine {
 
         // True mismatch: clear cleanly, preserving any trailing in-flight chars
         // in the suspend barrier so subsequent input won't anchor behind them.
-        let remainingTail = Array(pending.dropFirst().map(\.ch).prefix(Self.maxPending))
+        let remainingTail = Array(pending.dropFirst().prefix(Self.maxPending))
         clearPrediction(keepPopped: false)
         if !remainingTail.isEmpty {
             suspended = true
+            pendingDeletes = 0
             untrackedChars = remainingTail
             suspendSnap = captureSuspendSnap(screen)
         } else {
             suspended = false
+            pendingDeletes = 0
             untrackedChars.removeAll()
             suspendSnap = nil
         }
