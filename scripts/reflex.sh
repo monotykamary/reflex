@@ -73,7 +73,7 @@
 #   reflex keys install             this Mac: reflex-keys (the login holder) and its service
 #   reflex keys send MACHINE        reflex-keys there, to receive logins
 #   reflex keys ARGS...             reflex-keys itself (seed SPEC, hold SPEC --on M, status)
-#   reflex profile new|login|run|exec|ls|default|shell|adopt|rm ...
+#   reflex profile new|login|relogin|run|exec|ls|default|shell|adopt|rm ...
 #                                   another account for one harness: claude[NAME],
 #                                   codex[NAME], agy[NAME], pi[NAME], pi-fabric[NAME],
 #                                   opencode, amp, grok (bare claude:
@@ -2172,8 +2172,7 @@ prof_login() { # what signs the harness in
     codex) if [ -n "${SSH_CONNECTION:-}" ] || [ "$(uname)" != Darwin ]; then set -- codex login --device-auth; else set -- codex login; fi ;;
     pi|pi-fabric) [ -n "${1:-}" ] || die "profile login ${PH}[$PN] PROVIDER (anthropic, openai-codex, github-copilot...)"; set -- "$PH" auth login "$1" ;;
     opencode) set -- opencode auth login ;;
-    # The others ask you to sign in when they start.
-    *) say "$PH asks you to sign in when it starts; quit it once you have."; set -- "$PH" ;;
+    agy|amp|grok) set -- "$PH" login ;;
   esac
   prof_exec "$@"
 }
@@ -2195,6 +2194,25 @@ profile() {
       if [ -n "$PN" ]; then echo "$PH here starts as ${PH}[$PN]"; else echo "$PH here starts as your own"; fi ;;
     new) [ $# -eq 1 ] || die "profile new SPEC"; prof_parse "$1"; [ -n "$PN" ] || die "profile new: give it a name, ${PH}[NAME]"
       prof_make; echo "${PH}[$PN]: $P" ;;
+    relogin) # Settings passes an exact reflex-keys key. Bare means home, never the default.
+      [ $# -eq 1 ] || die "profile relogin KEY"
+      case $1 in
+        *\[*\]) prof_parse "$1" ;;
+        *) prof_parse "$1[]"; [ -z "$PN" ] || die "The home login was adopted by $PH[$PN]. Check Settings → Profiles." ;;
+      esac
+      _key=$1
+      shift
+      case $PH in
+        pi|pi-fabric)
+          printf 'Provider for %s (anthropic, openai-codex, github-copilot, …): ' "$_key"
+          IFS= read -r _provider || exit 1
+          case $_provider in ''|-*) die "Enter a provider name." ;; esac
+          set -- "$_provider" ;;
+      esac
+      _kb=$(keys_bin) || die "Cannot verify which Mac refreshes $_key."
+      "$_kb" require-holder "$_key" || exit 1
+      prof_make
+      prof_login "$@" ;;
     login) [ $# -ge 1 ] || die "profile login SPEC [PROVIDER]"; prof_parse "$1"; shift; prof_make; prof_login "$@" ;;
     run) [ $# -ge 1 ] || die "profile run SPEC [ARG...]"; _spec=$1; prof_parse "$1"; shift
       # A bare harness bringing a session back starts where that session was
@@ -2303,7 +2321,7 @@ SH
         grep -qF 'reflex/profiles/shell.sh' "$_rc" 2>/dev/null || { printf '\n%s\n' "$_line" >> "$_rc"; echo "added to $_rc"; }
       done
       echo "plain claude, codex and agy start in this machine's default profile (new shells)" ;;
-    *) die "profile new|login|run|exec|ls|default|shell|adopt|rm" ;;
+    *) die "profile new|login|relogin|run|exec|ls|default|shell|adopt|rm" ;;
   esac
 }
 

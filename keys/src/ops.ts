@@ -427,7 +427,11 @@ export async function status(): Promise<Status[]> {
     try { c = await store.read(); login = !c ? 'none' : store.usable(c) ? 'usable' : 'placeholder' } catch { login = 'unreadable' }
     if (!store.rotates && c) login = 'usable'
     const expires = c ? store.expiry(c) : null, loginEnds = c ? store.loginEnd(c) : null
-    if (loginEnds && loginEnds - now() < 5 * 86_400_000) warnings.push(`the login ends ${ago(loginEnds)}: sign in again on the holder before then`)
+    const holder = shown(st.lease.holder)
+    if (loginEnds && loginEnds - now() < 5 * 86_400_000) {
+      const action = st.lease.holder ? `Sign in again on ${holder}.` : 'No refresh owner is set.'
+      warnings.push(`Login ${loginEnds <= now() ? 'ended' : 'ends'} ${ago(loginEnds)}. ${action}`)
+    }
     if (expires && expires < now()) warnings.push('the access token here has expired')
     if (login === 'unreadable') {
       const prob = kc.accessProblem()
@@ -457,7 +461,7 @@ export async function status(): Promise<Status[]> {
     }
     current.sort(); behind.sort()
     out.push({
-      profile: key, holder: shown(st.lease.holder), holderId: st.lease.holder, here: st.lease.holder === me ? 'holder' : 'receiver',
+      profile: key, holder, holderId: st.lease.holder, here: st.lease.holder === me ? 'holder' : 'receiver',
       epoch: st.lease.epoch, gen: st.lease.gen, login, where: store.where, expires, loginEnds, refreshed: st.refreshed ?? null,
       current, behind,
       pendingHandover: o ? shown(o.to) : null, error: st.error ?? null, warnings,

@@ -87,12 +87,15 @@ describe('claude[work]', () => {
     const w = setup()
     signInClaude(w, 'work', 'dan')
     ok(w.run('work', ['seed', 'claude[work]']))
+    ok(w.run('work', ['require-holder', 'claude[work]']))
     const r = ok(w.run('box', ['hold', 'claude[work]', '--on', 'studio']))   // run from anywhere
     expect(r.err).toContain('handed to studio')
     expect('refreshToken' in readJ(claudeFile(w, 'work')).claudeAiOauth).toBe(false)
     expect(readJ(claudeFile(w, 'studio')).claudeAiOauth.refreshToken).toBe(account('dan').current)
     expect(status(w, 'studio')[0]).toMatchObject({here: 'holder', epoch: 2, gen: 1, login: 'usable'})
     expect(status(w, 'work')[0]).toMatchObject({here: 'receiver', epoch: 2, holder: 'studio'})
+    expect(w.run('work', ['require-holder', 'claude[work]']).code).toBe(1)
+    ok(w.run('studio', ['require-holder', 'claude[work]']))
     // the new holder's refresh works (it has the newest token) and reaches the old holder
     daemonRefresh(w, 'studio')
     ok(w.run('studio', ['tick']))

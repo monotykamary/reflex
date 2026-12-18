@@ -497,7 +497,7 @@ struct ProfilesPane: View {
         } header: {
             Text("Accounts")
         } footer: {
-            Text("A login's refresh token works once, so one Mac (its keeper) refreshes it early and pushes it to every other machine, which never holds a usable one. Claude's own daemon refreshes Claude's. Usage is each plan's, as Claude, ChatGPT and Antigravity report it, read every few minutes: where a plan has both, a bar is its week and the bright line through it its 5 hours. Hover a bar for its numbers.")
+            Text("Sign in again on the Mac listed as the refresh owner. Reflex opens Terminal there and shares the updated login with your other machines. Usage is each plan's, as Claude, ChatGPT and Antigravity report it, read every few minutes: where a plan has both, a bar is its week and the bright line through it its 5 hours. Hover a bar for its numbers.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }
@@ -583,10 +583,41 @@ private struct LoginCard: View {
     let login: ProfileLogin
     var usage: LoginUsage?
     var rows = 0
-    static let height: CGFloat = 112
+    static let height: CGFloat = 140
+    @State private var opening = false
+
+    private var owner: String {
+        if login.here == "holder" {
+            return (Host.current().localizedName ?? ProcessInfo.processInfo.hostName) + " (this Mac)"
+        }
+        return login.holder
+    }
+
+    private func signIn() async {
+        opening = true
+        defer { opening = false }
+        func quote(_ value: String) -> String {
+            "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("reflex-\(UUID()).command")
+        let command = """
+        #!/bin/zsh -il
+        /bin/rm -f -- "$0"
+        exec /bin/sh \(quote(Boat.script)) profile relogin \(quote(login.profile))
+        """
+        do {
+            try command.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            _ = try await NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                                  configuration: NSWorkspace.OpenConfiguration())
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            ProfilesModel.shared.failure = "Couldn't open Terminal for \(login.profile). \(error.localizedDescription)"
+        }
+    }
 
     private var tone: Color {
-        if login.error != nil || login.login == "missing" { return Tone.blocked }
+        if login.error != nil || ["missing", "none", "unreadable"].contains(login.login) { return Tone.blocked }
         if !(login.warnings ?? []).isEmpty || !login.behind.isEmpty { return Tone.blocked }
         return Tone.done
     }
@@ -594,10 +625,15 @@ private struct LoginCard: View {
     private var line: String {
         if let e = login.error { return e }
         var parts: [String] = (usage?.plan).map { [$0] } ?? []
-        parts.append(login.here == "holder" ? "Kept fresh by this Mac" : "Kept fresh by \(login.holder)")
         if let t = login.expires { parts.append("token \(Self.left(t))") }
         if let t = login.loginEnds { parts.append("sign-in ends in \(Self.days(t))") }
-        return parts.joined(separator: " · ")
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        switch login.login {
+        case "none", "missing": return "No local login"
+        case "unreadable": return "Can’t read local login"
+        case "placeholder": return "Receives updates"
+        default: return "Signed in"
+        }
     }
 
     static func left(_ ms: Double) -> String {
@@ -631,6 +667,18 @@ private struct LoginCard: View {
                 }
                 Spacer(minLength: 0)
             }
+            HStack {
+                Label("Refresh owner · \(owner)", systemImage: "desktopcomputer")
+                    .font(.system(size: 11, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if login.here == "holder" {
+                    Button("Sign in again") { Task { await signIn() } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(opening)
+                        .help("Open Terminal to sign in to \(login.profile) on this Mac")
+                }
+            }
             ForEach(login.warnings ?? [], id: \.self) { w in
                 Label(w, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10.5))
@@ -652,7 +700,6 @@ private struct LoginCard: View {
     }
 
     private var chips: [Chip] {
-        // (Who keeps it is in the status line: these are where it is current.)
         var xs: [Chip] = []
         xs += login.current.map { Chip(text: $0, symbol: "checkmark", tint: Tone.done) }
         // "desk-1 (gen 18)" or "desk-1 (Keychain inaccessible)": the machine on the chip, its

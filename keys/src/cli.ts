@@ -24,12 +24,13 @@
 //
 // SPEC: claude, claude[NAME], codex[NAME], pi[NAME], pi-fabric[NAME], agy[NAME], opencode[NAME], amp[NAME], grok[NAME].
 import {exportCopy, hold, meta, receive, release, seed, status, statusText, takeover, tick, VERSION} from './ops'
-import {myId} from './state'
+import {parse} from './profile'
+import {load, myId} from './state'
 import {watch} from './watch'
 import {usage as readUsage, usageText} from './usage'
 import {Fail, redact} from './util'
 
-const usage = 'usage: reflex-keys seed SPEC | tick | watch [--quiet] | hold SPEC --on MACHINE [--force] | status [--json] | usage [--json] [SPEC...] | receive | export SPEC | meta | release SPEC --to ID | takeover SPEC'
+const usage = 'usage: reflex-keys seed SPEC | require-holder SPEC | tick | watch [--quiet] | hold SPEC --on MACHINE [--force] | status [--json] | usage [--json] [SPEC...] | receive | export SPEC | meta | release SPEC --to ID | takeover SPEC'
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv
@@ -38,6 +39,13 @@ async function main(argv: string[]): Promise<number> {
   const json = (v: unknown) => process.stdout.write(JSON.stringify(v) + '\n')
   const print = (lines: string[]) => { for (const l of lines) process.stderr.write(redact(l) + '\n') }
   switch (cmd) {
+    // Settings can be showing cached status. Check the live lease at login time.
+    case 'require-holder': {
+      if (rest.length !== 1) break
+      const {key} = parse(rest[0])
+      if (load(key).lease.holder !== myId()) throw new Fail(`This Mac doesn't refresh ${key}. Check Settings → Profiles for its owner.`)
+      return 0
+    }
     case 'seed': { if (rest.length !== 1) break; print(await seed(rest[0])); return 0 }
     case 'tick': { const quiet = has('--quiet'); const lines = await tick(); if (!quiet) print(lines); return 0 }
     case 'hold': {

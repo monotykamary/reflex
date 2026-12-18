@@ -2,6 +2,18 @@
 
 Design notes, 2026-11-24. The credential holder is built in keys/ (below); profiles are `reflex profile`.
 
+## Signing in again
+
+In **Settings → Profiles**, find the **Refresh owner** on the account card.
+On that Mac, click **Sign in again** and follow the prompts in Terminal or
+your browser. Pi and Pi Fabric ask which provider to renew. Reflex shares the
+updated login through its usual sync process. You don't need to seed it again.
+
+The button runs `reflex profile relogin 'claude[work]'` with the exact key from
+`reflex keys status`. For this command a bare key means the home login, even
+when a default profile is set. Reflex checks local ownership before launching
+the harness and stops if the profile has moved.
+
 ## Profiles
 
 On macOS, run `reflex run 'codex[work]' app .` to open the current project in the
