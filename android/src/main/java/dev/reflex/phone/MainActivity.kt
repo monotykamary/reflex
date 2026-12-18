@@ -156,10 +156,11 @@ class MainActivity : Activity() {
         if (!trusted(Uri.parse(view.url ?: ""))) return
         closeKeyFeedback()
         val ports = view.createWebMessageChannel()
-        keyFeedback = ports[0]
-        ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+        val receiver = ports[0]
+        keyFeedback = receiver
+        receiver.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
-                if (port !== keyFeedback || message.data != "press" || !view.hasWindowFocus() ||
+                if (receiver !== keyFeedback || message.data != "press" || !view.hasWindowFocus() ||
                     !view.isShown || !trusted(Uri.parse(view.url ?: ""))) return
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             }
