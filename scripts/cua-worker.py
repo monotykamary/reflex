@@ -15,11 +15,11 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.77.0"
+VERSION = "0.77.1"
 ARCHIVES = {
-    "darwin-universal": "b7287e58db2aa112f7479d49e9772b4a930667e1540680ce1ba7c14d5da3e0e7",
-    "linux-x86_64": "e933536b476c778008f545bdd39e08aa0274fd8d4a6e7ca5dc80bf386949efb9",
-    "linux-arm64": "8bf5f14eea036e9cb035adac3785fcdd43ffdf4a511fd327475c9a815e49817f",
+    "darwin-universal": "d940c886dde0119a4dd64b29312f20487f596a394bc5b4673aae120ecd2b6743",
+    "linux-x86_64": "9c3b9035e66ff4030c7d2b03e46d1922ae4797eaccfd3589919eda9899e24bde",
+    "linux-arm64": "0e4e655058b15b8d96b8b83eb961111c91fef151a0071bf044b2d766233d6caf",
 }
 
 

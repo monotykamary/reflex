@@ -249,6 +249,8 @@ test('a bus claim carries only metadata and routes to the correct desktop', asyn
     const bus = join(data, '.reflex/bus')
     mkdirSync(join(bus, 'taken'), {recursive: true})
     mkdirSync(join(bus, 'out'))
+    writeFileSync(join(data, '.reflex/home'), JSON.stringify({home: machine}))
+    writeFileSync(join(data, '.reflex/id'), machine)
     const cli = Bun.spawn(['sh', script, 'cua', '--session', 'remote', 'type', 'privateText'], {env, stderr: 'pipe'})
     try {
       let file: string | undefined

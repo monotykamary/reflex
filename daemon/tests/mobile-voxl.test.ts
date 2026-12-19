@@ -4083,6 +4083,8 @@ describe('web client runtime boot smoke tests', () => {
     const docListeners: Record<string, Array<(e: any) => void>> = {}
     const fetched: Array<{path: string; method: string; body?: any}> = []
 
+    let pushState: (agents: any[]) => void
+    let expireRow: () => void
     const ctx: any = {
       console,
       URLSearchParams,
@@ -4104,6 +4106,7 @@ describe('web client runtime boot smoke tests', () => {
       encodeURIComponent,
       decodeURIComponent,
       setTimeout: (fn: () => void, ms = 0) => {
+        if (ms === 2000) expireRow = fn
         if (ms <= 250) queueMicrotask(fn)
         return 1
       },
@@ -4191,7 +4194,11 @@ describe('web client runtime boot smoke tests', () => {
         }
       },
       WebSocket: class {
-        addEventListener() {}
+        addEventListener(type: string, listener: (event: any) => void) {
+          if (type === 'message') pushState = agents => listener({
+            data: JSON.stringify({ok: true, herdr: true, agents, inbox: [], pending: [], receipts: []}),
+          })
+        }
         close() {}
       },
       document: {
@@ -4242,7 +4249,34 @@ describe('web client runtime boot smoke tests', () => {
 
     // Clicking Start on @mini sends bare {cwd, kind: 'agy', text} (no local 'tom' profile)
     nsPrompt.value = 'Fix the keyboard'
+    const launched = {pane: 'mini:42', title: 'Launching agent', kind: 'agy', cwd: '/tmp', status: 'working'}
+    const originalFetch = ctx.fetch
+    ctx.fetch = async (path: string, init: any) => {
+      const response = await originalFetch(path, init)
+      // The live pane arrives while the post-spawn refresh still has an empty list.
+      if (path === '/api/state') pushState([launched])
+      return response
+    }
     await nsStartBtn.onclick()
+    ctx.fetch = originalFetch
+    const shell = els.get('shell')
+    // Even after the grace period the stale HTTP result must not win.
+    expireRow!()
+    expect(shell.innerHTML).toContain('Launching agent')
+    pushState!([])
+    expect(shell.innerHTML).not.toContain('Launching agent')
+
+    // A brief gap in live snapshots keeps the row until it returns or expires.
+    pushState!([launched])
+    pushState!([])
+    expect(shell.innerHTML).toContain('Launching agent')
+    pushState!([{...launched, title: 'Ready agent'}])
+    expect(shell.innerHTML).toContain('Ready agent')
+    expect(shell.innerHTML).not.toContain('Launching agent')
+    pushState!([])
+    expect(shell.innerHTML).toContain('Ready agent')
+    expireRow!()
+    expect(shell.innerHTML).not.toContain('Ready agent')
     const spawnCall = fetched.find((f) => f.path === '/api/spawn')
     expect(spawnCall?.body).toEqual({
       cwd: 'mini:/Users/me/VCS/reflex',

@@ -768,7 +768,34 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return res.path
   }
 
+  // A launch refresh can finish after a newer WebSocket snapshot.
+  let stateRevision = 0
+  // Keep startup gaps local to the list. Terminal actions and inbox items
+  // always use the latest server snapshot.
+  const newRows = new Map<string, {agent: any; index: number}>()
+
+  function trackNewRows(agents) {
+    if (!state || !Array.isArray(agents)) return
+    const prior = new Set(state.agents.map((a) => a.pane))
+    agents.forEach((agent, index) => {
+      const row = newRows.get(agent.pane)
+      if (row) {
+        row.agent = agent
+        row.index = index
+      } else if (!prior.has(agent.pane) && !closingPanes.has(agent.pane)) {
+        const entry = {agent, index}
+        newRows.set(agent.pane, entry)
+        setTimeout(() => {
+          if (newRows.get(agent.pane) !== entry) return
+          newRows.delete(agent.pane)
+          if (activeTab === 'agents' && !state?.agents.some((a) => a.pane === agent.pane)) render()
+        }, 2000)
+      }
+    })
+  }
+
   function applyIncomingState(next) {
+    trackNewRows(next?.agents)
     if (!next || typeof next !== 'object') return next
     if (closingPanes.size === 0) return next
     return {
@@ -813,6 +840,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (!pane || closingPanes.has(pane)) return
     disarmCloseSession(false)
     disarmMenuClose()
+    newRows.delete(pane)
     closingPanes.add(pane)
     const prevAgents = state?.agents ? [...state.agents] : null
     const prevInbox = state?.inbox ? [...state.inbox] : null
@@ -860,7 +888,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       try {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'pong') return
-        if (Array.isArray(msg.agents)) {
+        if (ws === stateWs && Array.isArray(msg.agents)) {
+          stateRevision++
           state = applyIncomingState(msg)
           offline = false
           const nextRev = msg.feed && typeof msg.feed.rev === 'number' ? msg.feed.rev : -1
@@ -881,8 +910,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   async function refreshState() {
+    const revision = ++stateRevision
     try {
       const next = await api('/api/state')
+      if (revision !== stateRevision) return
       authed = true
       state = applyIncomingState(next)
       offline = false
@@ -892,6 +923,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         void refreshFeed(true)
       }
     } catch (e) {
+      if (revision !== stateRevision) return
       if (e.message === 'token') {
         authed = false
         token = ''
@@ -1797,7 +1829,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function renderAgentsParts() {
-    const s = state
+    const s = {...state, agents: [...state.agents]}
+    for (const {agent, index} of newRows.values()) {
+      if (!s.agents.some((a) => a.pane === agent.pane)) s.agents.splice(index, 0, agent)
+    }
     const qs = s.inbox.filter(asks)
     const ups = s.inbox.filter((i) => !asks(i))
 

@@ -156,7 +156,7 @@ class PackedLiveChannel {
       const initId = this.nextId++
       this.write({
         jsonrpc: '2.0', id: initId, method: 'initialize',
-        params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'reflex', version: '0.77.0'}},
+        params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'reflex', version: '0.77.1'}},
       })
       const init = await this.awaitId(initId, 15_000)
       if (init.error) throw new Error(String((init.error as Args).message || 'Live MCP initialize failed'))
