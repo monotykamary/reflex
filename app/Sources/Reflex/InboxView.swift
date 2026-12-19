@@ -1860,6 +1860,9 @@ private struct FeedReelCard: View, Equatable {
                     }
                 }
                 .font(.system(size: 12.5))
+                // Center the visible text with the photo symbol and timestamp.
+                // Move the prompt and editor together without changing wrap height.
+                .offset(y: -0.5)
                 .layoutPriority(1)
 
             if inSheet {

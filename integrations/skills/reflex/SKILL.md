@@ -37,7 +37,8 @@ this skill directory.
 
 - **Desktop control** — Read [desktop access](references/desktop.md) before
   requesting a supervised Mac or Linux desktop with `reflex cua`. Respect
-  pending, denied, and revoked access.
+  pending, denied, and revoked access. Prefer the live view and action loop
+  for interactive GUI work.
 - **Move or resume a session** — Read [migration](references/migration.md)
   to choose a destination, include required files, or fetch missing files
   from the originating Mac. Moves happen between turns. After requesting
