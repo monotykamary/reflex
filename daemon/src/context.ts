@@ -43,6 +43,7 @@ const MAX_INTENT_SCAN_BYTES = 16 * 1024 * 1024
 const MAX_USER_MESSAGES = 10
 const MAX_MSG_CHARS = 1200
 const MAX_OPENING_MSG_CHARS = 2400
+const MAX_SHORT_REPLY_CHARS = 80
 const MAX_PROPOSAL_CHARS = 800
 export const MAX_GLOBAL_RULES_CHARS = 4000
 const MAX_GLOBAL_RULE_FILE_BYTES = 256 * 1024
@@ -106,7 +107,7 @@ export function isShortAffirmative(msg: string): boolean {
     .replace(/[\s"'`)\]}.,!;:?]+$/, '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!cleaned || cleaned.length > 80 || cleaned.includes('?') || NEGATIVE_REPLY_RE.test(cleaned)) {
+  if (!cleaned || cleaned.length > MAX_SHORT_REPLY_CHARS || cleaned.includes('?') || NEGATIVE_REPLY_RE.test(cleaned)) {
     return false
   }
   return SHORT_AFFIRMATIVE_RE.test(cleaned)
@@ -1519,6 +1520,24 @@ export async function readUserGlobalRules(home: string, kind: string, profile: s
   return undefined
 }
 
+// A short reply can select an option in any language. Supply the paired turn
+// as context, without deciding whether the user agreed. For unpaired hook
+// input retain the existing conservative fallback for explicit confirmations.
+function proposalForReply(
+  messages: string[],
+  transcript: Pick<RawSessionContext, 'userMessages' | 'lastExplicitUserMessage' | 'proposalBeforeLastUser' | 'lastAssistantText'>,
+): string | undefined {
+  const reply = messages.at(-1)
+  if (!reply) return
+  const inTranscript = transcript.userMessages.at(-1) === reply
+  const explicit = transcript.lastExplicitUserMessage?.trim()
+  if (inTranscript && explicit && explicit !== reply) return
+  const pairedShortReply = inTranscript && explicit === reply && reply.length <= MAX_SHORT_REPLY_CHARS
+  if (!pairedShortReply && !isShortAffirmative(reply)) return
+  const proposal = inTranscript ? transcript.proposalBeforeLastUser : transcript.lastAssistantText
+  return proposal?.trim() ? clipTail(proposal, MAX_PROPOSAL_CHARS) : undefined
+}
+
 export async function readSessionContext(q: ContextQuery): Promise<SessionContext> {
   const normQ: ContextQuery = {...q, profile: normalizeProfile(q.profile)}
   let ctx: RawSessionContext = {userMessages: [], verified: false}
@@ -1566,19 +1585,10 @@ export async function readSessionContext(q: ContextQuery): Promise<SessionContex
   }
 
   const merged = dedupeRecent([...ctx.userMessages, ...extra])
-  const lastUser = merged.at(-1) ?? ''
-  let precedingAssistantProposal: string | undefined
-  if (isShortAffirmative(lastUser)) {
-    const transcriptHasLast = ctx.userMessages.at(-1) === lastUser
-    const rawProposal = transcriptHasLast ? ctx.proposalBeforeLastUser : ctx.lastAssistantText || ctx.proposalBeforeLastUser
-    if (rawProposal && rawProposal.trim()) {
-      precedingAssistantProposal = clipTail(rawProposal, MAX_PROPOSAL_CHARS)
-    }
-  }
   return {
     userMessages: merged,
     userGlobalRules,
-    precedingAssistantProposal,
+    precedingAssistantProposal: proposalForReply(merged, ctx),
     pendingCommand: ctx.pendingCommand,
     pendingReason: ctx.pendingReason,
     pendingCommands: ctx.pendingCommands,
@@ -1622,19 +1632,10 @@ export async function mergeRemoteSessionContext(
     }
   }
   const merged = dedupeRecent([...baseUsers, ...extra])
-  const lastUser = merged.at(-1) ?? ''
-  let precedingAssistantProposal: string | undefined
-  if (isShortAffirmative(lastUser)) {
-    const transcriptHasLast = baseUsers.at(-1) === lastUser
-    const rawProposal = transcriptHasLast ? remote.proposalBeforeLastUser : remote.lastAssistantText || remote.proposalBeforeLastUser
-    if (rawProposal && rawProposal.trim()) {
-      precedingAssistantProposal = clipTail(rawProposal, MAX_PROPOSAL_CHARS)
-    }
-  }
   return {
     userMessages: merged,
     userGlobalRules,
-    precedingAssistantProposal,
+    precedingAssistantProposal: proposalForReply(merged, remote),
     verified: merged.length > 0,
   }
 }

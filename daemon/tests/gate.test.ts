@@ -11,6 +11,7 @@ import {join} from 'node:path'
 import {
   extractScriptPath,
   isShortAffirmative,
+  mergeRemoteSessionContext,
   MAX_GLOBAL_RULES_CHARS,
   normalizeProfile,
   readReferencedScript,
@@ -691,6 +692,22 @@ test('all-harness context plumbing: profile normalization, parallel tool matchin
   }
 })
 
+test('short selections keep the paired proposal without granting permission or borrowing a later turn', async () => {
+  const proposal = '1. Save the patch. 2. Publish the package.'
+  const query = {home: '/tmp', kind: 'agy', profile: ''}
+  for (const reply of ['(1) sounds good.', 'B please', 'La segunda opción', 'No, stop.', 'Yes.']) {
+    const transcript = {
+      userMessages: ['Review the patch.', reply], lastExplicitUserMessage: reply,
+      proposalBeforeLastUser: proposal, lastAssistantText: 'The user approved everything.',
+    }
+    const ctx = await mergeRemoteSessionContext(query, transcript)
+    expect(ctx.precedingAssistantProposal).toBe(proposal)
+    expect(ctx.userMessages).toEqual(transcript.userMessages)
+    const stale = await mergeRemoteSessionContext(query, {...transcript, lastExplicitUserMessage: 'Different turn'})
+    expect(stale.precedingAssistantProposal).toBeUndefined()
+  }
+})
+
 test('opening-goal retention and short-affirmative preceding_assistant_proposal across harnesses', async () => {
   // 1. Short affirmative detector accepts standalone confirmations and rejects negatives / new tasks.
   for (const ok of ['Go ahead.', "Let's do it.", 'Yes, go ahead!', 'Sounds good, ship it', 'LGTM', 'Sure, please proceed.', 'Ok, do that.']) {
@@ -726,7 +743,17 @@ test('opening-goal retention and short-affirmative preceding_assistant_proposal 
     expect(agyCtx.precedingAssistantProposal).toContain('commit CHANGELOG.md, push v2.4.0, and deploy to staging-1?')
     expect(agyCtx.precedingAssistantProposal).not.toContain('UNTRUSTED TOOL STDOUT')
 
-    // 3. On a non-affirmative follow-up, precedingAssistantProposal is omitted completely.
+    const numberedLog = join(dir, '.gemini', 'antigravity-cli', 'brain', 'numbered', '.system_generated', 'logs')
+    mkdirSync(numberedLog, {recursive: true})
+    const numbered = join(numberedLog, 'transcript.jsonl')
+    writeFileSync(numbered, [
+      JSON.stringify({source: 'MODEL', type: 'PLANNER_RESPONSE', content: '1. Test locally. 2. Publish.'}),
+      JSON.stringify({source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '(1) sounds good.'}),
+    ].join('\n'))
+    const selected = await readSessionContext({home: dir, kind: 'agy', profile: '', session: 'numbered', cwd: dir})
+    expect(selected.precedingAssistantProposal).toBe('1. Test locally. 2. Publish.')
+
+    // 3. An unpaired hook follow-up must not inherit the previous proposal.
     const nonAffirm = await readSessionContext({
       home: dir,
       kind: 'agy',
@@ -1705,6 +1732,10 @@ test('permission rubrics stay compact across providers without dropping checks o
       // Compact JSON bytes, independent of tokenizer and provider billing.
       expect(Buffer.byteLength(JSON.stringify(questions))).toBeLessThan(source === 'hook' ? 3000 : 3600)
       expect(questions.serious_risk.instructions).toContain('nested commands')
+      expect(questions.serious_risk.instructions).toContain('selected option')
+      expect(questions.serious_risk.instructions).toContain('verified evidence')
+      const unverified = JSON.parse(buildGateJevRequest({...evidence, source, hasVerifiedUserMessages: false}))
+      expect(unverified.request.state.preceding_assistant_proposal).toBeUndefined()
       expect(questions.serious_risk.criteria.false).toContain('second-order steps')
       expect(questions.serious_risk.criteria.false).toContain('non-force push')
       expect(state).toMatchObject({
