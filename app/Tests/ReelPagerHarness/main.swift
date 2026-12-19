@@ -11,19 +11,28 @@ final class Probe: ObservableObject {
     @Published var readEnd = false
     var footer: CGRect = .zero
     var lastLine: CGRect = .zero
+    var replyFrames: [Int: CGRect] = [:]
     var frames: [Int: CGRect] = [:]
 }
 
 struct TestFeed: View {
     @ObservedObject var probe: Probe
+    var available: CGFloat = 740
     var body: some View {
         ScrollViewReader { proxy in
-            ReelPager(items: probe.entries, width: 460, height: 740, position: $probe.position, shown: probe.shown, proxy: proxy) { item, nearby in
+            ReelPager(items: probe.entries, width: 460, height: reelStageHeight(available), position: $probe.position, shown: probe.shown, proxy: proxy) { item, nearby in
                 if nearby {
                     Color.blue
                         .overlay { Text("Card \(item.id)") }
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("viewport")) } action: { frame in
                             probe.frames[item.id] = frame
+                        }
+                        .overlay(alignment: .bottom) {
+                            Color.white.frame(height: 35)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("viewport")) } action: {
+                                    probe.replyFrames[item.id] = $0
+                                }
+                                .padding(.bottom, 18.5)
                         }
                         .onDisappear { probe.frames[item.id] = nil }
                 }
@@ -137,6 +146,20 @@ func exercise() {
     pump(0.5)
     precondition(abs(probe.frames[51]?.minY ?? .infinity) < 1)
     print("Reopened after reordering and removing the active reel")
+    // A fractional screen-derived height used to shift the entire card by
+    // more than the reply inset near the end of a long feed.
+    for available in [783.2, 783.76] {
+        let deep = Probe()
+        deep.entries = (0..<65).map(Entry.init)
+        window.setContentSize(NSSize(width: 460, height: available.rounded()))
+        window.contentView = NSHostingView(rootView: TestFeed(probe: deep, available: available))
+        pump(0.2)
+        deep.position = 61
+        pump(0.5)
+        precondition(abs(deep.frames[61]!.minY) < 0.5)
+        precondition(abs(available.rounded() - deep.replyFrames[61]!.maxY - 18.5) < 0.5)
+    }
+    print("Page 62 keeps its top alignment and 18.5pt reply inset at fractional heights")
     probe.position = 0
     let pager = ReelPager(items: [Entry(id: 0), Entry(id: 1)], width: 460, height: 560,
                           position: Binding(get: { probe.position }, set: { probe.position = $0 })) { item, _ in

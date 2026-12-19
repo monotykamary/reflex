@@ -137,7 +137,7 @@ struct InboxView: View {
     }
 
     private var stageHeight: CGFloat {
-        max(560, min(800, model.maxList))
+        reelStageHeight(model.maxList)
     }
 
     private var nowMs: Int {

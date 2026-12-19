@@ -1,5 +1,11 @@
 import SwiftUI
 
+// AppKit rounds the panel height. Use the same whole-point step for the
+// viewport and every card so fractional offsets never accumulate down the feed.
+func reelStageHeight(_ available: CGFloat) -> CGFloat {
+    max(560, min(800, available.rounded()))
+}
+
 /// Prepend fresh posts and append older history without reshuffling surviving cards.
 func stableReels<Item: Identifiable>(_ unseen: [Item], history: [Item] = [], order: [Item.ID]) -> [Item] {
     var pending = Dictionary((history + unseen).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
