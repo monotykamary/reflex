@@ -652,6 +652,7 @@ private struct FeedReelCard: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     @State private var slideIndex = 0
     @State private var expanded = false
+    @State private var captionTruncated = false
     @State private var draftTimes = DraftTimes()
     @State private var slideDrafts: [String: String] = [:]
     @State private var slideAttachments: [String: [Attachment]] = [:]
@@ -1294,7 +1295,7 @@ private struct FeedReelCard: View, Equatable {
             }
             .padding(.trailing, railInset)
 
-            if hasMedia && (expanded || copy.body.count > 130 || copy.body.contains("\n")) {
+            if hasMedia && (expanded || captionTruncated) {
                 Button(expanded ? "Show less" : "Read more") {
                     withAnimation(Motion.micro) { expanded.toggle() }
                 }
@@ -1394,27 +1395,30 @@ private struct FeedReelCard: View, Equatable {
                     .lineLimit(1)
             }
 
-            if !displayTitle.isEmpty {
-                Text(FeedMarkdown.inline(displayTitle, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: isCinema))
-                    .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
-                    .lineSpacing(2)
-                    .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-                    .padding(.bottom, bodyText.isEmpty ? 0 : 4)
-            }
-
-            if !bodyText.isEmpty {
-                if expanded || !hasMedia {
+            if hasMedia && !expanded {
+                FeedCaption(title: displayTitle, text: bodyText, onDark: isCinema)
+                    .equatable()
+                    .onPreferenceChange(Text.LayoutKey.self) { layouts in
+                        captionTruncated = FeedCaption.overflows(layouts)
+                    }
+                    .onTapGesture {
+                        guard captionTruncated else { return }
+                        withAnimation(Motion.micro) { expanded = true }
+                    }
+            } else {
+                if !displayTitle.isEmpty {
+                    Text(FeedMarkdown.inline(displayTitle, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: isCinema))
+                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
+                        .lineSpacing(2)
+                        .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 3, y: 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                        .padding(.bottom, bodyText.isEmpty ? 0 : 4)
+                }
+                if !bodyText.isEmpty {
                     FeedMarkdownView(text: bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
                         .equatable()
                         .textSelection(.enabled)
-                } else {
-                    FeedCaption(text: bodyText, onDark: isCinema)
-                        .equatable()
-                        .onTapGesture {
-                            withAnimation(Motion.micro) { expanded = true }
-                        }
                 }
             }
 

@@ -131,6 +131,24 @@ function Reel({item, retire}: {item: ReelState; retire: FeedState['retire']}) {
     const el = root.current
     if (el) return () => retire(el)
   }, [retire])
+  useLayoutEffect(() => {
+    const preview = root.current?.querySelector<HTMLElement>('.reel-preview')
+    const text = preview?.firstElementChild
+    const more = root.current?.querySelector<HTMLButtonElement>('.reel-more')
+    if (!preview || !text || !more) return
+    // Observe the unclipped child so wrapping and font changes are detected
+    // even when the visible preview stays exactly four lines high.
+    const measure = () => {
+      const clipped = text.clientHeight > preview.clientHeight
+      more.hidden = !clipped
+      if (clipped) preview.dataset.feedExpand = item.id
+      else delete preview.dataset.feedExpand
+    }
+    if (typeof ResizeObserver === 'undefined') return measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [item.chrome, item.id])
   return (
     <article
       ref={root}

@@ -223,6 +223,81 @@ try {
     })
     assert.deepEqual(layout, {visible: true, readable: true, choices: true}, JSON.stringify({width, height, layout}))
   }
+  // A media question must scroll while still collapsed, even in landscape.
+  const mediaQuestion = {
+    ...post('caption'),
+    title: 'Title',
+    body: 'One\nTwo\nThree',
+    options: Array.from({length: 10}, (_, i) => ({key: String(i), label: 'A long option that can wrap on mobile '.repeat(3)})),
+  }
+  publish([mediaQuestion])
+  const caption = page.locator('[data-reel-id="caption"] .reel-preview')
+  const more = page.locator('[data-reel-id="caption"] .reel-more')
+  await caption.waitFor()
+  await page.waitForFunction(() => document.querySelector('.reel-preview')?.textContent.endsWith('Three'))
+  assert.equal(await more.isVisible(), false)
+  publish([{...mediaQuestion, body: 'One\nTwo\nThree\nFour'}])
+  await more.waitFor()
+  const details = page.locator('[data-reel-id="caption"] .reel-details')
+  const touch = await page.context().newCDPSession(page)
+  for (const [width, height] of [[360, 614], [614, 280], [390, 844]]) {
+    await page.setViewportSize({width, height})
+    await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
+    await details.evaluate(el => { el.scrollTop = 0 })
+    const box = await details.boundingBox()
+    const header = await page.locator('#feedHeader').boundingBox()
+    const reply = await page.locator('[data-reel-id="caption"] .reel-overlay .reel-reply-form').boundingBox()
+    assert.ok(box.y >= header.y + header.height - 1 && box.height > 48 && box.y + box.height <= reply.y &&
+      reply.y + reply.height <= height, JSON.stringify({box, header, reply}))
+    const lines = await caption.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+    assert.ok(Math.abs(lines - 4) < 0.05, 'Expected four shared lines, got ' + lines)
+    const swipe = (type, y) => touch.send('Input.dispatchTouchEvent', {
+      type, touchPoints: y ? [{x: Math.round(box.x + 40), y: Math.round(y)}] : [],
+    })
+    await swipe('touchStart', box.y + box.height - 10)
+    await swipe('touchMove', box.y + 10)
+    await swipe('touchEnd')
+    await page.waitForFunction(() => document.querySelector('.reel-details').scrollTop > 0)
+    assert.equal(await more.getAttribute('aria-expanded'), 'false')
+    await details.evaluate(el => { el.scrollTop = el.scrollHeight })
+    const last = await details.locator('.reel-opt').last().boundingBox()
+    assert.ok(last.y + last.height <= reply.y && last.y >= box.y - 1, JSON.stringify({last, box, reply}))
+    assert.equal(await page.locator('#feedTrack').evaluate(el => el.scrollTop), 0)
+  }
+  await touch.detach()
+  await more.click()
+  await page.locator('.reel-overlay.expanded').waitFor()
+  assert.ok((await details.textContent()).includes('Four'))
+  await more.click()
+  await caption.waitFor()
+  publish([{...mediaQuestion, title: 'Long title '.repeat(24), body: '', options: []}])
+  await page.waitForFunction(() => document.querySelector('.reel-preview')?.textContent.includes('Long title'))
+  await more.waitFor()
+  publish([{...mediaQuestion, title: 'Title', body: 'W'.repeat(86), options: []}])
+  await page.waitForFunction(() => document.querySelector('.reel-preview')?.textContent.includes('WW'))
+  await more.waitFor()
+  await page.setViewportSize({width: 640, height: 360})
+  await more.waitFor({state: 'hidden'})
+  await page.setViewportSize({width: 390, height: 844})
+  await more.waitFor()
+  const report = 'Long report with **Markdown**. '.repeat(150) + 'End of report'
+  publish([{...mediaQuestion, body: report, options: []}])
+  await page.waitForFunction(() => document.querySelector('.reel-preview')?.textContent.includes('Long report'))
+  await more.click()
+  await page.locator('.reel-overlay.expanded').waitFor()
+  await details.evaluate(el => { el.scrollTop = el.scrollHeight })
+  assert.ok(await details.evaluate(el => el.scrollTop > 0 &&
+    el.querySelector('.reel-desc').textContent.endsWith('End of report') &&
+    el.querySelector('.reel-more').getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1))
+  await more.click()
+  publish([{...post('files'), media: [{kind: 'file', path: '/notes.md'}], body: report}])
+  const files = page.locator('[data-reel-id="files"]')
+  await files.waitFor()
+  assert.equal(await files.locator('.reel-more').count(), 0)
+  assert.ok(await files.locator('.reel-desc').evaluate(el => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop > 0 && el.textContent.endsWith('End of report')
+  }))
   publish([post('read-test'), {...second, kind: 'question'}])
   await page.locator('[data-reel-id="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)

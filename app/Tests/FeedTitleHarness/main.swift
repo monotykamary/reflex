@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let cases = try JSONDecoder().decode([[String]].self, from: data)
@@ -27,3 +28,35 @@ precondition(FeedMarkdown.parseBlocks(machineComparison) == [
         ["Sequence number", "333966274", "334058174"]
     ])
 ])
+
+
+@MainActor
+func checkCaptionLayout() {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: -5000, y: 0, width: 460, height: 400),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    func check(_ title: String, _ body: String, width: CGFloat = 320, truncated: Bool) {
+        var result: Bool?
+        let caption = FeedCaption(title: title, text: body, onDark: true)
+            .equatable()
+            .onPreferenceChange(Text.LayoutKey.self) { layouts in
+                result = FeedCaption.overflows(layouts)
+            }
+            .frame(width: width)
+        window.contentView = NSHostingView(rootView: caption)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        precondition(result == truncated, "Caption \(title.prefix(12)) / \(body.prefix(18)) got \(String(describing: result))")
+    }
+    check("Title", "One\nTwo\nThree", truncated: false)
+    check("Title", "One\nTwo\nThree\nFour", truncated: true)
+    check("Title", String(repeating: "W", count: 68), width: 140, truncated: true)
+    check("Title", String(repeating: "W", count: 68), width: 380, truncated: false)
+    check(String(repeating: "Title ", count: 60), "", truncated: true)
+    check("", "1\n2\n3\n4", truncated: false)
+    check("Table", machineComparison, truncated: true)
+    check("", "```\na\nb\nc\nd\ne\n```", truncated: true)
+    print("Four-line caption layout passed for titles, wrapping, tables and code")
+}
+MainActor.assumeIsolated { checkCaptionLayout() }

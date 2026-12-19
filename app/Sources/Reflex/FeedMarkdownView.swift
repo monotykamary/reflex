@@ -380,27 +380,35 @@ enum FeedMarkdown {
         return true
     }
 
-    // MARK: Compact Preview (for 3-line collapsed media captions)
+    // MARK: Compact Preview (for four-line collapsed media captions)
 
-    static func compactPreview(_ raw: String, fontSize: CGFloat = bodyFontSize, onDark: Bool = false) -> AttributedString {
+    static func compactPreview(_ raw: String, title: String, fontSize: CGFloat = bodyFontSize, onDark: Bool = false) -> AttributedString {
         let blocks = parseBlocks(raw)
         var out = AttributedString()
-        var first = true
+        var lineCount = 0
+        let probeLimit = FeedCaption.limit + 1
 
         func appendLine(_ attr: AttributedString) {
-            if !first { out.append(AttributedString("\n")) }
-            first = false
+            if lineCount > 0 { out.append(AttributedString("\n")) }
             out.append(attr)
+            lineCount += 1
         }
 
-        for block in blocks.prefix(8) {
+        if !title.isEmpty {
+            appendLine(inline(title, fontSize: fontSize, baseBold: true, onDark: onDark))
+        }
+        // Include one extra line for the overflow probe, even for short
+        // lists, tables and code blocks. Skip purely decorative rules.
+        for block in blocks {
+            let remaining = probeLimit - lineCount
+            if remaining <= 0 { break }
             switch block {
             case .heading(let h):
                 appendLine(inline(h, fontSize: fontSize, baseBold: true, onDark: onDark))
             case .paragraph(let lines):
-                appendLine(inline(lines.joined(separator: " "), fontSize: fontSize, onDark: onDark))
+                appendLine(inline(lines.prefix(remaining).joined(separator: "\n"), fontSize: fontSize, onDark: onDark))
             case .list(let items):
-                for item in items.prefix(4) {
+                for item in items.prefix(remaining) {
                     var prefix = AttributedString("\(item.marker) ")
                     prefix.font = .system(size: fontSize, weight: .regular)
                     prefix.foregroundColor = onDark ? Color.white.opacity(0.65) : Color.secondary
@@ -411,19 +419,18 @@ enum FeedMarkdown {
                 var q = AttributedString("│ ")
                 q.font = .system(size: fontSize, weight: .regular)
                 q.foregroundColor = onDark ? Color.white.opacity(0.45) : Color.secondary.opacity(0.6)
-                q.append(inline(lines.joined(separator: " "), fontSize: fontSize, onDark: onDark))
+                q.append(inline(lines.prefix(remaining).joined(separator: "\n"), fontSize: fontSize, onDark: onDark))
                 appendLine(q)
             case .codeBlock(_, let code):
-                if let firstLine = code.components(separatedBy: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                    var attr = AttributedString(firstLine.trimmingCharacters(in: .whitespaces))
-                    attr.font = .system(size: fontSize, design: .monospaced)
-                    attr.foregroundColor = onDark ? .white : .primary
-                    appendLine(attr)
-                }
-            case .table(let headers, _):
-                let summary = headers.filter { !$0.isEmpty }.joined(separator: " · ")
-                if !summary.isEmpty {
-                    appendLine(inline(summary, fontSize: fontSize, baseBold: true, onDark: onDark))
+                var attr = AttributedString(code.split(separator: "\n", maxSplits: remaining, omittingEmptySubsequences: false)
+                    .prefix(remaining).joined(separator: "\n"))
+                attr.font = .system(size: fontSize, design: .monospaced)
+                attr.foregroundColor = onDark ? .white : .primary
+                appendLine(attr)
+            case .table(let headers, let rows):
+                appendLine(inline(headers.joined(separator: " · "), fontSize: fontSize, baseBold: true, onDark: onDark))
+                for row in rows.prefix(remaining - 1) {
+                    appendLine(inline(row.joined(separator: " · "), fontSize: fontSize, onDark: onDark))
                 }
             case .rule:
                 continue
@@ -783,16 +790,27 @@ enum FeedMarkdown {
 
 // Playback ticks and reply edits should not reformat an unchanged caption.
 struct FeedCaption: View, Equatable {
+    nonisolated static let limit = 4
+
+    nonisolated static func overflows(_ layouts: Text.LayoutKey.Value) -> Bool {
+        layouts.contains { $0.layout.count > limit }
+    }
+
+    let title: String
     let text: String
     let onDark: Bool
 
     var body: some View {
-        Text(FeedMarkdown.compactPreview(text, onDark: onDark))
+        let caption = Text(FeedMarkdown.compactPreview(text, title: title, onDark: onDark))
             .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
             .lineSpacing(2)
             .shadow(color: onDark ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
-            .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
+        caption.lineLimit(Self.limit)
+            // SwiftUI reports isTruncated == false when a whole paragraph
+            // is omitted. Probe one more line at the same available width.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { caption.lineLimit(Self.limit + 1).hidden() }
     }
 }
 

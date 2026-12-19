@@ -4001,6 +4001,28 @@ html.feed-mode #feedTop {
   padding-right: 56px;
 }
 
+/* The caption and choices can scroll together even before expansion.
+   Keep the composer outside this scroller and clear the story header. */
+.reel.has-media .reel-overlay {
+  max-height: calc(100% - var(--header-top) - 66px);
+  padding-top: clamp(8px, 20dvh - 48px, 58px);
+}
+
+.reel-details {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin-right: 56px;
+}
+
+.reel-details .reel-copy,
+.reel-details .reel-opts {
+  padding-right: 0;
+}
+
+.reel-details .reel-opts { margin-top: 8px; }
+.reel-details .reel-opt > span:last-child { min-width: 0; }
+
 .reel-overlay.expanded .reel-copy {
   background: rgba(10, 10, 16, 0.88);
   backdrop-filter: blur(16px);
@@ -4008,10 +4030,11 @@ html.feed-mode #feedTop {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
   padding: 11px 13px;
-  margin-right: 56px;
-  max-height: 50dvh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+}
+
+.reel.adaptive .reel-overlay.expanded .reel-copy {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--line);
 }
 
 /* Adaptive Light/Dark overrides for non-photo/video reels (text, live prompt, audio) */
@@ -4368,7 +4391,6 @@ html.feed-mode #feedTop {
   color: rgba(255, 255, 255, 0.9);
   white-space: normal;
   word-break: break-word;
-  cursor: pointer;
 }
 
 /* Fit the copy to this reel after the choices, attachments and composer
@@ -4402,13 +4424,23 @@ html.feed-mode #feedTop {
   overflow-wrap: anywhere;
 }
 
-.reel-desc.clamped {
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.reel-preview {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.48;
+  max-height: 4lh;
+  overflow: clip;
 }
+
+.reel-preview .reel-desc {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: inherit;
+  cursor: inherit;
+}
+
+.reel-preview .reel-title { margin: 0; line-height: inherit; }
+.reel-preview[data-feed-expand] { cursor: pointer; }
 
 .reel-desc .md-h {
   display: block;

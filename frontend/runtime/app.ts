@@ -2497,18 +2497,20 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function renderFeedMdCompact(raw) {
     const blocks = parseMdBlocks(raw)
     const lines = []
-    for (const b of blocks.slice(0, 6)) {
+    // Keep one line beyond the preview for overflow detection, including
+    // short lines in lists, tables and fenced code.
+    for (const b of blocks) {
+      if (lines.length >= 5) break
       if (b.type === 'heading') lines.push(`<strong class="md-h-inline">${renderInlineMd(b.text)}</strong>`)
-      else if (b.type === 'paragraph') lines.push(renderInlineMd(b.lines.join(' ')))
-      else if (b.type === 'list') {
-        for (const it of b.items.slice(0, 3)) lines.push(`${esc(it.marker)} ${renderInlineMd(it.text)}`)
-      } else if (b.type === 'quote') lines.push(`│ ${renderInlineMd(b.lines.join(' '))}`)
-      else if (b.type === 'code') {
-        const first = b.code.split('\n').find((l) => l.trim())
-        if (first) lines.push(`<code class="md-code">${esc(first.trim())}</code>`)
+      else if (b.type === 'paragraph' || b.type === 'quote') {
+        for (const line of b.lines.slice(0, 5)) lines.push((b.type === 'quote' ? '│ ' : '') + renderInlineMd(line))
+      } else if (b.type === 'list') {
+        for (const it of b.items.slice(0, 5)) lines.push(`${esc(it.marker)} ${renderInlineMd(it.text)}`)
+      } else if (b.type === 'code') {
+        for (const line of b.code.split('\n', 5)) lines.push(`<code class="md-code">${esc(line)}</code>`)
       } else if (b.type === 'table') {
-        const summary = b.headers.filter(Boolean).join(' · ')
-        if (summary) lines.push(`<strong>${renderInlineMd(summary)}</strong>`)
+        lines.push(`<strong>${renderInlineMd(b.headers.join(' · '))}</strong>`)
+        for (const row of b.rows.slice(0, 5)) lines.push(renderInlineMd(row.join(' · ')))
       }
     }
     return lines.join('\n')
@@ -2711,8 +2713,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const isOpen = post.status === 'open'
     const isSending = feedSending.has(post.id)
     const bodyText = String(post.body || '').trim()
-    const isLong = bodyText.length > (hasVisuals ? 140 : 420) || bodyText.split('\n').length > (hasVisuals ? 3 : 10)
-    const expanded = feedExpanded.has(post.id)
+    const expanded = hasVisuals && feedExpanded.has(post.id)
     const repliesOpen = feedRepliesOpen.has(post.id)
     const authorName = post.authorName || post.author || 'Agent'
     const authorLogo = harnessLogoTile(post.authorKind || authorName, true)
@@ -2914,7 +2915,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const metaBits = [post.project || null, mach || null, post.userReason || null].filter(Boolean).map(esc).join(' · ')
     const displayTitle = feedDisplayTitle(post.title, bodyText, post.source)
 
+    const title = displayTitle ? renderInlineMd(displayTitle) : ''
+    const caption = hasVisuals && !expanded
+      ? `<div class="reel-preview"><div class="reel-desc">${[
+          title && `<strong class="reel-title">${title}</strong>`,
+          bodyText && renderFeedMdCompact(bodyText),
+        ].filter(Boolean).join('\n')}</div></div>`
+      : `${title ? `<h3 class="reel-title">${title}</h3>` : ''}
+         ${bodyText ? `<div class="reel-desc">${renderFeedMd(bodyText, true)}</div>` : ''}`
+
     return `<div class="reel-overlay${expanded ? ' expanded' : ''}${activePlayable ? ' has-vbar' : ''}">
+        ${hasVisuals ? '<div class="reel-details">' : ''}
         <div class="reel-copy">
           <div class="reel-author-line">
             <span class="reel-handle">@${esc(authorName)}</span>
@@ -2923,22 +2934,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             <span class="reel-age" data-ts="${ts}">${ago(ts)}</span>
           </div>
           ${metaBits ? `<div class="reel-submeta">${metaBits}</div>` : ''}
-          ${displayTitle ? `<h3 class="reel-title">${renderInlineMd(displayTitle)}</h3>` : ''}
-          ${
-            bodyText
-              ? `<div class="reel-desc${hasVisuals && !expanded ? ' clamped' : ''}" ${hasVisuals ? `data-feed-expand="${esc(post.id)}"` : ''}>${
-                  hasVisuals && !expanded ? renderFeedMdCompact(bodyText) : renderFeedMd(bodyText, true)
-                }</div>`
-              : ''
-          }
-          ${
-            isLong && hasVisuals
-              ? `<button type="button" class="reel-more" data-feed-expand="${esc(post.id)}">${expanded ? 'Less' : 'More'}</button>`
-              : ''
-          }
+          ${caption}
+          ${hasVisuals ? `<button type="button" class="reel-more" data-feed-expand="${esc(post.id)}" aria-expanded="${expanded}"${expanded ? '' : ' hidden'}>${expanded ? 'Show less' : 'Read more'}</button>` : ''}
           ${filesHtml}
         </div>
         ${optsHtml}
+        ${hasVisuals ? '</div>' : ''}
         ${attachTrayHtml}
         <div class="reel-composer">
           <div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
