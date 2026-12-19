@@ -2198,7 +2198,7 @@ describe('web client runtime boot smoke tests', () => {
     expect(posEl.textContent).toBe('2/2')
   })
 
-  test('feed opens on unseen posts with history above and a caught-up page below', async () => {
+  test('feed opens on unseen posts with history below', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')
     const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
@@ -2316,7 +2316,7 @@ describe('web client runtime boot smoke tests', () => {
         return r
       }
 
-      const resReels = ['p_res3', 'p_res2', 'p_res1', 'p_open1', 'caught-up'].map((id, i) => makeReelStub(id, i * 844))
+      const resReels = ['p_open1', 'p_res1', 'p_res2', 'p_res3'].map((id, i) => makeReelStub(id, i * 844))
       const allReelsById = new Map<string, any>(resReels.map((r) => [r.dataset.reelId, r]))
       let currentReels: any[] = []
 
@@ -2496,8 +2496,8 @@ describe('web client runtime boot smoke tests', () => {
     const app1 = await bootInstance()
 
     expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).not.toContain('data-feed-subtab')
-    expect(app1.trackEl.scrollTop).toBe(3 * 844)
-    expect(app1.posEl.textContent).toBe('4/5')
+    expect(app1.trackEl.scrollTop).toBe(0)
+    expect(app1.posEl.textContent).toBe('1/4')
     const clickTarget = (sel: string, dataset: Record<string, string>) => {
       const el: any = {dataset, closest: (q: string) => (q === sel ? el : null)}
       return el
@@ -2511,15 +2511,15 @@ describe('web client runtime boot smoke tests', () => {
     app1.trackEl.dispatch('touchstart')
     app1.trackEl.scrollTop = 844
     app1.fireIo([{target: app1.resReels[1], isIntersecting: true, intersectionRatio: 0.95}])
-    expect(app1.posEl.textContent).toBe('2/5')
+    expect(app1.posEl.textContent).toBe('2/4')
     await click(app1.docListeners, clickTarget('[data-feed-back]', {feedBack: ''}))
     await click(app1.docListeners, clickTarget('[data-tab]', {tab: 'feed'}))
     await new Promise((r) => setTimeout(r, 40))
-    expect(app1.trackEl.scrollTop).toBe(3 * 844)
-    expect(app1.posEl.textContent).toBe('4/5')
+    expect(app1.trackEl.scrollTop).toBe(0)
+    expect(app1.posEl.textContent).toBe('1/4')
     const app2 = await bootInstance()
-    expect(app2.trackEl.scrollTop).toBe(3 * 844)
-    expect(app2.posEl.textContent).toBe('4/5')
+    expect(app2.trackEl.scrollTop).toBe(0)
+    expect(app2.posEl.textContent).toBe('1/4')
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {

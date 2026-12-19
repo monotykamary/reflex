@@ -172,7 +172,7 @@ try {
   ]) {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
-    await checkEmptyFeed('All caught up')
+    await checkEmptyFeed('No posts yet')
   }
   state.inbox = [{id: 42, pane: 'demo', kind: 'ask', agent: 'claude', title: 'needs you',
     body: 'Command · 7 lines hidden. Open terminal to review.', options: []}]
@@ -180,23 +180,13 @@ try {
   publish([])
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
-  const latest = page.locator('[data-feed-latest]')
-  await page.locator('[data-feed-latest].urgent span').waitFor()
-  assert.equal(await latest.textContent().then(s => s.trim()), '1')
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
-  await page.waitForFunction(() => {
-    const track = document.querySelector('#feedTrack')
-    return track.scrollTop === track.clientHeight
-  })
-  await latest.click()
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/2')
-  assert.equal(await latest.locator('span').textContent(), '')
+  const latest = page.locator('[data-feed-new]')
+  assert.equal(await latest.isVisible(), false)
+  assert.equal(await page.locator('.reel').count(), 1)
   state.inbox = []
   publish([{...post('long-question'), media: [], body: 'A long question with details. '.repeat(90),
     options: [1, 2, 3].map(key => ({key: String(key), label: 'A choice with a long description that wraps'}))}])
   await page.locator('[data-feed-choice="long-question"]').first().waitFor()
-  // Removing the only prompt can leave the reader at the end before the post arrives.
-  if (await latest.isEnabled()) await latest.click()
   await page.waitForFunction(() => document.querySelector('#feedTrack').scrollTop === 0)
   for (const [width, height] of [[360, 614], [614, 280], [390, 844]]) {
     await page.setViewportSize({width, height})
@@ -217,7 +207,7 @@ try {
     })
     assert.deepEqual(layout, {visible: true, readable: true, choices: true}, JSON.stringify({width, height, layout}))
   }
-  publish([post('read-test')])
+  publish([post('read-test'), {...second, kind: 'question'}])
   await page.locator('[data-reel-id="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
   const seen = page.waitForResponse(r => r.url().endsWith('/api/feed/read'))
@@ -230,7 +220,13 @@ try {
   assert.equal(history[0]?.id, 'read-test')
   await page.locator('[data-feed-back]').click()
   await tab('feed').click()
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/2')
+  await page.locator('[data-feed-back]').click()
+  publish([])
+  await tab('feed').click()
+  await page.locator('[data-reel-id="read-test"]').waitFor()
+  assert.equal(await page.locator('.reel').count(), 1)
+  assert.equal(await latest.isVisible(), false)
   await page.locator('[data-feed-back]').click()
   history = []
   publish([first, second])
@@ -247,7 +243,8 @@ try {
     track.dispatchEvent(new Event('touchstart'))
     track.scrollTop = track.clientHeight
   })
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  assert.equal(await latest.isVisible(), false)
   await page.locator('[data-audio-toggle]').click()
   await active('second')
   await page.evaluate(() => {
@@ -256,18 +253,17 @@ try {
   })
   history = [first]
   publish([third, {...second, title: 'Updated'}])
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/4')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '3/3')
   assert.deepEqual(await page.locator('.reel').evaluateAll((nodes) => nodes.map((n) => n.dataset.reelId)), [
+    'third',
     'first',
     'second',
-    'third',
-    'caught-up',
   ])
   assert.ok(
     await page.evaluate(
       () =>
         window.oldAudio === document.querySelector('audio') &&
-        document.querySelector('#feedTrack').scrollTop === window.topBefore,
+        document.querySelector('#feedTrack').scrollTop === window.topBefore + document.querySelector('#feedTrack').clientHeight,
     ),
   )
   await page.evaluate(() => {
@@ -275,16 +271,20 @@ try {
     window.oldVideo.dispatchEvent(new Event('ended'))
   })
   await active('second')
-  assert.equal(await latest.locator('span').textContent(), '1')
+  assert.equal(await latest.textContent(), '↑ New post')
   await page.locator('[data-toggle-hud]').click()
   await latest.waitFor({state: 'hidden'})
   await page.locator('[data-toggle-hud]').click()
   await latest.click()
   await active('third')
-  assert.equal(await latest.locator('span').textContent(), '')
+  assert.equal(await latest.isVisible(), false)
   history = []
   publish([third, first])
   await active('third')
+  publish([post('at-top'), third, first])
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
+  await active('third')
+  assert.equal(await latest.isVisible(), false)
   await page.evaluate(() => window.oldAudio.play())
   await active('third')
   await page.evaluate(() => {
@@ -322,9 +322,39 @@ try {
     return gap
   })
   assert.ok(railGap >= 10, 'action labels must clear a tall reply field')
-  publish([{...first, media: [...first.media, ...second.media]}])
+  history = [second]
+  publish([{...first, kind: 'question', media: [...first.media, ...second.media]}])
   await page.locator('.reel-stories').waitFor()
   await checkInsets(18.5)
+  await page.locator('#feedHeader').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+  const gaps = await page.evaluate(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    const stage = rect('#feedStage')
+    const line = rect('.reel-story-fill')
+    const bar = rect('.reel-stories')
+    return [line.top - stage.top, line.height, rect('.reel-hud-btn').top - line.bottom,
+      bar.left - stage.left, stage.right - bar.right]
+  })
+  assert.deepEqual(gaps, [8, 2.5, 8, 16, 16])
+  await active('first')
+  for (const [index, end] of [[1, 14], [0, 18.5]]) {
+    const samples = await page.evaluate(async index => {
+      const track = document.querySelector('#feedTrack')
+      const stage = document.querySelector('#feedStage')
+      const menu = () => document.querySelector('.reel-hud-btn')
+      const samples = []
+      track.dispatchEvent(new Event('touchstart'))
+      track.scrollTop = index * track.clientHeight
+      const start = performance.now()
+      do {
+        await new Promise(requestAnimationFrame)
+        samples.push(menu().getBoundingClientRect().top - stage.getBoundingClientRect().top)
+      } while (performance.now() - start < 550)
+      return samples
+    }, index)
+    assert.ok(samples.some(y => y > 14.1 && y < 18.4), JSON.stringify({index, samples}))
+    assert.ok(Math.abs(samples.at(-1) - end) < 0.1)
+  }
   await active('first')
   await page.evaluate(() => { window.previousVideo = document.querySelector('video') })
   await page.locator('[data-feed-back]').click()
@@ -337,7 +367,7 @@ try {
   await active('third')
   await page.waitForFunction(() => {
     const track = document.querySelector('#feedTrack')
-    return track.scrollTop === track.clientHeight
+    return track.scrollTop === 0
   })
   await page.evaluate(() => {
     window.previousVideo.play()

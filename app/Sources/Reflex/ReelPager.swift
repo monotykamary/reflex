@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Preserve slots across live updates until the feed reopens.
-func stableReels<Item: Identifiable>(_ latest: [Item], order: [Item.ID]) -> [Item] {
-    var pending = Dictionary(latest.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-    var result = order.compactMap { pending.removeValue(forKey: $0) }
-    for item in latest {
-        if let fresh = pending.removeValue(forKey: item.id) { result.append(fresh) }
-    }
-    return result
+/// Prepend fresh posts and append older history without reshuffling surviving cards.
+func stableReels<Item: Identifiable>(_ unseen: [Item], history: [Item] = [], order: [Item.ID]) -> [Item] {
+    var pending = Dictionary((history + unseen).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+    let retained = order.compactMap { pending.removeValue(forKey: $0) }
+    return unseen.compactMap { pending.removeValue(forKey: $0.id) } + retained
+        + history.compactMap { pending.removeValue(forKey: $0.id) }
 }
 
 /// Keep every scroll target in a permanent slot. A lazy stack can animate a
@@ -50,6 +48,11 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
             get: { shown ? position : nil },
             set: { if shown { position = $0 } }
         ))
+        .onChange(of: items.map(\.id)) { old, ids in
+            guard shown, let position, ids.contains(position),
+                  old.firstIndex(of: position) != ids.firstIndex(of: position) else { return }
+            proxy?.scrollTo(position, anchor: .top)
+        }
         .onChange(of: shown, initial: true) { _, visible in
             guard visible else { return }
             let target = position.flatMap { id in items.contains { $0.id == id } ? id : nil } ?? items.first?.id

@@ -81,19 +81,9 @@ enum InboxText {
 private enum InboxReelItem: Identifiable, Hashable {
     case live(ItemInfo)
     case post(FeedPostInfo)
-    case caughtUp
-
-    var timestamp: Int {
-        switch self {
-        case .live(let item): return item.at
-        case .post(let post): return post.updatedAt
-        case .caughtUp: return 0
-        }
-    }
 
     var id: String {
         switch self {
-        case .caughtUp: return "caught-up"
         case .live(let i): return "live_\(i.id)"
         case .post(let p): return p.id
         }
@@ -129,24 +119,7 @@ struct InboxView: View {
     }
 
     private var reels: [InboxReelItem] {
-        let history = store.feed.history.reversed().map(InboxReelItem.post)
-        let fresh = unseen
-        var items = stableReels(history + fresh, order: readingOrder)
-        // Only newly arrived prompts can cut ahead of the remaining queue.
-        if let activeReelId, let index = items.firstIndex(where: { $0.id == activeReelId }) {
-            let known = Set(readingOrder)
-            let urgent = fresh.filter { item in
-                guard !known.contains(item.id) else { return false }
-                if case .post(let post) = item { return post.userUrgency == "urgent" }
-                return true
-            }
-            if !urgent.isEmpty {
-                let ids = Set(urgent.map(\.id))
-                items.removeAll { ids.contains($0.id) }
-                items.insert(contentsOf: urgent, at: index + 1)
-            }
-        }
-        return items + [.caughtUp]
+        stableReels(unseen, history: store.feed.history.map(InboxReelItem.post), order: readingOrder)
     }
 
     private var currentIndex: Int {
@@ -184,6 +157,7 @@ struct InboxView: View {
                 .allowsHitTesting(ready)
                 if !ready { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
 
+                if ready && reels.isEmpty { emptyStage }
                 floatingHeader
             }
             .frame(width: InboxView.width, height: stageHeight)
@@ -218,16 +192,16 @@ struct InboxView: View {
                 await store.refreshFeed()
                 guard !Task.isCancelled, model.shown else { return }
                 readingOrder = reels.map(\.id)
-                activeReelId = unseen.first?.id ?? InboxReelItem.caughtUp.id
+                activeReelId = reels.first?.id
                 ready = true
             }
             .onChange(of: activeReelId) { old, new in
                 model.commentsOpenPostId = nil
                 if let new { arrivals.remove(new) }
-                if new == InboxReelItem.caughtUp.id { model.hudHidden = false }
+                if new == readingOrder.first { arrivals.removeAll() }
                 guard ready, model.shown, let old, let new,
                       let from = readingOrder.firstIndex(of: old),
-                      let to = readingOrder.firstIndex(of: new), from < to,
+                      let to = readingOrder.firstIndex(of: new), from != to,
                       let post = store.feed.forYou.first(where: { $0.id == old }),
                       post.options.isEmpty, !["decision", "question", "blocker"].contains(post.kind)
                 else { return }
@@ -236,22 +210,19 @@ struct InboxView: View {
             .onChange(of: reels.map(\.id)) { old, ids in
                 guard model.shown, ready else { return }
                 readingOrder = ids
+                if ids.isEmpty { model.hudHidden = false }
+                let fresh = Set(unseen.map(\.id))
+                arrivals.formIntersection(fresh)
                 if let activeReelId, ids.contains(activeReelId) {
-                    // Insertions at the tail need no scroll command.
-                    if old.firstIndex(of: activeReelId) != ids.firstIndex(of: activeReelId) {
-                        scrollProxy.scrollTo(activeReelId, anchor: .top)
+                    if let index = old.firstIndex(of: activeReelId), index > 0 {
+                        arrivals.formUnion(fresh.subtracting(old))
                     }
+                    if ids.first == activeReelId { arrivals.removeAll() }
                 } else if let id = activeReelId, let index = old.firstIndex(of: id), !ids.isEmpty {
-                    activeReelId = ids[min(index, max(0, ids.count - 2))]
+                    activeReelId = ids[min(index, ids.count - 1)]
                 } else {
                     syncActiveReel()
                 }
-            }
-            .onChange(of: unseen.map(\.id)) { old, ids in
-                guard ready, model.shown else { return }
-                arrivals.formIntersection(ids)
-                arrivals.formUnion(Set(ids).subtracting(old))
-                if let activeReelId { arrivals.remove(activeReelId) }
             }
             .onChange(of: liveAsks.map(\.id)) { _, _ in
                 replies.refresh(liveAsks, agents: store.state.agents)
@@ -267,7 +238,7 @@ struct InboxView: View {
 
     private func syncActiveReel() {
         if let id = activeReelId, reels.contains(where: { $0.id == id }) { return }
-        activeReelId = unseen.first?.id ?? InboxReelItem.caughtUp.id
+        activeReelId = reels.first?.id
     }
 
     private func reply(_ item: ItemInfo) -> String? {
@@ -277,9 +248,8 @@ struct InboxView: View {
     @ViewBuilder
     private func reelRow(_ entry: InboxReelItem, nearby: Bool) -> some View {
         let resolvedActiveId: String = activeReelId ?? reels.first?.id ?? ""
-        let isActive = model.shown && entry.id == resolvedActiveId
+        let isActive = ready && model.shown && entry.id == resolvedActiveId
         switch entry {
-        case .caughtUp: emptyStage
         case .live where !nearby:
             EmptyView()
         case .live(let item):
@@ -326,40 +296,24 @@ struct InboxView: View {
 
     // MARK: Floating Adaptive Header & Empty Stage
 
-    private var jumpButton: some View {
-        let pending = unseen.filter { arrivals.contains($0.id) }
-        let urgent = pending.contains { item in
-            if case .post(let post) = item { return post.userUrgency == "urgent" }
-            return true
-        }
-        let target = pending.max { $0.timestamp < $1.timestamp } ?? reels.dropLast().last
-        let count = pending.count
-        let label = count == 0 ? "Jump to bottom" : "Jump to latest · \(count) new\(urgent ? ", urgent" : "")"
-        return headerMiniBtn("chevron.down.2", enabled: target != nil && target?.id != activeReelId) {
-            guard let target else { return }
-            arrivals.removeAll()
-            activeReelId = target.id
-        }
-        .overlay(alignment: .topTrailing) {
-            if count > 0 {
-                Text(count > 99 ? "99+" : String(count))
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(urgent ? Color.black : Color.white)
-                    .padding(.horizontal, 3)
-                    .frame(minWidth: 14, minHeight: 14)
-                    .background(urgent ? Color.orange : Color.blue, in: Capsule())
-                    .offset(x: 6, y: -6)
-                    .allowsHitTesting(false)
-            }
-        }
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
     private var floatingHeader: some View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
+            if !hideChrome, !arrivals.isEmpty, currentIndex > 0 {
+                Button {
+                    arrivals.removeAll()
+                    activeReelId = reels.first?.id
+                } label: {
+                    Label(arrivals.count == 1 ? "New post" : "\(arrivals.count) new posts", systemImage: "arrow.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(Color.blue, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
             Spacer(minLength: 4)
 
             if !store.state.herdr {
@@ -383,7 +337,6 @@ struct InboxView: View {
                         .padding(.horizontal, 6)
                     headerMiniBtn("chevron.up", enabled: currentIndex > 0) { stepReel(-1) }
                     headerMiniBtn("chevron.down", enabled: currentIndex < reels.count - 1) { stepReel(1) }
-                    jumpButton
                 }
                 .padding(.horizontal, 4).padding(.vertical, 3)
                 .background(.regularMaterial, in: Capsule())
@@ -393,7 +346,7 @@ struct InboxView: View {
                 .allowsHitTesting(!hideChrome)
             }
 
-            if ready && currentReel != .caughtUp && !commentsOpen {
+            if ready && !reels.isEmpty && !commentsOpen {
                 Button {
                     withAnimation(Motion.micro) {
                         replyFocusedPostId = nil
@@ -464,13 +417,10 @@ struct InboxView: View {
         ZStack {
             ReelBackdrop(kind: "update")
             VStack(spacing: 8) {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(Tone.done)
-                Text(arrivals.isEmpty ? "All caught up" : "New updates available")
+                Text("No posts yet")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text(!arrivals.isEmpty ? "Use the double arrow to jump to the latest update." : unseen.isEmpty ? "New updates will appear here." : "Scroll up to revisit posts and pending requests.")
+                Text("New updates will appear here.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -533,7 +483,7 @@ struct InboxView: View {
                 if !item.pane.isEmpty { openPane(item.pane) }
             case .post(let post):
                 Task { _ = await store.openFeedAuthor(post, openPane: openPane) }
-            case .caughtUp, nil:
+            case nil:
                 break
             }
             return .handled

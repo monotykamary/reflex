@@ -3,11 +3,19 @@
 class ReadingOrder {
   private ids: string[] = []
 
+  readonly arrivals = new Set<string>()
+
   reset() {
+    this.arrivals.clear()
     this.ids = []
   }
 
-  reconcile<T extends {id: string; urgent?: boolean}>(history: T[], unseen: T[], active: string): T[] {
+  visit(id: string) {
+    if (id === this.ids[0]) this.arrivals.clear()
+    else this.arrivals.delete(id)
+  }
+
+  reconcile<T extends {id: string}>(history: T[], unseen: T[], active: string): T[] {
     const pending = new Map([...history, ...unseen].map(item => [item.id, item]))
     const result: T[] = []
     for (const id of this.ids) {
@@ -15,11 +23,15 @@ class ReadingOrder {
       if (item) result.push(item)
       pending.delete(id)
     }
-    const index = result.findIndex(item => item.id === active)
-    if (index >= 0) {
-      const urgent = unseen.filter(item => item.urgent && pending.delete(item.id))
-      result.splice(index + 1, 0, ...urgent)
+    const fresh = unseen.filter(item => pending.delete(item.id))
+    // Test the position before insertion. Being displaced from the top
+    // by a refresh does not itself qualify for a notification.
+    if (this.ids.indexOf(active) > 0 && result.some(item => item.id === active)) {
+      for (const item of fresh) this.arrivals.add(item.id)
     }
+    const available = new Set(unseen.map(item => item.id))
+    for (const id of this.arrivals) if (!available.has(id)) this.arrivals.delete(id)
+    result.unshift(...fresh)
     result.push(...pending.values())
     this.ids = result.map(item => item.id)
     return result

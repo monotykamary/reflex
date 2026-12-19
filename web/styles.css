@@ -2844,21 +2844,18 @@ html.feed-mode #feedTop {
   flex: none;
 }
 
-.reel-latest { position: relative; }
-.reel-latest:disabled svg { opacity: 0.35; }
-.reel-latest span:not(:empty) {
-  position: absolute;
-  top: -4px;
-  right: -5px;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 20px;
-  font: 700 10px/16px var(--mono);
+.reel-new {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
   background: #1362cf;
   color: white;
+  box-shadow: 0 2px 8px #0002;
 }
-.reel-latest.urgent span { background: #ffb340; color: #322000; }
-.feed-stage.hud-hidden .reel-latest { visibility: hidden; }
+.reel-new[hidden], .feed-stage.hud-hidden .reel-new { display: none; }
 
 .reel-pos {
   height: 34px;

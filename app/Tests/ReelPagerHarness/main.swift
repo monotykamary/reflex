@@ -105,7 +105,7 @@ func exercise() {
     let update = [Entry(id: 40)] + probe.entries.reversed()
     probe.entries = stableReels(update, order: probe.entries.map(\.id))
     check(4)
-    precondition(probe.position == 4 && probe.entries.last?.id == 40)
+    precondition(probe.position == 4 && probe.entries.first?.id == 40)
     probe.position = 39
     check(39)
 

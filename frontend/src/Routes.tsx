@@ -120,7 +120,7 @@ export type FeedState = {
   kind: 'feed'
   reels: ReelState[]
   header: string
-  empty: 'loading' | 'caught-up'
+  empty: 'loading' | 'empty'
   stageClass: string
   mounted(): void
   retire(root: HTMLElement): void
@@ -150,8 +150,8 @@ function Reel({item, retire}: {item: ReelState; retire: FeedState['retire']}) {
 }
 const emptyMessages = {
   loading: ['Loading your feed…', 'Fetching decisions, reviews, and media from your agents.'],
-  'caught-up': [
-    'All caught up',
+  empty: [
+    'No posts yet',
     'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.',
   ],
 } as const
