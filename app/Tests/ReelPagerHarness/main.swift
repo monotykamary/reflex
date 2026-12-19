@@ -114,12 +114,14 @@ func exercise() {
     probe.shown = false
     pump(0.2)
     window.orderOut(nil)
-    probe.entries = [Entry(id: 50), Entry(id: 39), Entry(id: 51)]
+    probe.entries = [Entry(id: 39), Entry(id: 50), Entry(id: 51)]
+    // The formerly playing card survives above the new unseen target.
+    probe.position = 50
     pump(0.2)
     window.orderFrontRegardless()
     probe.shown = true
     pump(0.5)
-    precondition(probe.position == 39 && abs(probe.frames[39]?.minY ?? .infinity) < 1,
+    precondition(probe.position == 50 && abs(probe.frames[50]?.minY ?? .infinity) < 1,
                  "Reopened on wrong page: \(String(describing: probe.position)), \(probe.frames)")
     probe.shown = false
     pump(0.2)

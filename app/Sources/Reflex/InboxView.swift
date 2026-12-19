@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// TikTok / Instagram Reels-style fullscreen doomscroll "For You" feed for Desktop:
+// TikTok / Instagram Reels-style fullscreen feed for Desktop:
 //   - Follows native macOS Light / Dark appearance (.raySurface glass) for empty
 //     states, text cards, live prompts, audio previews, and floating chrome; uses
 //     high-contrast cinema scrims strictly over photo/video frames.
@@ -12,18 +12,11 @@ import UniformTypeIdentifiers
 //     video and audio reels, plus instant Esc-dismissible fullscreen video.
 //   - Right-side overlaid action rail with crisp labels and hover tooltips.
 
-enum InboxTab: String, CaseIterable, Identifiable {
-    case forYou = "For You"
-    case resolved = "History"
-    var id: String { rawValue }
-}
-
 @MainActor
 final class InboxModel: ObservableObject {
     static let shared = InboxModel()
     @Published var shown = false
     @Published var selected: Int?
-    @Published var tab: InboxTab = .forYou
     /// True while a feed video is presented in fullscreen (hides Inbox + edge rail).
     @Published var videoFullScreen = false
     /// Session-wide mute preference for inline video reels (audio reels auto-unmute on play).
@@ -88,18 +81,13 @@ enum InboxText {
 private enum InboxReelItem: Identifiable, Hashable {
     case live(ItemInfo)
     case post(FeedPostInfo)
+    case caughtUp
 
     var id: String {
         switch self {
+        case .caughtUp: return "caught-up"
         case .live(let i): return "live_\(i.id)"
         case .post(let p): return p.id
-        }
-    }
-
-    var pane: String {
-        switch self {
-        case .live(let i): return i.pane
-        case .post(let p): return p.authorPane
         }
     }
 }
@@ -114,7 +102,7 @@ struct InboxView: View {
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
     @State private var readingOrder: [String] = []
-    @State private var readingTab: InboxTab?
+    @State private var ready = false
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
     var close: () -> Void
@@ -123,28 +111,33 @@ struct InboxView: View {
         store.state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
     }
 
-    private var visibleFeedPosts: [FeedPostInfo] {
-        switch model.tab {
-        case .forYou: return store.feed.forYou
-        case .resolved: return store.feed.history
+    private var unseen: [InboxReelItem] {
+        let posts = store.feed.forYou.sorted {
+            let a = $0.userUrgency == "urgent", b = $1.userUrgency == "urgent"
+            return a != b ? a : $0.updatedAt > $1.updatedAt
         }
+        return liveAsks.map(InboxReelItem.live) + posts.map(InboxReelItem.post)
     }
 
-    private var rankedReels: [InboxReelItem] {
-        var list: [InboxReelItem] = []
-        if model.tab == .forYou {
-            list.append(contentsOf: liveAsks.map { .live($0) })
-        }
-        list.append(contentsOf: visibleFeedPosts.map { .post($0) })
-        return list
-    }
-
-    // While the panel is open preserve existing slots, including the active
-    // carousel and draft. Always read the latest payload for each surviving ID.
     private var reels: [InboxReelItem] {
-        let latest = rankedReels
-        guard model.shown, readingTab == model.tab else { return latest }
-        return stableReels(latest, order: readingOrder)
+        let history = store.feed.history.reversed().map(InboxReelItem.post)
+        let fresh = unseen
+        var items = stableReels(history + fresh, order: readingOrder)
+        // Only newly arrived prompts can cut ahead of the remaining queue.
+        if let activeReelId, let index = items.firstIndex(where: { $0.id == activeReelId }) {
+            let known = Set(readingOrder)
+            let urgent = fresh.filter { item in
+                guard !known.contains(item.id) else { return false }
+                if case .post(let post) = item { return post.userUrgency == "urgent" }
+                return true
+            }
+            if !urgent.isEmpty {
+                let ids = Set(urgent.map(\.id))
+                items.removeAll { ids.contains($0.id) }
+                items.insert(contentsOf: urgent, at: index + 1)
+            }
+        }
+        return items + [.caughtUp]
     }
 
     private var currentIndex: Int {
@@ -153,8 +146,7 @@ struct InboxView: View {
     }
 
     private var currentReel: InboxReelItem? {
-        guard !reels.isEmpty else { return nil }
-        return reels[max(0, min(currentIndex, reels.count - 1))]
+        reels.first { $0.id == activeReelId }
     }
 
     private var hasStoryBar: Bool {
@@ -173,17 +165,17 @@ struct InboxView: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
             ZStack(alignment: .top) {
-                if reels.isEmpty {
-                    emptyStage
-                } else {
-                    ReelPager(items: reels, width: InboxView.width, height: stageHeight,
-                              position: $activeReelId, shown: model.shown, proxy: scrollProxy) {
-                        entry, nearby in
-                        reelRow(entry, nearby: nearby)
-                    }
+                // Keep the cards mounted so closing the panel preserves per-slide drafts.
+                ReelPager(items: reels, width: InboxView.width, height: stageHeight,
+                          position: $activeReelId, shown: model.shown && ready, proxy: scrollProxy) {
+                    entry, nearby in
+                    reelRow(entry, nearby: nearby)
                 }
+                .opacity(ready ? 1 : 0)
+                .allowsHitTesting(ready)
+                if !ready { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
 
-                floatingHeader(scrollProxy: scrollProxy)
+                floatingHeader
             }
             .frame(width: InboxView.width, height: stageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -201,44 +193,51 @@ struct InboxView: View {
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { handle($0) }
             .onChange(of: model.shown, initial: true) { _, shown in
-                if shown {
-                    readingTab = model.tab
-                    readingOrder = rankedReels.map(\.id)
-                    replies.refresh(liveAsks, agents: store.state.agents)
-                    Task { await store.refreshFeed() }
-                } else {
-                    readingTab = nil
+                if !shown {
+                    ready = false
+                    activeReelId = nil
                     readingOrder = []
                     replyFocusedPostId = nil
                     model.hudHidden = false
                     model.commentsOpenPostId = nil
                 }
             }
-            .onChange(of: model.tab) { _, tab in
-                readingTab = tab
-                readingOrder = rankedReels.map(\.id)
-                replyFocusedPostId = nil
-                model.commentsOpenPostId = nil
-                if let firstId = reels.first?.id {
-                    activeReelId = firstId
-                    scrollProxy.scrollTo(firstId, anchor: .top)
-                } else {
-                    activeReelId = nil
-                }
+            .task(id: model.shown) {
+                guard model.shown else { return }
+                replies.refresh(liveAsks, agents: store.state.agents)
+                await store.refreshFeed()
+                guard !Task.isCancelled, model.shown else { return }
+                readingOrder = reels.map(\.id)
+                activeReelId = unseen.first?.id ?? InboxReelItem.caughtUp.id
+                ready = true
             }
-            .onChange(of: activeReelId) { _, _ in
+            .onChange(of: activeReelId) { old, new in
                 model.commentsOpenPostId = nil
+                if new == InboxReelItem.caughtUp.id { model.hudHidden = false }
+                guard ready, model.shown, let old, let new,
+                      let from = readingOrder.firstIndex(of: old),
+                      let to = readingOrder.firstIndex(of: new), from < to,
+                      let post = store.feed.forYou.first(where: { $0.id == old }),
+                      post.options.isEmpty, !["decision", "question", "blocker"].contains(post.kind)
+                else { return }
+                store.markFeedRead(post)
             }
             .onChange(of: reels.map(\.id)) { old, ids in
-                guard model.shown else { return }
+                guard model.shown, ready else { return }
                 readingOrder = ids
+                if activeReelId == InboxReelItem.caughtUp.id,
+                   let next = ids.first(where: { !old.contains($0) && unseen.map(\.id).contains($0) }) {
+                    activeReelId = next
+                    scrollProxy.scrollTo(next, anchor: .top)
+                    return
+                }
                 if let activeReelId, ids.contains(activeReelId) {
                     // Insertions at the tail need no scroll command.
                     if old.firstIndex(of: activeReelId) != ids.firstIndex(of: activeReelId) {
                         scrollProxy.scrollTo(activeReelId, anchor: .top)
                     }
                 } else if let id = activeReelId, let index = old.firstIndex(of: id), !ids.isEmpty {
-                    activeReelId = ids[min(index, ids.count - 1)]
+                    activeReelId = ids[min(index, max(0, ids.count - 2))]
                 } else {
                     syncActiveReel()
                 }
@@ -255,20 +254,9 @@ struct InboxView: View {
         }
     }
 
-    private func scrollToTop(proxy: ScrollViewProxy) {
-        readingOrder = rankedReels.map(\.id)
-        guard let firstId = rankedReels.first?.id else { return }
-        replyFocusedPostId = nil
-        model.commentsOpenPostId = nil
-        withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-            activeReelId = firstId
-            proxy.scrollTo(firstId, anchor: .top)
-        }
-    }
-
     private func syncActiveReel() {
         if let id = activeReelId, reels.contains(where: { $0.id == id }) { return }
-        activeReelId = reels.first?.id
+        activeReelId = unseen.first?.id ?? InboxReelItem.caughtUp.id
     }
 
     private func reply(_ item: ItemInfo) -> String? {
@@ -280,6 +268,7 @@ struct InboxView: View {
         let resolvedActiveId: String = activeReelId ?? reels.first?.id ?? ""
         let isActive = model.shown && entry.id == resolvedActiveId
         switch entry {
+        case .caughtUp: emptyStage
         case .live where !nearby:
             EmptyView()
         case .live(let item):
@@ -313,7 +302,6 @@ struct InboxView: View {
                         onResult: onResult
                     )
                 },
-                onRead: { store.markFeedRead(post) },
                 onOpen: { onError in
                     Task {
                         if let err = await store.openFeedAuthor(post, openPane: openPane) {
@@ -327,51 +315,10 @@ struct InboxView: View {
 
     // MARK: Floating Adaptive Header & Empty Stage
 
-    private func floatingHeader(scrollProxy: ScrollViewProxy) -> some View {
+    private var floatingHeader: some View {
         let commentsOpen = model.commentsOpenPostId != nil
-        let hideChrome = (model.hudHidden || commentsOpen) && !reels.isEmpty
+        let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(InboxTab.allCases) { t in
-                    let active = model.tab == t
-                    let count: Int = {
-                        switch t {
-                        case .forYou: return liveAsks.count + store.feed.forYou.count
-                        case .resolved: return store.feed.history.count
-                        }
-                    }()
-                    Button {
-                        if model.tab == t {
-                            scrollToTop(proxy: scrollProxy)
-                        } else {
-                            withAnimation(Motion.micro) { model.tab = t }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(t.rawValue)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                            if count > 0 {
-                                Text("\(count)")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                                    .opacity(active ? 0.9 : 0.68)
-                            }
-                        }
-                        .foregroundStyle(active ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(Color.primary.opacity(active ? 0.13 : 0), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(active ? "Scroll to top" : "Show \(t.rawValue)")
-                }
-            }
-            .padding(3)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
-            .opacity(hideChrome ? 0 : 1)
-            .allowsHitTesting(!hideChrome)
-
             Spacer(minLength: 4)
 
             if !store.state.herdr {
@@ -386,7 +333,7 @@ struct InboxView: View {
                     .allowsHitTesting(!hideChrome)
             }
 
-            if reels.count > 1 {
+            if ready && reels.count > 1 {
                 HStack(spacing: 3) {
                     Text("\(currentIndex + 1)/\(reels.count)")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -404,7 +351,7 @@ struct InboxView: View {
                 .allowsHitTesting(!hideChrome)
             }
 
-            if !reels.isEmpty && !commentsOpen {
+            if ready && currentReel != .caughtUp && !commentsOpen {
                 Button {
                     withAnimation(Motion.micro) {
                         replyFocusedPostId = nil
@@ -475,15 +422,13 @@ struct InboxView: View {
         ZStack {
             ReelBackdrop(kind: "update")
             VStack(spacing: 8) {
-                Image(systemName: model.tab == .resolved ? "tray" : "checkmark.circle")
+                Image(systemName: "checkmark.circle")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Tone.done)
-                Text(model.tab == .forYou ? "All clear" : "No history yet")
+                Text("All caught up")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text(model.tab == .forYou
-                     ? "Nothing needs you right now. Agents can post decisions, images, video, or audio via `reflex post`."
-                     : "Read and closed posts appear here.")
+                Text(unseen.isEmpty ? "New updates will appear here." : "Scroll up to revisit posts and pending requests.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -546,7 +491,7 @@ struct InboxView: View {
                 if !item.pane.isEmpty { openPane(item.pane) }
             case .post(let post):
                 Task { _ = await store.openFeedAuthor(post, openPane: openPane) }
-            case nil:
+            case .caughtUp, nil:
                 break
             }
             return .handled
@@ -575,10 +520,6 @@ struct InboxView: View {
                     withAnimation(Motion.micro) { model.hudHidden = false }
                 }
                 replyFocusedPostId = p.id
-            }
-        case "e":
-            if case .post(let post) = currentReel, post.status == "open", model.tab == .forYou {
-                store.markFeedRead(post)
             }
         case let d where d.count == 1 && "123456789".contains(d):
             if case .live(let item) = currentReel, item.options.contains(where: { $0.key == d }) {
@@ -637,7 +578,6 @@ private struct FeedReelCard: View {
     let isActive: Bool
     var replyFocus: FocusState<String?>.Binding
     let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
-    let onRead: () -> Void
     let onOpen: (@escaping (String) -> Void) -> Void
 
     @ObservedObject private var store = Store.shared
@@ -970,9 +910,6 @@ private struct FeedReelCard: View {
                 withAnimation(Motion.spring) {
                     inbox.commentsOpenPostId = showComments ? nil : post.id
                 }
-            }
-            if post.status == "open" && inbox.tab == .forYou {
-                railButton(symbol: "checkmark", label: "Read", tip: "Mark as read (E)", action: onRead)
             }
         }
     }
@@ -1307,21 +1244,6 @@ private struct FeedReelCard: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if post.status != "open", let by = post.resolvedBy {
-                HStack(spacing: 5) {
-                    Image(systemName: post.status == "resolved" ? "checkmark.circle.fill" : "minus.circle")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(post.status == "resolved" ? Tone.done : (isCinema ? Color.white.opacity(0.6) : Color.secondary))
-                    Text("\(post.status.capitalized) by \(by)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isCinema ? Color.white.opacity(0.84) : Color.secondary)
-                }
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(isCinema ? Color.black.opacity(0.62) : Color.primary.opacity(0.06), in: Capsule())
-                .overlay(Capsule().strokeBorder(isCinema ? Color.white.opacity(0.16) : Color.primary.opacity(0.1), lineWidth: 0.6))
-                .padding(.trailing, railInset)
-            }
-
             attachmentPreviewStrip(onDark: isCinema)
                 .padding(.trailing, railInset)
             replyComposer(inSheet: false)
@@ -1550,18 +1472,6 @@ private struct FeedReelCard: View {
                         }
                     }
                     HStack {
-                        if post.status != "open" {
-                            HStack(spacing: 4) {
-                                Image(systemName: post.status == "resolved" ? "checkmark.circle.fill" : "minus.circle")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(post.status == "resolved" ? Tone.done : .secondary)
-                                Text(post.status.capitalized)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
-                        }
                         Spacer()
                         Button {
                             withAnimation(Motion.spring) {

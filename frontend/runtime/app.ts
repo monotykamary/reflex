@@ -317,13 +317,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     {capture: true, passive: true},
   )
 
-  // For You Feed state
+  // Feed state
   const FEED_POS_KEY = 'reflex.feed.pos'
-  const VALID_FEED_SUBTABS = new Set(['forYou', 'resolved'])
+  const caughtUpId = 'caught-up'
+  let openingFeed = false
   let feedData = null
   let feedLoading = false
   let lastFeedRev = -1
-  let feedSubTab = 'forYou' // 'forYou' | 'resolved'
   let feedDrafts = {}
   let feedAttachments = {} // draftKey -> Array<{path, url, name}>
   let feedSending = new Set()
@@ -346,7 +346,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let feedMuted = true
   let feedHudHidden = false
   let feedActiveReelId = ''
-  let feedActiveReelByTab = {forYou: '', resolved: ''}
   let feedNeedsScrollRestore = false
   let feedScrollRestoreUntil = 0
   let feedScrollRestoreTimers = []
@@ -365,19 +364,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (!raw) return
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== 'object') return
-      if (VALID_FEED_SUBTABS.has(parsed.subTab)) feedSubTab = parsed.subTab
-      if (parsed.reels && typeof parsed.reels === 'object') {
-        for (const tab of VALID_FEED_SUBTABS) {
-          if (typeof parsed.reels[tab] === 'string') feedActiveReelByTab[tab] = parsed.reels[tab]
-        }
-      }
       if (parsed.slides && typeof parsed.slides === 'object') {
         for (const [pid, idx] of Object.entries(parsed.slides)) {
           if (typeof idx === 'number' && Number.isFinite(idx) && idx > 0) feedCarouselIdx.set(pid, Math.floor(idx))
         }
       }
-      feedActiveReelId = feedActiveReelByTab[feedSubTab] || ''
-      feedNeedsScrollRestore = Boolean(feedActiveReelId)
     } catch {}
   }
 
@@ -394,19 +385,21 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       store.set(
         FEED_POS_KEY,
         JSON.stringify({
-          subTab: feedSubTab,
-          reels: feedActiveReelByTab,
           slides,
         }),
       )
     } catch {}
   }
 
-  function recordActiveFeedReel(reelId) {
-    if (!reelId) return
+  function advanceFeed(reelId: string) {
+    const ids = [...renderedReels.keys()]
+    const previous = feedActiveReelId
     feedActiveReelId = reelId
-    feedActiveReelByTab[feedSubTab] = reelId
-    saveFeedPosition()
+    if (!previous || ids.indexOf(reelId) <= ids.indexOf(previous)) return
+    const post = feedLists().forYou.find(p => p.id === previous)
+    if (post && !post.options?.length && !['decision', 'question', 'blocker'].includes(post.kind)) {
+      void markFeedRead(previous)
+    }
   }
 
   loadFeedPosition()
@@ -951,7 +944,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  // ---------- For You Feed API ----------
+  // ---------- Feed API ----------
   function feedOpenCount() {
     if (feedData && typeof feedData.open === 'number') {
       if (!state?.feed || feedData.rev === state.feed.rev) return feedData.open
@@ -988,6 +981,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     } catch {}
     if (request !== feedRequest) return
     feedLoading = false
+    openingFeed = false
     syncNavChrome()
     if (activeTab === 'feed') render()
   }
@@ -2560,7 +2554,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     open: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>`,
     resume: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
     reply: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`,
-    check: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
     soundOn: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
     soundOff: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
     expand: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
@@ -2619,7 +2612,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       userUrgency: post.userUrgency || post.urgency || post.userTier,
       userReason: post.userReason,
       source: post.source,
-      resolvedBy: post.resolvedBy,
       expanded: feedExpanded.has(post.id),
       sending: feedSending.has(post.id),
       visualCount: visuals.length,
@@ -2757,13 +2749,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       <span class="reel-ricon">${REEL_ICONS.reply}${replies.length ? `<span class="reel-rbdg">${replies.length}</span>` : ''}</span>
       <span class="reel-rlabel">${replies.length ? String(replies.length) : 'Reply'}</span>
     </button>`)
-    if (isOpen && feedSubTab === 'forYou') {
-      railBtns.push(`<button type="button" class="reel-rbtn" data-feed-read="${esc(post.id)}" title="Mark as read" aria-label="Mark as read">
-        <span class="reel-ricon">${REEL_ICONS.check}</span>
-        <span class="reel-rlabel">Read</span>
-      </button>`)
-    }
-
     const mediaTools = []
     if (visuals.some((m) => m.kind === 'video' || m.kind === 'audio')) {
       mediaTools.push(
@@ -2851,9 +2836,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const sheetPlaceholder = activeSlide
       ? `Add a comment on ${visuals.length > 1 ? `${savedIdx + 1}/${visuals.length} · ` : ''}${leaf(activeSlide.displayPath || activeSlide.label || activeSlide.path)}…`
       : `Add a comment for ${authorName}…`
-    const closedPillHtml = !isOpen
-      ? `<div class="reel-closed-pill">${esc(post.status)}${post.resolvedBy ? ` · by ${esc(post.resolvedBy)}` : ''}</div>`
-      : ''
     const composerHtml = `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
           <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
           <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
@@ -2872,8 +2854,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           <div class="reel-sheet-top">
             <div class="reel-sheet-handle" data-close-comments="${esc(post.id)}" aria-hidden="true"></div>
             <div class="reel-sheet-head">
-              ${!isOpen ? `<span class="reel-sheet-status">${esc(post.status)}</span>` : '<span class="reel-sheet-spacer"></span>'}
-              <span class="reel-sheet-title">Comments${replies.length ? ` <em>${replies.length}</em>` : ''}</span>
+              <span class="reel-sheet-spacer"></span>
               <button type="button" class="reel-sheet-close" data-close-comments="${esc(post.id)}" aria-label="Close comments">×</button>
             </div>
           </div>
@@ -2962,7 +2943,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           ${filesHtml}
         </div>
         ${optsHtml}
-        ${closedPillHtml}
         ${attachTrayHtml}
         <div class="reel-composer">
           <div class="reel-rail" aria-label="Post actions">${mediaCapsuleHtml}${railBtns.join('')}</div>
@@ -3058,29 +3038,22 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function buildFeedItems() {
-    const s = state
-    const qs = s && feedSubTab === 'forYou' ? s.inbox.filter(asks) : []
-    const {forYou: forYouPosts, resolved: resolvedPosts} = feedLists()
-    const visible = feedSubTab === 'forYou' ? forYouPosts : resolvedPosts
-    const items = []
-    for (const qItem of qs) items.push({type: 'live', id: `live_${qItem.id}`, item: qItem})
-    for (const post of visible) items.push({type: 'post', id: post.id, post})
-    return {
-      items: readingOrder.reconcile(feedSubTab, items),
-      counts: {
-        forYou: forYouPosts.length + (s ? s.inbox.filter(asks).length : 0),
-        resolved: resolvedPosts.length,
-      },
-    }
+    const {forYou, resolved} = feedLists()
+    const entry = (post) => ({type: 'post', id: post.id, post, urgent: post.userUrgency === 'urgent'})
+    const history = resolved.slice().reverse().map(entry)
+    const posts = forYou.map(entry).sort((a, b) =>
+      Number(b.urgent) - Number(a.urgent) || (b.post.updatedAt ?? b.post.at) - (a.post.updatedAt ?? a.post.at))
+    const prompts = (state?.inbox || []).filter(asks).map(item => ({
+      type: 'live', id: `live_${item.id}`, item, urgent: true,
+    }))
+    const unseen = [...prompts, ...posts]
+    const items = readingOrder.reconcile(history, unseen, feedActiveReelId)
+    return {items, unseen}
   }
 
-  function renderFeedHeaderHtml(counts, totalReels, position) {
+  function renderFeedHeaderHtml(totalReels, position) {
     return `<div class="reel-top-left">
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
-      <div class="reel-tabs" role="tablist">
-        <button type="button" data-feed-subtab="forYou" aria-pressed="${feedSubTab === 'forYou'}">For You${counts.forYou ? ` <span class="cnt">${counts.forYou}</span>` : ''}</button>
-        <button type="button" data-feed-subtab="resolved" aria-pressed="${feedSubTab === 'resolved'}">History${counts.resolved ? ` <span class="cnt">${counts.resolved}</span>` : ''}</button>
-      </div>
     </div>
     <div class="reel-top-actions">
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
@@ -3260,7 +3233,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function restoreFeedScrollPosition(track) {
     if (!track) return false
-    const wantedId = feedActiveReelId || feedActiveReelByTab[feedSubTab] || ''
+    const wantedId = feedActiveReelId
     if (!wantedId) {
       feedNeedsScrollRestore = false
       return false
@@ -3273,7 +3246,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       return false
     }
     feedActiveReelId = wantedId
-    feedActiveReelByTab[feedSubTab] = wantedId
     feedNeedsScrollRestore = false
     cancelFeedScrollRestore()
     feedScrollRestoreUntil = Date.now() + 450
@@ -3298,7 +3270,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const resolvedSlideIdx = Number.isFinite(slideIdx)
       ? slideIdx
       : Number(vid.closest?.('.feed-slide')?.dataset?.slideIdx ?? (postId ? feedCarouselIdx.get(postId) || 0 : 0))
-    if (reelId) recordActiveFeedReel(reelId)
+    if (reelId) feedActiveReelId = reelId
     if (postId) feedCarouselIdx.set(postId, resolvedSlideIdx)
     clearInterval(feedStoryTimer)
     feedStoryTimer = null
@@ -3872,7 +3844,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     if (!feedActiveReelId || !reels.some((r) => r.dataset.reelId === feedActiveReelId)) {
       feedActiveReelId = reels[0].dataset.reelId || ''
-      if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
     }
     syncFeedHeader(track, reels)
 
@@ -3931,7 +3902,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             if (!current() || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
             const visId = detectVisibleReelId(track)
             if (visId && visId !== feedActiveReelId) {
-              recordActiveFeedReel(visId)
+              advanceFeed(visId)
               updateFeedPlayback(track)
             }
           }, 120)
@@ -3955,7 +3926,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         }
         const visible = best && detectVisibleReelId(track)
         if (visible && visible === best.target.dataset.reelId && visible !== feedActiveReelId) {
-          recordActiveFeedReel(visible)
+          advanceFeed(visible)
           updateFeedPlayback(track)
         }
       },
@@ -3968,16 +3939,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function teardownFeed() {
-    if (feedMounted) {
-      const liveTrack = $('shell')?.querySelector?.('#feedTrack')
-      if (liveTrack && !isFeedVideoFullscreen() && Date.now() >= feedScrollRestoreUntil) {
-        const visId = detectVisibleReelId(liveTrack)
-        if (visId) recordActiveFeedReel(visId)
-        else saveFeedPosition()
-      } else {
-        saveFeedPosition()
-      }
-    }
+    if (feedMounted) saveFeedPosition()
+    feedActiveReelId = ''
+    feedNeedsScrollRestore = false
+    cancelFeedScrollRestore()
     playback.release()
     readingOrder.reset()
     feedMounted = false
@@ -4021,7 +3986,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const nextIdx = Math.max(0, Math.min(reels.length - 1, curIdx + delta))
     const target = reels[nextIdx]
     if (target) {
-      recordActiveFeedReel(target.dataset.reelId || '')
+      advanceFeed(target.dataset.reelId || '')
       target.scrollIntoView?.({behavior: 'smooth', block: 'start'})
       updateFeedPlayback(track)
     }
@@ -4033,14 +3998,27 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       feedRenderDeferredAfterFs = true
       return
     }
-    const {items, counts} = buildFeedItems()
+    const {items, unseen} = openingFeed ? {items: [], unseen: []} : buildFeedItems()
     const focused = document.activeElement?.closest<HTMLElement>('[data-feed-reply-form]')?.dataset.feedReplyForm || ''
     const reels = items.map((entry) =>
       entry.type === 'live' ? liveSnapshot(entry.item, state) : postSnapshot(entry.post, force, focused),
     )
+    if (items.length) {
+      reels.push({
+        id: caughtUpId, classes: 'reel text-only adaptive', mediaSig: 'end', metaSig: 'end',
+        media: {backdrop: 'update', selected: 0, muted: true, slides: []},
+        chrome: '<div class="reel-empty" role="status"><b>All caught up</b><span>Scroll up to revisit posts and pending requests.</span></div>',
+      })
+    }
     const previous = renderedReels
     const oldIds = [...previous.keys()]
     const oldIndex = oldIds.indexOf(feedActiveReelId)
+    if (!oldIds.length && reels.length) {
+      feedActiveReelId = unseen[0]?.id ?? caughtUpId
+      feedNeedsScrollRestore = true
+    } else if (feedActiveReelId === caughtUpId) {
+      feedActiveReelId = unseen.find(item => !previous.has(item.id))?.id ?? caughtUpId
+    }
     const changed =
       oldIndex < 0 ||
       !feedMounted ||
@@ -4048,8 +4026,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       reels.some((item, i) => item.id !== oldIds[i] || previous.get(item.id)?.mediaSig !== item.mediaSig)
     let position = reels.findIndex((item) => item.id === feedActiveReelId)
     if (position < 0 && reels.length) {
-      position = Math.max(0, Math.min(oldIndex, reels.length - 1))
-      recordActiveFeedReel(reels[position].id)
+      position = Math.max(0, Math.min(oldIndex, items.length - 1))
+      feedActiveReelId = reels[position].id
     }
     const activeChanged =
       oldIndex < 0 ||
@@ -4060,9 +4038,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       settings: settingsSnapshot(),
       reels,
       retire: retireReel,
-      header: renderFeedHeaderHtml(counts, reels.length, position + 1),
+      header: renderFeedHeaderHtml(reels.length, position + 1),
       stageClass: `feed-stage${hasStoryBar(reels[position]) ? ' has-story-bar' : ''}${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
-      empty: feedLoading && !feedData ? 'loading' : feedSubTab === 'resolved' ? 'resolved' : 'caught-up',
+      empty: openingFeed || (feedLoading && !feedData) ? 'loading' : 'caught-up',
       mounted() {
         feedMounted = true
         renderedReels = new Map(reels.map((item) => [item.id, item]))
@@ -4119,6 +4097,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function switchTab(next, opts: {fromPop?: boolean} = {}) {
     if (next !== 'agents') filtersTouching = false
     if (activeTab !== 'feed' && next === 'feed') {
+      openingFeed = true
       lastNonFeedTab = activeTab || 'agents'
     } else if (next !== 'feed') {
       lastNonFeedTab = next
@@ -4126,7 +4105,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     activeTab = next
     clearInterval(desktopListTimer)
     if (next === 'feed') {
-      feedActiveReelId = feedActiveReelByTab[feedSubTab] || feedActiveReelId || ''
       feedNeedsScrollRestore = Boolean(feedActiveReelId)
       void refreshFeed(Boolean(feedData))
     } else if (next === 'desktops') {
@@ -5923,7 +5901,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       return
     }
 
-    // For You Feed actions
+    // Feed actions
     const fAttach = target.closest<HTMLElement>('[data-feed-attach]')
     if (fAttach) {
       const form = fAttach.closest?.<HTMLElement>('[data-feed-reply-form]')
@@ -5960,59 +5938,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
       }
       if (reel) syncReelActiveSlideUi(reel, next)
-      return
-    }
-    const fSub = target.closest<HTMLElement>('[data-feed-subtab]')
-    if (fSub) {
-      const nextSub = fSub.dataset.feedSubtab
-      if (!VALID_FEED_SUBTABS.has(nextSub)) return
-      const prevTrack = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
-      if (nextSub === feedSubTab) {
-        cancelFeedScrollRestore()
-        feedNeedsScrollRestore = false
-        feedActiveReelId = ''
-        feedActiveReelByTab[feedSubTab] = ''
-        saveFeedPosition()
-        readingOrder.reset()
-        render(true)
-        if (prevTrack) {
-          feedScrollRestoreUntil = Date.now() + 650
-          if (typeof prevTrack.scrollTo === 'function') prevTrack.scrollTo({top: 0, behavior: 'smooth'})
-          else prevTrack.scrollTop = 0
-          updateFeedPlayback(prevTrack)
-          const settleTop = setTimeout(() => {
-            feedScrollRestoreTimers = feedScrollRestoreTimers.filter((id) => id !== settleTop)
-            const curTrack = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
-            if (!curTrack || activeTab !== 'feed') return
-            if (curTrack.scrollTop > 2) curTrack.scrollTop = 0
-            feedScrollRestoreUntil = 0
-            updateFeedPlayback(curTrack)
-          }, 480)
-          feedScrollRestoreTimers.push(settleTop)
-        }
-        return
-      }
-      if (prevTrack && !isFeedVideoFullscreen() && Date.now() >= feedScrollRestoreUntil) {
-        const visId = detectVisibleReelId(prevTrack)
-        if (visId) feedActiveReelByTab[feedSubTab] = visId
-        else if (feedActiveReelId) feedActiveReelByTab[feedSubTab] = feedActiveReelId
-      } else if (feedActiveReelId) {
-        feedActiveReelByTab[feedSubTab] = feedActiveReelId
-      }
-      feedSubTab = nextSub
-      feedActiveReelId = feedActiveReelByTab[feedSubTab] || ''
-      feedNeedsScrollRestore = Boolean(feedActiveReelId)
-      saveFeedPosition()
-      if (prevTrack && !feedActiveReelId) {
-        cancelFeedScrollRestore()
-        prevTrack.scrollTop = 0
-      }
-      render(true)
-      const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
-      if (track && !feedActiveReelId) {
-        track.scrollTop = 0
-        updateFeedPlayback(track)
-      }
       return
     }
     const fStep = target.closest<HTMLElement>('[data-reel-step]')
@@ -6137,12 +6062,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       void replyToFeedPost(id, label, key)
       return
     }
-    const read = target.closest<HTMLElement>('[data-feed-read]')
-    if (read) {
-      void markFeedRead(read.dataset.feedRead)
-      return
-    }
-
     // Terminal size-pill actions
     if (target.closest<HTMLElement>('[data-term-take]')) {
       termCtrl?.takeSize()

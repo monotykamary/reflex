@@ -2198,14 +2198,12 @@ describe('web client runtime boot smoke tests', () => {
     expect(posEl.textContent).toBe('2/2')
   })
 
-  test('web/app.js and web/styles.css keep both sub-tab counts visible and restore For You reading position after exiting or reloading', async () => {
+  test('feed opens on unseen posts with history above and a caught-up page below', async () => {
     const webDir = resolve(import.meta.dir, '../../web')
     const html = readFileSync(join(webDir, 'index.html'), 'utf8')
     const css = readFileSync(join(webDir, 'styles.css'), 'utf8')
     const code = readFileSync(join(webDir, 'app.js'), 'utf8')
 
-    // Never hide inactive tab counts (.reel-tabs button[aria-pressed="false"] .cnt) on narrow mobile widths
-    expect(css).not.toContain('.reel-tabs button[aria-pressed="false"] .cnt')
     expect(css).toMatch(/\.reel-feed\s*\{[^}]*position:\s*relative;/s)
 
     const feedPayload = {
@@ -2318,9 +2316,8 @@ describe('web client runtime boot smoke tests', () => {
         return r
       }
 
-      const openReels = [makeReelStub('p_open1', 0)]
-      const resReels = [makeReelStub('p_res1', 0), makeReelStub('p_res2', 844), makeReelStub('p_res3', 1688)]
-      const allReelsById = new Map<string, any>([...openReels, ...resReels].map((r) => [r.dataset.reelId, r]))
+      const resReels = ['p_res3', 'p_res2', 'p_res1', 'p_open1', 'caught-up'].map((id, i) => makeReelStub(id, i * 844))
+      const allReelsById = new Map<string, any>(resReels.map((r) => [r.dataset.reelId, r]))
       let currentReels: any[] = []
 
       const trackListeners: Record<string, Array<(e: any) => void>> = {}
@@ -2498,12 +2495,9 @@ describe('web client runtime boot smoke tests', () => {
 
     const app1 = await bootInstance()
 
-    // 1. Before entering History, the header omits All even when an older server sends it
-    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('For You <span class="cnt">1</span>')
-    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).not.toContain('data-feed-subtab="all"')
-    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).toContain('History <span class="cnt">3</span>')
-
-    // 2. Switch to History and scroll down to p_res2 (2/3, offsetTop 844)
+    expect(app1.feedHeaderEl.innerHTML || app1.shell.innerHTML).not.toContain('data-feed-subtab')
+    expect(app1.trackEl.scrollTop).toBe(3 * 844)
+    expect(app1.posEl.textContent).toBe('4/5')
     const clickTarget = (sel: string, dataset: Record<string, string>) => {
       const el: any = {dataset, closest: (q: string) => (q === sel ? el : null)}
       return el
@@ -2514,52 +2508,18 @@ describe('web client runtime boot smoke tests', () => {
       }
     }
 
-    await click(app1.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
-    expect(app1.posEl.textContent).toBe('1/3')
-
+    app1.trackEl.dispatch('touchstart')
     app1.trackEl.scrollTop = 844
     app1.fireIo([{target: app1.resReels[1], isIntersecting: true, intersectionRatio: 0.95}])
-    expect(app1.posEl.textContent).toBe('2/3')
-
-    // 3. Exit For You (Back -> Agents) and come back to For You -> restores History @ p_res2!
+    expect(app1.posEl.textContent).toBe('2/5')
     await click(app1.docListeners, clickTarget('[data-feed-back]', {feedBack: ''}))
     await click(app1.docListeners, clickTarget('[data-tab]', {tab: 'feed'}))
-
-    expect(app1.trackEl.scrollTop).toBe(844)
-    expect(app1.posEl.textContent).toBe('2/3')
-    // Spurious initial IntersectionObserver tick reporting reel #1 during mount is ignored!
-    app1.fireIo([{target: app1.resReels[0], isIntersecting: true, intersectionRatio: 1}])
-    expect(app1.posEl.textContent).toBe('2/3')
-
-    // 4. User touches & scrolls to p_res3 (3/3) -> immediately honored and persisted
-    app1.trackEl.dispatch('touchstart')
-    app1.trackEl.scrollTop = 1688
-    app1.fireIo([{target: app1.resReels[2], isIntersecting: true, intersectionRatio: 0.95}])
-    expect(app1.posEl.textContent).toBe('3/3')
-
-    // 5. Cold reload (new VM reusing localStorage) boots straight back into History @ p_res3!
+    await new Promise((r) => setTimeout(r, 40))
+    expect(app1.trackEl.scrollTop).toBe(3 * 844)
+    expect(app1.posEl.textContent).toBe('4/5')
     const app2 = await bootInstance()
-    expect(app2.trackEl.scrollTop).toBe(1688)
-    expect(app2.posEl.textContent).toBe('3/3')
-
-    // 6. Tapping/double-clicking the already-active History sub-tab pill scrolls cleanly back to top (1/3)
-    //    and ignores intermediate IntersectionObserver ticks during the smooth scroll animation
-    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
-    expect(app2.trackEl.scrollTop).toBe(0)
-    expect(app2.posEl.textContent).toBe('1/3')
-    app2.fireIo([{target: app2.resReels[1], isIntersecting: true, intersectionRatio: 0.9}])
-    expect(app2.posEl.textContent).toBe('1/3')
-
-    // 7. Double-clicking an inactive tab that has a saved scrolled position switches AND scrolls straight to top
-    app2.trackEl.dispatch('touchstart')
-    app2.trackEl.scrollTop = 1688
-    app2.fireIo([{target: app2.resReels[2], isIntersecting: true, intersectionRatio: 0.95}])
-    expect(app2.posEl.textContent).toBe('3/3')
-    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'forYou'}))
-    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
-    await click(app2.docListeners, clickTarget('[data-feed-subtab]', {feedSubtab: 'resolved'}))
-    expect(app2.trackEl.scrollTop).toBe(0)
-    expect(app2.posEl.textContent).toBe('1/3')
+    expect(app2.trackEl.scrollTop).toBe(3 * 844)
+    expect(app2.posEl.textContent).toBe('4/5')
   })
 
   test('web/app.js hides Code Keys by default when entering a session on mobile and handles Back navigation cleanly', async () => {

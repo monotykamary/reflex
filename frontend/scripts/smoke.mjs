@@ -41,8 +41,8 @@ try {
     options: [],
     replies: [],
   })
-  const first = post('first'),
-    second = post('second', 'audio'),
+  const first = {...post('first'), at: 2},
+    second = {...post('second', 'audio'), at: 1},
     third = post('third')
   let posts = []
   let history = []
@@ -151,8 +151,8 @@ try {
   assert.ok(await page.evaluate(() => window.spinner === document.querySelector('.agent-row .working i')))
   await page.emulateMedia({colorScheme: 'dark'})
   await tab('feed').click()
-  await page.locator('[data-feed-subtab="forYou"][aria-pressed="true"]').waitFor()
-  assert.equal(await page.locator('[data-feed-subtab]').count(), 2)
+  await page.locator('#feedTrack').waitFor()
+  assert.equal(await page.locator('[data-feed-subtab]').count(), 0)
   async function checkEmptyFeed(title) {
     await page.getByText(title, {exact: true}).waitFor()
     const [header, heading, detail] = await Promise.all([
@@ -174,10 +174,6 @@ try {
     await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
     await checkEmptyFeed('All caught up')
   }
-  await page.locator('[data-feed-subtab="resolved"]').click()
-  await checkEmptyFeed('No history yet')
-  await page.locator('[data-feed-subtab="forYou"]').click()
-  await checkEmptyFeed('All caught up')
   state.inbox = [{id: 42, pane: 'demo', kind: 'ask', agent: 'claude', title: 'needs you',
     body: 'Command · 7 lines hidden. Open terminal to review.', options: []}]
   state.pending = []
@@ -208,16 +204,23 @@ try {
     assert.deepEqual(layout, {visible: true, readable: true, choices: true}, JSON.stringify({width, height, layout}))
   }
   publish([post('read-test')])
-  await page.locator('[data-feed-read="read-test"]').waitFor()
-  assert.equal(await page.locator('[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
-  await page.locator('[data-feed-read="read-test"]').click()
-  await checkEmptyFeed('All caught up')
-  await page.locator('[data-feed-subtab="resolved"]').click()
   await page.locator('[data-reel-id="read-test"]').waitFor()
-  assert.equal(await page.locator('[data-feed-read]').count(), 0)
-  await page.locator('[data-feed-subtab="forYou"]').click()
+  assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
+  const seen = page.waitForResponse(r => r.url().endsWith('/api/feed/read'))
+  await page.evaluate(() => {
+    const track = document.querySelector('#feedTrack')
+    track.dispatchEvent(new Event('touchstart'))
+    track.scrollTop = track.clientHeight
+  })
+  await seen
+  assert.equal(history[0]?.id, 'read-test')
+  await page.locator('[data-feed-back]').click()
+  await tab('feed').click()
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  await page.locator('[data-feed-back]').click()
   history = []
   publish([first, second])
+  await tab('feed').click()
   const active = (id) =>
     page.waitForFunction(
       (id) => window.playing.size === 1 && [...window.playing][0].closest('.reel').dataset.reelId === id,
@@ -230,19 +233,21 @@ try {
     track.dispatchEvent(new Event('touchstart'))
     track.scrollTop = track.clientHeight
   })
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
   await page.locator('[data-audio-toggle]').click()
   await active('second')
   await page.evaluate(() => {
     window.oldAudio = document.querySelector('audio')
     window.topBefore = document.querySelector('#feedTrack').scrollTop
   })
+  history = []
   publish([third, {...second, title: 'Updated'}, first])
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/4')
   assert.deepEqual(await page.locator('.reel').evaluateAll((nodes) => nodes.map((n) => n.dataset.reelId)), [
     'first',
     'second',
     'third',
+    'caught-up',
   ])
   assert.ok(
     await page.evaluate(
@@ -281,7 +286,7 @@ try {
   async function checkInsets(expected) {
     await page.waitForFunction((inset) => {
       const stage = document.querySelector('#feedStage').getBoundingClientRect()
-      const top = document.querySelector('.reel-tabs').getBoundingClientRect().top - stage.top
+      const top = document.querySelector('.reel-back-btn').getBoundingClientRect().top - stage.top
       const bottom = stage.bottom - document.querySelector('.reel-overlay .reel-reply-form').getBoundingClientRect().bottom
       return Math.abs(top - inset) < 0.1 && Math.abs(bottom - inset) < 0.1
     }, expected)
@@ -302,17 +307,25 @@ try {
   await page.evaluate(() => { window.previousVideo = document.querySelector('video') })
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
-  publish([third, first])
+  history = [second]
+  publish([first, {...third, updatedAt: Date.now() + 1000}])
   // A delayed native event from the detached player must not lock the next feed.
   await page.evaluate(() => window.previousVideo.dispatchEvent(new Event('webkitbeginfullscreen')))
   await tab('feed').click()
-  await active('first')
+  await active('third')
   await page.waitForFunction(() => {
     const track = document.querySelector('#feedTrack')
     return track.scrollTop === track.clientHeight
   })
+  await page.evaluate(() => {
+    window.previousVideo.play()
+    window.oldAudio.play()
+    document.querySelector('[data-reel-id="second"] audio').play()
+  })
+  await active('third')
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
+  history = []
   publish([third])
   await tab('feed').click()
   await active('third')

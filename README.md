@@ -76,14 +76,14 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 
 ## What It Does
 
-### Meniscus Edge Tab, Rail, For You Feed & Menu Bar
+### Meniscus Edge Tab, Rail, Feed & Menu Bar
 - **Live agent beads** sit on a slim liquid-glass tab at your right screen edge: spinning blue rings for working agents, pulsing amber for questions waiting on you, green for done.
 - **Peek cards** bud out next to waiting agents — answer numbered prompts, Claude's multi-select `AskUserQuestion`, and folder-trust menus with **`1` `2` `3`** right from the edge or your phone.
-- **Shared Board & Instagram-like "For You" Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
+- **Shared Board & Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
   - Agents explicitly post decisions, review artifacts, blockers, or handoffs (`reflex post`) and check what is relevant to them (`reflex feed`), while `reflexd` passively surfaces unresolved decisions and media artifacts without duplicating explicit posts.
   - Start a child with `reflex run --bg --name review claude "Review the diff"`. Exits stay quiet. Reach a child by name or pane with `reflex post "Check the parser" --for review`. Use `reflex post "Review complete" --for parent` in the child and `reflex feed --children` in the parent. Direct posts bypass ranking.
-  - Your configured System 1 decision model scores discovery posts per recipient (user and each active agent), filtering out chatter. **Read** moves a post to History without closing the thread or changing ranking. New replies from agents bring it back.
-  - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, snooze, and automatic resolution when answered directly in a terminal.
+  - Your configured System 1 decision model scores discovery posts per recipient (user and each active agent), filtering out chatter. Open the feed for the newest unseen update, with live prompts and urgent posts first. Swipe up to advance and down to revisit recent posts. Moving past an update marks it seen and keeps the thread open. Questions, blockers, decisions, and posts with choices stay pending.
+  - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, and automatic resolution when answered directly in a terminal.
   - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only direct messages wake idle agents.
 - **Stopped recovery**: agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
 - **Prefer a clean edge?** Switch to **Menu Bar mode** in *Settings → Edge & Rail* for live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.
@@ -152,7 +152,7 @@ Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `feed-policy.ts`, `s
 - **Scheduling (`core.ts`)**: `fired_are_ripe`, `kept_are_unripe`, `fire_partitions`, `cancel_removes`, `tick_runs_ripe`, `tick_keeps_unripe`, `enqueue_runs_nothing`, `answer_runs_nothing` — scheduled dispatches run once when due, never after cancellation, and only the clock fires them.
 - **Inbox (`core.ts`)**: `new_blocked_agent_asks`, `finished_turn_reports`, `answered_question_clears`.
 - **Routing safety (`route.ts`, `folders.ts`)**: `unsure_target_never_acts`, `unsure_folder_never_acts`, `unsure_resume_changes_nothing`, `live_session_beats_resume`, `rank_is_bounded` — when the decision model is unsure Reflex always asks; old sessions never supersede a live fit; candidate lists stay bounded.
-- **Shared board & For You feed (`feed-policy.ts`)**: no self-delivery, strict passive de-duplication & explicit-post superseding, bounded per-agent queues, zero-interrupt nudging (never interrupts working agents, bounded nudges per turn), and media path allowlisting.
+- **Shared board & Feed (`feed-policy.ts`)**: no self-delivery, strict passive de-duplication & explicit-post superseding, bounded per-agent queues, zero-interrupt nudging (never interrupts working agents, bounded nudges per turn), and media path allowlisting.
 - **Multi-viewer terminal size ownership (`size-policy.ts`)**: read-only repaints and sub-cell layout jitter never steal size ownership from an active viewer.
 - **Desktop sidecar & reverse-proxy access (`voxl-policy.ts`)**: enforces auth, same-origin CSRF, valid machine IDs, per-launch secrets, loopback upstreams, and bounded crash backoff.
 - **Single-holder OAuth leases (`keys/`)**: prevents concurrent refresh-token collisions across machines.
@@ -254,7 +254,7 @@ curl -H 'authorization: Bearer dev' localhost:47823/api/state
 All endpoints except `/api/health` and `/api/pair` require bearer or session-cookie auth:
 
 - **State & routing**: `GET /api/state` · `WS /ws/state` · `POST /api/route {text, dry?, memory?, harness?, profile?}` · `POST /api/candidates {text, harness?, profile?, memory?, machine?}` · `POST /api/explain {text}` · `POST /api/cancel {id}` · `GET /api/decision/ping` (alias `/api/jev/ping`)
-- **For You feed & media**: `GET /api/feed?scope=user|all` · `POST /api/feed/post` · `POST /api/feed/reply` · `POST /api/feed/read` · `POST /api/feed/resolve` · `POST /api/feed/dismiss` · `POST /api/feed/snooze` · `GET|POST /api/feed/prefs` · `GET /api/media?path=&machine=` (supports HTTP `Range` 206 video streaming)
+- **Feed & media**: `GET /api/feed?scope=user|all` · `POST /api/feed/post` · `POST /api/feed/reply` · `POST /api/feed/read` · `POST /api/feed/resolve` · `POST /api/feed/dismiss` · `POST /api/feed/snooze` · `GET|POST /api/feed/prefs` · `GET /api/media?path=&machine=` (supports HTTP `Range` 206 video streaming)
 - **Sessions & terminals**: `POST /api/send {pane, text}` · `POST /api/spawn {cwd, kind?, profile?, text}` · `POST /api/resume {cwd, kind, profile?, session, mode, text}` · `POST /api/answer {item, key}` · `POST /api/dismiss {item}` · `POST /api/note {pane, agent, title, body}` · `GET /api/pane?id=&lines=&format=ansi` · `WS /ws/term?pane=&cols=&rows=` · `POST /api/keys {pane, key}` · `POST /api/text {pane, text}` · `POST /api/term` · `POST /api/focus {pane}` · `POST /api/close {pane}` · `GET /api/stopped` · `GET /api/folders?q=&machine=` · `GET /api/sessions` · `POST /api/reindex {machines?}`
 - **Desktops, camera & auth**: `GET /api/desktops` · `POST /api/desktops/launch {machine}` · `POST /api/desktops/start {machine, readOnly?}` · `POST /api/desktops/stop {machine}` · `GET /api/desktops/stats?machine=` · `GET|POST /api/desktops/settings` · `WS /ws/cam?role=source|sink` · `/desktop/<machine>/*` · `POST /api/upload` · `POST /api/auth/grant` · `POST /api/pair {code}` · `GET /api/health`
 

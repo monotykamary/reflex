@@ -2748,7 +2748,7 @@ dialog::backdrop { background: transparent; }
   margin-bottom: 8px;
 }
 
-/* ---------- For You Feed (TikTok / Instagram Reels Fullscreen Doomscroll) ---------- */
+/* ---------- Feed (TikTok / Instagram Reels Fullscreen Doomscroll) ---------- */
 
 html.feed-mode,
 html.feed-mode body {
@@ -2836,46 +2836,6 @@ html.feed-mode #feedTop {
   transform: translateX(-1px);
 }
 
-.reel-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  min-width: 0;
-  flex: 0 1 auto;
-  border-radius: 99px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  border: 1px solid var(--line);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-}
-
-.reel-tabs button {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 99px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink2);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.reel-tabs button[aria-pressed="true"] {
-  background: var(--raise2);
-  color: var(--ink);
-}
-
-.reel-tabs .cnt {
-  font-size: 10.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-
 .reel-top-actions {
   display: inline-flex;
   align-items: center;
@@ -2910,38 +2870,6 @@ html.feed-mode #feedTop {
   border: 1px solid var(--line);
   color: var(--ink);
   transition: background 0.22s var(--out), border-color 0.22s var(--out), color 0.22s var(--out), opacity 0.22s var(--out), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Progressive disclosure for narrow mobile widths: keep row single-line with consistent edge padding while keeping tab counts visible */
-@container feed-stage (max-width: 440px) {
-  .reel-pos {
-    display: none;
-  }
-}
-
-@container feed-stage (max-width: 410px) {
-  .reel-tabs button {
-    padding: 0 8px;
-    font-size: 11.5px;
-    gap: 3px;
-  }
-}
-
-@container feed-stage (max-width: 375px) {
-  .reel-header {
-    gap: 6px;
-  }
-  .reel-top-left {
-    gap: 6px;
-  }
-  .reel-tabs button {
-    padding: 0 7px;
-    font-size: 11px;
-    gap: 3px;
-  }
-  .reel-tabs .cnt {
-    font-size: 10px;
-  }
 }
 
 .reel-feed {
@@ -3504,7 +3432,6 @@ html.feed-mode #feedTop {
 
 /* Clean viewing mode (Hide HUD): keep only edge-to-edge media, hairline bars, and subtle Show HUD toggle */
 .feed-stage .reel-top-left,
-.feed-stage .reel-tabs,
 .feed-stage .reel-pos,
 .feed-stage .reel-rail,
 .feed-stage .reel-vbar {
@@ -3723,18 +3650,6 @@ html.feed-mode #feedTop {
   grid-column: 1;
   justify-self: start;
   width: 26px;
-}
-
-.reel-sheet-status {
-  grid-column: 1;
-  justify-self: start;
-  font-size: 10.5px;
-  font-weight: 650;
-  text-transform: capitalize;
-  color: var(--ink2);
-  padding: 3px 8px;
-  border-radius: 99px;
-  background: var(--raise);
 }
 
 .reel-sheet-title {

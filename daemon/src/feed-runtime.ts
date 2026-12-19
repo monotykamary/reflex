@@ -1055,7 +1055,7 @@ export class FeedRuntime {
         return b.updatedAt - a.updatedAt
       })
 
-    // The two-tab UI skips the chronological list. Keep it for existing API clients.
+    // The feed UI skips the separate chronological list. Keep it for existing API clients.
     const all = opts.includeAll === false ? [] : opts.includeClosed
       ? this.posts.filter(matchProj)
       : this.posts.filter((p) => p.status === 'open' && matchProj(p)).sort((a, b) => b.updatedAt - a.updatedAt)

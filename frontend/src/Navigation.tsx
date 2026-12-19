@@ -50,7 +50,7 @@ export function Navigation() {
         >
           <path d="M12 3l2.2 5.4L20 10l-4.5 3.6L16.8 20 12 16.9 7.2 20l1.3-6.4L4 10l5.8-1.6L12 3z" />
         </svg>
-        <span>For You</span>
+        <span>Feed</span>
         <Badge id="tabFeedBadge" count={feed} />
       </button>
       <button type="button" data-tab="desktops" aria-pressed={active === 'desktops'}>

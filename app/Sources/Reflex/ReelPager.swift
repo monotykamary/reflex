@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Keep the current reading order across live rank changes. A re-open or
-/// explicit jump to the top adopts the server ranking again.
+/// Preserve slots across live updates until the feed reopens.
 func stableReels<Item: Identifiable>(_ latest: [Item], order: [Item.ID]) -> [Item] {
     var pending = Dictionary(latest.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
     var result = order.compactMap { pending.removeValue(forKey: $0) }

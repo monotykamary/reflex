@@ -1,27 +1,27 @@
 // This module is concatenated with the controller by build.ts so the VM harness
 // and the hydrated app use the same ordering and playback decisions.
 class ReadingOrder {
-  private tab = ''
   private ids: string[] = []
 
   reset() {
-    this.tab = ''
     this.ids = []
   }
 
-  reconcile<T extends {id: string}>(tab: string, incoming: T[]): T[] {
-    const pending = new Map(incoming.map((item) => [item.id, item]))
+  reconcile<T extends {id: string; urgent?: boolean}>(history: T[], unseen: T[], active: string): T[] {
+    const pending = new Map([...history, ...unseen].map(item => [item.id, item]))
     const result: T[] = []
-    if (this.tab === tab) {
-      for (const id of this.ids) {
-        const item = pending.get(id)
-        if (item) result.push(item)
-        pending.delete(id)
-      }
+    for (const id of this.ids) {
+      const item = pending.get(id)
+      if (item) result.push(item)
+      pending.delete(id)
+    }
+    const index = result.findIndex(item => item.id === active)
+    if (index >= 0) {
+      const urgent = unseen.filter(item => item.urgent && pending.delete(item.id))
+      result.splice(index + 1, 0, ...urgent)
     }
     result.push(...pending.values())
-    this.tab = tab
-    this.ids = result.map((item) => item.id)
+    this.ids = result.map(item => item.id)
     return result
   }
 }

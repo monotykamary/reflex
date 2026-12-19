@@ -36,7 +36,7 @@ function Header({settings: s, tab}: {settings: SettingsState; tab: string}) {
           Agents{s.questions > 0 && <span className="badge-dot">{s.questions}</span>}
         </button>
         <button type="button" data-tab="feed" aria-current={tab === 'feed' ? 'page' : undefined}>
-          For You{count > 0 && <span className="badge-dot">{count}</span>}
+          Feed{count > 0 && <span className="badge-dot">{count}</span>}
         </button>
         <button type="button" data-tab="desktops" aria-current={tab === 'desktops' ? 'page' : undefined}>
           Desktops{s.live && <span className="conn-dot live" />}

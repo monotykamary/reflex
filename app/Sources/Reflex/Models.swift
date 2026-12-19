@@ -247,9 +247,6 @@ struct FeedPostInfo: Codable, Hashable, Identifiable {
     var userScore: Int
     var userUrgency: String
     var userReason: String
-    var snoozedUntil: Int?
-    var resolvedAt: Int?
-    var resolvedBy: String?
 
     var visualMedia: [FeedMediaInfo] { media.filter { $0.kind == "image" || $0.kind == "video" || $0.kind == "audio" } }
     var fileAttachments: [FeedMediaInfo] { media.filter { $0.kind == "file" } }
