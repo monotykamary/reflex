@@ -1302,15 +1302,6 @@ private struct FeedReelCard: View, Equatable {
             }
             .padding(.trailing, railInset)
 
-            if hasMedia && (expanded || captionTruncated) {
-                Button(expanded ? "Show less" : "Read more") {
-                    withAnimation(Motion.micro) { expanded.toggle() }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(isCinema ? Color.white : Color.accentColor)
-            }
-
             if let banner = sentBanner {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.circle.fill")
@@ -1427,6 +1418,15 @@ private struct FeedReelCard: View, Equatable {
                         .equatable()
                         .textSelection(.enabled)
                 }
+            }
+
+            if hasMedia && (expanded || captionTruncated) {
+                Button(expanded ? "Show less" : "Read more") {
+                    withAnimation(Motion.micro) { expanded.toggle() }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isCinema ? Color.white : Color.accentColor)
             }
 
             mediaAndFileStrip
