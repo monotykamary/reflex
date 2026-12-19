@@ -2,12 +2,14 @@
 // and the hydrated app use the same ordering and playback decisions.
 class ReadingOrder {
   private ids: string[] = []
+  private backlog = new Set<string>()
 
   readonly arrivals = new Set<string>()
 
   reset() {
     this.arrivals.clear()
     this.ids = []
+    this.backlog.clear()
   }
 
   visit(id: string) {
@@ -15,7 +17,7 @@ class ReadingOrder {
     else this.arrivals.delete(id)
   }
 
-  reconcile<T extends {id: string}>(history: T[], unseen: T[], active: string): T[] {
+  reconcile<T extends {id: string}>(history: T[], unseen: T[], active: string, overflow: string[] = []): T[] {
     const pending = new Map([...history, ...unseen].map(item => [item.id, item]))
     const result: T[] = []
     for (const id of this.ids) {
@@ -23,7 +25,9 @@ class ReadingOrder {
       if (item) result.push(item)
       pending.delete(id)
     }
-    const fresh = unseen.filter(item => pending.delete(item.id))
+    const fresh = unseen.filter(item => !this.backlog.has(item.id) && pending.delete(item.id))
+    for (const item of unseen) if (pending.delete(item.id)) result.push(item)
+    this.backlog = new Set(overflow)
     // Test the position before insertion. Being displaced from the top
     // by a refresh does not itself qualify for a notification.
     if (this.ids.indexOf(active) > 0 && result.some(item => item.id === active)) {

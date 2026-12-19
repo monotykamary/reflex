@@ -781,14 +781,29 @@ enum FeedMarkdown {
 
 // MARK: - Block-Level SwiftUI Markdown View
 
-struct FeedMarkdownView: View {
+// Playback ticks and reply edits should not reformat an unchanged caption.
+struct FeedCaption: View, Equatable {
+    let text: String
+    let onDark: Bool
+
+    var body: some View {
+        Text(FeedMarkdown.compactPreview(text, onDark: onDark))
+            .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
+            .lineSpacing(2)
+            .shadow(color: onDark ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct FeedMarkdownView: View, Equatable {
     let text: String
     var fontSize: CGFloat = FeedMarkdown.bodyFontSize
     var onDark: Bool = false
 
-    private var blocks: [FeedMdBlock] { FeedMarkdown.parseBlocks(text) }
-
     var body: some View {
+        // Keep the count local so each row reuses the same parse.
+        let blocks = FeedMarkdown.parseBlocks(text)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 let isLast = idx == blocks.count - 1

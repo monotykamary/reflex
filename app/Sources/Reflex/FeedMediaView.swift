@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import AVKit
+import ImageIO
 import SwiftUI
 
 // TikTok / Instagram Reels full-bleed media previews for Reflex's Desktop For You feed.
@@ -11,51 +12,93 @@ import SwiftUI
 @MainActor
 final class MediaCache {
     static let shared = MediaCache()
-    private var images: [String: NSImage] = [:]
+    private let images = NSCache<NSString, NSImage>()
+    private var decoding: [String: Task<CGImage?, Never>] = [:]
     private var localFiles: [String: URL] = [:]
+    private var downloads: [String: Task<URL?, Never>] = [:]
 
-    func cachedImage(for key: String) -> NSImage? { images[key] }
+    private init() {
+        images.countLimit = 48
+        images.totalCostLimit = 128 * 1024 * 1024
+    }
+
+    func cachedImage(for key: String) -> NSImage? { images.object(forKey: key as NSString) }
 
     func loadImage(_ media: FeedMediaInfo) async -> NSImage? {
-        if let hit = images[media.id] { return hit }
-        let img: NSImage?
-        if media.machine.isEmpty {
-            let path = media.path
-            img = await Blocking.run { NSImage(contentsOfFile: path) }
-        } else if let data = await Client.local.fetchMedia(path: media.path, machine: media.machine) {
-            img = NSImage(data: data)
-        } else {
-            img = nil
+        if let hit = cachedImage(for: media.id) { return hit }
+        if let pending = decoding[media.id] {
+            guard let cg = await pending.value else { return nil }
+            return cache(cg, for: media.id)
         }
-        if let img {
-            if images.count > 48 { images.removeAll() }
-            images[media.id] = img
+        let task = Task<CGImage?, Never> {
+            let data: Data?
+            if media.machine.isEmpty {
+                data = nil
+            } else {
+                guard let bytes = await Client.local.fetchMedia(path: media.path, machine: media.machine) else { return nil }
+                data = bytes
+            }
+            return await Blocking.run {
+                let source: CGImageSource?
+                if let data {
+                    source = CGImageSourceCreateWithData(data as CFData, nil)
+                } else {
+                    source = CGImageSourceCreateWithURL(URL(fileURLWithPath: media.path) as CFURL, nil)
+                }
+                guard let source else { return nil }
+                // Force decompression here, before SwiftUI draws the preview.
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                               kCGImageSourceCreateThumbnailWithTransform: true,
+                               kCGImageSourceShouldCacheImmediately: true,
+                               kCGImageSourceThumbnailMaxPixelSize: 2560] as CFDictionary
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+            }
         }
-        return img
+        decoding[media.id] = task
+        let cg = await task.value
+        decoding[media.id] = nil
+        guard let cg else { return nil }
+        return cache(cg, for: media.id)
+    }
+
+    private func cache(_ cg: CGImage, for id: String) -> NSImage {
+        if let hit = cachedImage(for: id) { return hit }
+        let image = NSImage(cgImage: cg, size: .zero)
+        images.setObject(image, forKey: id as NSString, cost: cg.bytesPerRow * cg.height)
+        return image
     }
 
     func resolvePlayableURL(_ media: FeedMediaInfo) async -> URL? {
         if media.machine.isEmpty {
-            guard FileManager.default.fileExists(atPath: media.path) else { return nil }
-            return URL(fileURLWithPath: media.path)
+            return await Blocking.run {
+                FileManager.default.fileExists(atPath: media.path) ? URL(fileURLWithPath: media.path) : nil
+            }
         }
-        if let cached = localFiles[media.id], FileManager.default.fileExists(atPath: cached.path) {
-            return cached
+        if let pending = downloads[media.id] { return await pending.value }
+        let cached = localFiles[media.id]
+        let task = Task<URL?, Never> {
+            if let cached, await Blocking.run({ FileManager.default.fileExists(atPath: cached.path) }) {
+                return cached
+            }
+            guard let data = await Client.local.fetchMedia(path: media.path, machine: media.machine) else { return nil }
+            return await Blocking.run {
+                let ext = (media.path as NSString).pathExtension
+                let safeExt = ext.isEmpty ? (media.kind == "audio" ? "mp3" : "mp4") : ext
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reflex-feed-media", isDirectory: true)
+                let hash = media.id.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+                let out = dir.appendingPathComponent(String(format: "%016llx.%@", hash, safeExt))
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try data.write(to: out, options: .atomic)
+                    return out
+                } catch { return nil }
+            }
         }
-        guard let data = await Client.local.fetchMedia(path: media.path, machine: media.machine) else { return nil }
-        let ext = (media.path as NSString).pathExtension
-        let safeExt = ext.isEmpty ? (media.kind == "audio" ? "mp3" : "mp4") : ext
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reflex-feed-media", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let hash = media.id.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
-        let out = dir.appendingPathComponent(String(format: "%016llx.%@", hash, safeExt))
-        do {
-            try data.write(to: out, options: .atomic)
-            localFiles[media.id] = out
-            return out
-        } catch {
-            return nil
-        }
+        downloads[media.id] = task
+        let url = await task.value
+        downloads[media.id] = nil
+        localFiles[media.id] = url
+        return url
     }
 }
 
@@ -326,12 +369,28 @@ private struct FullscreenAVPlayerRepresentable: NSViewRepresentable {
 
 // MARK: - Per-Reel Playable Media Controller (Video + Audio)
 
+// SwiftUI tracks these reads only in the progress bars and time label.
+// Publishing ticks on the controller would invalidate the entire post.
+@MainActor @Observable
+final class ReelClock {
+    var currentTime: Double = 0
+    var duration: Double = 0
+    var imageProgress: Double = 0
+}
+
 @MainActor
 final class ReelMediaController: ObservableObject {
     @Published var player: AVPlayer?
     @Published var isPlaying = false
-    @Published var currentTime: Double = 0
-    @Published var duration: Double = 0
+    let clock = ReelClock()
+    var currentTime: Double {
+        get { clock.currentTime }
+        set { clock.currentTime = newValue }
+    }
+    var duration: Double {
+        get { clock.duration }
+        set { clock.duration = newValue }
+    }
     @Published var isPortraitVideo = false
     @Published var failed = false
     @Published var isLoading = false
@@ -468,7 +527,8 @@ final class ReelMediaController: ObservableObject {
                     if let d = p.currentItem?.duration.seconds, d.isFinite && d > 0 {
                         self.duration = d
                     }
-                    self.isPlaying = p.timeControlStatus != .paused || p.rate > 0.01
+                    let playing = p.timeControlStatus != .paused || p.rate > 0.01
+                    if self.isPlaying != playing { self.isPlaying = playing }
                 }
             }
 
@@ -560,7 +620,7 @@ final class ReelMediaController: ObservableObject {
     func pause() {
         desiredAutoPlay = false
         player?.pause()
-        isPlaying = false
+        if isPlaying { isPlaying = false }
     }
 
     func togglePlay() {
@@ -658,17 +718,11 @@ struct FeedReelMediaStage: View {
     @ObservedObject var controller: ReelMediaController
     @ObservedObject var inbox = InboxModel.shared
 
-    @State private var imageProgress: Double = 0
     private static let imageStorySeconds: Double = 5.5
 
     private var current: FeedMediaInfo? {
         guard !media.isEmpty else { return nil }
         return media[max(0, min(slideIndex, media.count - 1))]
-    }
-
-    private var activeSegmentProgress: Double {
-        guard let item = current else { return 0 }
-        return item.kind == "image" ? imageProgress : controller.progress
     }
 
     private var storyTaskKey: String {
@@ -707,11 +761,12 @@ struct FeedReelMediaStage: View {
                         StoryProgressBar(
                             count: media.count,
                             activeIndex: slideIndex,
-                            activeProgress: activeSegmentProgress,
+                            controller: controller,
+                            isImage: item.kind == "image",
                             repliedSlides: repliedSlides,
                             onDark: isCinemaSlide
                         ) { tapped in
-                            imageProgress = 0
+                            controller.clock.imageProgress = 0
                             withAnimation(Motion.micro) { slideIndex = tapped }
                         }
                         .padding(.top, ReelLayout.storyGap - ReelLayout.tapPadding)
@@ -735,12 +790,11 @@ struct FeedReelMediaStage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: slideIndex, initial: true) { _, _ in
-            imageProgress = 0
+            controller.clock.imageProgress = 0
             controller.clearUserPause()
             syncPlayback()
         }
-        .onChange(of: isActive, initial: true) { _, active in
-            controller.isCardActive = active
+        .onChange(of: isActive) { _, active in
             if !active { controller.clearUserPause() }
             syncPlayback()
         }
@@ -767,16 +821,24 @@ struct FeedReelMediaStage: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(Int(tickMs)))
                 guard !Task.isCancelled else { return }
-                let next = imageProgress + step
+                let next = controller.clock.imageProgress + step
                 if next >= 1.0 {
-                    imageProgress = 0
+                    controller.clock.imageProgress = 0
                     advanceStory()
                     return
                 }
-                imageProgress = next
+                controller.clock.imageProgress = next
             }
         }
         .onChange(of: current?.id) { _, _ in syncPlayback() }
+        .task(id: isActive ? nil : current?.id) {
+            // Stage bytes for nearby remote posts without constructing players
+            // for every card passed during a fast scroll.
+            guard !isActive, inbox.shown, let item = current, !item.machine.isEmpty,
+                  item.kind == "audio" || item.kind == "video" else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            _ = await MediaCache.shared.resolvePlayableURL(item)
+        }
         .onDisappear {
             controller.isCardActive = false
             controller.onEnded = nil
@@ -803,17 +865,22 @@ struct FeedReelMediaStage: View {
             if controller.isPresentedFullscreen && controller.loadedMediaId == item.id {
                 return
             }
-            let shouldAutoPlay = isActive && inbox.shown && !inbox.videoFullScreen && item.kind == "video" && !controller.userPaused
+            guard isActive, inbox.shown, !inbox.videoFullScreen else {
+                if controller.loadedMediaId != nil && (controller.loadedMediaId != item.id || controller.player == nil) {
+                    controller.teardown()
+                } else {
+                    controller.pause()
+                }
+                return
+            }
+            let shouldAutoPlay = item.kind == "video" && !controller.userPaused
             controller.prepare(
                 media: item,
                 autoPlay: shouldAutoPlay,
                 muted: inbox.muted,
                 loopOnEnd: media.count <= 1
             )
-            if !isActive || !inbox.shown || inbox.videoFullScreen || controller.userPaused {
-                controller.pause()
-            }
-        } else {
+        } else if controller.loadedMediaId != nil {
             controller.teardown()
         }
     }
@@ -822,12 +889,14 @@ struct FeedReelMediaStage: View {
 private struct StoryProgressBar: View {
     let count: Int
     let activeIndex: Int
-    let activeProgress: Double
+    let controller: ReelMediaController
+    let isImage: Bool
     var repliedSlides: Set<Int> = []
     let onDark: Bool
     let onSelect: (Int) -> Void
 
     var body: some View {
+        let activeProgress = isImage ? controller.clock.imageProgress : controller.progress
         HStack(spacing: 4) {
             ForEach(0..<count, id: \.self) { i in
                 let fill: Double = i < activeIndex ? 1.0 : (i == activeIndex ? max(0, min(1, activeProgress)) : 0.0)
@@ -984,6 +1053,14 @@ private struct ReelVideoCanvas: View {
     }
 }
 
+private struct ReelAudioTime: View {
+    @ObservedObject var controller: ReelMediaController
+
+    var body: some View {
+        Text(controller.failed ? "Audio unavailable" : controller.timeLabel)
+    }
+}
+
 private struct ReelAudioCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: ReelMediaController
@@ -1074,7 +1151,7 @@ private struct ReelAudioCanvas: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(controller.failed ? "Audio unavailable" : controller.timeLabel)
+                        ReelAudioTime(controller: controller)
                             .font(.system(size: compact ? 10.5 : 11.5, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)

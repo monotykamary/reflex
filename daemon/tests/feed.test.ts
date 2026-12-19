@@ -294,6 +294,31 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.exportSyncPosts().map(p => p.body)).toEqual([body])
   })
 
+  test('continuous snapshots keep answered media, old snoozes and displaced cards accessible', async () => {
+    const home = mkTmp()
+    const rt = new FeedRuntime({home, data: home, agents: () => [mkAgent({pane: 't1'})],
+      callDecision: async () => '', prompt: async () => true, enableDecisionModel: false})
+    runtimes.push(rt)
+    const post = (title: string) => rt.createPost({title, authorPane: 't1', mentions: ['user'],
+      kind: 'question', options: [{key: '1', label: 'Keep'}], media: ['/tmp/demo.mp4']})
+    const older = await post('Earlier')
+    const latest = await post('Latest')
+    older.userUrgency = 'urgent'
+    older.updatedAt = latest.updatedAt - 1
+    latest.userUrgency = 'queue'
+    const snapshot = () => rt.userFeedSnapshot({limit: 1, includeAll: false, continuous: true})
+    expect(snapshot().forYou.map(p => p.id)).toEqual([latest.id])
+    expect(snapshot().overflow?.forYou).toEqual([older.id])
+    rt.snoozePost(older.id, 5)
+    expect(snapshot().history.map(p => p.id)).toEqual([older.id])
+    const result = await rt.replyToPost(latest.id, {author: 'user', body: 'Keep', choiceKey: '1', resolve: true, via: 'ui'})
+    expect(result.ok).toBe(true)
+    expect(snapshot().history[0]).toMatchObject({id: latest.id, status: 'resolved',
+      media: [{path: '/tmp/demo.mp4'}], replies: [{choiceKey: '1'}]})
+    expect(snapshot().overflow?.history).toEqual([older.id])
+    expect(snapshot().open).toBe(0)
+  })
+
   test('Read syncs separately from resolution and a new reply survives stale reads', async () => {
     const home = mkTmp()
     const opts = {home, data: home, selfHost: 'air', agents: () => [mkAgent({pane: 't1'})],

@@ -1871,7 +1871,7 @@ export class Daemon {
         if (scope === 'all') {
           return ok(JSON.stringify({ok: true, ...this.feed.allPostsSnapshot({limit: limitRaw ?? 60, project, includeClosed})}))
         }
-        return ok(JSON.stringify({ok: true, ...this.feed.userFeedSnapshot({limit: limitRaw ?? 80, project, includeClosed, includeAll: q('includeAll') !== '0'})}))
+        return ok(JSON.stringify({ok: true, ...this.feed.userFeedSnapshot({limit: limitRaw ?? 80, project, includeClosed, includeAll: q('includeAll') !== '0', continuous: isTrue(q('continuous'))})}))
       }
       case '/api/feed/post': {
         let parsed: Record<string, unknown> = {}

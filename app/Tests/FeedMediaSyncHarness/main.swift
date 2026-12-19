@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Foundation
+import Combine
 import SwiftUI
 
 // Minimal stubs matching Reflex app types so the real FeedMediaView.swift
@@ -12,10 +13,6 @@ struct FeedMediaInfo: Codable, Hashable, Identifiable {
     var machine: String
     var mime: String
     var id: String { "\(machine):\(path)" }
-}
-
-enum Blocking {
-    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T { work() }
 }
 
 final class Client {
@@ -82,6 +79,62 @@ Task { @MainActor in
     }
     check(exits == 1 && view.received == [0], "Escape dismisses fullscreen once and other keys reach the focused control")
 
+    var fetches = 0
+    var writes = [[String]]()
+    let refresh = FeedRefresh(delay: .milliseconds(60)) { fetches += 1 }
+    for replies in [["a"], ["a"], ["a", "b"]] {
+        refresh.read(post: "p", replies: replies) { _, ids in
+            writes.append(ids)
+            return true
+        }
+    }
+    refresh.schedule() // The revision poll can overlap the writes.
+    for _ in 0..<100 where fetches == 0 {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    check(writes.count == 2 && writes.contains(["a"]) && writes.contains(["a", "b"]),
+          "concurrent duplicate reads coalesce without dropping new reply IDs")
+    check(fetches == 1, "read burst and revision poll share a snapshot (got \(fetches))")
+    refresh.schedule()
+    await refresh.refresh()
+    check(fetches == 2, "reopening fetches immediately (got \(fetches))")
+    try? await Task.sleep(for: .milliseconds(120))
+    check(fetches == 2, "reopening cancels the redundant delayed fetch (got \(fetches))")
+
+    var resumeFirst: CheckedContinuation<Void, Never>?
+    var snapshots = 0
+    let serial = FeedRefresh {
+        snapshots += 1
+        if snapshots == 1 { await withCheckedContinuation { resumeFirst = $0 } }
+    }
+    let first = Task { await serial.refresh() }
+    while resumeFirst == nil { await Task.yield() }
+    let followUps = (0..<4).map { _ in Task { await serial.refresh() } }
+    try? await Task.sleep(for: .milliseconds(40))
+    check(snapshots == 1, "a slow snapshot cannot race a new one")
+    resumeFirst?.resume()
+    await first.value
+    for task in followUps { await task.value }
+    check(snapshots == 2, "overlapping refreshes share one follow-up fetch")
+
+    var image = media
+    image.path = (videoPath as NSString).deletingLastPathComponent + "/doomscroll-poster.jpg"
+    image.kind = "image"
+    let preview = await MediaCache.shared.loadImage(image)
+    check(preview != nil && preview === MediaCache.shared.cachedImage(for: image.id),
+          "decoded poster is cached for reuse")
+
+    let idle = ReelMediaController()
+    let stage = NSHostingView(rootView: FeedReelMediaStage(
+        media: [media], slideIndex: .constant(0), isActive: false, paused: false, controller: idle
+    ))
+    window.contentView = stage
+    window.orderFrontRegardless()
+    try? await Task.sleep(for: .milliseconds(100))
+    check(idle.loadedMediaId == nil && idle.player == nil, "offscreen neighbor does not construct a player")
+    window.orderOut(nil)
+    window.contentView = nil
+
     // 1. Load the video via ReelMediaController (same path as FeedReelMediaStage)
     let ctrl = ReelMediaController()
     ctrl.isCardActive = true
@@ -96,6 +149,13 @@ Task { @MainActor in
     check(ctrl.player === player, "controller holds the loaded AVPlayer")
     check(ctrl.isCurrentlyPlaying, "controller starts playing when autoPlay=true")
     check(player.isMuted == true, "inline player starts muted per InboxModel.shared.muted")
+
+    var broadcasts = 0
+    let observer = ctrl.objectWillChange.sink { broadcasts += 1 }
+    ctrl.currentTime = 1
+    ctrl.clock.imageProgress = 0.5
+    check(broadcasts == 0, "clock ticks do not publish card-wide changes")
+    observer.cancel()
 
     // 2. Seek to an exact mid-GOP timestamp (4.0s, halfway between 0.0s and 8.17s keyframes)
     ctrl.seek(toSeconds: 4.0)

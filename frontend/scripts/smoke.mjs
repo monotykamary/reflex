@@ -46,6 +46,8 @@ try {
     third = post('third')
   let posts = []
   let history = []
+  let overflow
+  const submissions = []
   const publish = (next) => {
     posts = next
     state.feed.rev++
@@ -99,6 +101,18 @@ try {
             },
           },
         })
+      if (path === '/api/feed/reply') {
+        const request = route.request().postDataJSON()
+        submissions.push(request)
+        if (submissions.length === 1) return route.fulfill({json: {ok: false, error: 'Retry'}})
+        const original = [...posts, ...history].find(p => p.id === request.id)
+        const updated = {...original, updatedAt: Date.now(), status: request.resolve ? 'resolved' : original.status,
+          replies: [...original.replies, {...request, id: 'reply-' + submissions.length}]}
+        posts = posts.filter(p => p.id !== updated.id)
+        history = [updated, ...history.filter(p => p.id !== updated.id)]
+        state.feed.rev++
+        return route.fulfill({json: {ok: true, post: updated}})
+      }
       if (path === '/api/feed/read') {
         const {id, replyIds} = route.request().postDataJSON()
         assert.deepEqual(replyIds, [])
@@ -116,6 +130,7 @@ try {
             all: posts.length ? posts : [first, second],
             resolved: [],
             history,
+            overflow,
             open: 2,
           },
         })
@@ -380,6 +395,41 @@ try {
   history = []
   publish([third])
   await tab('feed').click()
+  await active('third')
+  const question = {...third, kind: 'question', options: [{key: '1', label: 'Keep it'}],
+    media: [{kind: 'image', path: '/preview.png'}, ...third.media]}
+  overflow = {forYou: ['first'], history: []}
+  publish([post('newer'), question])
+  const card = page.locator('[data-reel-id="third"]')
+  await card.locator('[data-story-idx="1"]').click()
+  await active('third')
+  await page.evaluate(() => {
+    window.answerVideo = [...window.playing][0]
+    window.answerTop = document.querySelector('#feedTrack').scrollTop
+  })
+  const choice = card.locator('[data-feed-choice="third"]')
+  await choice.click()
+  await choice.click()
+  await card.locator('[data-feed-answer]').waitFor()
+  assert.match(await card.locator('[data-feed-answer]').innerText(), /Keep it/)
+  assert.equal(await choice.count(), 0)
+  await active('third')
+  assert.ok(await page.evaluate(() => window.answerTop > 0 &&
+    window.answerTop === document.querySelector('#feedTrack').scrollTop && window.playing.has(window.answerVideo)))
+  const draft = card.locator('[data-feed-draft]:visible').first()
+  await draft.fill('Looks good')
+  await draft.press('Enter')
+  await page.waitForFunction(() => !document.querySelector('[data-reel-id="third"] [data-feed-draft]').value)
+  assert.equal(submissions.length, 3)
+  assert.equal(submissions[2].resolve, false)
+  assert.equal(submissions[2].mediaIndex, 2)
+  await card.locator('[data-feed-answer]').waitFor()
+  overflow = {forYou: [], history: ['third']}
+  history = []
+  publish([...posts, first])
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')
+  assert.equal(await latest.isVisible(), false)
+  assert.ok(await page.evaluate(() => window.playing.has(window.answerVideo)))
   await active('third')
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)

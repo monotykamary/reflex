@@ -398,7 +398,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     readingOrder.visit(reelId)
     if (!previous || previous === reelId || !ids.includes(previous)) return
     const post = feedLists().forYou.find(p => p.id === previous)
-    if (post && !post.options?.length && !['decision', 'question', 'blocker'].includes(post.kind)) {
+    if (post?.status === 'open' && !needsFeedAnswer(post)) {
       void markFeedRead(previous)
     }
   }
@@ -973,10 +973,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (activeTab === 'feed') render()
     }
     try {
-      const res = await api('/api/feed?scope=user&limit=80&includeAll=0')
+      const res = await api('/api/feed?scope=user&limit=80&includeAll=0&continuous=1')
       if (request !== feedRequest) return
       if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.posts))) {
-        feedData = {...res, resolved: res.history ?? res.resolved}
+        const history = res.history ?? res.resolved ?? []
+        if (!openingFeed && res.overflow && feedData) {
+          const previous = feedLists()
+          const loaded = new Map([...previous.forYou, ...previous.history].map(p => [p.id, p]))
+          for (const id of res.overflow.forYou) if (loaded.has(id)) res.forYou.push(loaded.get(id))
+          for (const id of res.overflow.history) if (loaded.has(id)) history.push(loaded.get(id))
+        }
+        feedData = {...res, history}
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
     } catch {}
@@ -988,46 +995,28 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function feedLists() {
-    if (!feedData) return {forYou: [], resolved: []}
+    if (!feedData) return {forYou: [], history: []}
     if (Array.isArray(feedData.forYou)) {
       return {
         forYou: feedData.forYou,
-        resolved: Array.isArray(feedData.resolved) ? feedData.resolved : [],
+        history: feedData.history,
       }
     }
     const posts = Array.isArray(feedData.posts) ? feedData.posts : []
     const open = posts.filter((p) => p.status === 'open')
     return {
       forYou: open.filter((p) => (p.userUrgency || p.userTier) !== 'ignore'),
-      resolved: posts.filter((p) => p.status !== 'open'),
+      history: posts.filter((p) => p.status !== 'open'),
     }
   }
 
-  function applyLocalPostStatus(postId, status) {
-    if (!feedData) return
-    let moved = null
-    for (const key of ['forYou', 'posts']) {
-      if (!Array.isArray(feedData[key])) continue
-      const idx = feedData[key].findIndex((x) => x.id === postId)
-      if (idx >= 0) {
-        const p = feedData[key][idx]
-        p.status = status
-        p.updatedAt = Date.now()
-        moved = p
-        if (key !== 'posts') feedData[key].splice(idx, 1)
-      }
-    }
-    if (moved && Array.isArray(feedData.resolved) && !feedData.resolved.some((x) => x.id === postId)) {
-      feedData.resolved.unshift(moved)
-    }
-    const lists = feedLists()
-    feedData.open = lists.forYou.length
-    if (state?.feed) state.feed.open = feedData.open
+  function needsFeedAnswer(post) {
+    return post.status === 'open' && (post.options?.length || ['decision', 'question', 'blocker'].includes(post.kind))
   }
 
   function findFeedPostById(postId) {
     if (!feedData || !postId) return null
-    for (const key of ['forYou', 'posts', 'resolved']) {
+    for (const key of ['forYou', 'posts', 'history']) {
       if (!Array.isArray(feedData[key])) continue
       const hit = feedData[key].find((x) => x.id === postId)
       if (hit) return hit
@@ -1037,18 +1026,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function feedDraftKey(postId, slideIdx = 0) {
     return `${postId}::${slideIdx}`
-  }
-
-  function appendLocalPostReply(postId, reply) {
-    if (!feedData) return
-    for (const key of ['forYou', 'posts', 'resolved']) {
-      if (!Array.isArray(feedData[key])) continue
-      const p = feedData[key].find((x) => x.id === postId)
-      if (p) {
-        if (!Array.isArray(p.replies)) p.replies = []
-        if (!p.replies.some((r) => r.id === reply.id)) p.replies.push(reply)
-      }
-    }
   }
 
   async function attachImagesToFeedReply(postId: string, files: ArrayLike<File>) {
@@ -1151,43 +1128,23 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  async function replyToFeedPost(
-    postId,
-    text,
-    choiceKey = '',
-    opts: {
-      images?: string[]
-      mediaPath?: string
-      mediaDisplayPath?: string
-      mediaIndex?: number
-      mediaCount?: number
-      resolve?: boolean
-    } = {},
-  ) {
+  async function replyToFeedPost(postId, text, choiceKey = '') {
     const body = String(text || '').trim()
     const post = findFeedPostById(postId)
     const visuals = Array.isArray(post?.media) ? post.media.filter(isRichMedia) : []
     const slideIdx = Math.min(Math.max(0, feedCarouselIdx.get(postId) || 0), Math.max(0, visuals.length - 1))
     const dKey = feedDraftKey(postId, slideIdx)
     const attached = !choiceKey && Array.isArray(feedAttachments[dKey]) ? feedAttachments[dKey] : []
-    const imagePaths = Array.isArray(opts.images) ? opts.images : attached.map((a) => a.path)
-    if (!postId || (!body && imagePaths.length === 0) || feedSending.has(postId)) return
+    const imagePaths = attached.map((a) => a.path)
+    if (!post || (!body && !imagePaths.length) || feedSending.has(postId)) return
+    if (choiceKey && (post.status !== 'open' || !post.options?.some(o => o.key === choiceKey))) return
     const activeSlide = !choiceKey && visuals.length > 0 ? visuals[slideIdx] : null
-    const mediaPath = opts.mediaPath !== undefined ? opts.mediaPath : activeSlide?.path
-    const mediaDisplayPath =
-      opts.mediaDisplayPath !== undefined
-        ? opts.mediaDisplayPath
-        : activeSlide
-          ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path)
-          : undefined
-    const mediaIndex = opts.mediaIndex !== undefined ? opts.mediaIndex : activeSlide ? slideIdx + 1 : undefined
-    const mediaCount = opts.mediaCount !== undefined ? opts.mediaCount : activeSlide ? visuals.length : undefined
-    const inSheet = feedRepliesOpen.has(postId)
-    const isPostOpen = !post || post.status === 'open'
-    const shouldResolve =
-      opts.resolve !== undefined
-        ? Boolean(opts.resolve)
-        : Boolean(choiceKey) || (isPostOpen && visuals.length === 0 && !inSheet)
+    const mediaPath = activeSlide?.path
+    const mediaDisplayPath = activeSlide && (activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path))
+    const mediaIndex = activeSlide ? slideIdx + 1 : undefined
+    const mediaCount = activeSlide ? visuals.length : undefined
+    const shouldResolve = Boolean(choiceKey) || (needsFeedAnswer(post) && !post.options?.length &&
+      !visuals.length && !feedRepliesOpen.has(postId))
 
     feedSending.add(postId)
     render(true)
@@ -1204,7 +1161,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         author: 'user',
         resolve: shouldResolve,
       })
-      feedSending.delete(postId)
+      const current = findFeedPostById(postId)
+      if (res?.ok && current && res.post?.id === postId && (current.updatedAt ?? 0) <= res.post.updatedAt) {
+        Object.assign(current, res.post)
+      }
       if (res?.ok && !choiceKey) {
         delete feedDrafts[dKey]
         delete feedDrafts[postId]
@@ -1213,8 +1173,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (!res?.ok) {
         toast(res?.error || 'Could not send reply', {bad: true})
       } else if (shouldResolve) {
-        if (post && res.pane) post.authorPane = res.pane
-        applyLocalPostStatus(postId, 'resolved')
         if (res.resumed) {
           void refreshState()
           toast('Resumed session & sent reply', res.pane ? {pane: res.pane} : {})
@@ -1222,20 +1180,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           toast(res.delivered ? 'Reply sent to agent' : 'Reply saved')
         }
       } else {
-        if (post && res.pane) post.authorPane = res.pane
-        appendLocalPostReply(postId, {
-          id: `r_local_${Date.now()}`,
-          at: Date.now(),
-          author: 'user',
-          authorLabel: 'You',
-          body,
-          ...(imagePaths.length > 0 ? {images: imagePaths} : {}),
-          ...(mediaPath ? {mediaPath} : {}),
-          ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
-          ...(mediaIndex ? {mediaIndex} : {}),
-          ...(mediaCount ? {mediaCount} : {}),
-          via: 'ui',
-        })
         const slideLbl = mediaDisplayPath
           ? `${mediaCount && mediaCount > 1 && mediaIndex ? `${mediaIndex}/${mediaCount} · ` : ''}${leaf(mediaDisplayPath)}`
           : ''
@@ -1258,10 +1202,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         }
       }
       await refreshFeed(true)
-      render(true)
     } catch {
-      feedSending.delete(postId)
       toast('Could not send reply', {bad: true})
+    } finally {
+      feedSending.delete(postId)
       render(true)
     }
   }
@@ -1276,7 +1220,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       toast('Could not mark post as read', {bad: true})
     }
     await refreshFeed(true)
-    render(true)
   }
 
   // ---------- Media Lightbox (Pinch-to-Zoom, Double-Tap Zoom, Pan & Wheel Zoom) ----------
@@ -2624,6 +2567,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         r.id || r.at,
         r.authorLabel || r.author,
         r.body || r.text,
+        r.choiceKey,
         r.mediaIndex || 0,
         r.mediaDisplayPath || '',
         (r.images || []).join(','),
@@ -2812,6 +2756,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             .join('')}</div></div>`
         : ''
 
+    const answer = post.status === 'resolved' && options.length
+      ? replies.slice().reverse().find(r => r.author === 'user' && r.choiceKey)
+      : null
+    const selected = answer && options.find(o => o.key === answer.choiceKey)
     const optsHtml =
       isOpen && options.length
         ? `<div class="reel-opts">${options
@@ -2820,7 +2768,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
                 `<button type="button" class="reel-opt" data-feed-choice="${esc(post.id)}" data-choice-key="${esc(o.key)}" data-choice-label="${esc(o.label)}"${isSending ? ' disabled' : ''}><span class="key">${esc(o.key)}</span><span>${esc(o.label)}</span></button>`,
             )
             .join('')}</div>`
-        : ''
+        : selected
+          ? `<div class="reel-opts"><div class="reel-opt" role="status" data-feed-answer>✓ You chose ${esc(selected.label)}</div></div>`
+          : ''
 
     const dKey = feedDraftKey(post.id, savedIdx)
     const draftVal = feedDrafts[dKey] ?? feedDrafts[post.id] ?? ''
@@ -2841,7 +2791,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
           <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
           <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
-          <button type="submit" class="reel-reply-send" title="${!isOpen || hasVisuals ? 'Send comment (keeps status unchanged)' : 'Send reply and resolve'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
+          <button type="submit" class="reel-reply-send" title="${needsFeedAnswer(post) && !options.length && !hasVisuals ? 'Send answer' : 'Send comment'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
 
     const commentsSheetHtml = `<div class="reel-comments-layer" aria-hidden="${!repliesOpen}">
@@ -3039,16 +2989,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function buildFeedItems() {
-    const {forYou, resolved} = feedLists()
-    const entry = (post) => ({type: 'post', id: post.id, post, urgent: post.userUrgency === 'urgent'})
-    const history = resolved.map(entry)
+    const {forYou, history} = feedLists()
+    const entry = (post) => ({type: 'post', id: post.id, post})
     const posts = forYou.map(entry).sort((a, b) =>
-      Number(b.urgent) - Number(a.urgent) || (b.post.updatedAt ?? b.post.at) - (a.post.updatedAt ?? a.post.at))
+      (b.post.updatedAt ?? b.post.at) - (a.post.updatedAt ?? a.post.at))
     const prompts = (state?.inbox || []).filter(asks).map(item => ({
-      type: 'live', id: `live_${item.id}`, item, urgent: true,
+      type: 'live', id: `live_${item.id}`, item,
     }))
     const unseen = [...prompts, ...posts]
-    return readingOrder.reconcile(history, unseen, feedActiveReelId)
+    return readingOrder.reconcile(history.map(entry), unseen, feedActiveReelId, feedData?.overflow?.forYou)
   }
 
   function syncNewPosts(stage: Element) {
@@ -3420,7 +3369,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const postId = reel?.dataset?.postId || ''
     if (
       postId &&
-      (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedSending.has(postId) || feedOpening.has(postId))
+      (feedExpanded.has(postId) || feedRepliesOpen.has(postId) || feedOpening.has(postId))
     )
       return true
     if (document.activeElement?.closest?.('[data-feed-reply-form]')) return true

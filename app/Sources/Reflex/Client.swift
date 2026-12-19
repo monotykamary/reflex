@@ -96,11 +96,11 @@ struct Client {
         await post("/api/note", ["pane": pane, "agent": agent, "title": title, "body": body])
     }
 
-    // MARK: For You Feed
+    // MARK: Feed
 
     func feed(project: String? = nil) async -> FeedSnapshotResponse? {
         let q = project.flatMap { $0.isEmpty ? nil : "&project=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
-        return try? await get("/api/feed?scope=user&includeAll=0\(q)", as: FeedSnapshotResponse.self)
+        return try? await get("/api/feed?scope=user&includeAll=0&continuous=1\(q)", as: FeedSnapshotResponse.self)
     }
 
     @discardableResult
@@ -114,7 +114,7 @@ struct Client {
         body: String,
         choiceKey: String? = nil,
         images: [String] = [],
-        resolve: Bool = true,
+        resolve: Bool,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
         mediaIndex: Int? = nil,
@@ -431,7 +431,7 @@ final class Store: ObservableObject {
     @Published var peek: ItemInfo?
     /// Latest live permission gate status reported by reflexd.
     @Published private(set) var gateStatus: GateStatusInfo?
-    /// Shared Board & personalized For You feed snapshot.
+    /// Continuous feed snapshot.
     @Published private(set) var feed = FeedSnapshotResponse.empty
 
     private var loop: Task<Void, Never>?
@@ -505,7 +505,7 @@ final class Store: ObservableObject {
             let feedRev = next.feed?.rev ?? 0
             if feedRev != lastFeedRev {
                 lastFeedRev = feedRev
-                Task { [weak self] in await self?.refreshFeed() }
+                feedRefresh.schedule()
             }
             reconcileStarting(with: next, now: now)
             Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
@@ -643,34 +643,27 @@ final class Store: ObservableObject {
         if next != stopped { stopped = next }
     }
 
+    private lazy var feedRefresh = FeedRefresh { [weak self] in
+        guard let self else { return }
+        guard var snap = await Client.local.feed() else {
+            self.lastFeedRev = -1
+            return
+        }
+        if InboxModel.shared.shown { snap.retainLoaded(from: self.feed) }
+        self.lastFeedRev = snap.rev
+        if snap != self.feed { self.feed = snap }
+    }
+
     func refreshFeed() async {
-        guard let snap = await Client.local.feed() else { return }
-        lastFeedRev = snap.rev
-        if snap != feed { feed = snap }
+        await feedRefresh.refresh()
     }
 
-    /// Exact count of items currently shown in the For You feed (live blocking asks + open For You posts).
     var inboxBadgeCount: Int {
-        let liveAsks = state.inbox.filter(\.isLivePrompt).count
-        let feedForYou: Int
-        if let sf = state.feed {
-            feedForYou = (feed.rev > 0 && feed.rev == sf.rev) ? feed.forYou.count : sf.open
-        } else {
-            feedForYou = feed.forYou.count
-        }
-        return liveAsks + feedForYou
+        let unseen = state.feed.flatMap { $0.rev != feed.rev ? $0.open : nil } ?? feed.open
+        return state.inbox.filter(\.isLivePrompt).count + unseen
     }
 
-    private func syncLocalFeedCount() {
-        feed.open = feed.forYou.count
-        feed.urgent = feed.forYou.filter { $0.userUrgency == "urgent" }.count
-        if var sf = state.feed {
-            sf.open = feed.open
-            sf.urgent = feed.urgent
-            state.feed = sf
-        }
-    }
-
+    @Published private(set) var sendingFeedPostIds: Set<String> = []
     @Published var openingFeedPostIds: Set<String> = []
 
     static let resumableFeedHarnesses: Set<String> = [
@@ -738,40 +731,22 @@ final class Store: ObservableObject {
         text: String,
         choiceKey: String? = nil,
         images: [String] = [],
-        resolve: Bool = true,
+        resolve: Bool,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
         mediaIndex: Int? = nil,
         mediaCount: Int? = nil,
         onResult: ((FeedReplyResponse?) -> Void)? = nil
     ) {
-        if resolve && images.isEmpty {
-            feed.forYou.removeAll { $0.id == post.id }
-            syncLocalFeedCount()
-        } else if images.isEmpty {
-            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-            let optimistic = FeedReplyInfo(
-                id: "r_local_\(nowMs)_\(post.replies.count + 1)",
-                at: nowMs,
-                author: "user",
-                authorLabel: "You",
-                body: text,
-                choiceKey: choiceKey,
-                images: images.isEmpty ? nil : images,
-                mediaPath: mediaPath,
-                mediaDisplayPath: mediaDisplayPath,
-                mediaIndex: mediaIndex,
-                mediaCount: mediaCount,
-                via: "ui"
-            )
-            if let idx = feed.forYou.firstIndex(where: { $0.id == post.id }) {
-                feed.forYou[idx].replies.append(optimistic)
-            }
-            if let idx = feed.history.firstIndex(where: { $0.id == post.id }) {
-                feed.history[idx].replies.append(optimistic)
-            }
+        guard !sendingFeedPostIds.contains(post.id),
+              !resolve || (feed.forYou + feed.history).contains(where: { $0.id == post.id && $0.status == "open" })
+        else {
+            onResult?(nil)
+            return
         }
+        sendingFeedPostIds.insert(post.id)
         Task {
+            defer { sendingFeedPostIds.remove(post.id) }
             let res = await Client.local.feedReply(
                 id: post.id,
                 body: text,
@@ -783,18 +758,16 @@ final class Store: ObservableObject {
                 mediaIndex: mediaIndex,
                 mediaCount: mediaCount
             )
+            if res?.ok == true { feed.confirm(res, for: post.id) }
             onResult?(res)
-            if res?.resumed == true {
-                await refresh()
-            }
             await refreshFeed()
+            if res?.resumed == true { await refresh() }
         }
     }
 
     func markFeedRead(_ post: FeedPostInfo) {
-        Task {
-            await Client.local.feedRead(id: post.id, replyIds: post.replies.map(\.id))
-            await refreshFeed()
+        feedRefresh.read(post: post.id, replies: post.replies.map(\.id)) { id, replies in
+            await Client.local.feedRead(id: id, replyIds: replies)
         }
     }
 

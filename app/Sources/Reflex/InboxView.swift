@@ -99,7 +99,8 @@ struct InboxView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
-    @State private var readingOrder: [String] = []
+    @State private var reels: [InboxReelItem] = []
+    @State private var backlog = Set<String>()
     @State private var arrivals = Set<String>()
     @State private var ready = false
     @State private var hudBtnHovered = false
@@ -112,14 +113,38 @@ struct InboxView: View {
 
     private var unseen: [InboxReelItem] {
         let posts = store.feed.forYou.sorted {
-            let a = $0.userUrgency == "urgent", b = $1.userUrgency == "urgent"
-            return a != b ? a : $0.updatedAt > $1.updatedAt
+            $0.updatedAt > $1.updatedAt
         }
         return liveAsks.map(InboxReelItem.live) + posts.map(InboxReelItem.post)
     }
 
-    private var reels: [InboxReelItem] {
-        stableReels(unseen, history: store.feed.history.map(InboxReelItem.post), order: readingOrder)
+    // Reconcile only when feed data or prompts change. Paging, playback and
+    // header updates all read the same snapshot, including confirmed replies.
+    private func updateReels(opening: Bool = false) {
+        guard model.shown, ready || opening else { return }
+        let old = opening ? [] : reels.map(\.id)
+        let fresh = unseen
+        let older = opening ? [] : fresh.filter { backlog.contains($0.id) }
+        let items = stableReels(opening ? fresh : fresh.filter { !backlog.contains($0.id) },
+                                history: older + store.feed.history.map(InboxReelItem.post), order: old)
+        backlog = Set(store.feed.overflow?.forYou ?? [])
+        reels = items
+        if opening {
+            activeReelId = items.first?.id
+            return
+        }
+        if items.isEmpty { model.hudHidden = false }
+        let unseenIDs = Set(fresh.map(\.id))
+        arrivals.formIntersection(unseenIDs)
+        if let id = activeReelId, items.contains(where: { $0.id == id }) {
+            if let index = old.firstIndex(of: id), index > 0 {
+                arrivals.formUnion(unseenIDs.subtracting(old).subtracting(older.map(\.id)))
+            }
+            if items.first?.id == id { arrivals.removeAll() }
+        } else {
+            let index = activeReelId.flatMap { old.firstIndex(of: $0) } ?? 0
+            activeReelId = items.isEmpty ? nil : items[min(index, items.count - 1)].id
+        }
     }
 
     private var currentIndex: Int {
@@ -151,7 +176,7 @@ struct InboxView: View {
                 ReelPager(items: reels, width: InboxView.width, height: stageHeight,
                           position: $activeReelId, shown: model.shown && ready, proxy: scrollProxy) {
                     entry, nearby in
-                    reelRow(entry, nearby: nearby)
+                    reelRow(entry, nearby: ready && nearby)
                 }
                 .opacity(ready ? 1 : 0)
                 .allowsHitTesting(ready)
@@ -179,7 +204,6 @@ struct InboxView: View {
                 if !shown {
                     ready = false
                     activeReelId = nil
-                    readingOrder = []
                     arrivals.removeAll()
                     replyFocusedPostId = nil
                     model.hudHidden = false
@@ -191,40 +215,24 @@ struct InboxView: View {
                 replies.refresh(liveAsks, agents: store.state.agents)
                 await store.refreshFeed()
                 guard !Task.isCancelled, model.shown else { return }
-                readingOrder = reels.map(\.id)
-                activeReelId = reels.first?.id
+                updateReels(opening: true)
                 ready = true
             }
             .onChange(of: activeReelId) { old, new in
-                model.commentsOpenPostId = nil
+                if model.commentsOpenPostId != nil { model.commentsOpenPostId = nil }
                 if let new { arrivals.remove(new) }
-                if new == readingOrder.first { arrivals.removeAll() }
+                if new == reels.first?.id { arrivals.removeAll() }
                 guard ready, model.shown, let old, let new,
-                      let from = readingOrder.firstIndex(of: old),
-                      let to = readingOrder.firstIndex(of: new), from != to,
+                      old != new, reels.contains(where: { $0.id == old }),
+                      reels.contains(where: { $0.id == new }),
                       let post = store.feed.forYou.first(where: { $0.id == old }),
-                      post.options.isEmpty, !["decision", "question", "blocker"].contains(post.kind)
+                      post.status == "open", !post.needsAnswer
                 else { return }
                 store.markFeedRead(post)
             }
-            .onChange(of: reels.map(\.id)) { old, ids in
-                guard model.shown, ready else { return }
-                readingOrder = ids
-                if ids.isEmpty { model.hudHidden = false }
-                let fresh = Set(unseen.map(\.id))
-                arrivals.formIntersection(fresh)
-                if let activeReelId, ids.contains(activeReelId) {
-                    if let index = old.firstIndex(of: activeReelId), index > 0 {
-                        arrivals.formUnion(fresh.subtracting(old))
-                    }
-                    if ids.first == activeReelId { arrivals.removeAll() }
-                } else if let id = activeReelId, let index = old.firstIndex(of: id), !ids.isEmpty {
-                    activeReelId = ids[min(index, ids.count - 1)]
-                } else {
-                    syncActiveReel()
-                }
-            }
-            .onChange(of: liveAsks.map(\.id)) { _, _ in
+            .onChange(of: store.feed) { _, _ in updateReels() }
+            .onChange(of: liveAsks) { _, _ in
+                updateReels()
                 replies.refresh(liveAsks, agents: store.state.agents)
             }
             .task(id: model.shown) {
@@ -234,11 +242,6 @@ struct InboxView: View {
                 }
             }
         }
-    }
-
-    private func syncActiveReel() {
-        if let id = activeReelId, reels.contains(where: { $0.id == id }) { return }
-        activeReelId = reels.first?.id
     }
 
     private func reply(_ item: ItemInfo) -> String? {
@@ -263,11 +266,18 @@ struct InboxView: View {
                 open: { if !item.pane.isEmpty { openPane(item.pane) } }
             )
         case .post(let post):
+            let live = nearby && store.liveAgent(for: post) != nil
+                && (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine))
             FeedReelCard(
+                isAuthorLive: live,
+                canResumeAuthor: nearby && !live && store.canResumeAuthor(post),
+                isSending: nearby && store.sendingFeedPostIds.contains(post.id),
+                isOpeningAuthor: nearby && store.openingFeedPostIds.contains(post.id),
                 nearby: nearby,
                 post: post,
                 now: nowMs,
                 isActive: isActive,
+                isReplyFocused: replyFocusedPostId == post.id,
                 replyFocus: $replyFocusedPostId,
                 onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, onResult in
                     store.replyFeed(
@@ -291,6 +301,7 @@ struct InboxView: View {
                     }
                 }
             )
+            .equatable()
         }
     }
 
@@ -563,16 +574,31 @@ private struct ReelBackdrop: View {
 
 // MARK: - TikTok / Instagram Reels Feed Card (Adaptive Light/Dark + Cinema Media)
 
-private struct FeedReelCard: View {
+private struct FeedReelCard: View, Equatable {
+    // The callbacks act on this post through the same store and panel.
+    // Unrelated store events should not rebuild card content or its player.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if !lhs.nearby && !rhs.nearby { return lhs.post.id == rhs.post.id }
+        return lhs.nearby == rhs.nearby && lhs.isActive == rhs.isActive
+            && lhs.isAuthorLive == rhs.isAuthorLive && lhs.canResumeAuthor == rhs.canResumeAuthor
+            && lhs.isSending == rhs.isSending
+            && lhs.isOpeningAuthor == rhs.isOpeningAuthor && lhs.isReplyFocused == rhs.isReplyFocused
+            && lhs.now / 1000 == rhs.now / 1000 && lhs.post == rhs.post
+    }
+
+    let isAuthorLive: Bool
+    let canResumeAuthor: Bool
+    let isSending: Bool
+    let isOpeningAuthor: Bool
     let nearby: Bool
     let post: FeedPostInfo
     let now: Int
     let isActive: Bool
+    let isReplyFocused: Bool
     var replyFocus: FocusState<String?>.Binding
     let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
     let onOpen: (@escaping (String) -> Void) -> Void
 
-    @ObservedObject private var store = Store.shared
     @ObservedObject private var inbox = InboxModel.shared
     @StateObject private var mediaCtrl = ReelMediaController()
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -748,8 +774,8 @@ private struct FeedReelCard: View {
                                     media: post.visualMedia,
                                     slideIndex: $slideIndex,
                                     isActive: isActive,
-                                    paused: replyFocus.wrappedValue == post.id || copyingImages || isOpeningAuthor || expanded || showComments,
-                                    onDismissFocus: replyFocus.wrappedValue == post.id ? { replyFocus.wrappedValue = nil } : nil,
+                                    paused: isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
+                                    onDismissFocus: isReplyFocused ? { replyFocus.wrappedValue = nil } : nil,
                                     repliedSlides: repliedSlides,
                                     controller: mediaCtrl
                                 )
@@ -778,7 +804,7 @@ private struct FeedReelCard: View {
                                     replyFocus.wrappedValue = nil
                                     inbox.commentsOpenPostId = nil
                                 }
-                            } else if replyFocus.wrappedValue == post.id {
+                            } else if isReplyFocused {
                                 replyFocus.wrappedValue = nil
                             }
                         }
@@ -1000,18 +1026,6 @@ private struct FeedReelCard: View {
         .shadow(color: .black.opacity(isCinema ? 0.4 : 0.08), radius: 8, y: 3)
     }
 
-    private var isAuthorLive: Bool {
-        store.liveAgent(for: post) != nil && (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine))
-    }
-
-    private var canResumeAuthor: Bool {
-        !isAuthorLive && store.canResumeAuthor(post)
-    }
-
-    private var isOpeningAuthor: Bool {
-        store.openingFeedPostIds.contains(post.id)
-    }
-
     private var railAvatarButton: some View {
         let tip = isOpeningAuthor
             ? "Resuming session…"
@@ -1145,7 +1159,9 @@ private struct FeedReelCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(post.options) { opt in
                     Button {
-                        onReply(opt.label, opt.key, [], true, nil, nil, nil) { _ in }
+                        onReply(opt.label, opt.key, [], true, nil, nil, nil) { res in
+                            if res?.ok != true { showBanner(res?.error ?? "Could not confirm answer") }
+                        }
                     } label: {
                         HStack(spacing: 9) {
                             Text(opt.key)
@@ -1194,6 +1210,14 @@ private struct FeedReelCard: View {
                     .buttonStyle(Pressable())
                 }
             }
+            .disabled(isSending)
+        } else if let option = post.selectedOption {
+            Label("You chose \(option.label)", systemImage: "checkmark.circle.fill")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(isCinema ? Color.white : Color.primary)
+                .padding(.horizontal, 11).padding(.vertical, 8)
+                .background(isCinema ? Color.black.opacity(0.64) : Color.primary.opacity(0.055),
+                            in: RoundedRectangle(cornerRadius: 11))
         }
     }
 
@@ -1322,14 +1346,11 @@ private struct FeedReelCard: View {
             if !bodyText.isEmpty {
                 if expanded || !hasMedia {
                     FeedMarkdownView(text: bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
+                        .equatable()
                         .textSelection(.enabled)
                 } else {
-                    Text(FeedMarkdown.compactPreview(bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
-                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
-                        .lineSpacing(2)
-                        .shadow(color: isCinema ? .black.opacity(0.72) : .clear, radius: 2, y: 1)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FeedCaption(text: bodyText, onDark: isCinema)
+                        .equatable()
                         .onTapGesture {
                             withAnimation(Motion.micro) { expanded = true }
                         }
@@ -1695,8 +1716,8 @@ private struct FeedReelCard: View {
     private func replyComposer(inSheet: Bool) -> some View {
         let onDark = !inSheet && isCinema
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canSend = (!trimmed.isEmpty || !currentAttachments.isEmpty) && !copyingImages
-        let defaultResolve = !inSheet && !hasMedia && post.status == "open"
+        let canSend = (!trimmed.isEmpty || !currentAttachments.isEmpty) && !copyingImages && !isSending
+        let answering = !inSheet && post.needsAnswer && post.options.isEmpty && !hasMedia
         let placeholderText: String = {
             if inSheet {
                 if let item = activeMedia {
@@ -1754,11 +1775,10 @@ private struct FeedReelCard: View {
                         }
                         return .handled
                     }
-                    let shouldResolve = defaultResolve || (post.status == "open" && press.modifiers.contains(.command))
-                    sendDraft(resolveNow: shouldResolve)
+                    sendDraft(resolveNow: answering)
                     return .handled
                 }
-                .onSubmit { sendDraft(resolveNow: defaultResolve) }
+                .onSubmit { sendDraft(resolveNow: answering) }
 
             if inSheet {
                 Button(action: pickImages) {
@@ -1774,7 +1794,7 @@ private struct FeedReelCard: View {
                 .help("Attach image (or ⌘V / drag & drop)")
             }
 
-            Button { sendDraft(resolveNow: defaultResolve) } label: {
+            Button { sendDraft(resolveNow: answering) } label: {
                 Group {
                     if copyingImages {
                         ProgressView().controlSize(.mini).tint(onDark ? .white : .primary)
@@ -1793,11 +1813,7 @@ private struct FeedReelCard: View {
             .buttonStyle(.plain)
             .fixedSize()
             .disabled(!canSend)
-            .help(
-                defaultResolve
-                    ? "Send reply to \(post.authorName) and resolve"
-                    : "Send comment to \(post.authorName) (keeps status unchanged)"
-            )
+            .help(answering ? "Send answer to \(post.authorName)" : "Send comment to \(post.authorName)")
         }
         .padding(.leading, inSheet ? 13 : 9).padding(.trailing, 7).padding(.vertical, 5.5)
         .background(
@@ -1808,8 +1824,8 @@ private struct FeedReelCard: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
                     onDark
-                        ? Color.white.opacity(replyFocus.wrappedValue == post.id ? 0.45 : 0.22)
-                        : Color.primary.opacity(replyFocus.wrappedValue == post.id ? 0.28 : 0.12),
+                        ? Color.white.opacity(isReplyFocused ? 0.45 : 0.22)
+                        : Color.primary.opacity(isReplyFocused ? 0.28 : 0.12),
                     lineWidth: 0.85
                 )
         )
@@ -1865,7 +1881,7 @@ private struct FeedReelCard: View {
     private func sendDraft(resolveNow: Bool) {
         let t = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attached = currentAttachments
-        guard (!t.isEmpty || !attached.isEmpty), !copyingImages else { return }
+        guard (!t.isEmpty || !attached.isEmpty), !copyingImages, !isSending else { return }
         let key = activeSlideKey
         let media = activeMedia
         let idx1 = media != nil ? slideIndex + 1 : nil
@@ -1888,6 +1904,7 @@ private struct FeedReelCard: View {
         onReply(t, nil, paths, resolveNow, media, idx1, total) { res in
             copyingImages = false
             guard let res, res.ok else {
+                if paths.isEmpty && (slideDrafts[key] ?? "").isEmpty { slideDrafts[key] = t }
                 showBanner(res?.error ?? "Could not confirm reply. Check the thread before retrying.")
                 return
             }

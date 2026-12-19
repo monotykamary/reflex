@@ -1040,7 +1040,7 @@ export class FeedRuntime {
     return {rev: this.rev, open, urgent}
   }
 
-  userFeedSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean; includeAll?: boolean} = {}) {
+  userFeedSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean; includeAll?: boolean; continuous?: boolean} = {}) {
     const now = this.now()
     const limit = opts.limit ?? 80
     const proj = (opts.project ?? '').toLowerCase()
@@ -1049,6 +1049,7 @@ export class FeedRuntime {
     const openForYou = this.posts
       .filter((p) => p.status === 'open' && !isRead(p) && p.userUrgency !== 'ignore' && (!p.snoozedUntil || p.snoozedUntil <= now) && matchProj(p))
       .sort((a, b) => {
+        if (opts.continuous) return b.updatedAt - a.updatedAt
         const uDiff = (b.userUrgency === 'urgent' ? 1 : 0) - (a.userUrgency === 'urgent' ? 1 : 0)
         if (uDiff !== 0) return uDiff
         if (Math.abs(b.userScore - a.userScore) >= 1500) return b.userScore - a.userScore
@@ -1060,9 +1061,16 @@ export class FeedRuntime {
       ? this.posts.filter(matchProj)
       : this.posts.filter((p) => p.status === 'open' && matchProj(p)).sort((a, b) => b.updatedAt - a.updatedAt)
 
-    const resolved = this.posts
+    const resolved = opts.continuous ? [] : this.posts
       .filter((p) => p.status !== 'open' && matchProj(p))
       .sort((a, b) => (b.resolvedAt ?? b.updatedAt) - (a.resolvedAt ?? a.updatedAt))
+
+    // Keep snoozed posts accessible below unseen posts. Reading
+    // an old post must not promote it above newer history on the next open.
+    const history = this.posts.filter(p => matchProj(p) && (p.status !== 'open' || isRead(p) ||
+      (opts.continuous && p.userUrgency !== 'ignore' && (p.snoozedUntil ?? 0) > now)))
+      .sort((a, b) => opts.continuous ? b.updatedAt - a.updatedAt :
+        (b.resolvedAt ?? b.userSeenAt ?? b.updatedAt) - (a.resolvedAt ?? a.userSeenAt ?? a.updatedAt))
 
     const projects = [...new Set(this.posts.map((p) => p.project).filter(Boolean))].sort()
 
@@ -1073,9 +1081,12 @@ export class FeedRuntime {
       forYou: openForYou.slice(0, limit),
       all: all.slice(0, limit),
       resolved: resolved.slice(0, Math.min(40, limit)),
-      history: this.posts.filter(p => matchProj(p) && (p.status !== 'open' || isRead(p)))
-        .sort((a, b) => (b.resolvedAt ?? b.userSeenAt ?? b.updatedAt) - (a.resolvedAt ?? a.userSeenAt ?? a.updatedAt))
-        .slice(0, limit),
+      history: history.slice(0, limit),
+      // Clients can retain loaded cards outside the window without holding
+      // onto deleted posts or downloading hundreds of duplicate threads.
+      ...(opts.continuous && (openForYou.length > limit || history.length > limit) ? {
+        overflow: {forYou: openForYou.slice(limit).map(p => p.id), history: history.slice(limit).map(p => p.id)},
+      } : {}),
     }
   }
 

@@ -177,3 +177,45 @@ func exercise() {
     print("Reel pager passed initial layout, rapid reversals and last-page jump")
 }
 MainActor.assumeIsolated { exercise() }
+
+func checkAnswerContinuity() throws {
+    let data = Data(#"""
+    {"ok":true,"post":{"id":"q","seq":1,"at":1,"updatedAt":2,"source":"agent","kind":"question",
+      "status":"resolved","authorPane":"","authorName":"Demo","authorKind":"demo","cwd":"","project":"",
+      "machine":"","title":"Choose","body":"","mentions":[],"tags":[],"userScore":0,"userUrgency":"","userReason":"",
+      "media":[{"path":"a","displayPath":"a","kind":"image","machine":"","mime":"image/png"},
+               {"path":"b","displayPath":"b","kind":"video","machine":"","mime":"video/mp4"}],
+      "options":[{"key":"1","label":"A"},{"key":"2","label":"B"}],
+      "replies":[{"id":"r","at":2,"author":"user","authorLabel":"You","body":"B","choiceKey":"2","via":"ui"},
+                 {"id":"c","at":3,"author":"user","authorLabel":"You","body":"Comment","via":"ui"}]}}
+    """#.utf8)
+    let response = try JSONDecoder().decode(FeedReplyResponse.self, from: data)
+    var question = response.post!
+    question.status = "open"
+    question.replies = []
+    var first = question
+    first.id = "first"
+    var snapshot = FeedSnapshotResponse.empty
+    snapshot.forYou = [first, question]
+    snapshot.confirm(nil, for: "q")
+    precondition(snapshot.forYou[1].needsAnswer)
+    snapshot.confirm(response, for: "q")
+    let confirmed = snapshot.forYou[1]
+    precondition(!confirmed.needsAnswer && confirmed.selectedOption?.label == "B")
+    precondition(confirmed.visualMedia == question.visualMedia)
+    let order = snapshot.forYou.map(\.id)
+    precondition(order == ["first", "q"])
+    snapshot.forYou = [first]
+    snapshot.history = [question]
+    snapshot.confirm(response, for: "q")
+    var next = FeedSnapshotResponse.empty
+    next.overflow = .init(forYou: [], history: ["q"])
+    next.retainLoaded(from: snapshot)
+    precondition(next.history == [confirmed] && next.forYou.isEmpty)
+    precondition(stableReels(snapshot.forYou, history: snapshot.history, order: order) == [first, confirmed])
+}
+try checkAnswerContinuity()
+
+// Unrelated agent wire types in Models.swift reference app-only services.
+enum Profiles { static func spec(_ kind: String, _ profile: String?) -> String { kind } }
+enum Machines { static func machine(of pane: String) -> String { "" } }

@@ -248,6 +248,16 @@ struct FeedPostInfo: Codable, Hashable, Identifiable {
     var userUrgency: String
     var userReason: String
 
+    var needsAnswer: Bool {
+        status == "open" && (!options.isEmpty || ["decision", "question", "blocker"].contains(kind))
+    }
+
+    var selectedOption: FeedOptionInfo? {
+        guard status == "resolved",
+              let key = replies.last(where: { $0.author == "user" && $0.choiceKey != nil })?.choiceKey else { return nil }
+        return options.first { $0.key == key }
+    }
+
     var visualMedia: [FeedMediaInfo] { media.filter { $0.kind == "image" || $0.kind == "video" || $0.kind == "audio" } }
     var fileAttachments: [FeedMediaInfo] { media.filter { $0.kind == "file" } }
 }
@@ -266,6 +276,7 @@ struct FeedOpenResponse: Codable {
 }
 
 struct FeedReplyResponse: Codable {
+    var post: FeedPostInfo?
     var ok: Bool
     var delivered: Bool?
     var resumed: Bool?
@@ -282,6 +293,30 @@ struct FeedSnapshotResponse: Codable, Equatable {
     var prefs: FeedPrefsInfo?
     var forYou: [FeedPostInfo]
     var history: [FeedPostInfo]
+
+    struct Overflow: Codable, Equatable {
+        var forYou: [String]
+        var history: [String]
+    }
+    var overflow: Overflow?
+
+    mutating func retainLoaded(from previous: Self) {
+        guard let overflow else { return }
+        let loaded = Dictionary((previous.forYou + previous.history).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        forYou += overflow.forYou.compactMap { loaded[$0] }
+        history += overflow.history.compactMap { loaded[$0] }
+    }
+
+    // Only snapshots own feed membership. Update the existing card while
+    // waiting for the next snapshot, even when it was answered from history.
+    mutating func confirm(_ result: FeedReplyResponse?, for id: String) {
+        guard let result, result.ok, let post = result.post, post.id == id else { return }
+        if let i = forYou.firstIndex(where: { $0.id == id }), forYou[i].updatedAt <= post.updatedAt {
+            forYou[i] = post
+        } else if let i = history.firstIndex(where: { $0.id == id }), history[i].updatedAt <= post.updatedAt {
+            history[i] = post
+        }
+    }
 
     static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, forYou: [], history: [])
 }

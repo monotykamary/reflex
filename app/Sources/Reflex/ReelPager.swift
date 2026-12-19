@@ -81,11 +81,11 @@ struct ReelPostContent<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let post = content().fixedSize(horizontal: false, vertical: true)
         ViewThatFits(in: .vertical) {
-            content().fixedSize(horizontal: false, vertical: true)
+            post
             ScrollView {
-                content()
-                    .fixedSize(horizontal: false, vertical: true)
+                post
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 8)
             }

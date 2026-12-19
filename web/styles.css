@@ -4183,7 +4183,7 @@ html.feed-mode #feedTop {
   color: var(--ink);
   box-shadow: var(--shadow);
 }
-.reel.adaptive .reel-opt:hover {
+.reel.adaptive button.reel-opt:hover {
   background: var(--raise);
 }
 .reel.adaptive .reel-opt .key {
@@ -5102,7 +5102,7 @@ html.feed-mode #feedTop {
   font-weight: 600;
 }
 
-.reel-opt:hover {
+button.reel-opt:hover {
   background: rgba(24, 24, 34, 0.82);
 }
 
