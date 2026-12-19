@@ -862,6 +862,8 @@ private struct FeedReelCard: View, Equatable {
                                 }
                             } else if isReplyFocused {
                                 replyFocus.wrappedValue = nil
+                            } else if isActive && activeIsImageStory {
+                                mediaCtrl.togglePlay(imageStory: true)
                             }
                         }
                     if showComments {

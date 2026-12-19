@@ -3128,9 +3128,9 @@ html.feed-mode #feedTop {
 
 .feed-img {
   dynamic-range-limit: no-limit;
-  cursor: zoom-in;
 }
 
+.feed-slide:not(:only-child) .feed-img,
 .feed-video {
   cursor: pointer;
 }

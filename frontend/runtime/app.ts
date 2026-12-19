@@ -3736,33 +3736,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       img.addEventListener('load', syncFit)
       if (img.complete) syncFit()
-      // Direct 2-finger pinch on a screenshot in the feed hands off smoothly into the zoomable lightbox.
-      img.addEventListener(
-        'touchstart',
-        (e) => {
-          if (e.touches?.length === 2 && img.dataset.lightboxSrc) {
-            e.preventDefault()
-            img._handoffPinch = true
-            openMediaLightbox(img.dataset.lightboxSrc, img.dataset.lightboxCap || '')
-            beginLightboxPinch(e.touches[0], e.touches[1])
-          }
-        },
-        {passive: false},
-      )
-      img.addEventListener(
-        'touchmove',
-        (e) => {
-          if (img._handoffPinch) handleLightboxTouchMove(e)
-        },
-        {passive: false},
-      )
-      const endHandoff = (e) => {
-        if (!img._handoffPinch) return
-        handleLightboxTouchEnd(e)
-        if (!e.touches || e.touches.length === 0) img._handoffPinch = false
-      }
-      img.addEventListener('touchend', endHandoff)
-      img.addEventListener('touchcancel', endHandoff)
+      img.addEventListener('click', () => {
+        if (reel === activeFeedReel() && hasImageTimer(reel)) toggleFeedPlayback()
+      })
     }
     for (const vid of reel.querySelectorAll('video.feed-video')) {
       if (vid._boundVid) continue

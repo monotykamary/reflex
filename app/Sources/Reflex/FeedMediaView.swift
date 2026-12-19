@@ -1005,13 +1005,6 @@ private struct ReelImageCanvas: View {
                     )
                     .clipped()
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        Task {
-                            if let url = await MediaCache.shared.resolvePlayableURL(media) {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
                 } else if failed {
                     VStack(spacing: 8) {
                         Image(systemName: "photo.badge.exclamationmark")

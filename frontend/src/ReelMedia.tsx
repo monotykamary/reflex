@@ -69,8 +69,6 @@ export const ReelMedia = memo(function ReelMedia({postId, media}: {postId: strin
                 decoding="async"
                 src={slide.src}
                 alt={slide.label}
-                data-lightbox-src={slide.src}
-                data-lightbox-cap={slide.caption}
               />
             )}
           </div>
