@@ -307,15 +307,17 @@ struct InboxView: View {
 
     // MARK: Floating Adaptive Header & Empty Stage
 
+    private func scrollToTop() {
+        arrivals.removeAll()
+        activeReelId = reels.first?.id
+    }
+
     private var floatingHeader: some View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
             if !hideChrome, !arrivals.isEmpty, currentIndex > 0 {
-                Button {
-                    arrivals.removeAll()
-                    activeReelId = reels.first?.id
-                } label: {
+                Button(action: scrollToTop) {
                     Label(arrivals.count == 1 ? "New post" : "\(arrivals.count) new posts", systemImage: "arrow.up")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white)
@@ -341,6 +343,11 @@ struct InboxView: View {
 
             if ready && reels.count > 1 {
                 HStack(spacing: 3) {
+                    if currentIndex > 0 && !hideChrome {
+                        headerMiniBtn("arrow.up.to.line", enabled: true, action: scrollToTop)
+                            .accessibilityLabel("Scroll to top")
+                            .help("Scroll to top")
+                    }
                     Text("\(currentIndex + 1)/\(reels.count)")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()

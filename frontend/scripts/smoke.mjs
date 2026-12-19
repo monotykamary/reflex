@@ -196,6 +196,7 @@ try {
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
   const latest = page.locator('[data-feed-new]')
+  const toTop = page.getByRole('button', {name: 'Scroll to top'})
   assert.equal(await latest.isVisible(), false)
   assert.equal(await page.locator('.reel').count(), 1)
   state.inbox = []
@@ -252,6 +253,7 @@ try {
       id,
     )
   await active('first')
+  assert.equal(await toTop.isVisible(), false)
   await page.evaluate(() => {
     window.oldVideo = document.querySelector('video')
     const track = document.querySelector('#feedTrack')
@@ -260,6 +262,7 @@ try {
   })
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
   assert.equal(await latest.isVisible(), false)
+  await toTop.waitFor()
   await page.locator('[data-audio-toggle]').click()
   await active('second')
   await page.evaluate(() => {
@@ -289,6 +292,7 @@ try {
   assert.equal(await latest.textContent(), '↑ New post')
   await page.locator('[data-toggle-hud]').click()
   await latest.waitFor({state: 'hidden'})
+  assert.equal(await toTop.isVisible(), false)
   await page.locator('[data-toggle-hud]').click()
   await latest.click()
   await active('third')
@@ -431,6 +435,10 @@ try {
   assert.equal(await latest.isVisible(), false)
   assert.ok(await page.evaluate(() => window.playing.has(window.answerVideo)))
   await active('third')
+  await toTop.click()
+  await active('newer')
+  await page.waitForFunction(() => document.querySelector('#feedTrack').scrollTop === 0)
+  assert.equal(await toTop.isVisible(), false)
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
   await tab('desktops').click()

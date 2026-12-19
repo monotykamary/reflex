@@ -2854,8 +2854,13 @@ html.feed-mode #feedTop {
   background: #1362cf;
   color: white;
   box-shadow: 0 2px 8px #0002;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.reel-new[hidden], .feed-stage.hud-hidden .reel-new { display: none; }
+.feed-stage.hud-hidden .reel-new,
+.feed-stage.hud-hidden [data-feed-top],
+.feed-stage.comments-open [data-feed-top] { display: none; }
 
 .reel-pos {
   height: 34px;

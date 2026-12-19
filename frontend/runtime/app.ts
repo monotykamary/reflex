@@ -2512,6 +2512,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     send: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     play: `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.14v13.72a1 1 0 0 0 1.53.85l10.67-6.86a1 1 0 0 0 0-1.7L9.03 4.29A1 1 0 0 0 7.5 5.14z"/></svg>`,
     pause: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>`,
+    toTop: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14M12 21V8m-6 6 6-6 6 6"/></svg>`,
     chevL: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
     chevR: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`,
     chevUp: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
@@ -3015,6 +3016,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       <button type="button" class="reel-new" data-feed-new hidden></button>
     </div>
     <div class="reel-top-actions">
+      <button type="button" class="reel-top-btn" data-feed-top aria-label="Scroll to top" title="Scroll to top"${position <= 1 ? ' hidden' : ''}>${REEL_ICONS.toTop}</button>
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
       ${
         totalReels > 0
@@ -3784,6 +3786,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const item = renderedReels.get(reels[index]?.dataset.reelId || '')
     stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
     syncNewPosts(stage)
+    const top = stage?.querySelector?.<HTMLButtonElement>('[data-feed-top]')
+    if (top) top.hidden = index === 0
     const pos = stage?.querySelector?.('#feedPos')
     if (pos && reels.length) pos.textContent = `${index + 1}/${reels.length}`
   }
@@ -5893,7 +5897,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
-    if (target.closest('[data-feed-new]')) {
+    if (target.closest('[data-feed-new], [data-feed-top]')) {
       const id = renderedReels.keys().next().value
       const track = $('shell')?.querySelector<HTMLElement>('#feedTrack')
       if (!track || !id || isActiveFeedVideoFullscreen()) return
