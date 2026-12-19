@@ -324,6 +324,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let feedLoading = false
   let lastFeedRev = -1
   let feedDrafts = {}
+  const draftTimes = new Map<string, import('../src/comment-time.generated').State>()
+  function draftEvent(key: string, event: import('../src/comment-time.generated').Input['event'], cursor = 0) {
+    const next = ui.commentTime.step({}, draftTimes.get(key) ?? ui.commentTime.init(), {event, cursor})
+    if (next.pinned) draftTimes.set(key, next)
+    else draftTimes.delete(key)
+    return next
+  }
   let feedAttachments = {} // draftKey -> Array<{path, url, name}>
   let feedSending = new Set()
   let feedOpening = new Set()
@@ -1028,9 +1035,40 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return `${postId}::${slideIdx}`
   }
 
+  function activePlayer(reel?: HTMLElement) {
+    reel ??= $('shell')?.querySelector?.<HTMLElement>(`.reel[data-reel-id="${CSS.escape(feedActiveReelId)}"]`)
+    if (!reel || reel.dataset.reelId !== feedActiveReelId) return
+    const idx = feedCarouselIdx.get(reel.dataset.postId) || 0
+    return reel.querySelectorAll?.<HTMLElement>('.feed-slide')?.[idx]?.querySelector?.<HTMLMediaElement>('video, audio')
+  }
+
+  function pauseForComment(media: HTMLMediaElement) {
+    media._userPaused = true
+    media.pause()
+  }
+
+  function updateCommentTime(id: string, media: HTMLMediaElement, event: 'focus' | 'scrub', seconds: number) {
+    if (id !== feedActiveReelId || !Number.isFinite(seconds)) return
+    const key = feedDraftKey(id, feedCarouselIdx.get(id) || 0)
+    const next = draftEvent(key, event, Math.max(0, Math.round(seconds * 1000)))
+    if (next.pause && (!media.paused || !media._userPaused)) pauseForComment(media)
+    if (next.seek) media.currentTime = next.ms / 1000
+    if (!next.pinned) return
+    for (const stamp of media.closest('.reel')?.querySelectorAll<HTMLElement>('[data-draft-time]') || []) {
+      stamp.textContent = fmtMediaTime(next.ms / 1000)
+      stamp.hidden = false
+    }
+  }
+
+  function beginComment(id: string) {
+    const media = activePlayer()
+    if (media) updateCommentTime(id, media, 'focus', media.currentTime)
+  }
+
   async function attachImagesToFeedReply(postId: string, files: ArrayLike<File>) {
     const imgs = Array.from(files || []).filter((f) => f && (!f.type || f.type.startsWith('image/')))
     if (!postId || !imgs.length) return
+    beginComment(postId)
     const slideIdx = feedCarouselIdx.get(postId) || 0
     const key = feedDraftKey(postId, slideIdx)
     const cur = Array.isArray(feedAttachments[key]) ? feedAttachments[key] : []
@@ -1156,6 +1194,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         images: imagePaths.length > 0 ? imagePaths : undefined,
         mediaPath: mediaPath || undefined,
         mediaDisplayPath: mediaDisplayPath || undefined,
+        mediaTimeMs: activeSlide && ['video', 'audio'].includes(activeSlide.kind) ? draftTimes.get(dKey)?.ms : undefined,
         mediaIndex: mediaIndex || undefined,
         mediaCount: mediaCount || undefined,
         author: 'user',
@@ -1165,6 +1204,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (res?.ok && current && res.post?.id === postId && (current.updatedAt ?? 0) <= res.post.updatedAt) {
         Object.assign(current, res.post)
       }
+      if (!choiceKey) draftEvent(dKey, res?.ok ? 'sent' : 'failed')
       if (res?.ok && !choiceKey) {
         delete feedDrafts[dKey]
         delete feedDrafts[postId]
@@ -2569,6 +2609,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         r.authorLabel || r.author,
         r.body || r.text,
         r.choiceKey,
+        r.mediaTimeMs,
         r.mediaIndex || 0,
         r.mediaDisplayPath || '',
         (r.images || []).join(','),
@@ -2615,6 +2656,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function formatReplyStoryRef(r) {
     const bits = []
+    if (Number.isFinite(r.mediaTimeMs)) bits.push(fmtMediaTime(r.mediaTimeMs / 1000))
     if (r.mediaIndex) bits.push(r.mediaCount ? `${r.mediaIndex}/${r.mediaCount}` : `#${r.mediaIndex}`)
     if (r.mediaDisplayPath) bits.push(leaf(r.mediaDisplayPath))
     return bits.join(' · ')
@@ -2788,10 +2830,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const sheetPlaceholder = activeSlide
       ? `Add a comment on ${visuals.length > 1 ? `${savedIdx + 1}/${visuals.length} · ` : ''}${leaf(activeSlide.displayPath || activeSlide.label || activeSlide.path)}…`
       : `Add a comment for ${authorName}…`
+    const ms = draftTimes.get(dKey)?.ms
+    const stamp = `<span class="reel-draft-time" data-draft-time${ms == null ? ' hidden' : ''}>${ms == null ? '' : fmtMediaTime(ms / 1000)}</span>`
     const composerHtml = `<form class="reel-reply-form" data-feed-reply-form="${esc(post.id)}">
           <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
           <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
-          <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
+          ${stamp}<input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(placeholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
           <button type="submit" class="reel-reply-send" title="${needsFeedAnswer(post) && !options.length && !hasVisuals ? 'Send answer' : 'Send comment'}" aria-label="Send reply"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
         </form>`
 
@@ -2839,7 +2883,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
                           ${isAuthor ? '<span class="ig-comment-badge">Author</span>' : ''}
                           ${
                             refLbl
-                              ? `<button type="button" class="feed-reply-ref"${refIdx >= 0 ? ` data-jump-slide="${refIdx}"` : ''} title="${esc(r.mediaPath || refLbl)}">${esc(refLbl)}</button>`
+                              ? `<button type="button" class="feed-reply-ref"${Number.isFinite(r.mediaTimeMs) ? ` data-jump-ms="${r.mediaTimeMs}"` : ''}${refIdx >= 0 ? ` data-jump-slide="${refIdx}"` : ''} title="${esc(r.mediaPath || refLbl)}">${esc(refLbl)}</button>`
                               : ''
                           }
                         </div>
@@ -2858,7 +2902,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
               <span class="ig-av user">Y</span>
               <form class="reel-reply-form sheet-form" data-feed-reply-form="${esc(post.id)}">
                 <input type="file" class="reel-reply-file" data-feed-file="${esc(post.id)}" accept="image/*" multiple hidden>
-                <input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(sheetPlaceholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
+                ${stamp}<input type="text" class="reel-reply-input" data-feed-draft="${esc(post.id)}" data-author-name="${esc(authorName)}" value="${esc(draftVal)}" placeholder="${esc(sheetPlaceholder)}" autocomplete="off"${isSending ? ' disabled' : ''}>
                 <button type="button" class="reel-reply-attach" data-feed-attach="${esc(post.id)}" title="Attach image (or paste / drop)" aria-label="Attach image"${isSending ? ' disabled' : ''}>${REEL_ICONS.imageAdd}</button>
                 <button type="submit" class="reel-reply-send" title="Send comment" aria-label="Send comment"${isSending ? ' disabled' : ''}>${isSending ? '…' : REEL_ICONS.send}</button>
               </form>
@@ -3018,6 +3062,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     <div class="reel-top-actions">
       <button type="button" class="reel-top-btn" data-feed-top aria-label="Scroll to top" title="Scroll to top"${position <= 1 ? ' hidden' : ''}>${REEL_ICONS.toTop}</button>
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
+      <button type="button" class="reel-top-btn" data-feed-play hidden></button>
       ${
         totalReels > 0
           ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
@@ -3408,11 +3453,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (activeSlide.dataset.slideKind !== 'image') return
 
     const durationMs = 5500
-    let elapsed = 0
-    updateStoryBar(activeReel, idx, 0)
+    // A metadata refresh while typing must not rewind a paused screenshot.
+    let elapsed = Number(activeSlide.dataset.elapsedMs || 0)
+    updateStoryBar(activeReel, idx, elapsed / durationMs)
     feedStoryTimer = setInterval(() => {
       if (isStoryAutoplayPaused(activeReel)) return
       elapsed += 50
+      activeSlide.dataset.elapsedMs = String(elapsed >= durationMs ? 0 : elapsed)
       if (elapsed >= durationMs) {
         clearInterval(feedStoryTimer)
         feedStoryTimer = null
@@ -3438,6 +3485,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (slideChanged && prevSlideIdx >= 0) saveFeedPosition()
     }
     const active = slides[clamped]
+    if (slideChanged && prevSlideIdx >= 0 && active?.dataset) delete active.dataset.elapsedMs
     const kind = active?.dataset?.slideKind || 'image'
     const label = active?.dataset?.slideLabel || ''
     const isCinema = kind === 'image' || kind === 'video'
@@ -3468,6 +3516,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     const filesEl = reel.querySelector?.('[data-reel-files]')
     if (filesEl) syncReelFades(filesEl)
+    if (slideChanged) {
+      const ms = draftTimes.get(feedDraftKey(postId, clamped))?.ms
+      for (const stamp of reel.querySelectorAll?.('[data-draft-time]') || []) {
+        stamp.hidden = ms == null
+        stamp.textContent = ms == null ? '' : fmtMediaTime(ms / 1000)
+      }
+    }
     const draftInps = reel.querySelectorAll?.('[data-feed-draft]') || []
     for (const draftInp of draftInps) {
       const authorName = draftInp.dataset?.authorName || postObj?.authorName || 'Agent'
@@ -3476,7 +3531,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       draftInp.placeholder = inSheet
         ? `Add a comment on ${slides.length > 1 ? `${clamped + 1}/${slides.length} · ` : ''}${leaf(slideObj.displayPath || slideObj.label || slideObj.path)}…`
         : storyPlaceholderForSlide(authorName, slideObj, clamped, slides.length)
-      if (document.activeElement !== draftInp) {
+      if (slideChanged || document.activeElement !== draftInp) {
         draftInp.value = feedDrafts[feedDraftKey(postId, clamped)] ?? ''
       }
     }
@@ -3541,6 +3596,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (vtime) vtime.textContent = '0:00 / --:--'
     }
     if (isReelActive) {
+      if (slideChanged && document.activeElement?.closest?.('[data-feed-reply-form]')) beginComment(postId)
+      syncPlayControl(reel)
       const track = $('shell')?.querySelector?.('#feedTrack')
       if (track) startStoryTimerForActiveReel(track)
     }
@@ -3578,6 +3635,19 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const carousel = reel.querySelector('[data-feed-carousel]')
     if (carousel && !carousel._boundCarousel) {
       carousel._boundCarousel = true
+      // Pointer down precedes the browser's automatic blur. Consume the
+      // matching tap so dismissing the keyboard can't play or expand media.
+      let dismissDraft = false
+      carousel.addEventListener('pointerdown', () => {
+        dismissDraft = Boolean(document.activeElement?.closest?.('[data-feed-reply-form]'))
+      }, true)
+      carousel.addEventListener('pointercancel', () => { dismissDraft = false })
+      carousel.addEventListener('click', (event) => {
+        if (!dismissDraft) return
+        dismissDraft = false
+        event.stopPropagation()
+        if (document.activeElement?.closest?.('[data-feed-reply-form]')) (document.activeElement as HTMLElement).blur()
+      }, true)
       const postId = carousel.dataset.feedCarousel || ''
       const saved = feedCarouselIdx.get(postId) || 0
       if (saved > 0) {
@@ -3657,9 +3727,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       vid._boundVid = true
       vid.muted = feedMuted
       const slide = vid.closest?.('.feed-slide')
-      const syncPlayBadge = () => {
-        if (slide) slide.classList.toggle('paused', Boolean(vid.paused))
-      }
+      const syncVideoUi = () => syncPlayControl(reel)
       const syncVidFit = () => {
         if (vid.videoWidth > 0 && vid.videoHeight > 0) {
           vid.classList.toggle('portrait-fill', vid.videoHeight > vid.videoWidth * 1.05)
@@ -3668,9 +3736,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       vid.addEventListener('loadedmetadata', syncVidFit)
       vid.addEventListener('play', () => {
-        if (playback.accept(vid)) syncPlayBadge()
+        if (playback.accept(vid)) syncVideoUi()
       })
-      vid.addEventListener('pause', syncPlayBadge)
+      vid.addEventListener('pause', syncVideoUi)
       vid.addEventListener('webkitbeginfullscreen', () => {
         // WebKit can deliver the old player's event after the feed has closed.
         if (!feedMounted || activeTab !== 'feed' || vid.isConnected === false) return
@@ -3703,12 +3771,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           ;(document.activeElement as HTMLElement).blur?.()
           return
         }
-        vid._userPaused = !vid.paused
-        if (vid.paused) playback.play(vid)
-        else vid.pause?.()
+        togglePlayer(vid)
       })
       if (vid.videoWidth > 0) syncVidFit()
-      syncPlayBadge()
+      syncVideoUi()
     }
     for (const aud of reel.querySelectorAll('audio.feed-audio')) {
       if (aud._boundAud) continue
@@ -3716,7 +3782,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const slide = aud.closest?.('.feed-slide')
       const timeEl = slide?.querySelector?.('[data-audio-time]')
       const syncAudioUi = () => {
-        if (slide) slide.classList.toggle('playing', !aud.paused)
+        syncPlayControl(reel)
         if (timeEl) timeEl.textContent = `${fmtMediaTime(aud.currentTime || 0)} / ${fmtMediaTime(aud.duration)}`
       }
       aud.addEventListener('loadedmetadata', () => {
@@ -3769,7 +3835,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         const vtime = reel.querySelector?.('[data-reel-vtime]')
         if (fill) fill.style.width = `${pct}%`
         if (med && med.duration && Number.isFinite(med.duration)) {
-          med.currentTime = (pct / 100) * med.duration
+          const seconds = (Number(seek.value) / 1000) * med.duration
+          updateCommentTime(reel.dataset.postId, med, 'scrub', seconds)
+          med.currentTime = seconds
           if (vtime) vtime.textContent = `${fmtMediaTime(med.currentTime)} / ${fmtMediaTime(med.duration)}`
         }
       })
@@ -3780,12 +3848,38 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return (item?.media.slides.length ?? 0) > 1
   }
 
+  function syncPlayControl(reel: HTMLElement) {
+    if (!reel || reel.dataset?.reelId !== feedActiveReelId) return
+    const button = $('shell')?.querySelector?.<HTMLButtonElement>('[data-feed-play]')
+    if (!button) return
+    const media = activePlayer(reel)
+    button.hidden = !media
+    if (!media) return
+    const action = media.paused ? 'Play' : 'Pause'
+    if (button.getAttribute('aria-label') === action) return
+    button.setAttribute('aria-label', action)
+    button.title = action + ' (Space)'
+    button.innerHTML = media.paused ? REEL_ICONS.play : REEL_ICONS.pause
+  }
+
+  function togglePlayer(media: HTMLMediaElement) {
+    media._userPaused = !media.paused
+    if (!media.paused) return media.pause()
+    if (media.tagName === 'AUDIO') {
+      feedMuted = false
+      media.muted = false
+      syncFeedMuteUi()
+    }
+    playback.play(media)
+  }
+
   function syncFeedHeader(track: Element, reels: HTMLElement[]) {
     const stage = track.parentElement
     const index = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
     const item = renderedReels.get(reels[index]?.dataset.reelId || '')
     stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
     syncNewPosts(stage)
+    syncPlayControl(reels[index])
     const top = stage?.querySelector?.<HTMLButtonElement>('[data-feed-top]')
     if (top) top.hidden = index === 0
     const pos = stage?.querySelector?.('#feedPos')
@@ -4003,6 +4097,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         const track = $('shell').querySelector<HTMLElement>('#feedTrack')
         if (!track) return
         syncNewPosts(track.parentElement)
+        syncPlayControl(track.querySelectorAll<HTMLElement>('.reel')[position])
         if (!reels.length) {
           playback.release()
           feedObserver?.disconnect()
@@ -5597,6 +5692,21 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     applyLightboxTransform(false)
   })
 
+  document.addEventListener('focusout', (e) => {
+    const input = e.target as HTMLInputElement
+    const pid = input?.dataset?.feedDraft
+    if (!pid) return
+    const key = feedDraftKey(pid, feedCarouselIdx.get(pid) || 0)
+    const keep = input.value || feedAttachments[key]?.length || feedDrafts[key]
+    if (draftEvent(key, keep ? 'leave' : 'empty').pinned) return
+    for (const el of input.closest('.reel')?.querySelectorAll<HTMLElement>('[data-draft-time]') || []) el.hidden = true
+  })
+
+  document.addEventListener('focusin', (e) => {
+    const pid = (e.target as HTMLInputElement)?.dataset?.feedDraft
+    if (pid) beginComment(pid)
+  })
+
   document.addEventListener('input', (e) => {
     if ((e.target as HTMLInputElement)?.id === 'agentSearch') {
       searchQuery = (e.target as HTMLInputElement).value
@@ -5604,6 +5714,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     } else if ((e.target as HTMLInputElement)?.dataset?.feedDraft) {
       const pid = (e.target as HTMLInputElement).dataset.feedDraft
       const sidx = feedCarouselIdx.get(pid) || 0
+      if (!draftTimes.has(feedDraftKey(pid, sidx))) beginComment(pid)
       feedDrafts[feedDraftKey(pid, sidx)] = (e.target as HTMLInputElement).value
     }
   })
@@ -5777,30 +5888,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         return
       }
       if (e.key === ' ') {
-        const track = $('shell')?.querySelector?.<HTMLElement>('#feedTrack')
-        const activeReel =
-          track?.querySelector?.<HTMLElement>(
-            `.reel[data-reel-id="${CSS.escape ? CSS.escape(feedActiveReelId) : feedActiveReelId}"]`,
-          ) || track?.querySelector?.<HTMLElement>('.reel')
-        const postId = activeReel?.dataset?.postId || ''
-        const idx = feedCarouselIdx.get(postId) || 0
-        const med = activeReel
-          ?.querySelectorAll?.<HTMLElement>('.feed-slide')
-          ?.[idx]?.querySelector?.<HTMLMediaElement>('video, audio')
-        if (med) {
+        const media = activePlayer()
+        if (media) {
           e.preventDefault()
-          if (med.paused) {
-            med._userPaused = false
-            if (med.tagName === 'AUDIO') {
-              feedMuted = false
-              med.muted = false
-              syncFeedMuteUi()
-            }
-            playback.play(med)
-          } else {
-            med._userPaused = true
-            med.pause?.()
-          }
+          togglePlayer(media)
           return
         }
       }
@@ -5894,7 +5985,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (car && car.clientWidth > 0) {
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
       }
+      const seconds = Number(fJump.dataset.jumpMs) / 1000
+      const media = reel?.querySelectorAll<HTMLElement>('.feed-slide')[next]?.querySelector<HTMLMediaElement>('video, audio')
+      if (media && Number.isFinite(seconds)) pauseForComment(media)
       if (reel) syncReelActiveSlideUi(reel, next)
+      if (media && Number.isFinite(seconds)) media.currentTime = seconds
       return
     }
     if (target.closest('[data-feed-new], [data-feed-top]')) {
@@ -5924,20 +6019,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (reel) syncReelActiveSlideUi(reel, next)
       return
     }
-    const fAud = target.closest<HTMLElement>('[data-audio-toggle]')
-    if (fAud) {
-      const slide = fAud.closest?.<HTMLElement>('.feed-slide')
-      const aud = slide?.querySelector?.<HTMLMediaElement>('audio.feed-audio')
-      if (aud) {
-        if (aud.paused) {
-          feedMuted = false
-          aud.muted = false
-          playback.play(aud)
-          syncFeedMuteUi()
-        } else {
-          aud.pause?.()
-        }
-      }
+    if (target.closest('[data-feed-play]')) {
+      const media = activePlayer()
+      if (media) togglePlayer(media)
       return
     }
     const fMute = target.closest<HTMLElement>('[data-reel-mute]')

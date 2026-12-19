@@ -90,8 +90,10 @@ afterEach(() => {
 const {renderHeadless} = require('../../frontend/tests/headless.tsx')
 function withControllerViews(code: string,ctx:any) {
   ctx.renderHeadless=renderHeadless
+  ctx.commentTime = require('../../frontend/src/comment-time.generated.ts')
   return code + `
 startReflex({
+    commentTime,
     navigation(snapshot) { window.navigationSnapshot = snapshot },
     toast(message) {window.lastNotification=message},
     setList(el,markup){el.innerHTML=markup},

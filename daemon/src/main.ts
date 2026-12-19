@@ -1920,6 +1920,7 @@ export class Daemon {
           mediaPath: typeof parsed.mediaPath === 'string' && parsed.mediaPath.trim() ? parsed.mediaPath.trim() : undefined,
           mediaDisplayPath:
             typeof parsed.mediaDisplayPath === 'string' && parsed.mediaDisplayPath.trim() ? parsed.mediaDisplayPath.trim() : undefined,
+          mediaTimeMs: typeof parsed.mediaTimeMs === 'number' ? parsed.mediaTimeMs : undefined,
           mediaIndex: typeof parsed.mediaIndex === 'number' && Number.isFinite(parsed.mediaIndex) ? Math.floor(parsed.mediaIndex) : undefined,
           mediaCount: typeof parsed.mediaCount === 'number' && Number.isFinite(parsed.mediaCount) ? Math.floor(parsed.mediaCount) : undefined,
           via: 'ui',

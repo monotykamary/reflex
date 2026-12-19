@@ -67,6 +67,7 @@ export type FeedReply = {
   mediaDisplayPath?: string
   mediaIndex?: number
   mediaCount?: number
+  mediaTimeMs?: number
   via: 'ui' | 'cli' | 'terminal' | 'agent'
   delivered?: boolean
   deliveredTo?: string[]
@@ -965,6 +966,7 @@ export class FeedRuntime {
           mediaDisplayPath,
           mediaIndex,
           mediaCount,
+          mediaTimeMs: typeof req.mediaTimeMs === 'number' ? req.mediaTimeMs : undefined,
           via: author === 'user' ? 'cli' : 'agent',
         })
         return res.ok
@@ -1477,13 +1479,14 @@ export class FeedRuntime {
       ? ` slide="${reply.mediaIndex}${reply.mediaCount ? `/${reply.mediaCount}` : ''}"`
       : ''
     const mediaAttr = reply.mediaDisplayPath ? ` media="${reply.mediaDisplayPath.replace(/"/g, "'")}"` : ''
+    const timeAttr = reply.mediaTimeMs == null ? '' : ` time_ms="${reply.mediaTimeMs}"`
     const pathAttr = reply.mediaPath ? ` path="${reply.mediaPath.replace(/"/g, "'")}"` : ''
     const imgs = Array.isArray(reply.images) ? reply.images : []
     const imgSuffix =
       imgs.length > 0
         ? (reply.body || choicePrefix ? ' ' : '') + imgs.map((p) => `[image: ${p}]`).join(' ')
         : ''
-    return `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${fromAttr}${slideAttr}${mediaAttr}${pathAttr}>${choicePrefix}${reply.body}${imgSuffix}</reflex-feed>`
+    return `<reflex-feed reply to="${post.id}" title="${post.title.replace(/"/g, "'")}"${fromAttr}${slideAttr}${mediaAttr}${pathAttr}${timeAttr}>${choicePrefix}${reply.body}${imgSuffix}</reflex-feed>`
   }
 
   private async runCoalescedResumeForTarget(
@@ -1815,6 +1818,7 @@ export class FeedRuntime {
       mediaDisplayPath?: string
       mediaIndex?: number
       mediaCount?: number
+      mediaTimeMs?: number
       via: FeedReply['via']
     },
   ): Promise<{ok: true; post: FeedPost; delivered: boolean; resumed: boolean; queued?: boolean; pane?: string} | {ok: false; error: string}> {
@@ -1841,6 +1845,7 @@ export class FeedRuntime {
     const visuals = post.media.filter((m) => m.kind === 'image' || m.kind === 'video' || m.kind === 'audio')
     let mediaPath = params.mediaPath?.trim() || ''
     let mediaDisplayPath = params.mediaDisplayPath?.trim() || ''
+    let mediaTimeMs: number | undefined
     let mediaIndex =
       typeof params.mediaIndex === 'number' && Number.isFinite(params.mediaIndex) && params.mediaIndex >= 1
         ? Math.floor(params.mediaIndex)
@@ -1865,6 +1870,10 @@ export class FeedRuntime {
       }
       if (matchedIdx >= 0) {
         const m = visuals[matchedIdx]!
+        const ms = params.mediaTimeMs
+        if ((m.kind === 'audio' || m.kind === 'video') && typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0) {
+          mediaTimeMs = ms
+        }
         if (!mediaPath) mediaPath = m.path
         if (!mediaDisplayPath) mediaDisplayPath = m.displayPath || basename(m.path)
         if (!mediaIndex) mediaIndex = matchedIdx + 1
@@ -1902,6 +1911,7 @@ export class FeedRuntime {
       ...(mediaPath ? {mediaPath} : {}),
       ...(mediaDisplayPath ? {mediaDisplayPath} : {}),
       ...(mediaIndex ? {mediaIndex} : {}),
+      ...(mediaTimeMs !== undefined ? {mediaTimeMs} : {}),
       ...(mediaCount ? {mediaCount} : {}),
       via: params.via,
     }

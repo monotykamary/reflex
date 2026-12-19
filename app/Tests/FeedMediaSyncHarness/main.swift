@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import AVFoundation
 import Foundation
 import Combine
@@ -50,6 +51,42 @@ let media = FeedMediaInfo(
     machine: "",
     mime: "video/mp4"
 )
+
+@MainActor
+func checkScreenshotRange() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let ctx = CIContext()
+    let pq = CGColorSpace(name: CGColorSpace.itur_2100_PQ)!
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    let extent = CGRect(x: 0, y: 0, width: 3000, height: 256)
+    let hdr = CIImage(color: CIColor(red: 0.75, green: 0.75, blue: 0.75, alpha: 1, colorSpace: pq)!)
+        .cropped(to: extent)
+    let base = CIImage(color: CIColor(red: 0.9, green: 0.9, blue: 0.9)).cropped(to: extent)
+    for name in ["pq.png", "pq.heic", "gain.jpg", "sdr.jpg"] {
+        let url = folder.appendingPathComponent(name)
+        switch name {
+        case "pq.png": try ctx.writePNGRepresentation(of: hdr, to: url, format: .RGBA16, colorSpace: pq)
+        case "pq.heic": try ctx.writeHEIF10Representation(of: hdr, to: url, colorSpace: pq)
+        default:
+            try ctx.writeJPEGRepresentation(of: base, to: url, colorSpace: srgb,
+                                            options: name == "gain.jpg" ? [.hdrImage: hdr] : [:])
+        }
+        let item = FeedMediaInfo(path: url.path, displayPath: name, kind: "image", machine: "", mime: "")
+        guard let preview = await MediaCache.shared.loadImage(item) else {
+            check(false, "decode \(name)")
+            continue
+        }
+        var rgba = [Float](repeating: 0, count: 4)
+        ctx.render(CIImage(cgImage: preview), toBitmap: &rgba, rowBytes: 16,
+                   bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf,
+                   colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!)
+        let expected: ClosedRange<Float> = name == "sdr.jpg" ? 0.75...0.82 : 4.5...5.2
+        check(preview.width == 2560 && expected.contains(rgba[0]),
+              "screenshot \(name) preserves range at thumbnail size (linear red \(rgba[0]))")
+    }
+}
 
 let group = DispatchGroup()
 group.enter()
@@ -117,6 +154,7 @@ Task { @MainActor in
     for task in followUps { await task.value }
     check(snapshots == 2, "overlapping refreshes share one follow-up fetch")
 
+    do { try await checkScreenshotRange() } catch { check(false, "HDR fixtures \(error)") }
     var image = media
     image.path = (videoPath as NSString).deletingLastPathComponent + "/doomscroll-poster.jpg"
     image.kind = "image"
@@ -132,6 +170,20 @@ Task { @MainActor in
     window.orderFrontRegardless()
     try? await Task.sleep(for: .milliseconds(100))
     check(idle.loadedMediaId == nil && idle.player == nil, "offscreen neighbor does not construct a player")
+    func story(paused: Bool) -> FeedReelMediaStage {
+        FeedReelMediaStage(media: [image, media], slideIndex: .constant(0),
+                           isActive: true, paused: paused, controller: idle)
+    }
+    stage.rootView = story(paused: false)
+    try? await Task.sleep(for: .milliseconds(300))
+    stage.rootView = story(paused: true)
+    try? await Task.sleep(for: .milliseconds(100))
+    let progress = idle.clock.imageProgress
+    try? await Task.sleep(for: .milliseconds(240))
+    check(progress > 0 && idle.clock.imageProgress == progress, "composer freezes screenshot progress")
+    stage.rootView = story(paused: false)
+    try? await Task.sleep(for: .milliseconds(200))
+    check(idle.clock.imageProgress > progress, "screenshot continues from held position on blur")
     window.orderOut(nil)
     window.contentView = nil
 
@@ -163,6 +215,37 @@ Task { @MainActor in
     let tBeforeFs = player.currentTime().seconds
     check(abs(tBeforeFs - 4.0) < 0.5, "seek(toSeconds:) seeks accurately to ~4.0s (got \(tBeforeFs))")
 
+    var draft = CommentTime()
+    ctrl.focusComment(&draft)
+    let captured = draft.ms
+    try? await Task.sleep(for: .milliseconds(180))
+    check(abs(Double(captured) / 1000 - player.currentTime().seconds) < 0.01 && ctrl.userPaused,
+          "comment captures and freezes the playhead")
+    draft.blur(true)
+    ctrl.togglePlay()
+    try? await Task.sleep(for: .milliseconds(350))
+    ctrl.focusComment(&draft)
+    try? await Task.sleep(for: .milliseconds(150))
+    check(draft.ms == captured && abs(player.currentTime().seconds - Double(captured) / 1000) < 0.05,
+          "refocusing a draft rewinds playback to the capture")
+    draft.blur(true)
+    ctrl.togglePlay()
+    ctrl.scrubComment(&draft, to: 0)
+    ctrl.seek(toSeconds: 0)
+    check(draft.pinned && draft.ms == 0 && ctrl.userPaused, "scrubbing to zero keeps the draft pinned")
+    ctrl.scrubComment(&draft, to: 2375)
+    ctrl.seek(toSeconds: 2.375)
+    draft.complete(false)
+    ctrl.seek(toSeconds: 5)
+    try? await Task.sleep(for: .milliseconds(100))
+    ctrl.focusComment(&draft)
+    check(draft.ms == 2375, "last scrub survives failed delivery and refocus")
+    draft.complete(true)
+    check(!draft.pinned, "sent comment releases the capture")
+    try? await Task.sleep(for: .milliseconds(120))
+    check(abs(player.currentTime().seconds - 2.375) < 0.05 && !ctrl.isPlaying, "comment seeks without autoplay")
+    ctrl.seek(toSeconds: tBeforeFs)
+    ctrl.togglePlay()
     // 3. Hand off to FullscreenVideoPresenter: must reuse the EXACT same AVPlayer,
     //    keep it playing without seeking/restarting, and mark fullscreen active.
     let idBefore = ObjectIdentifier(player)
@@ -233,6 +316,32 @@ Task { @MainActor in
 
     ctrl.teardown()
     ctrl2.teardown()
+
+    // The orb must respond to the actual track, including after seeking.
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100)!
+    samples.frameLength = samples.frameCapacity
+    for i in 0..<44100 {
+        samples.floatChannelData![0][i] = i < 22050 ? 0 : 0.4 * sin(Float(i) * 0.1)
+    }
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: samples)
+    } catch { check(false, "write test signal") }
+    let levels = OrbLevels()
+    let loud = await levels.sample(url, at: 0.75)
+    let quiet = await levels.sample(url, at: 0.1)
+    check(loud > 0.7 && quiet == 0, "orb reads a tone and silence at the selected time")
+    let audio = FeedMediaInfo(path: url.path, displayPath: "tone.wav", kind: "audio", machine: "", mime: "audio/wav")
+    ctrl.isCardActive = true
+    ctrl.requestCommentSeek(mediaID: audio.id, milliseconds: 625)
+    let audioPlayer = await ctrl.ensureLoaded(media: audio, autoPlay: false, muted: true)
+    try? await Task.sleep(for: .milliseconds(200))
+    check(abs((audioPlayer?.currentTime().seconds ?? 0) - 0.625) < 0.02 && ctrl.userPaused,
+          "timestamp jump survives switching to an unloaded audio slide")
+    ctrl.teardown()
 }
 
 while group.wait(timeout: .now() + 0.02) == .timedOut {

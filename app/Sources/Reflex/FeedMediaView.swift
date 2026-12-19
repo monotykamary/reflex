@@ -6,13 +6,13 @@ import SwiftUI
 
 // TikTok / Instagram Reels full-bleed media previews for Reflex's Desktop For You feed.
 // Supports local and remote images, videos (auto-play + loop + passthrough scroll),
-// audio tracks (animated equalizer + scrubber + timecode), and dedicated native
+// audio tracks (dotted orb + scrubber + timecode), and dedicated native
 // fullscreen playback that hides the floating Inbox and edge rail cleanly.
 
 @MainActor
 final class MediaCache {
     static let shared = MediaCache()
-    private let images = NSCache<NSString, NSImage>()
+    private let images = NSCache<NSString, CGImage>()
     private var decoding: [String: Task<CGImage?, Never>] = [:]
     private var localFiles: [String: URL] = [:]
     private var downloads: [String: Task<URL?, Never>] = [:]
@@ -22,9 +22,9 @@ final class MediaCache {
         images.totalCostLimit = 128 * 1024 * 1024
     }
 
-    func cachedImage(for key: String) -> NSImage? { images.object(forKey: key as NSString) }
+    func cachedImage(for key: String) -> CGImage? { images.object(forKey: key as NSString) }
 
-    func loadImage(_ media: FeedMediaInfo) async -> NSImage? {
+    func loadImage(_ media: FeedMediaInfo) async -> CGImage? {
         if let hit = cachedImage(for: media.id) { return hit }
         if let pending = decoding[media.id] {
             guard let cg = await pending.value else { return nil }
@@ -47,11 +47,18 @@ final class MediaCache {
                 }
                 guard let source else { return nil }
                 // Force decompression here, before SwiftUI draws the preview.
-                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                kCGImageSourceCreateThumbnailWithTransform: true,
                                kCGImageSourceShouldCacheImmediately: true,
-                               kCGImageSourceThumbnailMaxPixelSize: 2560] as CFDictionary
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+                               kCGImageSourceThumbnailMaxPixelSize: 2560]
+                // Request gain-map expansion at thumbnail size. Keep the original
+                // decode path available for codecs that reject the HDR request.
+                options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+                if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                    return image
+                }
+                options.removeValue(forKey: kCGImageSourceDecodeRequest)
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             }
         }
         decoding[media.id] = task
@@ -61,11 +68,10 @@ final class MediaCache {
         return cache(cg, for: media.id)
     }
 
-    private func cache(_ cg: CGImage, for id: String) -> NSImage {
+    private func cache(_ cg: CGImage, for id: String) -> CGImage {
         if let hit = cachedImage(for: id) { return hit }
-        let image = NSImage(cgImage: cg, size: .zero)
-        images.setObject(image, forKey: id as NSString, cost: cg.bytesPerRow * cg.height)
-        return image
+        images.setObject(cg, forKey: id as NSString, cost: cg.bytesPerRow * cg.height)
+        return cg
     }
 
     func resolvePlayableURL(_ media: FeedMediaInfo) async -> URL? {
@@ -467,7 +473,9 @@ final class ReelMediaController: ObservableObject {
         if loadedMediaId == media.id, loadTask != nil {
             return
         }
+        let pending = pendingCommentSeek
         teardown()
+        if pending?.id == media.id { pendingCommentSeek = pending }
         loadedMediaId = media.id
         loadedKind = media.kind
         desiredAutoPlay = autoPlay
@@ -496,6 +504,7 @@ final class ReelMediaController: ObservableObject {
             p.isMuted = self.isPresentedFullscreen ? false : self.desiredMuted
             p.actionAtItemEnd = .none
             self.player = p
+            self.applyCommentSeek()
 
             if let dur = try? await item.asset.load(.duration) {
                 guard !Task.isCancelled, self.player === p else { return }
@@ -605,6 +614,42 @@ final class ReelMediaController: ObservableObject {
         isPlaying = p.timeControlStatus != .paused || p.rate > 0.01
     }
 
+    private var pendingCommentSeek: (id: String, ms: Int)?
+
+    @discardableResult
+    func pauseForComment() -> Int {
+        userPaused = true
+        pause()
+        syncFromPlayer()
+        return Int((currentTime * 1000).rounded())
+    }
+
+    func focusComment(_ time: inout CommentTime) {
+        guard let id = loadedMediaId else { return }
+        let cursor = pauseForComment()
+        let target = time.focus(cursor)
+        if target != cursor { requestCommentSeek(mediaID: id, milliseconds: target) }
+    }
+
+    func scrubComment(_ time: inout CommentTime, to milliseconds: Int) {
+        time.scrub(milliseconds)
+        if time.pinned && !userPaused { pauseForComment() }
+    }
+
+    func requestCommentSeek(mediaID: String, milliseconds: Int) {
+        pendingCommentSeek = (mediaID, milliseconds)
+        if mediaID == loadedMediaId { applyCommentSeek() }
+    }
+
+    private func applyCommentSeek() {
+        guard let target = pendingCommentSeek, target.id == loadedMediaId else { return }
+        userPaused = true
+        pause()
+        guard player != nil else { return }
+        pendingCommentSeek = nil
+        seek(toSeconds: Double(target.ms) / 1000)
+    }
+
     func clearUserPause() {
         userPaused = false
     }
@@ -683,6 +728,7 @@ final class ReelMediaController: ObservableObject {
         duration = 0
         isPortraitVideo = false
         loadedMediaId = nil
+        pendingCommentSeek = nil
         loadedURL = nil
         loadedKind = ""
         isLoading = false
@@ -933,27 +979,20 @@ private struct StoryProgressBar: View {
 
 private struct ReelImageCanvas: View {
     let media: FeedMediaInfo
-    @State private var image: NSImage?
+    @State private var image: CGImage?
     @State private var failed = false
 
     var body: some View {
         GeometryReader { geo in
             Group {
                 if let image {
-                    let ratio = image.size.width > 0 ? image.size.height / image.size.width : 1
+                    let ratio = CGFloat(image.height) / CGFloat(image.width)
                     let isPortrait = ratio > 1.15
                     let isUltraTall = ratio > 2.35
-                    Group {
-                        if isPortrait {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFit()
-                        }
-                    }
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .allowedDynamicRange(.high)
+                        .aspectRatio(contentMode: isPortrait ? .fill : .fit)
                     .frame(
                         width: geo.size.width,
                         height: geo.size.height,
@@ -1023,17 +1062,6 @@ private struct ReelVideoCanvas: View {
                         }
                     }
 
-                if !controller.isPlaying {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 26))
-                        .foregroundStyle(.white)
-                        .padding(.leading, 3)
-                        .frame(width: 60, height: 60)
-                        .background(.black.opacity(0.54), in: Circle())
-                        .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
-                        .allowsHitTesting(false)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
-                }
             } else if controller.failed {
                 VStack(spacing: 8) {
                     Image(systemName: "film.stack")
@@ -1061,12 +1089,85 @@ private struct ReelAudioTime: View {
     }
 }
 
+// Read short windows of local audio only during playback. No extra player,
+// microphone access, or full-track waveform allocation is needed.
+actor OrbLevels {
+    private var file: AVAudioFile?
+    private var buffer: AVAudioPCMBuffer?
+    private var opened = false
+
+    func sample(_ url: URL, at seconds: Double) -> Double {
+        if !opened {
+            opened = true
+            if url.isFileURL, let source = try? AVAudioFile(forReading: url) {
+                file = source
+                buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 2048)
+            }
+        }
+        guard let file, let buffer, seconds.isFinite else { return 0 }
+        let position = AVAudioFramePosition(seconds * file.processingFormat.sampleRate)
+        guard position >= 0, position < file.length else { return 0 }
+        file.framePosition = position
+        do { try file.read(into: buffer) } catch { return 0 }
+        guard let data = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += data[0][i] * data[0][i] }
+        return min(1, 3 * sqrt(Double(sum) / Double(buffer.frameLength)))
+    }
+}
+
+private struct AudioOrb: View {
+    @ObservedObject var controller: ReelMediaController
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var level = 0.0
+
+    var body: some View {
+        let moving = controller.isPlaying && !reduce
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { frame in
+            let t = moving ? frame.date.timeIntervalSinceReferenceDate : 0
+            Canvas { context, size in
+                let unit = min(size.width, size.height) / 220
+                let energy = moving ? level : 0
+                var layers = Array(repeating: Path(), count: 8)
+                for row in 1..<40 {
+                    let latitude = Double(row) * .pi / 40
+                    let y = cos(latitude), ring = sin(latitude)
+                    let count = max(4, Int(76 * ring))
+                    let ripple = sin(y * 7 - t * 2.4)
+                    for col in 0..<count {
+                        let angle = Double(col) * 2 * .pi / Double(count) + t * 0.32 + y * 0.6
+                        let x = ring * cos(angle), z = ring * sin(angle)
+                        let r = unit * (88 + energy * 9 + (3 + energy * 9) * ripple * sin(2 * angle + t))
+                        let light = max(0, min(1, 0.48 + z * 0.44 - x * 0.24 - y * 0.18))
+                        let d = unit * (0.85 + light * 2.25)
+                        let px = size.width / 2 + r * (0.94 * x - 0.34 * y)
+                        let py = size.height / 2 + r * (0.34 * x + 0.94 * y)
+                        layers[Int(light * 7)].addEllipse(in: CGRect(x: px - d/2, y: py - d/2, width: d, height: d))
+                    }
+                }
+                for (i, path) in layers.enumerated() {
+                    context.fill(path, with: .color(.primary.opacity(0.09 + Double(i) * 0.13)))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: moving) {
+            guard moving, let url = controller.loadedURL else { return }
+            let levels = OrbLevels()
+            while !Task.isCancelled {
+                let next = await levels.sample(url, at: controller.currentTime)
+                guard !Task.isCancelled else { return }
+                level += (next - level) * (next > level ? 0.8 : 0.32)
+                try? await Task.sleep(for: .milliseconds(85))
+            }
+        }
+    }
+}
+
 private struct ReelAudioCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: ReelMediaController
     @Environment(\.colorScheme) private var scheme
-
-    private static let baseHeights: [CGFloat] = [18, 30, 44, 24, 50, 36, 22, 52, 40, 28, 46, 32, 22, 42, 28, 18]
 
     private var extLabel: String {
         let ext = (media.path as NSString).pathExtension.uppercased()
@@ -1080,8 +1181,7 @@ private struct ReelAudioCanvas: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.height < 360
-            let waveHeight: CGFloat = compact ? 38 : 56
-            let playSize: CGFloat = compact ? 52 : 66
+            let diameter = min(geo.size.width * 0.76, min(260, max(48, geo.size.height - (compact ? 100 : 272))))
 
             ZStack {
                 RadialGradient(
@@ -1102,48 +1202,9 @@ private struct ReelAudioCanvas: View {
                             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
                     }
 
-                    TimelineView(.animation(minimumInterval: 0.08, paused: !controller.isPlaying)) { ctx in
-                        let t = ctx.date.timeIntervalSinceReferenceDate
-                        HStack(spacing: compact ? 3.5 : 5) {
-                            ForEach(0..<Self.baseHeights.count, id: \.self) { i in
-                                let base = Self.baseHeights[i] * (compact ? 0.68 : 1.0)
-                                let wave = controller.isPlaying
-                                    ? CGFloat(0.55 + 0.55 * sin(t * 6.2 + Double(i) * 0.65))
-                                    : 0.75
-                                Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.25, green: 0.45, blue: 0.98), Color(red: 0.56, green: 0.42, blue: 0.96)],
-                                            startPoint: .bottom,
-                                            endPoint: .top
-                                        )
-                                    )
-                                    .frame(width: compact ? 3 : 4, height: max(6, base * wave))
-                                    .opacity(controller.isPlaying ? 1 : 0.6)
-                            }
-                        }
-                        .frame(height: waveHeight)
-                    }
-
-                    Button(action: { controller.togglePlay() }) {
-                        ZStack {
-                            Circle()
-                                .fill(.regularMaterial)
-                                .frame(width: playSize, height: playSize)
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-                            if controller.isLoading {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: compact ? 19 : 24))
-                                    .foregroundStyle(.primary)
-                                    .padding(.leading, controller.isPlaying ? 0 : 3)
-                            }
-                        }
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 12, y: 5)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(controller.failed)
+                    AudioOrb(controller: controller)
+                        .frame(width: diameter, height: diameter)
+                        .overlay { if controller.isLoading { ProgressView().controlSize(.small) } }
 
                     VStack(spacing: compact ? 2 : 4) {
                         Text(fileName)
@@ -1222,6 +1283,7 @@ private struct PassthroughPlayerLayerView: NSViewRepresentable {
 struct ReelScrubBar: View {
     @ObservedObject var controller: ReelMediaController
     var onDark: Bool = true
+    var onScrub: (Int) -> Void
     @State private var hovering = false
     @State private var dragging = false
 
@@ -1274,7 +1336,10 @@ struct ReelScrubBar: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         if !dragging { withAnimation(Motion.micro) { dragging = true } }
-                        controller.seek(toFraction: Double(value.location.x / w))
+                        guard controller.duration.isFinite, controller.duration > 0 else { return }
+                        let fraction = max(0, min(1, Double(value.location.x / w)))
+                        onScrub(Int((fraction * controller.duration * 1000).rounded()))
+                        controller.seek(toFraction: fraction)
                     }
                     .onEnded { _ in
                         withAnimation(Motion.micro) { dragging = false }

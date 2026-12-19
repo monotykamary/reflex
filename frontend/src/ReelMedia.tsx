@@ -1,4 +1,5 @@
-import {memo, type CSSProperties} from 'react'
+import {memo, useRef} from 'react'
+import {AudioOrb} from './AudioOrb'
 
 export interface Slide {
   id: string
@@ -17,40 +18,19 @@ export interface MediaState {
   muted: boolean
 }
 
-function PlayIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M6 3v18l15-9z" />
-    </svg>
-  )
-}
-const bars = [32, 58, 86, 46, 94, 68, 42, 98, 76, 52, 88, 60, 44, 78, 54, 34]
 function Audio({slide}: {slide: Slide}) {
+  const player = useRef<HTMLAudioElement>(null)
   return (
     <div className="reel-audio-stage">
       <div className="reel-audio-badge">
         {(slide.path.split('.').pop() || 'AUDIO').toUpperCase().slice(0, 6)} · Audio
       </div>
-      <div className="reel-eq" aria-hidden="true">
-        {bars.map((h, i) => (
-          <i key={h} style={{'--bh': h + '%', '--bd': (i % 6) * 0.11 + 's'} as CSSProperties} />
-        ))}
-      </div>
-      <button type="button" className="reel-audio-play" data-audio-toggle="" aria-label="Play or pause audio">
-        <span className="ico-play">
-          <PlayIcon />
-        </span>
-        <span className="ico-pause">
-          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M5 4h5v16H5zm9 0h5v16h-5z" />
-          </svg>
-        </span>
-      </button>
+      <AudioOrb player={player} />
       <div className="reel-audio-name">{slide.name}</div>
       <div className="reel-audio-time" data-audio-time="">
         0:00 / --:--
       </div>
-      <audio className="feed-audio" preload="metadata" src={slide.src} />
+      <audio ref={player} className="feed-audio" preload="metadata" src={slide.src} />
     </div>
   )
 }
@@ -72,19 +52,14 @@ export const ReelMedia = memo(function ReelMedia({postId, media}: {postId: strin
             data-slide-src={slide.src}
           >
             {slide.kind === 'video' ? (
-              <>
-                <video
-                  className="feed-video"
-                  playsInline
-                  loop={slides.length === 1}
-                  muted={muted}
-                  preload="metadata"
-                  src={slide.src}
-                />
-                <div className="reel-play-badge" aria-hidden="true">
-                  <PlayIcon />
-                </div>
-              </>
+              <video
+                className="feed-video"
+                playsInline
+                loop={slides.length === 1}
+                muted={muted}
+                preload="metadata"
+                src={slide.src}
+              />
             ) : slide.kind === 'audio' ? (
               <Audio slide={slide} />
             ) : (

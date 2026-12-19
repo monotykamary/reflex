@@ -1063,6 +1063,7 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     const r1 = await rt.replyToPost(post.id, {
       author: 'user',
       body: 'Cut at 0:04 feels abrupt',
+      mediaTimeMs: 4250,
       mediaIndex: 1,
       resolve: false,
       via: 'ui',
@@ -1071,12 +1072,14 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.findPost(post.id)?.status).toBe('open')
     expect(rt.findPost(post.id)?.replies[0]).toMatchObject({
       body: 'Cut at 0:04 feels abrupt',
+      mediaTimeMs: 4250,
       mediaIndex: 1,
       mediaCount: 3,
       mediaDisplayPath: 'out/preview_p1.mp4',
       mediaPath: '/Users/dev/VCS/canvas/out/preview_p1.mp4',
     })
     expect(prompts.length).toBe(1)
+    expect(prompts[0]!.text).toContain('time_ms="4250"')
     expect(prompts[0]!.text).toContain('slide="1/3"')
     expect(prompts[0]!.text).toContain('media="out/preview_p1.mp4"')
     expect(prompts[0]!.text).toContain('path="/Users/dev/VCS/canvas/out/preview_p1.mp4"')
@@ -1115,11 +1118,13 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
       author: 'user',
       body: '',
       images: [refImg],
+      mediaTimeMs: 500,
       mediaIndex: 3,
       resolve: false,
       via: 'ui',
     })
     expect(r3.ok).toBe(true)
+    expect(rt.findPost(post.id)?.replies[2]?.mediaTimeMs).toBeUndefined()
     expect(rt.findPost(post.id)?.replies[2]).toMatchObject({
       body: '',
       images: [refImg],

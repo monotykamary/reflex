@@ -90,6 +90,41 @@ private enum InboxReelItem: Identifiable, Hashable {
     }
 }
 
+// Only the active slide offers a player to the floating header. Observe
+// playback changes inside the button so they don't invalidate the pager.
+private struct HeaderPlayer: Equatable {
+    let post: String
+    let controller: ReelMediaController
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.post == rhs.post && lhs.controller === rhs.controller
+    }
+}
+
+private struct HeaderPlayerKey: PreferenceKey {
+    static let defaultValue: HeaderPlayer? = nil
+    static func reduce(value: inout HeaderPlayer?, nextValue: () -> HeaderPlayer?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+private struct PlaybackButton: View {
+    @ObservedObject var controller: ReelMediaController
+    var body: some View {
+        Button(action: controller.togglePlay) {
+            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .frame(width: 26, height: 26)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.player == nil)
+        .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+        .help(controller.isPlaying ? "Pause (Space)" : "Play (Space)")
+    }
+}
+
 struct InboxView: View {
     static let width: CGFloat = 460
 
@@ -103,6 +138,7 @@ struct InboxView: View {
     @State private var backlog = Set<String>()
     @State private var arrivals = Set<String>()
     @State private var ready = false
+    @State private var headerPlayer: HeaderPlayer?
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
     var close: () -> Void
@@ -200,6 +236,7 @@ struct InboxView: View {
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { handle($0) }
+            .onPreferenceChange(HeaderPlayerKey.self) { headerPlayer = $0 }
             .onChange(of: model.shown, initial: true) { _, shown in
                 if !shown {
                     ready = false
@@ -279,7 +316,7 @@ struct InboxView: View {
                 isActive: isActive,
                 isReplyFocused: replyFocusedPostId == post.id,
                 replyFocus: $replyFocusedPostId,
-                onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, onResult in
+                onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, mediaTimeMs, onResult in
                     store.replyFeed(
                         post: post,
                         text: text,
@@ -288,6 +325,7 @@ struct InboxView: View {
                         resolve: resolve,
                         mediaPath: media?.path,
                         mediaDisplayPath: media?.displayPath,
+                        mediaTimeMs: mediaTimeMs,
                         mediaIndex: mediaIndex,
                         mediaCount: mediaCount,
                         onResult: onResult
@@ -362,6 +400,10 @@ struct InboxView: View {
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .opacity(hideChrome ? 0 : 1)
                 .allowsHitTesting(!hideChrome)
+            }
+
+            if ready && !hideChrome, let headerPlayer, headerPlayer.post == activeReelId {
+                PlaybackButton(controller: headerPlayer.controller)
             }
 
             if ready && !reels.isEmpty && !commentsOpen {
@@ -581,6 +623,26 @@ private struct ReelBackdrop: View {
 
 // MARK: - TikTok / Instagram Reels Feed Card (Adaptive Light/Dark + Cinema Media)
 
+// Keep scrub events local to the small timestamp label.
+@Observable private final class DraftTimes {
+    var slides: [String: CommentTime] = [:]
+}
+
+private struct DraftStamp: View {
+    let times: DraftTimes
+    let key: String
+    let onDark: Bool
+
+    var body: some View {
+        if let time = times.slides[key], time.pinned {
+            Text(ReelMediaController.format(Double(time.ms) / 1000))
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(onDark ? Color.white.opacity(0.8) : Color.secondary)
+                .fixedSize()
+        }
+    }
+}
+
 private struct FeedReelCard: View, Equatable {
     // The callbacks act on this post through the same store and panel.
     // Unrelated store events should not rebuild card content or its player.
@@ -603,7 +665,7 @@ private struct FeedReelCard: View, Equatable {
     let isActive: Bool
     let isReplyFocused: Bool
     var replyFocus: FocusState<String?>.Binding
-    let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
+    let onReply: (String, String?, [String], Bool, FeedMediaInfo?, Int?, Int?, Int?, @escaping (FeedReplyResponse?) -> Void) -> Void
     let onOpen: (@escaping (String) -> Void) -> Void
 
     @ObservedObject private var inbox = InboxModel.shared
@@ -612,6 +674,7 @@ private struct FeedReelCard: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     @State private var slideIndex = 0
     @State private var expanded = false
+    @State private var draftTimes = DraftTimes()
     @State private var slideDrafts: [String: String] = [:]
     @State private var slideAttachments: [String: [Attachment]] = [:]
     @State private var dropTargeted = false
@@ -856,8 +919,12 @@ private struct FeedReelCard: View, Equatable {
                 if activeIsPlayable && !showComments {
                     VStack {
                         Spacer()
-                        ReelScrubBar(controller: mediaCtrl, onDark: isCinema)
-                            .padding(.horizontal, ReelLayout.inset)
+                        ReelScrubBar(controller: mediaCtrl, onDark: isCinema) { milliseconds in
+                            let key = activeSlideKey
+                            guard !isSending, draftTimes.slides[key]?.pinned == true else { return }
+                            mediaCtrl.scrubComment(&draftTimes.slides[key, default: CommentTime()], to: milliseconds)
+                        }
+                        .padding(.horizontal, ReelLayout.inset)
                     }
                 }
 
@@ -876,6 +943,15 @@ private struct FeedReelCard: View, Equatable {
             .clipped()
             .animation(Motion.micro, value: inbox.hudHidden)
             .animation(Motion.spring, value: showComments)
+        }
+        .preference(key: HeaderPlayerKey.self, value: isActive && activeIsPlayable
+                    ? HeaderPlayer(post: post.id, controller: mediaCtrl) : nil)
+        .onChange(of: isReplyFocused && isActive ? activeSlideKey : nil) { old, key in
+            if let old {
+                let keep = !(slideDrafts[old] ?? "").isEmpty || !(slideAttachments[old] ?? []).isEmpty
+                draftTimes.slides[old]?.blur(keep)
+            }
+            if key != nil { beginComment() }
         }
         .onChange(of: inbox.playToggleTick) { _, _ in
             guard isActive, activeIsPlayable else { return }
@@ -1166,7 +1242,7 @@ private struct FeedReelCard: View, Equatable {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(post.options) { opt in
                     Button {
-                        onReply(opt.label, opt.key, [], true, nil, nil, nil) { res in
+                        onReply(opt.label, opt.key, [], true, nil, nil, nil, nil) { res in
                             if res?.ok != true { showBanner(res?.error ?? "Could not confirm answer") }
                         }
                     } label: {
@@ -1752,9 +1828,12 @@ private struct FeedReelCard: View, Equatable {
                 .help("Attach image (or ⌘V / drag & drop)")
             }
 
+            DraftStamp(times: draftTimes, key: activeSlideKey, onDark: onDark)
+
             // Keep the prompt out of the growing editor's size calculation.
             // A long media filename must not add an empty second line.
             TextField("", text: draftBinding, axis: .vertical)
+                .disabled(isSending)
                 .textFieldStyle(.plain)
                 .foregroundStyle(onDark ? Color.white : Color.primary)
                 .lineLimit(1...4)
@@ -1838,11 +1917,17 @@ private struct FeedReelCard: View, Equatable {
         )
     }
 
+    private func beginComment() {
+        guard isActive, activeIsPlayable, mediaCtrl.loadedMediaId == activeSlideKey else { return }
+        mediaCtrl.focusComment(&draftTimes.slides[activeSlideKey, default: CommentTime()])
+    }
+
     private func appendAttachments(_ imgs: [Attachment]) {
         guard !imgs.isEmpty else { return }
         if inbox.hudHidden {
             withAnimation(Motion.micro) { inbox.hudHidden = false }
         }
+        beginComment()
         var list = slideAttachments[activeSlideKey] ?? []
         list.append(contentsOf: imgs)
         if list.count > 8 { list = Array(list.prefix(8)) }
@@ -1890,6 +1975,8 @@ private struct FeedReelCard: View, Equatable {
         let attached = currentAttachments
         guard (!t.isEmpty || !attached.isEmpty), !copyingImages, !isSending else { return }
         let key = activeSlideKey
+        if draftTimes.slides[key]?.pinned != true { beginComment() }
+        let stamp = draftTimes.slides[key]
         let media = activeMedia
         let idx1 = media != nil ? slideIndex + 1 : nil
         let total = media != nil ? post.visualMedia.count : nil
@@ -1898,27 +1985,21 @@ private struct FeedReelCard: View, Equatable {
 
         let paths = attached.map(\.url.path)
         let imgNote = paths.isEmpty ? "" : (paths.count == 1 ? " (+1 image)" : " (+\(paths.count) images)")
-        if paths.isEmpty {
-            slideDrafts[key] = ""
-        } else {
-            copyingImages = true
-        }
+        if !paths.isEmpty { copyingImages = true }
         if resolveNow || !showComments { replyFocus.wrappedValue = nil }
         if !isAuthorLive && canResumeAuthor {
             showBanner("Resuming \(post.authorName) & sending…")
         }
 
-        onReply(t, nil, paths, resolveNow, media, idx1, total) { res in
+        onReply(t, nil, paths, resolveNow, media, idx1, total, stamp?.pinned == true ? stamp?.ms : nil) { res in
             copyingImages = false
+            draftTimes.slides[key]?.complete(res?.ok == true)
             guard let res, res.ok else {
-                if paths.isEmpty && (slideDrafts[key] ?? "").isEmpty { slideDrafts[key] = t }
                 showBanner(res?.error ?? "Could not confirm reply. Check the thread before retrying.")
                 return
             }
-            if !paths.isEmpty {
-                slideDrafts[key] = ""
-                slideAttachments[key] = nil
-            }
+            slideDrafts[key] = nil
+            slideAttachments[key] = nil
             guard !resolveNow else { return }
             let action = res.resumed == true ? "Resumed & sent" : "Sent"
             let label = media != nil
@@ -1930,6 +2011,7 @@ private struct FeedReelCard: View, Equatable {
 
     private func replyStoryLabel(_ r: FeedReplyInfo) -> String? {
         var bits: [String] = []
+        if let ms = r.mediaTimeMs { bits.append(ReelMediaController.format(Double(ms) / 1000)) }
         if let idx = r.mediaIndex {
             bits.append(r.mediaCount.map { "\(idx)/\($0)" } ?? "#\(idx)")
         }
@@ -1940,14 +2022,15 @@ private struct FeedReelCard: View, Equatable {
     }
 
     private func jumpToReplyStory(_ r: FeedReplyInfo) {
-        guard !post.visualMedia.isEmpty else { return }
-        if let idx = r.mediaIndex, idx >= 1, idx <= post.visualMedia.count {
-            withAnimation(Motion.micro) { slideIndex = idx - 1 }
-            return
+        let slides = post.visualMedia
+        let index = r.mediaPath.flatMap { path in slides.firstIndex { $0.path == path || $0.displayPath == path } }
+            ?? r.mediaIndex.map { $0 - 1 }
+        guard let index, slides.indices.contains(index) else { return }
+        let item = slides[index]
+        if let ms = r.mediaTimeMs, item.kind == "audio" || item.kind == "video" {
+            mediaCtrl.requestCommentSeek(mediaID: item.id, milliseconds: ms)
         }
-        if let mp = r.mediaPath, let i = post.visualMedia.firstIndex(where: { $0.path == mp || $0.displayPath == mp }) {
-            withAnimation(Motion.micro) { slideIndex = i }
-        }
+        withAnimation(Motion.micro) { slideIndex = index }
     }
 
     private func openExternalMedia(_ media: FeedMediaInfo) {
@@ -1996,7 +2079,7 @@ private struct FeedReelCard: View, Equatable {
 private struct FeedReplyImageThumb: View {
     let path: String
     let machine: String
-    @State private var image: NSImage?
+    @State private var image: CGImage?
 
     private var mediaInfo: FeedMediaInfo {
         FeedMediaInfo(
@@ -2018,8 +2101,9 @@ private struct FeedReplyImageThumb: View {
         } label: {
             Group {
                 if let image {
-                    Image(nsImage: image)
+                    Image(decorative: image, scale: 1)
                         .resizable()
+                        .allowedDynamicRange(.constrainedHigh)
                         .scaledToFill()
                 } else {
                     ZStack {

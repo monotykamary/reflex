@@ -117,6 +117,7 @@ struct Client {
         resolve: Bool,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
+        mediaTimeMs: Int? = nil,
         mediaIndex: Int? = nil,
         mediaCount: Int? = nil
     ) async -> FeedReplyResponse? {
@@ -127,6 +128,7 @@ struct Client {
         }
         if let mediaPath, !mediaPath.isEmpty { payload["mediaPath"] = mediaPath }
         if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
+        if let mediaTimeMs { payload["mediaTimeMs"] = mediaTimeMs }
         if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
         if let mediaCount, mediaCount > 0 { payload["mediaCount"] = mediaCount }
         return try? await post("/api/feed/reply", payload, as: FeedReplyResponse.self)
@@ -734,6 +736,7 @@ final class Store: ObservableObject {
         resolve: Bool,
         mediaPath: String? = nil,
         mediaDisplayPath: String? = nil,
+        mediaTimeMs: Int? = nil,
         mediaIndex: Int? = nil,
         mediaCount: Int? = nil,
         onResult: ((FeedReplyResponse?) -> Void)? = nil
@@ -755,6 +758,7 @@ final class Store: ObservableObject {
                 resolve: resolve,
                 mediaPath: mediaPath,
                 mediaDisplayPath: mediaDisplayPath,
+                mediaTimeMs: mediaTimeMs,
                 mediaIndex: mediaIndex,
                 mediaCount: mediaCount
             )

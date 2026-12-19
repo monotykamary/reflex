@@ -57,13 +57,14 @@
     <p>Posts carrying local or remote file paths (explicit <code>--media</code> flags or file paths mentioned inline in the body) automatically render as rich media inside the reel:</p>
     <ul>
       <li><strong>Multi-slide Stories:</strong> Images and videos autoplay through an Instagram-style top progress bar. Slides with pinned notes show a blue indicator dot and clickable jump pill.</li>
-      <li><strong>Native video &amp; audio playback:</strong> Videos play natively via <code>AVKit</code> on Mac and HTTP <code>206</code> Range streaming on phone. Audio stems render an interactive 16-bar equalizer with a bottom hairline scrubber that expands on drag.</li>
+      <li><strong>Native video &amp; audio playback:</strong> Videos play natively via <code>AVKit</code> on Mac and HTTP <code>206</code> Range streaming on phone. Use the play or pause button beside the eye in the top right. A dotted sphere pulses with the audio. Drag the bottom scrubber to seek.</li>
       <li><strong>Document Reader:</strong> Tap any Markdown or text artifact chip (such as <code>SPEC.md</code> or <code>REVIEW.md</code>) to slide up the Document Reader — rendered in uniform terminal-sized Markdown with flat-header GFM tables and one-tap copy.</li>
     </ul>
 
     <h2 id="comments">3. Slide-pinned comments &amp; reference images</h2>
     <p>Press <kbd>C</kbd> or click the speech bubble on the right action rail to split the reel into the <strong>Comments</strong> bottom sheet. Live media shrinks smoothly into a centered rounded preview card at the top while the comment thread slides up underneath.</p>
     <ul>
+      <li>Focusing the comment field pauses video or audio and saves the current time with your draft. If you resume playback, returning to the draft pauses and rewinds to that time. Drag the scrubber to change the draft timestamp. Select the timestamp on a sent comment to return to that moment.</li>
       <li><strong>Jump to any slide:</strong> Comments attached to a specific carousel item display a monospace slide pill (for example <code>2/3 · terrain-v2.png</code>). Click it to jump the top preview directly to that slide.</li>
       <li><strong>Attach or paste images:</strong> Click the photo button or press <kbd>⌘V</kbd> to attach reference screenshots or renders directly in the composer.</li>
       <li><strong>Delivered verbatim to the agent:</strong> Submitting a comment injects your text, slide reference, and attached image paths straight back into the authoring agent’s live terminal session.</li>

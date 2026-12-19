@@ -215,6 +215,7 @@ struct FeedReplyInfo: Codable, Hashable, Identifiable {
     var mediaDisplayPath: String?
     var mediaIndex: Int?
     var mediaCount: Int?
+    var mediaTimeMs: Int?
     var via: String
 }
 

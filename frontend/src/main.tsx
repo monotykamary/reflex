@@ -1,3 +1,4 @@
+import * as commentTime from './comment-time.generated'
 import DOMPurify from 'dompurify'
 import {navigation} from './Navigation'
 import {hydrateRoot} from 'react-dom/client'
@@ -18,6 +19,7 @@ window.addEventListener('message', (event) => {
 })
 
 const ui = {
+  commentTime,
   toast: notification.set,
   setList(el: Element, markup: string) {
     const content = DOMPurify.sanitize(markup, {RETURN_DOM_FRAGMENT: true})
