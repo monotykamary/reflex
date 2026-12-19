@@ -2844,6 +2844,22 @@ html.feed-mode #feedTop {
   flex: none;
 }
 
+.reel-latest { position: relative; }
+.reel-latest:disabled svg { opacity: 0.35; }
+.reel-latest span:not(:empty) {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 20px;
+  font: 700 10px/16px var(--mono);
+  background: #1362cf;
+  color: white;
+}
+.reel-latest.urgent span { background: #ffb340; color: #322000; }
+.feed-stage.hud-hidden .reel-latest { visibility: hidden; }
+
 .reel-pos {
   height: 34px;
   padding: 0 10px;

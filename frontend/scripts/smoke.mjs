@@ -180,10 +180,24 @@ try {
   publish([])
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
+  const latest = page.locator('[data-feed-latest]')
+  await page.locator('[data-feed-latest].urgent span').waitFor()
+  assert.equal(await latest.textContent().then(s => s.trim()), '1')
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
+  await page.waitForFunction(() => {
+    const track = document.querySelector('#feedTrack')
+    return track.scrollTop === track.clientHeight
+  })
+  await latest.click()
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/2')
+  assert.equal(await latest.locator('span').textContent(), '')
   state.inbox = []
   publish([{...post('long-question'), media: [], body: 'A long question with details. '.repeat(90),
     options: [1, 2, 3].map(key => ({key: String(key), label: 'A choice with a long description that wraps'}))}])
   await page.locator('[data-feed-choice="long-question"]').first().waitFor()
+  // Removing the only prompt can leave the reader at the end before the post arrives.
+  if (await latest.isEnabled()) await latest.click()
+  await page.waitForFunction(() => document.querySelector('#feedTrack').scrollTop === 0)
   for (const [width, height] of [[360, 614], [614, 280], [390, 844]]) {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
@@ -240,8 +254,8 @@ try {
     window.oldAudio = document.querySelector('audio')
     window.topBefore = document.querySelector('#feedTrack').scrollTop
   })
-  history = []
-  publish([third, {...second, title: 'Updated'}, first])
+  history = [first]
+  publish([third, {...second, title: 'Updated'}])
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/4')
   assert.deepEqual(await page.locator('.reel').evaluateAll((nodes) => nodes.map((n) => n.dataset.reelId)), [
     'first',
@@ -261,6 +275,14 @@ try {
     window.oldVideo.dispatchEvent(new Event('ended'))
   })
   await active('second')
+  assert.equal(await latest.locator('span').textContent(), '1')
+  await page.locator('[data-toggle-hud]').click()
+  await latest.waitFor({state: 'hidden'})
+  await page.locator('[data-toggle-hud]').click()
+  await latest.click()
+  await active('third')
+  assert.equal(await latest.locator('span').textContent(), '')
+  history = []
   publish([third, first])
   await active('third')
   await page.evaluate(() => window.oldAudio.play())

@@ -332,6 +332,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let feedRepliesOpen = new Set()
   let feedCarouselIdx = new Map() // postId -> active horizontal slide index
   const readingOrder = new ReadingOrder()
+  let previousUnseen: Set<string> | undefined
+  const arrivals = new Map<string, {urgent: boolean; at: number}>()
+
   const playback = new FeedPlayback((media) => {
     if (!feedMounted || !authed || activeTab !== 'feed' || openPane || media.isConnected === false) return false
     const fullscreen = feedFullscreen?.vid || getNativeFullscreenVideo()
@@ -395,6 +398,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const ids = [...renderedReels.keys()]
     const previous = feedActiveReelId
     feedActiveReelId = reelId
+    arrivals.delete(reelId)
     if (!previous || ids.indexOf(reelId) <= ids.indexOf(previous)) return
     const post = feedLists().forYou.find(p => p.id === previous)
     if (post && !post.options?.length && !['decision', 'question', 'blocker'].includes(post.kind)) {
@@ -3047,8 +3051,48 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       type: 'live', id: `live_${item.id}`, item, urgent: true,
     }))
     const unseen = [...prompts, ...posts]
+    const ids = new Set<string>(unseen.map(item => item.id))
+    for (const id of arrivals.keys()) if (!ids.has(id)) arrivals.delete(id)
+    for (const entry of unseen) {
+      if (previousUnseen && (!previousUnseen.has(entry.id) || arrivals.has(entry.id)) && entry.id !== feedActiveReelId) {
+        const source = entry.post ?? entry.item
+        arrivals.set(entry.id, {urgent: entry.urgent, at: source.updatedAt ?? source.at ?? 0})
+      }
+    }
+    previousUnseen = ids
     const items = readingOrder.reconcile(history, unseen, feedActiveReelId)
     return {items, unseen}
+  }
+
+  function jumpTarget() {
+    let target = ''
+    let latest = -Infinity
+    for (const [id, item] of arrivals) {
+      if (item.at > latest) {
+        latest = item.at
+        target = id
+      }
+    }
+    return target || [...renderedReels.keys()].at(-2)
+  }
+
+  function syncJumpButton(stage: Element) {
+    const button = stage?.querySelector?.<HTMLButtonElement>('[data-feed-latest]')
+    const end = stage?.querySelector?.('[data-reel-id="caught-up"] .reel-empty')
+    if (end) {
+      end.querySelector('b').textContent = arrivals.size ? 'New updates available' : 'All caught up'
+      end.querySelector('span').textContent = arrivals.size ? 'Use the double arrow to jump to the latest update.' : 'Scroll up to revisit posts and pending requests.'
+    }
+    if (!button) return
+    const count = arrivals.size
+    const urgent = [...arrivals.values()].some(item => item.urgent)
+    const target = jumpTarget()
+    button.disabled = !target || target === feedActiveReelId
+    button.title = count ? `Jump to latest · ${count} new${urgent ? ', urgent' : ''}` : 'Jump to bottom'
+    button.setAttribute('aria-label', button.title)
+    button.classList.toggle('urgent', urgent)
+    const badge = button.querySelector('span')
+    if (badge) badge.textContent = count > 99 ? '99+' : count ? String(count) : ''
   }
 
   function renderFeedHeaderHtml(totalReels, position) {
@@ -3057,6 +3101,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     </div>
     <div class="reel-top-actions">
       ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
+      ${totalReels > 1 ? `<button type="button" class="reel-top-btn reel-latest" data-feed-latest aria-label="Jump to latest">
+        <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 5 7 7 7-7M5 12l7 7 7-7"/></svg><span aria-hidden="true"></span>
+      </button>` : ''}
       ${
         totalReels > 0
           ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
@@ -3824,6 +3871,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const index = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
     const item = renderedReels.get(reels[index]?.dataset.reelId || '')
     stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
+    syncJumpButton(stage)
     const pos = stage?.querySelector?.('#feedPos')
     if (pos && reels.length) pos.textContent = `${index + 1}/${reels.length}`
   }
@@ -3945,6 +3993,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     cancelFeedScrollRestore()
     playback.release()
     readingOrder.reset()
+    previousUnseen = undefined
+    arrivals.clear()
     feedMounted = false
     renderedReels.clear()
     feedHudHidden = false
@@ -4003,7 +4053,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const reels = items.map((entry) =>
       entry.type === 'live' ? liveSnapshot(entry.item, state) : postSnapshot(entry.post, force, focused),
     )
-    if (items.length) {
+    if (items.length || (!openingFeed && feedData)) {
       reels.push({
         id: caughtUpId, classes: 'reel text-only adaptive', mediaSig: 'end', metaSig: 'end',
         media: {backdrop: 'update', selected: 0, muted: true, slides: []},
@@ -4016,8 +4066,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (!oldIds.length && reels.length) {
       feedActiveReelId = unseen[0]?.id ?? caughtUpId
       feedNeedsScrollRestore = true
-    } else if (feedActiveReelId === caughtUpId) {
-      feedActiveReelId = unseen.find(item => !previous.has(item.id))?.id ?? caughtUpId
     }
     const changed =
       oldIndex < 0 ||
@@ -4046,6 +4094,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         renderedReels = new Map(reels.map((item) => [item.id, item]))
         const track = $('shell').querySelector<HTMLElement>('#feedTrack')
         if (!track) return
+        syncJumpButton(track.parentElement)
         if (!reels.length) {
           playback.release()
           feedObserver?.disconnect()
@@ -5938,6 +5987,18 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         car.scrollTo?.({left: next * car.clientWidth, behavior: 'smooth'})
       }
       if (reel) syncReelActiveSlideUi(reel, next)
+      return
+    }
+    if (target.closest('[data-feed-latest]')) {
+      const id = jumpTarget()
+      const track = $('shell')?.querySelector<HTMLElement>('#feedTrack')
+      if (!track || !id || isActiveFeedVideoFullscreen()) return
+      cancelFeedScrollRestore()
+      cancelFeedFullscreenGrace()
+      arrivals.clear()
+      advanceFeed(id)
+      alignTrackToActiveReel(track)
+      updateFeedPlayback(track)
       return
     }
     const fStep = target.closest<HTMLElement>('[data-reel-step]')

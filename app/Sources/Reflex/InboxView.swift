@@ -83,6 +83,14 @@ private enum InboxReelItem: Identifiable, Hashable {
     case post(FeedPostInfo)
     case caughtUp
 
+    var timestamp: Int {
+        switch self {
+        case .live(let item): return item.at
+        case .post(let post): return post.updatedAt
+        case .caughtUp: return 0
+        }
+    }
+
     var id: String {
         switch self {
         case .caughtUp: return "caught-up"
@@ -102,6 +110,7 @@ struct InboxView: View {
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
     @State private var readingOrder: [String] = []
+    @State private var arrivals = Set<String>()
     @State private var ready = false
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
@@ -197,6 +206,7 @@ struct InboxView: View {
                     ready = false
                     activeReelId = nil
                     readingOrder = []
+                    arrivals.removeAll()
                     replyFocusedPostId = nil
                     model.hudHidden = false
                     model.commentsOpenPostId = nil
@@ -213,6 +223,7 @@ struct InboxView: View {
             }
             .onChange(of: activeReelId) { old, new in
                 model.commentsOpenPostId = nil
+                if let new { arrivals.remove(new) }
                 if new == InboxReelItem.caughtUp.id { model.hudHidden = false }
                 guard ready, model.shown, let old, let new,
                       let from = readingOrder.firstIndex(of: old),
@@ -225,12 +236,6 @@ struct InboxView: View {
             .onChange(of: reels.map(\.id)) { old, ids in
                 guard model.shown, ready else { return }
                 readingOrder = ids
-                if activeReelId == InboxReelItem.caughtUp.id,
-                   let next = ids.first(where: { !old.contains($0) && unseen.map(\.id).contains($0) }) {
-                    activeReelId = next
-                    scrollProxy.scrollTo(next, anchor: .top)
-                    return
-                }
                 if let activeReelId, ids.contains(activeReelId) {
                     // Insertions at the tail need no scroll command.
                     if old.firstIndex(of: activeReelId) != ids.firstIndex(of: activeReelId) {
@@ -241,6 +246,12 @@ struct InboxView: View {
                 } else {
                     syncActiveReel()
                 }
+            }
+            .onChange(of: unseen.map(\.id)) { old, ids in
+                guard ready, model.shown else { return }
+                arrivals.formIntersection(ids)
+                arrivals.formUnion(Set(ids).subtracting(old))
+                if let activeReelId { arrivals.remove(activeReelId) }
             }
             .onChange(of: liveAsks.map(\.id)) { _, _ in
                 replies.refresh(liveAsks, agents: store.state.agents)
@@ -315,6 +326,36 @@ struct InboxView: View {
 
     // MARK: Floating Adaptive Header & Empty Stage
 
+    private var jumpButton: some View {
+        let pending = unseen.filter { arrivals.contains($0.id) }
+        let urgent = pending.contains { item in
+            if case .post(let post) = item { return post.userUrgency == "urgent" }
+            return true
+        }
+        let target = pending.max { $0.timestamp < $1.timestamp } ?? reels.dropLast().last
+        let count = pending.count
+        let label = count == 0 ? "Jump to bottom" : "Jump to latest · \(count) new\(urgent ? ", urgent" : "")"
+        return headerMiniBtn("chevron.down.2", enabled: target != nil && target?.id != activeReelId) {
+            guard let target else { return }
+            arrivals.removeAll()
+            activeReelId = target.id
+        }
+        .overlay(alignment: .topTrailing) {
+            if count > 0 {
+                Text(count > 99 ? "99+" : String(count))
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(urgent ? Color.black : Color.white)
+                    .padding(.horizontal, 3)
+                    .frame(minWidth: 14, minHeight: 14)
+                    .background(urgent ? Color.orange : Color.blue, in: Capsule())
+                    .offset(x: 6, y: -6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
     private var floatingHeader: some View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
@@ -342,6 +383,7 @@ struct InboxView: View {
                         .padding(.horizontal, 6)
                     headerMiniBtn("chevron.up", enabled: currentIndex > 0) { stepReel(-1) }
                     headerMiniBtn("chevron.down", enabled: currentIndex < reels.count - 1) { stepReel(1) }
+                    jumpButton
                 }
                 .padding(.horizontal, 4).padding(.vertical, 3)
                 .background(.regularMaterial, in: Capsule())
@@ -425,10 +467,10 @@ struct InboxView: View {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Tone.done)
-                Text("All caught up")
+                Text(arrivals.isEmpty ? "All caught up" : "New updates available")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text(unseen.isEmpty ? "New updates will appear here." : "Scroll up to revisit posts and pending requests.")
+                Text(!arrivals.isEmpty ? "Use the double arrow to jump to the latest update." : unseen.isEmpty ? "New updates will appear here." : "Scroll up to revisit posts and pending requests.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
