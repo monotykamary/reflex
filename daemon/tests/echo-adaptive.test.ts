@@ -575,44 +575,44 @@ test('continuous typing past 64 characters keeps predicting without cutting off 
   expect(echo.consecutiveMismatches).toBe(0)
 })
 
-test('suspend barrier ignores spinner ticks and prevents typing behind in-flight chars after backspace', () => {
+test('suspend barrier ignores spinner ticks and prevents typing behind in-flight chars after control edit', () => {
   const h = makeHarness({isRemote: true})
   h.screen.put(5, 0, '$ hello ')
   h.screen.cursorY = 5
   h.screen.cursorX = 8
 
-  // Backspace on already-echoed text suspends prediction.
-  h.echo.onInput('\x7f')
+  // Control key (Ctrl-W word delete) suspends prediction until echoed.
+  h.echo.onInput('\x17')
   h.advance(30)
 
   // Unrelated spinner tick on another row must NOT release suspend.
   h.screen.put(2, 0, '✻ Working')
   h.echo.onOutputApplied()
 
-  // User types 'w', 'o' before Backspace echoes.
+  // User types 'w', 'o' before Ctrl-W echoes.
   h.echo.onInput('w')
   h.advance(30)
   h.echo.onInput('o')
   expect(h.echo.getOverlayState()).toBeNull()
 
-  // Backspace echoes first (row changes, but 'wo' is still in flight): must stay suspended!
+  // Ctrl-W echoes first (row changes, but 'wo' is still in flight): must stay suspended!
   h.advance(60)
-  h.screen.put(5, 7, ' ')
-  h.screen.cursorX = 7
+  h.screen.put(5, 2, '      ')
+  h.screen.cursorX = 2
   h.echo.onOutputApplied()
 
-  // Typing 'r' now must NOT anchor at col 7 behind in-flight 'w' and 'o'.
+  // Typing 'r' now must NOT anchor at col 2 behind in-flight 'w' and 'o'.
   h.echo.onInput('r')
   expect(h.echo.getOverlayState()).toBeNull()
 
   // 'w', 'o', 'r' echo -> untracked tail matches immediately before cursor -> resumes cleanly!
   h.advance(40)
-  h.screen.put(5, 7, 'wor')
-  h.screen.cursorX = 10
+  h.screen.put(5, 2, 'wor')
+  h.screen.cursorX = 5
   h.echo.onOutputApplied()
 
   h.echo.onInput('l')
-  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 10, text: 'l'})
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 5, text: 'l'})
   expect(h.echo.consecutiveMismatches).toBe(0)
 })
 
@@ -713,34 +713,154 @@ test('deleting many words and immediately typing promotes remaining suffix on th
   expect(h.echo.consecutiveMismatches).toBe(0)
 })
 
-test('repeated backspaces stay suspended until all deletes land, then promote on first typed char', () => {
+test('optimistic backspace deletes confirmed chars at 0ms and lets retyping start immediately', () => {
   const h = makeHarness({isRemote: true})
   h.screen.put(5, 0, '$ alpha beta')
   h.screen.cursorY = 5
   h.screen.cursorX = 12
 
-  // 5 backspaces sent rapidly while remote echoes only 2 at first.
+  // 5 backspaces immediately erase " beta" visually (covering stale cursor at col 12).
   for (let i = 0; i < 5; i++) h.echo.onInput('\x7f')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: '', clearCols: 6, showCaret: true})
+
+  // Unrelated spinner tick keeps the optimistic delete rock-steady.
+  h.advance(20)
+  h.screen.put(2, 0, '✻ Working')
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: '', clearCols: 6, showCaret: true})
+
+  // Remote echoes 2 of 5 deletes: editCol stays stationary at col 7, clearCols shrinks to 4.
   h.advance(50)
   h.screen.put(5, 10, '  ')
   h.screen.cursorX = 10
   h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: '', clearCols: 4, showCaret: true})
 
-  // Only 2 of 5 backspaces landed: typing 'x', 'y' must NOT anchor prematurely at col 10!
+  // Immediately type 'x', 'y' while 3 deletes are still in flight: 0ms lag!
   h.echo.onInput('x')
   h.echo.onInput('y')
-  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: 'xy', clearCols: 4, showCaret: true})
 
-  // Remaining 3 backspaces land (col 7), then 'x' echoes (col 8) -> immediately promotes 'y' at col 8!
+  // Remaining 3 deletes land (cursorX = 7): transitions seamlessly into forward mode at col 7.
   h.advance(50)
   h.screen.put(5, 7, '   ')
   h.screen.cursorX = 7
   h.echo.onOutputApplied()
-  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: 'xy', showCaret: true})
 
+  // 'x' echoes (col 8), then 'y' echoes (col 9) -> clears cleanly.
   h.advance(40)
   h.screen.put(5, 7, 'x')
   h.screen.cursorX = 8
   h.echo.onOutputApplied()
   expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 8, text: 'y'})
+
+  h.advance(40)
+  h.screen.put(5, 8, 'y')
+  h.screen.cursorX = 9
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.echo.consecutiveMismatches).toBe(0)
+})
+
+test('coalesced delete+retype confirms immediately while anti-aliasing blocks identical prefixes', () => {
+  // Part A: coalesced delete + different replacement ("world" -> "reflex")
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '❯ hello world')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 13
+
+  for (let i = 0; i < 5; i++) h.echo.onInput('\x7f')
+  for (const ch of 'reflex') h.echo.onInput(ch)
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 8, text: 'reflex', clearCols: 7, showCaret: true})
+
+  // Single coalesced remote frame: all 5 deletes + 're' landed together!
+  h.advance(120)
+  h.screen.put(5, 8, 're   ')
+  h.screen.cursorX = 10
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 10, text: 'flex', showCaret: true})
+
+  // Remaining 'flex' lands -> clears cleanly.
+  h.advance(60)
+  h.screen.put(5, 10, 'flex')
+  h.screen.cursorX = 14
+  h.echo.onOutputApplied()
+  expect(h.echo.getOverlayState()).toBeNull()
+
+  // Part B: anti-aliasing ("world" -> 5× BS + "wo"). Frame showing "hello wo" could be just 3 deletes!
+  const a = makeHarness({isRemote: true})
+  a.screen.put(5, 0, '❯ hello world')
+  a.screen.cursorY = 5
+  a.screen.cursorX = 13
+
+  for (let i = 0; i < 5; i++) a.echo.onInput('\x7f')
+  a.echo.onInput('w')
+  a.echo.onInput('o')
+  expect(a.echo.getOverlayState()).toMatchObject({row: 5, col: 8, text: 'wo', clearCols: 6})
+
+  // Frame 1: only 3 deletes landed -> screen shows "❯ hello wo" (identical to retyped prefix!)
+  a.advance(80)
+  a.screen.put(5, 10, '   ')
+  a.screen.cursorX = 10
+  a.echo.onOutputApplied()
+  // Must keep overlay steady at col 8 ("wo"), NOT prematurely clear deletedCells!
+  expect(a.echo.getOverlayState()).toMatchObject({row: 5, col: 8, text: 'wo', clearCols: 3})
+
+  // If this really was coalesced and user stops typing, watchdog sees screen already matches -> clears WITHOUT cooldown!
+  a.advance(2500)
+  expect(a.echo.getOverlayState()).toBeNull()
+  // Verify no cooldown: next keystroke predicts immediately!
+  a.echo.onInput('!')
+  expect(a.echo.getOverlayState()).toMatchObject({row: 5, col: 10, text: '!'})
+})
+
+test('prompt wall protects prompt prefix, cross-pending backspace absorbs popped echoes, and mid-line stays safe', () => {
+  // Part A: hammering Backspace past prompt start stops cleanly at minDeleteCol and allows 0ms retyping
+  const h = makeHarness({isRemote: true})
+  h.screen.put(5, 0, '❯ hi')
+  h.screen.cursorY = 5
+  h.screen.cursorX = 4
+
+  for (let i = 0; i < 15; i++) h.echo.onInput('\x7f')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 2, text: '', clearCols: 3, showCaret: true})
+
+  h.echo.onInput('o')
+  h.echo.onInput('k')
+  expect(h.echo.getOverlayState()).toMatchObject({row: 5, col: 2, text: 'ok', clearCols: 3, showCaret: true})
+
+  // Part B: backspacing across pending ("wor") into confirmed ("hello ") hides late popped echoes
+  const b = makeHarness({isRemote: true})
+  b.screen.put(5, 0, '$ hello ')
+  b.screen.cursorY = 5
+  b.screen.cursorX = 8
+
+  for (const ch of 'wor') b.echo.onInput(ch)
+  for (let i = 0; i < 5; i++) b.echo.onInput('\x7f') // pops 'r','o','w' + deletes ' ','o'
+  expect(b.echo.getOverlayState()).toMatchObject({row: 5, col: 6, text: '', showCaret: true})
+  // clearCols covers the popped cols (up to col 10 + 1 cursor = col 11 -> width >= 6)
+  expect(b.echo.getOverlayState().clearCols).toBeGreaterThanOrEqual(6)
+
+  // Late 'w','o','r' echo arrives before the 5 backspaces -> must NOT mismatch!
+  b.advance(80)
+  b.screen.put(5, 8, 'wor')
+  b.screen.cursorX = 11
+  b.echo.onOutputApplied()
+  expect(b.echo.getOverlayState()).toMatchObject({row: 5, col: 6, text: ''})
+  expect(b.echo.consecutiveMismatches).toBe(0)
+
+  // All 5 backspaces land (cursor back to col 6) -> clears cleanly!
+  b.advance(80)
+  b.screen.put(5, 6, '     ')
+  b.screen.cursorX = 6
+  b.echo.onOutputApplied()
+  expect(b.echo.getOverlayState()).toBeNull()
+
+  // Part C: mid-line cursor before real right-hand text does NOT optimistically delete
+  const m = makeHarness({isRemote: true})
+  m.screen.put(5, 0, '$ hello   world')
+  m.screen.cursorY = 5
+  m.screen.cursorX = 7
+  m.echo.onInput('\x7f')
+  expect(m.echo.getOverlayState()).toBeNull()
 })

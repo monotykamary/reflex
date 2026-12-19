@@ -15,6 +15,7 @@ const WATCHDOG_MAX_MS = 2400
 const MAX_SPAN_AGE_MS = 6000
 
 const SPAN_OPS = ['append', 'confirm', 'backspace'] as const
+const BIDIR_OPS = ['backspace', 'append', 'confirmDelete', 'confirmCoalesced', 'confirmForward'] as const
 const SUSPEND_OPS = ['control', 'printable', 'output', 'idle', 'backspace'] as const
 const CURSOR_OPS = ['hide', 'show', 'reset'] as const
 
@@ -600,6 +601,239 @@ const brokenProbe = proveSteps(
 )
 assert(!brokenProbe.proven, 'stale-only probe policy must be refuted')
 
+// ---------------------------------------------------------------------------
+// 7. Bidirectional optimistic editing (instant backspace + delete-then-retype)
+// ---------------------------------------------------------------------------
+// Bug (v0.1.280): pressing Backspace once `pending` was empty entered
+// `suspended` and waited a full RTT before visually erasing confirmed chars.
+// Holding Backspace or deleting-then-retyping on distant machines lagged.
+// Fix: track in-flight optimistic deletes (`deleted`) directly on the active
+// span, with `editCol = col - deleted` and `caretCol = editCol + pending`:
+//   - Backspace pops `pending` first, then increments `deleted` down to
+//     `minCol` (prompt boundary), visually erasing confirmed chars at 0ms.
+//   - Typing while `deleted > 0` appends to `pending` immediately at 0ms.
+//   - Partial delete echoes shrink `col` and `deleted` equally so `editCol`
+//     and `caretCol` stay completely stationary (zero flicker/jump).
+//   - Coalesced delete+retype echoes require anti-aliasing proof (`hasProof`:
+//     cursor passed `col` or a cell in `[editCol, col)` changed) before
+//     clearing `deleted`, preventing partial deletes from falsely confirming
+//     identical retyped prefixes.
+
+const bidirPolicy = (mode: 'fixed' | 'allowPromptErase' | 'blindCoalesced' | 'suspendOnDelete' = 'fixed') =>
+  rule('echo bidirectional edit')
+    .inputs({
+      op: oneOf(...BIDIR_OPS),
+      k: nat,
+      hasProof: bool,
+    })
+    .state({
+      col: 20,
+      minCol: 4,
+      stopCol: 120,
+      deleted: 0,
+      pending: 0,
+    })
+    .step(({op, k, hasProof, col, minCol, stopCol, deleted, pending}) => {
+      const editCol = col.minus(deleted)
+      const canDeleteConfirmed =
+        mode === 'suspendOnDelete'
+          ? deleted.lt(0) // always false
+          : mode === 'allowPromptErase'
+            ? deleted.lt(MAX_PENDING).and(editCol.gt(0))
+            : deleted.lt(MAX_PENDING).and(editCol.gt(minCol))
+      const canAppend = pending.lt(MAX_PENDING).and(editCol.plus(pending).plus(1).lt(stopCol))
+
+      const delK = when(deleted.gt(0).and(k.gt(0)).and(k.atMost(deleted)), k, 0)
+      const fwdK = when(deleted.eq(0).and(k.gt(0)).and(k.atMost(pending)), k, 0)
+      const coalProofOk = mode === 'blindCoalesced' ? hasProof.or(hasProof.not()) : hasProof
+      const coalK = when(deleted.gt(0).and(k.gt(0)).and(k.atMost(pending)).and(coalProofOk), k, 0)
+
+      const nextCol = when(
+        op.is('confirmDelete'),
+        col.minus(delK),
+        when(
+          op.is('confirmCoalesced').and(coalK.gt(0)),
+          editCol.plus(coalK),
+          when(op.is('confirmForward'), col.plus(fwdK), col),
+        ),
+      )
+
+      const nextDeleted = when(
+        op.is('backspace'),
+        when(pending.eq(0).and(canDeleteConfirmed), deleted.plus(1), deleted),
+        when(
+          op.is('confirmDelete'),
+          deleted.minus(delK),
+          when(op.is('confirmCoalesced').and(coalK.gt(0)), 0, deleted),
+        ),
+      )
+
+      const nextPending = when(
+        op.is('backspace'),
+        when(pending.gt(0), pending.minus(1), 0),
+        when(
+          op.is('append'),
+          when(canAppend, pending.plus(1), pending),
+          when(
+            op.is('confirmCoalesced').and(coalK.gt(0)),
+            pending.minus(coalK),
+            when(op.is('confirmForward'), pending.minus(fwdK), pending),
+          ),
+        ),
+      )
+
+      return {
+        col: nextCol,
+        minCol,
+        stopCol,
+        deleted: nextDeleted,
+        pending: nextPending,
+      }
+    })
+
+const bidirModel = bidirPolicy('fixed')
+const bidirPromptSafe = (m: typeof bidirModel) =>
+  m.law('optimistic delete never crosses minCol prompt boundary', (s) => s.col.atLeast(s.minCol.plus(s.deleted)))
+const bidirInstantDelete = (m: typeof bidirModel) =>
+  m.stepLaw(
+    'backspace on confirmed text immediately increments deleted without waiting',
+    (b, a) => a.deleted.eq(b.deleted.plus(1)).and(a.col.eq(b.col)).and(a.pending.eq(0)),
+    (b) =>
+      b.op
+        .is('backspace')
+        .and(b.pending.eq(0))
+        .and(b.deleted.lt(MAX_PENDING))
+        .and(b.col.gt(b.minCol.plus(b.deleted))),
+  )
+const bidirAntiAliasing = (m: typeof bidirModel) =>
+  m.stepLaw(
+    'unproven coalesced match never clears deleted count',
+    (b, a) => a.deleted.eq(b.deleted).and(a.col.eq(b.col)).and(a.pending.eq(b.pending)),
+    (b) => b.op.is('confirmCoalesced').and(b.deleted.gt(0)).and(b.hasProof.not()),
+  )
+
+const bidirResult = proveSteps(
+  bidirModel,
+  [
+    bidirPromptSafe(bidirModel),
+    bidirModel.law('predicted caret stays strictly before stopCol', (s) =>
+      s.col.minus(s.deleted).plus(s.pending).lt(s.stopCol),
+    ),
+    bidirModel.law('deleted count stays bounded by MAX_PENDING', (s) => s.deleted.atMost(MAX_PENDING)),
+    bidirModel.law('pending count stays bounded by MAX_PENDING', (s) => s.pending.atMost(MAX_PENDING)),
+    bidirModel.law('confirmed cursor stays strictly before stopCol', (s) => s.col.lt(s.stopCol)),
+  ],
+  [
+    bidirInstantDelete(bidirModel),
+    bidirAntiAliasing(bidirModel),
+    bidirModel.stepLaw(
+      'backspace at minCol prompt wall never crosses minCol',
+      (b, a) => a.deleted.eq(b.deleted).and(a.col.eq(b.col)),
+      (b) => b.op.is('backspace').and(b.pending.eq(0)).and(b.col.eq(b.minCol.plus(b.deleted))),
+    ),
+    bidirModel.stepLaw(
+      'typing while deletes are in flight appends immediately at 0ms',
+      (b, a) => a.pending.eq(b.pending.plus(1)).and(a.deleted.eq(b.deleted)),
+      (b) =>
+        b.op
+          .is('append')
+          .and(b.deleted.gt(0))
+          .and(b.pending.lt(MAX_PENDING))
+          .and(b.col.minus(b.deleted).plus(b.pending).plus(1).lt(b.stopCol)),
+    ),
+    bidirModel.stepLaw(
+      'delete confirmation keeps both editCol and caretCol stationary',
+      (b, a) =>
+        a.col
+          .minus(a.deleted)
+          .eq(b.col.minus(b.deleted))
+          .and(a.col.minus(a.deleted).plus(a.pending).eq(b.col.minus(b.deleted).plus(b.pending))),
+      (b) => b.op.is('confirmDelete').and(b.deleted.gt(0)).and(b.k.gt(0)).and(b.k.atMost(b.deleted)),
+    ),
+    bidirModel.stepLaw(
+      'proven coalesced delete+retype clears deleted and keeps caretCol stationary',
+      (b, a) =>
+        a.deleted
+          .eq(0)
+          .and(a.pending.eq(b.pending.minus(b.k)))
+          .and(a.col.plus(a.pending).eq(b.col.minus(b.deleted).plus(b.pending))),
+      (b) =>
+        b.op
+          .is('confirmCoalesced')
+          .and(b.deleted.gt(0))
+          .and(b.k.gt(0))
+          .and(b.k.atMost(b.pending))
+          .and(b.hasProof),
+    ),
+  ],
+)
+assert(bidirResult.proven && bidirResult.checked && !bidirResult.assumes, 'echo bidirectional edit laws')
+
+const brokenBidirPrompt = bidirPolicy('allowPromptErase')
+assert(
+  !proveSteps(brokenBidirPrompt, [bidirPromptSafe(brokenBidirPrompt)], []).proven,
+  'prompt-erasing backspace must be refuted',
+)
+const brokenBidirAlias = bidirPolicy('blindCoalesced')
+assert(
+  !proveSteps(brokenBidirAlias, [bidirPromptSafe(brokenBidirAlias)], [bidirAntiAliasing(brokenBidirAlias)]).proven,
+  'unproven coalesced confirm must be refuted',
+)
+const brokenBidirSuspend = bidirPolicy('suspendOnDelete')
+assert(
+  !proveSteps(brokenBidirSuspend, [bidirPromptSafe(brokenBidirSuspend)], [bidirInstantDelete(brokenBidirSuspend)])
+    .proven,
+  'suspend-on-delete policy must be refuted',
+)
+
+// Overlay coverage: must mask both deleted cells + stale remote caret AND
+// predicted text + optimistic caret, while never overflowing stopCol.
+const overlayCoveragePolicy = (forwardOnlyClear = false) =>
+  fun('echo overlay coverage')
+    .inputs({
+      col: nat,
+      deleted: nat,
+      pending: nat,
+      placeholderCols: nat,
+      stopCol: nat,
+    })
+    .returns(({col, deleted, pending, placeholderCols, stopCol}) => {
+      const editCol = col.minus(deleted)
+      const avail = stopCol.minus(editCol)
+      const raw = forwardOnlyClear
+        ? max(pending.plus(1), placeholderCols)
+        : max(max(pending.plus(1), deleted.plus(1)), deleted.plus(placeholderCols))
+      const clearCols = min(avail, raw)
+      return {editCol, clearCols}
+    })
+
+const overlayModel = overlayCoveragePolicy(false)
+const coversStaleRemoteCaret = (m: typeof overlayModel) =>
+  m.law(
+    'overlay always masks every deleted cell and the stale remote caret at col',
+    ({col, deleted, stopCol}) => [deleted.atMost(col), col.lt(stopCol)],
+    ({editCol, clearCols}, {col}) => editCol.plus(clearCols).atLeast(col.plus(1)),
+  )
+const overlayClaims = [
+  coversStaleRemoteCaret(overlayModel),
+  overlayModel.law(
+    'overlay never overflows stopCol',
+    ({col, deleted, stopCol}) => [deleted.atMost(col), col.lt(stopCol)],
+    ({editCol, clearCols}, {stopCol}) => editCol.plus(clearCols).atMost(stopCol),
+  ),
+  overlayModel.law(
+    'overlay always covers all predicted chars and the optimistic caret',
+    ({col, deleted, pending, stopCol}) => [deleted.atMost(col), col.minus(deleted).plus(pending).lt(stopCol)],
+    ({editCol, clearCols}, {pending}) => editCol.plus(clearCols).atLeast(editCol.plus(pending).plus(1)),
+  ),
+]
+for (const claim of overlayClaims) {
+  const res = proveDecision(claim)
+  assert(res.proven && res.checked && !res.assumes, claim.name)
+}
+const brokenOverlay = proveDecision(coversStaleRemoteCaret(overlayCoveragePolicy(true)))
+assert(!brokenOverlay.proven && brokenOverlay.stuck === 'sat', 'forward-only clearCols must be refuted')
+
 console.log(
-  'optimistic-echo laws proven: span capacity, suspend barrier + fast prefix promotion, char confirmation, anchor cell safety, cursor sync, watchdog progress, probe arming (all 8 buggy variants refuted)',
+  'optimistic-echo laws proven: span capacity, suspend barrier + fast prefix promotion, char confirmation, anchor cell safety, cursor sync, watchdog progress, probe arming, bidirectional optimistic delete + overlay coverage (all 12 buggy variants refuted)',
 )

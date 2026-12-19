@@ -653,14 +653,14 @@ do {
     check(allOk, "continuous typing past 64 chars keeps predicting smoothly without dropping chars")
 }
 
-// 12. Suspend barrier blocks spinner ticks and typing behind in-flight chars after backspace
+// 12. Suspend barrier blocks spinner ticks and typing behind in-flight chars after control edit
 do {
     let h = Harness(isRemote: true)
     h.screen.put(5, 0, "$ hello ")
     h.screen.cursorY = 5
     h.screen.cursorX = 8
 
-    h.engine.handleInput("\u{7f}")
+    h.engine.handleInput("\u{17}")
     h.advance(30)
     h.screen.put(2, 0, "✻ Working")
     h.engine.onOutputApplied()
@@ -668,23 +668,23 @@ do {
     h.engine.handleInput("w")
     h.advance(30)
     h.engine.handleInput("o")
-    check(h.engine.overlayState == nil, "spinner tick does not release suspend after backspace")
+    check(h.engine.overlayState == nil, "spinner tick does not release suspend after control edit")
 
     h.advance(60)
-    h.screen.put(5, 7, " ")
-    h.screen.cursorX = 7
+    h.screen.put(5, 2, "      ")
+    h.screen.cursorX = 2
     h.engine.onOutputApplied()
 
     h.engine.handleInput("r")
-    check(h.engine.overlayState == nil, "partial backspace echo does not allow anchoring behind in-flight chars")
+    check(h.engine.overlayState == nil, "partial control echo does not allow anchoring behind in-flight chars")
 
     h.advance(40)
-    h.screen.put(5, 7, "wor")
-    h.screen.cursorX = 10
+    h.screen.put(5, 2, "wor")
+    h.screen.cursorX = 5
     h.engine.onOutputApplied()
 
     h.engine.handleInput("l")
-    check(h.engine.overlayState?.col == 10 && h.engine.overlayState?.text == "l",
+    check(h.engine.overlayState?.col == 5 && h.engine.overlayState?.text == "l",
           "prediction resumes cleanly once in-flight untracked tail lands before cursor")
 }
 
@@ -839,7 +839,7 @@ do {
           "continued typing appends smoothly to promoted prediction without pausing")
 }
 
-// 16. Multiple rapid backspaces stay suspended until all deletes land, then promote on first char
+// 16. Optimistic backspace deletes confirmed chars at 0ms and lets retyping start immediately
 do {
     let h = Harness(isRemote: true)
     h.screen.put(5, 0, "$ alpha beta")
@@ -847,27 +847,123 @@ do {
     h.screen.cursorX = 12
 
     for _ in 0..<5 { h.engine.handleInput("\u{7f}") }
+    check(h.engine.overlayState?.col == 7 && h.engine.overlayState?.text == "" && h.engine.overlayState?.clearCols == 6,
+          "optimistic backspace immediately erases confirmed chars and masks stale remote caret")
+
+    h.advance(20)
+    h.screen.put(2, 0, "✻ Working")
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 7 && h.engine.overlayState?.clearCols == 6,
+          "spinner tick keeps optimistic delete steady")
+
     h.advance(50)
     h.screen.put(5, 10, "  ")
     h.screen.cursorX = 10
     h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 7 && h.engine.overlayState?.clearCols == 4,
+          "partial delete echo shrinks clearCols while keeping editCol stationary")
 
     h.engine.handleInput("x")
     h.engine.handleInput("y")
-    check(h.engine.overlayState == nil, "partial backspace drain does not allow premature anchoring")
+    check(h.engine.overlayState?.col == 7 && h.engine.overlayState?.text == "xy" && h.engine.overlayState?.clearCols == 4,
+          "typing while deletes are in flight renders immediately at 0ms")
 
     h.advance(50)
     h.screen.put(5, 7, "   ")
     h.screen.cursorX = 7
     h.engine.onOutputApplied()
-    check(h.engine.overlayState == nil, "waits for first typed char after deletes finish")
+    check(h.engine.overlayState?.col == 7 && h.engine.overlayState?.text == "xy",
+          "finishing deletes transitions smoothly to forward mode")
 
     h.advance(40)
     h.screen.put(5, 7, "x")
     h.screen.cursorX = 8
     h.engine.onOutputApplied()
     check(h.engine.overlayState?.col == 8 && h.engine.overlayState?.text == "y",
-          "promotes remaining suffix immediately once first typed char echoes")
+          "confirmed replacement char trims pending cleanly")
+
+    h.advance(40)
+    h.screen.put(5, 8, "y")
+    h.screen.cursorX = 9
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "full replacement drains cleanly")
+}
+
+// 17. Coalesced delete+retype, anti-aliasing, prompt wall, cross-pending backspace, and mid-line safety
+do {
+    // Coalesced delete + different replacement
+    let h = Harness(isRemote: true)
+    h.screen.put(5, 0, "❯ hello world")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 13
+    for _ in 0..<5 { h.engine.handleInput("\u{7f}") }
+    for ch in "reflex" { h.engine.handleInput(String(ch)) }
+    check(h.engine.overlayState?.col == 8 && h.engine.overlayState?.text == "reflex" && h.engine.overlayState?.clearCols == 7,
+          "delete+retype renders immediately before any remote frame")
+
+    h.advance(120)
+    h.screen.put(5, 8, "re   ")
+    h.screen.cursorX = 10
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState?.col == 10 && h.engine.overlayState?.text == "flex",
+          "coalesced delete+retype confirms proven prefix immediately")
+
+    // Anti-aliasing: identical prefix ("world" -> "wo") + clean watchdog without cooldown
+    let a = Harness(isRemote: true)
+    a.screen.put(5, 0, "❯ hello world")
+    a.screen.cursorY = 5
+    a.screen.cursorX = 13
+    for _ in 0..<5 { a.engine.handleInput("\u{7f}") }
+    a.engine.handleInput("w")
+    a.engine.handleInput("o")
+    a.advance(80)
+    a.screen.put(5, 10, "   ")
+    a.screen.cursorX = 10
+    a.engine.onOutputApplied()
+    check(a.engine.overlayState?.col == 8 && a.engine.overlayState?.text == "wo",
+          "anti-aliasing keeps overlay steady on ambiguous partial-delete prefix")
+    a.advance(2500)
+    check(a.engine.overlayState == nil, "matched aliased overlay clears on watchdog")
+    a.engine.handleInput("!")
+    check(a.engine.overlayState?.col == 10 && a.engine.overlayState?.text == "!",
+          "clean-matched aliased watchdog does not enter cooldown")
+
+    // Prompt wall protection + 0ms retype
+    let p = Harness(isRemote: true)
+    p.screen.put(5, 0, "❯ hi")
+    p.screen.cursorY = 5
+    p.screen.cursorX = 4
+    for _ in 0..<15 { p.engine.handleInput("\u{7f}") }
+    check(p.engine.overlayState?.col == 2 && p.engine.overlayState?.text == "" && p.engine.overlayState?.clearCols == 3,
+          "prompt wall prevents erasing prompt glyph")
+    p.engine.handleInput("o")
+    p.engine.handleInput("k")
+    check(p.engine.overlayState?.col == 2 && p.engine.overlayState?.text == "ok",
+          "retyping right after hitting prompt wall is 0ms instant")
+
+    // Backspace across pending into confirmed absorbs late popped echoes
+    let b = Harness(isRemote: true)
+    b.screen.put(5, 0, "$ hello ")
+    b.screen.cursorY = 5
+    b.screen.cursorX = 8
+    for ch in "wor" { b.engine.handleInput(String(ch)) }
+    for _ in 0..<5 { b.engine.handleInput("\u{7f}") }
+    check(b.engine.overlayState?.col == 6 && (b.engine.overlayState?.clearCols ?? 0) >= 6,
+          "cross-pending backspace covers both deleted and popped columns")
+    b.advance(80)
+    b.screen.put(5, 8, "wor")
+    b.screen.cursorX = 11
+    b.engine.onOutputApplied()
+    check(b.engine.overlayState?.col == 6 && b.engine.overlayState?.text == "",
+          "late popped echoes do not mismatch active optimistic delete")
+
+    // Mid-line cursor before real right-hand text does not optimistically delete
+    let m = Harness(isRemote: true)
+    m.screen.put(5, 0, "$ hello   world")
+    m.screen.cursorY = 5
+    m.screen.cursorX = 7
+    m.engine.handleInput("\u{7f}")
+    check(m.engine.overlayState == nil, "mid-line text to right blocks optimistic delete")
 }
 
 print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")

@@ -69,12 +69,16 @@ struct EchoAnchor {
     var row: Int
     var col: Int
     let stopCol: Int
+    let minDeleteCol: Int
+    let rowHasOwnPrompt: Bool
     var maxLen: Int
     var placeholderClearCols: Int
     let surfaceBg: UInt32?
     var origCells: [EchoCell]
     var prefixStart: Int
     var prefixBeforeCol: String
+    let promptPrefixStart: Int
+    let promptPrefix: String
     let hadRuleAbove: Bool
     let wasFakeCursor: Bool
 }
@@ -105,6 +109,10 @@ final class OptimisticEchoEngine {
     )
     private static let promptRowRe = try! NSRegularExpression(pattern: #"^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%#]|›)\s"#)
     private static let altPromptRowRe = try! NSRegularExpression(pattern: #"^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%]|›)\s"#)
+    private static let leadingBorderPromptRe = try! NSRegularExpression(pattern: #"^\s*[│┃║▎▌]\s*(?:>>>|\.\.\.|[❯›>$%#])\s"#)
+    private static let leadingBorderOnlyRe = try! NSRegularExpression(pattern: #"^\s*[│┃║▎▌]\s?"#)
+    private static let leadingPromptOnlyRe = try! NSRegularExpression(pattern: #"^\s*(?:>>>|\.\.\.|[❯›>$%#])\s"#)
+    private static let shellPromptEndRe = try! NSRegularExpression(pattern: #"^.{1,120}?[~)\]\w/-]\s?[$%#❯›➜λ✗]\s"#)
     private static let accentRowRe = try! NSRegularExpression(pattern: #"^\s*[┃▎▌]\s"#)
     private static let ruleRowRe = try! NSRegularExpression(pattern: #"^[\s─━═╌┄▀▄╭╮╰╯┌┐└┘├┤┬┴┼╹╻\-=_]+$"#)
     private static let asciiRuleRe = try! NSRegularExpression(pattern: #"^[-=_]{8,}$"#)
@@ -166,6 +174,7 @@ final class OptimisticEchoEngine {
 
     private var anchor: EchoAnchor?
     private var pending: [PendingChar] = []
+    private var deletedCells: [PendingChar] = []
     private var recentlyPopped: [PoppedChar] = []
     private var silentProbe: SilentProbe?
     private var probePending = false
@@ -209,17 +218,26 @@ final class OptimisticEchoEngine {
         self.cancelTimer = cancelTimer
     }
 
-    var hasPending: Bool { !pending.isEmpty }
-    var needsReconcile: Bool { !pending.isEmpty || frozen || suspended || silentProbe != nil }
+    private var hasActiveSpan: Bool { anchor != nil && (!pending.isEmpty || !deletedCells.isEmpty) }
+    var hasPending: Bool { hasActiveSpan }
+    var needsReconcile: Bool { hasActiveSpan || frozen || suspended || silentProbe != nil }
 
     var overlayState: EchoOverlayState? {
-        guard let a = anchor, !pending.isEmpty else { return nil }
+        guard hasActiveSpan, let a = anchor else { return nil }
+        let d = deletedCells.count
+        let editCol = a.col - d
+        var poppedClearCols = 0
+        for p in recentlyPopped where p.row == a.row && p.col >= editCol {
+            poppedClearCols = max(poppedClearCols, p.col + 2 - editCol)
+        }
+        let rawClear = max(max(pending.count + 1, d + 1), max(d + a.placeholderClearCols, poppedClearCols))
+        let clearCols = min(max(1, a.stopCol - editCol), rawClear)
         let text = String(pending.map(\.ch))
         return EchoOverlayState(
             row: a.row,
-            col: a.col,
+            col: editCol,
             text: text,
-            clearCols: max(pending.count + 1, a.placeholderClearCols),
+            clearCols: clearCols,
             showCaret: !frozen,
             bgRGB: a.surfaceBg
         )
@@ -398,14 +416,80 @@ final class OptimisticEchoEngine {
         return nil
     }
 
+    private static func matchLength(_ re: NSRegularExpression, _ s: String) -> Int? {
+        let ns = s as NSString
+        guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
+              let range = Range(m.range, in: s) else { return nil }
+        return s[range].count
+    }
+
+    private static func computeMinDeleteCol(
+        _ screen: EchoScreen,
+        row: Int,
+        col: Int,
+        surfaceBg: UInt32?,
+        hasRightRealText: Bool,
+        hadRuleAbove: Bool
+    ) -> (minDeleteCol: Int, rowHasOwnPrompt: Bool) {
+        guard !hasRightRealText, col > 0 else { return (col, false) }
+        let before = slicePrefix(screen.rowText(row), start: 0, end: col)
+        var minCol = col
+        var rowHasOwnPrompt = false
+
+        if let len = matchLength(leadingBorderPromptRe, before) {
+            minCol = len
+            rowHasOwnPrompt = true
+        } else if let len = matchLength(leadingPromptOnlyRe, before) {
+            minCol = len
+            rowHasOwnPrompt = true
+        } else if let len = matchLength(leadingBorderOnlyRe, before) {
+            minCol = len
+            rowHasOwnPrompt = hadRuleAbove
+        } else if isInsideInputBox(screen, row: row) {
+            if let sbg = surfaceBg {
+                var c = col
+                while c > 0 {
+                    let prev = screen.cell(row: row, col: c - 1)
+                    if prev.bgRGB != sbg || borderChars.contains(prev.ch) { break }
+                    c -= 1
+                }
+                minCol = c
+            } else {
+                minCol = 0
+            }
+            rowHasOwnPrompt = hadRuleAbove
+        } else if let len = matchLength(shellPromptEndRe, before) {
+            minCol = len
+            rowHasOwnPrompt = true
+        } else if rowHasPromptContext(screen, row: row, allowShellHash: true) {
+            minCol = 0
+            rowHasOwnPrompt = false
+        } else {
+            return (col, false)
+        }
+
+        minCol = min(col, max(0, minCol))
+        if col > minCol {
+            for c in stride(from: col - 1, through: minCol, by: -1) {
+                let cell = screen.cell(row: row, col: c)
+                if borderChars.contains(cell.ch) || (surfaceBg != nil && cell.bgRGB != surfaceBg) {
+                    minCol = c + 1
+                    break
+                }
+            }
+        }
+        return (min(col, max(0, minCol)), rowHasOwnPrompt)
+    }
+
     private static func buildAnchor(
         _ screen: EchoScreen,
         row: Int,
         col: Int,
         wasFakeCursor: Bool,
-        isCursorBgCell: Bool
+        isCursorBgCell: Bool,
+        forDelete: Bool = false
     ) -> EchoAnchor? {
-        guard row >= 0, row < screen.rows, col >= 0, col < screen.cols - 1 else { return nil }
+        guard row >= 0, row < screen.rows, col >= 0, col < (forDelete ? screen.cols : screen.cols - 1) else { return nil }
         // A muted divider can otherwise look like a long placeholder while
         // a remote editor is repainting its input box.
         guard !isRuleLine(screen.rowText(row)),
@@ -430,6 +514,7 @@ final class OptimisticEchoEngine {
         let surfaceBg = sampleSurfaceBg(screen, row: row, col: col, isCursorBgCell: isCursorBgCell)
 
         var stopCol = screen.cols
+        var hasRightRealText = false
         if col + 1 < screen.cols {
             for c in (col + 1)..<screen.cols {
                 let cell = screen.cell(row: row, col: c)
@@ -443,13 +528,25 @@ final class OptimisticEchoEngine {
                 }
                 if !cell.isBlank && !cell.isMuted {
                     stopCol = c
+                    hasRightRealText = true
                     break
                 }
             }
         }
 
+        let rowText = screen.rowText(row)
+        let hadRuleAbove = row > 0 && isRuleLine(screen.rowText(row - 1))
+        let delBounds = computeMinDeleteCol(
+            screen,
+            row: row,
+            col: col,
+            surfaceBg: surfaceBg,
+            hasRightRealText: hasRightRealText,
+            hadRuleAbove: hadRuleAbove
+        )
+
         let maxLen = max(0, min(maxPending, stopCol - col - 1))
-        guard maxLen >= 1 else { return nil }
+        guard maxLen >= 1 || (forDelete && delBounds.minDeleteCol < col) else { return nil }
 
         var placeholderClearCols = 0
         if atIsPlaceholder || (!nextCell.isBlank && nextCell.isMuted) {
@@ -477,31 +574,35 @@ final class OptimisticEchoEngine {
             origCells.append(screen.cell(row: row, col: col + i))
         }
 
-        let rowText = screen.rowText(row)
         let prefixStart = max(0, col - 8)
         let prefixBeforeCol = slicePrefix(rowText, start: prefixStart, end: col)
-        let hadRuleAbove = row > 0 && isRuleLine(screen.rowText(row - 1))
+        let promptPrefixStart = max(0, delBounds.minDeleteCol - 8)
+        let promptPrefix = slicePrefix(rowText, start: promptPrefixStart, end: delBounds.minDeleteCol)
 
         return EchoAnchor(
             row: row,
             col: col,
             stopCol: stopCol,
+            minDeleteCol: delBounds.minDeleteCol,
+            rowHasOwnPrompt: delBounds.rowHasOwnPrompt,
             maxLen: maxLen,
             placeholderClearCols: placeholderClearCols,
             surfaceBg: surfaceBg,
             origCells: origCells,
             prefixStart: prefixStart,
             prefixBeforeCol: prefixBeforeCol,
+            promptPrefixStart: promptPrefixStart,
+            promptPrefix: promptPrefix,
             hadRuleAbove: hadRuleAbove,
             wasFakeCursor: wasFakeCursor
         )
     }
 
-    static func findTypingAnchor(_ screen: EchoScreen) -> EchoAnchor? {
+    static func findTypingAnchor(_ screen: EchoScreen, forDelete: Bool = false) -> EchoAnchor? {
         guard !screen.isScrolledUp, screen.cols >= 4, screen.rows >= 2 else { return nil }
 
         if !screen.cursorHidden {
-            if let direct = buildAnchor(screen, row: screen.cursorY, col: screen.cursorX, wasFakeCursor: false, isCursorBgCell: false) {
+            if let direct = buildAnchor(screen, row: screen.cursorY, col: screen.cursorX, wasFakeCursor: false, isCursorBgCell: false, forDelete: forDelete) {
                 return direct
             }
         }
@@ -511,7 +612,7 @@ final class OptimisticEchoEngine {
             if !screen.cursorHidden && r == screen.cursorY { continue }
             guard let found = findIsolatedCursorCol(screen, row: r) else { continue }
             guard rowHasPromptContext(screen, row: r, allowShellHash: !screen.isAlternate) else { continue }
-            if let anchor = buildAnchor(screen, row: r, col: found.col, wasFakeCursor: true, isCursorBgCell: found.isBg) {
+            if let anchor = buildAnchor(screen, row: r, col: found.col, wasFakeCursor: true, isCursorBgCell: found.isBg, forDelete: forDelete) {
                 return anchor
             }
         }
@@ -581,9 +682,10 @@ final class OptimisticEchoEngine {
 
     private func clearPrediction(keepPopped: Bool = false) {
         cancelTimers()
-        let had = anchor != nil || !pending.isEmpty
+        let had = anchor != nil || !pending.isEmpty || !deletedCells.isEmpty
         anchor = nil
         pending.removeAll()
+        deletedCells.removeAll()
         overflowChars.removeAll()
         if !keepPopped { recentlyPopped.removeAll() }
         frozen = false
@@ -750,9 +852,31 @@ final class OptimisticEchoEngine {
         }
     }
 
+    private func screenMatchesPredicted(_ screen: EchoScreen?) -> Bool {
+        guard let screen, hasActiveSpan, let a = anchor else { return false }
+        let d = deletedCells.count
+        let editCol = a.col - d
+        guard let live = Self.locateLiveCursor(screen, preferredRow: a.row, preferFake: a.wasFakeCursor),
+              live.row == a.row, live.col == editCol + pending.count else {
+            return false
+        }
+        for i in 0..<pending.count {
+            let cell = screen.cell(row: a.row, col: editCol + i)
+            if cell.isMuted || cell.ch != pending[i].ch { return false }
+        }
+        if editCol + pending.count < a.col {
+            for c in (editCol + pending.count)..<a.col {
+                let cell = screen.cell(row: a.row, col: c)
+                if !cell.isBlank && !cell.isMuted { return false }
+            }
+        }
+        return true
+    }
+
     private func rearmWatchdog() {
         cancelTimers()
-        guard enabled, let oldest = pending.first?.sentAt else { return }
+        guard enabled, hasActiveSpan,
+              let oldest = deletedCells.first?.sentAt ?? pending.first?.sentAt else { return }
         let now = nowMs()
         let progressBudget = min(Self.watchdogMaxMs, max(Self.watchdogMs, (3.0 * echoBudget()).rounded()))
         let progressBase = max(oldest, lastProgressMs > 0 ? lastProgressMs : oldest)
@@ -761,9 +885,12 @@ final class OptimisticEchoEngine {
         watchdogToken = scheduleTimer(delay) { [weak self] in
             guard let self else { return }
             self.watchdogToken = nil
-            if !self.pending.isEmpty {
+            if self.hasActiveSpan {
+                let alreadyMatched = self.screenMatchesPredicted(self.readScreen())
                 self.clearPrediction(keepPopped: false)
-                self.cooldownUntilMs = self.nowMs() + Self.cooldownMs
+                if !alreadyMatched {
+                    self.cooldownUntilMs = self.nowMs() + Self.cooldownMs
+                }
             }
         }
     }
@@ -789,7 +916,7 @@ final class OptimisticEchoEngine {
         guard enabled, !text.isEmpty else { return }
         let now = nowMs()
         let burstStart = (now - lastInputMs) > Self.burstIdleMs
-        if burstStart && pending.isEmpty && !frozen {
+        if burstStart && !hasActiveSpan && !frozen {
             suspended = false
             suspendSnap = nil
             untrackedChars.removeAll()
@@ -802,7 +929,8 @@ final class OptimisticEchoEngine {
             clearPrediction(keepPopped: false)
         }
 
-        // Optimistic Backspace while unconfirmed predictions are pending.
+        // Optimistic Backspace: pops unconfirmed pending chars first, then
+        // optimistically erases confirmed chars left to anchor.minDeleteCol at 0ms.
         if text == "\u{7f}" || text == "\u{08}" {
             if !overflowChars.isEmpty {
                 overflowChars.removeLast()
@@ -810,9 +938,10 @@ final class OptimisticEchoEngine {
             }
             if !pending.isEmpty, let a = anchor {
                 let popped = pending.removeLast()
-                recentlyPopped.append(PoppedChar(row: a.row, col: a.col + pending.count, ch: popped.ch, at: now))
+                let editCol = a.col - deletedCells.count
+                recentlyPopped.append(PoppedChar(row: a.row, col: editCol + pending.count, ch: popped.ch, at: now))
                 prunePopped(now)
-                if pending.isEmpty {
+                if pending.isEmpty && deletedCells.isEmpty {
                     clearPrediction(keepPopped: true)
                 } else {
                     rearmWatchdog()
@@ -820,6 +949,51 @@ final class OptimisticEchoEngine {
                 }
                 return
             }
+
+            // Continuing an active optimistic-delete span backward toward minDeleteCol.
+            if let a = anchor, !deletedCells.isEmpty {
+                let editCol = a.col - deletedCells.count
+                if editCol > a.minDeleteCol && deletedCells.count < Self.maxPending {
+                    let screen = readScreen()
+                    let ch = screen?.cell(row: a.row, col: editCol - 1).ch ?? " "
+                    deletedCells.append(PendingChar(ch: ch, sentAt: now))
+                    rearmWatchdog()
+                    onRender(overlayState)
+                    return
+                }
+                if editCol == a.minDeleteCol && a.rowHasOwnPrompt {
+                    return
+                }
+                let prevDeletes = deletedCells.count
+                clearPrediction(keepPopped: false)
+                enterSuspended()
+                pendingDeletes = min(Self.maxPending, prevDeletes + 1)
+                return
+            }
+
+            // Starting a fresh optimistic-delete span on confirmed text.
+            if !suspended && now >= cooldownUntilMs && shouldPredictImmediately(now),
+               let screen = readScreen(), !screen.isSyncing,
+               let newAnchor = Self.findTypingAnchor(screen, forDelete: true) {
+                if newAnchor.minDeleteCol < newAnchor.col {
+                    silentProbe = nil
+                    probePending = false
+                    anchor = newAnchor
+                    pending.removeAll()
+                    let ch = screen.cell(row: newAnchor.row, col: newAnchor.col - 1).ch
+                    deletedCells = [PendingChar(ch: ch, sentAt: now)]
+                    prunePopped(now)
+                    recentlyPopped.removeAll { $0.row != newAnchor.row }
+                    lastProgressMs = now
+                    rearmWatchdog()
+                    onRender(overlayState)
+                    return
+                }
+                if newAnchor.minDeleteCol == newAnchor.col && newAnchor.rowHasOwnPrompt {
+                    return
+                }
+            }
+
             silentProbe = nil
             probePending = false
             recentlyPopped.removeAll()
@@ -839,7 +1013,7 @@ final class OptimisticEchoEngine {
             silentProbe = nil
             probePending = false
             recentlyPopped.removeAll()
-            if !pending.isEmpty && anchor != nil {
+            if hasActiveSpan {
                 frozen = true
                 enterSuspended()
                 cancelTimers()
@@ -877,8 +1051,9 @@ final class OptimisticEchoEngine {
             return
         }
 
-        if let a = anchor, !pending.isEmpty {
-            let limit = min(Self.maxPending, max(0, a.stopCol - a.col - 1))
+        if hasActiveSpan, let a = anchor {
+            let editCol = a.col - deletedCells.count
+            let limit = min(Self.maxPending, max(0, a.stopCol - editCol - 1))
             if pending.count >= limit {
                 if overflowChars.count < Self.maxPending { overflowChars.append(PendingChar(ch: ch, sentAt: now)) }
                 return
@@ -932,8 +1107,9 @@ final class OptimisticEchoEngine {
     private func trackRowShift(
         _ screen: EchoScreen,
         row: inout Int,
-        col: Int,
+        minLiveCol: Int,
         prefixStart: Int,
+        prefixEnd: Int,
         prefixBeforeCol: String,
         hadRuleAbove: Bool,
         live: (row: Int, col: Int)? = nil
@@ -942,19 +1118,19 @@ final class OptimisticEchoEngine {
         // move independently of the insertion point, even at column zero.
         if let live, abs(live.row - row) <= 4, live.row >= 0, live.row < screen.rows,
            Self.rowHasPromptContext(screen, row: live.row, allowShellHash: !screen.isAlternate) {
-            guard live.col >= col else { return false } // wrapped, wait for a fresh anchor
-            let prefix = Self.slicePrefix(screen.rowText(live.row), start: prefixStart, end: col)
+            guard live.col >= minLiveCol else { return false } // wrapped, wait for a fresh anchor
+            let prefix = Self.slicePrefix(screen.rowText(live.row), start: prefixStart, end: prefixEnd)
             guard prefix == prefixBeforeCol else { return false }
             row = live.row
             return true
         }
         if !prefixBeforeCol.isEmpty {
-            let cur = Self.slicePrefix(screen.rowText(row), start: prefixStart, end: col)
+            let cur = Self.slicePrefix(screen.rowText(row), start: prefixStart, end: prefixEnd)
             if cur == prefixBeforeCol { return true }
             for dr in Self.rowShiftOffsets {
                 let r = row + dr
                 guard r >= 0, r < screen.rows else { continue }
-                if Self.slicePrefix(screen.rowText(r), start: prefixStart, end: col) == prefixBeforeCol {
+                if Self.slicePrefix(screen.rowText(r), start: prefixStart, end: prefixEnd) == prefixBeforeCol {
                     row = r
                     return true
                 }
@@ -985,8 +1161,9 @@ final class OptimisticEchoEngine {
         guard trackRowShift(
             screen,
             row: &p.row,
-            col: p.col,
+            minLiveCol: p.col,
             prefixStart: p.prefixStart,
+            prefixEnd: p.col,
             prefixBeforeCol: p.prefixBeforeCol,
             hadRuleAbove: p.hadRuleAbove
         ), !Self.isSensitivePrompt(screen, row: p.row, col: p.col) else {
@@ -1006,12 +1183,14 @@ final class OptimisticEchoEngine {
     private func trackPromptRowShift(_ screen: EchoScreen, live: (row: Int, col: Int)?) -> Bool {
         guard var a = anchor else { return false }
         let oldRow = a.row
+        let hasDeletes = !deletedCells.isEmpty
         guard trackRowShift(
             screen,
             row: &a.row,
-            col: a.col,
-            prefixStart: a.prefixStart,
-            prefixBeforeCol: a.prefixBeforeCol,
+            minLiveCol: hasDeletes ? max(0, a.col - deletedCells.count) : a.col,
+            prefixStart: hasDeletes ? a.promptPrefixStart : a.prefixStart,
+            prefixEnd: hasDeletes ? a.minDeleteCol : a.col,
+            prefixBeforeCol: hasDeletes ? a.promptPrefix : a.prefixBeforeCol,
             hadRuleAbove: a.hadRuleAbove,
             live: live
         ) else { return false }
@@ -1022,6 +1201,206 @@ final class OptimisticEchoEngine {
             }
         }
         return true
+    }
+
+    private func resampleForwardAnchor(_ screen: EchoScreen, _ a: inout EchoAnchor) {
+        a.maxLen = min(Self.maxPending, max(0, a.stopCol - a.col - 1))
+        a.origCells.removeAll(keepingCapacity: true)
+        for i in 0..<a.maxLen {
+            a.origCells.append(screen.cell(row: a.row, col: a.col + i))
+        }
+        a.placeholderClearCols = 0
+        let rowText = screen.rowText(a.row)
+        a.prefixStart = max(0, a.col - 8)
+        a.prefixBeforeCol = Self.slicePrefix(rowText, start: a.prefixStart, end: a.col)
+    }
+
+    private func reconcileWithDeletes(
+        _ screen: EchoScreen,
+        liveCursor: (row: Int, col: Int)?,
+        now: Double,
+        oldRow: Int
+    ) {
+        guard var a = anchor else { return }
+        let d = deletedCells.count
+        let editCol = a.col - d
+        func origDeletedCh(_ col: Int) -> Character? {
+            let idx = a.col - 1 - col
+            return (idx >= 0 && idx < d) ? deletedCells[idx].ch : nil
+        }
+
+        guard let liveCursor else {
+            if a.row != oldRow { onRender(overlayState) }
+            return
+        }
+
+        if liveCursor.row != a.row {
+            let remaining = Array(pending.prefix(Self.maxPending))
+            clearPrediction(keepPopped: false)
+            if !remaining.isEmpty {
+                suspended = true
+                pendingDeletes = 0
+                untrackedChars = remaining
+                suspendSnap = captureSuspendSnap(screen)
+                tryReleaseSuspend(screen, now: now)
+            } else {
+                suspended = false
+            }
+            return
+        }
+
+        // 1. Coalesced full-delete + k >= 1 pending chars confirmed in one frame.
+        if !pending.isEmpty {
+            let k = liveCursor.col - editCol
+            if k >= 1 && k <= pending.count && editCol + k <= screen.cols {
+                var allMatch = true
+                var hasProof = liveCursor.col > a.col
+                for i in 0..<k {
+                    let c = editCol + i
+                    let cell = screen.cell(row: a.row, col: c)
+                    let expected = pending[i].ch
+                    if cell.isMuted || cell.ch != expected {
+                        allMatch = false
+                        break
+                    }
+                    if c < a.col, let orig = origDeletedCh(c), expected != orig {
+                        hasProof = true
+                    }
+                }
+                if allMatch && hasProof {
+                    var tailCleared = true
+                    if liveCursor.col < a.col {
+                        for c in liveCursor.col..<a.col {
+                            let cell = screen.cell(row: a.row, col: c)
+                            if !cell.isBlank && !cell.isMuted {
+                                tailCleared = false
+                                break
+                            }
+                        }
+                    }
+                    if tailCleared {
+                        let sampleSentAt = pending[k - 1].sentAt
+                        recordEcho(max(0, now - sampleSentAt), now: now)
+                        lastProgressMs = now
+                        consecutiveMismatches = 0
+                        deletedCells.removeAll()
+                        a.col = liveCursor.col
+                        pending.removeFirst(k)
+                        resampleForwardAnchor(screen, &a)
+                        anchor = a
+                        if pending.isEmpty {
+                            let overflow = overflowChars
+                            clearPrediction(keepPopped: false)
+                            if !overflow.isEmpty {
+                                suspended = true
+                                pendingDeletes = 0
+                                untrackedChars = overflow
+                                suspendSnap = captureSuspendSnap(screen)
+                                tryReleaseSuspend(screen, now: now)
+                            } else {
+                                suspended = false
+                                pendingDeletes = 0
+                                untrackedChars.removeAll()
+                                suspendSnap = nil
+                            }
+                        } else {
+                            rearmWatchdog()
+                            onRender(overlayState)
+                        }
+                        return
+                    }
+                }
+            }
+        }
+
+        // 2. Pure delete progress: cursor retreated left into [editCol, a.col).
+        if liveCursor.col >= editCol && liveCursor.col < a.col {
+            let delta = a.col - liveCursor.col
+            var erasedClean = true
+            for c in liveCursor.col..<a.col {
+                let cell = screen.cell(row: a.row, col: c)
+                if !cell.isBlank && !cell.isMuted {
+                    erasedClean = false
+                    break
+                }
+            }
+            if erasedClean {
+                let sampleSentAt = deletedCells[delta - 1].sentAt
+                recordEcho(max(0, now - sampleSentAt), now: now)
+                lastProgressMs = now
+                consecutiveMismatches = 0
+                deletedCells.removeFirst(delta)
+                a.col = liveCursor.col
+                if deletedCells.isEmpty {
+                    if pending.isEmpty {
+                        clearPrediction(keepPopped: false)
+                        suspended = false
+                        pendingDeletes = 0
+                        untrackedChars.removeAll()
+                        suspendSnap = nil
+                        return
+                    }
+                    resampleForwardAnchor(screen, &a)
+                }
+                anchor = a
+                rearmWatchdog()
+                onRender(overlayState)
+                return
+            }
+        }
+
+        // 3. Cursor stayed at a.col (unrelated spinner tick or aliased coalesced retype).
+        if liveCursor.col == a.col {
+            var steady = true
+            for c in editCol..<a.col {
+                let ch = screen.cell(row: a.row, col: c).ch
+                if ch == origDeletedCh(c) { continue }
+                if recentlyPopped.contains(where: { $0.row == a.row && $0.col == c && $0.ch == ch }) { continue }
+                steady = false
+                break
+            }
+            if steady {
+                if a.row != oldRow { onRender(overlayState) }
+                return
+            }
+        }
+
+        // 4. Transient cursor bump rightward from characters we optimistically backspaced.
+        if liveCursor.col > a.col && !recentlyPopped.isEmpty {
+            var allPopped = true
+            for c in a.col..<liveCursor.col {
+                let cell = screen.cell(row: a.row, col: c)
+                if cell.isBlank { continue }
+                if !recentlyPopped.contains(where: { $0.row == a.row && $0.col == c && $0.ch == cell.ch }) {
+                    allPopped = false
+                    break
+                }
+            }
+            if allPopped {
+                if a.row != oldRow { onRender(overlayState) }
+                return
+            }
+        }
+
+        // 5. Unexpected divergence: clear cleanly, preserving pending tail in suspend barrier.
+        let remainingTail = Array(pending.prefix(Self.maxPending))
+        clearPrediction(keepPopped: false)
+        if !remainingTail.isEmpty {
+            suspended = true
+            pendingDeletes = 0
+            untrackedChars = remainingTail
+            suspendSnap = captureSuspendSnap(screen)
+        } else {
+            suspended = false
+            pendingDeletes = 0
+            untrackedChars.removeAll()
+            suspendSnap = nil
+        }
+        consecutiveMismatches += 1
+        if consecutiveMismatches >= 2 {
+            cooldownUntilMs = now + Self.cooldownMs
+            consecutiveMismatches = 0
+        }
     }
 
     // A continuation can briefly expose column zero before the editor paints
@@ -1055,7 +1434,7 @@ final class OptimisticEchoEngine {
             return
         }
 
-        guard !pending.isEmpty, anchor != nil else {
+        guard hasActiveSpan else {
             tryReleaseSuspend(screen, now: now)
             return
         }
@@ -1074,11 +1453,28 @@ final class OptimisticEchoEngine {
         guard trackPromptRowShift(screen, live: liveCursor), var a = anchor,
               !Self.isRuleLine(screen.rowText(a.row)),
               !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
+            let hadDeletes = !deletedCells.isEmpty
+            let remaining = hadDeletes ? Array(pending.prefix(Self.maxPending)) : []
             clearPrediction(keepPopped: false)
-            suspended = false
-            pendingDeletes = 0
-            untrackedChars.removeAll()
-            suspendSnap = nil
+            if !remaining.isEmpty {
+                suspended = true
+                pendingDeletes = 0
+                untrackedChars = remaining
+                suspendSnap = nil
+                tryReleaseSuspend(screen, now: now)
+            } else {
+                suspended = false
+                pendingDeletes = 0
+                untrackedChars.removeAll()
+                suspendSnap = nil
+            }
+            return
+        }
+
+        prunePopped(now)
+
+        if !deletedCells.isEmpty {
+            reconcileWithDeletes(screen, liveCursor: liveCursor, now: now, oldRow: old.row)
             return
         }
 
@@ -1089,7 +1485,6 @@ final class OptimisticEchoEngine {
                 onRender(overlayState)
             }
         }
-        prunePopped(now)
 
         func charConfirmedAt(_ idx: Int) -> Bool {
             let c = a.col + idx

@@ -913,7 +913,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
     }
 
     private func renderEchoOverlay(_ state: EchoOverlayState?) {
-        guard let state, !state.text.isEmpty else {
+        guard let state, (!state.text.isEmpty || state.clearCols > 0) else {
             echoOverlay?.isHidden = true
             setCaretCoveredByOverlay(false)
             return
@@ -1406,7 +1406,7 @@ private final class OptimisticEchoOverlay: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext, (!text.isEmpty || showCaret || bounds.width > 0) else { return }
         ctx.saveGState()
         background.setFill()
         ctx.fill(bounds)

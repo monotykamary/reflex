@@ -50,6 +50,10 @@
     /(?:^\s*(?:[│┃║▎▌]\s*)?[❯>▸•›]\s*\d+[.)]\s|\[(?:[yYnN]\/[yYnN]|yes\/no)\]\s*$|\((?:[yYnN]\/[yYnN]|yes\/no)\)\s*$|\bpress\s+(?:any\s+key|enter)\b)/i
   const PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%#]|›)\s/
   const ALT_PROMPT_ROW_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯>$%]|›)\s/
+  const LEADING_BORDER_PROMPT_RE = /^\s*[│┃║▎▌]\s*(?:>>>|\.\.\.|[❯›>$%#])\s/
+  const LEADING_BORDER_ONLY_RE = /^\s*[│┃║▎▌]\s?/
+  const LEADING_PROMPT_ONLY_RE = /^\s*(?:>>>|\.\.\.|[❯›>$%#])\s/
+  const SHELL_PROMPT_END_RE = /^.{1,120}?[~)\]\w/-]\s?[$%#❯›➜λ✗]\s/
   const TUI_EDITOR_PROMPT_RE = /^\s*(?:[│┃║▎▌]\s*)?(?:[❯›>])(?:\s|$)/
   const TUI_GLYPH_PROMPT_RE = /^\s*(?:[│┃║▎▌]\s*)?[❯›](?:\s|$)/
   const ACCENT_ROW_RE = /^\s*[┃▎▌]\s/
@@ -294,8 +298,64 @@
     return null
   }
 
-  function buildAnchorAt(screen, row, col, wasFakeCursor, isCursorBgCell) {
-    if (row < 0 || row >= screen.rows || col < 0 || col >= screen.cols - 1) return null
+  function computeMinDeleteCol(screen, row, col, surfaceBg, hasRightRealText, hadRuleAbove) {
+    if (hasRightRealText || col <= 0) return {minDeleteCol: col, rowHasOwnPrompt: false}
+    const before = screen.getRowText(row).slice(0, col)
+    let minCol = col
+    let rowHasOwnPrompt = false
+
+    const mBorderPrompt = before.match(LEADING_BORDER_PROMPT_RE)
+    const mPrompt = mBorderPrompt ? null : before.match(LEADING_PROMPT_ONLY_RE)
+    const mBorderOnly = mBorderPrompt || mPrompt ? null : before.match(LEADING_BORDER_ONLY_RE)
+
+    if (mBorderPrompt) {
+      minCol = mBorderPrompt[0].length
+      rowHasOwnPrompt = true
+    } else if (mPrompt) {
+      minCol = mPrompt[0].length
+      rowHasOwnPrompt = true
+    } else if (mBorderOnly) {
+      minCol = mBorderOnly[0].length
+      rowHasOwnPrompt = hadRuleAbove
+    } else if (isInsideInputBox(screen, row)) {
+      if (surfaceBg !== null) {
+        let c = col
+        while (c > 0) {
+          const prev = screen.getCell(row, c - 1)
+          if (cellBg(prev) !== surfaceBg || BORDER_CHARS.has(cellChar(prev))) break
+          c--
+        }
+        minCol = c
+      } else {
+        minCol = 0
+      }
+      rowHasOwnPrompt = hadRuleAbove
+    } else {
+      const mShell = before.match(SHELL_PROMPT_END_RE)
+      if (mShell) {
+        minCol = mShell[0].length
+        rowHasOwnPrompt = true
+      } else if (rowHasPromptContext(screen, row, true)) {
+        minCol = 0
+        rowHasOwnPrompt = false
+      } else {
+        return {minDeleteCol: col, rowHasOwnPrompt: false}
+      }
+    }
+
+    minCol = Math.min(col, Math.max(0, minCol))
+    for (let c = col - 1; c >= minCol; c--) {
+      const cell = screen.getCell(row, c)
+      if (BORDER_CHARS.has(cellChar(cell)) || (surfaceBg !== null && cellBg(cell) !== surfaceBg)) {
+        minCol = c + 1
+        break
+      }
+    }
+    return {minDeleteCol: Math.min(col, Math.max(0, minCol)), rowHasOwnPrompt}
+  }
+
+  function buildAnchorAt(screen, row, col, wasFakeCursor, isCursorBgCell, forDelete = false) {
+    if (row < 0 || row >= screen.rows || col < 0 || col >= (forDelete ? screen.cols : screen.cols - 1)) return null
     if (isSensitivePrompt(screen, row, col)) return null
 
     // On alternate screen (OpenCode, Claude Code fullscreen, Codex alt-screen, pi, agy, amp,
@@ -320,6 +380,7 @@
 
     // Find safe horizontal span before hitting a box border, card edge, or real non-muted text.
     let stopCol = screen.cols
+    let hasRightRealText = false
     for (let c = col + 1; c < screen.cols; c++) {
       const cell = screen.getCell(row, c)
       const ch = cellChar(cell)
@@ -333,13 +394,25 @@
       }
       if (!isBlank(cell) && !isCellMuted(cell)) {
         stopCol = c
+        hasRightRealText = true
         break
       }
     }
 
+    const rowText = screen.getRowText(row)
+    const hadRuleAbove = row > 0 && isRuleLine(screen.getRowText(row - 1))
+    const {minDeleteCol, rowHasOwnPrompt} = computeMinDeleteCol(
+      screen,
+      row,
+      col,
+      surfaceBg,
+      hasRightRealText,
+      hadRuleAbove,
+    )
+
     // Reserve 1 column for the predicted caret so it never collides with borders/edges.
     const maxLen = Math.max(0, Math.min(MAX_PENDING, stopCol - col - 1))
-    if (maxLen < 1) return null
+    if (maxLen < 1 && !(forDelete && minDeleteCol < col)) return null
 
     // Measure any contiguous muted/dim placeholder right at/after the cursor (e.g. Claude Code's
     // `Try "fix..."`, OpenCode's `Ask anything...`, Codex's `Ask Codex...`) so the overlay cleanly
@@ -376,32 +449,36 @@
       })
     }
 
-    const rowText = screen.getRowText(row)
     const prefixStart = Math.max(0, col - 8)
     const prefixBeforeCol = rowText.slice(prefixStart, col)
-    const hadRuleAbove = row > 0 && isRuleLine(screen.getRowText(row - 1))
+    const promptPrefixStart = Math.max(0, minDeleteCol - 8)
+    const promptPrefix = rowText.slice(promptPrefixStart, minDeleteCol)
 
     return {
       row,
       col,
       stopCol,
+      minDeleteCol,
+      rowHasOwnPrompt,
       maxLen,
       placeholderClearCols,
       surfaceBg,
       origCells,
       prefixStart,
       prefixBeforeCol,
+      promptPrefixStart,
+      promptPrefix,
       hadRuleAbove,
       wasFakeCursor,
     }
   }
 
-  function findTypingAnchor(screen) {
+  function findTypingAnchor(screen, forDelete = false) {
     if (!screen || screen.isScrolledUp) return null
     if (screen.cols < 4 || screen.rows < 2) return null
 
     if (!screen.cursorHidden) {
-      const direct = buildAnchorAt(screen, screen.cursorY, screen.cursorX, false, false)
+      const direct = buildAnchorAt(screen, screen.cursorY, screen.cursorX, false, false, forDelete)
       if (direct) return direct
     }
 
@@ -413,7 +490,7 @@
       const found = findIsolatedCursorCol(screen, r)
       if (!found) continue
       if (!rowHasPromptContext(screen, r, !screen.isAlternate)) continue
-      const anchor = buildAnchorAt(screen, r, found.col, true, found.kind === 'bg')
+      const anchor = buildAnchorAt(screen, r, found.col, true, found.kind === 'bg', forDelete)
       if (anchor) return anchor
     }
     return null
@@ -640,6 +717,7 @@
     declare isRemote: boolean
     declare anchor: ReturnType<typeof buildAnchorAt>
     declare pending: {ch: string; sentAt: number}[]
+    declare deletedCells: {ch: string; sentAt: number}[]
     declare recentlyPopped: {row: number; col: number; ch: string; at: number}[]
     declare silentProbe: {
       row: number
@@ -681,6 +759,7 @@
 
       this.anchor = null
       this.pending = [] // Array<{ch: string, sentAt: number}>
+      this.deletedCells = [] // Array<{ch: string, sentAt: number}> ordered right-to-left (FIFO delete confirmation)
       this.recentlyPopped = [] // Array<{row: number, col: number, ch: string, at: number}>
       this.silentProbe = null // {row, col, ch, origCh, sentAt, prefixStart, prefixBeforeCol, hadRuleAbove} | null
       this.probePending = false
@@ -713,23 +792,43 @@
       }
     }
 
+    _hasActiveSpan() {
+      return this.anchor !== null && (this.pending.length > 0 || this.deletedCells.length > 0)
+    }
+
     hasPending() {
-      return this.pending.length > 0
+      return this._hasActiveSpan()
     }
 
     needsReconcile() {
-      return this.pending.length > 0 || this.frozen || this.suspended || this.silentProbe !== null
+      return this._hasActiveSpan() || this.frozen || this.suspended || this.silentProbe !== null
     }
 
     getOverlayState() {
-      if (!this.anchor || this.pending.length === 0) return null
+      if (!this._hasActiveSpan()) return null
+      const a = this.anchor
+      const d = this.deletedCells.length
+      const editCol = a.col - d
+      let poppedClearCols = 0
+      for (const p of this.recentlyPopped) {
+        if (p.row === a.row && p.col >= editCol) {
+          poppedClearCols = Math.max(poppedClearCols, p.col + 2 - editCol)
+        }
+      }
+      const rawClear = Math.max(
+        this.pending.length + 1,
+        d + 1,
+        d + a.placeholderClearCols,
+        poppedClearCols,
+      )
+      const clearCols = Math.min(Math.max(1, a.stopCol - editCol), rawClear)
       return {
-        row: this.anchor.row,
-        col: this.anchor.col,
+        row: a.row,
+        col: editCol,
         text: this.pending.map((p) => p.ch).join(''),
-        clearCols: Math.max(this.pending.length + 1, this.anchor.placeholderClearCols),
+        clearCols,
         showCaret: !this.frozen,
-        bgHex: this.anchor.surfaceBg || null,
+        bgHex: a.surfaceBg || null,
       }
     }
 
@@ -750,9 +849,10 @@
 
     _clearPrediction(keepPopped = false) {
       this._cancelTimers()
-      const had = this.anchor !== null || this.pending.length > 0
+      const had = this.anchor !== null || this.pending.length > 0 || this.deletedCells.length > 0
       this.anchor = null
       this.pending = []
+      this.deletedCells = []
       this.overflowChars = []
       if (!keepPopped) this.recentlyPopped = []
       this.frozen = false
@@ -945,11 +1045,29 @@
       }
     }
 
+    _screenMatchesPredicted(screen) {
+      if (!screen || !this._hasActiveSpan()) return false
+      const a = this.anchor
+      const d = this.deletedCells.length
+      const editCol = a.col - d
+      const live = locateLiveCursor(screen, a.row, a.wasFakeCursor)
+      if (!live || live.row !== a.row || live.col !== editCol + this.pending.length) return false
+      for (let i = 0; i < this.pending.length; i++) {
+        const cell = screen.getCell(a.row, editCol + i)
+        if (isCellMuted(cell) || cellChar(cell) !== this.pending[i].ch) return false
+      }
+      for (let c = editCol + this.pending.length; c < a.col; c++) {
+        const cell = screen.getCell(a.row, c)
+        if (!isBlank(cell) && !isCellMuted(cell)) return false
+      }
+      return true
+    }
+
     _rearmWatchdog() {
       this._cancelTimers()
-      if (this.disposed || !this.enabled || this.pending.length === 0) return
+      if (this.disposed || !this.enabled || !this._hasActiveSpan()) return
       const now = this.now()
-      const oldest = this.pending[0].sentAt
+      const oldest = this.deletedCells.length > 0 ? this.deletedCells[0].sentAt : this.pending[0].sentAt
       // Allow up to three measured round trips since the last confirmed char
       // so slow chunked/partial echoes keep draining, while enforcing both a
       // per-stall ceiling (2400 ms) and a hard per-char ceiling (6000 ms).
@@ -959,9 +1077,10 @@
       const delay = Math.min(WATCHDOG_MAX_MS, Math.max(40, deadline - now))
       this.watchdogId = this.setTimer(() => {
         this.watchdogId = null
-        if (!this.disposed && this.pending.length > 0) {
+        if (!this.disposed && this._hasActiveSpan()) {
+          const alreadyMatched = this._screenMatchesPredicted(this.readScreen())
           this._clearPrediction(false)
-          this.cooldownUntilMs = this.now() + COOLDOWN_MS
+          if (!alreadyMatched) this.cooldownUntilMs = this.now() + COOLDOWN_MS
         }
       }, delay)
     }
@@ -982,7 +1101,7 @@
       if (this.disposed || !this.enabled || !chunk) return
       const now = this.now()
       const burstStart = now - this.lastInputMs > BURST_IDLE_MS
-      if (burstStart && this.pending.length === 0 && !this.frozen) {
+      if (burstStart && !this._hasActiveSpan() && !this.frozen) {
         this.suspended = false
         this.suspendSnap = null
         this.untrackedChars = []
@@ -996,7 +1115,8 @@
         this._clearPrediction(false)
       }
 
-      // Optimistic Backspace while unconfirmed predictions are pending.
+      // Optimistic Backspace: pops unconfirmed pending chars first, then
+      // optimistically erases confirmed chars left to anchor.minDeleteCol at 0ms.
       if (isBackspace(chunk)) {
         if (this.overflowChars.length > 0) {
           this.overflowChars.pop()
@@ -1004,12 +1124,13 @@
         }
         if (this.pending.length > 0 && this.anchor) {
           const popped = this.pending.pop()
-          const poppedCol = this.anchor.col + this.pending.length
+          const editCol = this.anchor.col - this.deletedCells.length
+          const poppedCol = editCol + this.pending.length
           this.recentlyPopped.push({row: this.anchor.row, col: poppedCol, ch: popped.ch, at: now})
           this._prunePopped(now)
-          if (this.pending.length === 0) {
+          if (this.pending.length === 0 && this.deletedCells.length === 0) {
             // Preserve recentlyPopped across backspace-to-empty so a rapid
-            // retype before the delayed pre-backspace echo arrives doesn't mismatch.
+            // retype or further delete before the delayed pre-backspace echo arrives doesn't mismatch.
             this._clearPrediction(true)
           } else {
             this._rearmWatchdog()
@@ -1017,6 +1138,54 @@
           }
           return
         }
+
+        // Continuing an active optimistic-delete span backward toward minDeleteCol.
+        if (this.anchor && this.deletedCells.length > 0) {
+          const editCol = this.anchor.col - this.deletedCells.length
+          if (editCol > this.anchor.minDeleteCol && this.deletedCells.length < MAX_PENDING) {
+            const screen = this.readScreen()
+            const ch = screen ? cellChar(screen.getCell(this.anchor.row, editCol - 1)) : ' '
+            this.deletedCells.push({ch, sentAt: now})
+            this._rearmWatchdog()
+            this._emitRender()
+            return
+          }
+          if (editCol === this.anchor.minDeleteCol && this.anchor.rowHasOwnPrompt) {
+            // At the start of a single-line/prompt row: extra backspaces are remote no-ops.
+            return
+          }
+          const prevDeletes = this.deletedCells.length
+          this._clearPrediction(false)
+          this._enterSuspended()
+          this.pendingDeletes = Math.min(MAX_PENDING, prevDeletes + 1)
+          return
+        }
+
+        // Starting a fresh optimistic-delete span on confirmed text.
+        if (!this.suspended && now >= this.cooldownUntilMs && this._shouldPredictImmediately(now)) {
+          const screen = this.readScreen()
+          const anchor = findTypingAnchor(screen, true)
+          if (anchor) {
+            if (anchor.minDeleteCol < anchor.col) {
+              this.silentProbe = null
+              this.probePending = false
+              this.anchor = anchor
+              this.pending = []
+              this.deletedCells = [{ch: cellChar(screen.getCell(anchor.row, anchor.col - 1)), sentAt: now}]
+              this._prunePopped(now)
+              this.recentlyPopped = this.recentlyPopped.filter((p) => p.row === anchor.row)
+              this.lastProgressMs = now
+              this._rearmWatchdog()
+              this._emitRender()
+              return
+            }
+            if (anchor.minDeleteCol === anchor.col && anchor.rowHasOwnPrompt) {
+              // Already at prompt start on a single-line prompt: backspace is a remote no-op.
+              return
+            }
+          }
+        }
+
         this.silentProbe = null
         this.probePending = false
         this.recentlyPopped = []
@@ -1037,7 +1206,7 @@
         this.silentProbe = null
         this.probePending = false
         this.recentlyPopped = []
-        if (this.pending.length > 0 && this.anchor) {
+        if (this._hasActiveSpan()) {
           this.frozen = true
           this._enterSuspended()
           this._cancelTimers()
@@ -1076,9 +1245,10 @@
         return
       }
 
-      // Continuing an active prediction span.
-      if (this.anchor && this.pending.length > 0) {
-        const limit = Math.min(MAX_PENDING, Math.max(0, this.anchor.stopCol - this.anchor.col - 1))
+      // Continuing an active prediction or optimistic-delete span (instant retype after delete!).
+      if (this._hasActiveSpan()) {
+        const editCol = this.anchor.col - this.deletedCells.length
+        const limit = Math.min(MAX_PENDING, Math.max(0, this.anchor.stopCol - editCol - 1))
         if (this.pending.length >= limit) {
           if (this.overflowChars.length < MAX_PENDING) this.overflowChars.push({ch: chunk, sentAt: now})
           return
@@ -1126,8 +1296,12 @@
       this._emitRender()
     }
 
-    _trackRowShift(screen, state, live = null) {
+    _trackRowShift(screen, state, live = null, usePromptPrefix = false) {
       if (!state) return false
+      const minLiveCol = usePromptPrefix ? Math.max(0, state.col - this.deletedCells.length) : state.col
+      const pStart = usePromptPrefix ? state.promptPrefixStart : state.prefixStart
+      const pEnd = usePromptPrefix ? state.minDeleteCol : state.col
+      const pText = usePromptPrefix ? state.promptPrefix : state.prefixBeforeCol
       // The top rule and previous line can move up while the insertion
       // point stays put. Follow a verified editor cursor before matching rows.
       if (
@@ -1137,18 +1311,18 @@
         live.row < screen.rows &&
         rowHasPromptContext(screen, live.row, !screen.isAlternate)
       ) {
-        if (live.col < state.col) return false // reflow invalidated the horizontal span
-        if (screen.getRowText(live.row).slice(state.prefixStart, state.col) !== state.prefixBeforeCol) return false
+        if (live.col < minLiveCol) return false // reflow invalidated the horizontal span
+        if (screen.getRowText(live.row).slice(pStart, pEnd) !== pText) return false
         state.row = live.row
         return true
       }
-      if (state.prefixBeforeCol) {
-        const curPrefix = screen.getRowText(state.row).slice(state.prefixStart, state.col)
-        if (curPrefix === state.prefixBeforeCol) return true
+      if (pText) {
+        const curPrefix = screen.getRowText(state.row).slice(pStart, pEnd)
+        if (curPrefix === pText) return true
         for (const dr of ROW_SHIFT_OFFSETS) {
           const r = state.row + dr
           if (r < 0 || r >= screen.rows) continue
-          if (screen.getRowText(r).slice(state.prefixStart, state.col) === state.prefixBeforeCol) {
+          if (screen.getRowText(r).slice(pStart, pEnd) === pText) {
             state.row = r
             return true
           }
@@ -1196,13 +1370,215 @@
       const a = this.anchor
       if (!a) return false
       const oldRow = a.row
-      if (!this._trackRowShift(screen, a, live)) return false
+      if (!this._trackRowShift(screen, a, live, this.deletedCells.length > 0)) return false
       if (a.row !== oldRow && this.recentlyPopped.length > 0) {
         for (const p of this.recentlyPopped) {
           if (p.row === oldRow) p.row = a.row
         }
       }
       return true
+    }
+
+    _resampleForwardAnchor(screen, a) {
+      a.maxLen = Math.min(MAX_PENDING, Math.max(0, a.stopCol - a.col - 1))
+      a.origCells = []
+      for (let i = 0; i < a.maxLen; i++) {
+        const cell = screen.getCell(a.row, a.col + i)
+        a.origCells.push({
+          ch: cellChar(cell),
+          isDim: !!cell?.isDim,
+          isMuted: isCellMuted(cell),
+          isInverse: !!cell?.isInverse,
+          bgHex: cellBg(cell),
+        })
+      }
+      a.placeholderClearCols = 0
+      const rowText = screen.getRowText(a.row)
+      a.prefixStart = Math.max(0, a.col - 8)
+      a.prefixBeforeCol = rowText.slice(a.prefixStart, a.col)
+    }
+
+    _reconcileWithDeletes(screen, liveCursor, now, oldRow) {
+      const a = this.anchor
+      const d = this.deletedCells.length
+      const editCol = a.col - d
+      const origDeletedCh = (col) => {
+        const idx = a.col - 1 - col
+        return idx >= 0 && idx < d ? this.deletedCells[idx].ch : null
+      }
+
+      if (!liveCursor) {
+        if (a.row !== oldRow) this._emitRender()
+        return
+      }
+
+      if (liveCursor.row !== a.row) {
+        const remaining = this.pending.slice()
+        this._clearPrediction(false)
+        if (remaining.length > 0) {
+          this.suspended = true
+          this.pendingDeletes = 0
+          this.untrackedChars = remaining.slice(0, MAX_PENDING)
+          this.suspendSnap = this._captureSuspendSnap(screen)
+          this._tryReleaseSuspend(screen, now)
+        } else {
+          this.suspended = false
+        }
+        return
+      }
+
+      // 1. Coalesced full-delete + k >= 1 pending chars confirmed in one frame.
+      // Requires anti-aliasing proof: cursor strictly passed a.col, OR at least
+      // one cell in [editCol, a.col) holds a char different from origDeletedCh.
+      if (this.pending.length > 0) {
+        const k = liveCursor.col - editCol
+        if (k >= 1 && k <= this.pending.length && editCol + k <= screen.cols) {
+          let allMatch = true
+          let hasProof = liveCursor.col > a.col
+          for (let i = 0; i < k; i++) {
+            const c = editCol + i
+            const cell = screen.getCell(a.row, c)
+            const expected = this.pending[i].ch
+            if (isCellMuted(cell) || cellChar(cell) !== expected) {
+              allMatch = false
+              break
+            }
+            if (c < a.col && expected !== origDeletedCh(c)) {
+              hasProof = true
+            }
+          }
+          if (allMatch && hasProof) {
+            let tailCleared = true
+            for (let c = liveCursor.col; c < a.col; c++) {
+              const cell = screen.getCell(a.row, c)
+              if (!isBlank(cell) && !isCellMuted(cell)) {
+                tailCleared = false
+                break
+              }
+            }
+            if (tailCleared) {
+              const sampleSentAt = this.pending[k - 1].sentAt
+              this._recordEcho(Math.max(0, now - sampleSentAt), now)
+              this.lastProgressMs = now
+              this.consecutiveMismatches = 0
+              this.deletedCells = []
+              a.col = liveCursor.col
+              this.pending.splice(0, k)
+              this._resampleForwardAnchor(screen, a)
+              if (this.pending.length === 0) {
+                const overflow = this.overflowChars.slice()
+                this._clearPrediction(false)
+                if (overflow.length > 0) {
+                  this.suspended = true
+                  this.pendingDeletes = 0
+                  this.untrackedChars = overflow
+                  this.suspendSnap = this._captureSuspendSnap(screen)
+                  this._tryReleaseSuspend(screen, now)
+                } else {
+                  this.suspended = false
+                  this.pendingDeletes = 0
+                  this.untrackedChars = []
+                  this.suspendSnap = null
+                }
+              } else {
+                this._rearmWatchdog()
+                this._emitRender()
+              }
+              return
+            }
+          }
+        }
+      }
+
+      // 2. Pure delete progress: cursor retreated left into [editCol, a.col).
+      if (liveCursor.col >= editCol && liveCursor.col < a.col) {
+        const delta = a.col - liveCursor.col
+        let erasedClean = true
+        for (let c = liveCursor.col; c < a.col; c++) {
+          const cell = screen.getCell(a.row, c)
+          if (!isBlank(cell) && !isCellMuted(cell)) {
+            erasedClean = false
+            break
+          }
+        }
+        if (erasedClean) {
+          const sampleSentAt = this.deletedCells[delta - 1].sentAt
+          this._recordEcho(Math.max(0, now - sampleSentAt), now)
+          this.lastProgressMs = now
+          this.consecutiveMismatches = 0
+          this.deletedCells.splice(0, delta)
+          a.col = liveCursor.col
+          if (this.deletedCells.length === 0) {
+            if (this.pending.length === 0) {
+              this._clearPrediction(false)
+              this.suspended = false
+              this.pendingDeletes = 0
+              this.untrackedChars = []
+              this.suspendSnap = null
+              return
+            }
+            this._resampleForwardAnchor(screen, a)
+          }
+          this._rearmWatchdog()
+          this._emitRender()
+          return
+        }
+      }
+
+      // 3. Cursor stayed at a.col (unrelated spinner tick or aliased coalesced retype).
+      if (liveCursor.col === a.col) {
+        let steady = true
+        for (let c = editCol; c < a.col; c++) {
+          const cell = screen.getCell(a.row, c)
+          const ch = cellChar(cell)
+          if (ch === origDeletedCh(c)) continue
+          if (this.recentlyPopped.some((p) => p.row === a.row && p.col === c && p.ch === ch)) continue
+          steady = false
+          break
+        }
+        if (steady) {
+          if (a.row !== oldRow) this._emitRender()
+          return
+        }
+      }
+
+      // 4. Transient cursor bump rightward from characters we optimistically backspaced.
+      if (liveCursor.col > a.col && this.recentlyPopped.length > 0) {
+        let allPopped = true
+        for (let c = a.col; c < liveCursor.col; c++) {
+          const cell = screen.getCell(a.row, c)
+          const ch = cellChar(cell)
+          if (isBlank(cell)) continue
+          if (!this.recentlyPopped.some((p) => p.row === a.row && p.col === c && p.ch === ch)) {
+            allPopped = false
+            break
+          }
+        }
+        if (allPopped) {
+          if (a.row !== oldRow) this._emitRender()
+          return
+        }
+      }
+
+      // 5. Unexpected divergence: clear cleanly, preserving pending tail in suspend barrier.
+      const remainingTail = this.pending.slice(0, MAX_PENDING)
+      this._clearPrediction(false)
+      if (remainingTail.length > 0) {
+        this.suspended = true
+        this.pendingDeletes = 0
+        this.untrackedChars = remainingTail
+        this.suspendSnap = this._captureSuspendSnap(screen)
+      } else {
+        this.suspended = false
+        this.pendingDeletes = 0
+        this.untrackedChars = []
+        this.suspendSnap = null
+      }
+      this.consecutiveMismatches++
+      if (this.consecutiveMismatches >= 2) {
+        this.cooldownUntilMs = now + COOLDOWN_MS
+        this.consecutiveMismatches = 0
+      }
     }
 
     // A continuation can briefly expose column zero before the editor paints
@@ -1238,7 +1614,7 @@
         return
       }
 
-      if (this.pending.length === 0 || !this.anchor) {
+      if (!this._hasActiveSpan()) {
         this._tryReleaseSuspend(screen, now)
         return
       }
@@ -1252,8 +1628,18 @@
       const oldRow = this.anchor.row
       const liveCursor = locateLiveCursor(screen, oldRow, this.anchor.wasFakeCursor)
       if (!this._trackPromptRowShift(screen, liveCursor)) {
+        const hadDeletes = this.deletedCells.length > 0
+        const remaining = hadDeletes ? this.pending.slice(0, MAX_PENDING) : []
         this._clearPrediction(false)
-        this.suspended = false
+        if (remaining.length > 0) {
+          this.suspended = true
+          this.pendingDeletes = 0
+          this.untrackedChars = remaining
+          this.suspendSnap = null
+          this._tryReleaseSuspend(screen, now)
+        } else {
+          this.suspended = false
+        }
         return
       }
 
@@ -1265,6 +1651,11 @@
       }
 
       this._prunePopped(now)
+
+      if (this.deletedCells.length > 0) {
+        this._reconcileWithDeletes(screen, liveCursor, now, oldRow)
+        return
+      }
 
       // Determine how many leading pending chars are confirmed in the live buffer.
       // For spaces and muted/ghost cells (e.g. zsh-autosuggestions / placeholders),

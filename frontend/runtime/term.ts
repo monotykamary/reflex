@@ -787,7 +787,7 @@
       // The phone keyboard leaves xterm unfocused. Its outline can peek above
       // the DOM overlay at fractional scales. Only switch on visibility changes
       // since changing an xterm option redraws the terminal.
-      const visible = !!state?.text
+      const visible = !!(state && (state.text.length > 0 || state.clearCols > 0))
       if (el.hidden === visible) this.term.options.cursorInactiveStyle = visible ? 'none' : 'outline'
       if (!visible) {
         el.hidden = true
