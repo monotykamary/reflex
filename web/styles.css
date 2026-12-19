@@ -2865,6 +2865,8 @@ html.feed-mode #feedTop {
 .feed-stage.comments-open [data-feed-top] { display: none; }
 
 .reel-pos {
+  display: inline-flex;
+  align-items: center;
   height: 34px;
   padding: 0 10px;
   border-radius: 99px;
@@ -2875,6 +2877,44 @@ html.feed-mode #feedTop {
   color: var(--ink);
   font: 600 11px/32px var(--mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Expand the leading edge only. The counter and trailing controls keep
+   their positions while the icon grows into its share of the capsule. */
+.reel-pos [data-feed-top] {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: -8px;
+  overflow: hidden;
+  border-radius: 50%;
+  transition: width .2s var(--out), margin-left .2s var(--out), opacity .2s var(--out);
+}
+
+.reel-pos [data-feed-top] svg {
+  transition: scale .2s var(--out);
+}
+
+.reel-pos [data-feed-top]:disabled {
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reel-pos [data-feed-top]:disabled svg { scale: 0; }
+
+.reel-player-slot {
+  width: 34px;
+  transition: width .2s var(--out), margin-right .2s var(--out);
+}
+
+.feed-stage.hud-hidden .reel-player-slot,
+.feed-stage.comments-open .reel-player-slot,
+.reel-player-slot:has([hidden]) {
+  width: 0;
+  margin-right: -6px;
 }
 
 .reel-top-btn {

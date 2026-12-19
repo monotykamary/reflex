@@ -3054,15 +3054,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     button.textContent = count === 1 ? '↑ New post' : `↑ ${count} new posts`
   }
 
-  function renderFeedHeaderHtml(totalReels, position) {
+  function renderFeedHeaderHtml(totalReels) {
     return `<div class="reel-top-left">
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
       <button type="button" class="reel-new" data-feed-new hidden></button>
     </div>
     <div class="reel-top-actions">
-      <button type="button" class="reel-top-btn" data-feed-top aria-label="Scroll to top" title="Scroll to top"${position <= 1 ? ' hidden' : ''}>${REEL_ICONS.toTop}</button>
-      ${totalReels > 1 ? `<span class="reel-pos" id="feedPos">${position}/${totalReels}</span>` : ''}
-      <button type="button" class="reel-top-btn" data-feed-play hidden></button>
+      ${totalReels > 1 ? `<span class="reel-pos">
+        <button type="button" data-feed-top aria-label="Scroll to top" title="Scroll to top" disabled>${REEL_ICONS.toTop}</button>
+        <span id="feedPos"></span>
+      </span>` : ''}
+      <span class="reel-player-slot"><button type="button" class="reel-top-btn" data-feed-play hidden></button></span>
       ${
         totalReels > 0
           ? `<button type="button" class="reel-top-btn reel-hud-btn" data-toggle-hud aria-pressed="${feedHudHidden}" aria-label="${feedHudHidden ? 'Show HUD' : 'Hide HUD'}" title="${feedHudHidden ? 'Show HUD (H)' : 'Hide HUD (H)'}">${feedHudHidden ? REEL_ICONS.eye : REEL_ICONS.eyeOff}</button>`
@@ -3881,7 +3883,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     syncNewPosts(stage)
     syncPlayControl(reels[index])
     const top = stage?.querySelector?.<HTMLButtonElement>('[data-feed-top]')
-    if (top) top.hidden = index === 0
+    if (top) {
+      top.disabled = index === 0
+      top.inert = top.disabled
+    }
     const pos = stage?.querySelector?.('#feedPos')
     if (pos && reels.length) pos.textContent = `${index + 1}/${reels.length}`
   }
@@ -4088,7 +4093,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       settings: settingsSnapshot(),
       reels,
       retire: retireReel,
-      header: renderFeedHeaderHtml(reels.length, position + 1),
+      header: renderFeedHeaderHtml(reels.length),
       stageClass: `feed-stage${hasStoryBar(reels[position]) ? ' has-story-bar' : ''}${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
       empty: openingFeed || (feedLoading && !feedData) ? 'loading' : 'empty',
       mounted() {
@@ -4096,8 +4101,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         renderedReels = new Map(reels.map((item) => [item.id, item]))
         const track = $('shell').querySelector<HTMLElement>('#feedTrack')
         if (!track) return
-        syncNewPosts(track.parentElement)
-        syncPlayControl(track.querySelectorAll<HTMLElement>('.reel')[position])
+        // Keep the header DOM stable across read receipts and feed refreshes.
+        syncFeedHeader(track, Array.from(track.querySelectorAll<HTMLElement>('.reel')))
         if (!reels.length) {
           playback.release()
           feedObserver?.disconnect()

@@ -380,30 +380,18 @@ struct InboxView: View {
             }
 
             if ready && reels.count > 1 {
-                HStack(spacing: 3) {
-                    if currentIndex > 0 && !hideChrome {
-                        headerMiniBtn("arrow.up.to.line", enabled: true, action: scrollToTop)
-                            .accessibilityLabel("Scroll to top")
-                            .help("Scroll to top")
-                    }
-                    Text("\(currentIndex + 1)/\(reels.count)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 6)
-                    headerMiniBtn("chevron.up", enabled: currentIndex > 0) { stepReel(-1) }
-                    headerMiniBtn("chevron.down", enabled: currentIndex < reels.count - 1) { stepReel(1) }
-                }
-                .padding(.horizontal, 4).padding(.vertical, 3)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
-                .opacity(hideChrome ? 0 : 1)
-                .allowsHitTesting(!hideChrome)
+                ReelNavigation(index: currentIndex, count: reels.count,
+                               scrollToTop: scrollToTop, step: stepReel)
+                    .opacity(hideChrome ? 0 : 1)
+                    .allowsHitTesting(!hideChrome)
             }
 
-            if ready && !hideChrome, let headerPlayer, headerPlayer.post == activeReelId {
+            // The preference arrives a layout pass after the active ID. Keep
+            // the slot during handoff, but never dispatch to the previous post.
+            if ready && !hideChrome, let headerPlayer {
                 PlaybackButton(controller: headerPlayer.controller)
+                    .disabled(headerPlayer.post != activeReelId)
+                    .transition(.scale.combined(with: .opacity))
             }
 
             if ready && !reels.isEmpty && !commentsOpen {
@@ -456,21 +444,11 @@ struct InboxView: View {
         .padding(.horizontal, ReelLayout.inset)
         .padding(.top, hasStoryBar ? ReelLayout.controlsWithProgress : ReelLayout.controls)
         .padding(.bottom, 10)
+        .animation(reduce ? nil : Motion.swap, value: currentIndex > 0)
+        .animation(reduce ? nil : Motion.swap, value: headerPlayer != nil)
         .animation(reduce ? nil : Motion.swap, value: hasStoryBar)
         .animation(reduce ? nil : Motion.swap, value: model.hudHidden)
         .animation(Motion.micro, value: model.commentsOpenPostId)
-    }
-
-    private func headerMiniBtn(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(enabled ? 0.88 : 0.28))
-                .frame(width: 20, height: 20)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
     }
 
     private var emptyStage: some View {

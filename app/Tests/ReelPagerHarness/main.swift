@@ -9,10 +9,28 @@ final class Probe: ObservableObject {
     @Published var entries = (0..<40).map(Entry.init)
     @Published var shown = true
     @Published var readEnd = false
+    var capsuleFrames: [CGRect] = []
     var footer: CGRect = .zero
     var lastLine: CGRect = .zero
     var replyFrames: [Int: CGRect] = [:]
     var frames: [Int: CGRect] = [:]
+}
+
+struct TestNavigation: View {
+    @ObservedObject var probe: Probe
+    var body: some View {
+        HStack(spacing: 6) {
+            Spacer()
+            ReelNavigation(index: probe.position ?? 0, count: 68, scrollToTop: {}, step: { _ in })
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("header")) } action: {
+                    probe.capsuleFrames.append($0)
+                }
+            ForEach(0..<3) { _ in Circle().frame(width: 26, height: 26) }
+        }
+        .padding(.horizontal, 16)
+        .coordinateSpace(name: "header")
+        .animation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.2), value: probe.position != 0)
+    }
 }
 
 struct TestFeed: View {
@@ -146,6 +164,24 @@ func exercise() {
     pump(0.5)
     precondition(abs(probe.frames[51]?.minY ?? .infinity) < 1)
     print("Reopened after reordering and removing the active reel")
+    let nav = Probe()
+    window.contentView = NSHostingView(rootView: TestNavigation(probe: nav))
+    pump(0.25)
+    let initial = nav.capsuleFrames.last!
+    nav.capsuleFrames.removeAll()
+    nav.position = 1
+    pump(0.32)
+    let expanded = nav.capsuleFrames.last!
+    precondition(abs(expanded.width - initial.width - 23) < 0.5)
+    for page in [0, 1, 0, 1, 0] {
+        nav.position = page
+        pump(0.07)
+    }
+    pump(0.32)
+    precondition(nav.capsuleFrames.allSatisfy { abs($0.maxX - initial.maxX) < 0.5 && $0.height == 26 },
+                 "Navigation shifted during expansion: \(nav.capsuleFrames)")
+    precondition(abs(nav.capsuleFrames.last!.width - initial.width) < 0.5)
+    print("Navigation held its trailing edge through expansion and rapid reversals (\(nav.capsuleFrames.count) samples)")
     // A fractional screen-derived height used to shift the entire card by
     // more than the reply inset near the end of a long feed.
     for available in [783.2, 783.76] {

@@ -116,7 +116,7 @@ try {
       if (path === '/api/feed/read') {
         const {id, replyIds} = route.request().postDataJSON()
         assert.deepEqual(replyIds, [])
-        history = posts.filter(p => p.id === id)
+        history = [...posts.filter(p => p.id === id), ...history]
         posts = posts.filter(p => p.id !== id)
         state.feed.rev++
         return route.fulfill({json: {ok: true}})
@@ -254,12 +254,45 @@ try {
     )
   await active('first')
   assert.equal(await toTop.isVisible(), false)
-  await page.evaluate(() => {
-    window.oldVideo = document.querySelector('video')
+  const navigation = await page.evaluate(async () => {
     const track = document.querySelector('#feedTrack')
+    const rect = selector => document.querySelector(selector).getBoundingClientRect()
+    const samples = []
+    const counter = document.querySelector('#feedPos')
+    const sample = () => samples.push({
+      preserved: counter === document.querySelector('#feedPos'),
+      width: rect('.reel-pos').width,
+      right: rect('#feedPos').right,
+      play: rect('[data-feed-play]').left,
+      hud: rect('[data-toggle-hud]').left,
+    })
+    const frames = async ms => {
+      const end = performance.now() + ms
+      do {
+        await new Promise(requestAnimationFrame)
+        sample()
+      } while (performance.now() < end)
+    }
+    await frames(250)
+    samples.length = 0
+    sample()
+    window.oldVideo = document.querySelector('video')
     track.dispatchEvent(new Event('touchstart'))
-    track.scrollTop = track.clientHeight
+    for (const [index, delay] of [[1, 320], [0, 100], [1, 100], [0, 320], [1, 320]]) {
+      track.scrollTop = index * track.clientHeight
+      await frames(delay)
+    }
+    return samples
   })
+  const start = navigation[0]
+  for (const frame of navigation) {
+    assert.ok(frame.preserved, 'Counter replaced during a swipe')
+    for (const key of ['right', 'play', 'hud']) {
+      assert.ok(Math.abs(frame[key] - start[key]) < 0.5, key + ' moved: ' + JSON.stringify(frame))
+    }
+  }
+  assert.ok(navigation.some(f => f.width > start.width + 1 && f.width < start.width + 23))
+  assert.equal(navigation.at(-1).width - start.width, 24)
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
   assert.equal(await latest.isVisible(), false)
   await toTop.waitFor()
@@ -495,7 +528,8 @@ try {
   await toTop.click()
   await active('newer')
   await page.waitForFunction(() => document.querySelector('#feedTrack').scrollTop === 0)
-  assert.equal(await toTop.isVisible(), false)
+  assert.ok(await page.locator('[data-feed-top]').isDisabled())
+  await page.locator('[data-feed-top]').waitFor({state: 'hidden'})
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
   await tab('desktops').click()

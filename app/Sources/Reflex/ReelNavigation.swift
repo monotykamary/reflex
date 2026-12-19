@@ -1,0 +1,51 @@
+import SwiftUI
+
+/// The trailing controls stay mounted. Only the leading inset and the
+/// scroll-to-top icon change when crossing the first page.
+struct ReelNavigation: View {
+    let index: Int
+    let count: Int
+    let scrollToTop: () -> Void
+    let step: (Int) -> Void
+
+    var body: some View {
+        let expanded = index > 0
+        HStack(spacing: 3) {
+            Text("\(index + 1)/\(count)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 6)
+                .contentTransition(.identity)
+            headerMiniBtn("chevron.up", enabled: expanded) { step(-1) }
+            headerMiniBtn("chevron.down", enabled: index < count - 1) { step(1) }
+        }
+        .padding(.leading, expanded ? 23 : 0)
+        .overlay(alignment: .leading) {
+            headerMiniBtn("arrow.up.to.line", enabled: expanded, action: scrollToTop)
+                .accessibilityLabel("Scroll to top")
+                .help("Scroll to top")
+                .scaleEffect(expanded ? 1 : 0.01)
+                .frame(width: expanded ? 20 : 0)
+                .opacity(expanded ? 1 : 0)
+                .allowsHitTesting(expanded)
+                .accessibilityHidden(!expanded)
+        }
+        .padding(.horizontal, 4).padding(.vertical, 3)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+    }
+
+    private func headerMiniBtn(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(enabled ? 0.88 : 0.28))
+                .frame(width: 20, height: 20)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
