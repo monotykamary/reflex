@@ -1035,8 +1035,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return `${postId}::${slideIdx}`
   }
 
-  function activePlayer(reel?: HTMLElement) {
-    reel ??= $('shell')?.querySelector?.<HTMLElement>(`.reel[data-reel-id="${CSS.escape(feedActiveReelId)}"]`)
+  function activeFeedReel() {
+    return $('shell')?.querySelector?.<HTMLElement>(`.reel[data-reel-id="${CSS.escape(feedActiveReelId)}"]`)
+  }
+
+  function activePlayer(reel = activeFeedReel()) {
     if (!reel || reel.dataset.reelId !== feedActiveReelId) return
     const idx = feedCarouselIdx.get(reel.dataset.postId) || 0
     return reel.querySelectorAll?.<HTMLElement>('.feed-slide')?.[idx]?.querySelector?.<HTMLMediaElement>('video, audio')
@@ -3460,7 +3463,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     let elapsed = Number(activeSlide.dataset.elapsedMs || 0)
     updateStoryBar(activeReel, idx, elapsed / durationMs)
     feedStoryTimer = setInterval(() => {
-      if (isStoryAutoplayPaused(activeReel)) return
+      if (activeReel.dataset.imagePaused || isStoryAutoplayPaused(activeReel)) return
       elapsed += 50
       activeSlide.dataset.elapsedMs = String(elapsed >= durationMs ? 0 : elapsed)
       if (elapsed >= durationMs) {
@@ -3482,6 +3485,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const clamped = Math.max(0, Math.min(slides.length - 1, idx))
     const prevSlideIdx = reel.dataset.activeSlideIdx !== undefined ? Number(reel.dataset.activeSlideIdx) : -1
     const slideChanged = prevSlideIdx !== clamped
+    if (slideChanged) delete reel.dataset.imagePaused
     reel.dataset.activeSlideIdx = String(clamped)
     if (postId) {
       feedCarouselIdx.set(postId, clamped)
@@ -3851,18 +3855,38 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return (item?.media.slides.length ?? 0) > 1
   }
 
+  function hasImageTimer(reel: HTMLElement) {
+    const slides = reel.querySelectorAll?.<HTMLElement>('.feed-slide')
+    const idx = feedCarouselIdx.get(reel.dataset.postId) || 0
+    return slides?.length > 1 && slides[idx]?.dataset.slideKind === 'image'
+  }
+
+  function toggleFeedPlayback() {
+    const reel = activeFeedReel()
+    if (!reel) return false
+    const media = activePlayer(reel)
+    if (media) togglePlayer(media)
+    else if (hasImageTimer(reel)) {
+      if (reel.dataset.imagePaused) delete reel.dataset.imagePaused
+      else reel.dataset.imagePaused = 'true'
+      syncPlayControl(reel)
+    } else return false
+    return true
+  }
+
   function syncPlayControl(reel: HTMLElement) {
     if (!reel || reel.dataset?.reelId !== feedActiveReelId) return
     const button = $('shell')?.querySelector?.<HTMLButtonElement>('[data-feed-play]')
     if (!button) return
     const media = activePlayer(reel)
-    button.hidden = !media
-    if (!media) return
-    const action = media.paused ? 'Play' : 'Pause'
+    button.hidden = !media && !hasImageTimer(reel)
+    if (button.hidden) return
+    const paused = media ? media.paused : Boolean(reel.dataset.imagePaused)
+    const action = paused ? 'Play' : 'Pause'
     if (button.getAttribute('aria-label') === action) return
     button.setAttribute('aria-label', action)
     button.title = action + ' (Space)'
-    button.innerHTML = media.paused ? REEL_ICONS.play : REEL_ICONS.pause
+    button.innerHTML = paused ? REEL_ICONS.play : REEL_ICONS.pause
   }
 
   function togglePlayer(media: HTMLMediaElement) {
@@ -3913,6 +3937,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
     for (const r of reels) {
       const active = r.dataset.reelId === feedActiveReelId
+      if (!active) delete r.dataset.imagePaused
       const postId = r.dataset.postId || ''
       const slideIdx = feedCarouselIdx.get(postId) || 0
       const slides = r.querySelectorAll?.('.feed-slide') || []
@@ -5893,13 +5918,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         syncFeedMuteUi()
         return
       }
-      if (e.key === ' ') {
-        const media = activePlayer()
-        if (media) {
-          e.preventDefault()
-          togglePlayer(media)
-          return
-        }
+      if (e.key === ' ' && toggleFeedPlayback()) {
+        e.preventDefault()
+        return
       }
     }
     if (e.key !== 'Enter' && e.key !== ' ') return
@@ -6026,8 +6047,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       return
     }
     if (target.closest('[data-feed-play]')) {
-      const media = activePlayer()
-      if (media) togglePlayer(media)
+      toggleFeedPlayback()
       return
     }
     const fMute = target.closest<HTMLElement>('[data-reel-mute]')

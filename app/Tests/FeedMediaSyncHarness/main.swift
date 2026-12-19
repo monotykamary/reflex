@@ -184,6 +184,13 @@ Task { @MainActor in
     stage.rootView = story(paused: false)
     try? await Task.sleep(for: .milliseconds(200))
     check(idle.clock.imageProgress > progress, "screenshot continues from held position on blur")
+    idle.togglePlay(imageStory: true)
+    let held = idle.clock.imageProgress
+    try? await Task.sleep(for: .milliseconds(200))
+    check(idle.clock.imageProgress == held, "manual pause freezes screenshot without a player")
+    idle.togglePlay(imageStory: true)
+    try? await Task.sleep(for: .milliseconds(200))
+    check(idle.clock.imageProgress > held, "manual play resumes screenshot progress")
     window.orderOut(nil)
     window.contentView = nil
 

@@ -95,8 +95,9 @@ private enum InboxReelItem: Identifiable, Hashable {
 private struct HeaderPlayer: Equatable {
     let post: String
     let controller: ReelMediaController
+    let imageStory: Bool
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.post == rhs.post && lhs.controller === rhs.controller
+        lhs.post == rhs.post && lhs.controller === rhs.controller && lhs.imageStory == rhs.imageStory
     }
 }
 
@@ -109,9 +110,11 @@ private struct HeaderPlayerKey: PreferenceKey {
 
 private struct PlaybackButton: View {
     @ObservedObject var controller: ReelMediaController
+    let imageStory: Bool
     var body: some View {
-        Button(action: controller.togglePlay) {
-            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+        let playing = imageStory ? !controller.userPaused : controller.isPlaying
+        Button { controller.togglePlay(imageStory: imageStory) } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 10.5, weight: .semibold))
                 .frame(width: 26, height: 26)
                 .background(.regularMaterial, in: Circle())
@@ -119,9 +122,9 @@ private struct PlaybackButton: View {
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
         }
         .buttonStyle(.plain)
-        .disabled(controller.player == nil)
-        .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
-        .help(controller.isPlaying ? "Pause (Space)" : "Play (Space)")
+        .disabled(!imageStory && controller.player == nil)
+        .accessibilityLabel(playing ? "Pause" : "Play")
+        .help(playing ? "Pause (Space)" : "Play (Space)")
     }
 }
 
@@ -389,7 +392,7 @@ struct InboxView: View {
             // The preference arrives a layout pass after the active ID. Keep
             // the slot during handoff, but never dispatch to the previous post.
             if ready && !hideChrome, let headerPlayer {
-                PlaybackButton(controller: headerPlayer.controller)
+                PlaybackButton(controller: headerPlayer.controller, imageStory: headerPlayer.imageStory)
                     .disabled(headerPlayer.post != activeReelId)
                     .transition(.scale.combined(with: .opacity))
             }
@@ -727,6 +730,10 @@ private struct FeedReelCard: View, Equatable {
         activeMedia?.kind == "video" || activeMedia?.kind == "audio"
     }
 
+    private var activeIsImageStory: Bool {
+        activeMedia?.kind == "image" && post.visualMedia.count > 1
+    }
+
     private var activeIsExpandable: Bool {
         activeMedia?.kind == "image" || activeMedia?.kind == "video"
     }
@@ -923,8 +930,8 @@ private struct FeedReelCard: View, Equatable {
             .animation(Motion.micro, value: inbox.hudHidden)
             .animation(Motion.spring, value: showComments)
         }
-        .preference(key: HeaderPlayerKey.self, value: isActive && activeIsPlayable
-                    ? HeaderPlayer(post: post.id, controller: mediaCtrl) : nil)
+        .preference(key: HeaderPlayerKey.self, value: isActive && (activeIsPlayable || activeIsImageStory)
+                    ? HeaderPlayer(post: post.id, controller: mediaCtrl, imageStory: activeIsImageStory) : nil)
         .onChange(of: isReplyFocused && isActive ? activeSlideKey : nil) { old, key in
             if let old {
                 let keep = !(slideDrafts[old] ?? "").isEmpty || !(slideAttachments[old] ?? []).isEmpty
@@ -933,8 +940,8 @@ private struct FeedReelCard: View, Equatable {
             if key != nil { beginComment() }
         }
         .onChange(of: inbox.playToggleTick) { _, _ in
-            guard isActive, activeIsPlayable else { return }
-            mediaCtrl.togglePlay()
+            guard isActive, activeIsPlayable || activeIsImageStory else { return }
+            mediaCtrl.togglePlay(imageStory: activeIsImageStory)
         }
         .onChange(of: inbox.expandMediaTick) { _, _ in
             guard isActive, activeIsExpandable else { return }
@@ -1812,14 +1819,37 @@ private struct FeedReelCard: View, Equatable {
 
             DraftStamp(times: draftTimes, key: activeSlideKey, onDark: onDark)
 
-            // Keep the prompt out of the growing editor's size calculation.
-            // A long media filename must not add an empty second line.
-            TextField("", text: draftBinding, axis: .vertical)
-                .disabled(isSending)
-                .textFieldStyle(.plain)
-                .foregroundStyle(onDark ? Color.white : Color.primary)
-                .lineLimit(1...4)
+            // A vertical TextField can request an extra row before the editor wraps.
+            // Measure the draft at the available width, counting a trailing newline.
+            Text(verbatim: currentDraft + "\u{200B}")
+                .lineLimit(4)
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .hidden()
+                .overlay {
+                    TextField("", text: draftBinding, axis: .vertical)
+                        .disabled(isSending)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(onDark ? Color.white : Color.primary)
+                        .lineLimit(1...4)
+                        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                        .accessibilityLabel(Text(placeholderText))
+                        .clipped()
+                        .focused(replyFocus, equals: post.id)
+                        .onKeyPress(phases: .down) { press in
+                            guard press.key == .return else { return .ignored }
+                            if press.modifiers.contains(.option) { return .ignored }
+                            if press.modifiers.contains(.shift) {
+                                if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                                    editor.insertNewlineIgnoringFieldEditor(nil)
+                                }
+                                return .handled
+                            }
+                            sendDraft(resolveNow: answering)
+                            return .handled
+                        }
+                        .onSubmit { sendDraft(resolveNow: answering) }
+                }
+                // Long filenames in the prompt must not affect the row count.
                 .overlay(alignment: .leading) {
                     if currentDraft.isEmpty {
                         Text(placeholderText)
@@ -1830,23 +1860,7 @@ private struct FeedReelCard: View, Equatable {
                     }
                 }
                 .font(.system(size: 12.5))
-                .accessibilityLabel(Text(placeholderText))
-                .clipped()
                 .layoutPriority(1)
-                .focused(replyFocus, equals: post.id)
-                .onKeyPress(phases: .down) { press in
-                    guard press.key == .return else { return .ignored }
-                    if press.modifiers.contains(.option) { return .ignored }
-                    if press.modifiers.contains(.shift) {
-                        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                            editor.insertNewlineIgnoringFieldEditor(nil)
-                        }
-                        return .handled
-                    }
-                    sendDraft(resolveNow: answering)
-                    return .handled
-                }
-                .onSubmit { sendDraft(resolveNow: answering) }
 
             if inSheet {
                 Button(action: pickImages) {

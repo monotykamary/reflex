@@ -405,7 +405,7 @@ final class ReelMediaController: ObservableObject {
     private(set) var loadedMediaId: String?
     private(set) var loadedURL: URL?
     private(set) var loadedKind: String = ""
-    private(set) var userPaused = false
+    @Published private(set) var userPaused = false
     // SwiftUI may activate the next card before deactivating the previous
     // one. Transfer ownership synchronously, before starting the new player.
     private static weak var owner: ReelMediaController?
@@ -668,7 +668,11 @@ final class ReelMediaController: ObservableObject {
         if isPlaying { isPlaying = false }
     }
 
-    func togglePlay() {
+    func togglePlay(imageStory: Bool = false) {
+        if imageStory {
+            userPaused.toggle()
+            return
+        }
         if isCurrentlyPlaying {
             userPaused = true
             pause()
@@ -772,7 +776,7 @@ struct FeedReelMediaStage: View {
     }
 
     private var storyTaskKey: String {
-        "\(slideIndex)-\(media.count)-\(isActive)-\(paused)-\(inbox.shown)-\(inbox.videoFullScreen)"
+        "\(slideIndex)-\(media.count)-\(isActive)-\(paused)-\(controller.userPaused)-\(inbox.shown)-\(inbox.videoFullScreen)"
     }
 
     private var isCinemaSlide: Bool {
@@ -858,6 +862,7 @@ struct FeedReelMediaStage: View {
             guard media.count > 1,
                   isActive,
                   !paused,
+                  !controller.userPaused,
                   inbox.shown,
                   !inbox.videoFullScreen,
                   current?.kind == "image"
@@ -866,7 +871,7 @@ struct FeedReelMediaStage: View {
             let step = (Double(tickMs) / 1000.0) / Self.imageStorySeconds
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(Int(tickMs)))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !controller.userPaused else { return }
                 let next = controller.clock.imageProgress + step
                 if next >= 1.0 {
                     controller.clock.imageProgress = 0
