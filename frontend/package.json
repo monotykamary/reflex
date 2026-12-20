@@ -9,7 +9,7 @@
     "test": "bun test tests",
     "smoke": "node scripts/smoke.mjs",
     "laws": "node laws/session-close.ts && node laws/modifiers.ts && node laws/optimistic-echo.ts && bun run laws:comments",
-    "laws:comments": "node laws/check-comment-time.ts && gdp-wired emit laws/comment-time.ts#commentTime --out src/comment-time.generated.ts --from any --check --verify",
+    "laws:comments": "node laws/check-comment-time.ts && cd .. && frontend/node_modules/.bin/gdp-wired emit frontend/laws/comment-time.ts#commentTime --out frontend/src/comment-time.generated.ts --from any --check --verify",
     "check": "bun run laws && bun run typecheck && bun run build && bun run test && bun run doctor"
   },
   "dependencies": {
@@ -27,7 +27,7 @@
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
-    "gdp-wired": "0.71.0",
+    "gdp-wired": "0.72.1",
     "happy-dom": "latest",
     "playwright-core": "^1.66.0",
     "prettier": "^3.6",

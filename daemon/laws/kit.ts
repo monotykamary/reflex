@@ -2,7 +2,7 @@
 // the bugs they rule out, and the real code each rule is held to.
 
 import type {Decision, Rule, StepLaw} from 'gdp-wired'
-import {proveDecision, proveSteps} from 'gdp-wired'
+import {machineAssumptions, proveDecision, proveSteps} from 'gdp-wired'
 
 type Law = Parameters<typeof proveSteps>[1][number]
 // biome-ignore lint: rules of any shape
@@ -89,6 +89,12 @@ const ms = (t0: number) => `${Math.round(performance.now() - t0)} ms`
 export function run(e: Entry): Row[] {
   const rows: Row[] = []
   const name = e.rule?.name ?? e.decisions?.[0]?.rule.name ?? '?'
+  for (const rule of [e.rule, ...(e.decisions ?? []).map(d => d.rule)]) {
+    if (!rule) continue
+    const ledger = machineAssumptions(rule.machine, {from: e.from ?? 'start'})
+    if (!ledger.noHiddenHypotheses)
+      throw new Error(rule.name + ': unproved assumptions: ' + JSON.stringify(ledger.unprovedFnFacts))
+  }
   if (e.rule) {
     const t0 = performance.now()
     const v = proveSteps(e.rule, e.laws ?? [], e.steps ?? [], e.from ? {from: 'any'} : {})
@@ -106,12 +112,12 @@ export function run(e: Entry): Row[] {
   for (const b of e.broken) {
     const t0 = performance.now()
     const v = b.decision ? proveDecision(b.decision) : proveSteps(b.rule!, b.laws ?? [], b.steps ?? [], e.from ? {from: 'any', search: {ms: 4000}} : {search: {ms: 4000}})
-    const refuted = !v.proven
+    const refuted = !v.proven && v.stuck === 'sat'
     rows.push({
       area: e.area,
       law: `broken: ${b.what}`,
       how: `the same laws on the broken '${name}'`,
-      verdict: refuted ? `refused at ${v.goal ?? '?'}${v.run ? ' (a run breaks it)' : v.witness ? ' (a state breaks it)' : ''} (${ms(t0)})` : 'PROVEN: the broken variant got through',
+      verdict: refuted ? `refused at ${v.goal ?? '?'}${v.run ? ' (a run breaks it)' : v.witness ? ' (a state breaks it)' : ''} (${ms(t0)})` : v.proven ? 'PROVEN: the broken variant got through' : 'INCONCLUSIVE: ' + v.stuck,
       ok: refuted,
     })
   }

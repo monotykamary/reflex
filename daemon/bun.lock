@@ -7,13 +7,13 @@
       "dependencies": {
         "@xterm/addon-unicode11": "0.9.0",
         "@xterm/headless": "6.0.0",
-        "gdp-wired": "^0.71.0",
+        "gdp-wired": "^0.72.1",
         "web-push": "^4.0.0",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
         "@types/web-push": "^3.6.4",
-        "gdp-wired-cli": "^0.71.0",
+        "gdp-wired-cli": "^0.72.1",
         "typescript": "^7.0.2",
       },
     },
@@ -83,9 +83,9 @@
 
     "ecdsa-sig-formatter": ["ecdsa-sig-formatter@1.0.11", "", { "dependencies": { "safe-buffer": "^5.0.1" } }, "sha512-nagl3RYrbNv6kQkeJIpt6NJZy8twLB/2vtz6yN9Z4vRKHN4/QZJIEbqohALSgwKdnksuY3k5Addp5lg8sVoVcQ=="],
 
-    "gdp-wired": ["gdp-wired@0.71.0", "", { "peerDependencies": { "@gdp-ts/core": ">=0.1.0", "typescript": ">=5.0.0" }, "optionalPeers": ["@gdp-ts/core", "typescript"], "bin": { "gdp-wired": "dist/core/cli.js", "gdp-wired-check": "dist/interchange/cli.js", "gdp-wired-polyregular": "dist/research/polyregular/source-cli.js", "gdp-wired-agent-consult": "dist/core/agent-consult/cli.js" } }, "sha512-qhBixWbcdUh5/VDfi4CGQOjR/VZ3tXQIUN1Y1Rn9VOIUWtU84EzL/BEOz3ioTmzc6BlD4EsrM2as10PY/4QVOA=="],
+    "gdp-wired": ["gdp-wired@0.72.1", "", { "peerDependencies": { "@gdp-ts/core": ">=0.1.0", "typescript": ">=5.0.0" }, "optionalPeers": ["@gdp-ts/core", "typescript"], "bin": { "gdp-wired": "dist/core/cli.js", "gdp-wired-check": "dist/interchange/cli.js", "gdp-wired-polyregular": "dist/research/polyregular/source-cli.js", "gdp-wired-agent-consult": "dist/core/agent-consult/cli.js" } }, "sha512-v5h0Lt1QR6cGwQANoNWZbPAMMmML6NZUEzFFxNYbwQlSQx16T9KZw6KWuFg1kuH6GDJJhrxxiAWciyknpF8y3w=="],
 
-    "gdp-wired-cli": ["gdp-wired-cli@0.71.0", "", { "dependencies": { "gdp-wired": "0.71.0", "typescript": "^5.9.0" }, "bin": { "gdp-wired-cli": "bin.js" } }, "sha512-UA7aQv29CV6zr70/5CVy6grHwj0BWhpjxi4rqQjsdiP1pS+Za/dzd2/xLmlIezs2ulAgtoGWYE3kIeUVZo5EDQ=="],
+    "gdp-wired-cli": ["gdp-wired-cli@0.72.1", "", { "dependencies": { "gdp-wired": "0.72.1", "typescript": "^5.9.0" }, "bin": { "gdp-wired-cli": "bin.js" } }, "sha512-e/5HSizezzwzmHvt2ptleh+bcuhfY5EG4JFewVeqI4yBP5k6Y7vbyV/DrOIbQ0dHum/9wP1CVwJ8byHOmvpceg=="],
 
     "http_ece": ["http_ece@1.2.1", "", {}, "sha512-+tzLoMYgXvicu60sVFoswTiu6BiQ6EX3DORRJQ3W2dNpNWCyZ3tcmRFZZ3jgVyw8ziWUCeUARKCkYDY6JgFx+w=="],
 
