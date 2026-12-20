@@ -1688,24 +1688,7 @@ private struct PhonePane: View {
                              : "Required to capture this Mac's screen for remote streaming.") {
                     Button("Allow…") { Onboarding.shared.openScreenRecordingSettings() }
                 }
-                CheckRow(ok: Onboarding.shared.blackHoleReady, title: "BlackHole 2ch (Phone Mic)",
-                         detail: Onboarding.shared.blackHoleDetail,
-                         showAccessory: true) {
-                    if Onboarding.shared.blackHoleReady {
-                        Button("Sound Settings…") { Onboarding.shared.openSoundSettings() }
-                    } else if Onboarding.shared.blackHoleDriverOnDisk {
-                        Button(Onboarding.shared.working == "blackhole-2ch" ? "Reloading…" : "Reload Audio") { Onboarding.shared.reloadCoreAudio() }
-                            .disabled(Onboarding.shared.working != nil)
-                    } else {
-                        HStack(spacing: 6) {
-                            if Onboarding.shared.failures["blackhole-2ch"] != nil {
-                                Button("Copy Brew") { Onboarding.shared.copy("brew install --cask blackhole-2ch") }
-                            }
-                            Button(Onboarding.shared.working == "blackhole-2ch" ? "Installing…" : "Install") { Onboarding.shared.installBlackHole() }
-                                .disabled(Onboarding.shared.working != nil)
-                        }
-                    }
-                }
+                MicrophoneSetupRow()
                 CheckRow(ok: o.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
                          detail: o.cameraExtensionDetail,
                          showAccessory: true) {
@@ -2271,28 +2254,7 @@ private struct SetupPane: View {
                              : "Required by voxl to capture this Mac's screen. Add Reflex (or voxl) in Privacy & Security → Screen & System Audio Recording.") {
                     Button("Allow…") { o.openScreenRecordingSettings() }
                 }
-                CheckRow(ok: o.blackHoleReady, title: "BlackHole 2ch (Phone Mic Passthrough)",
-                         detail: o.blackHoleDetail,
-                         showAccessory: true) {
-                    if o.blackHoleReady {
-                        HStack(spacing: 6) {
-                            Button("Audio MIDI…") { o.openAudioMIDISetup() }
-                            Button("Sound…") { o.openSoundSettings() }
-                        }
-                    } else if o.blackHoleDriverOnDisk {
-                        Button(o.working == "blackhole-2ch" ? "Reloading…" : "Reload Audio") { o.reloadCoreAudio() }
-                            .disabled(o.working != nil)
-                    } else {
-                        HStack(spacing: 6) {
-                            if o.failures["blackhole-2ch"] != nil {
-                                Button("Copy Command") { o.copy("brew install --cask blackhole-2ch") }
-                            }
-                            Button(o.working == "blackhole-2ch" ? "Installing…" : "Install") { o.installBlackHole() }
-                                .disabled(o.working != nil)
-                                .help("Downloads verified BlackHole 2ch pkg and reloads CoreAudio")
-                        }
-                    }
-                }
+                MicrophoneSetupRow()
                 CheckRow(ok: o.cameraExtensionReady, title: "Reflex Camera (Virtual Webcam)",
                          detail: o.cameraExtensionDetail,
                          showAccessory: true) {
@@ -2488,6 +2450,33 @@ private struct FileAccessRow: View {
             }
         }
         .onAppear { if access.granted == nil { access.check() } }
+    }
+}
+
+private struct MicrophoneSetupRow: View {
+    @ObservedObject private var o = Onboarding.shared
+
+    var body: some View {
+        CheckRow(ok: o.loopbackReady, title: "Reflex Microphone", detail: o.microphoneDetail, showAccessory: true) {
+            HStack(spacing: 6) {
+                if o.loopbackReady {
+                    Button("Audio MIDI…") { o.openAudioMIDISetup() }
+                    Button("Sound…") { o.openSoundSettings() }
+                }
+                if !o.microphoneReady {
+                    if o.microphoneOnDisk {
+                        Button("Reload Audio") { o.reloadCoreAudio() }
+                    }
+                    if !o.microphoneOnDisk || o.failures["reflex-mic"] != nil {
+                        Button(o.microphoneOnDisk ? "Reinstall" : "Install") { o.installMicrophone() }
+                    }
+                    if !o.loopbackReady && o.failures["reflex-mic"] != nil {
+                        Button("Use BlackHole") { o.installBlackHole() }
+                    }
+                }
+            }
+            .disabled(o.working != nil)
+        }
     }
 }
 

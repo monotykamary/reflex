@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phone, voxl Desktops &amp; Reflex Camera — Reflex Docs</title>
-<meta name="description" content="Pair your phone over Tailscale HTTPS, use the xterm.js 6.0 mobile terminal, stream 60 fps remote desktops with voxl, and pass both your phone's mic (BlackHole 2ch) and camera (Reflex Camera) into macOS.">
+<meta name="description" content="Pair your phone over Tailscale HTTPS, use the xterm.js 6.0 mobile terminal, stream 60 fps remote desktops with voxl, and pass both your phone's mic (Reflex Microphone) and camera (Reflex Camera) into macOS.">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/docs/docs.css">
 </head>
@@ -32,7 +32,7 @@
 
     <div class="callout tip">
       <strong class="c-title">Full two-way mic &amp; camera passthrough</strong>
-      <p>Unlike typical remote desktop tools, Reflex streams your client’s <strong>camera</strong> into macOS as a native virtual webcam (<strong>Reflex Camera</strong>, NV12 zero-copy for Google Meet, Zoom, and Chrome) and loops your client’s <strong>microphone</strong> into macOS via <strong>BlackHole 2ch</strong> — while streaming Mac system audio back at 128 kbps Opus.</p>
+      <p>Unlike typical remote desktop tools, Reflex streams your client’s <strong>camera</strong> into macOS as a native virtual webcam (<strong>Reflex Camera</strong>, NV12 zero-copy for Google Meet, Zoom, and Chrome) and loops your client’s <strong>microphone</strong> into macOS via <strong>Reflex Microphone</strong> — while streaming Mac system audio back at 128 kbps Opus.</p>
     </div>
 
     <h2 id="tailscale-qr">1. Pair your phone over Tailscale HTTPS</h2>
@@ -79,12 +79,13 @@
     <p>Under <strong>Settings → Phone → Stream Quality &amp; Encoding</strong>, Reflex defaults to <strong>Sharp (Recommended)</strong> — H.264 High Profile via x264 <code>superfast</code>, CRF 18, crisp still paint-over at CRF 12 (3-frame burst after 120 ms), 6–45 Mbps, 60 fps, up to 2560×1600, 128 kbps Opus audio, and two-way clipboard — plus <strong>Balanced</strong>, <strong>Low Bandwidth</strong>, <strong>Stock voxl</strong>, and full <strong>Custom</strong> controls.</p>
     <p>Controls are embedded natively inside <code>voxl</code>’s <code>#tools</code> bar: <strong>Camera stream + picker/flip</strong>, <strong>Mic passthrough</strong>, <strong>Mac keyboard mode</strong> (<code>⌘=⌘</code> or <code>⌘↔⌃</code>), <strong>Hold Keys</strong> (for Homerow <code>⌘⇧Space</code> and modifiers), <strong>Stats HUD</strong>, <strong>Trackpad</strong>, and clean fullscreen. Android Desktop Mode and Bluetooth keyboards suppress unwanted soft-keyboard popups (opening only on I-beam text cursors).</p>
 
-    <h2 id="mic-passthrough">4. Enable Mic Passthrough (BlackHole 2ch)</h2>
+    <h2 id="mic-passthrough">4. Enable Mic Passthrough (Reflex Microphone)</h2>
     <p>To route your phone or remote browser’s microphone into macOS (so Google Meet, Zoom, Discord, or dictation on your Mac hears your phone’s mic):</p>
     <ol>
-      <li>Open <strong>Settings → Setup</strong> or <strong>Settings → Phone</strong> (or the Desktops card) and click <strong>Install BlackHole 2ch</strong>.</li>
-      <li>Reflex downloads SHA-256-verified <code>BlackHole2ch-0.7.1.pkg</code>, runs macOS’s native installer prompt, and reloads <code>coreaudiod</code> cleanly by exact PID — <strong>no reboot required</strong>. (Or install via <code>brew install --cask blackhole-2ch</code>.)</li>
-      <li>Grant Microphone permission when prompted, toggle <strong>Mic</strong> inside the <code>voxl</code> toolbar on your phone, and select <strong>BlackHole 2ch</strong> as the microphone input inside Meet/Zoom on your Mac.</li>
+      <li>On the destination Mac, open <strong>Settings → Phone</strong> or <strong>Settings → Setup</strong> and click <strong>Install</strong> beside <strong>Reflex Microphone</strong>.</li>
+      <li>Approve the administrator prompt. Installing the bundled Core Audio driver briefly interrupts sound on the Mac.</li>
+      <li>Start a new desktop session, turn on <strong>Mic</strong>, and grant microphone access. In your meeting app, choose <strong>Reflex Microphone</strong> as the input and keep your normal speakers as the output.</li>
+      <li>If the driver is unavailable, voxl can still use an existing loopback such as BlackHole 2ch. Choose the input shown on the desktop card.</li>
     </ol>
 
     <h2 id="reflex-camera">5. Enable Reflex Camera (Virtual Webcam)</h2>

@@ -96,11 +96,11 @@
       <rect x="46" y="11" width="282" height="26" rx="13" fill="#0e1313" stroke="#40d187" stroke-opacity="0.38"/>
       <text x="187" y="28" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#63e2a0">↑ Camera H.264 → Reflex Camera (NV12)</text>
 
-      <!-- Lane 2: Mic -> BlackHole 2ch -->
+      <!-- Lane 2: Mic -> Reflex Microphone -->
       <line x1="8" y1="74" x2="366" y2="74" stroke="#ff5c6c" stroke-opacity="0.20" stroke-width="2"/>
       <line class="stream-r2" x1="8" y1="74" x2="366" y2="74" stroke="#ff5c6c" stroke-width="2" stroke-linecap="round"/>
       <rect x="74" y="61" width="226" height="26" rx="13" fill="#160f12" stroke="#ff5c6c" stroke-opacity="0.38"/>
-      <text x="187" y="78" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#ff8995">↑ Phone Mic → BlackHole 2ch</text>
+      <text x="187" y="78" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#ff8995">↑ Reflex Microphone</text>
 
       <!-- Lane 3: Desktop video + system audio -->
       <line x1="8" y1="124" x2="366" y2="124" stroke="#29b3c7" stroke-opacity="0.22" stroke-width="2"/>
@@ -123,7 +123,7 @@
       <text x="30" y="26" class="sans" font-size="13" font-weight="600" fill="#ededef">This Mac</text>
       <rect x="200" y="11" width="60" height="19" rx="9.5" fill="#40d187" fill-opacity="0.14"/>
       <text x="230" y="24" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#5ee6a5">Direct</text>
-      <text x="18" y="46" class="mono" font-size="10.5" fill="#828694">Reflex Camera · BlackHole 2ch · Meet</text>
+      <text x="18" y="46" class="mono" font-size="10.5" fill="#828694">Reflex Camera · Reflex Microphone</text>
 
       <!-- Mac 2 -->
       <rect x="0" y="71" width="274" height="60" rx="13" fill="url(#panel)" stroke="#29b3c7" stroke-opacity="0.24"/>

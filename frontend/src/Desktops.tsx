@@ -128,8 +128,8 @@ function MachineCard({d}: {d: Machine}) {
           <span className="dcard-tag ok">Mic · {d.micDevice}</span>
         ) : (
           d.micMissingLoopback && (
-            <span className="dcard-tag" title="Install BlackHole 2ch on this Mac for phone microphone passthrough">
-              No mic loopback (brew install blackhole-2ch)
+            <span className="dcard-tag" title="Install Reflex Microphone in Settings → Phone on the destination Mac">
+              Set up Reflex Microphone
             </span>
           )
         )}

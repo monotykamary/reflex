@@ -28,6 +28,7 @@ import {
   normalizeMachineId,
   normalizeVoxlSettings,
   parseTailscaleServeUrl,
+  MAC_MIC_SETUP,
   REMOTE_VOXL_LAUNCHER,
   supportsDesktopGrant,
   VOXL_PRESETS,
@@ -776,6 +777,20 @@ process.on('SIGTERM', () => {
     expect(supportsDesktopGrant('1.0.0')).toBe(true)
     expect(supportsDesktopGrant('0.1.142')).toBe(false)
     expect(supportsDesktopGrant('')).toBe(false)
+  })
+
+  test('Mac mic selection requires a live Reflex device and preserves spaced arguments', () => {
+    const probe = join(makeTempDir('mic-'), 'ready')
+    const script = MAC_MIC_SETUP.replace(/^probe=.*$/m, 'probe="$TEST_PROBE"') + 'printf "%s\\n" "$@"'
+    const args = ['voxl', '--title=My Mac', '--microphone-enabled']
+    for (const status of [null, 1, 0]) {
+      if (status !== null) writeFileSync(probe, '#!/bin/sh\nexit ' + status, {mode: 0o755})
+      const result = Bun.spawnSync(['/bin/sh', '-c', script, 'test', ...args], {env: {TEST_PROBE: probe}})
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.toString().trim().split('\n')).toEqual(
+        status === 0 ? [...args, '--microphone-device=Reflex Microphone'] : args,
+      )
+    }
   })
 
   test('REMOTE_VOXL_LAUNCHER stays alive while stdin stays open and kills voxl on EOF (no status 143 bug)', async () => {

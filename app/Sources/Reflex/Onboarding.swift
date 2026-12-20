@@ -68,9 +68,9 @@ final class Onboarding: ObservableObject {
     @Published var screenRecording = false
     /// Virtual audio loopback device (e.g. BlackHole 2ch) used by voxl for
     /// phone/remote microphone passthrough into Zoom/Meet/Slack.
-    @Published var blackHoleDeviceName: String?
-    @Published var blackHoleDriverOnDisk = false
-    var blackHoleReady: Bool { blackHoleDeviceName != nil }
+    @Published var loopbackDeviceName: String?
+    @Published var microphoneOnDisk = false
+    var loopbackReady: Bool { loopbackDeviceName != nil }
     /// Native macOS CoreMediaIO virtual camera ("Reflex Camera") for phone/remote camera passthrough.
     @Published var cameraExtensionReady = false
     /// Native macOS microphone & camera TCC authorization states.
@@ -424,6 +424,10 @@ final class Onboarding: ObservableObject {
         }
         var names: [String] = []
         for dev in devices {
+            var output = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+            var bytes: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(dev, &output, 0, nil, &bytes) == noErr, bytes > 0 else { continue }
             var nameAddr = AudioObjectPropertyAddress(
                 mSelector: kAudioObjectPropertyName,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -436,7 +440,7 @@ final class Onboarding: ObservableObject {
                 names.append(name)
             }
         }
-        // Prefer BlackHole 2ch (matches voxl's default loopback preference).
+        if names.contains(MicrophoneInstaller.name) { return MicrophoneInstaller.name }
         if let exact = names.first(where: { $0.localizedCaseInsensitiveContains("BlackHole 2ch") }) { return exact }
         if let bh = names.first(where: { $0.localizedCaseInsensitiveContains("BlackHole") }) { return bh }
         if let lb = names.first(where: { $0.localizedCaseInsensitiveContains("Loopback") }) { return lb }
@@ -450,20 +454,28 @@ final class Onboarding: ObservableObject {
         return entries.contains { $0.localizedCaseInsensitiveContains("BlackHole") || $0.localizedCaseInsensitiveContains("Loopback") }
     }
 
-    var blackHoleDetail: String {
-        if working == "blackhole-2ch" {
-            return "Downloading verified BlackHole 2ch installer & reloading CoreAudio…"
+    var microphoneReady: Bool { loopbackDeviceName == MicrophoneInstaller.name }
+    var microphoneDetail: String {
+        if working == "reflex-mic" { return "Setting up Reflex Microphone…" }
+        if working == "blackhole-2ch" { return "Installing BlackHole 2ch…" }
+        if microphoneReady { return "Choose Reflex Microphone in your meeting app. Reconnect any open desktop first." }
+        if let why = failures["blackhole-2ch"] ?? failures["reflex-mic"] { return why }
+        if microphoneOnDisk { return "Driver installed. Reloading Core Audio briefly interrupts sound." }
+        if let dev = loopbackDeviceName { return "Using \(dev). Installing Reflex Microphone briefly interrupts sound." }
+        return "Use your phone as a Mac microphone. Installation briefly interrupts sound and requires administrator approval."
+    }
+
+    func installMicrophone() {
+        guard working == nil, let plugins = Bundle.main.builtInPlugInsURL else { return }
+        failures["blackhole-2ch"] = nil
+        do {
+            let cmd = try MicrophoneInstaller.command(from: plugins.appendingPathComponent(MicrophoneInstaller.bundle))
+            run("reflex-mic", cmd) { [weak self] in
+                self?.microphoneReady == true ? nil : "Reflex Microphone is not active. Try reloading Core Audio."
+            }
+        } catch {
+            failures["reflex-mic"] = "Cannot read the bundled driver. " + error.localizedDescription
         }
-        if let why = failures["blackhole-2ch"] {
-            return "Didn't install: \(why)"
-        }
-        if let dev = blackHoleDeviceName {
-            return "\(dev) is active. Select it as your Microphone in Meet, Zoom, or Slack to speak from your phone."
-        }
-        if blackHoleDriverOnDisk {
-            return "Driver is installed on disk, waiting for CoreAudio reload (no reboot needed)."
-        }
-        return "Virtual audio loopback so your phone's microphone shows up as a Mac microphone during meetings."
     }
 
     /// Shell command that downloads, verifies, and installs BlackHole 2ch with
@@ -505,8 +517,8 @@ final class Onboarding: ObservableObject {
         let pkgURL = "https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg"
         let expectedSHA = "57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf"
         let cmd = Onboarding.blackHoleInstallCommand(pkgURL: pkgURL, expectedSHA: expectedSHA)
-        run("blackhole-2ch", cmd, timeout: 180) { [weak self] in
-            self?.refresh()
+        failures["reflex-mic"] = nil
+        run("blackhole-2ch", cmd, timeout: 180) {
             if Onboarding.detectLoopbackAudioDevice() != nil || Onboarding.blackHoleDriverExists() {
                 return nil
             }
@@ -517,9 +529,8 @@ final class Onboarding: ObservableObject {
     func reloadCoreAudio() {
         guard working == nil else { return }
         let cmd = #"/usr/bin/osascript -e 'do shell script "for p in $(/usr/bin/pgrep -x coreaudiod || true); do kill -9 $p || true; done" with administrator privileges' && sleep 2"#
-        run("blackhole-2ch", cmd, timeout: 60) { [weak self] in
-            self?.refresh()
-            return Onboarding.detectLoopbackAudioDevice() != nil ? nil : "CoreAudio reloaded, but BlackHole 2ch wasn't listed yet."
+        run("reflex-mic", cmd, timeout: 60) { [weak self] in
+            return self?.microphoneReady == true ? nil : "Reflex Microphone did not load. Try reinstalling it."
         }
     }
 
@@ -1085,8 +1096,8 @@ final class Onboarding: ObservableObject {
         boatInstalled = Onboarding.which("boat")
         voxlInstalled = Onboarding.voxlPath() != nil
         screenRecording = CGPreflightScreenCaptureAccess()
-        blackHoleDeviceName = Onboarding.detectLoopbackAudioDevice()
-        blackHoleDriverOnDisk = blackHoleDeviceName != nil || Onboarding.blackHoleDriverExists()
+        loopbackDeviceName = Onboarding.detectLoopbackAudioDevice()
+        microphoneOnDisk = FileManager.default.fileExists(atPath: MicrophoneInstaller.destination)
         cameraExtensionReady = CameraExtensionManager.shared.isDeviceReady()
         micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)

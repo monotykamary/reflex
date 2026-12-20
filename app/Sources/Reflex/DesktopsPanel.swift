@@ -74,7 +74,7 @@ struct DesktopsCard: View {
     var done: () -> Void
 
     private var missingAny: Bool {
-        !o.voxlInstalled || !o.screenRecording || !o.trusted || !o.blackHoleReady || !o.cameraExtensionReady || !o.micAllowed || (tailnet.current != nil && tailnet.httpsURL == nil)
+        !o.voxlInstalled || !o.screenRecording || !o.trusted || !o.loopbackReady || !o.cameraExtensionReady || !o.micAllowed || (tailnet.current != nil && tailnet.httpsURL == nil)
     }
 
     private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -229,23 +229,16 @@ struct DesktopsCard: View {
                             actionTitle: "Allow…"
                         ) { AccessGuide.shared.start() }
                     }
-                    if !o.blackHoleReady {
-                        if o.blackHoleDriverOnDisk {
-                            setupRow(
-                                ok: false,
-                                title: "BlackHole 2ch (Mic)",
-                                detail: "Driver found — reload CoreAudio",
-                                actionTitle: o.working == "blackhole-2ch" ? "Reloading…" : "Reload",
-                                disabled: o.working != nil
-                            ) { o.reloadCoreAudio() }
-                        } else {
-                            setupRow(
-                                ok: false,
-                                title: "BlackHole 2ch (Mic)",
-                                detail: o.working == "blackhole-2ch" ? "Installing verified pkg…" : "Phone mic passthrough for meetings",
-                                actionTitle: o.working == "blackhole-2ch" ? "Installing…" : "Install",
-                                disabled: o.working != nil
-                            ) { o.installBlackHole() }
+                    if !o.loopbackReady {
+                        let reload = o.microphoneOnDisk && o.failures["reflex-mic"] == nil
+                        setupRow(
+                            ok: false,
+                            title: "Reflex Microphone",
+                            detail: o.microphoneDetail,
+                            actionTitle: reload ? "Reload" : "Install",
+                            disabled: o.working != nil
+                        ) {
+                            if reload { o.reloadCoreAudio() } else { o.installMicrophone() }
                         }
                     }
                     if !o.cameraExtensionReady {
@@ -333,7 +326,7 @@ struct DesktopsCard: View {
     private var readySummary: String {
         var parts: [String] = []
         if let v = o.voxlVersion { parts.append("voxl \(v)") } else { parts.append("voxl") }
-        if let bh = o.blackHoleDeviceName { parts.append(bh) }
+        if let bh = o.loopbackDeviceName { parts.append(bh) }
         if o.cameraExtensionReady { parts.append("Reflex Camera") }
         if tailnet.httpsURL != nil { parts.append("HTTPS") }
         return "Ready · " + parts.joined(separator: " · ")

@@ -79,6 +79,7 @@ app=build/Reflex.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/scripts" "$app/Contents/Resources/web"
 cp "$bin" "$app/Contents/MacOS/Reflex"
+scripts/build-microphone.sh "$app/Contents/PlugIns/ReflexMicrophone.driver"
 # Sparkle (updates), without its XPC services: Reflex isn't sandboxed.
 mkdir -p "$app/Contents/Frameworks"
 ditto "$(dirname "$bin")/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"

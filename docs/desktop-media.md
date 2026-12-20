@@ -4,7 +4,15 @@ Open an interactive desktop over HTTPS. Turn on **Mic** or **Cam** and grant the
 
 ## macOS
 
-In Reflex Desktops, install BlackHole 2ch and enable the Reflex Camera extension. Choose **BlackHole 2ch** for the microphone and **Reflex Camera** for video.
+On the destination Mac, open **Settings → Phone** or **Settings → Setup**. Click **Install** beside **Reflex Microphone** and approve the administrator prompt. Installation briefly interrupts Mac audio, so do this before a call. Enable the Reflex Camera extension for video.
+
+Start a new interactive desktop session after installation. Turn on **Mic** and choose **Reflex Microphone** as the meeting input and **Reflex Camera** for video. Keep speakers on your usual output. Any app that plays sound to the Reflex Microphone output can feed the microphone.
+
+The bundled Core Audio HAL driver publishes a 48 kHz mono loopback. When voxl starts, Reflex checks for a live output on the destination Mac. If unavailable, voxl can still use an existing loopback such as BlackHole 2ch. Select the device shown on the desktop card. If the driver is installed but missing from the list, use **Reload Audio** in Settings and restart the desktop session.
+
+To remove the driver, move only `/Library/Audio/Plug-Ins/HAL/ReflexMicrophone.driver` to the Trash with administrator approval and restart the Mac. Removing the app alone leaves the system driver installed.
+
+Run `scripts/test-microphone.sh` on macOS to build, stage and load the signed driver in a test process. The test checks the HAL interface, audio samples, gaps and restarts without modifying system audio. For a live check, install from the built app, record the virtual input in QuickTime while speaking through the remote client, then switch Mic off and verify silence.
 
 ## Linux and Instabox
 

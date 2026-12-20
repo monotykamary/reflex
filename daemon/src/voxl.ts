@@ -670,6 +670,15 @@ if pactl info >/dev/null 2>&1 && micdir=$(mktemp -d /tmp/reflex-mic.XXXXXXXX); t
 fi
 `
 
+// Probe on the destination Mac. If the HAL plug-in is absent or not yet
+// loaded, leave device selection to voxl (BlackHole and other loopbacks).
+export const MAC_MIC_SETUP = `
+probe=/Library/Audio/Plug-Ins/HAL/ReflexMicrophone.driver/Contents/Helpers/ready
+if [ -x "$probe" ] && "$probe" </dev/null; then
+  set -- "$@" "--microphone-device=Reflex Microphone"
+fi
+`
+
 const LOCAL_LINUX_VOXL = LINUX_MIC_SETUP + `
 "$@" </dev/null &
 vpid=$!
@@ -720,6 +729,7 @@ export const REMOTE_VOXL_LAUNCHER = [
   LINUX_MIC_SETUP,
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &',
   'else',
+  MAC_MIC_SETUP,
   '  "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --microphone-enabled "$@" </dev/null 3<&- &',
   'fi',
   'vpid=$!',
@@ -1236,8 +1246,8 @@ export class VoxlManager {
       }
       env.VOXL_PASSWORD = secret
       try {
-        const command = process.platform === 'linux' && !entry.readOnly
-          ? ['/bin/sh', '-c', LOCAL_LINUX_VOXL, 'reflex-voxl', ...args] : args
+        const launcher = process.platform === 'linux' ? LOCAL_LINUX_VOXL : MAC_MIC_SETUP + 'exec "$@"'
+        const command = entry.readOnly ? args : ['/bin/sh', '-c', launcher, 'reflex-voxl', ...args]
         proc = Bun.spawn(command, {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env})
       } catch (err) {
         this.cleanupEntryProcess(entry, 'start_failed', `Failed to start voxl: ${String((err as Error)?.message ?? err)}`)
@@ -1476,7 +1486,7 @@ export class VoxlManager {
           if (micMatch && micMatch[1]) {
             entry.micDevice = micMatch[1]
             entry.micMissingLoopback = false
-          } else if (/microphone off:\s+no loopback output device/i.test(text)) {
+          } else if (/microphone off:\s+no (?:loopback output device|output device "Reflex Microphone")/i.test(text)) {
             entry.micMissingLoopback = true
           }
         }

@@ -9,7 +9,7 @@
     { group: "Safety & Fleet", step: "06", title: "Reflex Link", path: "/docs/reflex-link/", desc: "Pair machines, test direct QUIC connections, and understand SSH fallback, terminal recovery and v6 compression." },
     { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
     { group: "Safety & Fleet", step: "08", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
-    { group: "Remote & Upgrade", step: "09", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, BlackHole mic & Reflex Camera." },
+    { group: "Remote & Upgrade", step: "09", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, Reflex Microphone & Reflex Camera." },
     { group: "Remote & Upgrade", step: "10", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
   ];
 

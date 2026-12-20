@@ -440,11 +440,11 @@
 
     <div class="voxl-spotlight fade">
       <div class="voxl-top">
-        <div class="voxl-screen" aria-label="voxl remote desktop stream with Reflex Camera and BlackHole 2ch mic passthrough">
+        <div class="voxl-screen" aria-label="voxl remote desktop stream with Reflex Camera and Reflex Microphone passthrough">
           <div class="voxl-toolbar">
             <span class="pill teal">studio · 60 fps · High Profile</span>
             <span class="voxl-tool cam">● Camera: iPhone Front → Reflex Camera</span>
-            <span class="voxl-tool on">● Mic → BlackHole 2ch</span>
+            <span class="voxl-tool on">● Mic → Reflex Microphone</span>
             <span class="voxl-tool" style="margin-left:auto">⌘=⌘ · Hold Keys</span>
           </div>
           <div class="voxl-body">
@@ -455,7 +455,7 @@
               </div>
               <div class="device-io">
                 <div class="io-line"><span>macOS Camera</span><span class="cam-hl">Reflex Camera (NV12 720p30)</span></div>
-                <div class="io-line"><span>macOS Mic Input</span><span class="live">BlackHole 2ch ← Phone Mic</span></div>
+                <div class="io-line"><span>macOS Mic Input</span><span class="live">Reflex Microphone ← Phone Mic</span></div>
                 <div class="io-line"><span>Host Audio Out</span><span>Opus 128 kbps → Phone</span></div>
                 <div class="io-line"><span>Video Encoder</span><span>x264 High · CRF 18 · Paint-over 12</span></div>
               </div>
@@ -477,7 +477,7 @@
         <div class="voxl-aside">
           <h3>Native macOS virtual camera &amp; zero-reboot mic loopback</h3>
           <p><b>Reflex Camera</b> ships as a real macOS <code>CMIOExtension</code> using NV12 (<code>420v</code>) so Chrome, Google Meet, Zoom, and FaceTime take the zero-copy GPU path. Pick any hardware webcam or flip front/back right inside <code>voxl</code>’s toolbar.</p>
-          <p>For audio back to your Mac, Reflex installs SHA-256-verified <b>BlackHole 2ch</b> and reloads <code>coreaudiod</code> cleanly without rebooting — turning any phone or remote browser into a full two-way workstation.</p>
+          <p>For audio back to your Mac, Reflex includes a native <b>Reflex Microphone</b> driver — turning any phone or remote browser into a full two-way workstation.</p>
           <div class="spec-pills">
             <span class="pill teal">Direct-first Tailnet</span>
             <span class="pill blue">Android Desktop Mode</span>
@@ -502,7 +502,7 @@
         </div>
       </div>
     </div>
-    <a class="section-link fade" href="/docs/phone-and-desktops/">Set up Phone pairing, voxl Desktops, BlackHole &amp; Reflex Camera →</a>
+    <a class="section-link fade" href="/docs/phone-and-desktops/">Set up Phone pairing, voxl Desktops, Reflex Microphone &amp; Reflex Camera →</a>
   </div>
 </section>
 
@@ -602,7 +602,7 @@
       <div><a class="u" href="https://herdr.dev/core/">herdr-core</a> 0.1.14+ (installed in one click; legacy <a class="u" href="https://herdr.dev">herdr</a> 0.9+ optional)</div>
       <div>Claude Code, Codex, pi, agy, opencode, amp or Grok</div>
       <div>Optional routing: jev-fabric + TypeSafe, Gemini, OpenAI, SubQ, OpenRouter or Vercel key</div>
-      <div>Optional remote: Tailscale, voxl-server, BlackHole 2ch, sandbox CLI (Instabox / Boat)</div>
+      <div>Optional remote: Tailscale, voxl-server, Reflex Microphone, sandbox CLI (Instabox / Boat)</div>
       <div>MIT licensed, built in the open</div>
     </div>
   </div>
@@ -670,7 +670,7 @@
         <a class="guide-card" href="/docs/phone-and-desktops/">
           <span class="gn">08 · REMOTE</span>
           <strong>Phone, voxl &amp; Reflex Camera</strong>
-          <span>Tailscale HTTPS QR, 60 fps desktops, BlackHole mic &amp; virtual webcam.</span>
+          <span>Tailscale HTTPS QR, 60 fps desktops, Reflex Microphone &amp; virtual webcam.</span>
         </a>
         <a class="guide-card" href="/docs/migrating-from-herdr/" style="grid-column:1 / -1">
           <span class="gn">09 · UPGRADE</span>
@@ -705,7 +705,7 @@
         <summary>How does mic and camera passthrough work with voxl remote desktops?</summary>
         <div class="a">
           <p>When you stream your Mac over <code>voxl</code> (from your phone or another computer over Tailscale HTTPS), toggle Camera and Mic directly in the embedded toolbar. Your client’s camera streams over an authenticated WebSocket into <b>Reflex Camera</b>, a native macOS <code>CMIOExtension</code> (NV12 <code>420v</code>) that appears in Google Meet, Zoom, Chrome, and FaceTime.</p>
-          <p>Your client’s microphone loops into macOS through <b>BlackHole 2ch</b> (installed cleanly from Settings without a reboot), while Mac system audio streams back in Opus 128 kbps.</p>
+          <p>Your client’s microphone loops into macOS through <b>Reflex Microphone</b> (installed cleanly from Settings without a reboot), while Mac system audio streams back in Opus 128 kbps.</p>
         </div>
       </details>
       <details>
