@@ -178,7 +178,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   // ---------- App Navigation & View State ----------
-  let activeTab: import('../src/Navigation').Tab = 'agents' // 'agents' | 'feed' | 'desktops' | 'settings'
+  let activeTab: import('../src/Navigation').Tab = 'agents'
   let filterMachine = 'all'
   let filterStatus = 'all'
   let filterHarness = 'all'
@@ -2242,6 +2242,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
+  async function loadProfiles() {
+    const result = await api('/api/profiles')
+    if (!result.ok || !Array.isArray(result.profiles)) throw new Error('Profiles unavailable')
+    return result.profiles
+  }
+
   function settingsSnapshot() {
     const autoTheme = THEMES[isDark() ? 'Tokyo Night' : 'Tokyo Night Day']
     return {
@@ -4272,6 +4278,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     else if (activeTab === 'desktops') {
       if (!force && document.activeElement?.closest?.('[data-desk-settings]')) return
       showDesktops()
+    } else if (activeTab === 'profiles') {
+      ui.page({kind: 'profiles', settings: settingsSnapshot(), load: loadProfiles})
     } else ui.page({kind: 'settings', settings: settingsSnapshot()})
   }
 

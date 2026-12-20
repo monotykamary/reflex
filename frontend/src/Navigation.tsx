@@ -1,6 +1,6 @@
 import {viewStore} from './store'
 
-export type Tab = 'agents' | 'feed' | 'desktops' | 'settings'
+export type Tab = 'agents' | 'feed' | 'desktops' | 'profiles' | 'settings'
 export const navigation = viewStore<{active: Tab; hidden: boolean; questions: number; feed: number}>({
   active: 'agents',
   hidden: true,
@@ -68,6 +68,13 @@ export function Navigation() {
           <path d="M8 21h8M12 17v4" />
         </svg>
         <span>Desktops</span>
+      </button>
+      <button type="button" data-tab="profiles" aria-pressed={active === 'profiles'}>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="10" cy="8" r="4" />
+          <path d="M3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5a4 4 0 0 1 0 7m2 3q3 1 3 5" />
+        </svg>
+        <span>Profiles</span>
       </button>
       <button type="button" data-tab="settings" aria-pressed={active === 'settings'}>
         <svg

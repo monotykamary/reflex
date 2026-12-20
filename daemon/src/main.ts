@@ -390,7 +390,52 @@ export function pollIntervalMs(eventsLive: boolean, hasBlocked: boolean, hasLega
   return POLL_EVENTS_MS
 }
 
+type ProfileUsage = {
+  plan: string | null
+  at: number
+  stale: boolean
+  windows: {label: string; percent: number; resetsAt: number | null}[]
+}
+
+export async function profilePage(home: string) {
+  const names = new Set(readLocalProfiles(home))
+  // Include synced logins even before their first local session.
+  try {
+    for (const file of readdirSync(join(home, '.reflex', 'keys', 'profiles'))) {
+      if (file.endsWith('.json')) names.add(file.slice(0, -5))
+    }
+  } catch {}
+  const defaults = readProfileDefaults(home)
+  const specs = [...names].sort()
+  const supported = specs.filter(s => /^(claude|codex|agy)(\[[a-z0-9_-][a-z0-9._-]*\])?$/.test(s))
+  const usage = new Map<string, ProfileUsage>()
+  if (supported.length) {
+    try {
+      const result = await Host.run(join(home, '.local/bin/reflex-keys'), ['usage', '--json', ...supported], '', 1048576, 45000)
+      // Never forward raw provider errors or credential metadata to the browser.
+      for (const row of JSON.parse(textOr(stdoutOf(result), '[]'))) {
+        if (!row || !Array.isArray(row.windows)) continue
+        usage.set(row.profile, {
+          plan: typeof row.plan === 'string' ? row.plan : null,
+          at: Number.isFinite(row.at) ? row.at : 0,
+          stale: Boolean(row.error),
+          windows: row.windows.flatMap((w: ProfileUsage['windows'][number]) =>
+            typeof w?.label === 'string' && Number.isFinite(w.percent)
+              ? [{label: w.label, percent: w.percent, resetsAt: Number.isFinite(w.resetsAt) ? w.resetsAt : null}]
+              : []),
+        })
+      }
+    } catch {} // Older installations can still show their profiles.
+  }
+  return {ok: true, profiles: specs.map(name => {
+    const {kind, profile} = R.splitSpec(name)
+    return {name, isDefault: !!profile && defaults[kind] === profile, usage: usage.get(name) ?? null}
+  })}
+}
+
 export class Daemon {
+  private profilesRequest?: ReturnType<typeof profilePage>
+
   readonly actor: Actor
   readonly jevSession: JevSession
   readonly childEvents: ChildEvents
@@ -2068,6 +2113,9 @@ export class Daemon {
       // The agents the core lost (a restart, a lost holder): shown to bring back.
       case '/api/stopped':
         return ok(await Hc.listStopped(c.core, this.activeRestartingPanes()))
+      case '/api/profiles':
+        this.profilesRequest ??= profilePage(this.cfg.home).finally(() => { this.profilesRequest = undefined })
+        return ok(JSON.stringify(await this.profilesRequest))
       case '/api/desktops':
         return ok(JSON.stringify({ok: true, desktops: (await this.voxl.listStatus()).map(d => ({...d, cua: this.cua.status(d.id)}))}))
       case '/api/desktops/control':
@@ -2675,6 +2723,7 @@ const ENDPOINTS = new Set([
   '/api/gate/log',
   '/api/gate/config',
   '/api/gate/veto',
+  '/api/profiles',
   '/api/desktops',
   '/api/desktops/control',
   '/api/desktops/launch',

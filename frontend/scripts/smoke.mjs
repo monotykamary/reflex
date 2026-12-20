@@ -84,6 +84,12 @@ try {
     // A relay without WebTransport responds with 204 to the upgrade probe.
     if (path === '/ws/term' && route.request().method() === 'POST') return route.fulfill({status: 204})
     if (path.startsWith('/api/')) {
+      if (path === '/api/profiles')
+        return route.fulfill({json: {ok: true, profiles: [
+          {name: 'codex[demo]', isDefault: true, usage: {plan: 'Pro', at: Date.now(), stale: false,
+            windows: [{label: 'Week', percent: 23, resetsAt: Date.now() + 3600000}]}},
+          {name: 'pi[demo]', isDefault: false, usage: null},
+        ]}})
       if (path === '/api/desktops')
         return route.fulfill({json: {ok: true, desktops: [{id: 'mini', name: 'Demo Mini', online: true, local: true}]}})
       if (path === '/api/desktops/settings')
@@ -735,6 +741,10 @@ try {
   await page.locator('[data-feed-top]').waitFor({state: 'hidden'})
   await page.locator('[data-feed-back]').click()
   await page.waitForFunction(() => !window.playing.size)
+  await tab('profiles').click()
+  await page.getByText('77% left').waitFor()
+  await page.getByText('Usage unavailable').waitFor()
+  assert.equal(await page.locator('.profile-card').count(), 2)
   await tab('desktops').click()
   await page.locator('[data-stream-ro="mini"]').waitFor()
   await page.locator('[data-ds-adv-toggle]').click()

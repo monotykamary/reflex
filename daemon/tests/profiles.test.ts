@@ -9,7 +9,7 @@ import {join} from 'node:path'
 import * as Hc from '../src/hc.ts'
 import * as Js from '../src/js.ts'
 import type {J} from '../src/js.ts'
-import {type Cfg, Daemon} from '../src/main.ts'
+import {type Cfg, Daemon, profilePage} from '../src/main.ts'
 import type {Agent, Folder} from '../src/model.ts'
 import {agentJson} from '../src/model.ts'
 import * as P from '../src/past.ts'
@@ -578,5 +578,31 @@ test('remote machine spawns and routes omit this Mac default profile unless expl
     expect(candLocal.decision.label).toBe('new agy[tom] in app')
   } finally {
     rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('profiles include local and synced accounts, retaining only display fields from usage', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'profile-page-'))
+  try {
+    const root = join(home, '.reflex')
+    mkdirSync(join(root, 'profiles/pi/local'), {recursive: true})
+    mkdirSync(join(root, 'keys/profiles'), {recursive: true})
+    writeFileSync(join(root, 'keys/profiles/codex[work].json'), '{}')
+    writeFileSync(join(root, 'profiles/defaults'), 'codex work\n')
+    const bin = join(home, '.local/bin')
+    mkdirSync(bin, {recursive: true})
+    const window = {label: 'Week', percent: 74, resetsAt: null}
+    const usage = {plan: 'Pro', at: 100, windows: [window]}
+    const output = JSON.stringify([{...usage, profile: 'codex[work]', error: 'private', secret: 'private'}])
+    writeFileSync(join(bin, 'reflex-keys'), `#!/bin/sh
+[ "$*" = 'usage --json codex[work]' ] || exit 1
+echo '${output}'
+`, {mode: 0o755})
+    expect((await profilePage(home)).profiles).toEqual([
+      {name: 'codex[work]', isDefault: true, usage: {...usage, stale: true}},
+      {name: 'pi[local]', isDefault: false, usage: null},
+    ])
+  } finally {
+    rmSync(home, {recursive: true, force: true})
   }
 })

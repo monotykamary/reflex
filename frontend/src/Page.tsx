@@ -1,3 +1,4 @@
+import {Profiles, type Profile} from './Profiles'
 import {Desktops, type DesktopState} from './Desktops'
 import {Agents, Feed, type AgentsState, type FeedState} from './Routes'
 import {Settings, type SettingsState} from './Settings'
@@ -6,6 +7,7 @@ import {viewStore} from './store'
 export type Screen =
   | ((AgentsState | FeedState | DesktopState) & {settings: SettingsState})
   | {kind: 'pair'; used: boolean}
+  | {kind: 'profiles'; settings: SettingsState; load: () => Promise<Profile[]>}
   | {kind: 'settings'; settings: SettingsState}
 export const page = viewStore<Screen | null>(null)
 
@@ -40,6 +42,9 @@ function Header({settings: s, tab}: {settings: SettingsState; tab: string}) {
         </button>
         <button type="button" data-tab="desktops" aria-current={tab === 'desktops' ? 'page' : undefined}>
           Desktops{s.live && <span className="conn-dot live" />}
+        </button>
+        <button type="button" data-tab="profiles" aria-current={tab === 'profiles' ? 'page' : undefined}>
+          Profiles
         </button>
         <button type="button" data-tab="settings" aria-current={tab === 'settings' ? 'page' : undefined}>
           Settings
@@ -98,6 +103,7 @@ export function Content({screen}: {screen: Screen | null}) {
   return (
     <>
       {screen.kind === 'feed' ? <div id="feedTop">{header}</div> : header}
+      {screen.kind === 'profiles' && <Profiles load={screen.load} />}
       {screen.kind === 'settings' && <Settings settings={screen.settings} />}
       {screen.kind === 'agents' && <Agents screen={screen} />}
       {screen.kind === 'feed' && <Feed screen={screen} />}
