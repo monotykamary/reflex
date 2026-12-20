@@ -328,6 +328,12 @@ kbd {
   color: #c7d4ff;
 }
 
+.code-block .sh-command { color: #71e5dc; font-weight: 700; }
+.code-block .sh-flag { color: #c5a6ff; }
+.code-block .sh-string { color: #ffce8a; }
+.code-block .sh-operator { color: #ff99b1; }
+.code-block .sh-comment { color: #939db4; }
+
 /* Callouts */
 .callout {
   margin: 18px 0;

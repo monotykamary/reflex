@@ -41,6 +41,47 @@
   menuBtn?.addEventListener("click", () => document.body.classList.toggle("nav-open"));
   backdrop?.addEventListener("click", closeNav);
 
+  // Keep whitespace literal so copy, selection and line continuations stay intact.
+  function highlightShell(code) {
+    const source = code.textContent;
+    // The guides also contain an architecture diagram and a JSON credential array.
+    if (!/^(?:reflex(?:-keys)?|hc|herdr|instabox|curl|brew|cargo)\s/m.test(source)) return;
+    const parts = document.createDocumentFragment();
+    // Color the verb too, so "reflex amp orb" stands apart from the project name.
+    let command = true, verb = false;
+    const tokens = /\\\n|\n|[ \t]+|#[^\n]*|&&|\|\|?|;|'[^'\n]*'|"(?:\\.|[^"\\\n])*"|[^\s|;&]+|./g;
+    for (const [word] of source.matchAll(tokens)) {
+      let kind;
+      if (word === "\n") command = true;
+      else if (/^[|;&]/.test(word)) {
+        kind = "operator";
+        command = true;
+      } else if (word.startsWith("#")) kind = "comment";
+      else if (!/^\s/.test(word) && word !== "\\\n") {
+        if (command) {
+          kind = "command";
+          verb = word !== "curl" && word !== "sh";
+        } else if (word.startsWith("-")) kind = "flag";
+        else if (/^['"]/.test(word)) kind = "string";
+        else if (verb) {
+          kind = "command";
+          verb = /^(amp|lane|link|permissions|machine|files|keys|profile|feed|server|integration)$/.test(word);
+        }
+        if (kind !== "command") verb = false;
+        command = false;
+      }
+      if (!kind) {
+        parts.append(word);
+        continue;
+      }
+      const span = document.createElement("span");
+      span.className = "sh-" + kind;
+      span.textContent = word;
+      parts.append(span);
+    }
+    code.replaceChildren(parts);
+  }
+
   let spy, release;
   function renderGuide() {
     spy?.disconnect();
@@ -89,6 +130,8 @@
       );
       headings.forEach((h) => spy.observe(h));
     }
+
+    document.querySelectorAll(".code-block pre code").forEach(highlightShell);
 
     // Copy buttons inside .code-block
     document.querySelectorAll("[data-copy]").forEach((btn) => {

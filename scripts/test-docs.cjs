@@ -21,6 +21,8 @@ async function test() {
     const errors = []
     page.on('pageerror', err => errors.push(err.message))
     await page.goto('http://127.0.0.1:' + server.address().port + '/docs/')
+    assert.deepEqual(await page.locator('pre').first().locator('.sh-command').allTextContents(), ['curl', 'sh'])
+    assert.equal(await page.locator('pre').filter({hasText:'Reflex.app'}).locator('span').count(), 0)
     const header = await page.locator('header').elementHandle()
     const links = await page.locator('#docs-sidebar a').evaluateAll(rows => rows.map(r => r.pathname))
     assert(links.includes('/docs/amp/'))
@@ -45,6 +47,15 @@ async function test() {
     await page.press('#docs-search-input', 'Enter')
     await page.waitForSelector('#adapter')
     assert.match(await page.title(), /Amp/)
+    const orb = page.locator('.code-block').filter({hasText:'reflex amp orb team/project'})
+    assert.deepEqual(await orb.locator('.sh-command').allTextContents(), ['reflex', 'amp', 'orb'])
+    assert.equal(await orb.locator('.sh-string').textContent(), '"Run the browser tests and report failures"')
+    assert.equal(await page.locator('.sh-flag').first().textContent(), '--bg')
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: async text => { window.copied = text }}
+    }))
+    await orb.locator('[data-copy]').click()
+    assert.equal(await page.evaluate(() => window.copied), 'reflex amp orb team/project "Run the browser tests and report failures"')
     await page.click('#docs-toc a[href="#adapter"]')
     await page.waitForURL('**/amp/#adapter')
     await page.click('#docs-pager .next')
