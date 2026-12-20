@@ -36,13 +36,16 @@
     </div>
 
     <h2 id="tailscale-qr">1. Pair your phone over Tailscale HTTPS</h2>
-    <p>On Android 11 or later, <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.296/Reflex-Android-Control.apk">download the signed Reflex APK from GitHub</a> and install it on your phone. If you already have Reflex, install it over the existing app to keep your pairing.</p>
+    <p>On Android 11 or later, <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.297/Reflex-Android-Control.apk">download the signed Reflex APK from GitHub</a> and install it on your phone. If you already have Reflex, install it over the existing app to keep your pairing.</p>
     <p>Install <a class="u" href="https://tailscale.com">Tailscale</a> on your Mac and your phone (the Mac app, Homebrew, or headless <code>tailscaled</code> all work), and ensure <strong>MagicDNS</strong> and <strong>HTTPS Certificates</strong> are enabled in your <a class="u" href="https://login.tailscale.com/admin/dns">Tailscale Admin → DNS</a> settings.</p>
     <ol>
       <li>Open <strong>Settings → Phone → Pair a Phone…</strong> (or click <strong>Connect Phone</strong> inside the Desktops panel).</li>
       <li>Reflex automatically configures <code>tailscale serve --bg --yes --https=&lt;port&gt; http://127.0.0.1:47823</code> on the first free port of <code>443</code>, <code>8443</code>, or <code>10000</code> (never clobbering existing services) so mobile browsers get a real TLS secure context for WebCodecs, Clipboard, Wake Lock, Mic, Camera, and Keyboard Lock.</li>
       <li>Scan the QR with your iPhone camera to open Reflex Web. On Android, choose <strong>Install APK</strong> or <strong>Continue in browser</strong>. Scan in the Android app to pair and open your workspace. To mirror a paired phone, reopen Connect Phone and choose <strong>Scan to share</strong> in the app. The code refreshes every two minutes. Keep the panel open until you finish. Revoke all devices anytime via <strong>Sign Out Phones</strong>.</li>
     </ol>
+
+    <h3>Open web links</h3>
+    <p>Tap a link in a prompt, feed post, comment or terminal. The web app opens a separate tab. Android opens external links with your preferred app. You can tap either part of a long address that wraps across terminal rows. If a terminal link shows a label instead of the address, check the destination before confirming.</p>
 
     <h3>Prompt and feed notifications</h3>
     <p>With Reflex 0.1.296 or later on your Mac, choose one option per device to avoid duplicate alerts. Tap an alert to open the feed.</p>
