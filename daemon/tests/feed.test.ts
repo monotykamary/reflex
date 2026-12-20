@@ -310,8 +310,6 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(snapshot().forYou.map(p => p.id)).toEqual([latest.id])
     expect(rt.timeline(1)).toMatchObject({posts: [{id: latest.id, read: false, priority: true}], overflow: [older.id]})
     expect(snapshot().overflow?.forYou).toEqual([older.id])
-    expect(rt.markRead(latest.id, [])).toBe(true)
-    expect(rt.timeline().posts.map(p => p.id)).toEqual([older.id, latest.id])
     rt.snoozePost(older.id, 5)
     expect(snapshot().history.map(p => p.id)).toEqual([older.id])
     const result = await rt.replyToPost(latest.id, {author: 'user', body: 'Keep', choiceKey: '1', resolve: true, via: 'ui'})
@@ -320,6 +318,11 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
       media: [{path: '/tmp/demo.mp4'}], replies: [{choiceKey: '1'}]})
     expect(snapshot().overflow?.history).toEqual([older.id])
     expect(snapshot().open).toBe(0)
+    const unread = await post('Unread')
+    const pending = await post('Seen, still pending')
+    pending.updatedAt = unread.updatedAt + 1
+    expect(rt.markRead(pending.id, [])).toBe(true)
+    expect(rt.timeline(2).posts.map(p => p.id)).toEqual([unread.id, pending.id])
   })
 
   test('Read syncs separately from resolution and a new reply survives stale reads', async () => {
