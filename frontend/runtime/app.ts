@@ -1848,11 +1848,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           const hLogo = ag ? harnessLogoTile(ag.kind, true) : harnessLogoTile((i.agent || '').split(' · ')[0], true)
           return `<div class="q${i.kind === 'route' ? ' route' : ''}${fresh('q' + i.id)}">
             <div class="head">${glyph(i.kind === 'route' ? 'route' : 'blocked')}${hLogo}
-              <div class="who"><b>${esc(i.title || i.agent)}</b><span>${esc(i.agent)}</span></div>
+              <div class="who"><b>${linkText(esc(i.title || i.agent))}</b><span>${esc(i.agent)}</span></div>
               ${i.pane ? `<button type="button" class="open" data-open="${esc(i.pane)}">Open</button>` : ''}
               <button type="button" class="x" data-dismiss="${i.id}" aria-label="Dismiss">${xIcon}</button>
             </div>
-            ${g ? `<div class="gist">${esc(g)}</div>` : ''}
+            ${g ? `<div class="gist">${linkText(esc(g))}</div>` : ''}
             ${
               pend
                 ? `<div class="sent">${glyph('working')} ${esc(pend.label.replace(/^→ /, ''))}</div>`
@@ -1980,7 +1980,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           return `<div class="row${fresh('u' + i.id)}"${bg ? '' : ` data-open="${esc(i.pane)}" role="button"`}>
             ${glyph(bg ? (i.title.startsWith('needs') ? 'blocked' : 'done') : i.kind === 'ready' || i.kind === 'reply' ? 'done' : 'idle')}
             ${uLogo}
-            <div class="text"><div class="t1">${esc(i.agent)}</div><div class="t2">${esc(i.title)}</div>${g ? `<div class="gist">${esc(g)}</div>` : ''}</div>
+            <div class="text"><div class="t1">${esc(i.agent)}</div><div class="t2">${linkText(esc(i.title))}</div>${g ? `<div class="gist">${linkText(esc(g))}</div>` : ''}</div>
             <span class="side">${ago(i.at)}</span>
             <button type="button" class="x" data-dismiss="${i.id}" aria-label="Clear">${xIcon}</button>
           </div>`
@@ -2312,6 +2312,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return ''
   }
 
+  function linkText(escaped: string, stash = (html: string) => html) {
+    let result = ''
+    let offset = 0
+    for (const {start, text, href} of webLinks(escaped, true)) {
+      result += escaped.slice(offset, start)
+      result += stash(`<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`)
+      offset = start + text.length
+    }
+    return result + escaped.slice(offset)
+  }
+
   function renderInlineMd(raw) {
     // Protect inline code spans and links before applying emphasis (never mangles snake_case).
     const tokens = []
@@ -2320,7 +2331,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       return `\u0000M${idx}\u0000`
     }
     let s = esc(raw)
-    s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code class="md-code">${code}</code>`))
+    s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code class="md-code">${linkText(code)}</code>`))
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
       stash(`<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
     )
@@ -2333,15 +2344,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       return stash(`<code class="md-code md-file" title="${url}">${label}</code>`)
     })
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)/g, (m, pre, rawUrl) => {
-      let url = rawUrl
-      let trail = ''
-      while (/[.,;:!?]$/.test(url)) {
-        trail = url.slice(-1) + trail
-        url = url.slice(0, -1)
-      }
-      return `${pre}${stash(`<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)}${trail}`
-    })
+    s = linkText(s, stash)
     s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>')
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     s = s.replace(/(^|[^a-zA-Z0-9])__([^_\n]+)__(?=$|[^a-zA-Z0-9])/g, '$1<strong>$2</strong>')
@@ -2583,7 +2586,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           return `<blockquote class="md-quote">${b.lines.map(renderInlineMd).join('<br>')}</blockquote>`
         }
         if (b.type === 'code') {
-          return `<pre class="md-pre"><code>${esc(b.code)}</code></pre>`
+          return `<pre class="md-pre"><code>${linkText(esc(b.code))}</code></pre>`
         }
         if (b.type === 'table') {
           const head = `<thead><tr>${b.headers.map((h) => `<th>${renderInlineMd(h)}</th>`).join('')}</tr></thead>`
@@ -2614,7 +2617,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       } else if (b.type === 'list') {
         for (const it of b.items.slice(0, 5)) lines.push(`${esc(it.marker)} ${renderInlineMd(it.text)}`)
       } else if (b.type === 'code') {
-        for (const line of b.code.split('\n', 5)) lines.push(`<code class="md-code">${esc(line)}</code>`)
+        for (const line of b.code.split('\n', 5)) lines.push(`<code class="md-code">${linkText(esc(line))}</code>`)
       } else if (b.type === 'table') {
         lines.push(`<strong>${renderInlineMd(b.headers.join(' · '))}</strong>`)
         for (const row of b.rows.slice(0, 5)) lines.push(renderInlineMd(row.join(' · ')))
@@ -3123,8 +3126,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
               <span class="feed-kind ${cls}">Needs you</span>
               <span class="feed-urgent-dot" title="Live prompt"></span>
             </div>
-            ${item.title && item.title !== 'needs you' ? `<h3 class="reel-title">${esc(item.title)}</h3>` : ''}
-            ${g ? `<div class="reel-desc">${esc(g)}</div>` : ''}
+            ${item.title && item.title !== 'needs you' ? `<h3 class="reel-title">${linkText(esc(item.title))}</h3>` : ''}
+            ${g ? `<div class="reel-desc">${linkText(esc(g))}</div>` : ''}
           </div>
           ${
             pend
@@ -6014,6 +6017,18 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   document.addEventListener('click', async (e) => {
     const target = e.target as HTMLElement
+    const link = target.closest<HTMLAnchorElement>('a.md-link')
+    if (link) {
+      // DOMPurify strips target. Restore it only on web links, and leave
+      // modified clicks to the browser without activating the surrounding row.
+      if (!/^https?:$/i.test(link.protocol)) {
+        e.preventDefault()
+        return
+      }
+      link.rel = 'noopener noreferrer'
+      link.target = androidShell ? '_self' : '_blank'
+      return
+    }
     if (
       activeTab === 'feed' &&
       document.activeElement?.closest?.<HTMLElement>('[data-feed-reply-form]') &&
@@ -6194,8 +6209,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     const fExp = target.closest<HTMLElement>('[data-feed-expand]')
     if (fExp) {
-      // Allow clicking links or readable doc chips inside expanded Markdown without collapsing
-      if (target.closest?.<HTMLElement>('a.md-link, [data-read-doc]')) return
       const id = fExp.dataset.feedExpand
       if (feedExpanded.has(id)) feedExpanded.delete(id)
       else feedExpanded.add(id)

@@ -112,7 +112,10 @@ class MainActivity : Activity() {
                     return true
                 }
                 if (trusted(req.url)) return false
-                if (req.url.scheme == "https") runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
+                if (req.url.scheme in setOf("https", "http") && !req.url.host.isNullOrBlank()) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                        .onFailure { toast("No browser available to open this link.") }
+                }
                 return true
             }
         }

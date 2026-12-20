@@ -195,6 +195,42 @@ try {
   publish([])
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
+  // Real xterm cells include wide glyphs, wrapped links and named OSC 8 links.
+  const terminalLinks = await page.evaluate(async () => {
+    const term = new window.Terminal({cols: 20, rows: 6, allowProposedApi: true})
+    const controller = Object.create(window.ReflexTerminal.prototype)
+    controller.term = term
+    const activated = []
+    const open = window.open
+    const confirm = window.confirm
+    try {
+      window.open = url => activated.push(url)
+      window.confirm = () => true
+      await new Promise(resolve => term.write('界 (https://example.org/a(b)?x=1&y=2).\r\n\x1b]8;;https://example.org/named\x07title\x1b]8;;\x07', resolve))
+      controller._activateLink(3, 0) // opening parenthesis
+      controller._activateLink(4, 0)
+      controller._activateLink(5, 1)
+      controller._activateLink(2, 2)
+      return activated
+    } finally {
+      window.open = open
+      window.confirm = confirm
+      term.dispose()
+    }
+  })
+  assert.deepEqual(terminalLinks, ['https://example.org/a(b)?x=1&y=2', 'https://example.org/a(b)?x=1&y=2', 'https://example.org/named'])
+  state.inbox[0].body = 'Review https://example.org/review?a=1&b=2.'
+  publish([])
+  const link = page.locator('.reel-live a.md-link')
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'), 'https://example.org/review?a=1&b=2')
+  await page.context().route('https://example.org/**', route => route.fulfill({body: 'OK'}))
+  const [popup] = await Promise.all([page.waitForEvent('popup'), link.tap()])
+  await popup.waitForLoadState()
+  assert.equal(popup.url(), 'https://example.org/review?a=1&b=2')
+  assert.equal(await popup.evaluate(() => window.opener), null)
+  await popup.close()
+  assert.ok(await link.isVisible())
   const latest = page.locator('[data-feed-new]')
   const toTop = page.getByRole('button', {name: 'Scroll to top'})
   assert.equal(await latest.isVisible(), false)

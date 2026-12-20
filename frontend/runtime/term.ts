@@ -266,7 +266,6 @@
   const QUERY_REPLY_RE =
     /^(?:\x1b\[[?>=]?[0-9;]*[cRn]|(?:\x1b\[[0-9;]+R)+|\x1b\]1[012];[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[?>]?[0-9;]*\$y|\x1bP[01]\+r[^\x1b]*\x1b\\|\x1b\[[?>]?[0-9;]*u)$/
 
-  const URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/g
 
   const TERM_FONT_FAMILY =
     '"Reflex Mono", "Reflex Symbols", "Reflex Nerd Symbols", "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, monospace'
@@ -439,6 +438,7 @@
     declare webglAddon: import('@xterm/addon-webgl').WebglAddon
     declare term: import('@xterm/xterm').Terminal & {
       _core?: {
+        _oscLinkService?: {getLinkData(id: number): {uri: string} | undefined}
         _charSizeService?: {measure(): void}
         _renderService?: {dimensions: {css: {cell: {width: number; height: number}}}}
       }
@@ -590,6 +590,7 @@
       const TermCtor = window.Terminal
       if (!TermCtor) throw new Error('xterm.js failed to load')
       const term = new TermCtor({
+        linkHandler: {activate: (_event, uri) => this._openNamedLink(uri)},
         cursorBlink: true,
         cursorStyle: 'bar',
         cursorInactiveStyle: 'outline',
@@ -604,6 +605,10 @@
         macOptionIsMeta: true,
         smoothScrollDuration: 0,
         theme: hexThemeToXterm(this.getThemeTuple()),
+      })
+
+      term.registerLinkProvider?.({
+        provideLinks: (y, done) => done(this._webLinks(y - 1)),
       })
 
       this.fitAddon = window.FitAddon ? new window.FitAddon.FitAddon() : null
@@ -1695,20 +1700,64 @@
       return {col, row}
     }
 
-    _urlAtCell(col, row) {
-      const buf = this.term?.buffer?.active
-      if (!buf) return null
-      const line = buf.getLine(buf.viewportY + row)
-      if (!line) return null
-      const text = line.translateToString(true)
-      let m
-      URL_RE.lastIndex = 0
-      while ((m = URL_RE.exec(text))) {
-        if (col >= m.index && col <= m.index + m[0].length) {
-          return m[0].replace(/[.,;:!?)]+$/, '')
+    // Soft wraps belong to one logical line. Map UTF-16 offsets back to
+    // 1-based xterm cells so wide glyphs and combining marks don't shift hits.
+    _webLinks(y: number) {
+      const buf = this.term.buffer.active
+      const cols = this.term.cols
+      let top = y
+      let bottom = y
+      const limit = Math.ceil(8192 / cols)
+      while (top > 0 && buf.getLine(top)?.isWrapped && y - top < limit) top--
+      while (bottom + 1 < buf.length && buf.getLine(bottom + 1)?.isWrapped && bottom - y < limit) bottom++
+      if (buf.getLine(top)?.isWrapped || buf.getLine(bottom + 1)?.isWrapped) return []
+
+      let text = ''
+      const cells: number[] = []
+      for (let row = top; row <= bottom; row++) {
+        const line = buf.getLine(row)
+        if (!line) return []
+        for (let col = 0; col < cols; col++) {
+          const cell = line.getCell(col)
+          if (!cell || cell.getWidth?.() === 0) continue
+          const chars = cell.getChars() || ' '
+          text += chars
+          for (let i = 0; i < chars.length; i++) cells.push(row * cols + col)
         }
       }
-      return null
+      const point = (n: number) => ({x: n % cols + 1, y: Math.floor(n / cols) + 1})
+      return webLinks(text).map(link => ({
+        text: link.text,
+        range: {start: point(cells[link.start]), end: point(cells[link.start + link.text.length - 1])},
+        activate: () => openWebLink(link.href),
+      }))
+    }
+
+    _openNamedLink(uri: string) {
+      // OSC 8 labels can hide the destination. Preserve xterm's confirmation.
+      if (/^https?:\/\//i.test(uri) && window.confirm('Open this link?\n' + uri)) openWebLink(uri)
+    }
+
+    _activateLink(col: number, row: number) {
+      const buf = this.term.buffer.active
+      const y = buf.viewportY + row
+      // The touch overlay bypasses xterm's mouse-only OSC 8 provider.
+      const cell = buf.getLine(y)?.getCell(col) as {extended?: {urlId?: number}}
+      const id = cell?.extended?.urlId
+      const uri = id && this.term._core?._oscLinkService?.getLinkData(id)?.uri
+      if (uri) {
+        this._openNamedLink(uri)
+        return true
+      }
+      for (const link of this._webLinks(y)) {
+        const {start, end} = link.range
+        if (y + 1 < start.y || y + 1 > end.y) continue
+        if (y + 1 === start.y && col + 1 < start.x) continue
+        if (y + 1 === end.y && col + 1 > end.x) continue
+        link.activate()
+        return true
+      }
+      return false
     }
 
     _isEditorCell(col, row) {
@@ -1919,10 +1968,7 @@
 
         if (!cancelled && g.mode === 'pending') {
           const {col, row} = this._clientToCell(e.clientX, e.clientY)
-          const url = this._urlAtCell(col, row)
-          if (url) {
-            window.open(url, '_blank', 'noopener,noreferrer')
-          } else {
+          if (!this._activateLink(col, row)) {
             const inEditor = this._isEditorCell(col, row)
             if (this.term?.modes?.mouseTrackingMode && this.term.modes.mouseTrackingMode !== 'none') {
               this.sendInput(`\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`)

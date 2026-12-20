@@ -4583,9 +4583,14 @@ html.feed-mode #feedTop {
   margin: 10px 0;
 }
 
+.gist .md-link,
+.q .md-link,
+.row .md-link,
+.reel-title .md-link,
 .reel-desc .md-link,
 .feed-reply-text .md-link,
 .ig-comment-text .md-link {
+  overflow-wrap: anywhere;
   color: #8eb0ff;
   text-decoration: underline;
   text-underline-offset: 2px;
