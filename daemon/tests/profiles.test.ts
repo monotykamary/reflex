@@ -581,10 +581,11 @@ test('remote machine spawns and routes omit this Mac default profile unless expl
   }
 })
 
-test('profiles include local and synced accounts, retaining only display fields from usage', async () => {
+test('usage profiles exclude open harnesses and expose only display fields', async () => {
   const home = mkdtempSync(join(tmpdir(), 'profile-page-'))
   try {
     const root = join(home, '.reflex')
+    mkdirSync(join(root, 'profiles/claude/local'), {recursive: true})
     mkdirSync(join(root, 'profiles/pi/local'), {recursive: true})
     mkdirSync(join(root, 'keys/profiles'), {recursive: true})
     writeFileSync(join(root, 'keys/profiles/codex[work].json'), '{}')
@@ -595,12 +596,17 @@ test('profiles include local and synced accounts, retaining only display fields 
     const usage = {plan: 'Pro', at: 100, windows: [window]}
     const output = JSON.stringify([{...usage, profile: 'codex[work]', error: 'private', secret: 'private'}])
     writeFileSync(join(bin, 'reflex-keys'), `#!/bin/sh
-[ "$*" = 'usage --json codex[work]' ] || exit 1
+if [ "$*" = 'status --json' ]; then
+  echo '[{"profile":"codex[work]","holder":"mini","holderId":"private","login":"usable","where":"private","current":["air"],"behind":["desk (gen 18)"]}]'
+  exit 0
+fi
+[ "$*" = 'usage --json claude[local] codex[work]' ] || exit 1
 echo '${output}'
 `, {mode: 0o755})
     expect((await profilePage(home)).profiles).toEqual([
-      {name: 'codex[work]', isDefault: true, usage: {...usage, stale: true}},
-      {name: 'pi[local]', isDefault: false, usage: null},
+      {name: 'claude[local]', isDefault: false, status: null, usage: null},
+      {name: 'codex[work]', isDefault: true, usage: {...usage, stale: true},
+        status: {owner: 'mini', expires: null, current: ['air'], behind: ['desk'], warning: false}},
     ])
   } finally {
     rmSync(home, {recursive: true, force: true})

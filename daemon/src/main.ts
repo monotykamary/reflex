@@ -12,7 +12,7 @@ import {createHash, randomBytes} from 'node:crypto'
 import {renameSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {mkdir, readdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import type {Socket} from 'node:net'
-import {tmpdir} from 'node:os'
+import {hostname, tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
@@ -406,30 +406,53 @@ export async function profilePage(home: string) {
     }
   } catch {}
   const defaults = readProfileDefaults(home)
-  const specs = [...names].sort()
-  const supported = specs.filter(s => /^(claude|codex|agy)(\[[a-z0-9_-][a-z0-9._-]*\])?$/.test(s))
-  const usage = new Map<string, ProfileUsage>()
-  if (supported.length) {
+  // Only harnesses with provider limits belong here. A failed read still gets a card.
+  const supported = [...names].filter(s => /^(claude|codex|agy)(\[[a-z0-9_-][a-z0-9._-]*\])?$/.test(s))
+    .sort((a, b) => R.HARNESSES.indexOf(R.splitSpec(a).kind) - R.HARNESSES.indexOf(R.splitSpec(b).kind) || a.localeCompare(b))
+  if (!supported.length) return {ok: true, profiles: []}
+
+  async function readKeys(args: string[], timeout: number): Promise<Record<string, unknown>[]> {
     try {
-      const result = await Host.run(join(home, '.local/bin/reflex-keys'), ['usage', '--json', ...supported], '', 1048576, 45000)
-      // Never forward raw provider errors or credential metadata to the browser.
-      for (const row of JSON.parse(textOr(stdoutOf(result), '[]'))) {
-        if (!row || !Array.isArray(row.windows)) continue
-        usage.set(row.profile, {
-          plan: typeof row.plan === 'string' ? row.plan : null,
-          at: Number.isFinite(row.at) ? row.at : 0,
-          stale: Boolean(row.error),
-          windows: row.windows.flatMap((w: ProfileUsage['windows'][number]) =>
-            typeof w?.label === 'string' && Number.isFinite(w.percent)
-              ? [{label: w.label, percent: w.percent, resetsAt: Number.isFinite(w.resetsAt) ? w.resetsAt : null}]
-              : []),
-        })
-      }
-    } catch {} // Older installations can still show their profiles.
+      const result = await Host.run(join(home, '.local/bin/reflex-keys'), args, '', 1048576, timeout)
+      const rows = JSON.parse(textOr(stdoutOf(result), '[]'))
+      if (Array.isArray(rows)) return rows.filter(row => typeof row?.profile === 'string')
+    } catch {} // Older versions may not support both commands.
+    return []
   }
-  return {ok: true, profiles: specs.map(name => {
+  const [limits, accounts] = await Promise.all([
+    readKeys(['usage', '--json', ...supported], 45000),
+    readKeys(['status', '--json'], 10000),
+  ])
+  // Never forward raw provider errors or credential metadata to the browser.
+  const usage = new Map<string, ProfileUsage>()
+  for (const row of limits) {
+    if (typeof row.profile !== 'string' || !Array.isArray(row.windows)) continue
+    usage.set(row.profile, {
+      plan: typeof row.plan === 'string' ? row.plan : null,
+      at: typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : 0,
+      stale: Boolean(row.error),
+      windows: row.windows.flatMap((w: ProfileUsage['windows'][number]) =>
+        typeof w?.label === 'string' && Number.isFinite(w.percent)
+          ? [{label: w.label, percent: w.percent, resetsAt: Number.isFinite(w.resetsAt) ? w.resetsAt : null}]
+          : []),
+    })
+  }
+  const machineNames = (value: unknown) => Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string').map(v => v.split(' (')[0]!)
+    : []
+  return {ok: true, profiles: supported.map(name => {
     const {kind, profile} = R.splitSpec(name)
-    return {name, isDefault: !!profile && defaults[kind] === profile, usage: usage.get(name) ?? null}
+    const row = accounts.find(account => account.profile === name)
+    const status = row ? {
+      owner: row.here === 'holder' ? hostname().replace(/\.local$/, '') + ' (this Mac)'
+        : typeof row.holder === 'string' && row.holder !== row.holderId ? row.holder : null,
+      expires: typeof row.expires === 'number' ? row.expires : null,
+      current: machineNames(row.current),
+      behind: machineNames(row.behind),
+      warning: Boolean(row.error || (Array.isArray(row.warnings) && row.warnings.length) ||
+        !['usable', 'placeholder'].includes(String(row.login))),
+    } : null
+    return {name, isDefault: !!profile && defaults[kind] === profile, status, usage: usage.get(name) ?? null}
   })}
 }
 

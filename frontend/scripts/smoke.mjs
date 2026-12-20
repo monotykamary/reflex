@@ -86,9 +86,11 @@ try {
     if (path.startsWith('/api/')) {
       if (path === '/api/profiles')
         return route.fulfill({json: {ok: true, profiles: [
-          {name: 'codex[demo]', isDefault: true, usage: {plan: 'Pro', at: Date.now(), stale: false,
+          {name: 'codex[demo]', isDefault: true,
+            status: {owner: 'air', expires: null, current: ['mini'], behind: [], warning: false},
+            usage: {plan: 'Pro', at: Date.now(), stale: false,
             windows: [{label: 'Week', percent: 23, resetsAt: Date.now() + 3600000}]}},
-          {name: 'pi[demo]', isDefault: false, usage: null},
+          {name: 'claude[demo]', isDefault: false, status: null, usage: null},
         ]}})
       if (path === '/api/desktops')
         return route.fulfill({json: {ok: true, desktops: [{id: 'mini', name: 'Demo Mini', online: true, local: true}]}})
@@ -743,6 +745,10 @@ try {
   await page.waitForFunction(() => !window.playing.size)
   await tab('profiles').click()
   await page.getByText('77% left').waitFor()
+  await page.getByText('Refresh owner · air').waitFor()
+  await page.getByText('✓ mini').waitFor()
+  await page.waitForFunction(() => [...document.querySelectorAll('.profile-card img')].every(img => img.naturalWidth > 0))
+  assert.ok(await page.locator('.profile-card').evaluateAll(cards => cards.every(c => c.scrollWidth <= c.clientWidth)))
   await page.getByText('Usage unavailable').waitFor()
   assert.equal(await page.locator('.profile-card').count(), 2)
   await tab('desktops').click()
