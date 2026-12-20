@@ -98,15 +98,22 @@ for arch in amd64 arm64; do
   fi
   gzip -nc "build/reflex-link-linux-$arch" > "$app/Contents/Resources/scripts/reflex-link-linux-$arch.gz"
 done
+expected_driver=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' scripts/cua-worker.py)
+[ -n "$expected_driver" ] && [ "$(build/cua-driver --version)" = "cua-driver $expected_driver" ] || {
+  echo "Stale Cua Driver. Rebuild with python3 -I scripts/cua-worker.py bundle build/cua-driver" >&2
+  exit 1
+}
 cp build/cua-driver "$app/Contents/Resources/cua-driver"
 cp build/reflex-workflow.js build/typescript-LICENSE.txt build/gdp-LICENSE.txt workflow/api.d.ts "$app/Contents/Resources/scripts/"
 mkdir -p "$app/Contents/Resources/workflow"
 cp workflow/examples/*.ts "$app/Contents/Resources/workflow/"
 cp scripts/cua-worker.py scripts/cua-LICENSE.md scripts/reflex-cua.py "$app/Contents/Resources/scripts/"
-cp build/reflex-link scripts/reflex-provision.sh scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
+cp build/reflex-link scripts/amp.py scripts/reflex-provision.sh scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
 cp -R web/. "$app/Contents/Resources/web/"
 mkdir -p "$app/Contents/Resources/logos"
 cp app/Resources/logos/*.png "$app/Contents/Resources/logos/"
+mkdir -p "$app/Contents/Resources/integrations/amp"
+cp integrations/amp/reflex.ts "$app/Contents/Resources/integrations/amp/"
 mkdir -p "$app/Contents/Resources/integrations/pi"
 cp integrations/pi/reflex-shells.ts integrations/pi/reflex-gate.ts "$app/Contents/Resources/integrations/pi/"
 mkdir -p "$app/Contents/Resources/integrations/opencode"

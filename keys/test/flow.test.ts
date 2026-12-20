@@ -313,3 +313,30 @@ describe('codex[w] and pi[w]', () => {
     noSecrets(w)
   })
 })
+
+test('Amp: adoption isolates one account, renewal reaches peers, only the owner can refresh', () => {
+  const w = setup(), spec = 'amp[linkme]', url = 'https://ampcode.com/'
+  const login = {serverURL: url, userID: 'user_t', sessionID: 'session-a', email: 'tom@example.org'}
+  const personal = {...login, userID: 'user_p', email: 'other@example.org'}
+  const slot = '@' + url + '#cli-account=user_t&session=session-a'
+  const file = (m: string) => w.path(m, '.reflex/profiles/amp/linkme/home/.local/share/amp/accounts/secrets.json')
+  const home = w.path('work', '.local/share/amp')
+  writeJ(home+'/accounts.json', {version:1, active:{[url]:login.userID}, accounts:[personal,login]})
+  writeJ(home+'/accounts/secrets.json', {['apiKey'+slot]:jwt(Date.now()+H), ['oauth-refresh-token'+slot]:'private', unrelated:'keep'})
+  const fake = w.root + '/bin/amp'
+  const fs = require('node:fs')
+  fs.writeFileSync(fake, '#!/bin/sh\ntest "$1" = threads && test "$2" = list\n',{mode:0o700})
+  expect(w.run('work',['adopt-amp',spec,personal.email]).code).not.toBe(0)
+  ok(w.run('work',['adopt-amp',spec,login.email]))
+  expect(readJ(home+'/accounts.json').accounts).toEqual([personal])
+  expect(readJ(home+'/accounts/secrets.json')).toEqual({unrelated:'keep'})
+  ok(w.run('work',['seed',spec]))
+  const next = jwt(Date.now()+2*H)
+  writeJ(file('work'),{...readJ(file('work')),['apiKey'+slot]:next})
+  ok(w.run('work',['tick']))
+  for (const m of ['box','studio']) expect(readJ(file(m))).toEqual({['apiKey'+slot]:next})
+  expect(readJ(file('work'))['oauth-refresh-token'+slot]).toBe('private')
+  ok(w.run('work',['hold',spec,'--on','studio']))
+  expect(readJ(file('work'))).toEqual({['apiKey'+slot]:next})
+  expect(readJ(file('studio'))['oauth-refresh-token'+slot]).toBe('private')
+}, 60000)

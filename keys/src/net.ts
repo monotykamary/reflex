@@ -7,7 +7,7 @@ import {redact} from './util'
 
 export type Meta = {
   id: string; os: string; version: string
-  session?: string; keychainError?: string
+  ampOAuth?: boolean; session?: string; keychainError?: string
   profiles: Record<string, Lease & {pending?: boolean}>
 }
 export type Reply = {code: number; out: string; err: string}

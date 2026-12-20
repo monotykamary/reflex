@@ -637,6 +637,7 @@ struct RoutingPane: View {
                         hookChip("agy", hooked: onboarding.gateHooks.agy)
                         hookChip("pi", hooked: onboarding.gateHooks.pi)
                         hookChip("opencode", hooked: onboarding.gateHooks.opencode)
+                        hookChip("amp", hooked: onboarding.gateHooks.amp == true)
                         codexChip
                     }
                 }

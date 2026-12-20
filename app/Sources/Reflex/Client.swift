@@ -139,8 +139,7 @@ struct Client {
         (try? await post("/api/feed/read", ["id": id, "replyIds": replyIds], as: OkReply.self))?.ok ?? false
     }
 
-    /// Fetch media bytes for a remote machine's image/video via reflexd's authenticated `/api/media`.
-    func fetchMedia(path: String, machine: String) async -> Data? {
+    func mediaRequest(path: String, machine: String) -> URLRequest? {
         var comps = URLComponents(url: base.appendingPathComponent("api/media"), resolvingAgainstBaseURL: false)
         comps?.queryItems = [
             URLQueryItem(name: "path", value: path),
@@ -149,7 +148,12 @@ struct Client {
         guard let url = comps?.url else { return nil }
         var r = URLRequest(url: url)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        r.timeoutInterval = 30
+        r.timeoutInterval = 120
+        return r
+    }
+
+    func fetchMedia(path: String, machine: String) async -> Data? {
+        guard let r = mediaRequest(path: path, machine: machine) else { return nil }
         guard let (data, resp) = try? await URLSession.shared.data(for: r),
               let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         return data

@@ -123,6 +123,10 @@ def cli(argv):
     parser.add_argument("--window", type=int)
     parser.add_argument("--app")
     parser.add_argument("--query")
+    parser.add_argument("--wait-for", choices=("change", "window"), help="wait for a visual or window change in live mode")
+    parser.add_argument("--wait-ms", type=int, help="live wait timeout, 0–3000 ms")
+    parser.add_argument("--image-only", action="store_true", help="omit accessibility rows in live mode")
+    parser.add_argument("--replay", action="store_true", help="include recent preview frames before the current view")
     parser.add_argument("--out")
     parser.add_argument("--host", action="store_true", help="execute trusted code on this machine with Bun")
     parser.add_argument("--model", help="trusted local gdp-wired model module")
@@ -152,6 +156,11 @@ def cli(argv):
     def call(tool, args):
         return request("call", tool=tool, args=args)
     cmd, params = a.command, a.params
+    if (a.wait_for or a.wait_ms is not None or a.image_only or a.replay) and not (
+            cmd == "live" and params and params[0] in ("view", "act")):
+        parser.error("Live observation options require live view or live act")
+    if a.wait_ms is not None and not 0 <= a.wait_ms <= 3000:
+        parser.error("--wait-ms must be between 0 and 3000")
     count = {"check": (1,), "prove": (1,), "call": (1, 2), "run": (1,), "script": (1,), "type": (1,), "click": (1,), "key": (1,), "live": (0, 1, 2, 3)}
     if len(params) not in count.get(cmd, (0,)):
         parser.error("Wrong number of arguments for " + cmd)
@@ -193,10 +202,12 @@ def cli(argv):
             blocks = result.get("content")
             if not isinstance(blocks, list):
                 return result
+            # Replay frames precede the current view. Save the current frame.
+            current = next((b for b in reversed(blocks) if isinstance(b, dict) and b.get("type") == "image"), None)
             saved = None
             kept = []
             for b in blocks:
-                if saved is None and isinstance(b, dict) and b.get("type") == "image" and isinstance(b.get("data"), str):
+                if current is not None and b is current and isinstance(b.get("data"), str):
                     raw_img = base64.b64decode(b["data"], validate=True)
                     if not (raw_img.startswith(b"\x89PNG\r\n\x1a\n") or raw_img.startswith(b"\xff\xd8\xff")):
                         raise ValueError("Expected PNG or JPEG image")
@@ -228,13 +239,17 @@ def cli(argv):
             return call("apps", {"select": pid})
         if sub == "launch" and len(params) == 2:
             return call("apps", {"launch": params[1]})
+        options = {k: v for k, v in vars(a).items() if k in ("query", "window", "wait_for", "wait_ms", "image_only", "replay")
+                   and v is not None and v is not False}
+        if sub == "act" and a.window is not None:
+            parser.error("Select a window separately with live view --window ID")
         if sub == "view" and len(params) == 1:
-            return save_live_image(call("computer", {}))
+            return save_live_image(call("computer", options))
         if sub == "act" and len(params) == 3:
             actions = json.loads((sys.stdin.read() or "[]") if params[2] == "-" else params[2])
             if isinstance(actions, dict) and "actions" in actions:
                 actions = actions["actions"]
-            return save_live_image(call("computer", {"view": int(params[1]), "actions": actions}))
+            return save_live_image(call("computer", {**options, "view": int(params[1]), "actions": actions}))
         if sub == "stop" and len(params) == 1:
             return call("computer", {"stop": True})
         parser.error("Usage: reflex cua live [select PID | launch NAME | view [--out PATH] | act VIEW JSON|- [--out PATH] | stop]")

@@ -14,7 +14,6 @@ final class MediaCache {
     static let shared = MediaCache()
     private let images = NSCache<NSString, CGImage>()
     private var decoding: [String: Task<CGImage?, Never>] = [:]
-    private var localFiles: [String: URL] = [:]
     private var downloads: [String: Task<URL?, Never>] = [:]
 
     private init() {
@@ -81,29 +80,26 @@ final class MediaCache {
             }
         }
         if let pending = downloads[media.id] { return await pending.value }
-        let cached = localFiles[media.id]
+        // External applications need an actual file. Download straight to
+        // disk on explicit open, without holding the complete media in memory.
         let task = Task<URL?, Never> {
-            if let cached, await Blocking.run({ FileManager.default.fileExists(atPath: cached.path) }) {
-                return cached
-            }
-            guard let data = await Client.local.fetchMedia(path: media.path, machine: media.machine) else { return nil }
-            return await Blocking.run {
+            guard var request = Client.local.mediaRequest(path: media.path, machine: media.machine) else { return nil }
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            do {
+                let (file, response) = try await URLSession.shared.download(for: request)
+                defer { try? FileManager.default.removeItem(at: file) }
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
                 let ext = (media.path as NSString).pathExtension
-                let safeExt = ext.isEmpty ? (media.kind == "audio" ? "mp3" : "mp4") : ext
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reflex-feed-media", isDirectory: true)
-                let hash = media.id.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
-                let out = dir.appendingPathComponent(String(format: "%016llx.%@", hash, safeExt))
-                do {
-                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    try data.write(to: out, options: .atomic)
-                    return out
-                } catch { return nil }
-            }
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let out = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+                try FileManager.default.moveItem(at: file, to: out)
+                return out
+            } catch { return nil }
         }
         downloads[media.id] = task
         let url = await task.value
         downloads[media.id] = nil
-        localFiles[media.id] = url
         return url
     }
 }
@@ -337,6 +333,8 @@ final class ReelMediaController: ObservableObject {
 
     private(set) var loadedMediaId: String?
     private(set) var loadedURL: URL?
+    private var stream: MediaStream?
+    private(set) var streamMeter: StreamMeter?
     private(set) var loadedKind: String = ""
     @Published private(set) var userPaused = false
     // SwiftUI may activate the next card before deactivating the previous
@@ -418,21 +416,30 @@ final class ReelMediaController: ObservableObject {
         failed = false
 
         loadTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.loadedMediaId == media.id else { return }
             defer {
                 if !Task.isCancelled, self.loadedMediaId == media.id {
                     self.loadTask = nil
                 }
             }
-            let url = await MediaCache.shared.resolvePlayableURL(media)
-            guard !Task.isCancelled, self.loadedMediaId == media.id else { return }
-            self.isLoading = false
-            guard let url else {
-                self.failed = true
-                return
+            let item: AVPlayerItem
+            if !media.machine.isEmpty, let request = Client.local.mediaRequest(path: media.path, machine: media.machine) {
+                let stream = MediaStream(request: request, extension: (media.path as NSString).pathExtension)
+                self.stream = stream
+                self.loadedURL = stream.asset.url
+                item = AVPlayerItem(asset: stream.asset)
+                item.preferredForwardBufferDuration = 5
+            } else {
+                let url = await MediaCache.shared.resolvePlayableURL(media)
+                guard !Task.isCancelled, self.loadedMediaId == media.id else { return }
+                guard let url else {
+                    self.isLoading = false
+                    self.failed = true
+                    return
+                }
+                self.loadedURL = url
+                item = AVPlayerItem(url: url)
             }
-            self.loadedURL = url
-            let item = AVPlayerItem(url: url)
             let p = AVPlayer(playerItem: item)
             p.isMuted = self.isPresentedFullscreen ? false : self.desiredMuted
             p.actionAtItemEnd = .none
@@ -443,6 +450,22 @@ final class ReelMediaController: ObservableObject {
                 guard !Task.isCancelled, self.player === p else { return }
                 let s = dur.seconds
                 if s.isFinite && s > 0 { self.duration = s }
+            }
+            guard !Task.isCancelled, self.player === p else { return }
+            self.isLoading = false
+            if self.stream != nil && (item.status == .failed || self.duration <= 0) {
+                self.failed = true
+                self.player = nil
+                self.stream?.cancel()
+                self.stream = nil
+                return
+            }
+            if media.kind == "audio", self.stream != nil,
+               let track = try? await item.asset.loadTracks(withMediaType: .audio).first {
+                guard !Task.isCancelled, self.player === p else { return }
+                let meter = StreamMeter()
+                meter.attach(to: item, track: track)
+                self.streamMeter = meter
             }
             if media.kind == "video",
                let track = try? await item.asset.loadTracks(withMediaType: .video).first,
@@ -503,7 +526,7 @@ final class ReelMediaController: ObservableObject {
 
             if !self.isPresentedFullscreen {
                 p.isMuted = self.desiredMuted
-                if self.desiredAutoPlay && media.kind == "video" && !self.userPaused {
+                if self.desiredAutoPlay && (media.kind == "video" || self.isPlaying) && !self.userPaused {
                     self.play()
                 } else {
                     p.pause()
@@ -666,6 +689,9 @@ final class ReelMediaController: ObservableObject {
         isPortraitVideo = false
         loadedMediaId = nil
         pendingCommentSeek = nil
+        stream?.cancel()
+        stream = nil
+        streamMeter = nil
         loadedURL = nil
         loadedKind = ""
         isLoading = false
@@ -815,14 +841,6 @@ struct FeedReelMediaStage: View {
             }
         }
         .onChange(of: current?.id) { _, _ in syncPlayback() }
-        .task(id: isActive ? nil : current?.id) {
-            // Stage bytes for nearby remote posts without constructing players
-            // for every card passed during a fast scroll.
-            guard !isActive, inbox.shown, let item = current, !item.machine.isEmpty,
-                  item.kind == "audio" || item.kind == "video" else { return }
-            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            _ = await MediaCache.shared.resolvePlayableURL(item)
-        }
         .onDisappear {
             controller.isCardActive = false
             controller.onEnded = nil
@@ -1086,7 +1104,9 @@ private struct AudioOrb: View {
             guard moving, let url = controller.loadedURL else { return }
             let levels = OrbLevels()
             while !Task.isCancelled {
-                let next = await levels.sample(url, at: controller.currentTime)
+                let next: Double
+                if let meter = controller.streamMeter { next = meter.level }
+                else { next = await levels.sample(url, at: controller.currentTime) }
                 guard !Task.isCancelled else { return }
                 level += (next - level) * (next > level ? 0.8 : 0.32)
                 try? await Task.sleep(for: .milliseconds(85))

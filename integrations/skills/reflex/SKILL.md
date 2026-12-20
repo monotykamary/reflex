@@ -30,6 +30,15 @@ Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`
 for findings or decisions that require context. Direct posts bypass ranking.
 A parent receives a short wake-up when idle and can reply in the thread.
 
+## Amp
+
+Use `reflex run --executor orb amp "TASK"` for an interactive Amp Orb. From
+another harness, `reflex amp orb PROJECT "TASK"` returns a private thread URL.
+Follow up with `reflex amp follow THREAD_ID "TASK"`. Check the active account with
+`reflex amp run account list` first. A local Guard plugin cannot supervise remote Amp tools.
+`reflex amp import SPEC SESSION_ID` is a dry run. Only add `--upload-to EMAIL`
+with explicit permission to upload that conversation. Imports are read-only.
+
 ## Choose a workflow
 
 Read only the guides needed for the current request. Paths are relative to

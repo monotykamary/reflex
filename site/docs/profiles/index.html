@@ -43,6 +43,8 @@ reflex run claude --resume &lt;ID&gt;   # auto-starts in whichever profile owns 
     </div>
     <p>In <strong>Settings → Profiles</strong>, choose a default profile per harness for each connected machine. Sessions started through Reflex carry a <code>reflex.profile</code> label so profile chips show in the rail and survive session moves, restarts, and resumes.</p>
 
+    <p><a href="/docs/amp/">Amp profiles</a> use separate data and cache folders while sharing the system plugin. Only the holder refreshes the login. The other machines receive short-lived access.</p>
+
     <h2 id="credential-holder">2. How <code>reflex-keys</code> prevents OAuth logouts</h2>
     <p>Claude Code, Codex, and pi use single-use rotating refresh tokens. Simply copying <code>auth.json</code> or Keychain items to multiple Macs or cloud boxes logs them out as soon as two machines refresh the same token.</p>
     <p><code>reflex-keys</code> solves this with a <strong>formally proven single-holder lease protocol</strong> (<code>keys/laws/protocol.ts</code>, 11 laws verified by <code>gdp-wired</code>):</p>

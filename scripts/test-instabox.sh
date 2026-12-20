@@ -14,7 +14,9 @@
 #      count as background work; genuine background commands still do.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+python3 "$HERE/test-machine-sessions.py"
 W=$(mktemp -d "${TMPDIR:-/tmp}/reflex-ib.XXXXXX")
+W=$(cd "$W" && pwd -P) # reflex.sh resolves the physical path, including macOS /var symlinks.
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bin" "$W/data/boat/machines" "$W/box" "$W/wb" "$W/lane"
 echo running > "$W/state"

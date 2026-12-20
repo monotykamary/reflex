@@ -1283,6 +1283,32 @@ async function findPiTranscript(home: string, profile: string, session: string, 
   return candidates[0]?.path ?? null
 }
 
+// Current Amp threads live on the server. The Reflex plugin records just the
+// latest final answer and resume metadata in a profile-local sidecar.
+export async function readAmpFinalAnswer(home: string, profile: string, session: string, pane: string, now: number,
+  remote?: (machine: string, line: string) => Promise<string>) {
+  if (!/^T-[a-f0-9-]+$/i.test(session) || (profile && !/^[a-z0-9_-][a-z0-9_.-]*$/.test(profile))) return null
+  const relative = (profile ? '.reflex/profiles/amp/' + profile + '/home/' : '') + '.local/share/amp/reflex/' + session + '.json'
+  const parts = pane.split('/')
+  const localPane = parts.pop()!
+  if (!localPane || parts.length > 1) return null
+  const limit = 128 * 1024
+  let raw: string
+  if (parts.length) {
+    if (!remote || !parts[0]) return null
+    // Both interpolated components are allowlisted above. Expand HOME on the peer.
+    raw = await remote(parts[0], `head -c ${limit + 1} "$HOME/${relative}"`)
+  } else {
+    const file = Bun.file(join(home, relative))
+    if (file.size > limit) return null
+    raw = await file.text().catch(() => '')
+  }
+  if (!raw || Buffer.byteLength(raw) > limit) return null
+  const row = parseJsonValue(raw) as Record<string, unknown> | null
+  return row?.id === session && row.pane === localPane && typeof row.at === 'number' && Math.abs(now - row.at) <= 120_000 &&
+    typeof row.body === 'string' && row.body.trim() ? row.body : null
+}
+
 // A feed card must never borrow another pane's most recent session in the same cwd.
 export async function readPiFinalAnswer(
   home: string, kind: 'pi' | 'pi-fabric', profile: string, session: string, cwd: string, now: number,

@@ -501,7 +501,7 @@ function cmdOf(kind: string, args: string[]): string[] {
 
 // A first prompt on the command line. agy (1.5) takes one only after -i
 // (--prompt-interactive) and refuses a bare one, leaving a shell behind.
-const promptOf = (kind: string, text: string): string[] => (isEmpty(trim(text)) ? [] : kind === 'agy' ? ['-i', text] : [text])
+const promptOf = (kind: string, text: string): string[] => (isEmpty(trim(text)) ? [] : kind === 'agy' ? ['-i', text] : kind === 'amp' ? ['--reflex-prompt', text] : [text])
 
 // The agent's command line: its command, how to bring its session back (or
 // the id to start one with), then the request as its first prompt.
@@ -520,6 +520,10 @@ export const PROFILE_RUNNER =
 // `claude[]`, never in whatever that machine's default is now.
 export function profiled(kind: string, profile: string, xs: string[], pinned = false): string[] {
   const spec = isEmpty(profile) ? (pinned ? kind + '[]' : kind) : kind + '[' + profile + ']'
+  // Keep stdin attached through profile selection so the runner can label
+  // the terminal. The Amp adapter supplies the prompt after resolving the account.
+  // Never fall back to an unrelated home login when the runner is missing.
+  if (kind === 'amp') return ['reflex', 'profile', 'run', spec, ...xs.slice(1)]
   return ['sh', '-c', PROFILE_RUNNER, spec, ...xs.slice(1)]
 }
 

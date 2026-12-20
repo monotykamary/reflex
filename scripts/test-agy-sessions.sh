@@ -18,11 +18,11 @@ mkdir -p \
   "$HOME_DIR/proj-meta" \
   "$HOME_DIR/proj-wal" \
   "$AGY_PROF/conversations" \
-  "$HOME_DIR/.local/share/amp/threads"
+  "$HOME_DIR/.local/share/amp/reflex"
 ln -s "$HOME_DIR/.local" "$HOME_DIR/.reflex/profiles/agy/work/home/.local"
 
 # Seed an amp thread in real home to ensure agy profile home doesn't duplicate it.
-cat > "$HOME_DIR/.local/share/amp/threads/T-1.json" <<EOF
+cat > "$HOME_DIR/.local/share/amp/reflex/T-1.json" <<EOF
 {"id":"T-1","title":"Amp thread","env":{"initial":{"trees":[{"uri":"file://$HOME_DIR/proj-direct"}]}},"messages":[]}
 EOF
 

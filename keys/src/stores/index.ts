@@ -1,7 +1,8 @@
 import type {Profile} from '../profile'
 import {claudeStore} from './claude'
 import {codexStore} from './codex'
-import {agyStore, ampStore, grokStore, opencodeStore} from './others'
+import {ampStore} from './amp'
+import {agyStore, grokStore, opencodeStore} from './others'
 import {piStore} from './pi'
 import type {Store} from './store'
 

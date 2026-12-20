@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amp &amp; standalone adapter — Reflex Docs</title>
+<meta name="description" content="Run Amp in Reflex, send Orb tasks from another harness, and preview a private transcript import.">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="stylesheet" href="/docs/docs.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="menu-btn" id="menu-btn" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="/"><img src="/assets/icon-512.png" alt=""><span>Reflex</span><span class="docs-pill">Docs</span></a>
+    <button class="search-trigger" id="search-trigger" type="button"><span class="st-text">Search docs…</span><kbd>⌘K</kbd></button>
+    <div class="top-links">
+      <a class="hide-sm" href="/">Home</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="get" data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="docs-sidebar" aria-label="Documentation navigation"></aside>
+  <main class="doc">
+    <div class="crumb"><span>09 · Safety &amp; Fleet</span><span class="pill violet">Amp</span></div>
+    <h1>Amp in Reflex</h1>
+    <p class="lead">Use Amp as the agent in a Reflex pane, or stay in Codex, Claude or agy and send one task to an Amp Orb. Both paths use the same named Amp account.</p>
+
+    <h2 id="setup">Connect an account</h2>
+    <p>Install the <a href="https://ampcode.com/docs/cli">current Amp CLI</a> and make sure <code>amp</code> and <code>reflex</code> are on your PATH. Run the following on the Mac that will keep the login refreshed. Replace <code>work</code> with your profile name.</p>
+    <div class="code-block">
+      <div class="code-head"><span>First login</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex amp install
+reflex profile login 'amp[work]'
+reflex profile default 'amp[work]'
+reflex amp run account list
+reflex amp run plugins list</code></pre>
+    </div>
+    <p>Already signed in with the regular Amp CLI? Replace the login line with <code>reflex profile adopt 'amp[work]' you@example.com</code>. This moves the selected account out of the home login after verification. Other accounts stay there. Check the starred email before starting work.</p>
+    <p>For <a href="/docs/profiles/#credential-holder">multiple machines</a>, run <code>reflex keys seed 'amp[work]'</code> once on the owner. Run <code>reflex amp install</code> and select the same default profile on each peer. Check <code>reflex keys status</code> for the holder and current machines. Keep the holder online to renew access.</p>
+
+    <h2 id="launch">Start or resume a pane</h2>
+    <p>Pick <code>/amp[work]</code> in the Ask Bar, or use the terminal. The first example starts a pane that appears in Reflex. The second reopens a specific thread. Replace the example thread ID with yours.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Reflex terminal</span></div>
+      <pre><code>reflex run --bg 'amp[work]' "Review the current diff"
+reflex run 'amp[work]' threads continue T-…</code></pre>
+    </div>
+    <p>Use <code>--on workbench</code> before the harness to launch on a Reflex machine. To run the task on Amp infrastructure, use <code>reflex run --executor orb amp "Run the tests"</code>. Check the project with <code>reflex amp run projects status</code>. Commit and push any changes the Orb needs to see.</p>
+
+    <h2 id="guard">Permission Guard</h2>
+    <p>The system plugin needs a Reflex terminal and an Amp profile. Restart open sessions after installation and check that <code>reflex.ts</code> is active. The plugin sends local tool requests to <a href="/docs/permissions/">Permission Guard</a>. If Guard cannot decide, Amp asks a human to allow the call once. Dismissing the prompt rejects the call.</p>
+    <p>A separate Orb, runner or hosted tool has its own permissions. Local Guard cannot enforce rules there. Amp may also apply its own checks.</p>
+
+    <h2 id="feed">Feed and replies</h2>
+    <p>When a turn finishes, Reflex checks the pane, profile and thread before considering the final Markdown answer for a <a href="/docs/feed/">feed card</a>. A question or artifact can trigger a card. Routine updates may stay in the pane. Tool logs and thinking blocks are excluded.</p>
+    <p>On a managed workbench, install the plugin there too. If a card is missing, check the plugin and active account on the machine running Amp. For a hosted thread without the plugin, use the thread link or read its Markdown below.</p>
+
+    <h2 id="adapter">Standalone adapter</h2>
+    <p>Use <code>reflex amp</code> from any shell, including a terminal tool in another harness. You can keep the current conversation open. No separate adapter binary or MCP server is required. The adapter uses the machine’s default Amp profile.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Start a private Orb task</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex amp orb team/project "Run the browser tests and report failures"</code></pre>
+    </div>
+    <p>Replace <code>team/project</code> with an Amp project you can access. The command sends the prompt to Amp and returns a thread URL while the task runs. For a preview, ask the agent to start the service and return its <a href="https://ampcode.com/docs/orbs/portals">Portal URL</a>. Use the thread ID from the result or <code>reflex amp run threads list</code> to continue the same task. The <code>run</code> subcommand passes arguments to Amp.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Continue or inspect a thread</span></div>
+      <pre><code>reflex amp follow T-… "Recheck the failing route"
+reflex amp run threads markdown T-…</code></pre>
+    </div>
+
+    <h2 id="import">Import one transcript privately</h2>
+    <p>Sending a task leaves your original conversation in its harness. To copy a session into Amp, start with a dry run. Replace the profile and session ID, then review the source for secrets and private content.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Preview only</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex amp import 'codex[work]' SESSION_ID</code></pre>
+    </div>
+    <p>To upload, explicitly supply the email of the active Amp account. The command checks that email and requests private visibility. An import creates a read-only thread. Sharing and ongoing sync are separate from this command.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Opt-in upload</span></div>
+      <pre><code>reflex amp import 'codex[work]' SESSION_ID --upload-to you@example.com</code></pre>
+    </div>
+    <p>Other sources include <code>claude</code>, <code>agy</code> CLI, <code>pi</code> and <code>opencode</code>. Include the source profile in brackets when the session belongs to a named account.</p>
+
+    <nav class="pager" id="docs-pager" aria-label="Pagination"></nav>
+  </main>
+  <aside class="toc" id="docs-toc" aria-label="On this page"></aside>
+</div>
+<script src="/docs/docs.js"></script>
+</body>
+</html>

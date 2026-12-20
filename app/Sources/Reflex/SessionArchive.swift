@@ -237,7 +237,7 @@ final class SessionArchive: ObservableObject {
             out += opencode(h + "/.local/share/opencode/opencode.db")
         }
         for h in [home] + profileHomes(profiles, for: "amp") {
-            out += amp(h + "/.local/share/amp/threads", cache: &cache, seen: &seen)
+            out += amp(h + "/.local/share/amp/reflex", cache: &cache, seen: &seen)
         }
         cache = cache.filter { seen.contains($0.key) }
         return out

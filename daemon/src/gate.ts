@@ -4,7 +4,7 @@
 // All policy decisions flow through GatePolicy.decideGate (proven with
 // gdp-wired in daemon/laws/gate.ts).
 
-import {claudeHiddenLines, fabricMenu, openCodeMenu} from './permission-menus.ts'
+import {ampMenu, claudeHiddenLines, fabricMenu, openCodeMenu} from './permission-menus.ts'
 import {externalEffect, permissionGuardRules} from './gate-scope.ts'
 import {posix} from 'node:path'
 import {readReferencedScript, readSessionContext} from './context.ts'
@@ -44,7 +44,7 @@ export const DEFAULT_GATE_CONFIG: GateConfig = {
   overnightDesign: false,
 }
 
-export const SUPPORTED_GATE_HARNESSES = new Set(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode'])
+export const SUPPORTED_GATE_HARNESSES = new Set(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp'])
 
 // ---------------------------------------------------------------------------
 // 1. Deterministic hard-never guardrails (code always beats Jev)
@@ -638,9 +638,9 @@ export function analyzeScreenPrompt(screen: string, opts: readonly Opt[]): Scree
     return {isPermissionPrompt: true, inlineReject: false, isCodexAbort: false,
       tool: 'permission', command: ls.slice(Math.max(0, end - 40), end).join('\n').trim(), reason: '', truncated: true}
   }
-  const horizontal = openCodeMenu(ls)
-  if (horizontal) return {isPermissionPrompt: true, inlineReject: false, isCodexAbort: false,
-    tool: 'permission', command: horizontal, reason: '', truncated: true}
+  const manual = ampMenu(ls) || openCodeMenu(ls)
+  if (manual) return {isPermissionPrompt: true, inlineReject: false, isCodexAbort: false,
+    tool: 'permission', command: manual, reason: '', truncated: true}
   if (opts.length < 2) {
     return {isPermissionPrompt: false, inlineReject: false, isCodexAbort: false, command: '', reason: '', truncated: false}
   }

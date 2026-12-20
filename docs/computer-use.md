@@ -58,7 +58,18 @@ For example, with control active, run `printf '%s' 'return (await cua.listWindow
 
 ## Deployment and privacy
 
-The signed Mac app bundles Cua Driver 0.77.1. The build downloads the universal archive and verifies its SHA-256 checksum. The app launches the server directly on demand, with a private socket, standard permissions and telemetry disabled. Live mode (`reflex cua live`, or `apps` / `computer` calls) upgrades a persistent connection on that same private socket (`packed_mcp_stream`) so native ScreenCaptureKit on macOS and XDamage on Linux keep watching the selected app between turns without extra permission prompts. Pass `request --foreground` when authorized for visible focus/pointer delivery in live mode. No standalone driver installation, MCP configuration or new public listener is needed. Grant **Reflex** Accessibility and Screen Recording in macOS Privacy & Security, then relaunch Reflex if grants changed. The embedded driver suppresses automatic permission prompts. The app's grants are separate from any standalone driver grants.
+Use `reflex cua live view --query "Save|Cancel"` to narrow the returned controls.
+Use `--image-only` for a screenshot without accessibility rows, or `--replay` to include recent previews.
+With replay, `--out` saves the current view. Select a window separately with `live view --window ID`.
+After an action, wait for a visual change with `--wait-for change` or a new window with
+`--wait-for window`. Use `--wait-ms` to set a timeout from 0 to 3000 ms.
+For example, in a control session, replace 7 with the current single-use view number.
+
+```sh
+reflex cua live act 7 '[{"click":{"name":"Next"}}]' --wait-for change --wait-ms 1500
+```
+
+The signed Mac app bundles Cua Driver 0.81.1. The build downloads the universal archive and verifies its SHA-256 checksum. The app launches the server directly on demand, with a private socket, standard permissions and telemetry disabled. Live mode (`reflex cua live`, or `apps` / `computer` calls) upgrades a persistent connection on that same private socket (`packed_mcp_stream`) so native ScreenCaptureKit on macOS and XDamage on Linux keep watching the selected app between turns without extra permission prompts. Pass `request --foreground` when authorized for visible focus/pointer delivery in live mode. No standalone driver installation, MCP configuration or new public listener is needed. Grant **Reflex** Accessibility and Screen Recording in macOS Privacy & Security, then relaunch Reflex if grants changed. The embedded driver suppresses automatic permission prompts. The app's grants are separate from any standalone driver grants.
 
 Local CLI requests use a user-only Unix socket. On a moved session the Reflex mailbox routes through its supervising Mac. The default target is the calling machine. Use `--on here` for that supervising Mac. A remote Mac needs the updated app in /Applications and macOS Accessibility and Screen Recording permissions. Update the CLI on existing sandboxes with `reflex skill install --on NAME`. Instabox uses the existing SSH route and a private worker. First use fetches a checksum-verified Linux binary into ~/.local/share/reflex/cua. Python 3.8+ and curl are required.
 

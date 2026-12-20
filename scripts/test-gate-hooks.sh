@@ -7,6 +7,7 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 
 export HOME="$d/home"
+export XDG_CONFIG_HOME="$HOME/.config"
 mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli" "$HOME/.claude" "$HOME/.codex" "$HOME/.pi/agent/extensions" "$HOME/.config/opencode/plugins"
 mkdir -p "$HOME/.reflex/profiles/agy/work/home/.gemini/antigravity-cli"
 mkdir -p "$HOME/.reflex/profiles/agy/custom/home/.gemini/config"
@@ -69,17 +70,17 @@ EOF
 
 # 2. Install hooks, check status, verify idempotency and preservation of user configs & symlinks.
 st0=$(sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"codex":"tui"}, d' "$st0"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"amp":False,"codex":"tui"}, d' "$st0"
 
 sh scripts/reflex-gate.sh install >/dev/null
 sh scripts/reflex-gate.sh install >/dev/null # idempotent
 
 st1=$(sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"hook"}, d' "$st1"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"amp":True,"codex":"hook"}, d' "$st1"
 
 # Running status from inside a profiled agy HOME resolves real home.
 st1_prof=$(HOME="$HOME/.reflex/profiles/agy/work/home" sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"codex":"hook"}, d' "$st1_prof"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"amp":True,"codex":"hook"}, d' "$st1_prof"
 
 python3 - "$HOME" <<'PY'
 import json, os, sys
@@ -235,7 +236,7 @@ PY
 # 3. Uninstall removes ONLY Reflex hooks and leaves existing user entries intact.
 sh scripts/reflex-gate.sh uninstall >/dev/null
 st2=$(sh scripts/reflex-gate.sh status --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"codex":"tui"}, d' "$st2"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"amp":False,"codex":"tui"}, d' "$st2"
 
 python3 - "$HOME" <<'PY'
 import json, os, sys

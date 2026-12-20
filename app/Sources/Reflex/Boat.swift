@@ -729,7 +729,7 @@ final class BoatLifetime: ObservableObject {
         // Back without Resume here (another Reflex, boat itself, a script):
         // not stopped any more, and its windows reattach. Its sessions again,
         // from the Mac that made it (one Mac, not each).
-        for m in Array(down.keys) where up.contains(m) && !resuming.contains(m) {
+        for m in Array(down.keys) where up.contains(m) && !resuming.contains(m) && resumes[m] == nil {
             // (Just paused here: herdr-core takes a moment to see it gone.)
             if let at = sleepGrace[m], Date().timeIntervalSince(at) < 120 { continue }
             putDown[m] = nil
@@ -740,7 +740,12 @@ final class BoatLifetime: ObservableObject {
             down[m] = nil
             downWhy[m] = nil
             back[m] = Date()
-            if made.contains(m), !wasSuspended { Task { await bringBack(m, were: were) } }
+            if made.contains(m), !wasSuspended {
+                resumes[m] = Task {
+                    defer { self.resumes[m] = nil }
+                    await self.bringBack(m, were: were)
+                }
+            }
         }
         Task { await checkDown(machines) }
     }
@@ -938,7 +943,11 @@ final class BoatLifetime: ObservableObject {
             return
         }
         if down[m] == nil, !resuming.contains(m),
-           await CoreMachines.list(fresh: 0).first(where: { $0.name == m })?.state == "connected" { return }
+           await CoreMachines.list(fresh: 0).first(where: { $0.name == m })?.state == "connected" {
+            // A reconnect can start a restore while the list call suspends.
+            if waitForSessions { await resumes[m]?.value }
+            return
+        }
         NSLog("Reflex: %@ isn't up; resuming it first", m)
         resume(m)
         await (waitForSessions ? resumes[m] : connectTasks[m])?.value
@@ -990,21 +999,29 @@ final class BoatLifetime: ObservableObject {
             want = were.filter { HerdrMove.resumableKinds.contains($0.kind) && !$0.session.isEmpty }
                 .map { Ran(kind: $0.kind, cwd: $0.cwd, session: $0.session, profile: $0.profile) }
         }
-        var once = Set<String>()
-        want = want.filter { once.insert($0.kind + "\u{0}" + $0.session).inserted }
+        func same(_ a: Ran, _ b: Ran) -> Bool {
+            a.kind == b.kind && (a.profile ?? "") == (b.profile ?? "") && Store.sameSession(a.session, b.session)
+        }
+        var once: [Ran] = []
+        for r in want where !r.session.isEmpty && !once.contains(where: { same($0, r) }) {
+            once.append(r)
+        }
+        want = once
         guard !want.isEmpty else { return }
-        var now: Set<String>?
+        var now: [Ran]?
         for attempt in 0..<4 {
             if attempt > 0 { try? await Task.sleep(for: .seconds(5)) }
-            if let s = await Self.sessions(on: m) { now = Set(s.agents.map(\.session)); break }
+            if let s = await Self.sessions(on: m) { now = s.agents; break }
         }
         guard let now else {
             NSLog("Reflex: %@ didn't say what it runs; its %d sessions weren't started again", m, want.count)
             return
         }
         // (A pi session is its id or its file's name, which ends with it.)
-        func runs(_ s: String) -> Bool { now.contains { $0 == s || $0.hasSuffix(s) || s.hasSuffix($0) } }
-        for r in want where !runs(r.session) {
+        func runs(_ r: Ran) -> Bool {
+            now.contains { same($0, r) }
+        }
+        for r in want where !runs(r) {
             let folder = (r.cwd as NSString).lastPathComponent
             NSLog("Reflex: %@ in %@ on %@ didn't come back; resuming its session", r.kind, folder, m)
             do {
@@ -1019,7 +1036,7 @@ final class BoatLifetime: ObservableObject {
     /// Up again: boat/instabox resumes it, herdr-core reconnects, and its
     /// agents carry on (suspended instabox) or restart in the same terminals.
     func resume(_ m: String) {
-        guard !resuming.contains(m), connectTasks[m] == nil else { return }
+        guard !resuming.contains(m), connectTasks[m] == nil, resumes[m] == nil else { return }
         resuming.insert(m)
         problem[m] = nil
         let were = down[m] ?? []

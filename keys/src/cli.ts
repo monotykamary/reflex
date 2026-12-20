@@ -25,6 +25,7 @@
 // SPEC: claude, claude[NAME], codex[NAME], pi[NAME], pi-fabric[NAME], agy[NAME], opencode[NAME], amp[NAME], grok[NAME].
 import {exportCopy, hold, meta, receive, release, seed, status, statusText, takeover, tick, VERSION} from './ops'
 import {parse} from './profile'
+import {adoptAmp} from './stores/amp'
 import {load, myId} from './state'
 import {watch} from './watch'
 import {usage as readUsage, usageText} from './usage'
@@ -44,6 +45,11 @@ async function main(argv: string[]): Promise<number> {
       if (rest.length !== 1) break
       const {key} = parse(rest[0])
       if (load(key).lease.holder !== myId()) throw new Fail(`This Mac doesn't refresh ${key}. Check Settings → Profiles for its owner.`)
+      return 0
+    }
+    case 'adopt-amp': {
+      if (rest.length !== 2 || load(parse(rest[0]).key).lease.epoch || load('amp').lease.epoch) throw new Fail('Expected an unmanaged Amp account and a new profile')
+      await adoptAmp(parse(rest[0]), rest[1])
       return 0
     }
     case 'seed': { if (rest.length !== 1) break; print(await seed(rest[0])); return 0 }

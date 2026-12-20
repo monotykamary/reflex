@@ -2305,6 +2305,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const opening =
       first.type === 'heading' ? first.text : first.type === 'list' ? first.items[0]?.text : first.lines?.[0]
     if (!opening) return title
+    if (title.length === 96 && title.endsWith('…')) {
+      const line = opening.replace(/\s+/g, ' ').trim()
+      if (line.length > 96 && line.startsWith(title.slice(0, -1))) return ''
+    }
     // Compare escaped text after removing only the markup emitted by the renderer.
     const visible = (s) => renderInlineMd(s).replace(/<[^>]*>/g, '')
     return opening === title || visible(opening) === visible(title) ? '' : title

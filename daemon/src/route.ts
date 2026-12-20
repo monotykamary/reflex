@@ -563,6 +563,7 @@ export function decide(
 // The agent's own arguments to bring a session back (mode "continue": the
 // folder's latest, for an agent whose id we never had).
 export function resumeArgs(kind: string, mode: string, id: string): string[] {
+  if (kind === 'amp') return ['threads', 'continue', mode === 'continue' ? '--last' : id]
   if (mode === 'continue') return kind === 'codex' ? ['resume', '--last'] : ['--continue']
   // agy names a conversation to resume with --conversation (it has no fork).
   if (kind === 'agy') return ['--conversation', id]
@@ -570,8 +571,6 @@ export function resumeArgs(kind: string, mode: string, id: string): string[] {
   if (kind === 'pi' || kind === 'pi-fabric') return mode === 'fork' ? ['--fork', id] : ['--session', id]
   if (kind === 'codex') return ['resume', id]
   if (kind === 'opencode') return ['--session', id]
-  // amp's own CLI (`amp threads continue`), not tried here against a real amp.
-  if (kind === 'amp') return ['threads', 'continue', id]
   return ['--resume', id]
 }
 

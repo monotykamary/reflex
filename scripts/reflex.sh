@@ -3,6 +3,7 @@
 # use these steps; so does the reflex skill, which an agent follows to build
 # your template the first time.
 #
+#   reflex amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
 #   reflex machine new [--provider boat|instabox] [--template | --from SNAPSHOT]
 #                      [--type T] [--name N] [--no-link]   (instabox's T: VCPUSxGB, "8x16")
 #   reflex machine link NAME       pair a connected sandbox over Tailscale
@@ -536,7 +537,7 @@ done'
 # Its folder as it was started in (its PWD), when that is the folder it is
 # in: one started before boat's disk handover is in the same folder seen
 # through /var/lib/ascii-lazy/retired/home, a path the next boot won't have.
-SESSIONS_PROBE='import glob, json, os, re
+SESSIONS_PROBE='import glob, json, os, re, shutil, subprocess
 home = os.path.expanduser("~"); me = os.getuid(); found = []; pis = {}
 def environ(p):
     try: return open("/proc/%s/environ" % p, "rb").read().split(b"\0")
@@ -557,29 +558,51 @@ def where(p, cwd):
 def argv(p):
     try: return [x.decode(errors="replace") for x in open("/proc/%s/cmdline" % p, "rb").read().split(b"\0") if x]
     except OSError: return []
-def named(xs):
+def core_session(p, kind):
+    pane = getenv(p, "HC_TERMINAL_ID") or getenv(p, "HERDR_PANE_ID")
+    if not re.fullmatch(r"t[0-9a-z]+", pane): return ""
+    path = home + "/.local/bin:" + os.environ.get("PATH", "")
+    cli = shutil.which("herdr-core", path=path) or shutil.which("hc", path=path)
+    if not cli: return ""
+    try:
+        term = json.loads(subprocess.check_output([cli, "get", pane, "--json"], stderr=subprocess.DEVNULL, timeout=2))
+        labels = term.get("labels") or {}
+        if term.get("state") != "finished" and labels.get("reflex.kind") == kind:
+            return labels.get("reflex.session") or ""
+    except (OSError, ValueError, subprocess.SubprocessError): pass
+    return ""
+def named(xs, kind):
     for i, x in enumerate(xs[:-1]):
+        if kind == "amp":
+            if i and xs[i - 1:i + 1] == ["threads", "continue"] and re.fullmatch(r"T-[a-fA-F0-9-]+", xs[i + 1]): return xs[i + 1]
+            continue
+        if kind == "codex" and x == "resume" and not xs[i + 1].startswith("-"): return xs[i + 1]
         if x in ("--session", "--resume", "--session-id", "-r"): return xs[i + 1]
     return ""
 for p in os.listdir("/proc"):
     if not p.isdigit(): continue
     try:
-        if os.stat("/proc/" + p).st_uid != me or "/dev/pts/" not in os.readlink("/proc/%s/fd/0" % p): continue
+        if os.stat("/proc/" + p).st_uid != me: continue
+        # Amp can receive its initial prompt on stdin while stdout owns the PTY.
+        if not any("/dev/pts/" in os.readlink("/proc/%s/fd/%s" % (p, fd)) for fd in (0, 1)): continue
         a = argv(p); c = os.path.basename(a[0]) if a else ""
         if c == "node" and len(a) > 1: c = os.path.basename(a[1])
         if c.startswith("pi-fabric-tty-"): c = "pi-fabric"
-        if c not in ("pi", "pi-fabric", "claude", "codex"): continue
+        if c not in ("pi", "pi-fabric", "claude", "codex", "amp"): continue
         # (One an agent started, a helper of it, is not a session of its own.)
         q, helper = p, False
         for _ in range(4):
             q = open("/proc/%s/stat" % q).read().rsplit(")", 1)[1].split()[1]
             b = argv(q); n = os.path.basename(b[0]) if b else ""
             if n == "node" and len(b) > 1: n = os.path.basename(b[1])
-            if n in ("pi", "pi-fabric", "claude", "codex") or n.startswith("pi-fabric-tty-"): helper = True; break
+            if n in ("pi", "pi-fabric", "claude", "codex", "amp") or n.startswith("pi-fabric-tty-"): helper = True; break
             if n in ("herdr-core", "systemd", "init") or q in ("0", "1"): break
         if helper: continue
         cwd = where(p, os.readlink("/proc/%s/cwd" % p)); start = os.stat("/proc/" + p).st_mtime
-        hint = named(a) or named(argv(open("/proc/%s/stat" % p).read().rsplit(")", 1)[1].split()[1]))
+        hint = named(a, c) or named(argv(open("/proc/%s/stat" % p).read().rsplit(")", 1)[1].split()[1]), c)
+        if c == "amp" or (c == "codex" and not hint):
+            # Switching Amp threads changes its label but not its original argv.
+            hint = core_session(p, c) or hint
     except (OSError, IndexError): continue
     # The harness profile it runs in ("claude[tom]": tom; none for your own).
     spec = getenv(p, "REFLEX_HARNESS_PROFILE"); prof = spec[spec.find("[") + 1:-1] if spec.endswith("]") and "[" in spec else ""
@@ -1900,6 +1923,7 @@ skill() {
     if [ ! -f "$_wf" ]; then _wf="$HERE/../build/reflex-workflow.js"; fi
     if [ -f "$_wf" ]; then put "$m" "$_wf" .local/bin/reflex-workflow.js; fi
     put "$m" "$HERE/reflex-cua.py" .local/bin/reflex-cua.py
+    put "$m" "$HERE/amp.py" .local/bin/amp.py
     put "$m" "$HERE/reflex-provision.sh" .local/bin/reflex-provision.sh
     put "$m" "$HERE/$(basename "$_self")" .local/bin/reflex
     rsh "$m" 'chmod 755 "$HOME/.local/bin/reflex"' >/dev/null
@@ -1946,6 +1970,7 @@ prof_session_home() { # prof_session_home HARNESS ARG...: the profile ("" your o
     case $_h:$1 in
       claude:--resume|claude:-r|claude:--session-id) _id=${2:-}; break ;;
       claude:--resume=*) _id=${1#--resume=}; break ;;
+      amp:continue) _id=${2:-}; break ;;
       codex:resume|codex:fork) _id=${2:-}; case $_id in --last|-*) _id= ;; esac; break ;;
     esac
     shift
@@ -1953,6 +1978,7 @@ prof_session_home() { # prof_session_home HARNESS ARG...: the profile ("" your o
   case $_id in ""|*/*|*[!A-Za-z0-9._-]*) return 1 ;; esac
   case $_h in
     claude) _own="$HOME/.claude/projects"; _sub=claude/projects; _pat="*/$_id.jsonl" ;;
+    amp) _own="$HOME/.local/share/amp/reflex"; _sub=home/.local/share/amp/reflex; _pat="$_id.json" ;;
     codex) _own="$HOME/.codex/sessions"; _sub=codex/sessions; _pat="*/*/*/*$_id.jsonl" ;;
   esac
   # Where it was used last, when it is in more than one (a session handed to a profile).
@@ -2103,6 +2129,11 @@ prof_make() { # prof_make: the profile's folder, made or brought up to date; set
           say "profile: warning: running in macOS $_sess session — Claude can't read synced Keychain logins here (run 'hc server restart' and reopen this terminal)"
       fi
       PENV="$PENV CLAUDE_CONFIG_DIR=$P/claude" ;;
+    amp)
+      # Amp supports XDG. Keep HOME (git, plugins and source imports) unchanged.
+      mkdir -p -m 700 "$P/home/.local/share/amp" "$P/home/.cache/amp"
+      unset AMP_API_KEY AMP_URL
+      export XDG_DATA_HOME="$P/home/.local/share" XDG_CACHE_HOME="$P/home/.cache" ;;
     codex) prof_link "$_own" "$P/codex" $(prof_shared codex); PENV="$PENV CODEX_HOME=$P/codex" ;;
     pi|pi-fabric) prof_link "$_own" "$P/$PH" $(prof_shared "$PH"); PENV="$PENV PI_CODING_AGENT_DIR=$P/$PH" ;;
     *)
@@ -2256,6 +2287,9 @@ profile() {
           set -- --no-daemon "$@"
         fi
       fi
+      if [ "$PH" = amp ]; then
+        prof_exec python3 "$HERE/amp.py" run "$@"
+      fi
       prof_exec "$PH" "$@" ;;
     exec) [ $# -ge 2 ] || die "profile exec SPEC COMMAND..."; prof_parse "$1"; shift; prof_make; prof_exec "$@" ;;
     rm)
@@ -2274,6 +2308,12 @@ profile() {
       # (rm doesn't follow links: an adopting profile's sessions stay in your home folder.)
       rm -rf "$P"; echo "removed ${PH}[$PN]" ;;
     adopt)
+      case ${1:-} in
+        amp\[*\])
+          [ "$#" = 2 ] || die "profile adopt amp[NAME] EMAIL"
+          prof_parse "$1"; prof_make
+          keys adopt-amp "$1" "$2"; return ;;
+      esac
       # SPEC takes over your home folder's sessions and memory: its own folders
       # for them become links to yours (what it had is merged in first, the
       # newer copy kept), and your own (claude[], or a bare claude with no
@@ -2396,10 +2436,13 @@ keys() {
 
 # Parent and notification policy are fixed when the terminal is created.
 run_agent() {
-  _machine= _cwd= _name= _bg=
+  _machine= _cwd= _name= _bg= _executor=
   while [ "$#" -gt 0 ]; do
     case $1 in
       --bg) _bg=1; shift; continue ;;
+      --executor)
+        case ${2:-} in local|orb|runner:?*) _executor=$2 ;; *) die "expected local, orb or runner:ID" ;; esac
+        shift 2; continue ;;
       --on|--cwd|--name) [ "$#" -ge 2 ] || die "run: $1 needs a value"
         case $1 in --on) _machine=$2 ;; --cwd) _cwd=$2 ;; --name) _name=$2 ;; esac ;;
       --) shift; break ;;
@@ -2409,6 +2452,16 @@ run_agent() {
     shift 2
   done
   [ "$#" -gt 0 ] || die "run [--bg] [--on MACHINE] [--cwd DIR] [--name NAME] SPEC [ARG...]"
+  if [ "${1%%[*}" = amp ]; then
+    _spec=$1; shift
+    if [ "$#" = 1 ]; then
+      case $1 in -*) ;; *) set -- --reflex-prompt "$1" ;; esac
+    fi
+    [ -z "$_executor" ] || set -- --executor "$_executor" "$@"
+    set -- "$_spec" "$@"
+  elif [ -n "$_executor" ]; then
+    die "--executor requires amp"
+  fi
   if [ -z "$_bg$_machine$_name" ]; then
     [ -z "$_cwd" ] || cd "$_cwd"
     profile run "$@"
@@ -2431,6 +2484,8 @@ gate_send() { # gate_send MACHINE [install|uninstall|status] [ARGS...]
   if [ "$_gsub" = install ] || [ -z "$_gsub" ]; then
     rsh "$_gm" '[ -L "$HOME/.local/bin/reflex-gate" ] && [ "$(uname)" = Darwin ] && readlink "$HOME/.local/bin/reflex-gate" | grep -q "/Reflex\.app/"' >/dev/null 2>&1 && return 0
     put "$_gm" "$HERE/reflex-gate.sh" .local/lib/reflex/scripts/reflex-gate.sh
+    [ -f "$HERE/amp.py" ] && put "$_gm" "$HERE/amp.py" .local/lib/reflex/scripts/amp.py
+    [ -f "$HERE/../integrations/amp/reflex.ts" ] && put "$_gm" "$HERE/../integrations/amp/reflex.ts" .local/lib/reflex/integrations/amp/reflex.ts
     [ -f "$HERE/../integrations/pi/reflex-gate.ts" ] && put "$_gm" "$HERE/../integrations/pi/reflex-gate.ts" .local/lib/reflex/integrations/pi/reflex-gate.ts
     [ -f "$HERE/../integrations/opencode/reflex-gate.ts" ] && put "$_gm" "$HERE/../integrations/opencode/reflex-gate.ts" .local/lib/reflex/integrations/opencode/reflex-gate.ts
     rsh "$_gm" 'chmod 755 "$HOME/.local/lib/reflex/scripts/reflex-gate.sh"' >/dev/null || return 1
@@ -2551,9 +2606,10 @@ usage() {
   cat <<'USAGE'
 Reflex — run agents, share work and move sessions
 
-  run [--bg] [--name NAME] [--on MACHINE] [--cwd DIR] SPEC [ARG...]
+  run [--bg] [--name NAME] [--on MACHINE] [--cwd DIR] [--executor local|orb|runner:ID] SPEC [ARG...]
       Start a profile such as claude or 'codex[work]'. Put launch flags before
       the profile. Children can post to --for parent. Exits stay quiet.
+  amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
   post TITLE [--for parent|user|PANE] [--kind KIND] [--body TEXT]
   feed [--peek|--children|--all]       Read updates. --peek preserves unread items.
   feed show|open|reply|resolve ID       Inspect a thread, open its author or respond.
@@ -2654,6 +2710,12 @@ case $cmd in
   permissions) permissions "$@" ;;
   post) feed_cmd post "$@" ;;
   feed) feed_cmd feed "$@" ;;
+  amp)
+    case ${1:-} in
+      install) exec python3 "$HERE/amp.py" install ;;
+      run) shift; profile run amp "$@" ;;
+      *) prof_parse amp; prof_make; exec python3 "$HERE/amp.py" "$@" ;;
+    esac ;;
   run) run_agent "$@" ;;
   profile) profile "$@" ;;
   keys) keys "$@" ;;

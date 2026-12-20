@@ -18,6 +18,7 @@ struct FeedMediaInfo: Codable, Hashable, Identifiable {
 
 final class Client {
     static let local = Client()
+    func mediaRequest(path: String, machine: String) -> URLRequest? { nil }
     func fetchMedia(path: String, machine: String) async -> Data? { nil }
 }
 

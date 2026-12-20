@@ -15,11 +15,11 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.77.1"
+VERSION = "0.81.1"
 ARCHIVES = {
-    "darwin-universal": "d940c886dde0119a4dd64b29312f20487f596a394bc5b4673aae120ecd2b6743",
-    "linux-x86_64": "9c3b9035e66ff4030c7d2b03e46d1922ae4797eaccfd3589919eda9899e24bde",
-    "linux-arm64": "0e4e655058b15b8d96b8b83eb961111c91fef151a0071bf044b2d766233d6caf",
+    "darwin-universal": "34c931d2bc803cdc64ecc989844c1ee2775ab1591d4636aa69697b39211ffe67",
+    "linux-x86_64": "8df5b60b3f552e0f9800d606a029deb08e33cd2ac6d5e05b39f6cc791fd38707",
+    "linux-arm64": "b0b95ecdee17120b6446a167ac2c54f236549cc8b799bb617f5e7ab545b1a039",
 }
 
 
@@ -108,9 +108,10 @@ class PackedLiveClient:
         if not ack.get("ok"):
             self.close()
             raise RuntimeError(ack.get("error") or "packed_mcp_stream unavailable")
+        init_id = self._alloc_id()
         self._send({
             "jsonrpc": "2.0",
-            "id": self._alloc_id(),
+            "id": init_id,
             "method": "initialize",
             "params": {
                 "protocolVersion": "2024-11-05",
@@ -119,6 +120,8 @@ class PackedLiveClient:
             },
         })
         init = self._recv()
+        while init.get("id") != init_id:
+            init = self._recv()
         if "error" in init:
             self.close()
             raise RuntimeError(init["error"].get("message") or "Live MCP initialize failed")

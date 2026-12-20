@@ -26,7 +26,8 @@ const tools = new Set((
 
 function isReadOnlyCall(name: string, args: Args): boolean {
   if (name === 'apps') return Object.keys(args).every(key => key === 'select')
-  if (name === 'computer') return Object.keys(args).every(key => key === 'stop')
+  if (name === 'computer') return Object.keys(args).every(key =>
+    ['stop', 'window', 'query', 'image_only', 'replay', 'wait_for', 'wait_ms'].includes(key))
   return reads.has(name) && Object.keys(args).every(key =>
     ['app', 'pid', 'window_id', 'query', 'include_screenshot', 'include_accessibility_tree',
       'max_elements', 'max_depth', 'max_image_dimension', 'prompt'].includes(key))
@@ -110,7 +111,7 @@ export class DriverPipe implements Driver {
 
 // Persistent packed_mcp_stream channel over the signed Mac daemon socket so
 // ScreenCaptureKit watches the selected app live across turns until lease end.
-class PackedLiveChannel {
+export class PackedLiveChannel {
   private sock?: Socket
   private ready?: Promise<void>
   private buf = Buffer.alloc(0)
@@ -143,22 +144,23 @@ class PackedLiveChannel {
           if (!line.trim()) continue
           try {
             const msg = JSON.parse(line) as Args
-            const cb = this.waiter
-            if (cb) { this.waiter = undefined; this.failWaiter = undefined; cb(msg) }
+            // An event and its request's reply can arrive in the same read.
+            // Leave the waiter installed until its matching response arrives.
+            this.waiter?.(msg)
           } catch { this.close(); return }
         }
       })
-      sock.on('close', () => this.reset('Live driver disconnected. Check the desktop before retrying.'))
-      sock.on('error', () => this.reset('Live driver connection error.'))
+      sock.on('close', () => this.sock === sock && this.reset('Live driver disconnected. Check the desktop before retrying.'))
+      sock.on('error', () => this.sock === sock && this.reset('Live driver connection error.'))
       this.write({method: 'packed_mcp_stream', args: {foreground: this.foreground}})
       const ack = await this.nextMessage(15_000)
       if (ack.ok !== true) throw new Error(String(ack.error || 'packed_mcp_stream unavailable'))
       const initId = this.nextId++
       this.write({
         jsonrpc: '2.0', id: initId, method: 'initialize',
-        params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'reflex', version: '0.77.1'}},
+        params: {protocolVersion: '2024-11-05', capabilities: {}, clientInfo: {name: 'reflex', version: '0.81.1'}},
       })
-      const init = await this.awaitId(initId, 15_000)
+      const init = await this.nextMessage(15_000, initId)
       if (init.error) throw new Error(String((init.error as Args).message || 'Live MCP initialize failed'))
       this.write({jsonrpc: '2.0', method: 'notifications/initialized'})
     })().catch(err => {
@@ -173,7 +175,7 @@ class PackedLiveChannel {
     this.sock.write(JSON.stringify(obj) + '\n')
   }
 
-  private nextMessage(timeoutMs: number): Promise<Args> {
+  private nextMessage(timeoutMs: number, id?: number): Promise<Args> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiter = undefined
@@ -181,18 +183,15 @@ class PackedLiveChannel {
         this.reset('Live driver call timed out')
         reject(new Error('Live driver call timed out'))
       }, timeoutMs)
-      this.waiter = msg => { clearTimeout(timer); resolve(msg) }
+      this.waiter = msg => {
+        if (id !== undefined && msg.id !== id) return
+        this.waiter = undefined
+        this.failWaiter = undefined
+        clearTimeout(timer)
+        resolve(msg)
+      }
       this.failWaiter = err => { clearTimeout(timer); reject(err) }
     })
-  }
-
-  private async awaitId(id: number, timeoutMs: number): Promise<Args> {
-    const deadline = Date.now() + timeoutMs
-    while (true) {
-      const rem = Math.max(1, deadline - Date.now())
-      const msg = await this.nextMessage(rem)
-      if (msg.id === id) return msg
-    }
   }
 
   async call(tool: string, args: Args): Promise<Reply> {
@@ -200,7 +199,7 @@ class PackedLiveChannel {
       await this.connect()
       const id = this.nextId++
       this.write({jsonrpc: '2.0', id, method: 'tools/call', params: {name: tool, arguments: args}})
-      const msg = await this.awaitId(id, 130_000)
+      const msg = await this.nextMessage(130_000, id)
       if (msg.error) return {ok: false, error: 'Driver refused the call', detail: msg.error}
       const result = msg.result as Args | undefined
       return result && !result.isError ? success(result) : {ok: false, error: 'Driver refused the call', detail: result}

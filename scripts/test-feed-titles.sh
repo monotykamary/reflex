@@ -9,6 +9,7 @@ const assert = require('node:assert/strict')
 const src = fs.readFileSync('web/app.js', 'utf8')
 const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const title = require('node:vm').runInNewContext(
+  src.slice(src.indexOf('function webLinks('), src.indexOf('function openWebLink(')) +
   src.slice(src.indexOf('  const esc ='), src.indexOf('  const store =')) +
   src.slice(src.indexOf('  function isMdNoiseDivider'), src.indexOf('  function renderFeedMd(')) +
   '\nfeedDisplayTitle'

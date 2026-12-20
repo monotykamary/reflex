@@ -170,7 +170,7 @@ new holder has the newest generation. Five broken variants are refused by real r
 `src/lease.ts` holds one machine's decisions. It is run beside the compiled rule on 12,000
 random steps, and every map cell must agree. `bun test` runs all of it.
 
-Holder triggers, read from each harness's source on 2026-11-24:
+Holder refresh triggers
 
 | | How the holder makes it refresh | When |
 |---|---|---|
@@ -178,7 +178,8 @@ Holder triggers, read from each harness's source on 2026-11-24:
 | Codex | `codex app-server`: `initialize`, `initialized`, `account/read {refreshToken: true}` | under a day left, or a day since the last |
 | pi | `pi auth print-bearer-token --provider X --min-expiry 120m` | under 2 h left |
 | opencode, grok | none (they refresh themselves when used on the holder) | - |
-| agy, amp, Copilot | don't rotate: copied as they are | - |
+| Amp | `amp threads list --limit 1` lets the CLI renew its own OAuth session | check every 30 s during the last five minutes |
+| agy, Copilot | don't rotate: copied as they are | - |
 
 `watch` runs these pieces:
 - **Change check, every ~15 s.** It reads the stores of the profiles this Mac holds. A change is
@@ -212,7 +213,10 @@ Placeholders and locks per harness:
 - grok: `refresh_token` left out, under a flock on `auth.json.lock`.
 - opencode: rows of `credential` in `opencode.db`, written with SQL. Rotating rows (openai, xai,
   opencode, gitlab) get `refresh: ""`, `expires: 0`. MCP rows stay per machine.
-- amp: `secrets.json`, without its `mcp-oauth-*` entries.
+- Amp uses the current multi-account CLI. The [named profile](amp.md) has its own XDG data and cache
+  directories. Only the selected account metadata and access session travel in normal updates.
+  The owner retains the refresh token until an explicit handover. The store ignores legacy API keys
+  and leaves other accounts and MCP credentials alone.
 
 A usable refresh token found on a non-holder is replaced by a placeholder at the next tick. The
 safety net of rule 5 is reduced to that.

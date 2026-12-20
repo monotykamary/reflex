@@ -131,6 +131,8 @@ Scan a one-time 10-minute QR code (*⋯ → Take Reflex with You*) over private 
 - **Linux desktop inputs** — [Set up camera and microphone passthrough](docs/desktop-media.md) with PipeWire or v4l2loopback for video and PulseAudio for voice. The live stats overlay shows microphone jitter, stalls and dropped frames.
 - **Built for mobile & Android Desktop Mode**: compact portrait bottom dock, built-in touchpad mode with automatic text-field virtual keyboard, non-overflowing Mac `⌘`/`⌃` keyboard toggle, and Hold Keys bar (Homerow, modifiers, arrows).
 
+See [Amp in Reflex](docs/amp.md) for local and Orb execution, Guard coverage, and optional single-session imports.
+
 ### Harness Profiles & Live Usage (`reflex-keys`)
 Keep work and personal subscriptions cleanly separated as named profiles (`claude[work]`, `codex[personal]`, `agy[tom]`) while sharing your repos, SSH, and git config:
 - **`reflex-keys`** elects a single lease holder per profile (proven with `gdp-wired`) to refresh rotating OAuth tokens proactively and push fresh access tokens to your other Macs and sandboxes — no more cross-machine logouts.

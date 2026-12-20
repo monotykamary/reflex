@@ -1,5 +1,5 @@
-// The harnesses that run with a home of their own (HOME=<profile>/home): agy, amp, grok,
-// opencode. Read from their code on 2026-11-24 (opencode 2.3.2, amp 0.0.1767960117, grok
+// The harnesses that run with a home of their own (HOME=<profile>/home): agy, grok,
+// opencode. Read from their code on 2026-11-24 (opencode 2.3.2, grok
 // build 1.0.45 source at 2bdd1d6: not installed here, unverified against a binary).
 import {Database} from 'bun:sqlite'
 import {spawnSync} from 'node:child_process'
@@ -68,26 +68,6 @@ export function agyStore(p: Profile): Store {
     expiry: () => null, loginEnd: () => null,
     // (The JSON inside, so a Mac's and a box's copy of one login read as the same.)
     fingerprint: (c: Content) => fp(typeof c?.value === 'string' && c.value.startsWith('go-keyring-base64:') ? Buffer.from(c.value.slice(18), 'base64').toString('utf8') : c?.value),
-    due: () => false, refresh: NO_TRIGGER, guard: fn => fn(),
-  }
-}
-
-// amp: <home>/.local/share/amp/secrets.json, "<name>@<url>" → string; the login is
-// "apiKey@https://ampcode.com/", a long-lived token (no refresh): copied as is. Its MCP
-// OAuth tokens stay per machine. A running amp caches the file and rewrites all of it on
-// its next write: a copy lands for good once amp there restarts.
-export function ampStore(p: Profile): Store {
-  const file = join(p.hhome, '.local', 'share', 'amp', 'secrets.json')
-  const ours = (c: any) => Object.fromEntries(Object.entries(c ?? {}).filter(([k]) => !k.startsWith('mcp-oauth-')))
-  return {
-    rotates: false,
-    where: file,
-    async read() { const c = readJson(file); return c && Object.keys(ours(c)).length ? ours(c) : null },
-    usable: (c: Content) => Object.keys(c ?? {}).some(k => k.startsWith('apiKey@')),
-    strip: (c: Content) => c,
-    async write(c: Content) { writeJson(file, {...(readJson(file) ?? {}), ...ours(c)}, '.amp-temp-') },
-    expiry: () => null, loginEnd: () => null,
-    fingerprint: (c: Content) => fp(c),
     due: () => false, refresh: NO_TRIGGER, guard: fn => fn(),
   }
 }

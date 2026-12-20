@@ -17,7 +17,7 @@ import {createServer, type Server, type Socket} from 'node:net'
 import {hostname} from 'node:os'
 import {basename, dirname, join, posix} from 'node:path'
 import {createHash} from 'node:crypto'
-import {agyCompletions, codexCompletions, readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
+import {agyCompletions, codexCompletions, readAmpFinalAnswer, readCodexFinalAnswer, readPiFinalAnswer} from './context.ts'
 import * as Core from './core.ts'
 import {
   buildFeedScoreRequest,
@@ -255,6 +255,7 @@ export type FeedHost = {
   data: string
   selfHost?: string
   agents: () => Agent[]
+  remoteExec?: (machine: string, line: string) => Promise<string>
   sessionForPane?: (pane: string) => string
   isPaneLive?: (pane: string) => Promise<boolean>
   isMachineDown?: (machine: string) => boolean
@@ -3348,7 +3349,7 @@ export class FeedRuntime {
       const machine = paneMachine(a.pane)
       let session = a.session || this.host.sessionForPane?.(a.pane) || ''
       let markdown: string | null = null
-      if (!machine && a.kind === 'codex') {
+      if ((!machine && a.kind === 'codex') || (a.kind === 'amp' && (!machine || this.host.remoteExec))) {
         // The idle notification can beat the hook or the JSONL flush.
         for (const delay of [0, 150, 450]) {
           if (delay) {
@@ -3357,7 +3358,9 @@ export class FeedRuntime {
             if (!live || live.kind !== a.kind || live.profile !== a.profile || !Core.isReady(live.status)) break
             session ||= live.session || this.host.sessionForPane?.(a.pane) || ''
           }
-          if (session) markdown = await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
+          if (session) markdown = a.kind === 'amp'
+            ? await readAmpFinalAnswer(this.host.home, a.profile, session, a.pane, now, this.host.remoteExec).catch(() => null)
+            : await readCodexFinalAnswer(this.host.home, a.profile, session, now).catch(() => null)
           if (markdown) break
         }
       } else if (!machine && session && a.kind === 'agy') {
@@ -3368,6 +3371,12 @@ export class FeedRuntime {
       }
       // An explicit post can arrive while waiting for the transcript to flush.
       if (this.now() - rec.lastExplicitPostAt < EXPLICIT_PASSIVE_SUPPRESS_MS) return
+      // A terminal can include private tool output. Only publish Amp's final text.
+      if (a.kind === 'amp') {
+        const live = this.host.agents().find(x => x.pane === a.pane)
+        if (!markdown || !live || live.kind !== 'amp' || live.profile !== a.profile ||
+            (live.session || this.host.sessionForPane?.(a.pane)) !== session || !Core.isReady(live.status)) return
+      }
       const turnText = markdown ?? (a.kind === 'codex' ? codexScreenAnswer(a.screen) : cleanTurnBody(a.screen))
       if (turnText.length < 28) return
       const sig = hashSig(`${a.pane}|${turnText.slice(-600)}`)

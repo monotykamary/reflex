@@ -201,9 +201,10 @@ if command -v sqlite3 >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; the
   for h in "$HOME" "$HOME"/.reflex/profiles/amp/*/home; do
     [ -d "$h" ] || continue
     profile_of "$h" || continue
-    [ -d "$h/.local/share/amp/threads" ] || continue
-    ls -t "$h/.local/share/amp/threads" 2>/dev/null | grep '\.json$' | head -n 40 | while IFS= read -r f; do
-      f="$h/.local/share/amp/threads/$f"
+    dir="$h/.local/share/amp/reflex"
+    [ -d "$dir" ] || continue
+    ls -t "$dir" 2>/dev/null | grep '\.json$' | head -n 40 | while IFS= read -r f; do
+      f="$dir/$f"
       case $f in *"'"*) continue ;; esac
       if [ -n "$gnu" ]; then m=$(stat -c %Y "$f"); else m=$(stat -f %m "$f"); fi
       if command -v sqlite3 >/dev/null 2>&1; then

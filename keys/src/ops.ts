@@ -26,7 +26,7 @@ export function meta(): Meta {
   const session = kc.launchdSession() ?? undefined
   const keychainError = kc.accessProblem() ?? undefined
   return {
-    id: myId(), os: os(), version: VERSION,
+    id: myId(), os: os(), version: VERSION, ampOAuth: true,
     ...(session ? {session} : {}),
     ...(keychainError ? {keychainError} : {}),
     profiles,
@@ -156,6 +156,10 @@ async function push(p: Profile, store: Store, metas: Map<string, Meta>, lines: s
   let {st} = snap
   for (const [name, m] of metas) {
     if (m.id === me) continue
+    if (p.harness === 'amp' && !m.ampOAuth) {
+      lines.push(p.key + ': update reflex-keys on ' + name + ' before sending Amp sessions')
+      continue
+    }
     const their = m.profiles[p.key] ?? L.NO_LEASE
     if (their.pending) continue
     // After a forced takeover a machine may hold a later generation of the old holder's: the holder renumbers past it.
@@ -244,6 +248,7 @@ async function strayStep(p: Profile, store: Store, lines: string[]) {
 async function deliver(key: string, o: Outbox, metas: Map<string, Meta>, lines: string[]): Promise<boolean> {
   const name = nameOf(o.to, metas)
   if (!name || name === '.') { lines.push(`${key}: the handover to ${shown(o.to)} waits: it isn't reachable`); return false }
+  if (parse(key).harness === 'amp' && !metas.get(name)?.ampOAuth) fail('Update reflex-keys on ' + name)
   const pl: Payload = {v: 1, kind: 'handover', spec: key, from: myId(), stamp: o.stamp, content: o.content}
   try {
     const res = await callJson<Result>(name, ['receive'], JSON.stringify(pl))
@@ -308,6 +313,7 @@ export const heldHere = () => known().filter(k => load(k).lease.holder === myId(
 
 // On the holder: the store changed (its harness, or Claude's daemon, refreshed): a new
 // generation, pushed straight away.
+const lastAmpCheck = new Map<string, number>()
 export async function noticeChange(key: string, lines: string[]): Promise<boolean> {
   const p = parse(key), store = storeFor(p), me = myId()
   const changed = await withProfile(key, async () => {
@@ -315,7 +321,16 @@ export async function noticeChange(key: string, lines: string[]): Promise<boolea
     if (st.lease.holder !== me || outbox(key)) return false
     const c = await store.read()
     if (!c || !store.usable(c)) return false
-    const f = store.fingerprint(c)
+    // Amp renews close to expiry. The ten-minute tick can miss that window.
+    let latest = c
+    if (p.harness === 'amp' && store.due(c) && now() - (lastAmpCheck.get(key) ?? 0) >= 30_000 &&
+        L.mayRefresh(st.lease, myId(), store.usable(c))) {
+      lastAmpCheck.set(key, now())
+      st.refreshNote = await store.refresh(c)
+      latest = await store.read()
+      st.refreshed = now()
+    }
+    const f = store.fingerprint(latest)
     if (f === st.fp) return false
     st.lease = L.renumber(st.lease); st.fp = f
     save(key, st)
@@ -392,6 +407,7 @@ export async function hold(spec: string, on: string, force: boolean): Promise<st
   let target = me, targetOs = os()
   if (on !== '.' && on !== 'here') {
     const m: Meta = metas.get(on) ?? fail(`can't reach ${on}, or it has no reflex-keys (hc machine ls); for this machine itself: --on here`)
+    if (p.harness === 'amp' && !m.ampOAuth) fail('Update reflex-keys on ' + on)
     target = m.id; targetOs = m.os as any
   }
   if (targetOs !== 'darwin' && !process.env.REFLEX_KEYS_ANY_HOLDER) fail(`${on} isn't a Mac: a holder is a Mac for now`)

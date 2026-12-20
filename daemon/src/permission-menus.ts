@@ -12,6 +12,26 @@ export function fabricMenu(rows: readonly string[]) {
   return {tool: title[1]!, args: allow[2]!, selected: allow[1] === '→ ' ? 0 : 1}
 }
 
+// Amp 0.0.1797782441 queues other tool requests *below* the active card.
+// Enter can persist an allow-all rule if focus moves. Only delegate decisions
+// on structured input; the TUI fallback is a manual handoff with no keys.
+export function ampMenu(rows: readonly string[]) {
+  const top = rows.findLastIndex(r => /^╭─+ Approval Required ─+╮$/.test(r.trim()))
+  if (top < 0) return
+  const end = rows.findLastIndex(r => /^╰─+ ↑\/↓\/j\/k move · Enter select · Esc cancel ─╯$/.test(r.trim()))
+  if (end <= top) return
+  const tail = rows.slice(end + 1).map(r => r.trim()).filter(Boolean)
+  if (!/^╰ [∼≈] Running Tools ─.*╯$/.test(tail.at(-1) ?? '')) return
+  const card = rows.slice(top + 1, end).map(r => r.trim()).filter(Boolean)
+  if (card.some(r => !/^│.*│$/.test(r))) return
+  const content = card.map(r => r.slice(1, -1).trim()).filter(Boolean)
+  const choices = content.slice(-4)
+  if (choices.filter(r => r.startsWith('‣ ')).length !== 1 ||
+      choices.map(r => r.replace(/^‣ /, '')).join('\n') !==
+        'Allow Once\nReject with feedback\nAllow All for This Session\nAllow All for Every Session') return
+  return content.slice(0, -4).join('\n')
+}
+
 // OpenCode's horizontal selection is indicated by color. Plain text cannot
 // identify the selected button, so hand it off without manufacturing keys.
 export function openCodeMenu(rows: readonly string[]) {
@@ -74,6 +94,8 @@ export function focusedPermission(kind: string, screen: string): boolean {
     case 'pi':
     case 'pi-fabric':
       return !!fabricMenu(rows)
+    case 'amp':
+      return !!ampMenu(rows)
     case 'opencode':
       return !!openCodeMenu(rows)
     default:

@@ -17,6 +17,7 @@ import {dirname, join} from 'node:path'
 import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
+import {RemoteResumes} from './resume.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
 import {Alerts, alertIds} from './alerts.ts'
 import {prepareFeedImages} from './feed-images.ts'
@@ -29,6 +30,8 @@ import {analyzeScreenPrompt, SUPPORTED_GATE_HARNESSES, sameBlockedPrompt} from '
 import {ChildEvents, graceMs} from './child-events.ts'
 import {GateRuntime} from './gate-runtime.ts'
 import * as Hc from './hc.ts'
+import {MediaStreams, mediaResponse} from './media-stream.ts'
+import {remoteMedia} from './remote-media.ts'
 import * as Herdr from './herdr.ts'
 import * as Host from './host.ts'
 import * as Http from './http.ts'
@@ -116,7 +119,7 @@ export function load(): Cfg {
 const machinesDir = (c: Cfg) => c.data + '/machines'
 
 // Local harness profiles & defaults (mirrors app/Sources/Reflex/Profiles.swift).
-const BARE_ALLOWED = ['pi', 'pi-fabric', 'opencode'] as const
+const BARE_ALLOWED = ['pi', 'pi-fabric', 'opencode', 'amp'] as const
 
 export function parseProfileDefaults(text: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -472,6 +475,7 @@ export class Daemon {
   private coreEventsSub: CoreChannel | null = null
   private coreEventsLive = false
   private coreEventsBuf = ''
+  private readonly remoteResumes = new RemoteResumes()
   private recentRestarted = new Map<string, number>()
   private pollWakeResolve: (() => void) | null = null
   private pollWakePending = false
@@ -535,6 +539,7 @@ export class Daemon {
       republish: () => this.republishUi(),
     })
     this.feed = new FeedRuntime({
+      remoteExec: (machine, line) => Hc.execText(cfg.core, machine, line),
       home: cfg.home,
       data: cfg.data,
       agents: () => this.rawAgents,
@@ -1003,21 +1008,33 @@ export class Daemon {
   ): Promise<Res<{pane: string; detail: string}>> {
     const args = R.resumeArgs(kind, mode, session)
     if (c) {
-      // A resumed (or attached) session keeps its id; a fork's is new and
-      // comes to light later (Claude's own session file).
-      // (Pinned: it comes back in the profile it was saved in, your own included.)
-      if (mode !== 'attach') {
+      const launch = async () => {
+        // A resumed (or attached) session keeps its id; a fork's is new and
+        // comes to light later (Claude's own session file).
+        // (Pinned: it comes back in the profile it was saved in, your own included.)
+        if (mode !== 'attach') {
+          const name = agentName(id, Host.randomU32())
+          const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, mode === 'fork' ? '' : session, args, text, profile, true, this.cfg.home)
+          if (!a.ok) return a
+          await this.recordUse(!isEmpty(trim(text)), cwd)
+          return Js.done({pane: a.v, detail: 'started ' + name + ' in ' + a.v})
+        }
         const name = agentName(id, Host.randomU32())
-        const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, mode === 'fork' ? '' : session, args, text, profile, true, this.cfg.home)
+        const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, '', profile, true, this.cfg.home)
         if (!a.ok) return a
-        await this.recordUse(!isEmpty(trim(text)), cwd)
-        return Js.done({pane: a.v, detail: 'started ' + name + ' in ' + a.v})
+        const res = await this.resumed(isEmpty(text), this.cfg.core, m, cwd, name, a.v, text, Js.done(Js.NULL))
+        return res.ok ? Js.done({pane: a.v, detail: res.v}) : res
       }
-      const name = agentName(id, Host.randomU32())
-      const a = await Hc.run(this.cfg.core, this.cfg.shell, name, m, Ix.pathOn(cwd), kind, session, args, '', profile, true, this.cfg.home)
-      if (!a.ok) return a
-      const res = await this.resumed(isEmpty(text), this.cfg.core, m, cwd, name, a.v, text, Js.done(Js.NULL))
-      return res.ok ? Js.done({pane: a.v, detail: res.v}) : res
+      if (!m || !session || (mode !== 'resume' && mode !== 'attach')) return launch()
+      return this.remoteResumes.run({machine: m, kind, profile, session},
+        () => Hc.call(this.cfg.core, 'terminal.list', '{"all":true}', 8000),
+        () => this.activeRestartingPanes(), launch, async pane => {
+          if (trim(text)) {
+            const result = await this.promptRetry(this.cfg.core, pane, text)
+            if (!result.ok) return Js.fail(1, result.detail)
+          }
+          return Js.done({pane, detail: 'resumed ' + kind + ' in ' + pane})
+        })
     }
     const sock = Herdr.atOf(this.cfg.sock, machinesDir(this.cfg), m)
     const w = await Herdr.newWorkspace(sock, Ix.pathOn(cwd), Core.baseName(cwd))
@@ -1089,7 +1106,7 @@ export class Daemon {
     const r = await this.resumePaneOn(await this.useCore(m), id, m, place, kind, session, mode, req.promptText, req.authorProfile)
     if (!r.ok) return {ok: false, error: r.msg}
 
-    if (stoppedPaneToClose) {
+    if (stoppedPaneToClose && stoppedPaneToClose !== r.v.pane) {
       void Term.closePane(at(this.cfg, stoppedPaneToClose), Term.bare(stoppedPaneToClose)).catch(() => {})
     }
     if (!isEmpty(trim(req.promptText))) {
@@ -1712,6 +1729,9 @@ export class Daemon {
     }
   }
 
+  private readonly streams = new MediaStreams()
+  private readonly mediaDownloads = new Map<string, Promise<string | null>>()
+
   private async resolveMediaFile(filePath: string, machine: string): Promise<string | null> {
     if (!machine) return existsSync(filePath) ? filePath : null
     const cacheDir = join(tmpdir(), 'reflex-media-cache')
@@ -1724,20 +1744,17 @@ export class Daemon {
     try {
       if (existsSync(cached) && Date.now() - statSync(cached).mtimeMs < cacheTtlMs) return cached
     } catch {}
-    const qPath = "'" + filePath.replace(/'/g, "'\\''") + "'"
-    const params = Js.obj([
-      Js.kv('on', Js.str(machine)),
-      Js.kv('line', Js.str(`test -f ${qPath} && head -c 41943040 ${qPath}`)),
-      Js.kv('timeout', '20'),
-    ])
-    const res = await Hc.call(this.cfg.core, 'machine.exec', params, 25_000)
-    if (!res.ok || Js.asU32(Js.get(res.v, 'code'), 1) !== 0) return null
-    const b64 = Js.textAt(res.v, 'stdout')
-    if (!b64) return null
-    const buf = Buffer.from(b64, 'base64')
-    if (buf.length === 0) return null
-    writeFileSync(cached, buf, {mode: 0o600})
-    return cached
+    const pending = this.mediaDownloads.get(cached)
+    if (pending) return pending
+    const download = remoteMedia(this.cfg.core, machine, filePath).then((buf) => {
+      if (!buf) return null
+      const temp = cached + '.' + randomBytes(8).toString('hex')
+      writeFileSync(temp, buf, {mode: 0o600, flag: 'wx'})
+      renameSync(temp, cached)
+      return cached
+    }).finally(() => this.mediaDownloads.delete(cached))
+    this.mediaDownloads.set(cached, download)
+    return download
   }
 
   private async runImageCopy(machine: string, line: string, input: Buffer): Promise<string | null> {
@@ -1755,49 +1772,14 @@ export class Daemon {
   async serveMedia(req: Request, rawPath: string, machine: string): Promise<Response> {
     const allowed = this.feed.isMediaPathAllowed(rawPath, machine)
     if (!allowed.ok) return Response.json({ok: false, error: allowed.reason}, {status: 403})
+    if (machine && /^(audio|video)\//.test(allowed.mime)) {
+      return this.streams.serve(req, this.cfg.core, machine, allowed.resolved, allowed.mime)
+    }
     const localPath = await this.resolveMediaFile(allowed.resolved, machine)
-    if (!localPath) return new Response('not found', {status: 404})
+    if (!localPath) return machine ? new Response('remote media unavailable', {status: 502}) : new Response('not found', {status: 404})
     const file = Bun.file(localPath)
     if (!(await file.exists())) return new Response('not found', {status: 404})
-    const size = file.size
-    const isTextDoc = allowed.mime.startsWith('text/') || allowed.mime.startsWith('application/json')
-    const baseHeaders: Record<string, string> = {
-      'content-type': allowed.mime,
-      'x-content-type-options': 'nosniff',
-      'accept-ranges': 'bytes',
-      'cache-control': isTextDoc ? 'private, no-cache' : 'private, max-age=60',
-    }
-    const range = req.headers.get('range')
-    if (range && size > 0) {
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
-      if (m) {
-        let start = m[1] ? Number(m[1]) : 0
-        let end = m[2] ? Number(m[2]) : size - 1
-        if (!m[1] && m[2]) {
-          // Suffix range: bytes=-N
-          const suffix = Number(m[2])
-          start = Math.max(0, size - suffix)
-          end = size - 1
-        }
-        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < size) {
-          end = Math.min(end, size - 1)
-          const len = end - start + 1
-          return new Response(req.method === 'HEAD' ? null : file.slice(start, end + 1), {
-            status: 206,
-            headers: {
-              ...baseHeaders,
-              'content-range': `bytes ${start}-${end}/${size}`,
-              'content-length': String(len),
-            },
-          })
-        }
-        return new Response(null, {status: 416, headers: {'content-range': `bytes */${size}`}})
-      }
-    }
-    return new Response(req.method === 'HEAD' ? null : file, {
-      status: 200,
-      headers: {...baseHeaders, 'content-length': String(size)},
-    })
+    return mediaResponse(req, allowed.mime, file.size, (start, end) => file.slice(start, end))
   }
 
   // The phone reads a terminal it sized as it shows (`visible`, scrolled where

@@ -68,6 +68,7 @@
           <tr><td><strong>Claude Code</strong></td><td>Patches <code>~/.claude/settings.json</code> (and profile dirs) for <code>PermissionRequest</code>, <code>PermissionDenied</code>, and <code>PreToolUse</code> fast-path.</td></tr>
           <tr><td><strong>agy</strong></td><td>Patches <code>~/.gemini/config/hooks.json</code> for <code>PreToolUse</code> (<code>run_command</code> and out-of-workspace file ops).</td></tr>
           <tr><td><strong>pi</strong></td><td>Installs <code>~/.pi/agent/extensions/reflex-gate.ts</code> intercepting bash <code>tool_call</code>.</td></tr>
+          <tr><td><strong><a href="/docs/amp/#guard">Amp</a></strong></td><td>The system plugin sends local tool calls to Guard in Reflex panes. An unresolved request requires human approval.</td></tr>
           <tr><td><strong>opencode</strong></td><td>Installs <code>~/.config/opencode/plugins/reflex-gate.ts</code> on <code>chat.message</code> and <code>tool.execute.before</code>.</td></tr>
           <tr><td><strong>Codex</strong></td><td>No hook file required — handled automatically by Reflex’s TUI prompt watcher.</td></tr>
         </tbody>

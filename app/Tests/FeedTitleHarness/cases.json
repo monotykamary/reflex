@@ -1,4 +1,8 @@
 [
+  ["passive", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/workspace/gdp-wired-motion-072/audio.js)", ""],
+  ["explicit", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/workspace/gdp-wired-motion-072/audio.js)", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…"],
+  ["passive", "Design…", "Design details", "Design…"],
+  ["passive", "Amp smoke test", "## **Amp smoke test**\n\n| Test | Result |\n|---|---|\n| CLI | Passed |", ""],
   ["passive", "Done. All seven PRs are resolved.", "Done. All seven PRs are resolved.\n\n- **Closed** #254", ""],
   ["passive", "Reflex 0.1.208 (build 680) is released and deployed.", "**[Reflex 0.1.208 (build 680)](https://example.org/208) is released and deployed.**", ""],
   ["passive", "Reflex 0.1.209 is released and deployed.", "**[Reflex 0.1.209](https://example.org/209) is released and deployed.**", ""],

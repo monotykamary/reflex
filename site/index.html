@@ -440,44 +440,18 @@
 
     <div class="voxl-spotlight fade">
       <div class="voxl-top">
-        <div class="voxl-screen" aria-label="voxl remote desktop stream with Reflex Camera and Reflex Microphone passthrough">
-          <div class="voxl-toolbar">
-            <span class="pill teal">studio · 60 fps · High Profile</span>
-            <span class="voxl-tool cam">● Camera: iPhone Front → Reflex Camera</span>
-            <span class="voxl-tool on">● Mic → Reflex Microphone</span>
-            <span class="voxl-tool" style="margin-left:auto">⌘=⌘ · Hold Keys</span>
-          </div>
-          <div class="voxl-body">
-            <div class="meet-mock">
-              <div class="meet-row">
-                <strong>Mac Session · Google Meet / Zoom / IDE</strong>
-                <span class="pill green">Direct Tailscale HTTPS</span>
-              </div>
-              <div class="device-io">
-                <div class="io-line"><span>macOS Camera</span><span class="cam-hl">Reflex Camera (NV12 720p30)</span></div>
-                <div class="io-line"><span>macOS Mic Input</span><span class="live">Reflex Microphone ← Phone Mic</span></div>
-                <div class="io-line"><span>Host Audio Out</span><span>Opus 128 kbps → Phone</span></div>
-                <div class="io-line"><span>Video Encoder</span><span>x264 High · CRF 18 · Paint-over 12</span></div>
-              </div>
-            </div>
-            <div class="phone-pip">
-              <div class="notch" aria-hidden="true"></div>
-              <div class="pip-label">Your Phone</div>
-              <div class="pip-stream">
-                <div>↑ H.264 Cam WS</div>
-                <div>↑ Live Mic PCM</div>
-                <div>↓ 60 fps Desktop</div>
-                <div>↓ Opus Audio</div>
-              </div>
-              <span class="pill blue" style="justify-content:center">One QR · No App</span>
-            </div>
+        <div class="voxl-preview">
+          <div class="voxl-phone">
+            <img src="/assets/voxl-mac.png" width="1748" height="804" loading="lazy"
+                 alt="Landscape iPhone streaming a simulated Mac desktop with Finder, Terminal and the Dock. The voxl toolbar shows the microphone and camera enabled.">
+            <span class="voxl-island" aria-hidden="true"></span>
           </div>
         </div>
 
         <div class="voxl-aside">
-          <h3>Native macOS virtual camera &amp; zero-reboot mic loopback</h3>
-          <p><b>Reflex Camera</b> ships as a real macOS <code>CMIOExtension</code> using NV12 (<code>420v</code>) so Chrome, Google Meet, Zoom, and FaceTime take the zero-copy GPU path. Pick any hardware webcam or flip front/back right inside <code>voxl</code>’s toolbar.</p>
-          <p>For audio back to your Mac, Reflex includes a native <b>Reflex Microphone</b> driver — turning any phone or remote browser into a full two-way workstation.</p>
+          <h3>Use your iPhone camera and mic on your Mac</h3>
+          <p>Join a call on your Mac. In the voxl toolbar on your phone, turn on the mic and camera. Tap the flip button to switch between front and rear cameras.</p>
+          <p>Choose <b>Reflex Camera</b> and <b>Reflex Microphone</b> in your meeting app. Your Mac sends the desktop and call audio back to your phone.</p>
           <div class="spec-pills">
             <span class="pill teal">Direct-first Tailnet</span>
             <span class="pill blue">Android Desktop Mode</span>
@@ -657,23 +631,33 @@
           <strong>Other Macs &amp; Remote Sessions</strong>
           <span>hc machine add, SSH diagnostics, @machine scoping &amp; reflex files.</span>
         </a>
+        <a class="guide-card" href="/docs/reflex-link/">
+          <span class="gn">06 · LINK</span>
+          <strong>Reflex Link</strong>
+          <span>Pair machines and check direct connections or SSH fallback.</span>
+        </a>
         <a class="guide-card" href="/docs/sandboxes/">
-          <span class="gn">06 · CLOUD</span>
+          <span class="gn">07 · CLOUD</span>
           <strong>Sandboxes &amp; Lanes</strong>
           <span>Private templates, session moves, idle auto-pause &amp; reflex lane.</span>
         </a>
         <a class="guide-card" href="/docs/profiles/">
-          <span class="gn">07 · ACCOUNTS</span>
+          <span class="gn">08 · ACCOUNTS</span>
           <strong>Profiles, Credentials &amp; Usage</strong>
           <span>Named accounts, reflex-keys single-holder sync &amp; 5h/weekly bars.</span>
         </a>
+        <a class="guide-card" href="/docs/amp/">
+          <span class="gn">09 · AMP</span>
+          <strong>Amp &amp; standalone adapter</strong>
+          <span>Run Amp in Reflex or send an Orb task from another harness.</span>
+        </a>
         <a class="guide-card" href="/docs/phone-and-desktops/">
-          <span class="gn">08 · REMOTE</span>
+          <span class="gn">10 · REMOTE</span>
           <strong>Phone, voxl &amp; Reflex Camera</strong>
           <span>Tailscale HTTPS QR, 60 fps desktops, Reflex Microphone &amp; virtual webcam.</span>
         </a>
         <a class="guide-card" href="/docs/migrating-from-herdr/" style="grid-column:1 / -1">
-          <span class="gn">09 · UPGRADE</span>
+          <span class="gn">11 · UPGRADE</span>
           <strong>Migrating from Legacy herdr</strong>
           <span>Why herdr-core wins and one-click Move from herdr without losing turns.</span>
         </a>

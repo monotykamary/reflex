@@ -54,7 +54,9 @@ enum Sessions {
             }
             try await BoatLifetime.shared.wake(p.machine, waitForSessions: true)
             await Store.shared.refresh()
-            if let a = Store.shared.state.agents.first(where: { $0.session == p.id }) {
+            if how != "fork", let a = Store.shared.state.agents.first(where: {
+                $0.machine == p.machine && $0.kind == p.agent && ($0.profile ?? "") == (p.profile ?? "") && Store.sameSession($0.session, p.id)
+            }) {
                 if let sid = startingId { Store.shared.endStarting(sid) }
                 if open { AppDelegate.current?.showPane(a.pane) }
                 guard !text.isEmpty else { return nil }
@@ -98,15 +100,26 @@ enum Sessions {
                 if BoatLifetime.shared.needsWake(s.machine) {
                     Store.shared.updateStarting(startId, stage: "resuming \(s.machine)…")
                 }
-                try await BoatLifetime.shared.wake(s.machine)
+                try await BoatLifetime.shared.wake(s.machine, waitForSessions: true)
+                await Store.shared.refresh()
+                if let live = Store.shared.state.agents.first(where: {
+                    $0.machine == s.machine && $0.kind == s.kind && ($0.profile ?? "") == (s.profile ?? "") && Store.sameSession($0.session, s.session)
+                }) {
+                    Store.shared.endStarting(startId)
+                    if live.pane == s.pane { Store.shared.unleave(s.pane) }
+                    else { await Client.local.close(s.pane) }
+                    AppDelegate.current?.showPane(live.pane)
+                    return
+                }
                 Store.shared.updateStarting(startId, stage: "resuming…", refreshExistingPanes: true)
             }
             let d = try await Client.local.resume(cwd: s.place, kind: s.kind, profile: s.profile, session: s.session,
                                                   mode: s.session.isEmpty ? "continue" : "resume",
                                                   label: "\(s.kind) · \(s.title_.prefix(40))")
             Store.shared.updateStarting(startId, dispatchId: d.id)
-            watchStart(d.id, cwd: s.place, open: true, startingId: startId)
-            await Client.local.close(s.pane)
+            // Recovery may reuse this exact pane. Only retire a different
+            // stopped terminal after dispatch has actually succeeded.
+            watchStart(d.id, cwd: s.place, open: true, startingId: startId, replacing: s.pane)
         } catch {
             Store.shared.endStarting(startId)
             Store.shared.unleave(s.pane)
@@ -161,13 +174,15 @@ enum Sessions {
     /// way, the moment it stops to ask you something before it can take your
     /// request (Claude's "Do you trust this folder?"): your request waits on
     /// that answer. Watches as long as reflexd waits (about ten minutes).
-    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool, startingId: UUID? = nil) {
+    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool, startingId: UUID? = nil, replacing: String? = nil) {
         let before = Set(Store.shared.state.agents.map(\.pane))
         // A folder on another Mac starts there: its agent is that Mac's.
         let want = place(Place.machine(cwd), Place.path(cwd))
         Task {
+            var retired = false
             defer {
                 if let sid = startingId { Store.shared.endStarting(sid) }
+                if let replacing, !retired { Store.shared.unleave(replacing) }
             }
             var shown = false
             for _ in 0..<1300 {
@@ -184,8 +199,12 @@ enum Sessions {
                 guard let r = s.receipts.first(where: { $0.id == id }) else { continue }
                 // Started: if it was never seen as a new pane (another folder
                 // spelling), the receipt still names it.
-                if !shown, open, r.ok, let range = r.detail.range(of: " in ", options: .backwards) {
-                    AppDelegate.current?.showPane(String(r.detail[range.upperBound...]).trimmingCharacters(in: .whitespaces))
+                if r.ok, let range = r.detail.range(of: " in ", options: .backwards) {
+                    let pane = String(r.detail[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if let replacing, pane != replacing, !pane.isEmpty {
+                        retired = await Client.local.close(replacing)
+                    }
+                    if !shown, open { AppDelegate.current?.showPane(pane) }
                 }
                 return
             }

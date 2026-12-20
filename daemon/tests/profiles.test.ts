@@ -133,6 +133,7 @@ test("routing: a resume keeps its session's profile; a new session takes the def
 test('resume arguments: opencode and amp by id; claude, pi, codex and agy as before', () => {
   expect(R.resumeArgs('opencode', 'resume', 'x')).toEqual(['--session', 'x'])
   expect(R.resumeArgs('opencode', 'continue', '')).toEqual(['--continue'])
+  expect(R.resumeArgs('amp', 'continue', '')).toEqual(['threads', 'continue', '--last'])
   expect(R.resumeArgs('amp', 'resume', 'T-1')).toEqual(['threads', 'continue', 'T-1'])
   expect(R.resumeArgs('claude', 'fork', 'x')).toEqual(['--resume', 'x', '--fork-session'])
   expect(R.resumeArgs('claude', 'attach', 'x')).toEqual(['attach', 'x'])
@@ -330,7 +331,7 @@ test('GET /api/config, /api/candidates, and /api/spawn inherit live settings.jso
     expect(capture().state).not.toContain('attachment-1')
     expect(c2.harness).toBe('agy[tom]')
     expect(c2.defaultMachine).toBe('')
-    expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'pi-fabric', 'opencode'])
+    expect(c2.choices).toEqual(['claude[tom]', 'agy[tom]', 'pi', 'pi-fabric', 'opencode', 'amp'])
 
     // pi-fabric spawns cleanly both bare and profiled
     const spPf = await post('/api/spawn', {cwd: '/Users/me/VCS/app', kind: 'pi-fabric', text: 'hi'})
@@ -610,5 +611,13 @@ echo '${output}'
     ])
   } finally {
     rmSync(home, {recursive: true, force: true})
+  }
+})
+
+test('Amp reports its own terminal state and preserves the active plugin thread label', () => {
+  for (const state of ['idle', 'working', 'blocked', 'done']) {
+    const t = json(JSON.stringify({address: 't1', labels: {'reflex.session': 'T-123'},
+      status: {app: 'amp', state, msg: state === 'blocked' ? 'Input needed' : ''}}))
+    expect(Hc.agentOf(t)).toMatchObject({kind: 'amp', status: state === 'done' ? 'finished' : state, session: 'T-123'})
   }
 })

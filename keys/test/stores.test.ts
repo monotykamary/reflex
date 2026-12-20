@@ -53,12 +53,28 @@ describe('stores', () => {
     expect(statSync(f).mode & 0o777).toBe(0o600)
   })
 
-  test('amp: the API key copied as is, MCP OAuth tokens stay per machine', async () => {
-    const p = parse('amp[t]'), s = storeFor(p), f = join(p.hhome, '.local', 'share', 'amp', 'secrets.json')
-    writeJ(f, {'apiKey@https://ampcode.com/': 'old', 'mcp-oauth-token@x': 'here'})
-    await s.write({'apiKey@https://ampcode.com/': 'new', 'mcp-oauth-token@x': 'there'}, false)
-    expect(readJ(f)).toEqual({'apiKey@https://ampcode.com/': 'new', 'mcp-oauth-token@x': 'here'})
-    expect(await s.read()).toEqual({'apiKey@https://ampcode.com/': 'new'})
+  test('Amp propagates the selected access session only and preserves local MCP', async () => {
+    const p = parse('amp[t]'), s = storeFor(p), dir = join(p.hhome, '.local/share/amp')
+    const file = join(dir, 'accounts/secrets.json')
+    const account = {serverURL: 'https://ampcode.com/', userID: 'user_1', sessionID: 'abc-123', email: 'test@example.com'}
+    const access = 'e30.' + Buffer.from(JSON.stringify({exp: 1900000000})).toString('base64url') + '.sig'
+    const login = {account, access, refresh: 'holder-only'}
+    writeJ(join(dir, 'secrets.json'), {'apiKey@https://ampcode.com/': 'old'})
+    expect(await s.read()).toBeNull()
+    writeJ(file, {'mcp-oauth-token@x': 'local'})
+    await s.write(login, true)
+    expect(await s.read()).toEqual(login)
+    expect(s.expiry(login)).toBe(1900000000000)
+    expect(s.strip(login)).toEqual({account, access})
+    await s.write(login, false)
+    expect(await s.read()).toEqual(s.strip(login))
+    expect(s.usable(await s.read())).toBe(false)
+    expect(readJ(file)['mcp-oauth-token@x']).toBe('local')
+    expect(JSON.stringify(readJ(file))).not.toContain('holder-only')
+    await expect(s.write({...login, account: {...account, userID:'user_2'}}, false)).rejects.toThrow('different account')
+    await s.write({...login, account: {...account, sessionID: 'new'}}, true)
+    expect(JSON.stringify(readJ(file))).not.toContain('abc-123')
+    expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
   test('opencode: rotating rows get refresh "" and expires 0; Copilot and keys as they are; other rows untouched', async () => {

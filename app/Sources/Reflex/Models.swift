@@ -467,10 +467,11 @@ struct GateHookStatus: Codable, Equatable {
     var claude: Bool
     var pi: Bool
     var opencode: Bool
+    var amp: Bool?
     var codex: String
 
     static let empty = GateHookStatus(agy: false, claude: false, pi: false, opencode: false, codex: "tui")
-    var anyInstalled: Bool { agy || claude || pi || opencode || codex == "hook" }
+    var anyInstalled: Bool { agy || claude || pi || opencode || amp == true || codex == "hook" }
 }
 
 extension String {

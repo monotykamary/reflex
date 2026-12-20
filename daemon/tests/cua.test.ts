@@ -3,7 +3,8 @@ import {admissionLaws, makeAdmission} from '../src/cua-policy.ts'
 import {expect, test} from 'bun:test'
 import {writeFileSync, mkdtempSync, rmSync, statSync} from 'node:fs'
 import {join, resolve} from 'node:path'
-import {CuaBroker, openDriver, type Driver} from '../src/cua.ts'
+import {createServer} from 'node:net'
+import {CuaBroker, PackedLiveChannel, openDriver, type Driver} from '../src/cua.ts'
 
 test('desktop admission laws are checked and a broken guard is refuted', () => {
   for (const law of admissionLaws()) {
@@ -123,6 +124,34 @@ test('veto during an action closes driver and discards late responses', async ()
   b.close()
 })
 
+test('live event followed by a reply in the same socket read keeps its request ID', async () => {
+  const dir = mkdtempSync('/tmp/rx-live-')
+  const path = join(dir, 'live.sock')
+  const server = createServer(socket => {
+    let buf = ''
+    socket.on('data', data => {
+      const lines = (buf + data.toString()).split('\n')
+      buf = lines.pop()!
+      for (const line of lines) {
+        const r = JSON.parse(line)
+        if (r.method === 'packed_mcp_stream') socket.write('{"ok":true}\n')
+        else if (r.id) socket.write('{"method":"notifications/progress"}\n' +
+          JSON.stringify({id: r.id, result: {content: [r.id]}}) + '\n')
+      }
+    })
+  })
+  const client = new PackedLiveChannel(path, false)
+  try {
+    await new Promise<void>(resolve => server.listen(path, resolve))
+    expect(await client.call('apps', {})).toEqual({ok: true, result: {content: [2]}})
+    expect(await client.call('computer', {})).toEqual({ok: true, result: {content: [3]}})
+  } finally {
+    client.close()
+    server.close()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
 test('live apps and computer respect observe-only boundaries and foreground opt-in', async () => {
   const opened: {profile: boolean; observe: boolean; foreground: boolean}[] = []
   const calls: unknown[] = []
@@ -143,9 +172,11 @@ test('live apps and computer respect observe-only boundaries and foreground opt-
     expect((await broker.request({...req, tool: 'apps', args: {}})).ok).toBeTrue()
     expect((await broker.request({...req, tool: 'apps', args: {select: 42}})).ok).toBeTrue()
     expect((await broker.request({...req, tool: 'computer', args: {}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {query: 'Save', wait_for: 'change', wait_ms: 500, replay: true}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {image_only: true, actions: [{key: 'Enter'}]}})).ok).toBeFalse()
     expect((await broker.request({...req, tool: 'computer', args: {stop: true}})).ok).toBeTrue()
     expect((await broker.request({...req, tool: 'apps', args: {launch: 'Safari'}})).ok).toBeFalse()
-    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: [10, 10]}]}})).ok).toBeFalse()
+    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: {point: [10, 10]}}]}})).ok).toBeFalse()
     expect(opened).toEqual([{profile: false, observe: true, foreground: false}])
 
     // Release and request foreground control: propagates foreground flag and permits live actions.
@@ -153,7 +184,7 @@ test('live apps and computer respect observe-only boundaries and foreground opt-
     expect((await broker.request({...req, op: 'request', foreground: true})).ok).toBeTrue()
     expect(broker.status(machine)?.foreground).toBeTrue()
     expect((await broker.request({...req, tool: 'apps', args: {launch: 'Safari'}})).ok).toBeTrue()
-    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: [10, 10]}]}})).ok).toBeTrue()
+    expect((await broker.request({...req, tool: 'computer', args: {view: 1, actions: [{click: {point: [10, 10]}}]}})).ok).toBeTrue()
     expect(opened[1]).toEqual({profile: false, observe: false, foreground: true})
   } finally {
     broker.close()
@@ -186,6 +217,10 @@ test.skipIf(!process.env.REFLEX_TEST_CUA)('private CLI through broker to real X1
     expect((await cli('permissions')).x11).toBeTrue()
     const win = (await cli('windows')).windows[0]
     expect(win.app_name).toBe('XTerm')
+    await cli('live', 'select', String(win.pid))
+    const view = await cli('live', 'view', '--image-only', '--wait-for', 'change', '--wait-ms', '50', '--out', join(data, 'live.png'))
+    expect(view.image.bytes).toBeGreaterThan(100)
+    await cli('live', 'stop')
     expect((await cli('screenshot', '--out', join(data, 'screen.png'))).bytes).toBeGreaterThan(100)
     await cli('snapshot', '--app', 'XTerm')
     await cli('key', 'a')

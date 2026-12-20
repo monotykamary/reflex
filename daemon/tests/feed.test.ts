@@ -12,7 +12,7 @@ import {
   summarizeTurnTitle,
 } from '../src/feed-decision.ts'
 import * as FP from '../src/feed-policy.ts'
-import {readCodexFinalAnswer, readPiFinalAnswer} from '../src/context.ts'
+import {readAmpFinalAnswer, readCodexFinalAnswer, readPiFinalAnswer} from '../src/context.ts'
 import {codexRolloutId} from '../src/hc.ts'
 import {codexScreenAnswer, cleanTurnBody, clipTurnBodyTail, FeedRuntime} from '../src/feed-runtime.ts'
 import * as Host from '../src/host.ts'
@@ -465,6 +465,66 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.exportSyncPosts().some(p => p.body === next)).toBe(true)
     peer.mergeRemoteSync({fromHost: 'air', posts: rt.exportSyncPosts()})
     expect(peer.findPost(post.id)?.body).toBe(answer)
+  })
+
+  test('Amp publishes only current, pane-bound final Markdown, once', async () => {
+    const home = mkTmp()
+    const session = 'T-1234-abcd'
+    const dir = join(home, '.reflex/profiles/amp/work/home/.local/share/amp/reflex')
+    mkdirSync(dir, {recursive: true})
+    const a = mkAgent({pane: 't1', kind: 'amp', session, profile: 'work'})
+    const body = '## Test results\n\n| Suite | Status |\n|---|---|\n| CLI | Passed |\n\nShould I review the new draft too?'
+    const now = Date.now()
+    writeFileSync(join(dir, session + '.json'), JSON.stringify({id: session, pane: a.pane, at: now, body}))
+    for (const [profile, id, pane, at] of [
+      ['work', session, 't2', now], ['', session, 't1', now], ['work', session, 't1', now + 120001],
+      ['work', '../' + session, 't1', now], ['../work', session, 't1', now],
+    ] as const) expect(await readAmpFinalAnswer(home, profile, id, pane, at)).toBeNull()
+    let live = a
+    const rt = new FeedRuntime({
+      home, data: home, agents: () => [live], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+    })
+    runtimes.push(rt)
+    rt.onPolled([a])
+    const done = {...a, status: 'idle' as const, screen: 'tool output must never appear in a feed card'}
+    live = done
+    rt.onPolled([done])
+    rt.onPolled([done])
+    for (let i = 0; i < 50 && !rt.userFeedSnapshot().forYou.length; i++) await Bun.sleep(10)
+    expect(rt.userFeedSnapshot().forYou).toHaveLength(1)
+    expect(rt.userFeedSnapshot().forYou[0]).toMatchObject({body, authorSession: session, authorKind: 'amp'})
+  })
+
+  test('remote Amp reads the named profile on its own machine and drops stale replies after switching threads', async () => {
+    const home = mkTmp(), session = 'T-abc', pane = 'box/t9'
+    const body = '## Review ready\n\nShould I review the new draft too? Here are the integration results for this release.'
+    const row = JSON.stringify({id: session, pane: 't9', at: Date.now(), body})
+    let reads = 0
+    const a = mkAgent({pane, kind: 'amp', session, profile: 'work'})
+    for (const changed of [false, true]) {
+      const live = {...a, status: 'idle' as const, screen: 'private tool results'}
+      const data = mkTmp()
+      mkdirSync(join(data, 'boat/machines/box'), {recursive: true})
+      const rt = new FeedRuntime({
+        home, data, agents: () => [live], callDecision: async () => '', prompt: async () => true, enableDecisionModel: false,
+        remoteExec: async (machine, line) => {
+          if (machine !== 'box' || !line.includes('$HOME/.reflex/profiles/amp/work/home/.local/share/amp/reflex/T-abc.json')) return ''
+          reads++
+          if (changed) live.session = 'T-def'
+          return row
+        },
+      })
+      runtimes.push(rt)
+      rt.onPolled([a])
+      rt.onPolled([live])
+      await Bun.sleep(60)
+      const posts = rt.userFeedSnapshot().forYou
+      expect(posts).toHaveLength(changed ? 0 : 1)
+      if (!changed) expect(posts[0]).toMatchObject({body, authorSession: session, machine: 'box'})
+    }
+    expect(reads).toBe(2)
+    expect(await readAmpFinalAnswer(home, 'work', session, 'box/t8', Date.now(), async () => row)).toBeNull()
+    expect(await readAmpFinalAnswer(home, 'work', session, pane, Date.now(), async () => 'broken')).toBeNull()
   })
 
   test('Pi passive cards use the final Markdown table without terminal stats, tools or thinking', async () => {

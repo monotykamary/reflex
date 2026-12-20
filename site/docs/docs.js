@@ -9,12 +9,13 @@
     { group: "Safety & Fleet", step: "06", title: "Reflex Link", path: "/docs/reflex-link/", desc: "Pair machines, test direct QUIC connections, and understand SSH fallback, terminal recovery and v6 compression." },
     { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
     { group: "Safety & Fleet", step: "08", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
-    { group: "Remote & Upgrade", step: "09", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, Reflex Microphone & Reflex Camera." },
-    { group: "Remote & Upgrade", step: "10", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
+    { group: "Safety & Fleet", step: "09", title: "Amp & standalone adapter", path: "/docs/amp/", desc: "Launch a named Amp profile, use Permission Guard, run Orb tasks from Codex or Claude, and import transcripts privately." },
+    { group: "Remote & Upgrade", step: "10", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, Reflex Microphone & Reflex Camera." },
+    { group: "Remote & Upgrade", step: "11", title: "Migrating from herdr", path: "/docs/migrating-from-herdr/", desc: "Why herdr-core is now recommended and one-click Move from herdr." }
   ];
 
   const norm = (p) => (p.endsWith("/") ? p : p + "/").replace(/index\.html\/$/, "");
-  const current = norm(location.pathname);
+  let current = norm(location.pathname);
 
   // Render sidebar navigation
   const sideEl = document.getElementById("docs-sidebar");
@@ -33,44 +34,6 @@
       .join("");
   }
 
-  // Render Prev / Next pager automatically
-  const pagerEl = document.getElementById("docs-pager");
-  if (pagerEl) {
-    const idx = PAGES.findIndex((p) => p.path === current);
-    const prev = idx > 0 ? PAGES[idx - 1] : null;
-    const next = idx >= 0 && idx < PAGES.length - 1 ? PAGES[idx + 1] : null;
-    pagerEl.innerHTML =
-      (prev
-        ? `<a class="prev" href="${prev.path}"><span class="dir">← Previous</span><span class="ttl">${prev.title}</span></a>`
-        : `<div></div>`) +
-      (next
-        ? `<a class="next" href="${next.path}"><span class="dir">Next →</span><span class="ttl">${next.title}</span></a>`
-        : `<div></div>`);
-  }
-
-  // Auto-generate right-hand TOC from h2 & h3 in .doc
-  const tocEl = document.getElementById("docs-toc");
-  const headings = [...document.querySelectorAll(".doc h2[id], .doc h3[id]")];
-  if (tocEl && headings.length) {
-    tocEl.innerHTML =
-      `<div class="toc-title">On this page</div>` +
-      headings
-        .map((h) => `<a class="${h.tagName === "H3" ? "sub" : ""}" href="#${h.id}">${h.textContent}</a>`)
-        .join("");
-    const links = [...tocEl.querySelectorAll("a")];
-    const spy = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((e) => {
-          if (e.isIntersecting) {
-            links.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === `#${e.target.id}`));
-          }
-        });
-      },
-      { rootMargin: "-72px 0px -70% 0px" }
-    );
-    headings.forEach((h) => spy.observe(h));
-  }
-
   // Mobile drawer
   const menuBtn = document.getElementById("menu-btn");
   const backdrop = document.getElementById("drawer-backdrop");
@@ -78,20 +41,72 @@
   menuBtn?.addEventListener("click", () => document.body.classList.toggle("nav-open"));
   backdrop?.addEventListener("click", closeNav);
 
-  // Copy buttons inside .code-block
-  document.querySelectorAll("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const pre = btn.closest(".code-block")?.querySelector("pre");
-      const text = pre ? pre.textContent.trim() : "";
-      try {
-        await navigator.clipboard.writeText(text);
-        btn.textContent = "Copied";
-      } catch {
-        btn.textContent = "Select it";
-      }
-      setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+  let spy, release;
+  function renderGuide() {
+    spy?.disconnect();
+    document.getElementById("docs-toc").replaceChildren();
+    sideEl.querySelectorAll("a").forEach((link) => {
+      const active = link.pathname === current;
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
     });
-  });
+    if (release) release();
+    // Render Prev / Next pager automatically
+    const pagerEl = document.getElementById("docs-pager");
+    if (pagerEl) {
+      const idx = PAGES.findIndex((p) => p.path === current);
+      const prev = idx > 0 ? PAGES[idx - 1] : null;
+      const next = idx >= 0 && idx < PAGES.length - 1 ? PAGES[idx + 1] : null;
+      pagerEl.innerHTML =
+        (prev
+          ? `<a class="prev" href="${prev.path}"><span class="dir">← Previous</span><span class="ttl">${prev.title}</span></a>`
+          : `<div></div>`) +
+        (next
+          ? `<a class="next" href="${next.path}"><span class="dir">Next →</span><span class="ttl">${next.title}</span></a>`
+          : `<div></div>`);
+    }
+
+    // Auto-generate right-hand TOC from h2 & h3 in .doc
+    const tocEl = document.getElementById("docs-toc");
+    const headings = [...document.querySelectorAll(".doc h2[id], .doc h3[id]")];
+    if (tocEl && headings.length) {
+      tocEl.innerHTML =
+        `<div class="toc-title">On this page</div>` +
+        headings
+          .map((h) => `<a class="${h.tagName === "H3" ? "sub" : ""}" href="#${h.id}">${h.textContent}</a>`)
+          .join("");
+      const links = [...tocEl.querySelectorAll("a")];
+      spy = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((e) => {
+            if (e.isIntersecting) {
+              links.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === `#${e.target.id}`));
+            }
+          });
+        },
+        { rootMargin: "-72px 0px -70% 0px" }
+      );
+      headings.forEach((h) => spy.observe(h));
+    }
+
+    // Copy buttons inside .code-block
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pre = btn.closest(".code-block")?.querySelector("pre");
+        const text = pre ? pre.textContent.trim() : "";
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied";
+        } catch {
+          btn.textContent = "Select it";
+        }
+        setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+      });
+    });
+
+  }
+  renderGuide();
 
   // Quick-jump search modal (Cmd/Ctrl+K or /)
   const modal = document.createElement("div");
@@ -141,8 +156,56 @@
   // Close overlays before following a link, including same-page navigation.
   // A page restored from the back/forward cache retains its previous DOM.
   const closeOverlays = () => { closeSearch(); closeNav(); };
+  // Keep the shell mounted when moving between guides. Static HTML links
+  // still work without JS, in a new tab, and when a fetch fails.
+  let pending;
+  async function navigate(url, restore) {
+    pending?.abort();
+    const controller = pending = new AbortController();
+    const path = norm(url.pathname);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok || response.redirected) throw Error("Guide unavailable");
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const article = page.querySelector("main.doc");
+      if (!article || !article.querySelector("#docs-pager")) throw Error("Unknown layout");
+      if (controller.signal.aborted) return;
+      if (restore === undefined) {
+        history.replaceState({ y: scrollY }, "", location.href);
+        history.pushState({}, "", url);
+      }
+      current = path;
+      document.title = page.title;
+      document.querySelector('meta[name="description"]').content = page.querySelector('meta[name="description"]').content;
+      document.querySelector("main.doc").replaceWith(article);
+      renderGuide();
+      article.tabIndex = -1;
+      article.focus({ preventScroll: true });
+      const anchor = url.hash && document.getElementById(decodeURIComponent(url.hash.slice(1)));
+      if (restore == null && anchor) anchor.scrollIntoView({ behavior: "instant" });
+      else scrollTo({ top: restore ?? 0, behavior: "instant" });
+    } catch {
+      if (!controller.signal.aborted) location.assign(url.href);
+    }
+  }
   document.addEventListener("click", (e) => {
-    if (e.target.closest("a[href]")) closeOverlays();
+    const link = e.target.closest("a[href]");
+    if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ||
+        link.target || link.hasAttribute("download")) return;
+    closeOverlays();
+    pending?.abort();
+    const url = new URL(link.href);
+    const path = norm(url.pathname);
+    if (url.origin !== location.origin || url.search || !PAGES.some(p => p.path === path)) return;
+    if (path === current && url.hash) return;
+    e.preventDefault();
+    if (path === current && !location.hash) scrollTo({top: 0, behavior: "instant"});
+    else navigate(url);
+  });
+  window.addEventListener("popstate", (event) => {
+    pending?.abort();
+    closeOverlays();
+    if (norm(location.pathname) !== current) navigate(new URL(location.href), event.state?.y ?? null);
   });
   window.addEventListener("pagehide", closeOverlays);
 
@@ -185,8 +248,11 @@
       const enc = item?.querySelector("enclosure");
       if (!enc) return;
       const version = item.getElementsByTagName("sparkle:shortVersionString")[0]?.textContent ?? "";
-      document.querySelectorAll("[data-get]").forEach((a) => { a.href = enc.getAttribute("url"); });
-      document.querySelectorAll("[data-version]").forEach((el) => { el.textContent = `v${version}`; });
+      release = () => {
+        document.querySelectorAll("[data-get]").forEach((a) => { a.href = enc.getAttribute("url"); });
+        document.querySelectorAll("[data-version]").forEach((el) => { el.textContent = `v${version}`; });
+      };
+      release();
     })
     .catch(() => {});
 })();

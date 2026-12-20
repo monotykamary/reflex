@@ -10,6 +10,7 @@ swiftc -target arm64-apple-macosx26.0 \
   "$root/app/Sources/Reflex/Blocking.swift" \
   "$root/app/Sources/Reflex/CommentTime.swift" \
   "$root/app/Sources/Reflex/FeedRefresh.swift" \
+  "$root/app/Sources/Reflex/MediaStream.swift" \
   "$root/app/Sources/Reflex/FeedMediaView.swift" \
   "$root/app/Tests/FeedMediaSyncHarness/main.swift"
 "$work/feed-media-sync" "$root/site/assets/doomscroll.mp4"

@@ -72,6 +72,11 @@ enum FeedMarkdown {
         default: return title
         }
         if opening == title { return "" }
+        // feed-decision clips generated titles to 95 UTF-16 units plus an ellipsis.
+        if title.utf16.count == 96, title.hasSuffix("…") {
+            let line = opening.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            if line.utf16.count > 96, line.hasPrefix(title.dropLast()) { return "" }
+        }
         return inline(opening).characters.elementsEqual(inline(title).characters) ? "" : title
     }
 

@@ -307,14 +307,14 @@ PY
     ;;
   install|uninstall|status)
     exec python3 - "$SUB" "$HERE" "$REAL_HOME" "$@" <<'PY'
-import glob, json, os, shlex, shutil, sys
+import glob, json, os, shlex, shutil, subprocess, sys
 
 sub = sys.argv[1]
 here = sys.argv[2]
 home = sys.argv[3] or os.path.expanduser("~")
 args = sys.argv[4:]
 as_json = "--json" in args
-targets = [a for a in args if not a.startswith("-")] or ["agy", "claude", "codex", "pi", "opencode"]
+targets = [a for a in args if not a.startswith("-")] or ["agy", "claude", "codex", "pi", "opencode", "amp"]
 
 local_bin = os.path.join(home, ".local", "bin")
 gate_bin = os.path.join(local_bin, "reflex-gate")
@@ -451,8 +451,12 @@ def is_codex_entry(group):
         return False
     return any(isinstance(h, dict) and "reflex-gate codex" in str(h.get("command", "")) for h in hooks)
 
+amp_plugin = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "amp/plugins/reflex.ts")
+amp_adapter = os.path.join(here, "amp.py")
+
 def check_status():
     res = {"agy": False, "claude": False, "pi": False, "opencode": False, "codex": "tui"}
+    res["amp"] = os.path.isfile(amp_plugin)
     agy_f = agy_hook_files()[0]
     d = read_json(agy_f)
     res["agy"] = isinstance(d, dict) and "reflex-gate" in d
@@ -484,7 +488,7 @@ if sub == "status":
     if as_json:
         print(json.dumps(st))
     else:
-        for k in ("agy", "claude", "pi", "opencode", "codex"):
+        for k in ("agy", "claude", "pi", "opencode", "amp", "codex"):
             v = st[k]
             label = "installed" if v is True else ("not installed" if v is False else str(v))
             print(f"{k}: {label}")
@@ -492,6 +496,8 @@ if sub == "status":
 
 if sub == "install":
     ensure_gate_bin()
+    if "amp" in targets and os.path.isfile(amp_adapter) and find_integration("amp/reflex.ts"):
+        subprocess.run([sys.executable, amp_adapter, "install"], stdout=subprocess.DEVNULL, check=True)
     if "agy" in targets:
         entry = {
             "enabled": True,
@@ -587,6 +593,11 @@ if sub == "install":
     sys.exit(0)
 
 if sub == "uninstall":
+    if "amp" in targets and os.path.isfile(amp_plugin):
+        with open(amp_plugin) as f:
+            ours = f.readline().startswith("// Amp system plugin. Only track")
+        if ours:
+            os.unlink(amp_plugin)
     if "agy" in targets:
         for p in agy_hook_files():
             if not os.path.isfile(p):
@@ -867,7 +878,7 @@ elif harness == "claude":
         "sandboxed": False,
         "preOnly": pre_only,
     }
-elif harness == "codex":
+elif harness in ("codex", "amp"):
     name = str(data.get("tool_name") or "")
     if not name or name in ("request_user_input", "AskUserQuestion"):
         sys.exit(0)
@@ -877,7 +888,7 @@ elif harness == "codex":
         sys.exit(0)
     hook_event = data.get("hook_event_name") or "PermissionRequest"
     req = {
-        "harness": "codex",
+        "harness": harness,
         "hookEvent": hook_event,
         "pane": pane,
         "profile": profile,
@@ -1059,7 +1070,7 @@ if harness == "agy":
     if reason:
         out["reason"] = reason
     sys.stdout.write(json.dumps(out) + "\n")
-elif harness == "codex":
+elif harness in ("codex", "amp"):
     if hook_event != "PermissionRequest":
         sys.exit(0)
     dec_obj = {"behavior": decision}

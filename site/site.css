@@ -560,93 +560,51 @@ h2 { font-size: clamp(32px, 4.7vw, 54px); letter-spacing: -0.04em; line-height: 
   align-items: stretch;
 }
 @media (max-width: 900px) { .voxl-top { grid-template-columns: 1fr; } }
-.voxl-screen {
-  border-radius: 18px;
-  background: #0b0d12;
-  border: 1px solid var(--line);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.voxl-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  background: #14161d;
-  border-bottom: 1px solid var(--hair);
-  font-size: 12px;
-}
-.voxl-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ink2);
-  font-weight: 500;
-}
-.voxl-tool.on { background: rgba(64, 209, 135, 0.16); color: var(--green); border: 1px solid rgba(64, 209, 135, 0.35); }
-.voxl-tool.cam { background: rgba(92, 140, 255, 0.16); color: #9eb9ff; border: 1px solid rgba(92, 140, 255, 0.35); }
-.voxl-body {
-  padding: 18px;
+.voxl-preview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 170px;
-  gap: 14px;
-  align-items: stretch;
-  flex: 1;
+  min-width: 0;
+  align-items: center;
+  padding: 12px 2px;
+  background: radial-gradient(ellipse, rgba(65, 154, 215, 0.18), transparent 72%);
 }
-@media (max-width: 620px) { .voxl-body { grid-template-columns: 1fr; } }
-.meet-mock {
-  border-radius: 13px;
-  background: #12151f;
-  border: 1px solid var(--hair);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.voxl-phone {
+  position: relative;
+  padding: 1.35%;
+  border-radius: 7.8% / 16.4%;
+  background: linear-gradient(167deg, #9b9fa4, #41434a 12%, #bec1c5 36%, #56585f 55%, #b2b6b9 87%, #38393c);
+  box-shadow: inset 0 0 0 1px #ffffff52, 0 18px 36px -12px #020510ac;
+  isolation: isolate;
 }
-.meet-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
-.device-io {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #0a0c11;
-  border: 1px solid var(--hair);
-  font: 12px/1.45 var(--mono);
+.voxl-phone::before {
+  content: "";
+  position: absolute;
+  inset: .65% .32%;
+  border-radius: 7.55% / 16%;
+  background: #060608;
+  box-shadow: inset 0 0 0 1px #24252a;
+  z-index: -1;
 }
-.io-line { display: flex; justify-content: space-between; gap: 10px; }
-.io-line span:first-child { color: var(--ink3); }
-.io-line span:last-child { color: var(--ink); text-align: right; }
-.io-line .live { color: var(--green); }
-.io-line .cam-hl { color: #9eb9ff; }
-.phone-pip {
-  border-radius: 18px;
-  background: #14151b;
-  border: 2px solid #292b34;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
+.voxl-phone img { display: block; width: 100%; height: auto; border-radius: 6.7% / 14.55%; }
+.voxl-phone::after {
+  content: "";
+  position: absolute;
+  width: 24%;
+  height: 1.05%;
+  bottom: 4.2%;
+  left: 38%;
+  border-radius: 100px;
+  background: #fff;
+  box-shadow: 0 0 2px #0005;
 }
-.phone-pip .notch { width: 46px; height: 8px; border-radius: 99px; background: #07080a; margin: 0 auto 2px; }
-.phone-pip .pip-label { font-weight: 600; text-align: center; }
-.phone-pip .pip-stream {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-radius: 10px;
-  background: #0b0c10;
-  border: 1px solid var(--hair);
-  font: 11px var(--mono);
-  color: var(--ink2);
+.voxl-island {
+  position: absolute;
+  left: 2.6%;
+  top: 35%;
+  width: 4.1%;
+  height: 30%;
+  border-radius: 100px;
+  background: radial-gradient(circle at 50% 84%, #29354d 0%, #14182e 4%, #070711 7%, #020204 9%);
+  box-shadow: 0 0 0 1px #17171c;
 }
 .voxl-aside {
   border-radius: 18px;
@@ -884,16 +842,6 @@ h2 { font-size: clamp(32px, 4.7vw, 54px); letter-spacing: -0.04em; line-height: 
     border-color: rgba(14, 126, 143, 0.24);
     box-shadow: 0 24px 64px rgba(15, 18, 30, 0.09);
   }
-  .voxl-screen { color: #ededef; }
-  .voxl-screen .voxl-tool { color: rgba(237, 237, 239, 0.72); }
-  .voxl-screen .voxl-tool.on { color: #40d187; }
-  .voxl-screen .voxl-tool.cam { color: #9eb9ff; }
-  .voxl-screen .pill.green { background: rgba(64, 209, 135, 0.14); color: #40d187; }
-  .voxl-screen .pill.dim { background: rgba(255, 255, 255, 0.08); color: rgba(237, 237, 239, 0.68); }
-  .voxl-screen .io-line span:first-child { color: rgba(237, 237, 239, 0.45); }
-  .voxl-screen .io-line span:last-child { color: #ededef; }
-  .voxl-screen .io-line .live { color: #40d187; }
-  .voxl-screen .phone-pip .pip-stream { color: rgba(237, 237, 239, 0.7); }
   .voxl-aside, .voxl-card { background: #f8f8fb; }
 
   .step::before { color: rgba(16, 16, 22, 0.07); }

@@ -42,9 +42,9 @@ enum Profiles {
     }
 
     /// Harnesses that don't require a Reflex profile: still offered bare
-    /// ("pi", "pi-fabric", "opencode") even when other harnesses have profiles, unless they
+    /// ("pi", "pi-fabric", "opencode", "amp") even when other harnesses have profiles, unless they
     /// have signed-in profiles of their own.
-    static let bareAllowed = ["pi", "pi-fabric", "opencode"]
+    static let bareAllowed = ["pi", "pi-fabric", "opencode", "amp"]
 
     /// What new sessions can start with: this Mac's profiles, in Reflex's
     /// harness order, only those signed in where that is known (`signedIn`).

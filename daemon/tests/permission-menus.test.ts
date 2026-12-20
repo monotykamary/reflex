@@ -147,3 +147,36 @@ Tab to amend · Esc to cancel`
   }
   expect(parse(clipped).oneTimeYesKey).toBeUndefined()
 })
+
+test('Amp active approval stays manual even with queued tools and older numbered choices', () => {
+  const screen = `› 1. Yes
+  2. No
+╭─ Approval Required ────────────────────────────────────────╮
+│ Bash:                                                     │
+│   pwd                                                     │
+│   Working directory: /tmp                                 │
+│ Matches user permissions rule 1: ask shell_command         │
+│ ‣ Allow Once                                              │
+│   Reject with feedback                                    │
+│   Allow All for This Session                               │
+│   Allow All for Every Session                              │
+╰────────────── ↑/↓/j/k move · Enter select · Esc cancel ─╯
+ Up next (1)
+ 2. Approval Required  Bash: another command
+╭─────────────────────────────────────────── opus 5.5 ─╮
+│                                                      │
+╰ ≈ Running Tools ───── permissions: on (deprecated) ─╯`
+  for (const current of [screen, screen.replace('‣ Allow Once', '  Allow Once')
+    .replace('  Allow All for Every', '‣ Allow All for Every').replace('≈', '∼')]) {
+    expect(focusedPermission('amp', current)).toBe(true)
+    expect(options(current, 't1')).toEqual([])
+    const analysis = parse(current)
+    expect(analysis).toMatchObject({isPermissionPrompt: true, tool: 'permission', truncated: true})
+    expect(analysis.command).toContain('pwd')
+    expect(analysis.command).not.toContain('another command')
+    expect(analysis.oneTimeYesPress).toBeUndefined()
+  }
+  for (const stale of [screen + '\n› Ready', screen.replace('Running Tools', 'Streaming'),
+    screen.replace('‣', ' '), screen.replace('Esc cancel', 'Esc back')])
+    expect(focusedPermission('amp', stale)).toBe(false)
+})
