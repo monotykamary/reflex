@@ -157,6 +157,25 @@ try {
   await page.goto('https://reflex.test/')
   const tab = (name) => page.locator('#tabbar [data-tab="' + name + '"]')
   await page.waitForSelector('.agent-row .working i')
+  async function checkSearchSpacing() {
+    const gaps = await page.evaluate(() => {
+      const rect = el => el.getBoundingClientRect()
+      const row = rect(document.querySelector('.search-row'))
+      const header = document.querySelector('.top')
+      const above = Math.max(...Array.from(header.children, el => rect(el).bottom))
+      const below = document.querySelector('#agentFilters .pill') || document.querySelector('#agentsBody .label')
+      return [row.top - above, rect(below).top - row.bottom]
+    })
+    assert.deepEqual(gaps, [16, 16])
+  }
+  await checkSearchSpacing()
+  state.agents.push({...state.agents[0], pane: 'other', kind: 'claude'})
+  stateSocket.send(JSON.stringify(state))
+  await page.waitForSelector('#agentFilters .pill')
+  await checkSearchSpacing()
+  state.agents.pop()
+  stateSocket.send(JSON.stringify(state))
+  await page.waitForSelector('#agentFilters .pill', {state: 'hidden'})
   await page.evaluate(() => {
     window.spinner = document.querySelector('.agent-row .working i')
   })

@@ -84,7 +84,7 @@ test('GateRuntime honors opt-in default, live config, away hard-reject, veto, an
     const afterApproveAt = Date.now()
     expect(r2.decision).toBe('allow')
     expect(r2.verdict).toBe('approve')
-    expect(receipts.length).toBe(1)
+    expect(receipts).toEqual(['decision approved · swift test'])
 
     // statusJson must serialize recent[i].at as full epoch ms (not 32-bit truncated).
     const status = JSON.parse(rt.statusJson())

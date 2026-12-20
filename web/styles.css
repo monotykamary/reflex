@@ -492,11 +492,16 @@ button:disabled {
   filter: invert(1);
 }
 
+/* Keep 16px around search. The header contributes 10px and the filters 6px. */
+#agentsNeeds:empty + .search-panel {
+  margin-top: 6px;
+}
+
 .search-panel {
-  margin-top: 8px;
+  margin-top: 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
 }
@@ -518,6 +523,9 @@ button:disabled {
 }
 
 .search-row input {
+  appearance: none;
+  padding-block: 0;
+  margin: 0;
   flex: 1;
   min-width: 0;
   border: 0;

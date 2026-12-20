@@ -1622,7 +1622,7 @@ export class GateRuntime {
           this.host.republish?.()
         }
         if (emitReceipt) {
-          this.host.postReceipt(`jev approved · ${clip(command || a.kind, 48)}`, ok, reason)
+          this.host.postReceipt(`decision approved · ${clip(command || a.kind, 48)}`, ok, reason)
         }
       })
     }
@@ -1814,7 +1814,7 @@ export class GateRuntime {
       return
     }
     if (ev.verdict === 'approve' && source === 'hook') {
-      const prefix = overrodeAutoBlock ? 'jev overrode auto-block' : 'jev approved'
+      const prefix = overrodeAutoBlock ? 'jev overrode auto-block' : 'decision approved'
       this.host.postReceipt(`${prefix} · ${clip(ev.command, 48)}`, true, ev.reason)
     } else if (ev.verdict === 'defer' || ev.verdict === 'reject_hard') {
       const title = ev.verdict === 'defer' ? 'deferred while away' : 'blocked while away'
