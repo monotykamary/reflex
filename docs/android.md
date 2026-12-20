@@ -30,6 +30,12 @@ On the Mac, machine streams and Android mirrors open in their own windows by def
 
 Android 1.1.7 remembers the audio and control switches separately for each Mac after you approve capture. Both start off for a new Mac. You can change them before each share. Android still asks for screen capture permission, and Reflex confirms remote control separately.
 
+## Watch HDR feed videos
+
+With Android 1.1.11 and Reflex 0.1.299 or later, tap the fullscreen button on a feed video to open the native Android player. Use **Mute** or **Unmute** for sound and Android Back to return to the same position in the feed. If native playback fails, tap fullscreen again to try the browser player.
+
+The feed sends the original file. Inline playback uses the browser, and native fullscreen uses Media3 on a SurfaceView. An **HDR source** label means the browser detected PQ or HLG in a decoded frame. Browsers that do not expose this information can still play HDR. Actual brightness and color depend on the phone, decoder, display and display settings. Android may tone-map to SDR. Reflex does not create a separate SDR copy.
+
 ## View a machine in fullscreen
 
 Open Desktops and start a Mac or Linux desktop stream. Tap **Toggle fullscreen** in the streaming controls. Swipe from a screen edge to reveal the system controls. Use Android Back to return to the same stream without disconnecting.

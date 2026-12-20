@@ -9,7 +9,35 @@ import {sheet} from './Settings'
 import {keyboard} from './CodeKeys'
 import type {Options, Scale} from './keyboard/controller'
 
-// The Android shell transfers a one-way control channel to the paired document.
+// The Android shell transfers separate control and video channels to the paired document.
+type VideoResult = {failed?: boolean; ms: number; muted: boolean; playing: boolean}
+let videoPort: MessagePort | undefined
+let finishVideo: ((result: VideoResult) => void) | undefined
+window.addEventListener('message', (event) => {
+  if (event.source != null || event.data !== 'reflex-feed-video' || !event.ports[0]) return
+  videoPort?.close()
+  videoPort = event.ports[0]
+  videoPort.onmessage = ({data}) => {
+    const done = finishVideo
+    finishVideo = undefined
+    done?.(JSON.parse(data))
+  }
+})
+
+function nativeVideo(video: HTMLVideoElement, done: (result: VideoResult) => void) {
+  if (!videoPort || finishVideo || !navigator.userActivation?.isActive) return false
+  const url = new URL(video.currentSrc || video.src, location.href)
+  if (url.origin !== location.origin || url.pathname !== '/api/media') return false
+  // The native player authenticates with the paired origin's cookie. Never
+  // forward the URL, which can contain a bearer token.
+  videoPort.postMessage(JSON.stringify({
+    path: url.searchParams.get('path'), machine: url.searchParams.get('machine') || '',
+    ms: Math.round(video.currentTime * 1000), playing: !video.paused, muted: video.muted,
+  }))
+  finishVideo = done
+  return true
+}
+
 // No key values or terminal input cross this channel.
 let keyFeedback: MessagePort | undefined
 window.addEventListener('message', (event) => {
@@ -19,6 +47,7 @@ window.addEventListener('message', (event) => {
 })
 
 const ui = {
+  nativeVideo,
   commentTime,
   toast: notification.set,
   stopAndroidAlerts: () => keyFeedback?.postMessage('stop-alerts'),

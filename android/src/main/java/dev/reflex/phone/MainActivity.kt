@@ -23,12 +23,14 @@ import java.util.concurrent.TimeUnit
 import java.security.SecureRandom
 
 @Suppress("DEPRECATION")
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val origin get() = prefs.getString("origin", null)
     private var keyFeedback: WebMessagePort? = null
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
+    private val feedPlayer by lazy { FeedPlayer(fullscreen) }
     private lateinit var fullscreen: DesktopFullscreen
     private val tasks = Executors.newSingleThreadExecutor()
     private val client = OkHttpClient.Builder().callTimeout(15,TimeUnit.SECONDS)
@@ -89,6 +91,7 @@ class MainActivity : Activity() {
         }
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                feedPlayer.disconnect()
                 closeKeyFeedback()
             }
             override fun onPageFinished(view: WebView, url: String) {
@@ -96,6 +99,7 @@ class MainActivity : Activity() {
                 CookieManager.getInstance().flush()
                 view.evaluateJavascript(phoneSettings, null)
                 connectKeyFeedback(view)
+                origin?.let { feedPlayer.connect(view, it) }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && !isFinishing && !isDestroyed) {
@@ -582,8 +586,9 @@ class MainActivity : Activity() {
         if (hasFocus && ::fullscreen.isInitialized) fullscreen.restoreImmersive()
     }
     override fun onResume() { super.onResume(); refresh.run() }
-    override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    override fun onPause() { feedPlayer.pause(); handler.removeCallbacks(refresh); super.onPause() }
     override fun onDestroy() {
+        feedPlayer.disconnect()
         fullscreen.exit()
         tasks.shutdownNow()
         client.dispatcher.cancelAll()

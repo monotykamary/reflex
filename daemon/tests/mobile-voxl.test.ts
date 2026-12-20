@@ -4764,7 +4764,9 @@ describe('web client runtime boot smoke tests', () => {
     const storage = new Map<string, string>([['reflex.token', 'tok-close-123']])
     const docListeners: Record<string, Array<(e: any) => void>> = {}
     const posted: Array<{path: string; body: any}> = []
-    let agents = [
+    let push!: (rows: typeof agents) => void
+    let now = 0
+    const agents = [
       {pane: 't1', kind: 'claude', profile: 'tom', title: 'Fix bug', cwd: '/repo/reflex', status: 'working'},
       {pane: 'mini/t2', kind: 'agy', profile: 'mono', title: 'Review', cwd: '/repo/app', status: 'done'},
     ]
@@ -4794,7 +4796,7 @@ describe('web client runtime boot smoke tests', () => {
       setInterval: () => 1,
       clearInterval() {},
       requestAnimationFrame: () => 1,
-      performance: {now: () => 0},
+      performance: {now: () => now},
       location: {protocol: 'https:', hostname: 'mac.ts.net', origin: 'https://mac.ts.net', pathname: '/', search: '', hash: '', href: 'https://mac.ts.net/'},
       history: {replaceState() {}, pushState() {}},
       navigator: {platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Android)', clipboard: {}},
@@ -4809,7 +4811,8 @@ describe('web client runtime boot smoke tests', () => {
           const parsed = init.body ? JSON.parse(init.body) : {}
           posted.push({path, body: parsed})
           if (path === '/api/close') {
-            agents = agents.filter((a) => a.pane !== parsed.pane)
+            if (parsed.pane === 't3') return {status: 200, ok: true, json: async () => ({ok: false, error: 'busy'})}
+            // The immediate HTTP refresh still lists the closed pane.
             return {status: 200, ok: true, json: async () => ({ok: true, detail: 'closed'})}
           }
         }
@@ -4823,7 +4826,9 @@ describe('web client runtime boot smoke tests', () => {
         }
       },
       WebSocket: class {
-        addEventListener() {}
+        addEventListener(type: string, fn: (event: any) => void) {
+          if (type === 'message') push = rows => fn({data: JSON.stringify({agents: rows, inbox: [], pending: [], receipts: []})})
+        }
         close() {}
       },
       document: {
@@ -4882,6 +4887,11 @@ describe('web client runtime boot smoke tests', () => {
     expect(els.get('shell')!.innerHTML).not.toContain('data-close-pane="t1"')
     expect(els.get('shell')!.innerHTML).toContain('data-close-pane="mini/t2"')
 
+    // A clean push followed by an older one must not resurrect t1.
+    push(agents.slice(1))
+    push(agents)
+    expect(els.get('shell')!.innerHTML).not.toContain('data-close-pane="t1"')
+
     // Also test closing from inside an open session via #sCloseSession (two-step)
     const openRowStub = {
       dataset: {open: 'mini/t2'},
@@ -4919,6 +4929,22 @@ describe('web client runtime boot smoke tests', () => {
       {path: '/api/close', body: {pane: 'mini/t2'}},
     ])
     expect(els.get('session')!.classList.contains('on')).toBe(false)
+    push(agents)
+    expect(els.get('shell')!.innerHTML).not.toContain('data-close-pane="mini/t2"')
+    // A failed close must restore only its own row while both successes are hidden.
+    agents.push({...agents[0]!, pane: 't3'})
+    push(agents)
+    closeBtnStub.dataset.closePane = 't3'
+    for (let tap = 0; tap < 2; tap++) {
+      for (const fn of docListeners.click ?? []) await fn({target: closeBtnStub, stopPropagation() {}})
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(posted.some(p => p.path === '/api/close' && p.body.pane === 't3')).toBe(true)
+    expect(els.get('shell')!.innerHTML).toContain('data-close-pane="t3"')
+    expect(els.get('shell')!.innerHTML).not.toContain('data-close-pane="t1"')
+    now = 15_000
+    push(agents)
+    expect(els.get('shell')!.innerHTML).toContain('data-close-pane="t1"')
   })
 
   test('web Desktops tab defaults Stream and Watch to direct top-level tabs without embedded viewer chrome', () => {

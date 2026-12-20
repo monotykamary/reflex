@@ -1,4 +1,4 @@
-import {memo, useRef} from 'react'
+import {memo, useRef, useState} from 'react'
 import {AudioOrb} from './AudioOrb'
 
 export interface Slide {
@@ -35,6 +35,34 @@ function Audio({slide}: {slide: Slide}) {
   )
 }
 
+// A decoded frame reports its transfer function, not the final panel output.
+// Leave playback untouched when WebCodecs or the color metadata is absent.
+function Video({src, muted, loop}: {src: string; muted: boolean; loop: boolean}) {
+  const [hdr, setHdr] = useState('')
+  const inspected = useRef(false)
+  function inspect(video: HTMLVideoElement) {
+    if (inspected.current || typeof VideoFrame === 'undefined') return
+    inspected.current = true
+    let frame: VideoFrame | undefined
+    try {
+      frame = new VideoFrame(video)
+      const transfer = frame.colorSpace.transfer as string | null
+      if (transfer === 'pq' || transfer === 'hlg') setHdr(transfer.toUpperCase())
+    } catch {
+      // Some browsers allow playback but restrict frame access.
+    } finally {
+      frame?.close()
+    }
+  }
+  return (
+    <>
+      <video className="feed-video" playsInline loop={loop} muted={muted} preload="metadata"
+        src={src} onPlaying={event => inspect(event.currentTarget)} />
+      {hdr && <span className="feed-hdr">HDR source · {hdr}</span>}
+    </>
+  )
+}
+
 export const ReelMedia = memo(function ReelMedia({postId, media}: {postId: string; media: MediaState}) {
   const {slides, selected, muted} = media
   if (!slides.length) return <div className={'reel-backdrop kind-' + media.backdrop} aria-hidden="true" />
@@ -52,14 +80,7 @@ export const ReelMedia = memo(function ReelMedia({postId, media}: {postId: strin
             data-slide-src={slide.src}
           >
             {slide.kind === 'video' ? (
-              <video
-                className="feed-video"
-                playsInline
-                loop={slides.length === 1}
-                muted={muted}
-                preload="metadata"
-                src={slide.src}
-              />
+              <Video key={slide.src} src={slide.src} muted={muted} loop={slides.length === 1} />
             ) : slide.kind === 'audio' ? (
               <Audio slide={slide} />
             ) : (

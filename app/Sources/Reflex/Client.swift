@@ -412,14 +412,22 @@ final class Store: ObservableObject {
     /// Sessions currently waking a sandbox or starting up, shown optimistically
     /// until their real agent pane appears (or their dispatch settles/fails).
     @Published private(set) var starting: [StartingSession] = []
+    private var lastAppliedPoll = ContinuousClock.now
     private var stoppedAt = Date.distantPast
     /// Resumed or dismissed: gone at once, not back while the core still lists it.
     private var leaving: Set<String> = []
     /// Panes being closed (or confirmed ended by herdr-core): gone at once from
-    /// lists, windows and MissingHold until the daemon poll drops them.
-    private struct ClosingEntry {
-        var at: Date
-        var confirmed: Bool
+    /// lists, windows and MissingHold through stale daemon snapshots.
+    private final class ClosingEntry {
+        var phase = SessionClose.pending
+        var confirmedAt: ContinuousClock.Instant?
+
+        func advance(_ event: SessionClose.Event) -> Bool {
+            guard let next = phase.next(event) else { return false }
+            if next == .confirmed && confirmedAt == nil { confirmedAt = .now }
+            phase = next
+            return true
+        }
     }
     private var closing: [String: ClosingEntry] = [:]
     /// Published for SteadyRows so intentionally closed rows leave immediately
@@ -465,14 +473,17 @@ final class Store: ObservableObject {
 
     func refresh() async {
         do {
+            let started = ContinuousClock.now
             var next = try await Client.local.state()
+            guard started >= lastAppliedPoll else { return }
+            lastAppliedPoll = started
             let now = Date()
-            // Expire closing entries once confirmed and absent from the daemon's
-            // list (or past the safety cap).
+            // A missing row can precede a stale snapshot. Keep the full 15s
+            // grace period, counting only polls started after confirmation.
             let rawPanes = Set(next.agents.map(\.pane))
             for (pane, entry) in closing {
-                let stale = now.timeIntervalSince(entry.at) > (entry.confirmed ? 15 : 30)
-                if (entry.confirmed && !rawPanes.contains(pane)) || stale {
+                let expired = entry.confirmedAt.map { $0.duration(to: started) >= .seconds(15) } ?? false
+                if !entry.advance(expired ? .expired : rawPanes.contains(pane) ? .present : .absent) {
                     closing[pane] = nil
                     closingPanes.remove(pane)
                 }
@@ -804,7 +815,9 @@ final class Store: ObservableObject {
     /// terminal window immediately, close it in the background, and roll back
     /// only if the close fails while the terminal still exists.
     func close(_ pane: String) {
-        closing[pane] = ClosingEntry(at: Date(), confirmed: false)
+        guard closing[pane] == nil else { return }
+        let entry = ClosingEntry()
+        closing[pane] = entry
         closingPanes.insert(pane)
         leaving.insert(pane)
         missing.forget(pane)
@@ -813,9 +826,8 @@ final class Store: ObservableObject {
         AppDelegate.current?.closedSession(pane)
         Task {
             let ok = await Client.local.close(pane)
-            if ok {
-                if closing[pane] != nil { closing[pane]?.confirmed = true }
-            } else {
+            guard closing[pane] === entry else { return }
+            if !entry.advance(ok ? .success : .failure) {
                 closing[pane] = nil
                 closingPanes.remove(pane)
                 leaving.remove(pane)
@@ -827,12 +839,10 @@ final class Store: ObservableObject {
     /// herdr-core confirmed this terminal ended (killed, exited, not_found, or
     /// returned to a plain shell): drop it from MissingHold and the UI now.
     func terminalEnded(_ pane: String) {
-        if closing[pane] == nil {
-            closing[pane] = ClosingEntry(at: Date(), confirmed: true)
-            closingPanes.insert(pane)
-        } else {
-            closing[pane]?.confirmed = true
-        }
+        let entry = closing[pane] ?? ClosingEntry()
+        _ = entry.advance(.success)
+        closing[pane] = entry
+        closingPanes.insert(pane)
         missing.forget(pane)
         BoatLifetime.shared.forget(pane)
         removePaneLocally(pane)

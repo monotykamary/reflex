@@ -1,0 +1,98 @@
+package dev.reflex.phone
+
+import android.net.Uri
+import android.view.Gravity
+import android.webkit.CookieManager
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebView
+import android.widget.FrameLayout
+import android.widget.ToggleButton
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+
+/** PlayerView's default SurfaceView lets Android render HDR or tone-map for SDR.
+ * Only the paired page gets this port. It supplies a feed path, never a URL,
+ * credentials, headers or a playlist. Never forward the cookie on redirects. */
+@androidx.media3.common.util.UnstableApi
+internal class FeedPlayer(private val fullscreen: DesktopFullscreen) {
+    private var channel: WebMessagePort? = null
+    private var player: ExoPlayer? = null
+    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+
+    fun disconnect() {
+        channel?.close()
+        channel = null
+        if (player != null) fullscreen.exit()
+    }
+
+    fun pause() { player?.pause() }
+
+    fun connect(web: WebView, origin: String) {
+        disconnect()
+        val ports = web.createWebMessageChannel()
+        val receiver = ports[0]
+        channel = receiver
+        receiver.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (channel !== receiver) return
+                fun reply(result: JSONObject) {
+                    if (channel === receiver) receiver.postMessage(WebMessage(result.toString()))
+                }
+                val error = JSONObject().put("failed", true)
+                val request = runCatching { JSONObject(message.data ?: "") }.getOrNull()
+                val page = Uri.parse(web.url ?: "")
+                if (request == null || player != null || !web.hasWindowFocus() || !web.isShown ||
+                    "${page.scheme}://${page.authority}" != origin) return reply(error)
+                val uri = Uri.parse("$origin/api/media").buildUpon()
+                    .appendQueryParameter("path", request.optString("path"))
+                    .appendQueryParameter("machine", request.optString("machine")).build()
+                val cookie = CookieManager.getInstance().getCookie(uri.toString()) ?: return reply(error)
+                val data = OkHttpDataSource.Factory(client).setDefaultRequestProperties(mapOf("Cookie" to cookie))
+                val source = ProgressiveMediaSource.Factory(data).createMediaSource(MediaItem.fromUri(uri))
+                val view = PlayerView(web.context)
+                val active = ExoPlayer.Builder(web.context).build()
+                player = active
+                view.player = active
+                active.volume = if (request.optBoolean("muted", true)) 0f else 1f
+                val sound = ToggleButton(web.context).apply {
+                    textOn = "Mute"
+                    textOff = "Unmute"
+                    isChecked = active.volume > 0
+                    setOnCheckedChangeListener { _, on -> active.volume = if (on) 1f else 0f }
+                }
+                view.addView(sound, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+                var failed = false
+                active.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (player !== active) return
+                        failed = true
+                        fullscreen.exit()
+                    }
+                })
+                fullscreen.enter(view) {
+                    val result = JSONObject().put("ms", active.currentPosition)
+                        .put("playing", active.playWhenReady && active.playbackState != Player.STATE_ENDED)
+                        .put("muted", active.volume == 0f)
+                    view.player = null
+                    active.release()
+                    player = null
+                    reply(if (failed) error else result)
+                }
+                if (player !== active) return
+                active.setMediaSource(source)
+                active.seekTo(request.optLong("ms").coerceAtLeast(0))
+                active.playWhenReady = request.optBoolean("playing")
+                active.prepare()
+            }
+        })
+        web.postWebMessage(WebMessage("reflex-feed-video", arrayOf(ports[1])), Uri.parse(origin))
+    }
+}

@@ -1026,7 +1026,7 @@ button:disabled {
   left: 0;
   right: 0;
   bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
-  padding: 8px 12px 10px;
+  padding: 9px 12px 10px; /* Include the 1px top border in the 10px gap. */
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -1371,6 +1371,10 @@ button:disabled {
 .toast-bar {
   max-width: 748px;
   margin: 0 auto 8px;
+}
+
+.toast-bar:empty {
+  margin-bottom: 0;
 }
 
 .toast {
@@ -3134,8 +3138,25 @@ html.feed-mode #feedTop {
   object-position: center top;
 }
 
-.feed-img {
+.feed-img,
+.feed-video {
   dynamic-range-limit: no-limit;
+}
+
+.feed-hdr {
+  position: absolute;
+  top: calc(var(--header-top) + 68px);
+  left: var(--control-inset);
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: white;
+  background: rgba(0, 0, 0, .72);
+  font: 600 11px var(--sans);
+  pointer-events: none;
+}
+.hud-hidden .feed-hdr,
+.comments-open .feed-hdr {
+  display: none;
 }
 
 .feed-slide:not(:only-child) .feed-img,
@@ -5565,3 +5586,101 @@ button.reel-opt:hover {
   font: inherit;
 }
 .agent-link .t2 { display: block; }
+
+/* Short landscape screens need width for the discussion, not a taller stack
+   of buttons over the video. Keep the same reel and player across rotation. */
+@media (orientation: landscape) and (min-width: 568px) and (max-height: 740px) {
+  :root.feed-mode .feed-desk-wrap {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  :root.feed-mode .feed-desk-wrap .feed-stage {
+    --discussion: clamp(260px, 42%, 380px);
+    --control-inset: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  .feed-stage:not(.hud-hidden, .is-empty) .reel-header {
+    right: var(--discussion);
+    padding-bottom: 0;
+  }
+  .feed-stage .reel-top-btn,
+  .feed-stage .reel-mtool,
+  .feed-stage .reel-rbtn,
+  .feed-stage .reel-reply-attach,
+  .feed-stage .reel-reply-send,
+  .feed-stage .reel-sheet-close,
+  .feed-desk-nav .feed-nav-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .feed-stage .reel-player-slot:not(:has([hidden])) { width: 44px; }
+  .feed-stage .reel-top-left { gap: 4px; }
+  .feed-stage .reel-new { min-width: 0; padding-inline: 6px; }
+
+  .feed-stage:not(.hud-hidden) .reel.has-media .reel-media {
+    left: 0;
+    transform: none;
+    top: 0;
+    width: calc(100% - var(--discussion));
+    height: 100%;
+    border-radius: 0;
+  }
+  .feed-stage:not(.hud-hidden) .has-media:not(.comments-open) .feed-carousel {
+    padding-block: calc(var(--header-top) + 64px) calc(24px + env(safe-area-inset-bottom));
+  }
+  .feed-stage .portrait-fill { object-fit: contain; object-position: center; }
+  .feed-stage:not(.hud-hidden) .reel-vbar {
+    right: calc(var(--discussion) + var(--control-inset));
+    height: 32px;
+    padding-bottom: 10px;
+  }
+  .feed-stage .reel.has-media .reel-overlay {
+    inset: 0 0 0 auto;
+    width: var(--discussion);
+    max-height: none;
+    padding: calc(12px + var(--header-top)) 12px calc(10px + env(safe-area-inset-bottom));
+    background: #131318;
+  }
+  .feed-stage .reel.adaptive.has-media .reel-overlay { background: var(--bg); }
+  .reel.has-media .reel-details {
+    flex: 1;
+    margin-right: 0;
+    overscroll-behavior: contain;
+  }
+  .reel.has-media .reel-composer > .reel-rail {
+    position: static;
+    flex-direction: row;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+  .reel.has-media .reel-mtools-cap {
+    flex-direction: row;
+    margin: 0 auto 0 0;
+    padding: 0;
+  }
+  .reel.has-media .reel-rlabel { display: none; }
+  .reel.has-media .reel-rbtn { justify-content: center; }
+  .reel.has-media .reel-attach-tray { margin-right: 0; }
+  .reel.has-media .reel-comments-sheet {
+    left: auto;
+    width: var(--discussion);
+    height: 100%;
+    padding-top: var(--header-top);
+    border-radius: 0;
+  }
+  .reel.has-media .reel-sheet-mute {
+    top: calc(var(--header-top) + 18px);
+    right: calc(var(--discussion) + 12px);
+    width: 44px;
+    height: 44px;
+  }
+  .feed-stage.comments-open .reel-header { visibility: hidden; }
+}
+
+/* On landscape phones the in-feed Back button replaces the desktop tab bar. */
+@media (orientation: landscape) and (min-width: 568px) and (max-height: 500px) {
+  :root[data-posture].feed-mode #feedTop, html.feed-mode #feedTop { display: none; }
+  :root.feed-mode .feed-stage .reel-back-btn { display: grid; }
+  :root.feed-mode .feed-desk-wrap { padding-block: 0; }
+  :root.feed-mode .feed-desk-wrap .feed-stage { --header-top: env(safe-area-inset-top); border-radius: 0; }
+}

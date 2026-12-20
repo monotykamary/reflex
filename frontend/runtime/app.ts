@@ -341,6 +341,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   const playback = new FeedPlayback((media) => {
     if (!feedMounted || !authed || activeTab !== 'feed' || openPane || media.isConnected === false) return false
+    if (feedFullscreen?.native) return false
     const fullscreen = feedFullscreen?.vid || getNativeFullscreenVideo()
     if (fullscreen) return fullscreen === media
     if (document.hidden) return false
@@ -501,7 +502,18 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let armedCloseTimer = null
   let armedMenuClose = false
   let armedMenuCloseTimer = null
-  const closingPanes = new Set()
+  const closingPanes = new Map<string, {phase: keyof typeof sessionClose.success; until: number}>()
+
+  function advanceClose(pane: string, event: keyof typeof sessionClose) {
+    const entry = closingPanes.get(pane)
+    if (!entry) return
+    const phase = sessionClose[event][entry.phase]
+    if (!phase) closingPanes.delete(pane)
+    else {
+      if (phase === 'confirmed' && entry.phase === 'pending') entry.until = performance.now() + 15_000
+      entry.phase = phase
+    }
+  }
 
   const seen = new Set()
   const fresh = (k) => (seen.has(k) ? '' : (seen.add(k), ' new'))
@@ -795,11 +807,24 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function applyIncomingState(next) {
+    // A stale push can follow even a snapshot that omitted the pane.
+    if (closingPanes.size && Array.isArray(next?.agents)) {
+      const present = new Set(next.agents.map((a) => a.pane))
+      const now = performance.now()
+      for (const [pane, entry] of closingPanes) {
+        advanceClose(pane, now >= entry.until ? 'expired' : present.has(pane) ? 'present' : 'absent')
+      }
+    }
     trackNewRows(next?.agents)
+    return hideClosing(next)
+  }
+
+  function hideClosing(next) {
     if (!next || typeof next !== 'object') return next
     if (closingPanes.size === 0) return next
     return {
       ...next,
+      pending: Array.isArray(next.pending) ? next.pending.filter((p) => !closingPanes.has(p.action?.pane)) : next.pending,
       agents: Array.isArray(next.agents) ? next.agents.filter((a) => !closingPanes.has(a.pane)) : next.agents,
       inbox: Array.isArray(next.inbox) ? next.inbox.filter((i) => !closingPanes.has(i.pane)) : next.inbox,
     }
@@ -841,34 +866,23 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     disarmCloseSession(false)
     disarmMenuClose()
     newRows.delete(pane)
-    closingPanes.add(pane)
-    const prevAgents = state?.agents ? [...state.agents] : null
-    const prevInbox = state?.inbox ? [...state.inbox] : null
-    if (state) {
-      state.agents = (state.agents || []).filter((a) => a.pane !== pane)
-      state.inbox = (state.inbox || []).filter((i) => i.pane !== pane)
-    }
+    closingPanes.set(pane, {phase: 'pending', until: Infinity})
+    state = hideClosing(state)
     if (openPane === pane) closeSession()
     render()
+    let res
     try {
-      const res = await api('/api/close', {pane})
-      closingPanes.delete(pane)
-      if (!res.ok) {
-        if (state && prevAgents) state.agents = prevAgents
-        if (state && prevInbox) state.inbox = prevInbox
-        render()
-        toast(res.error || 'Could not close session', {bad: true})
-        return
-      }
-      toast('Session closed')
-      void refreshState()
+      res = await api('/api/close', {pane})
     } catch {
-      closingPanes.delete(pane)
-      if (state && prevAgents) state.agents = prevAgents
-      if (state && prevInbox) state.inbox = prevInbox
-      render()
-      toast('Could not close session', {bad: true})
+      res = {ok: false}
     }
+    const closed = res.ok || /not_found|no terminal|not found/i.test(res.error || '')
+    advanceClose(pane, closed ? 'success' : 'failure')
+    if (closed) toast('Session closed')
+    else toast(res.error || 'Could not close session', {bad: true})
+    // Reconcile failures from current data. Replaying saved arrays would undo
+    // concurrent closes and discard unrelated arrivals.
+    void refreshState()
   }
 
   // ---------- Live State WebSocket & Polling ----------
@@ -3476,6 +3490,26 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function enterFeedVideoFullscreen(vid, reel, slideIdx) {
     if (!vid) return
     lockFeedVideoFullscreen(vid, reel, slideIdx, false)
+    const request = feedFullscreen
+    if (!vid._nativeFailed && ui.nativeVideo?.(vid, (result) => {
+      if (feedFullscreen !== request) return
+      if (result.failed) {
+        vid._nativeFailed = true
+        toast('Native playback unavailable. Tap fullscreen again for browser playback.')
+      } else {
+        vid.muted = result.muted
+        if (Number.isFinite(result.ms) && vid.readyState >= 1) vid.currentTime = result.ms / 1000
+      }
+      request.native = false
+      if (result.failed ? request.wasPlaying : result.playing) playback.play(vid)
+      onFeedVideoFullscreenExited(vid)
+    })) {
+      request.native = true
+      request.entered = true
+      playback.release()
+      vid.pause()
+      return
+    }
     const releaseIfNotFullscreen = () => {
       if (feedFullscreen?.vid === vid && !feedFullscreen.entered && !getNativeFullscreenVideo()) {
         clearTimeout(feedFsPendingTimer)

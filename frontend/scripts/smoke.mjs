@@ -168,6 +168,11 @@ try {
     })
     assert.deepEqual(gaps, [16, 16])
   }
+  assert.deepEqual(await page.evaluate(() => {
+    const dock = document.querySelector('#dock').getBoundingClientRect()
+    const ask = document.querySelector('#ask').getBoundingClientRect()
+    return [ask.top - dock.top, dock.bottom - ask.bottom]
+  }), [10, 10])
   await checkSearchSpacing()
   state.agents.push({...state.agents[0], pane: 'other', kind: 'claude'})
   stateSocket.send(JSON.stringify(state))
@@ -281,6 +286,7 @@ try {
   // A media question must scroll while still collapsed, even in landscape.
   const mediaQuestion = {
     ...post('caption'),
+    authorPane: 'demo',
     title: 'Title',
     body: 'One\nTwo\nThree',
     options: Array.from({length: 10}, (_, i) => ({key: String(i), label: 'A long option that can wrap on mobile '.repeat(3)})),
@@ -295,14 +301,29 @@ try {
   await more.waitFor()
   const details = page.locator('[data-reel-id="caption"] .reel-details')
   const touch = await page.context().newCDPSession(page)
-  for (const [width, height] of [[360, 614], [614, 280], [390, 844]]) {
+  for (const [width, height] of [[360, 614], [614, 280], [820, 377], [390, 844]]) {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
     await details.evaluate(el => { el.scrollTop = 0 })
     const box = await details.boundingBox()
     const header = await page.locator('#feedHeader').boundingBox()
     const reply = await page.locator('[data-reel-id="caption"] .reel-overlay .reel-reply-form').boundingBox()
-    assert.ok(box.y >= header.y + header.height - 1 && box.height > 48 && box.y + box.height <= reply.y &&
+    if (width > height) {
+      await page.waitForFunction(() => {
+        const media = document.querySelector('.reel-media').getBoundingClientRect()
+        return media.right <= document.querySelector('.reel-details').getBoundingClientRect().left
+      })
+      const blocked = await page.evaluate(() => {
+        const buttons = document.querySelectorAll('.reel-rail button, .reel-top-btn, .reel-overlay .reel-reply-form button')
+        return [...buttons].filter(button => {
+          const r = button.getBoundingClientRect()
+          return !button.hidden && (r.width < 44 || r.height < 44 ||
+            !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)))
+        }).map(button => button.outerHTML.slice(0, 100))
+      })
+      assert.deepEqual(blocked, [])
+    }
+    assert.ok((box.x >= header.x + header.width || box.y >= header.y + header.height - 1) && box.height > 48 && box.y + box.height <= reply.y &&
       reply.y + reply.height <= height, JSON.stringify({box, header, reply}))
     const lines = await caption.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
     assert.ok(Math.abs(lines - 4) < 0.05, 'Expected four shared lines, got ' + lines)
@@ -331,7 +352,8 @@ try {
   publish([{...mediaQuestion, title: 'Title', body: 'W'.repeat(86), options: []}])
   await page.waitForFunction(() => document.querySelector('.reel-preview')?.textContent.includes('WW'))
   await more.waitFor()
-  await page.setViewportSize({width: 640, height: 360})
+  // Widen the caption without switching to the landscape discussion panel.
+  await page.setViewportSize({width: 640, height: 800})
   await more.waitFor({state: 'hidden'})
   await page.setViewportSize({width: 390, height: 844})
   await more.waitFor()
@@ -383,6 +405,41 @@ try {
       id,
     )
   await active('first')
+  // Simulate a decoded PQ frame and the paired Android channel. Browser
+  // playback must yield exclusively to the native surface until Back.
+  await page.evaluate(() => {
+    const original = window.VideoFrame
+    window.VideoFrame = class {
+      colorSpace = {transfer: 'pq'}
+      close() { window.frameClosed = true }
+    }
+    document.querySelector('video').dispatchEvent(new Event('playing'))
+    window.VideoFrame = original
+    const channel = new MessageChannel()
+    window.nativePlayer = channel.port1
+    channel.port1.onmessage = ({data}) => { window.videoRequest = JSON.parse(data) }
+    window.dispatchEvent(new MessageEvent('message', {data: 'reflex-feed-video', ports: [channel.port2]}))
+  })
+  await page.getByText('HDR source · PQ').waitFor()
+  assert.ok(await page.evaluate(() => window.frameClosed))
+  const expand = page.locator('[data-reel-id="first"] .reel-mtool[data-reel-expand-media]')
+  await expand.click()
+  await page.waitForFunction(() => window.videoRequest)
+  const request = await page.evaluate(() => window.videoRequest)
+  assert.equal(request.path, '/first.mp4')
+  assert.equal(request.machine, 'mini')
+  assert.equal(request.playing, true)
+  assert.deepEqual(Object.keys(request).sort(), ['machine', 'ms', 'muted', 'path', 'playing'])
+  assert.equal(await page.evaluate(() => window.playing.size), 0)
+  await page.evaluate(() => {
+    const video = document.querySelector('video')
+    Object.defineProperty(video, 'readyState', {value: 4, configurable: true})
+    Object.defineProperty(video, 'currentTime', {value: 0, writable: true, configurable: true})
+    window.nativePlayer.postMessage(JSON.stringify({ms: 3250, playing: true, muted: true}))
+  })
+  await active('first')
+  assert.equal(await page.locator('video').first().evaluate(el => el.currentTime), 3.25)
+  await page.waitForTimeout(850)
   assert.equal(await toTop.isVisible(), false)
   const navigation = await page.evaluate(async () => {
     const track = document.querySelector('#feedTrack')

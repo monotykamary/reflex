@@ -27,7 +27,7 @@ await Bun.write(
 const {default: stripTypes} = await import('ts-blank-space')
 await Promise.all(
   ['app', 'term', 'optimistic-echo', 'voxl-audio', 'voxl-overlay'].map(async (name) => {
-    const sources = name === 'app' ? ['links', 'feed', 'app'] : name === 'term' ? ['links', 'term'] : [name]
+    const sources = name === 'app' ? ['links', 'feed', 'session-close.generated', 'app'] : name === 'term' ? ['links', 'term'] : [name]
     const bodies = await Promise.all(
       sources.map(async (source) => stripTypes(await Bun.file('runtime/' + source + '.ts').text())),
     )
