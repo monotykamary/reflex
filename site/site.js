@@ -127,6 +127,22 @@
 
   // Hydrate latest signed release directly from Sparkle's appcast.xml.
   const dl = (q) => document.querySelectorAll(q);
+  // Only the generic navigation button follows the device. The appcast is Mac-only.
+  const apk = document.querySelector("[data-android]");
+  if (apk && /Android/i.test(navigator.userAgent)) {
+    dl("[data-platform-download]").forEach((link) => {
+      link.removeAttribute("data-get");
+      link.href = apk.href;
+      link.textContent = "Get APK";
+    });
+    dl("[data-android]").forEach((link) => {
+      const mac = link.parentElement.querySelector("[data-get]");
+      if (!mac) return;
+      mac.classList.replace("primary", "ghost");
+      link.classList.replace("ghost", "primary");
+      mac.before(link);
+    });
+  }
   fetch("appcast.xml", { cache: "no-cache" })
     .then((r) => (r.ok ? r.text() : Promise.reject()))
     .then((xml) => {
