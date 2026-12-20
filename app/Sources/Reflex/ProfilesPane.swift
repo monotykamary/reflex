@@ -222,12 +222,7 @@ final class ProfilesModel: ObservableObject {
                     put(p)
                     continue
                 }
-                group.addTask {
-                    let out = await Blocking.run {
-                        CoreMachines.exec(m.name, #"PATH="$HOME/.local/bin:$PATH"; reflex profile ls"#, input: "", timeout: 20)
-                    }
-                    return out.map { Self.place(m.name, m.name, connected: true, ls: $0) }
-                }
+                group.addTask { await Self.remotePlace(m.name) }
             }
             for await p in group { if let p { put(p) } }
         }
@@ -255,6 +250,13 @@ final class ProfilesModel: ObservableObject {
         } else {
             places.append(next)
         }
+    }
+
+    nonisolated static func remotePlace(_ name: String) async -> Place? {
+        let out = await Blocking.run {
+            CoreMachines.exec(name, #"PATH="$HOME/.local/bin:$PATH"; reflex profile ls"#, input: "", timeout: 20)
+        }
+        return out.map { place(name, name, connected: true, ls: $0) }
     }
 
     /// `reflex profile ls`: "claude[tom]" a line, "\tdefault here" after a machine's default.

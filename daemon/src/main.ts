@@ -400,6 +400,12 @@ type ProfileUsage = {
   windows: {label: string; percent: number; resetsAt: number | null}[]
 }
 
+export function remoteProfileNames(output: string): string[] {
+  const specs = lines(output).map(line => line.split('\t')[0]!)
+  return [...new Set(specs.filter(spec => R.HARNESSES.includes(R.splitSpec(spec).kind) &&
+    /^[a-z-]+\[[a-z0-9_-][a-z0-9._-]*\]$/.test(spec)))].sort()
+}
+
 export async function profilePage(home: string) {
   const names = new Set(readLocalProfiles(home))
   // Include synced logins even before their first local session.
@@ -2119,6 +2125,11 @@ export class Daemon {
       case '/api/stopped':
         return ok(await Hc.listStopped(c.core, this.activeRestartingPanes()))
       case '/api/profiles':
+        if (req.method === 'POST' && t('machine')) {
+          const result = await Hc.execArgv(c.core, t('machine'), ['sh', '-c', 'PATH="$HOME/.local/bin:$PATH"; reflex profile ls'], 10)
+          return ok(JSON.stringify(result.ok && result.code === 0
+            ? {ok: true, names: remoteProfileNames(result.stdout)} : {ok: false}))
+        }
         this.profilesRequest ??= profilePage(this.cfg.home).finally(() => { this.profilesRequest = undefined })
         return ok(JSON.stringify(await this.profilesRequest))
       case '/api/desktops':

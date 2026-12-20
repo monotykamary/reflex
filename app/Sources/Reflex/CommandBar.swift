@@ -68,11 +68,11 @@ enum SlashCommand: Equatable, Hashable {
     }
 
     @MainActor static var all: [SlashCommand] {
-        all(remote: false)
+        all(remoteProfiles: nil)
     }
 
-    @MainActor static func all(remote: Bool) -> [SlashCommand] {
-        let harnesses = remote ? ProfilesModel.harnesses : Profiles.choices(signedIn: ProfilesModel.shared.signedIn)
+    @MainActor static func all(remoteProfiles: [String]?) -> [SlashCommand] {
+        let harnesses = remoteProfiles.map(Profiles.remoteChoices) ?? Profiles.choices(signedIn: ProfilesModel.shared.signedIn)
         return [.resume] + harnesses.map { .harness($0) } + [.newFolder, .folder]
     }
 }
@@ -111,7 +111,25 @@ final class CommandModel: ObservableObject {
     @Published var newForced = false
     /// "@work": the request, the search and new sessions stay on that Mac.
     /// "@boat", "@instabox": new sessions start on a new machine there; the rest is this Mac's.
-    @Published var machine: String?
+    @Published var machine: String? {
+        didSet { loadMachineProfiles() }
+    }
+    /// nil selects local commands. An empty list still offers bare remote commands.
+    @Published private var remoteProfiles: [String]?
+    private var profileRead: Task<Void, Never>?
+
+    private func loadMachineProfiles() {
+        profileRead?.cancel()
+        guard let machine else { remoteProfiles = nil; return }
+        guard Sandbox(rawValue: machine) == nil else { remoteProfiles = []; return }
+        remoteProfiles = ProfilesModel.shared.places.first { $0.name == machine }?.profiles ?? []
+        profileRead = Task { [weak self] in
+            guard let place = await ProfilesModel.remotePlace(machine),
+                  !Task.isCancelled, let self, self.machine == machine else { return }
+            self.remoteProfiles = place.profiles
+            if self.commandQuery != nil { self.settle() }
+        }
+    }
     /// Whose sessions, folders and earlier sessions the list offers: "@work"'s,
     /// or everyone's (with "@boat" too: its projects are this Mac's).
     private var scope: String? { machine.flatMap(Sandbox.init(rawValue:)) != nil ? nil : machine }
@@ -424,7 +442,7 @@ final class CommandModel: ObservableObject {
         if text.hasSuffix(" "), text.hasPrefix("/") {
             let raw = String(text.dropFirst().dropLast()).lowercased()
             let word = "/" + raw
-            if let c = SlashCommand.all(remote: machine != nil).first(where: { $0.token == word }) {
+            if let c = SlashCommand.all(remoteProfiles: remoteProfiles).first(where: { $0.token == word }) {
                 text = ""
                 apply(c)
                 return
@@ -707,7 +725,7 @@ final class CommandModel: ObservableObject {
         let s = Store.shared.state
         var h = Hasher()
         h.combine(text); h.combine(listText); h.combine(harness); h.combine(resumeOnly)
-        h.combine(newForced); h.combine(machine); h.combine(jevText); h.combine(jevStamp)
+        h.combine(newForced); h.combine(machine); h.combine(remoteProfiles); h.combine(jevText); h.combine(jevStamp)
         h.combine(local.map(\.path)); h.combine(attachments.count); h.combine(s.folders > 0)
         h.combine(s.agents.map { $0.pane + $0.status + $0.title })
         h.combine(SessionArchive.shared.sessions.count); h.combine(Recents.shared.sorted(s.agents).map(\.pane))
@@ -740,7 +758,7 @@ final class CommandModel: ObservableObject {
 
     private func buildRows() -> [Candidate] {
         if let q = commandQuery {
-            return SlashCommand.all(remote: machine != nil).filter { q.isEmpty || $0.token.dropFirst().hasPrefix(q) }.map {
+            return SlashCommand.all(remoteProfiles: remoteProfiles).filter { q.isEmpty || $0.token.dropFirst().hasPrefix(q) }.map {
                 Candidate(id: "c:" + $0.token, kind: .command, title: $0.token, detail: $0.help, command: $0)
             }
         }

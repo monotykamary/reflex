@@ -64,6 +64,15 @@ enum Profiles {
         return (ps + bare).sorted { rank($0) < rank($1) }
     }
 
+    /// Bare commands use the destination's defaults. Named choices come
+    /// only from its profile list, independent of logins on this Mac.
+    static func remoteChoices(_ profiles: [String]) -> [String] {
+        let specs = Set(profiles)
+        return ProfilesModel.harnesses.flatMap { kind in
+            [kind] + specs.filter { split($0).kind == kind && !split($0).profile.isEmpty }.sorted()
+        }
+    }
+
     /// This Mac's default profile for each harness (`reflex profile default`:
     /// ~/.reflex/profiles/defaults, "claude tom" lines).
     static func defaults(home: String = NSHomeDirectory()) -> [String: String] {

@@ -51,6 +51,12 @@ precondition(c4 == ["claude[tom]", "pi", "pi-fabric", "opencode", "amp"], "c4: \
 let c5 = Profiles.choices(from: [], signedIn: nil)
 precondition(c5 == Onboarding.harnesses, "c5: \(c5)")
 
+// Machine-first selection keeps bare defaults alongside the destination's profiles.
+let remote = Profiles.remoteChoices(["agy[tom]", "agy[mono]", "agy[tom]", "codex[work]", "unknown[x]"])
+precondition(remote.filter { $0.hasPrefix("agy") } == ["agy", "agy[mono]", "agy[tom]"])
+precondition(remote.contains("codex[work]") && !remote.contains("codex[tom]") && !remote.contains("unknown[x]"))
+precondition(Profiles.remoteChoices([]) == ProfilesModel.harnesses)
+
 // 6. Real filesystem local() + defaults() + resolve() with temp HOME.
 let home = CommandLine.arguments[1]
 let c6 = Profiles.choices(home: home)

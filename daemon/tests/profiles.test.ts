@@ -9,7 +9,7 @@ import {join} from 'node:path'
 import * as Hc from '../src/hc.ts'
 import * as Js from '../src/js.ts'
 import type {J} from '../src/js.ts'
-import {type Cfg, Daemon, profilePage} from '../src/main.ts'
+import {type Cfg, Daemon, profilePage, remoteProfileNames} from '../src/main.ts'
 import type {Agent, Folder} from '../src/model.ts'
 import {agentJson} from '../src/model.ts'
 import * as P from '../src/past.ts'
@@ -620,4 +620,8 @@ test('Amp reports its own terminal state and preserves the active plugin thread 
       status: {app: 'amp', state, msg: state === 'blocked' ? 'Input needed' : ''}}))
     expect(Hc.agentOf(t)).toMatchObject({kind: 'amp', status: state === 'done' ? 'finished' : state, session: 'T-123'})
   }
+})
+
+test('machine choices expose only named profiles, without default markers or diagnostic output', () => {
+  expect(remoteProfileNames('agy[tom]\tdefault here\nagy[mono]\nagy[tom]\nunknown[x]\nclaude[bad name]\nerror')).toEqual(['agy[mono]', 'agy[tom]'])
 })

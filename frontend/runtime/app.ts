@@ -470,6 +470,29 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     return base.includes(dflt) ? base : [dflt, ...base]
   }
 
+  const machineProfiles = new Map<string, {names: string[]; refreshAt: number}>()
+
+  function harnessChoicesOn(machine: string) {
+    if (!machine || machine === '.') return effectiveHarnessChoices()
+    let entry = machineProfiles.get(machine)
+    if (!entry || Date.now() >= entry.refreshAt) {
+      const next = {names: entry?.names ?? [], refreshAt: Infinity}
+      entry = next
+      machineProfiles.set(machine, next)
+      void api('/api/profiles', {machine}).then(result => {
+        if (!result.ok || !Array.isArray(result.names)) return
+        next.names = result.names
+        next.refreshAt = Date.now() + 30000
+        if (askPickerMode === 'harness' || askAcTrigger?.type === 'harness') renderAskAutocomplete()
+        if (selectedNewMachine === machine && !$('newSheet').hidden && newSheetTab === 'spawn') renderNewSheet()
+      }).catch(() => {}).finally(() => {
+        if (next.refreshAt === Infinity) next.refreshAt = Date.now() + 5000
+      })
+    }
+    const names = entry.names
+    return DEFAULT_HARNESS_CHOICES.flatMap(kind => [kind, ...names.filter(spec => splitHarnessSpec(spec).kind === kind)])
+  }
+
   function effectiveDefaultMachineScope() {
     const m = serverConfig.defaultMachine || ''
     return m && m !== 'boat' && m !== 'instabox' ? m : ''
@@ -983,7 +1006,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           clearAskCandidates()
           scheduleAskCandidates()
         }
-        if (!selectedHarnessManual || !effectiveHarnessChoices().includes(selectedHarness)) {
+        if (!selectedHarnessManual || !harnessChoicesOn(selectedNewMachine).includes(selectedHarness)) {
           selectedHarness = effectiveDefaultHarness()
         }
         if (!askMachineManual) {
@@ -4684,9 +4707,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       const mScope = selectedNewMachine
       const isRemoteNew = Boolean(mScope && mScope !== '.')
-      const localChoices = effectiveHarnessChoices()
-      const choices = isRemoteNew ? [...new Set(localChoices.map((k) => splitHarnessSpec(k).kind))] : localChoices
-      if (!selectedHarness || !choices.includes(selectedHarness)) {
+      const choices = harnessChoicesOn(mScope)
+      if (!selectedHarness || !choices.includes(selectedHarness) || (isRemoteNew && !selectedHarnessManual)) {
         const dfltSpec = effectiveDefaultHarness()
         selectedHarness = isRemoteNew ? splitHarnessSpec(dfltSpec).kind : dfltSpec
       }
@@ -5096,10 +5118,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const effM = parsedM ? resolveDirectiveMachine(parsedM) : askMachine
     const isRemote = Boolean(effM && effM !== '.')
     const dflt = isRemote ? splitHarnessSpec(effectiveDefaultHarness()).kind : effectiveDefaultHarness()
-    const rawChoices = effectiveHarnessChoices()
-    const choices = isRemote
-      ? [...new Set(rawChoices.map((c) => splitHarnessSpec(c).kind).filter(Boolean))]
-      : rawChoices
+    const choices = harnessChoicesOn(effM)
     const prefix = []
     const substr = []
     for (const c of choices) {
@@ -5253,7 +5272,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (slM) {
       const word = slM[1]
       const wl = word.toLowerCase()
-      const choices = effectiveHarnessChoices()
+      const choices = harnessChoicesOn(askMachine)
       const exact = choices.find((c) => c.toLowerCase() === wl)
       const prefs = choices.filter((c) => c.toLowerCase().startsWith(wl))
       const matched = exact || (prefs.length === 1 ? prefs[0] : '') || (DEFAULT_HARNESS_CHOICES.includes(wl) ? wl : '')
