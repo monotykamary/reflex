@@ -25,8 +25,10 @@ export interface SettingsState extends Preferences {
     appearance(value: SettingsState['appearance']): void
     theme(name: string): void
     stream(): void
+    notifications(): void
     signOut(): void
   }
+  alertButton: string
   questions: number
   feedCount: number
   live: boolean
@@ -162,6 +164,17 @@ function Connection({settings: s}: {settings: SettingsState}) {
             </span>
           </div>
         </div>
+        {s.alertButton && (
+          <div className="pref-row">
+            <div>
+              <b>Notifications</b>
+              <span>Agent prompts, new feed posts and replies on this device.</span>
+            </div>
+            <button type="button" className="btn sm" onClick={s.settingsActions.notifications}>
+              {s.alertButton}
+            </button>
+          </div>
+        )}
         <div className="pref-row signout-row">
           <div>
             <b>Sign out this browser</b>

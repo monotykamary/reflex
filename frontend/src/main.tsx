@@ -9,7 +9,7 @@ import {sheet} from './Settings'
 import {keyboard} from './CodeKeys'
 import type {Options, Scale} from './keyboard/controller'
 
-// The Android shell transfers a one-way tap channel to the paired document.
+// The Android shell transfers a one-way control channel to the paired document.
 // No key values or terminal input cross this channel.
 let keyFeedback: MessagePort | undefined
 window.addEventListener('message', (event) => {
@@ -21,6 +21,7 @@ window.addEventListener('message', (event) => {
 const ui = {
   commentTime,
   toast: notification.set,
+  stopAndroidAlerts: () => keyFeedback?.postMessage('stop-alerts'),
   setList(el: Element, markup: string) {
     const content = DOMPurify.sanitize(markup, {RETURN_DOM_FRAGMENT: true})
     el.replaceChildren(content ?? '')

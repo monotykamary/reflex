@@ -1028,6 +1028,15 @@ export class FeedRuntime {
   // State summaries & UI snapshots
   // ---------------------------------------------------------------------------
 
+  alertIds(): string[] {
+    const now = this.now()
+    return this.posts.flatMap(p => {
+      if (p.status !== 'open' || p.userUrgency === 'ignore' || (p.snoozedUntil ?? 0) > now || isRead(p)) return []
+      const replies = p.replies.filter(r => r.author !== 'user' && !p.userSeenReplies?.includes(r.id))
+      return [p.id, ...replies.map(r => p.id + '/' + r.id)]
+    })
+  }
+
   summary(): {rev: number; open: number; urgent: number} {
     const now = this.now()
     let open = 0

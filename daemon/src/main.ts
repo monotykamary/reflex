@@ -18,6 +18,7 @@ import {gunzipSync, gzipSync} from 'node:zlib'
 import {CameraRelay, type CamRole} from './cam-relay.ts'
 import * as Core from './core.ts'
 import {CoreChannel, CoreStreamClient} from './core-stream.ts'
+import {Alerts, alertIds} from './alerts.ts'
 import {prepareFeedImages} from './feed-images.ts'
 import * as FP from './feed-policy.ts'
 import {FeedRuntime, type ResumePostSessionRequest, type ResumePostSessionResult} from './feed-runtime.ts'
@@ -270,6 +271,9 @@ class Actor {
   ) {
     this.state = emptyState(undo)
   }
+  alerts(feed: string[]) {
+    return alertIds(this.state.inbox, feed)
+  }
   // Send a message and take the actor's reply.
   ask(msg: Msg): Reply {
     // A message sent while a step runs (never, as dispatches start after it)
@@ -341,7 +345,7 @@ import {PhoneRelay, type PhoneRole} from './phone.ts'
 
 export type WsData =
   | {kind: 'phone'; role: PhoneRole}
-  | {kind: 'state'}
+  | {kind: 'state'; alerts?: boolean}
   | {kind: 'paint'; deadline?: ReturnType<typeof setTimeout>; binding?: ReturnType<typeof bindPaint>}
   | {kind: 'term'; continuity?: boolean; handshake?: ReturnType<typeof setTimeout>; observerOnly?: boolean; stream: string; gzip: boolean; pane: string; cols: number; rows: number; session?: TermWsSession}
   | {kind: 'voxl'; machine: string; auth: {authenticated: boolean; cookieAuth: boolean; sameOrigin: boolean}; bridge?: VoxlWsBridge | null}
@@ -417,10 +421,14 @@ export class Daemon {
   private lastDownMachines = new Set<string>()
   private activityPingedAt = new Map<string, number>()
   private phones = new PhoneRelay()
+  private alertClients = new Set<ServerWebSocket<WsData>>()
+  private lastAlerts = ''
+  private alerts: Alerts
   private stateClients = new Set<ServerWebSocket<WsData>>()
   private lastPushedState = ''
   private pushScheduled = false
   constructor(readonly cfg: Cfg) {
+    this.alerts = new Alerts(cfg.data, createHash('sha256').update(cfg.token).digest('hex'))
     this.actor = new Actor(cfg.undo, (d) => void this.exec(d))
     this.jevSession = new JevSession(cfg.jev)
     this.coreStream = new CoreStreamClient(cfg.core, cfg.home)
@@ -697,12 +705,32 @@ export class Daemon {
     return base.endsWith('}') ? base.slice(0, -1) + extra + '}' : base
   }
 
+  private hasListeners() {
+    return this.alertClients.size || this.alerts.active || this.stateClients.size
+  }
+
   private scheduleStatePush() {
-    if (this.stateClients.size === 0 || this.pushScheduled) return
+    if (!this.hasListeners() || this.pushScheduled) return
     this.pushScheduled = true
     queueMicrotask(() => {
       this.pushScheduled = false
-      if (this.stateClients.size === 0) return
+      if (!this.hasListeners()) return
+      if (this.alerts.active || this.alertClients.size) {
+        const ids = this.actor.alerts(this.feed.alertIds())
+        if (this.alerts.active) this.alerts.observe(ids)
+        const snapshot = JSON.stringify(ids)
+        if (snapshot !== this.lastAlerts) {
+          this.lastAlerts = snapshot
+          for (const ws of this.alertClients) {
+            try {
+              ws.sendText(snapshot)
+            } catch {
+              this.alertClients.delete(ws)
+            }
+          }
+        }
+      }
+      if (!this.stateClients.size) return
       const json = this.statePayload()
       if (json === this.lastPushedState) return
       this.lastPushedState = json
@@ -739,6 +767,8 @@ export class Daemon {
       } catch {}
     }
     this.stateClients.clear()
+    for (const ws of this.alertClients) ws.close()
+    this.alertClients.clear()
   }
 
   post(msg: Msg) {
@@ -1766,6 +1796,12 @@ export class Daemon {
     const paneJson = (r: Res<string>) =>
       r.ok ? Js.obj([Js.kv('ok', 'true'), Js.kv('text', Js.str(r.v))]) : Js.obj([Js.kv('ok', 'false'), Js.kv('error', Js.str(r.msg))])
     switch (ep) {
+      case '/api/alerts': {
+        if (req.method === 'GET') return ok(JSON.stringify({publicKey: this.alerts.publicKey()}))
+        const success = req.method === 'POST' && this.alerts.update(t('endpoint'), t('auth'), t('p256dh'), t('action') === 'remove')
+        if (success) this.scheduleStatePush()
+        return ok(JSON.stringify({ok: success}))
+      }
       case '/api/state':
         return ok(this.statePayload())
       case '/api/config':
@@ -2209,12 +2245,12 @@ export class Daemon {
       return new Response('Upgrade failed', {status: 400})
     }
 
-    // WebSocket: live state push (/ws/state)
-    if (pathname === '/ws/state') {
+    // WebSocket: full UI state or notification IDs only.
+    if (pathname === '/ws/state' || pathname === '/ws/alerts') {
       if (!auth.authenticated || (auth.cookieAuth && !auth.sameOrigin)) {
         return new Response('Unauthorized', {status: auth.authenticated ? 403 : 401})
       }
-      if (server.upgrade(req, {data: {kind: 'state'}})) return undefined
+      if (server.upgrade(req, {data: {kind: 'state', alerts: pathname === '/ws/alerts'}})) return undefined
       return new Response('Upgrade failed', {status: 400})
     }
 
@@ -2400,6 +2436,12 @@ export class Daemon {
             return
           }
           if (d.kind === 'state') {
+            if (d.alerts) {
+              if (!this.alertClients.size) this.lastAlerts = ''
+              this.alertClients.add(ws)
+              ws.sendText(JSON.stringify(this.actor.alerts(this.feed.alertIds())))
+              return
+            }
             this.stateClients.add(ws)
             try {
               ws.sendText(this.statePayload())
@@ -2492,6 +2534,7 @@ export class Daemon {
             return
           }
           if (d.kind === 'state') {
+            this.alertClients.delete(ws)
             this.stateClients.delete(ws)
             return
           }
@@ -2589,6 +2632,7 @@ function contentLength(head: string): number {
 
 const ENDPOINTS = new Set([
   '/api/state',
+  '/api/alerts',
   '/api/config',
   '/api/route',
   '/api/candidates',

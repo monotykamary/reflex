@@ -4,6 +4,15 @@ Install the signed **Reflex-Android-Control.apk** from [GitHub Releases](https:/
 
 The APK includes the mobile workspace, screen sharing, playback audio and remote control. Install it over either previous edition to keep your pairing. Remote input stays off until you grant Accessibility access and choose **Allow remote control** for a share. Keep Google Play Protect enabled.
 
+## Prompt and feed notifications
+
+Use Reflex 0.1.296 or later on the Mac and 1.1.9 or later for the Android app. Choose one delivery method per device to avoid duplicate alerts.
+
+- **Android app** — Open **Settings → Android → Manage → Notify for prompts and feed** and allow notifications. A quiet connection notification stays visible while Reflex listens to the paired Mac over Tailscale. Use the same menu to turn it off. Reopen Reflex after restarting the phone.
+- **Web app** — Open Reflex over HTTPS and choose **Settings → Connection → Notifications → Turn on**. Allow notifications when prompted. The Mac needs internet access to the browser’s push service. The service receives encrypted alerts without prompt or feed text.
+
+Tap an alert to open the feed. To test, put the phone app in the background and create a new user-directed Reflex post or trigger a new agent question. Existing unread items are skipped when monitoring starts.
+
 ## Code Keys
 
 With Reflex for Android 1.1.8 and Mac 0.1.277 or newer, Code Keys uses Android’s keyboard tap feedback. Enable **Haptic feedback** in Reflex settings and touch feedback in Android settings. The phone must support haptics. Quick taps highlight the key immediately. Hold or swipe to see the magnified preview.

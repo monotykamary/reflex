@@ -7128,3 +7128,40 @@ test('phone relay requires same-origin auth, consumes a code once and closes bot
   await gone
   await rejectTicket('source', cancelled.ticket)
 })
+
+test('paired Android receives only alert IDs and Web Push registration requires authentication', async () => {
+  const token = 'phone-alert-test-token'
+  const daemon = new Daemon(makeCfg(makeTempDir('alerts-'), makeTempDir('web-'), token))
+  activeDaemons.push(daemon)
+  const server = daemon.startServer(0, '127.0.0.1')
+  activeServers.push(server)
+  const origin = 'http://127.0.0.1:' + server.port
+  const headers = {origin, cookie: 'reflex_session=' + token}
+  expect((await fetch(origin + '/api/alerts')).status).toBe(401)
+  expect((await fetch(origin + '/ws/alerts', {headers: {...headers, origin: 'https://other.example'}})).status).toBe(403)
+  const key = await (await fetch(origin + '/api/alerts', {headers})).json() as {publicKey: string}
+  expect(key.publicKey).toHaveLength(87)
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/test'
+  const register = (data: object) => fetch(origin + '/api/alerts', {
+    method: 'POST', headers: {...headers, 'content-type': 'application/json'}, body: JSON.stringify(data),
+  }).then(r => r.json())
+  expect(await register({endpoint, auth: 'a'.repeat(22), p256dh: key.publicKey})).toEqual({ok: true})
+  expect(await register({endpoint, action: 'remove'})).toEqual({ok: true})
+  const ws = new WebSocket(origin.replace('http:', 'ws:') + '/ws/alerts', {headers})
+  const next = () => new Promise<string[]>((resolve, reject) => {
+    ws.onmessage = e => resolve(JSON.parse(String(e.data)))
+    ws.onerror = reject
+  })
+  try {
+    expect(await next()).toEqual([])
+    const prompt = next()
+    daemon.post({m: 'post', kind: 'ask', pane: 't1', agent: 'claude', title: 'hi', body: 'private', opts: []})
+    const ids = await prompt
+    expect(ids).toEqual([expect.stringMatching(/^prompt:\d+:\d+$/)])
+    const feed = next()
+    const post = await daemon.feed.createPost({title: 'Review', body: 'Private', kind: 'decision', authorPane: 't1', mentions: ['user']})
+    expect(await feed).toEqual([...ids, 'feed:' + post.id])
+  } finally {
+    ws.close()
+  }
+})

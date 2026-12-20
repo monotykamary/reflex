@@ -2130,7 +2130,73 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     },
   }
 
+  const androidShell = /ReflexAndroid/.test(navigator.userAgent)
+  let alertsEnabled = store.get('reflex.alerts', '') === 'on'
+  let changingAlerts = false
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (authed && event.data === 'reflex-open-feed') {
+      if (openPane) closeSession()
+      switchTab('feed')
+    }
+  })
+
+  async function setAlerts(enable: boolean, restore = false) {
+    if (changingAlerts || androidShell) return
+    if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
+      if (!restore) toast('Open Reflex over HTTPS in a browser with Web Push support.', {bad: true})
+      return
+    }
+    changingAlerts = true
+    try {
+      if (restore && Notification.permission !== 'granted') {
+        alertsEnabled = false
+        store.set('reflex.alerts', '')
+        return
+      }
+      if (enable && Notification.permission !== 'granted' &&
+          await Notification.requestPermission() !== 'granted') {
+        toast('Allow notifications in your browser settings.', {bad: true})
+        return
+      }
+      if (enable) await navigator.serviceWorker.register('/alerts.js')
+      const registration = enable ? await navigator.serviceWorker.ready : await navigator.serviceWorker.getRegistration()
+      let sub = await registration?.pushManager.getSubscription()
+      if (enable) {
+        const {publicKey} = await api('/api/alerts')
+        if (!publicKey || !registration) throw new Error('Push unavailable')
+        if (sub && sub.options.applicationServerKey) {
+          const current = btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey)))
+            .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+          if (current !== publicKey) {
+            await sub.unsubscribe()
+            sub = null
+          }
+        }
+        sub ??= await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: publicKey})
+        if (!authed) {
+          await sub.unsubscribe()
+          return
+        }
+        const result = await api('/api/alerts', {endpoint: sub.endpoint, ...sub.toJSON().keys})
+        if (!result.ok) throw new Error('Subscription refused')
+      } else if (sub) {
+        await sub.unsubscribe()
+        void api('/api/alerts', {action: 'remove', endpoint: sub.endpoint}).catch(() => {})
+      }
+      alertsEnabled = enable
+      store.set('reflex.alerts', enable ? 'on' : '')
+    } catch {
+      if (!restore) toast('Could not change notifications. Check your connection and browser permissions.', {bad: true})
+    } finally {
+      changingAlerts = false
+      if (authed && activeTab === 'settings') render()
+    }
+  }
+
   const settingsActions = {
+    notifications() {
+      void setAlerts(!alertsEnabled)
+    },
     images() {
       store.set('reflex.askImages', useAskImages() ? '0' : '1')
       clearAskCandidates()
@@ -2153,7 +2219,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       store.set('reflex.stream', streamMode)
       render()
     },
-    signOut() {
+    async signOut() {
+      ui.stopAndroidAlerts?.()
+      if (alertsEnabled) await setAlerts(false)
       token = ''
       authed = false
       store.set('reflex.token', '')
@@ -2187,6 +2255,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       core: state?.herdr,
       ...keyboardPreferences(),
       settingsActions,
+      alertButton: androidShell ? '' : alertsEnabled ? 'Turn off' : 'Turn on',
       appearance,
       themeName,
       themes: {Auto: autoTheme, ...THEMES},
@@ -6422,6 +6491,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     await refreshState()
     if (authed) {
       connectStateWs()
+      if (alertsEnabled) void setAlerts(true, true)
       void refreshConfig()
       void refreshFeed(true)
       void refreshDesktops(true)

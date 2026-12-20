@@ -79,6 +79,7 @@ class MainActivity : Activity() {
         web = WebView(this).apply { setBackgroundColor(bg) }
         root.addView(web, MATCH_PARENT, MATCH_PARENT)
         with(web.settings) {
+            userAgentString += " ReflexAndroid"
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
@@ -160,6 +161,10 @@ class MainActivity : Activity() {
         keyFeedback = receiver
         receiver.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (receiver === keyFeedback && message.data == "stop-alerts" && trusted(Uri.parse(view.url ?: ""))) {
+                    stopAlerts()
+                    return
+                }
                 if (receiver !== keyFeedback || message.data != "press" || !view.hasWindowFocus() ||
                     !view.isShown || !trusted(Uri.parse(view.url ?: ""))) return
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -205,7 +210,32 @@ class MainActivity : Activity() {
         welcome?.let { root.removeView(it) }
         welcome = null
         web.visibility = View.VISIBLE
-        web.loadUrl("$host/")
+        web.loadUrl(if (intent.action == AlertService.OPEN_FEED) "$host/#feed" else "$host/")
+        intent.action = null
+        if (prefs.getBoolean("alerts", false) && getSystemService(NotificationManager::class.java).areNotificationsEnabled())
+            startForegroundService(Intent(this, AlertService::class.java))
+    }
+
+    override fun onNewIntent(next: Intent) {
+        super.onNewIntent(next)
+        if (next.action == AlertService.OPEN_FEED) {
+            setIntent(next)
+            home()
+        }
+    }
+
+    private fun stopAlerts() {
+        prefs.edit().putBoolean("alerts", false).apply()
+        stopService(Intent(this, AlertService::class.java))
+    }
+
+    private fun enableAlerts() {
+        if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            return
+        }
+        prefs.edit().putBoolean("alerts", true).apply()
+        startForegroundService(Intent(this, AlertService::class.java))
     }
 
     private fun pair() {
@@ -375,6 +405,7 @@ class MainActivity : Activity() {
                         if (isDestroyed || isFinishing) return@setCookie
                         if (!ok) return@setCookie problem("Couldn’t save the session","Update Android System WebView and try again.")
                         cookies.flush()
+                        if (origin != base) stopAlerts()
                         prefs.edit().putString("origin",base).apply()
                         web.clearHistory()
                         home()
@@ -399,6 +430,14 @@ class MainActivity : Activity() {
                 if (!MirrorService.joined && MirrorService.code?.length == 8) item(label(MirrorService.code.orEmpty().chunked(4).joinToString(" "),28,tint,true),18)
                 item(action("Stop sharing",danger=true) { d.dismiss(); stopService(Intent(context,MirrorService::class.java)) },18)
             }
+            val listening = prefs.getBoolean("alerts", false)
+            item(action(if (listening) "Turn off notifications" else "Notify for prompts and feed") {
+                d.dismiss()
+                if (listening) stopAlerts()
+                else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(POST_NOTIFICATIONS) != PERMISSION_GRANTED)
+                    requestPermissions(arrayOf(POST_NOTIFICATIONS), 8)
+                else enableAlerts()
+            },10)
             item(action("Reload Reflex") { d.dismiss(); home() },10)
             item(action("Close app") { d.dismiss(); moveTaskToBack(true) },10)
         }
@@ -466,7 +505,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(id: Int, names: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(id, names, results)
-        if (id == 1) {
+        if (id == 8) {
+            if (results.firstOrNull() == PERMISSION_GRANTED) enableAlerts()
+            else toast("Allow notifications in Android settings to receive Reflex alerts.")
+        } else if (id == 1) {
             if (audio && checkSelfPermission(RECORD_AUDIO) != PERMISSION_GRANTED) return toast("Audio permission denied")
             capture()
         } else if (id == 2) permission?.let {

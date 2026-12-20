@@ -8,7 +8,8 @@ import {transitions} from '../src/keyboard/transitions'
 
 const settings: SettingsState = {
   actions: {toggle() {}, scale() {}, font() {}, fit() {}},
-  settingsActions: {images() {}, appearance() {}, theme() {}, stream() {}, signOut() {}},
+  alertButton: 'Turn on',
+  settingsActions: {notifications() {}, images() {}, appearance() {}, theme() {}, stream() {}, signOut() {}},
   questions: 0,
   feedCount: 0,
   live: false,
@@ -38,6 +39,7 @@ test('rendered preferences expose the controller actions and accessible sign-out
   try {
     const doc = win.document
     doc.body.innerHTML = renderToStaticMarkup(<Settings settings={settings} />)
+    expect(doc.body.textContent).toContain('Notifications')
     const button = doc.querySelector('.pref-row.signout-row .btn.sm.danger.signout-btn[data-signout]')
     expect(button?.getAttribute('aria-label')).toBe('Sign Out')
     expect(button?.getAttribute('title')).toBe('Sign Out')

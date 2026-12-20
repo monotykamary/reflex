@@ -12,12 +12,14 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/web-push": "^3.6.4",
     "gdp-wired-cli": "^0.71.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
-    "gdp-wired": "^0.71.0"
+    "gdp-wired": "^0.71.0",
+    "web-push": "^4.0.0"
   }
 }
