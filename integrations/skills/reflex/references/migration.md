@@ -1,5 +1,7 @@
 # Moving a session with Reflex
 
+For an Amp thread, see [resume or delegate](amp.md#execution) before moving files. An Orb can run a separate task while the current pane stays open.
+
 Reflex (the Mac app that runs your terminal, on this Mac or the one that
 moved you here) moves a session between turns: it closes you where you are
 and resumes the same conversation on the other machine, in the same project

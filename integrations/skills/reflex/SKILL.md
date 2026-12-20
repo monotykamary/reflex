@@ -1,6 +1,6 @@
 ---
 name: reflex
-description: Use Reflex to start or supervise agents, post updates, read the feed, select profiles like claude[work], request supervised desktop access, or inspect Permission Guard decisions. Use for moving a session between Macs or sandboxes, fetching files from the originating Mac, building an instabox template, or running isolated work in a lane.
+description: Use Reflex to start or supervise agents, post updates, read the feed, select profiles like claude[work], request supervised desktop access, or inspect Permission Guard decisions. Use for Amp threads, Orb tasks, preview URLs and private transcript imports. Use for moving a session between Macs or sandboxes, fetching files from the originating Mac, building an instabox template, or running isolated work in a lane.
 ---
 
 # Working with Reflex
@@ -30,20 +30,13 @@ Deferrals also reach the user. Avoid duplicate status posts. Use `--for parent`
 for findings or decisions that require context. Direct posts bypass ranking.
 A parent receives a short wake-up when idle and can reply in the thread.
 
-## Amp
-
-Use `reflex run --executor orb amp "TASK"` for an interactive Amp Orb. From
-another harness, `reflex amp orb PROJECT "TASK"` returns a private thread URL.
-Follow up with `reflex amp follow THREAD_ID "TASK"`. Check the active account with
-`reflex amp run account list` first. A local Guard plugin cannot supervise remote Amp tools.
-`reflex amp import SPEC SESSION_ID` is a dry run. Only add `--upload-to EMAIL`
-with explicit permission to upload that conversation. Imports are read-only.
-
 ## Choose a workflow
 
 Read only the guides needed for the current request. Paths are relative to
 this skill directory.
 
+- **Amp** — Read [Amp workflows](references/amp.md) to launch or resume Amp,
+  use an Orb or runner from another harness, get a preview, or import a transcript.
 - **Desktop control** — Read [desktop access](references/desktop.md) before
   requesting a supervised Mac or Linux desktop with `reflex cua`. Respect
   pending, denied, and revoked access. Prefer the live view and action loop

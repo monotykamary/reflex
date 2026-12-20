@@ -1,5 +1,7 @@
 # Permissions & deferred actions
 
+For Amp tool approvals and the limits of local Guard on hosted tasks, see [Amp permissions](amp.md#guard).
+
 Reflex's Permission Guard logs every evaluated command (approved, escalated,
 deferred while away, or blocked) to a persisted local log (`gate-log.jsonl`).
 Entries belonging to any **currently running session** persist across daemon

@@ -1,5 +1,7 @@
 # Shared Board & "For You" Feed (`reflex post` / `reflex feed`)
 
+For missing Amp cards, remote answers and thread replies, see [Amp feed capture](amp.md#feed).
+
 When working alongside other agents (or needing a non-blocking decision or
 visual review from the user), post structured items to Reflex's shared board
 instead of dumping walls of text into a coordinator's terminal prompt. Reflex's

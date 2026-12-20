@@ -1,5 +1,7 @@
 # Profiles: which account an agent runs in
 
+For Amp account selection, adoption and credential sync, see [Amp profiles](amp.md#accounts).
+
 The user may have more than one account per harness, each a profile named
 like `claude[work]` or `codex[personal]` (bare `claude` with no profile is
 their own login in their home folder). A profile has its own login and its
