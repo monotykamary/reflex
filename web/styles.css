@@ -5737,7 +5737,7 @@ button.reel-opt:hover {
 .profile-limits > b { font-weight: 550; color: var(--ink2); }
 .profile-limit {
   display: grid;
-  grid-template-columns: 36px 1fr 62px;
+  grid-template-columns: 36px 1fr 70px;
   align-items: center;
   gap: 4px 8px;
   font-size: 12px;

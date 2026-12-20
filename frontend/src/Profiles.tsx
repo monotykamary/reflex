@@ -72,14 +72,14 @@ export function ProfileCard({profile: {name, isDefault, usage, status}}: {profil
             <div key={group} className="profile-limits">
               <b>{group}</b>
               {entries.map(({limit, span}) => {
-                const left = 100 - Math.max(0, Math.min(100, limit.percent))
+                const used = Math.max(0, Math.min(100, limit.percent))
                 return (
                   <div className="profile-limit" key={limit.label}>
                     <span>{span}</span>
                     <div className="profile-track" aria-hidden="true">
-                      <div style={{width: left + '%'}} />
+                      <div style={{width: used + '%'}} />
                     </div>
-                    <b>{left}% left</b>
+                    <b>{used}% used</b>
                     {limit.resetsAt != null && limit.percent > 0 && <small>Resets {date.format(limit.resetsAt)}</small>}
                   </div>
                 )
