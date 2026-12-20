@@ -1825,7 +1825,7 @@ private struct FeedReelCard: View, Equatable {
             // Measure the draft at the available width, counting a trailing newline.
             Text(verbatim: currentDraft + "\u{200B}")
                 .lineLimit(4)
-                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .hidden()
                 .overlay {
                     TextField("", text: draftBinding, axis: .vertical)
@@ -1833,7 +1833,7 @@ private struct FeedReelCard: View, Equatable {
                         .textFieldStyle(.plain)
                         .foregroundStyle(onDark ? Color.white : Color.primary)
                         .lineLimit(1...4)
-                        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityLabel(Text(placeholderText))
                         .clipped()
                         .focused(replyFocus, equals: post.id)
@@ -1851,6 +1851,9 @@ private struct FeedReelCard: View, Equatable {
                         }
                         .onSubmit { sendDraft(resolveNow: answering) }
                 }
+                // Center the measured editor as a unit. Giving the field the 24pt
+                // minimum lets AppKit top-align a single line just before it wraps.
+                .frame(minHeight: 24)
                 // Long filenames in the prompt must not affect the row count.
                 .overlay(alignment: .leading) {
                     if currentDraft.isEmpty {
