@@ -2055,10 +2055,7 @@ private struct FeedReelCard: View, Equatable {
                 return
             }
             if mediaCtrl.loadedMediaId == item.id, mediaCtrl.player != nil {
-                FullscreenVideoPresenter.shared.present(
-                    controller: mediaCtrl,
-                    title: item.displayPath
-                )
+                FullscreenVideoPresenter.shared.present(controller: mediaCtrl)
             } else {
                 Task {
                     let loaded = await mediaCtrl.ensureLoaded(
@@ -2068,10 +2065,7 @@ private struct FeedReelCard: View, Equatable {
                         loopOnEnd: post.visualMedia.count <= 1
                     )
                     guard loaded != nil, mediaCtrl.ownsPlayback, activeMedia?.id == item.id, inbox.shown else { return }
-                    FullscreenVideoPresenter.shared.present(
-                        controller: mediaCtrl,
-                        title: item.displayPath
-                    )
+                    FullscreenVideoPresenter.shared.present(controller: mediaCtrl)
                 }
             }
         } else {

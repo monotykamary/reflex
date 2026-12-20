@@ -123,7 +123,7 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
 
     var isPresenting: Bool { window != nil }
 
-    func present(controller: ReelMediaController, title: String) {
+    func present(controller: ReelMediaController) {
         guard controller.ownsPlayback else { return }
         if self.controller === controller, let w = window {
             w.makeKeyAndOrderFront(nil)
@@ -149,7 +149,6 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let topInset = max(18, (screen?.safeAreaInsets.top ?? 0) + 10)
         let w = FullscreenMediaWindow(
             contentRect: frame,
             styleMask: [.borderless, .fullSizeContentView],
@@ -178,14 +177,13 @@ final class FullscreenVideoPresenter: NSObject, NSWindowDelegate {
             p.isMuted.toggle()
         }
 
-        let root = FullscreenVideoSheet(
-            player: p,
-            title: title,
-            topInset: topInset,
-            onViewReady: { [weak self] pv in self?.playerView = pv },
-            close: { [weak self] in self?.dismiss() }
-        )
-        w.contentView = NSHostingView(rootView: root)
+        let view = AVPlayerView(frame: NSRect(origin: .zero, size: frame.size))
+        view.controlsStyle = .floating
+        view.showsFullScreenToggleButton = false
+        view.videoGravity = .resizeAspect
+        view.player = p
+        w.contentView = view
+        playerView = view
         w.setFrame(frame, display: true)
         self.window = w
 
@@ -305,71 +303,6 @@ final class FullscreenMediaWindow: NSWindow {
             }
         }
         super.keyDown(with: event)
-    }
-}
-
-private struct FullscreenVideoSheet: View {
-    let player: AVPlayer
-    let title: String
-    let topInset: CGFloat
-    var onViewReady: ((AVPlayerView) -> Void)? = nil
-    let close: () -> Void
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            FullscreenAVPlayerRepresentable(player: player, onViewReady: onViewReady)
-                .ignoresSafeArea()
-            HStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.black.opacity(0.55), in: Capsule())
-                Spacer()
-                Button(action: close) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                        Text("Esc")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.white.opacity(0.16), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, topInset)
-        }
-    }
-}
-
-private struct FullscreenAVPlayerRepresentable: NSViewRepresentable {
-    let player: AVPlayer
-    var onViewReady: ((AVPlayerView) -> Void)? = nil
-
-    func makeNSView(context: Context) -> AVPlayerView {
-        let v = AVPlayerView()
-        v.controlsStyle = .floating
-        v.showsFullScreenToggleButton = false
-        v.videoGravity = .resizeAspect
-        v.player = player
-        onViewReady?(v)
-        return v
-    }
-
-    func updateNSView(_ v: AVPlayerView, context: Context) {
-        if v.player !== player { v.player = player }
-        onViewReady?(v)
-    }
-
-    static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) {
-        v.player = nil
     }
 }
 
