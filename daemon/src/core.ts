@@ -325,7 +325,7 @@ export function codexFolderAccess(screen: string, pane: string) {
   const start = rows.lastIndexOf('Folder access')
   const first = rows.at(-3) ?? ''
   const second = rows.at(-2) ?? ''
-  if (start < 0 || !/^enter continue\s*·\s*esc back\s*·\s*\^c quit$/.test(rows.at(-1) ?? '')) return
+  if (start < 0 || !/^enter continue\s*·\s*esc back\s*·\s*[\^⌃]c quit$/.test(rows.at(-1) ?? '')) return
   if (!/^(?:› )?1\. Trust and continue$/.test(first) || !/^(?:› )?2\. Back to Agent Command Center$/.test(second)) return
   if (first.startsWith('›') === second.startsWith('›')) return
   const question = rows.findIndex((row, i) => i > start && row.startsWith('Trust this folder?'))
@@ -372,9 +372,18 @@ export function arrowFolderAccess(screen: string, pane: string, kind?: string) {
     if (note !== 'Antigravity CLI requires permission to read, edit, and execute files here.') return
     body = [question, path, note, ...numbered].join('\n')
   } else {
-    const title = rows.findLastIndex(row => /^(?:Quick safety check:|Do you trust (?:this|the) folder\?)/i.test(row))
+    const title = rows.findLastIndex(row => row === 'Trust this folder?' || /^(?:Quick safety check:|Do you trust (?:this|the) folder\?)/i.test(row))
     if (title < 0 || title >= rows.length - 3) return
-    body = [...rows.slice(Math.max(0, title - 3), -3), ...numbered, footer].join('\n')
+    if (rows[title] === 'Trust this folder?') {
+      const warning = rows.findIndex((row, i) => i > title && row.startsWith('Files here'))
+      if (warning <= title + 1) return
+      const path = rows.slice(title + 1, warning).join('')
+      const note = joined(rows.slice(warning, -3))
+      if (!/^(?:\/|~\/)/.test(path) || path.includes('…') || note !== 'Files here can run code without asking. Learn more') return
+      body = [rows[title]!, path, note, ...numbered, footer].join('\n')
+    } else {
+      body = [...rows.slice(Math.max(0, title - 3), -3), ...numbered, footer].join('\n')
+    }
   }
   const opts: Opt[] = labels.map((label, i) => ({
     key: String(i + 1), label, action: {type: 'press', pane, key: selected[i] ? 'enter' : i ? 'down enter' : 'up enter',

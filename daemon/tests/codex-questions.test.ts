@@ -50,6 +50,17 @@ Security guide
    Yes, I trust this folder
 
  Enter to confirm · Esc to cancel`
+const currentClaudeFolder = `──────────────
+ Trust this folder?
+
+ /private/tmp/project
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel`
 const agyFolder = `Accessing workspace:
 
 /private/tmp/project
@@ -82,11 +93,20 @@ test('Codex folder access before the first status surfaces once and clears when 
   }
 })
 
+test('Claude folder access keeps the full path across wraps and requires the warning', () => {
+  const parse = (text: string) => Core.arrowFolderAccess(text, 't1', 'claude')
+  const wrapped = currentClaudeFolder.replace('/tmp/', '/tmp/\n').replace('asking. Learn', 'asking.\nLearn')
+  expect(parse(wrapped)?.body).toContain('Trust this folder?\n/private/tmp/project\n')
+  expect(parse(wrapped)).toEqual(parse(currentClaudeFolder))
+  expect(parse(currentClaudeFolder.replace('project', '…'))).toBeUndefined()
+  expect(parse(currentClaudeFolder.replace('Files here', 'Other text'))).toBeUndefined()
+})
+
 test('live folder trust survives a permission status and only asks the user once', () => {
   const dir = mkdtempSync('/tmp/rx-trust-')
   const daemon = new Daemon({...load(), home: dir, data: dir})
   try {
-    for (const [kind, text] of [['codex', folder], ['claude', claudeFolder], ['agy', agyFolder]] as const) {
+    for (const [kind, text] of [['codex', folder], ['claude', claudeFolder], ['claude', currentClaudeFolder], ['agy', agyFolder]] as const) {
       const a = {...agent, kind, blockKind: 'permission', status: 'blocked' as const, screen: text}
       daemon.gate.onPolled([a])
       const visible = daemon.gate.maskForUi([a])[0]!
@@ -196,7 +216,8 @@ test('read visible working panes and recheck the question before sending a digit
     visible = folder.replace('pi-fabric', 'another-folder')
     expect((await daemon.perform(6, '', trust!.action)).ok).toBe(false)
     expect(presses).toHaveLength(2)
-    visible = movedFolder
+    visible = movedFolder.replace('^c quit', '⌃c quit')
+    expect(poll(emptyState(0), {...starting, screen: visible}).inbox[0]?.opts).toEqual(Core.codexFolderAccess(movedFolder, 't1')?.opts)
     expect((await daemon.perform(7, '', trust!.action)).ok).toBe(true)
     expect(presses.at(-1)).toEqual({terminal: 't1', keys: ['up', 'enter']})
     expect((await daemon.perform(8, '', back!.action)).ok).toBe(true)
