@@ -232,23 +232,22 @@ func checkAnswerContinuity() throws {
     var first = question
     first.id = "first"
     var snapshot = FeedSnapshotResponse.empty
-    snapshot.forYou = [first, question]
+    snapshot.posts = [first, question]
     snapshot.confirm(nil, for: "q")
-    precondition(snapshot.forYou[1].needsAnswer)
+    precondition(snapshot.posts[1].needsAnswer)
     snapshot.confirm(response, for: "q")
-    let confirmed = snapshot.forYou[1]
+    let confirmed = snapshot.posts[1]
     precondition(!confirmed.needsAnswer && confirmed.selectedOption?.label == "B")
     precondition(confirmed.visualMedia == question.visualMedia)
-    let order = snapshot.forYou.map(\.id)
+    let order = snapshot.posts.map(\.id)
     precondition(order == ["first", "q"])
-    snapshot.forYou = [first]
-    snapshot.history = [question]
+    snapshot.posts = [first, question]
     snapshot.confirm(response, for: "q")
     var next = FeedSnapshotResponse.empty
-    next.overflow = .init(forYou: [], history: ["q"])
+    next.overflow = ["q"]
     next.retainLoaded(from: snapshot)
-    precondition(next.history == [confirmed] && next.forYou.isEmpty)
-    precondition(stableReels(snapshot.forYou, history: snapshot.history, order: order) == [first, confirmed])
+    precondition(next.posts == [confirmed])
+    precondition(stableReels(snapshot.posts, order: order) == [first, confirmed])
 }
 try checkAnswerContinuity()
 

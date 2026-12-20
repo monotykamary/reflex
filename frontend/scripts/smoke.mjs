@@ -115,7 +115,7 @@ try {
       }
       if (path === '/api/feed/read') {
         const {id, replyIds} = route.request().postDataJSON()
-        assert.deepEqual(replyIds, [])
+        assert.ok(Array.isArray(replyIds))
         history = [...posts.filter(p => p.id === id), ...history]
         posts = posts.filter(p => p.id !== id)
         state.feed.rev++
@@ -126,11 +126,10 @@ try {
           json: {
             ok: true,
             rev: state.feed.rev,
-            forYou: posts,
-            all: posts.length ? posts : [first, second],
-            resolved: [],
-            history,
-            overflow,
+            posts: [...posts.slice().sort((a, b) => (b.updatedAt ?? b.at) - (a.updatedAt ?? a.at))
+              .map(p => ({...p, priority: true, read: false})),
+              ...history.map(p => ({...p, priority: false, read: true}))],
+            overflow: overflow ?? [],
             open: 2,
           },
         })
@@ -378,13 +377,9 @@ try {
   publish([post('read-test'), {...second, kind: 'question'}])
   await page.locator('[data-reel-id="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
-  const seen = page.waitForResponse(r => r.url().endsWith('/api/feed/read'))
-  await page.evaluate(() => {
-    const track = document.querySelector('#feedTrack')
-    track.dispatchEvent(new Event('touchstart'))
-    track.scrollTop = track.clientHeight
-  })
-  await seen
+  await page.waitForTimeout(400)
+  assert.ok(!history.some(p => p.id === 'read-test'))
+  await page.waitForResponse(r => r.url().endsWith('/api/feed/read'))
   assert.equal(history[0]?.id, 'read-test')
   await page.locator('[data-feed-back]').click()
   await tab('feed').click()
@@ -632,7 +627,7 @@ try {
   await active('third')
   const question = {...third, kind: 'question', options: [{key: '1', label: 'Keep it'}],
     media: [{kind: 'image', path: '/preview.png'}, ...third.media]}
-  overflow = {forYou: ['first'], history: []}
+  overflow = ['first']
   publish([post('newer'), question])
   const card = page.locator('[data-reel-id="third"]')
   const imageDraft = card.locator('.reel-overlay [data-feed-draft]').first()
@@ -726,7 +721,7 @@ try {
   await play.click()
   await active('third')
   await card.locator('[data-feed-answer]').waitFor()
-  overflow = {forYou: [], history: ['third']}
+  overflow = ['third']
   history = []
   publish([...posts, first])
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')

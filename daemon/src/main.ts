@@ -1907,6 +1907,7 @@ export class Daemon {
         if (scope === 'all') {
           return ok(JSON.stringify({ok: true, ...this.feed.allPostsSnapshot({limit: limitRaw ?? 60, project, includeClosed})}))
         }
+        if (scope === 'timeline') return ok(JSON.stringify({ok: true, ...this.feed.timeline(limitRaw ?? 80, project)}))
         return ok(JSON.stringify({ok: true, ...this.feed.userFeedSnapshot({limit: limitRaw ?? 80, project, includeClosed, includeAll: q('includeAll') !== '0', continuous: isTrue(q('continuous'))})}))
       }
       case '/api/feed/post': {

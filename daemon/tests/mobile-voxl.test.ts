@@ -1163,7 +1163,7 @@ describe('web client runtime boot smoke tests', () => {
       rev: 3,
       open: 1,
       urgent: 1,
-      forYou: [samplePost],
+      posts: [samplePost],
       all: [samplePost],
       resolved: [],
     }
@@ -1610,7 +1610,7 @@ describe('web client runtime boot smoke tests', () => {
       userUrgency: 'urgent',
       userReason: 'directed to you',
     }
-    const mockFeed = {ok: true, rev: 5, open: 1, urgent: 1, projects: ['reflex'], forYou: [closedPost], all: [closedPost], resolved: []}
+    const mockFeed = {ok: true, rev: 5, open: 1, urgent: 1, projects: ['reflex'], posts: [closedPost], all: [closedPost], resolved: []}
     const ctx: any = {
       console,
       URL,
@@ -1956,7 +1956,7 @@ describe('web client runtime boot smoke tests', () => {
         title: 'First video reel',
         body: 'Watch this cut',
         urgency: 'normal',
-        forYou: true,
+        priority: true,
         status: 'open',
         media: [
           {kind: 'video', path: '/repo/a.mp4', displayPath: 'a.mp4'},
@@ -1976,7 +1976,7 @@ describe('web client runtime boot smoke tests', () => {
         title: 'Second video reel',
         body: 'Next video in feed',
         urgency: 'normal',
-        forYou: true,
+        priority: true,
         status: 'open',
         media: [{kind: 'video', path: '/repo/b.mp4', displayPath: 'b.mp4'}],
         replies: [],
@@ -2212,7 +2212,7 @@ describe('web client runtime boot smoke tests', () => {
       ok: true,
       rev: 3,
       open: 1,
-      forYou: [
+      posts: [
         {
           id: 'p_open1',
           createdAt: Date.now() - 1000,
@@ -2223,30 +2223,11 @@ describe('web client runtime boot smoke tests', () => {
           title: 'Open item',
           body: 'Needs review',
           urgency: 'normal',
-          forYou: true,
+          priority: true,
           status: 'open',
           media: [],
           replies: [],
         },
-      ],
-      all: [
-        {
-          id: 'p_open1',
-          createdAt: Date.now() - 1000,
-          updatedAt: Date.now() - 1000,
-          author: 'a1',
-          authorName: 'a1',
-          kind: 'decision',
-          title: 'Open item',
-          body: 'Needs review',
-          urgency: 'normal',
-          forYou: true,
-          status: 'open',
-          media: [],
-          replies: [],
-        },
-      ],
-      resolved: [
         {
           id: 'p_res1',
           createdAt: Date.now() - 5000,

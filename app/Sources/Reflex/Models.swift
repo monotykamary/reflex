@@ -249,6 +249,9 @@ struct FeedPostInfo: Codable, Hashable, Identifiable {
     var userUrgency: String
     var userReason: String
 
+    var read: Bool?
+    var priority: Bool?
+
     var needsAnswer: Bool {
         status == "open" && (!options.isEmpty || ["decision", "question", "blocker"].contains(kind))
     }
@@ -292,34 +295,25 @@ struct FeedSnapshotResponse: Codable, Equatable {
     var urgent: Int
     var projects: [String]
     var prefs: FeedPrefsInfo?
-    var forYou: [FeedPostInfo]
-    var history: [FeedPostInfo]
-
-    struct Overflow: Codable, Equatable {
-        var forYou: [String]
-        var history: [String]
-    }
-    var overflow: Overflow?
+    var posts: [FeedPostInfo]
+    var overflow: [String]?
 
     mutating func retainLoaded(from previous: Self) {
         guard let overflow else { return }
-        let loaded = Dictionary((previous.forYou + previous.history).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        forYou += overflow.forYou.compactMap { loaded[$0] }
-        history += overflow.history.compactMap { loaded[$0] }
+        let loaded = Dictionary(previous.posts.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        posts += overflow.compactMap { loaded[$0] }
     }
 
     // Only snapshots own feed membership. Update the existing card while
     // waiting for the next snapshot, even when it was answered from history.
     mutating func confirm(_ result: FeedReplyResponse?, for id: String) {
         guard let result, result.ok, let post = result.post, post.id == id else { return }
-        if let i = forYou.firstIndex(where: { $0.id == id }), forYou[i].updatedAt <= post.updatedAt {
-            forYou[i] = post
-        } else if let i = history.firstIndex(where: { $0.id == id }), history[i].updatedAt <= post.updatedAt {
-            history[i] = post
+        if let i = posts.firstIndex(where: { $0.id == id }), posts[i].updatedAt <= post.updatedAt {
+            posts[i] = post
         }
     }
 
-    static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, forYou: [], history: [])
+    static let empty = FeedSnapshotResponse(ok: true, rev: 0, open: 0, urgent: 0, projects: [], prefs: nil, posts: [])
 }
 
 struct StateInfo: Codable {

@@ -100,7 +100,7 @@ struct Client {
 
     func feed(project: String? = nil) async -> FeedSnapshotResponse? {
         let q = project.flatMap { $0.isEmpty ? nil : "&project=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
-        return try? await get("/api/feed?scope=user&includeAll=0&continuous=1\(q)", as: FeedSnapshotResponse.self)
+        return try? await get("/api/feed?scope=timeline&limit=160\(q)", as: FeedSnapshotResponse.self)
     }
 
     @discardableResult
@@ -753,7 +753,7 @@ final class Store: ObservableObject {
         onResult: ((FeedReplyResponse?) -> Void)? = nil
     ) {
         guard !sendingFeedPostIds.contains(post.id),
-              !resolve || (feed.forYou + feed.history).contains(where: { $0.id == post.id && $0.status == "open" })
+              !resolve || feed.posts.contains(where: { $0.id == post.id && $0.status == "open" })
         else {
             onResult?(nil)
             return

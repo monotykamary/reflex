@@ -427,10 +427,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateItem?.title = Updater.shared.menuTitle
         syncStatusToolUpdates()
         let state = Store.shared.state
-        let forYouCount = Store.shared.inboxBadgeCount
-        NSApp.dockTile.badgeLabel = forYouCount > 0 ? "\(forYouCount)" : nil
+        let badgeCount = Store.shared.inboxBadgeCount
+        NSApp.dockTile.badgeLabel = badgeCount > 0 ? "\(badgeCount)" : nil
         guard usesMenuPanel else {
-            button.title = forYouCount > 0 ? " \(forYouCount)" : ""
+            button.title = badgeCount > 0 ? " \(badgeCount)" : ""
             return
         }
         let title = NSMutableAttributedString()
@@ -439,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 8), .baselineOffset: 1.5]))
             title.append(NSAttributedString(string: "\u{2009}\(n)", attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
         }
-        count(forYouCount, NSColor(Tone.blocked))
+        count(badgeCount, NSColor(Tone.blocked))
         count(state.railAgents.filter { $0.status == "working" }.count + Store.shared.starting.count, NSColor(Tone.working))
         if button.attributedTitle != title { button.attributedTitle = title }
     }

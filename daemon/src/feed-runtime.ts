@@ -1051,6 +1051,25 @@ export class FeedRuntime {
     return {rev: this.rev, open, urgent}
   }
 
+  timeline(limit = 80, project = '') {
+    const now = this.now()
+    const posts = this.posts.flatMap(p => {
+      if (project && p.project.toLowerCase() !== project.toLowerCase()) return []
+      if (p.status === 'open' && p.userUrgency === 'ignore') return []
+      const read = isRead(p)
+      const needsAnswer = p.status === 'open' &&
+        (p.options.length > 0 || ['decision', 'question', 'blocker'].includes(p.kind))
+      const priority = p.status === 'open' && (p.snoozedUntil ?? 0) <= now && (!read || needsAnswer)
+      return [{...p, read, needsAnswer, priority}]
+    }).sort((a, b) => Number(b.priority) - Number(a.priority) ||
+      (a.priority ? Number(a.read) - Number(b.read) : 0) || b.updatedAt - a.updatedAt)
+    return {
+      ...this.summary(), projects: [...new Set(this.posts.map(p => p.project).filter(Boolean))].sort(),
+      prefs: this.prefs, posts: posts.slice(0, limit), overflow: posts.slice(limit).map(p => p.id),
+    }
+  }
+
+  // Compatibility for older installations and API consumers.
   userFeedSnapshot(opts: {limit?: number; project?: string; includeClosed?: boolean; includeAll?: boolean; continuous?: boolean} = {}) {
     const now = this.now()
     const limit = opts.limit ?? 80

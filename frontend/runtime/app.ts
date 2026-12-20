@@ -399,16 +399,29 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     } catch {}
   }
 
+  let readTimer: ReturnType<typeof setTimeout> | undefined
+  let readKey = ''
+
+  function observeFeedPost() {
+    const post = activeTab === 'feed' && !openingFeed && !document.hidden && renderedReels.has(feedActiveReelId)
+      ? findFeedPostById(feedActiveReelId) : null
+    const replies = post?.replies?.map(r => r.id) ?? []
+    const key = post?.status === 'open' && !post.read ? JSON.stringify([post.id, ...replies]) : ''
+    if (key === readKey) return
+    clearTimeout(readTimer)
+    readKey = key
+    if (!key) return
+    readTimer = setTimeout(() => {
+      if (key === readKey && !document.hidden && activeTab === 'feed' && feedActiveReelId === post.id) {
+        void markFeedRead(post.id, replies)
+      }
+    }, 1500)
+  }
+
   function advanceFeed(reelId: string) {
-    const ids = [...renderedReels.keys()]
-    const previous = feedActiveReelId
     feedActiveReelId = reelId
     readingOrder.visit(reelId)
-    if (!previous || previous === reelId || !ids.includes(previous)) return
-    const post = feedLists().forYou.find(p => p.id === previous)
-    if (post?.status === 'open' && !needsFeedAnswer(post)) {
-      void markFeedRead(previous)
-    }
+    observeFeedPost()
   }
 
   loadFeedPosition()
@@ -1026,17 +1039,14 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (activeTab === 'feed') render()
     }
     try {
-      const res = await api('/api/feed?scope=user&limit=80&includeAll=0&continuous=1')
+      const res = await api('/api/feed?scope=timeline&limit=160')
       if (request !== feedRequest) return
-      if (res && res.ok && (Array.isArray(res.forYou) || Array.isArray(res.posts))) {
-        const history = res.history ?? res.resolved ?? []
+      if (res?.ok && Array.isArray(res.posts)) {
         if (!openingFeed && res.overflow && feedData) {
-          const previous = feedLists()
-          const loaded = new Map([...previous.forYou, ...previous.history].map(p => [p.id, p]))
-          for (const id of res.overflow.forYou) if (loaded.has(id)) res.forYou.push(loaded.get(id))
-          for (const id of res.overflow.history) if (loaded.has(id)) history.push(loaded.get(id))
+          const loaded = new Map(feedData.posts.map(p => [p.id, p]))
+          for (const id of res.overflow) if (loaded.has(id)) res.posts.push(loaded.get(id))
         }
-        feedData = {...res, history}
+        feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
     } catch {}
@@ -1047,34 +1057,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (activeTab === 'feed') render()
   }
 
-  function feedLists() {
-    if (!feedData) return {forYou: [], history: []}
-    if (Array.isArray(feedData.forYou)) {
-      return {
-        forYou: feedData.forYou,
-        history: feedData.history,
-      }
-    }
-    const posts = Array.isArray(feedData.posts) ? feedData.posts : []
-    const open = posts.filter((p) => p.status === 'open')
-    return {
-      forYou: open.filter((p) => (p.userUrgency || p.userTier) !== 'ignore'),
-      history: posts.filter((p) => p.status !== 'open'),
-    }
-  }
-
   function needsFeedAnswer(post) {
     return post.status === 'open' && (post.options?.length || ['decision', 'question', 'blocker'].includes(post.kind))
   }
 
   function findFeedPostById(postId) {
-    if (!feedData || !postId) return null
-    for (const key of ['forYou', 'posts', 'history']) {
-      if (!Array.isArray(feedData[key])) continue
-      const hit = feedData[key].find((x) => x.id === postId)
-      if (hit) return hit
-    }
-    return null
+    return feedData?.posts.find(p => p.id === postId) ?? null
   }
 
   function feedDraftKey(postId, slideIdx = 0) {
@@ -1299,14 +1287,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  async function markFeedRead(postId) {
-    const post = findFeedPostById(postId)
-    if (!post) return
+  async function markFeedRead(id, replyIds) {
     try {
-      const res = await api('/api/feed/read', {id: postId, replyIds: (post.replies || []).map(r => r.id)})
-      if (!res.ok) toast('Post changed. Review the latest replies.', {bad: true})
+      await api('/api/feed/read', {id, replyIds})
     } catch {
-      toast('Could not mark post as read', {bad: true})
+      readKey = ''
     }
     await refreshFeed(true)
   }
@@ -3159,15 +3144,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function buildFeedItems() {
-    const {forYou, history} = feedLists()
-    const entry = (post) => ({type: 'post', id: post.id, post})
-    const posts = forYou.map(entry).sort((a, b) =>
-      (b.post.updatedAt ?? b.post.at) - (a.post.updatedAt ?? a.post.at))
+    const entries = (feedData?.posts ?? []).map(post => ({type: 'post', id: post.id, post}))
+    const posts = entries.filter(item => item.post.priority)
     const prompts = (state?.inbox || []).filter(asks).map(item => ({
       type: 'live', id: `live_${item.id}`, item,
     }))
     const unseen = [...prompts, ...posts]
-    return readingOrder.reconcile(history.map(entry), unseen, feedActiveReelId, feedData?.overflow?.forYou)
+    return readingOrder.reconcile(entries.filter(item => !item.post.priority), unseen, feedActiveReelId, feedData?.overflow)
   }
 
   function syncNewPosts(stage: Element) {
@@ -4147,6 +4130,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function teardownFeed() {
     if (feedMounted) saveFeedPosition()
     feedActiveReelId = ''
+    observeFeedPost()
     feedNeedsScrollRestore = false
     cancelFeedScrollRestore()
     playback.release()
@@ -4242,6 +4226,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       mounted() {
         feedMounted = true
         renderedReels = new Map(reels.map((item) => [item.id, item]))
+        observeFeedPost()
         const track = $('shell').querySelector<HTMLElement>('#feedTrack')
         if (!track) return
         // Keep the header DOM stable across read receipts and feed refreshes.
@@ -4316,7 +4301,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function exitFeedToLastTab(opts: {fromPop?: boolean} = {}) {
-    if (location.hash === '#feed' || location.hash === '#foryou') {
+    if (location.hash === '#feed') {
       try {
         history.replaceState(history.state, '', location.pathname + location.search)
       } catch {}
@@ -6478,11 +6463,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   })
 
-  // Hash routing (#feed, #foryou, #desktops, #desktop/<machine>)
+  // Hash routing (#feed, #desktops, #desktop/<machine>)
   function handleHash() {
     if (!authed) return
     const h = location.hash
-    if (h === '#feed' || h === '#foryou') {
+    if (h === '#feed') {
       switchTab('feed')
     } else if (h === '#desktops') {
       switchTab('desktops')
@@ -6503,6 +6488,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   window.addEventListener('hashchange', handleHash)
 
   document.addEventListener('visibilitychange', () => {
+    observeFeedPost()
     if (document.hidden && !isActiveFeedVideoFullscreen()) playback.release()
     if (document.visibilityState === 'visible' && authed) {
       void refreshState()

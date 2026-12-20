@@ -151,9 +151,7 @@ struct InboxView: View {
     }
 
     private var unseen: [InboxReelItem] {
-        let posts = store.feed.forYou.sorted {
-            $0.updatedAt > $1.updatedAt
-        }
+        let posts = store.feed.posts.filter { $0.priority == true }
         return liveAsks.map(InboxReelItem.live) + posts.map(InboxReelItem.post)
     }
 
@@ -165,8 +163,8 @@ struct InboxView: View {
         let fresh = unseen
         let older = opening ? [] : fresh.filter { backlog.contains($0.id) }
         let items = stableReels(opening ? fresh : fresh.filter { !backlog.contains($0.id) },
-                                history: older + store.feed.history.map(InboxReelItem.post), order: old)
-        backlog = Set(store.feed.overflow?.forYou ?? [])
+                                history: older + store.feed.posts.filter { $0.priority != true }.map(InboxReelItem.post), order: old)
+        backlog = Set(store.feed.overflow ?? [])
         reels = items
         if opening {
             activeReelId = items.first?.id
@@ -193,6 +191,12 @@ struct InboxView: View {
 
     private var currentReel: InboxReelItem? {
         reels.first { $0.id == activeReelId }
+    }
+
+    private var readingPost: FeedPostInfo? {
+        guard ready, model.shown, case .post(let post) = currentReel,
+              post.status == "open", post.read == false else { return nil }
+        return post
     }
 
     private var hasStoryBar: Bool {
@@ -258,16 +262,15 @@ struct InboxView: View {
                 updateReels(opening: true)
                 ready = true
             }
-            .onChange(of: activeReelId) { old, new in
+            .onChange(of: activeReelId) { _, new in
                 if model.commentsOpenPostId != nil { model.commentsOpenPostId = nil }
                 if let new { arrivals.remove(new) }
                 if new == reels.first?.id { arrivals.removeAll() }
-                guard ready, model.shown, let old, let new,
-                      old != new, reels.contains(where: { $0.id == old }),
-                      reels.contains(where: { $0.id == new }),
-                      let post = store.feed.forYou.first(where: { $0.id == old }),
-                      post.status == "open", !post.needsAnswer
-                else { return }
+            }
+            .task(id: readingPost) {
+                guard let post = readingPost else { return }
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                guard !Task.isCancelled, readingPost == post else { return }
                 store.markFeedRead(post)
             }
             .onChange(of: store.feed) { _, _ in updateReels() }
