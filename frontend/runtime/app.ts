@@ -1786,7 +1786,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     ui.navigation({active: activeTab, hidden: !authed || inFeed, questions: qsCount, feed: feedOpenCount() + qsCount})
   }
 
-  function syncFilterFades(el) {
+  function syncScrollFades(el) {
     if (!el) return
     const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0))
     const left = el.scrollLeft || 0
@@ -1795,10 +1795,20 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     el.classList.toggle('fade-left', showLeft)
     el.classList.toggle('fade-right', showRight)
     const wrap = el.parentElement
-    if (wrap && wrap.classList?.contains('filters-wrap')) {
+    if (wrap?.matches('.filters-wrap, .agent-line')) {
       wrap.classList.toggle('fade-left', showLeft)
       wrap.classList.toggle('fade-right', showRight)
     }
+  }
+
+  document.addEventListener('scroll', (event) => {
+    if (event.target instanceof HTMLElement && event.target.matches('.agent-line > span')) {
+      syncScrollFades(event.target)
+    }
+  }, true)
+
+  function syncAgentLines() {
+    $('shell')?.querySelectorAll('.agent-line > span').forEach(syncScrollFades)
   }
 
   function bindFilterStrip(el) {
@@ -1808,7 +1818,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       'scroll',
       () => {
         filtersScrollLeft = el.scrollLeft || 0
-        syncFilterFades(el)
+        syncScrollFades(el)
       },
       {passive: true},
     )
@@ -2022,11 +2032,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       mounted() {
         if (!parts) return
         syncSpinners()
+        syncAgentLines()
         const strip = $('shell').querySelector<HTMLElement>('#agentFilters')
         if (!strip || !parts.showFilters) return
         bindFilterStrip(strip)
         if (!filtersTouching) strip.scrollLeft = filtersScrollLeft
-        syncFilterFades(strip)
+        syncScrollFades(strip)
       },
     })
   }
@@ -4284,7 +4295,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   window.addEventListener('resize', () => {
-    syncFilterFades($('shell')?.querySelector('#agentFilters'))
+    syncAgentLines()
+    syncScrollFades($('shell')?.querySelector('#agentFilters'))
   })
 
   function switchTab(next, opts: {fromPop?: boolean} = {}) {

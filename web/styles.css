@@ -379,15 +379,15 @@ button:disabled {
 
 /* ---------- Filters, Search & Harness Logos ---------- */
 
-.filters-wrap {
+:is(.filters-wrap, .agent-line) {
   position: relative;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
 }
 
-.filters-wrap::before,
-.filters-wrap::after {
+:is(.filters-wrap, .agent-line)::before,
+:is(.filters-wrap, .agent-line)::after {
   content: "";
   position: absolute;
   top: 0;
@@ -401,25 +401,25 @@ button:disabled {
   -webkit-backdrop-filter: blur(2.5px);
 }
 
-.filters-wrap::before {
+:is(.filters-wrap, .agent-line)::before {
   left: 0;
-  background: linear-gradient(to right, var(--bg) 12%, color-mix(in srgb, var(--bg) 62%, transparent) 55%, transparent 100%);
+  background: linear-gradient(to right, var(--edge-bg, var(--bg)) 12%, color-mix(in srgb, var(--edge-bg, var(--bg)) 62%, transparent) 55%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 35%, transparent 100%);
   mask-image: linear-gradient(to right, #000 35%, transparent 100%);
 }
 
-.filters-wrap::after {
+:is(.filters-wrap, .agent-line)::after {
   right: 0;
-  background: linear-gradient(to left, var(--bg) 12%, color-mix(in srgb, var(--bg) 62%, transparent) 55%, transparent 100%);
+  background: linear-gradient(to left, var(--edge-bg, var(--bg)) 12%, color-mix(in srgb, var(--edge-bg, var(--bg)) 62%, transparent) 55%, transparent 100%);
   -webkit-mask-image: linear-gradient(to left, #000 35%, transparent 100%);
   mask-image: linear-gradient(to left, #000 35%, transparent 100%);
 }
 
-.filters-wrap.fade-left::before {
+:is(.filters-wrap, .agent-line).fade-left::before {
   opacity: 1;
 }
 
-.filters-wrap.fade-right::after {
+:is(.filters-wrap, .agent-line).fade-right::after {
   opacity: 1;
 }
 
@@ -427,33 +427,37 @@ button:disabled {
   display: flex;
   flex-wrap: nowrap;
   gap: 6px;
+  padding: 6px 2px 4px;
+}
+
+.filters,
+.row .agent-line > span {
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
-  padding: 6px 2px 4px;
   min-width: 0;
   max-width: 100%;
 }
 
-.filters.fade-left {
+:is(.filters, .agent-line > span).fade-left {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
 }
 
-.filters.fade-right {
+:is(.filters, .agent-line > span).fade-right {
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
   mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
 }
 
-.filters.fade-left.fade-right {
+:is(.filters, .agent-line > span).fade-left.fade-right {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
 }
 
-.filters::-webkit-scrollbar {
+:is(.filters, .agent-line > span)::-webkit-scrollbar {
   display: none;
 }
 
@@ -5585,7 +5589,14 @@ button.reel-opt:hover {
   color: inherit;
   font: inherit;
 }
-.agent-link .t2 { display: block; }
+.agent-line {
+  display: block;
+  --edge-bg: var(--surface);
+}
+
+.agent-row:active .agent-line { --edge-bg: var(--raise); }
+.agent-line .t2 { display: block; }
+.row .agent-line > span { text-overflow: clip; }
 
 /* Short landscape screens need width for the discussion, not a taller stack
    of buttons over the video. Keep the same reel and player across rotation. */

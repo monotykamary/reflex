@@ -191,9 +191,22 @@ try {
   await page.evaluate(() => {
     window.spinner = document.querySelector('.agent-row .working i')
   })
+  const demo = state.agents[0]
+  state.agents[0] = {...demo, title: 'Long title '.repeat(10), cwd: '/' + 'project-'.repeat(10)}
+  stateSocket.send(JSON.stringify(state))
+  for (const line of ['.t1', '.t2']) {
+    const strip = page.locator('.agent-line > ' + line)
+    await page.locator('.agent-line.fade-right:not(.fade-left) > ' + line).waitFor()
+    await strip.evaluate(el => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 })
+    await page.locator('.agent-line.fade-left.fade-right > ' + line).waitFor()
+    await strip.evaluate(el => { el.scrollLeft = el.scrollWidth })
+    await page.locator('.agent-line.fade-left:not(.fade-right) > ' + line).waitFor()
+  }
+  state.agents[0] = demo
   state.agents[0].title = 'Demo <progress>'
   stateSocket.send(JSON.stringify(state))
   await page.getByText('Demo <progress>', {exact: true}).waitFor()
+  await page.locator('.agent-line:is(.fade-left, .fade-right)').waitFor({state: 'hidden'})
   assert.ok(await page.evaluate(() => window.spinner === document.querySelector('.agent-row .working i')))
   await page.emulateMedia({colorScheme: 'dark'})
   await tab('feed').click()

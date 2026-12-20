@@ -71,12 +71,16 @@ export function AgentList({rows, hasAgents}: {rows: AgentRow[]; hasAgents: boole
               </span>
             )}
             <button type="button" className="text agent-link" data-open={row.pane}>
-              <span className="t1">
-                <span data-agent-title="">{row.title}</span>
-                {row.profile && <span className="pchip">{row.profile}</span>}
-                {row.machine && <span className="mchip">{row.machine}</span>}
+              <span className="agent-line">
+                <span className="t1">
+                  <span data-agent-title="">{row.title}</span>
+                  {row.profile && <span className="pchip">{row.profile}</span>}
+                  {row.machine && <span className="mchip">{row.machine}</span>}
+                </span>
               </span>
-              <span className="t2">{row.label}</span>
+              <span className="agent-line">
+                <span className="t2">{row.label}</span>
+              </span>
             </button>
             <button
               type="button"
