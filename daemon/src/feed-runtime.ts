@@ -34,6 +34,7 @@ import {
   type SubscriberScore,
   summarizeTurnTitle,
 } from './feed-decision.ts'
+import {classifyPost, comparePosts} from './feed-order.ts'
 import * as FP from './feed-policy.ts'
 import type {AgentDeliveryState, ExplicitTarget, FeedKind, FeedMedia, FeedPostStatus, FeedUrgency} from './feed-policy.ts'
 import {paneMachine} from './folders.ts'
@@ -1057,12 +1058,12 @@ export class FeedRuntime {
       if (project && p.project.toLowerCase() !== project.toLowerCase()) return []
       if (p.status === 'open' && p.userUrgency === 'ignore') return []
       const read = isRead(p)
-      const needsAnswer = p.status === 'open' &&
-        (p.options.length > 0 || ['decision', 'question', 'blocker'].includes(p.kind))
-      const priority = p.status === 'open' && (p.snoozedUntil ?? 0) <= now && (!read || needsAnswer)
-      return [{...p, read, needsAnswer, priority}]
-    }).sort((a, b) => Number(b.priority) - Number(a.priority) ||
-      (a.priority ? Number(a.read) - Number(b.read) : 0) || b.updatedAt - a.updatedAt)
+      const tier = classifyPost({
+        open: p.status === 'open', read, snoozed: (p.snoozedUntil ?? 0) > now,
+        actionable: p.options.length > 0 || ['decision', 'question', 'blocker'].includes(p.kind),
+      })
+      return [{...p, read, ...tier}]
+    }).sort(comparePosts)
     return {
       ...this.summary(), projects: [...new Set(this.posts.map(p => p.project).filter(Boolean))].sort(),
       prefs: this.prefs, posts: posts.slice(0, limit), overflow: posts.slice(limit).map(p => p.id),

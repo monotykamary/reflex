@@ -4,6 +4,7 @@
 // the production code in daemon/src/feed-policy.ts.
 
 import {bool, fun, max, min, nat, oneOf, rule, when} from 'gdp-wired'
+import {timelineTier, timelineOrder} from '../src/feed-order.ts'
 import {imageBatch} from '../src/feed-images.ts'
 import * as FP from '../src/feed-policy.ts'
 import type {AgentDeliveryOp, ExplicitTarget, FeedKind, FeedPostStatus, FeedUrgency} from '../src/feed-policy.ts'
@@ -627,7 +628,46 @@ const complete = (policy: typeof imageBatch) => policy.law(
   ({requested, verified}) => [requested.eq(verified).not()], ({send}) => send.not(),
 )
 
+const pinned = fun('pin pending decisions')
+  .inputs({open: bool, read: bool, snoozed: bool, actionable: bool})
+  .returns(({open, read, snoozed, actionable}) => ({
+    needsAnswer: open.and(actionable),
+    priority: open.and(snoozed.not()).and(read.not().or(actionable)),
+  }))
+const readHistory = (policy: typeof timelineTier) => policy.law(
+  'read posts stay in history even when unanswered', ({read}) => [read], ({priority}) => priority.not(),
+)
+const oldestFirst = fun('oldest first')
+  .inputs({a: bool, b: bool, at: nat, bt: nat})
+  .returns(({at, bt}) => ({before: at.lt(bt), after: bt.lt(at)}))
+const newestFirst = (policy: typeof timelineOrder) => policy.law(
+  'newer activity leads within each tier', ({a, b, at, bt}) => [a.iff(b), bt.lt(at)],
+  ({before, after}) => before.and(after.not()),
+)
+
 export const entries: Entry[] = [
+  {
+    area: 'continuous feed',
+    decisions: [
+      readHistory(timelineTier),
+      timelineTier.law('only open unsnoozed unread posts lead', () => [],
+        ({priority}, {open, snoozed, read}) => priority.iff(open.and(snoozed.not()).and(read.not()))),
+      timelineTier.law('reading leaves open questions actionable', () => [],
+        ({needsAnswer}, {open, actionable}) => needsAnswer.iff(open.and(actionable))),
+      newestFirst(timelineOrder),
+      timelineOrder.law('older activity follows within each tier', ({a, b, at, bt}) => [a.iff(b), at.lt(bt)],
+        ({before, after}) => after.and(before.not())),
+      timelineOrder.law('priority wins regardless of age', ({a, b}) => [a.iff(b).not()],
+        ({before, after}, {a, b}) => before.iff(a).and(after.iff(b))),
+      timelineOrder.law('equal timestamps in one tier preserve order', ({a, b, at, bt}) => [a.iff(b), at.eq(bt)],
+        ({before, after}) => before.not().and(after.not())),
+    ],
+    broken: [
+      {what: 'pinning read decisions', decision: readHistory(pinned)},
+      {what: 'reversing recency', decision: newestFirst(oldestFirst)},
+    ],
+    held: [],
+  },
   {
     area: 'feed image transfer',
     decisions: [

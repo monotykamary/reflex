@@ -325,6 +325,24 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.timeline(2).posts.map(p => p.id)).toEqual([unread.id, pending.id])
   })
 
+  test('a read decision stays open without pinning it above newer activity after session close', async () => {
+    const home = mkTmp()
+    const agents = [mkAgent({pane: 't1', session: 'original'})]
+    const rt = new FeedRuntime({home, data: home, agents: () => agents,
+      callDecision: async () => '', prompt: async () => true, enableDecisionModel: false})
+    runtimes.push(rt)
+    const post = (kind: 'decision' | 'update') => rt.createPost({title: kind, kind, authorPane: 't1', mentions: ['user']})
+    const decision = await post('decision')
+    const update = await post('update')
+    decision.updatedAt = update.updatedAt - 1000
+    rt.markRead(update.id, [])
+    expect(rt.timeline(1).posts[0]?.id).toBe(decision.id)
+    rt.markRead(decision.id, [])
+    agents.length = 0
+    expect(rt.timeline(1)).toMatchObject({open: 0, posts: [{id: update.id}], overflow: [decision.id]})
+    expect(rt.timeline().posts[1]).toMatchObject({id: decision.id, status: 'open', needsAnswer: true, read: true})
+  })
+
   test('Read syncs separately from resolution and a new reply survives stale reads', async () => {
     const home = mkTmp()
     const opts = {home, data: home, selfHost: 'air', agents: () => [mkAgent({pane: 't1'})],
@@ -340,7 +358,7 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(rt.markRead(post.id, [])).toBe(true)
     expect(rt.alertIds()).toEqual([])
     const read = rt.userFeedSnapshot()
-    expect(rt.timeline()).toMatchObject({open: 0, posts: [{id: post.id, read: true, needsAnswer: true, priority: true}]})
+    expect(rt.timeline()).toMatchObject({open: 0, posts: [{id: post.id, read: true, needsAnswer: true, priority: false}]})
     expect(read).toMatchObject({open: 0, urgent: 0, resolved: [], forYou: [], history: [{id: post.id, status: 'open'}]})
     expect(JSON.stringify(read.prefs)).toBe(prefs)
     expect(rt.markRead(post.id, [])).toBe(true)
@@ -352,7 +370,7 @@ describe('FeedRuntime end-to-end (cross-project, non-duplicative, media, persist
     expect(reply.ok).toBe(true)
     rt.mergeRemoteSync({fromHost: 'mini', posts: peer.exportSyncPosts()})
     expect(rt.markRead(post.id, [])).toBe(false)
-    expect(rt.timeline().posts[0]?.read).toBe(false)
+    expect(rt.timeline().posts[0]).toMatchObject({read: false, priority: true})
     expect(rt.alertIds()).toEqual([post.id, post.id + '/' + post.replies[0]!.id])
     expect(rt.userFeedSnapshot().forYou).toHaveLength(1)
     expect(rt.markRead(post.id, post.replies.map(r => r.id))).toBe(true)
