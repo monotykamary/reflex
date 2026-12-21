@@ -49,7 +49,9 @@ final class MediaCache {
                 var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                kCGImageSourceCreateThumbnailWithTransform: true,
                                kCGImageSourceShouldCacheImmediately: true,
-                               kCGImageSourceThumbnailMaxPixelSize: 2560]
+                               // The 460pt reel needs ~920px at Retina scale.
+                               // Original files remain available when opened.
+                               kCGImageSourceThumbnailMaxPixelSize: 1024]
                 // Request gain-map expansion at thumbnail size. Keep the original
                 // decode path available for codecs that reject the HDR request.
                 options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR

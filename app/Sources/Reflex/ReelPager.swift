@@ -24,7 +24,11 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
     var shown = true
     var proxy: ScrollViewProxy?
     @ViewBuilder let page: (Item, Bool) -> Page
-    @State private var viewportPage = 0
+    // Keep the preloaded window fixed through a swipe. Moving it halfway
+    // through a page mounted the next Markdown tree during the animation.
+    @State private var settledPage = 0
+    @State private var visiblePages = 0...0
+    @State private var scrolling = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -33,7 +37,8 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
                     Color.clear
                         .frame(width: width, height: height)
                         .overlay {
-                            page(item, abs(index - viewportPage) <= 2 || item.id == position)
+                            page(item, abs(index - settledPage) <= 2
+                                 || visiblePages.contains(index) || item.id == position)
                         }
                         .clipped()
                         .contentShape(Rectangle())
@@ -67,10 +72,23 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
             if let target { proxy?.scrollTo(target, anchor: .top) }
         }
         .frame(width: width, height: height)
-        .onScrollGeometryChange(for: Int.self) { geometry in
-            max(0, Int(geometry.visibleRect.midY / height))
-        } action: { _, index in
-            viewportPage = index
+        .onScrollPhaseChange { _, phase, context in
+            scrolling = phase != .idle
+            if phase == .idle {
+                settledPage = max(0, Int(context.geometry.visibleRect.midY / height))
+            }
+        }
+        .onScrollGeometryChange(for: ClosedRange<Int>.self) { geometry in
+            let rect = geometry.visibleRect
+            let first = max(0, Int(floor(rect.minY / height)))
+            return first...max(first, Int(ceil(rect.maxY / height)) - 1)
+        } action: { _, range in
+            // Fast flings can cross the preloaded window. Always mount the
+            // visible pages, including both sides of a fractional offset.
+            visiblePages = range
+            if !scrolling && range.lowerBound == range.upperBound {
+                settledPage = range.lowerBound
+            }
         }
     }
 }

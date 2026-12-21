@@ -820,13 +820,33 @@ struct FeedCaption: View, Equatable {
 }
 
 struct FeedMarkdownView: View, Equatable {
+    // Layout probes and remounted pages can ask for the same blocks repeatedly.
+    // Cache only the syntax tree so theme, font and selection remain live.
+    private final class Parsed {
+        let blocks: [FeedMdBlock]
+        init(_ text: String) { blocks = FeedMarkdown.parseBlocks(text) }
+    }
+    @MainActor private static let cache: NSCache<NSString, Parsed> = {
+        let cache = NSCache<NSString, Parsed>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 512 * 1024
+        return cache
+    }()
+
+    @MainActor private static func blocks(for text: String) -> [FeedMdBlock] {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) { return hit.blocks }
+        let parsed = Parsed(text)
+        cache.setObject(parsed, forKey: key, cost: text.utf8.count)
+        return parsed.blocks
+    }
+
     let text: String
     var fontSize: CGFloat = FeedMarkdown.bodyFontSize
     var onDark: Bool = false
 
     var body: some View {
-        // Keep the count local so each row reuses the same parse.
-        let blocks = FeedMarkdown.parseBlocks(text)
+        let blocks = Self.blocks(for: text)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 let isLast = idx == blocks.count - 1

@@ -251,6 +251,22 @@ impl Prompt {
     }
 }
 impl Pane {
+    // A clipped Claude frame cannot prove identity. Only reuse a manual
+    // review here, never an approval or a terminal action.
+    fn needs_review(&self, session: &str, prompt: &Prompt, at: u64, claude: bool) -> bool {
+        self.decisions
+            .iter()
+            .find(|(id, cmd, when, _)| {
+                id == session
+                    && at.saturating_sub(*when) < 90000
+                    && (if prompt.command.is_empty() {
+                        claude && prompt.clipped && !session.is_empty()
+                    } else {
+                        *cmd == prompt.command
+                    })
+            })
+            .is_some_and(|x| x.3 == "ask")
+    }
     fn pending_prompt(&self, session: &str, prompt: &Prompt, at: u64) -> bool {
         (self.running > 0 && at.saturating_sub(self.last_hook) < 20000)
             || self.pending.iter().any(|(id, cmd, expiry)| {
@@ -377,13 +393,7 @@ impl Gate {
                 p.review = None
             }
             let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
-            let matched_ask = !prompt.command.is_empty()
-                && p.decisions
-                    .iter()
-                    .find(|(id, cmd, when, _)| {
-                        id == &session && *cmd == prompt.command && at.saturating_sub(*when) < 90000
-                    })
-                    .is_some_and(|x| x.3 == "ask");
+            let matched_ask = p.needs_review(&session, &prompt, at, s(agent, "kind") == "claude");
             let sent = p.sent.as_ref().is_some_and(|(id, _)| *id == prompt.id);
             let waiting = p.pending_prompt(&session, &prompt, at);
             if passive
@@ -541,6 +551,22 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipped_review_only_reuses_manual_decisions_in_same_session() {
+        let mut p = Pane::default();
+        let mut prompt = Prompt::parse(&menu()).unwrap();
+        prompt.command.clear();
+        prompt.clipped = true;
+        p.decisions
+            .push_front(("session".into(), "full".into(), 100, "ask".into()));
+        assert!(p.needs_review("session", &prompt, 81000, true));
+        assert!(!p.needs_review("other", &prompt, 81000, true));
+        assert!(!p.needs_review("session", &prompt, 91000, true));
+        assert!(!p.needs_review("session", &prompt, 81000, false));
+        p.decisions
+            .push_front(("session".into(), "next".into(), 200, "approve".into()));
+        assert!(!p.needs_review("session", &prompt, 81000, true));
+    }
     fn menu() -> Value {
         json!({"pane":"t1","kind":"claude","session":"session","status":"blocked","blockKind":"permission","seq":1,"screen":"… 30 more lines\n Do you want to proceed?\n ❯ 1. Yes\n   2. No"})
     }

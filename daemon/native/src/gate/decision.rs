@@ -63,6 +63,7 @@ fn rules(raw: &str) -> Vec<String> {
     }
     out
 }
+#[cfg(test)]
 use super::transcript::user_text;
 async fn context(b: &Value, dry: bool, mut messages: Vec<String>) -> (Vec<String>, Vec<String>) {
     if dry && b["userMessages"].is_array() {
@@ -180,30 +181,27 @@ async fn context(b: &Value, dry: bool, mut messages: Vec<String>) -> (Vec<String
         if let Ok(mut file) = fs::File::open(path).await {
             use tokio::io::AsyncSeekExt;
             let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+            // A single tool result can push the assignment out of the last
+            // MiB. Keep the opening request AND recent corrections together.
+            const LIMIT: u64 = 16 * 1024 * 1024;
+            let offset = size.saturating_sub(LIMIT);
             let mut text = Vec::new();
-            if file
-                .seek(std::io::SeekFrom::Start(size.saturating_sub(1024 * 1024)))
-                .await
-                .is_ok()
-                && file.take(1024 * 1024).read_to_end(&mut text).await.is_ok()
+            if file.seek(std::io::SeekFrom::Start(offset)).await.is_ok()
+                && file
+                    .take(size - offset)
+                    .read_to_end(&mut text)
+                    .await
+                    .is_ok()
             {
-                let mut verified = VecDeque::new();
-                for line in text.split(|c| *c == 10) {
-                    let Ok(v) = serde_json::from_slice::<Value>(line) else {
-                        continue;
-                    };
-                    let Some(msg) = user_text(kind, &v) else {
-                        continue;
-                    };
-                    if verified.back() != Some(&msg) {
-                        verified.push_back(msg);
-                        if verified.len() > 10 {
-                            verified.remove(1);
-                        }
+                let kind = kind.to_owned();
+                if let Ok(verified) = tokio::task::spawn_blocking(move || {
+                    super::transcript::verified_messages(&kind, &text, offset != 0)
+                })
+                .await
+                {
+                    if !verified.is_empty() {
+                        messages = verified;
                     }
-                }
-                if !verified.is_empty() {
-                    messages = verified.into_iter().collect()
                 }
             }
         }
