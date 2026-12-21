@@ -34,7 +34,7 @@ import {
   type SubscriberScore,
   summarizeTurnTitle,
 } from './feed-decision.ts'
-import {classifyPost, comparePosts} from './feed-order.ts'
+import {classifyPost, comparePosts} from './policies.ts'
 import * as FP from './feed-policy.ts'
 import type {AgentDeliveryState, ExplicitTarget, FeedKind, FeedMedia, FeedPostStatus, FeedUrgency} from './feed-policy.ts'
 import {paneMachine} from './folders.ts'

@@ -1,6 +1,6 @@
 // Computer use is a local CLI service. The authenticated Desktops API can
 // approve, pause or end a lease, but cannot submit any driver operations.
-import {admit} from './cua-policy.ts'
+import {admit} from './policies.ts'
 import {randomUUID} from 'node:crypto'
 import {chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createConnection, createServer, type Server, type Socket} from 'node:net'

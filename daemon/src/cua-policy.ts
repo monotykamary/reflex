@@ -1,6 +1,6 @@
 import {bool, fun, nat} from 'gdp-wired'
 
-// The broker and the workflow CLI share this decision. A call in a batch
+// Workflow CLI and reference model for the daemon's Rust decision. A call in a batch
 // consumes the driver's own budget. Host calls consume the CLI's counter.
 export function makeAdmission(unsafe = false) {
   return fun('Reflex desktop admission')

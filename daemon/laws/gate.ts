@@ -9,7 +9,8 @@ import type {Status} from '../src/model.ts'
 import type {Entry} from './kit.ts'
 import {rand} from './kit.ts'
 
-import {gate, gateFun, MODES} from '../src/gate-decision.ts'
+import {gate, gateFun, MODES} from './gate-decision.ts'
+import * as models from './gate-models.ts'
 const PANE_OPS = ['new_turn', 'veto', 'guided_reject', 'steer_sent'] as const
 
 const STATUS = ['idle', 'working', 'blocked', 'finished', 'unknown'] as const
@@ -244,7 +245,7 @@ const fireLockHeld = () =>
     return {fire: GP.canFireGatePress(status as Status, sameSeq ? 7 : 8, cur, 7, exp, vetoed)}
   })
 
-const visibility = GP.promptVisibility
+const visibility = models.promptVisibility
 const pendingHidden = (f: typeof visibility) => f.law('Permission requires escalation even when worded as a question',
   ({permission, escalated}) => [permission, escalated.not()], ({visible}) => visible.not())
 const unknownHidden = (f: typeof visibility) => f.law('Unknown screens never become questions',
@@ -353,7 +354,7 @@ const audit = auditFun()
 const reminderLaw = (f: typeof audit) => f.law('every uncovered reminder gets a record',
   ({reminder, covered}) => [reminder, covered.not()], ({record}) => record)
 
-const answer = GP.claudeAnswer
+const answer = models.claudeAnswer
 const noDraftDigit = (f: typeof answer) => f.law('A draft cannot receive a digit', i => [i.draft], o => o.press.not())
 const once = (f: typeof answer) => f.law('After dispatch no more keys are sent', i => [i.sent], o => o.press.or(o.stash).not())
 const bound = (f: typeof answer) => f.law('Changed or clipped commands receive no keys',
@@ -495,14 +496,14 @@ export const entries: Entry[] = [
   },
 ]
 
-const diff = GP.agyDiff
+const diff = models.agyDiff
 const wraps = (f: typeof diff) => f.law('Aligned continuations preserve a complete diff',
   i => [i.header, i.changed, i.countsMatch, i.omitted.not(), i.wrapped, i.aligned], o => o.complete)
 const noGaps = (f: typeof diff) => f.law('Missing lines cannot be supplied by wrapping',
   i => [i.countsMatch.not().or(i.omitted)], o => o.complete.not())
 const validRows = (f: typeof diff) => f.law('Unattributed continuation rows require review',
   i => [i.wrapped, i.aligned.not()], o => o.complete.not())
-const review = GP.agyReview
+const review = models.agyReview
 const noGuess = (f: typeof review) => f.law('Recovery requires a focused edit and a new local file in intent mode',
   i => [i.focused.not().or(i.choices.not()).or(i.edit.not()).or(i.intent.not()).or(i.local.not()).or(i.newFile.not()).or(i.clipped.not())],
   o => o.recover.not())
@@ -532,7 +533,7 @@ entries.push({
   held: [{against: 'compiled AGY permission recovery', run: () => review.compare(GP.reviewAgy), exhaustive: true}],
 })
 
-const remoteBridge = GP.remoteBridgePolicy
+const remoteBridge = models.remoteBridgePolicy
 const bridgeOwnedOnly = (f: typeof remoteBridge) => f.law(
   'remote_bridge_owned_only: unowned remote machines are never bridged',
   ({owned}) => [owned.not()],
@@ -549,7 +550,7 @@ const bridgeRespectsOff = (f: typeof remoteBridge) => f.law(
   ({bridge}) => bridge.not(),
 )
 
-const remoteHook = GP.remoteHookPolicy
+const remoteHook = models.remoteHookPolicy
 const hookOwnedOnly = (f: typeof remoteHook) => f.law(
   'remote_hook_owned_only: unowned machines never have remote hooks accepted',
   ({owned}) => [owned.not()],

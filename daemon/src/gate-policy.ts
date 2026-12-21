@@ -1,8 +1,8 @@
 // Pure permission-gate policy and per-pane anti-thrash state machine.
 // Zero IO: every rule here is proven in daemon/laws/gate.ts with gdp-wired.
 
-import {gate} from './gate-decision.ts'
-import {bool, fun} from 'gdp-wired'
+import {runGate} from './policies.ts'
+export {showPrompt, inspectAgyDiff, reviewAgy, decideClaudeAnswer, canBridgeRemoteMachine, canAcceptRemoteHook} from './policies.ts'
 import type {Status} from './model.ts'
 
 export type GateMode = 'off' | 'harmless' | 'intent'
@@ -44,8 +44,6 @@ export type GateDecisionInput = {
   rejectCount: number
   sameCmdRejected: boolean
 }
-
-const runGate = gate.compiled()
 
 export function riskMaxBp(mode: GateMode): number {
   return mode === 'intent' ? SERIOUS_RISK_MAX_BP : CATASTROPHIC_MAX_BP
@@ -136,15 +134,6 @@ export function cmdHash32(cmd: string): number {
   return v === 0 ? 1 : v
 }
 
-// A terminal status alone never authorizes a card. Permission evidence
-// overrides question-like wording. The same decision runs in the daemon and proof.
-export const promptVisibility = fun('gate prompt visibility')
-  .inputs({permission: bool, recognized: bool, evaluating: bool, question: bool, escalated: bool, queued: bool})
-  .returns(({permission, recognized, evaluating, question, escalated, queued}) => ({
-    visible: queued.not().and(permission.and(recognized).and(evaluating.not()).and(escalated).or(permission.not().and(question))),
-  }))
-export const showPrompt = promptVisibility.compiled()
-
 // Persisted permission-gate log retention & tiered decay policy.
 // Running sessions keep their logs without age expiration; ended sessions decay
 // by decision importance so deferred/blocked items remain reviewable while routine
@@ -195,57 +184,3 @@ export function gateLogPriority(activeSession: boolean, verdict: GateLogVerdict,
 export function needsPermissionAudit(visible: boolean, reminder: boolean, covered: boolean): boolean {
   return (visible || reminder) && !covered
 }
-
-// AGY counts logical diff lines, not physical terminal rows. A continuation
-// never supplies a missing addition/removal or repairs an omitted chunk.
-export const agyDiff = fun('AGY diff evidence')
-  .inputs({header: bool, changed: bool, countsMatch: bool, wrapped: bool, aligned: bool, omitted: bool})
-  .returns(i => ({
-    complete: i.header.and(i.changed).and(i.countsMatch).and(i.omitted.not())
-      .and(i.wrapped.not().or(i.aligned)),
-  }))
-export const inspectAgyDiff = agyDiff.compiled()
-
-// The same dispatch rule applies to the first snapshot and subsequent polls.
-// Only a concrete menu can omit the design question. The action still needs
-// its ordinary risk and scope evaluation.
-export const agyReview = fun('AGY live permission recovery')
-  .inputs({focused: bool, choices: bool, run: bool, edit: bool, intent: bool, clipped: bool, local: bool, newFile: bool})
-  .returns(i => {
-    const concrete = i.focused.and(i.choices).and(i.run.or(i.edit))
-    return {
-      concrete,
-      recover: concrete.and(i.edit).and(i.intent).and(i.clipped).and(i.local).and(i.newFile),
-    }
-  })
-export const reviewAgy = agyReview.compiled()
-
-// One decision per observed frame. After a digit we only observe, never retry.
-export const claudeAnswer = fun('Claude answer delivery')
-  .inputs({same: bool, clipped: bool, menu: bool, draft: bool, manual: bool, first: bool, sent: bool})
-  .returns(({same, clipped, menu, draft, manual, first, sent}) => {
-    const active = same.and(clipped.not()).and(sent.not())
-    return {
-      press: active.and(menu).and(draft.not()),
-      stash: active.and(manual).and(first).and(draft).and(menu.not()),
-    }
-  })
-export const decideClaudeAnswer = claudeAnswer.compiled()
-
-// Remote hook forwarding: only bridge owned, connected remote machines that do
-// not run their own local Reflex gate, and only while Permission Guard is on.
-export const remoteBridgePolicy = fun('remote hook bridge eligibility')
-  .inputs({owned: bool, connected: bool, modeOff: bool, localGate: bool})
-  .returns(({owned, connected, modeOff, localGate}) => ({
-    bridge: owned.and(connected).and(modeOff.not()).and(localGate.not()),
-  }))
-export const canBridgeRemoteMachine = remoteBridgePolicy.compiled()
-
-// Never accept a forwarded remote hook with a spoofed/cross-machine pane,
-// malformed request id, unknown harness, or on an unowned machine.
-export const remoteHookPolicy = fun('remote hook acceptance')
-  .inputs({owned: bool, modeOff: bool, validId: bool, validPane: bool, validHarness: bool})
-  .returns(({owned, modeOff, validId, validPane, validHarness}) => ({
-    accept: owned.and(modeOff.not()).and(validId).and(validPane).and(validHarness),
-  }))
-export const canAcceptRemoteHook = remoteHookPolicy.compiled()

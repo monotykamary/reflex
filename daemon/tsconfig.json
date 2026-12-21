@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "tests", "laws"]
+  "include": ["src", "tests", "laws", "policies/*.ts"]
 }

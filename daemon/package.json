@@ -5,6 +5,8 @@
   "scripts": {
     "build": "bun build --compile --minify --target=bun-darwin-arm64 src/main.ts --outfile ../build/reflexd",
     "build:linux": "bun build --compile --minify --target=bun-linux-x64 src/main.ts --outfile ../build/reflexd-linux-x64",
+    "policies:build": "cargo build --locked --manifest-path policies/Cargo.toml --release --target wasm32-unknown-unknown && bun policies/embed.ts",
+    "policies:check": "cargo test --locked --manifest-path policies/Cargo.toml && bun run policies:build && bun test tests/policies.test.ts && git diff --exit-code -- src/policies.generated.ts",
     "typecheck": "tsc --noEmit -p .",
     "laws": "bun run laws/run.ts",
     "test": "bun test tests",

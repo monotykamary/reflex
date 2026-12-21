@@ -1,5 +1,21 @@
-import {ownership, resumePolicy} from '../src/resume.ts'
+import {bool, rule, when} from 'gdp-wired'
 import type {Entry} from './kit.ts'
+
+// One machine per key until the owner settles. The map entry is removed
+// only after terminal.run answers (or the owner fails), allowing a retry.
+export const resumePolicy = (broken = false) => rule('remote session ownership')
+  .inputs({request: bool, live: bool, connected: bool})
+  .state({busy: 0, claim: 0, launched: 0, launch: 0})
+  .step(({request, live, connected, busy, launched}) => {
+    const start = request.not().and(busy.gt(0)).and(connected).and(live.not()).and(launched.eq(0))
+    return {
+      busy: when(request, 1, busy),
+      claim: when(broken ? request : request.and(busy.eq(0)), 1, 0),
+      launched: when(start, 1, launched),
+      launch: when(start, 1, 0),
+    }
+  })
+export const ownership = resumePolicy()
 
 const unique = (r: typeof ownership) => r.stepLaw('only the first overlapping request can claim a session',
   (b, a) => a.claim.eq(1).iff(b.request.and(b.busy.eq(0))))

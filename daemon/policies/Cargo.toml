@@ -1,0 +1,22 @@
+[package]
+name = "reflex-policies"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+
+[dev-dependencies]
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

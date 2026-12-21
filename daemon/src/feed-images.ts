@@ -1,12 +1,7 @@
 import {createHash, randomBytes} from 'node:crypto'
 import {readFile, stat} from 'node:fs/promises'
 import {extname} from 'node:path'
-import {bool, fun, nat} from 'gdp-wired'
-
-export const imageBatch = fun('feed image delivery')
-  .inputs({requested: nat, verified: nat, sameTarget: bool})
-  .returns(({requested, verified, sameTarget}) => ({send: sameTarget.and(requested.eq(verified))}))
-const decide = imageBatch.compiled()
+import {decideBatch as decide} from './policies.ts'
 
 type Execute = (line: string, input: Buffer) => Promise<string | null>
 

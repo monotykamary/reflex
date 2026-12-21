@@ -4,8 +4,7 @@
 // the production code in daemon/src/feed-policy.ts.
 
 import {bool, fun, max, min, nat, oneOf, rule, when} from 'gdp-wired'
-import {timelineTier, timelineOrder} from '../src/feed-order.ts'
-import {imageBatch} from '../src/feed-images.ts'
+import {timelineTier, timelineOrder, imageBatch} from './feed-models.ts'
 import * as FP from '../src/feed-policy.ts'
 import type {AgentDeliveryOp, ExplicitTarget, FeedKind, FeedPostStatus, FeedUrgency} from '../src/feed-policy.ts'
 import type {Entry} from './kit.ts'

@@ -19,10 +19,6 @@ export const timelineOrder = fun('timeline order')
     }
   })
 
-export const classifyPost = timelineTier.compiled()
-const order = timelineOrder.compiled()
-type Ranked = {priority: boolean; updatedAt: number}
-export function comparePosts(a: Ranked, b: Ranked) {
-  const {before, after} = order({a: a.priority, b: b.priority, at: a.updatedAt, bt: b.updatedAt})
-  return Number(after) - Number(before)
-}
+export const imageBatch = fun('feed image delivery')
+  .inputs({requested: nat, verified: nat, sameTarget: bool})
+  .returns(({requested, verified, sameTarget}) => ({send: sameTarget.and(requested.eq(verified))}))
