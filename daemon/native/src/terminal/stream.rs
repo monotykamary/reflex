@@ -862,3 +862,73 @@ mod tests {
         assert!(read_frame(&mut b.as_slice()).await.is_err());
     }
 }
+
+// One subscription for the whole registry. Facts invalidate the snapshot;
+// a turn event alone (including "blocked") never authorizes terminal input.
+pub(crate) async fn registry_events(
+    core: &str,
+    wake: &tokio::sync::Notify,
+    online: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
+    let mut channel = timeout(
+        Duration::from_secs(4),
+        Channel::open(core, "events.subscribe", json!({})),
+    )
+    .await??;
+    online.store(true, std::sync::atomic::Ordering::Relaxed);
+    wake.notify_one();
+    let mut pending = Vec::new();
+    while let Some(frame) = timeout(Duration::from_secs(40), channel.rx.recv()).await? {
+        if frame.kind == 2 {
+            break;
+        }
+        if registry_changed(&mut pending, &frame.bytes)? {
+            wake.notify_one();
+        }
+    }
+    Ok(())
+}
+
+fn registry_changed(pending: &mut Vec<u8>, bytes: &[u8]) -> Result<bool> {
+    pending.extend_from_slice(bytes);
+    ensure!(pending.len() <= MAX as usize, "oversized event");
+    let mut changed = false;
+    let mut used = 0;
+    for line in pending.split_inclusive(|c| *c == b'\n') {
+        if !line.ends_with(b"\n") {
+            break;
+        }
+        used += line.len();
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let v: Value = serde_json::from_slice(line)?;
+        // Animated titles can change many times a second. Refresh those
+        // on reconciliation instead of scanning every machine per frame.
+        changed |= !matches!(
+            text(&v["params"], "type"),
+            "heartbeat" | "size" | "title" | "output" | ""
+        );
+    }
+    pending.drain(..used);
+    Ok(changed)
+}
+
+#[test]
+fn registry_handles_split_and_batched_facts() {
+    let mut buf = vec![];
+    assert!(!registry_changed(
+        &mut buf,
+        br#"{"params":{"type":"title"}}
+{"params":{"type":"tu"#
+    )
+    .unwrap());
+    assert!(registry_changed(
+        &mut buf,
+        br#"rn"}}
+{"params":{"type":"size"}}
+"#
+    )
+    .unwrap());
+    assert!(buf.is_empty());
+}

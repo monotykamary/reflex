@@ -305,14 +305,7 @@ impl Feed {
                 .min(7);
             st.data["outbox"][&key] = json!({"id":id,"reply":rid,"pane":pane,"text":text,"target":dest,"retries":retries,"retryAt":now()+500*(1u64<<retries)});
         } else {
-            r["delivered"] = json!(true);
-            let mut delivered = list(r, "deliveredTo").to_vec();
-            if !delivered.iter().any(|x| x == pane) {
-                delivered.push(json!(pane))
-            }
-            r["deliveredTo"] = json!(delivered);
-            r["queued"] = json!(false);
-            r["resumed"] = json!(resumed);
+            confirm_reply(r, pane, resumed);
             if let Some(map) = st.data["outbox"].as_object_mut() {
                 map.remove(&key);
             }
@@ -360,6 +353,7 @@ impl Feed {
                 continue;
             }
             let destination = p.clone();
+            st.data["outbox"][&key]["sendingUntil"] = json!(now() + 60000);
             st.data["outbox"][&key]["retryAt"] = json!(now() + 60000);
             pending.push((
                 id.into(),
@@ -509,4 +503,15 @@ mod tests {
         assert!(f.state.lock().await.resumed.is_empty());
         Ok(())
     }
+}
+
+pub(super) fn confirm_reply(r: &mut Value, pane: &str, resumed: bool) {
+    r["delivered"] = json!(true);
+    let mut delivered = list(r, "deliveredTo").to_vec();
+    if !delivered.iter().any(|x| x == pane) {
+        delivered.push(json!(pane))
+    }
+    r["deliveredTo"] = json!(delivered);
+    r["queued"] = json!(false);
+    r["resumed"] = json!(resumed);
 }

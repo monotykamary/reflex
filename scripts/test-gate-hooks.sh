@@ -101,6 +101,7 @@ cl_link = os.path.join(home, ".reflex/profiles/claude/work/claude/settings.json"
 assert os.path.islink(cl_link), "claude profile symlink should stay intact"
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark"
+assert len(cl["hooks"]["Stop"]) == 1 and "reflex-gate claude" in cl["hooks"]["Stop"][0]["hooks"][0]["command"]
 pre = cl["hooks"]["PreToolUse"]
 perm = cl["hooks"]["PermissionRequest"]
 denied = cl["hooks"]["PermissionDenied"]
@@ -251,6 +252,7 @@ assert "user-linter" in agy and "reflex-gate" not in agy, agy
 cl = json.load(open(os.path.join(home, ".claude/settings.json")))
 assert cl["theme"] == "dark" and len(cl["hooks"]["PreToolUse"]) == 1 and cl["hooks"]["PreToolUse"][0]["matcher"] == "Write", cl
 assert "PermissionRequest" not in cl["hooks"], cl
+assert "Stop" not in cl["hooks"]
 assert "PermissionDenied" not in cl["hooks"], cl
 cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
 assert len(cx["hooks"]["SessionStart"]) == 1, cx

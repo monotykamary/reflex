@@ -141,8 +141,8 @@ pub(super) struct Batch {
     token: u64,
     pane: String,
     session: String,
-    ids: Vec<String>,
-    text: String,
+    pub(super) ids: Vec<String>,
+    pub(super) text: String,
 }
 fn idle(a: &Value) -> bool {
     matches!(s(a, "status"), "idle" | "done" | "finished")
@@ -187,7 +187,13 @@ impl State {
             }
         }
     }
+    pub(super) fn stop_batch(&self, pane: &str) -> Option<Batch> {
+        self.select_batch(pane, true, false).0
+    }
     fn batch(&self, pane: &str, hook: bool) -> (Option<Batch>, usize, usize) {
+        self.select_batch(pane, hook, hook)
+    }
+    fn select_batch(&self, pane: &str, hook: bool, preview: bool) -> (Option<Batch>, usize, usize) {
         let a = self.agent(pane);
         let delivery = self.subscribers.get(pane).map(|sub| &sub.push);
         let t = now();
@@ -219,7 +225,7 @@ impl State {
             );
             if p["source"] != "explicit"
                 || receipt.state().stage >= 2
-                || (hook && receipt.state().stage == 1)
+                || (preview && receipt.state().stage == 1)
             {
                 window.apply(WindowEvent::Urgent);
             } else {

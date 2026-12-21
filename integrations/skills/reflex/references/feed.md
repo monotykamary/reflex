@@ -36,3 +36,15 @@ Posting works identically from this Mac, other Macs, and remote sandboxes. When
 you mention local or relative image/video paths (`.png`, `.jpg`, `.webp`, `.gif`,
 `.mp4`, `.mov`, `.webm`) in `--body` or `--media`, Reflex automatically turns
 them into inline visual previews in the user's Inbox on both Mac and phone.
+
+### Delivery timing
+
+A post ID confirms that Reflex saved the post. For time-sensitive work, check
+for a reply from the recipient. A delivery receipt confirms a handoff to the
+terminal or hook and cannot establish that the agent acted on it.
+
+With the Claude gate hooks installed, a foreground Stop can pick up queued
+replies and urgent post titles even while background jobs keep the terminal
+busy. Run `reflex gate install claude` to refresh an older installation.
+The hook checks the session and skips subagents and repeated Stop continuations.
+Other harnesses still rely on terminal readiness for queued replies.

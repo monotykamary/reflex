@@ -280,6 +280,33 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         .iter()
         .any(|a| matches!(a.as_str(), "--pre" | "--away-only"));
     let body: Value = serde_json::from_reader(std::io::stdin().take(4 << 20))?;
+    if h == "claude" && body["hook_event_name"] == "Stop" {
+        // Never recursively extend a turn, or let a subagent claim the parent's inbox.
+        if body["stop_hook_active"] == true
+            || !s(&body, "agent_id").is_empty()
+            || s(&body, "session_id").is_empty()
+        {
+            return Ok(None);
+        }
+        let mut socket =
+            UnixStream::connect(path("REFLEX_FEED_SOCKET", data()?.join("feed.sock")))?;
+        let limit = Some(Duration::from_millis(750));
+        socket.set_read_timeout(limit)?;
+        socket.set_write_timeout(limit)?;
+        let q = json!({"op":"turn_end","pane":pane(),"session":body["session_id"]});
+        writeln!(socket, "{q}")?;
+        let mut line = String::new();
+        BufReader::new((&socket).take(512 * 1024)).read_line(&mut line)?;
+        let response: Value = serde_json::from_str(&line)?;
+        let reason = s(&response, "reason");
+        if !reason.is_empty() {
+            let mut stdout = std::io::stdout().lock();
+            writeln!(stdout, "{}", json!({"decision":"block","reason":reason}))?;
+            stdout.flush()?;
+            socket.write_all(b"+")?;
+        }
+        return Ok(None);
+    }
     let Some(req) = normalized(h, &body, pre) else {
         return Ok(None);
     };

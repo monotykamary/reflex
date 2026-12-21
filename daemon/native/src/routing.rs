@@ -78,6 +78,7 @@ async fn merge(app: &App, data: &str) {
         );
     }
     let mut state = app.state.lock().await;
+    state.changed.notify_one();
     state.folders = list;
     state.machines = machines;
 }

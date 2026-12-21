@@ -262,6 +262,28 @@ def main():
         print(f"ok   brought it back in {again['pane']}; the stopped one is gone")
         api(port, "/api/close", {"pane": again["pane"]})
         until("it to end", lambda: all(a["pane"] != again["pane"] for a in api(port, "/api/state")["agents"]))
+        # A Claude foreground turn can end while its terminal still reports working.
+        subprocess.run([HC, "run", "--bg", "--no-parent", "--name", "busy",
+                        "--label", "reflex.session=stop-test", "--label", "reflex.kind=claude",
+                        "--", "sh", "-c", R + "r state=working:app=claude-code; sleep 60"],
+                       env=core_env, check=True, capture_output=True, timeout=10)
+        busy = until("working terminal", lambda: next((a for a in api(port, "/api/state")["agents"]
+                     if a["name"] == "busy" and a["status"] == "working"), None))
+        cli_env["HC_TERMINAL_ID"] = busy["pane"]
+        thread = api(port, "/api/feed/post", {"pane": busy["pane"], "title": "Progress"})
+        reply = api(port, "/api/feed/reply", {"id": thread["post"]["id"], "body": "Retake"})
+        assert reply["queued"]
+        api(port, "/api/feed/post", {"title": "Parallel recording", "mentions": [busy["pane"]]})
+        def stop(**extra):
+            return subprocess.check_output(
+                [os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper")), "gate", "claude"],
+                env=cli_env, timeout=3, text=True,
+                input=json.dumps(dict({"hook_event_name": "Stop", "session_id": "stop-test"}, **extra)))
+        assert not stop(stop_hook_active=True) and not stop(session_id="other") and not stop(agent_id="child")
+        result = json.loads(stop())
+        assert result["decision"] == "block" and all(x in result["reason"] for x in ("Retake", "Parallel recording"))
+        assert not stop()
+        print("ok   foreground Stop delivered queued reply and urgent post once while working")
         print("reflexd on herdr-core: all checks passed")
     finally:
         if daemon:

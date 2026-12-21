@@ -20,6 +20,8 @@ use tokio::{
     sync::Mutex,
 };
 mod children;
+mod turn;
+use delivery::confirm_reply;
 mod delivery;
 mod discovery;
 mod media;
@@ -141,6 +143,7 @@ pub struct Feed {
     path: PathBuf,
     core: String,
     listener: tokio::task::AbortHandle,
+    pub saved: tokio::sync::Notify,
     pub changed: tokio::sync::Notify,
     resume: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 }
@@ -221,6 +224,7 @@ impl Feed {
                 subscribers: HashMap::new(),
             }),
             listener: task.abort_handle(),
+            saved: Default::default(),
             changed: Default::default(),
             resume: Mutex::new(HashMap::new()),
         });
@@ -236,6 +240,7 @@ impl Feed {
         )
         .await??;
         let result = match serde_json::from_str::<Value>(&line) {
+            Ok(v) if v["op"] == "turn_end" => return self.turn_end(&mut stream, &v).await,
             Ok(v) => self
                 .api("", &v)
                 .await
@@ -273,6 +278,7 @@ impl Feed {
         f.write_all(&serde_json::to_vec(&st.data)?).await?;
         f.sync_all().await?;
         fs::rename(tmp, &self.path).await?;
+        self.saved.notify_one();
         st.rev += 1;
         Ok(())
     }

@@ -72,6 +72,8 @@ pub struct Model {
     pub folders: Vec<Value>,
     inbox: Vec<Value>,
     pending: Vec<Queued>,
+    dispatch: Arc<tokio::sync::Notify>,
+    pub changed: Arc<tokio::sync::Notify>,
     receipts: Vec<Value>,
     next: u64,
     online: bool,
@@ -93,6 +95,7 @@ impl Model {
         let id = self.id();
         i["id"] = json!(id);
         i["at"] = json!(self.time());
+        self.changed.notify_one();
         self.inbox.insert(0, i);
         self.inbox.truncate(60);
         id
@@ -161,6 +164,8 @@ impl Model {
     fn enqueue(&mut self, action: Value, label: String, item: u64, undo: u64) -> Value {
         let due = self.time().saturating_add(undo);
         let d = json!({"ok":true,"id":self.id(),"label":label,"item":item,"action":action,"due":due,"left":undo});
+        self.dispatch.notify_one();
+        self.changed.notify_one();
         self.pending.push(Queued {
             data: d.clone(),
             clock: Dispatch::new(DispatchParams { due }).expect("unconstrained deadline"),
@@ -231,18 +236,33 @@ async fn snapshot(app: &App, alerts: bool) -> Value {
             o.remove("screen");
         }
     }
-    json!({"version":1,"now":s.time(),"undo":app.cfg.undo,"herdr":s.online,"folders":s.folders.len(),"agents":agents,"inbox":s.inbox,"pending":s.pending.iter().map(|d| public_dispatch(d.data.clone())).collect::<Vec<_>>(),"receipts":s.receipts,"feed":feed})
+    let now = s.time();
+    let pending: Vec<_> = s
+        .pending
+        .iter()
+        .map(|entry| {
+            let mut d = public_dispatch(entry.data.clone());
+            d["left"] = json!(d["due"].as_u64().unwrap_or_default().saturating_sub(now));
+            d
+        })
+        .collect();
+    json!({"version":1,"now":now,"undo":app.cfg.undo,"herdr":s.online,"folders":s.folders.len(),"agents":agents,"inbox":s.inbox,"pending":pending,"receipts":s.receipts,"feed":feed})
 }
 // Serialize once for every connected UI. Each update is a complete snapshot,
 // so a slow reader can skip revisions and a reconnect needs no replay log.
 async fn publish(app: Shared) {
-    let mut interval = tokio::time::interval(Duration::from_millis(200));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let changed = app.state.lock().await.changed.clone();
     let mut prior = Value::Null;
     let mut last = Instant::now();
     loop {
-        interval.tick().await;
+        tokio::select! {
+            _=changed.notified()=>{},
+            _=app.feed.saved.notified()=>{},
+            _=tokio::time::sleep_until((last+Duration::from_secs(3)).into())=>{},
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
         if app.snapshots.receiver_count() == 0 {
+            last = Instant::now();
             prior = Value::Null;
             continue;
         }
@@ -348,24 +368,50 @@ pub fn start(app: Shared) {
     tokio::spawn(publish(app.clone()));
     let a = app.clone();
     tokio::spawn(async move {
-        a.state.lock().await.started = Some(Instant::now());
+        let changed = {
+            let mut state = a.state.lock().await;
+            state.started = Some(Instant::now());
+            state.changed.clone()
+        };
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let events = wake.clone();
+        let core = a.cfg.core.clone();
+        let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let online = connected.clone();
+        tokio::spawn(async move {
+            loop {
+                let _ = terminal::stream::registry_events(&core, &events, &online).await;
+                online.store(false, std::sync::atomic::Ordering::Relaxed);
+                events.notify_one();
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        });
         loop {
+            let fast;
             match terminal::agents_with_children(&a.cfg.core).await {
                 Ok((mut agents, terminals)) => {
+                    fast = agents
+                        .iter()
+                        .any(|a| a["status"] == "blocked" || !terminal::is_core(text(a, "pane")));
                     a.gate.poll(&mut agents).await;
                     a.gate.children(&a.feed, &terminals, &agents).await;
                     a.state.lock().await.polled(agents.clone());
                     a.feed.observe(&agents).await;
                 }
-                Err(_) => a.state.lock().await.online = false,
+                Err(_) => {
+                    fast = true;
+                    a.state.lock().await.online = false
+                }
             }
+            changed.notify_one();
             let ids = snapshot(&a, true).await;
             a.alerts
                 .observe(serde_json::from_value(ids).unwrap_or_default())
                 .await;
             tokio::select! {
                 _ = a.feed.changed.notified() => {},
-                _ = tokio::time::sleep(Duration::from_millis(450)) => {},
+                _ = wake.notified() => {tokio::time::sleep(Duration::from_millis(100)).await;},
+                _ = tokio::time::sleep(if fast || !connected.load(std::sync::atomic::Ordering::Relaxed) {Duration::from_millis(450)}else{Duration::from_secs(5)}) => {},
             }
         }
     });
@@ -377,9 +423,20 @@ pub fn start(app: Shared) {
         }
     });
     tokio::spawn(async move {
+        let dispatch = app.state.lock().await.dispatch.clone();
         loop {
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            let due = app.state.lock().await.drain(None);
+            let mut state = app.state.lock().await;
+            let due = state.drain(None);
+            if !due.is_empty() {
+                state.changed.notify_one();
+            }
+            let delay = state
+                .pending
+                .iter()
+                .filter_map(|d| d.data["left"].as_u64())
+                .min();
+            drop(state);
+
             for d in due {
                 let app = app.clone();
                 tokio::spawn(async move {
@@ -396,7 +453,15 @@ pub fn start(app: Shared) {
                         json!({"id":d["id"],"label":d["label"],"detail":detail,"ok":ok,"at":at}),
                     );
                     s.receipts.truncate(30);
+                    s.changed.notify_one();
                 });
+            }
+            match delay {
+                Some(ms) => tokio::select! {
+                    _=dispatch.notified()=>{},
+                    _=tokio::time::sleep(Duration::from_millis(ms))=>{},
+                },
+                None => dispatch.notified().await,
             }
         }
     });
@@ -408,6 +473,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
     let pane = text(b, "pane");
     let item = b["item"].as_u64().unwrap_or_default();
     let mut s = app.state.lock().await;
+    s.changed.notify_one();
     match path {
         "/api/note" => {
             let id=s.post(json!({"title":text(b,"title"),"body":text(b,"body"),"agent":text(b,"agent"),"pane":pane,"kind":"note","options":[]}));
@@ -426,6 +492,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
             let id = b["id"].as_u64().context("missing dispatch id")?;
             let len = s.pending.len();
             s.drain(Some(id));
+            s.dispatch.notify_one();
             Ok(json!({"ok":true,"cancelled":len!=s.pending.len()}))
         }
         "/api/answer" => {

@@ -50,7 +50,12 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
         }
         if let Some(hooks) = root.get_mut("hooks") {
             let h = hooks.as_object_mut().context("hooks must be an object")?;
-            for event in ["PermissionRequest", "PermissionDenied", "PreToolUse"] {
+            for event in [
+                "PermissionRequest",
+                "PermissionDenied",
+                "PreToolUse",
+                "Stop",
+            ] {
                 if kind == "codex" && event != "PermissionRequest" {
                     continue;
                 }
