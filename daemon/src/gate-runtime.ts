@@ -350,6 +350,7 @@ export class GateRuntime {
   private sentHistory = new Map<string, string[]>()
   private seenPrompts = new Map<string, string>()
   private inFlight = new Set<string>()
+  private claudePreTools = new Map<string, {session: string; command: string; at: number}[]>()
   private hookHandledAt = new Map<string, number>() // pane -> epoch ms
   private hookDecisions = new Map<string, HookDecision[]>()
   private retryGrants = new Map<string, RetryGrant[]>()
@@ -504,6 +505,7 @@ export class GateRuntime {
   }
 
   private clearPaneMaskState(pane: string) {
+    this.claudePreTools.delete(pane)
     this.handoffs.delete(pane)
     this.escalatedPrompts.delete(pane)
     this.tuiEvalStreak.delete(pane)
@@ -511,6 +513,7 @@ export class GateRuntime {
 
   private clearAllMaskState() {
     this.remoteAsks.clear()
+    this.claudePreTools.clear()
     this.hookInFlight.clear()
     this.escalatedPrompts.clear()
     this.tuiEvalStreak.clear()
@@ -1128,6 +1131,14 @@ export class GateRuntime {
         }
       }
       if (!away || !hardNever) {
+        // Claude can paint the menu before PermissionRequest reaches the socket.
+        // PreToolUse signals ownership only. It never supplies an approval.
+        if (pane && harness === 'claude' && hookEvent === 'PreToolUse' && isShellTool && command &&
+            !isSubagent && !this.cfg.shadow && !paneState.vetoed) {
+          const pending = this.claudePreTools.get(pane) ?? []
+          pending.push({session, command, at: now})
+          this.claudePreTools.set(pane, pending.slice(-MAX_HOOK_DECISIONS))
+        }
         return Js.obj([
           Js.kv('ok', 'true'),
           Js.kv('decision', Js.str('ask')),
@@ -1154,6 +1165,12 @@ export class GateRuntime {
         Js.kv('verdict', Js.str('ask')),
         Js.kv('reason', Js.str(away ? 'away pass-through (deny-only harness, non-catastrophic)' : 'present pass-through (deny-only harness)')),
       ])
+    }
+
+    if (pane && harness === 'claude' && !isSubagent && (hookEvent === 'PermissionRequest' || hookEvent === 'PermissionDenied')) {
+      const pending = this.claudePreTools.get(pane)
+      const index = pending?.findIndex(p => p.session === session && p.command === command) ?? -1
+      if (pending && index >= 0) pending.splice(index, 1)
     }
 
     // 4. Loop guard on Claude PermissionDenied: never grant more than one retry per
@@ -1361,6 +1378,13 @@ export class GateRuntime {
 
     // 3. Evaluate newly blocked panes owned by this Mac (Codex, unhooked panes, owned cloud boxes).
     const approveFallbackMs = this.host.hookApproveFallbackMs ?? HOOK_APPROVE_FALLBACK_MS
+    // Some tools run without ever needing permission. Expire those signals
+    // using the existing hook fallback bound so a missing hook cannot strand a menu.
+    for (const [pane, pending] of this.claudePreTools) {
+      const fresh = pending.filter(p => now - p.at < HOOK_DEDUPE_MS)
+      if (!fresh.length) this.claudePreTools.delete(pane)
+      else if (fresh.length !== pending.length) this.claudePreTools.set(pane, fresh)
+    }
     for (const [pane, decs] of this.hookDecisions) {
       const fresh = decs.filter((d) => now - d.at < HOOK_DECISION_TTL_MS)
       if (fresh.length === 0) this.hookDecisions.delete(pane)
@@ -1443,6 +1467,13 @@ export class GateRuntime {
       }
 
       if (this.hookInFlight.has(a.pane)) continue
+      if (a.kind === 'claude' && analysis.truncated && !analysis.tool) {
+        // An empty preview can only be scoped to the pane and session.
+        // This check can suppress a duplicate evaluation, never send a key.
+        const prefix = compactCmd(claudeReviewCommand(analysis.command).replace(/(?:\.\.\.|…)\s*$/, ''))
+        if (this.claudePreTools.get(a.pane)?.some(p =>
+          (!a.session || p.session === a.session) && compactCmd(p.command).startsWith(prefix))) continue
+      }
       const recentHook = this.hookHandledAt.get(a.pane)
       if (recentHook && now - recentHook < (scrHash ? approveFallbackMs : HOOK_DEDUPE_MS)) continue
 

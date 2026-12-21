@@ -1768,3 +1768,45 @@ test('Claude clipped new workspace file creation recovers cleanly while existing
     expect(rt.maskForUi(live).filter(a => a.status === 'blocked').map(a => a.pane)).toEqual(['t2', 't3'])
   } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
 })
+
+test('Claude PreToolUse precedes a clipped menu, then PermissionRequest owns the decision', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rx-pre-menu-'))
+  const agent: Agent = {pane: 't1', kind: 'claude', session: 's1', cwd: dir, status: 'blocked',
+    name: '', title: '', seq: 1, parent: '', profile: '',
+    screen: ' … 100 more lines (ctrl+o to expand)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No'}
+  const pressed: string[] = []
+  const rt = new GateRuntime({
+    home: dir, data: dir, agents: () => [agent],
+    callJev: okJev({is_permission_prompt: 1, harmless_dev_command: 1, explicitly_requested_by_user: 1}),
+    press: async (_, key) => { pressed.push(key); return true },
+    type: async () => true, prompt: async () => true, postNote: () => {}, postReceipt: () => {},
+  }, {...DEFAULT_GATE_CONFIG, mode: 'intent', away: 'off', shadow: false})
+  const hook = async (preOnly: boolean) => {
+    const body = Js.read(JSON.stringify({harness: 'claude', pane: agent.pane, session: agent.session, cwd: dir,
+      tool: 'Bash', command: 'git status', preOnly, hookEvent: preOnly ? 'PreToolUse' : 'PermissionRequest'}))
+    if (!body.ok) throw Error('invalid fixture')
+    return JSON.parse(await rt.handleHook(body.v))
+  }
+  const poll = async () => {
+    rt.onPolled([agent])
+    await Host.sleep(0)
+    return rt.maskForUi([agent])[0]!.status
+  }
+  try {
+    await hook(true)
+    expect(await poll()).toBe('working')
+    expect(JSON.parse(rt.statusJson()).recent).toHaveLength(0)
+    expect((await hook(false)).verdict).toBe('approve')
+    expect(await poll()).toBe('working')
+    expect(pressed).toEqual([])
+    // A previous session's pre-hook cannot hide a new session's review.
+    agent.pane = 't2'
+    await hook(true)
+    agent.session = 's2'
+    expect(await poll()).toBe('blocked')
+    agent.pane = 't3'
+    await hook(true)
+    rt.noteUserTurn(agent.pane)
+    expect(await poll()).toBe('blocked')
+  } finally { rt.close(); rmSync(dir, {recursive: true, force: true}) }
+})
