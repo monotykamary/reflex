@@ -376,6 +376,15 @@ let clippedClaude = """
  Send or clear your message to answer · ctrl+s to stash
  ❯ 1
 """
+let previewItem = makeItem([("1", "Yes"), ("2", "No")], body: clippedClaude)
+let preview = ScreenPrompt(previewItem)
+check(preview.detail(for: previewItem)?.header == "Command", "missing prepared prompt")
+var changed = previewItem
+changed.body += "\nnew command"
+check(preview.detail(for: changed) == nil, "reused a stale screen with the same item ID")
+changed = previewItem
+changed.options[0].label = "Different choice"
+check(preview.detail(for: changed) == nil, "reused a stale choice with the same item ID")
 let clippedAsk = Asks.fromScreen(makeItem([("1", "Yes"), ("2", "No")]), clippedClaude)
 check(clippedAsk?.header == "Command" && clippedAsk?.code == nil, "clipped Claude: \(String(describing: clippedAsk))")
 

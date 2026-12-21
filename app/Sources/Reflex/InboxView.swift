@@ -2166,22 +2166,25 @@ private struct LivePromptReelCard: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredTip: String?
 
-    private var askDetail: AskDetail? {
-        item.kind == "route" || item.options.isEmpty ? nil : Asks.fromScreen(item, item.body)
-    }
-    private var gist: String {
-        if let ask = askDetail, ask.header?.hasPrefix("Subagent") == true {
+    @State private var prepared: (prompt: ScreenPrompt, text: String)?
+
+    private nonisolated static func prepare(_ item: ItemInfo) -> (ScreenPrompt, String) {
+        let prompt = ScreenPrompt(item)
+        if let ask = prompt.detail, ask.header?.hasPrefix("Subagent") == true {
             if let code = ask.code, !code.isEmpty {
-                return "\(ask.question)\n```\n\(code)\n```"
+                return (prompt, "\(ask.question)\n```\n\(code)\n```")
             }
-            return ask.question
+            return (prompt, ask.question)
         }
-        return InboxText.gist(item.body)
+        return (prompt, InboxText.gist(item.body))
     }
     private var kind: String { item.kind == "route" ? "discovery" : "decision" }
 
     var body: some View {
-        ZStack {
+        let current = prepared?.prompt.item == item ? prepared : nil
+        let askDetail = current?.prompt.detail
+        let gist = current?.text ?? ""
+        return ZStack {
             ReelBackdrop(kind: kind)
 
             VStack(spacing: 0) {
@@ -2307,6 +2310,11 @@ private struct LivePromptReelCard: View {
         }
         .clipped()
         .animation(Motion.micro, value: inbox.hudHidden)
+        .task(id: item) {
+            let result = await Blocking.run { [item] in Self.prepare(item) }
+            guard !Task.isCancelled else { return }
+            prepared = result
+        }
     }
 
     private func askTooltipPill(_ tip: String) -> some View {

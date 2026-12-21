@@ -83,6 +83,22 @@ struct AskDetail: Equatable {
     }
 }
 
+// The same item can be redrawn with new options. Never reuse a parsed
+// label across screens, even when the daemon item ID did not change.
+struct ScreenPrompt {
+    let item: ItemInfo
+    let detail: AskDetail?
+
+    init(_ item: ItemInfo) {
+        self.item = item
+        detail = item.kind == "route" || item.options.isEmpty ? nil : Asks.fromScreen(item, item.body)
+    }
+
+    func detail(for current: ItemInfo) -> AskDetail? {
+        current == item ? detail : nil
+    }
+}
+
 @MainActor
 final class Asks: ObservableObject {
     static let shared = Asks()
@@ -125,6 +141,7 @@ final class Asks: ObservableObject {
         let found = await Blocking.run { [url] in
             Asks.read(item, screen: screen.isEmpty ? item.body : screen, transcript: url)
         }
+        guard !Task.isCancelled else { return }
         if let found { detail[item.pane] = (item.id, found) } else { detail[item.pane] = nil }
     }
 
@@ -536,6 +553,7 @@ final class Asks: ObservableObject {
     }
 
     nonisolated private static func parseHotkeyBar(_ rawLines: [String], at idx: Int) -> (firstLabel: String, headerIndex: Int)? {
+        guard rawLines[idx].localizedCaseInsensitiveContains("ctrl+k") else { return nil }
         let cleaned = stripBox(rawLines[idx]).replacingOccurrences(
             of: #"\s+\(?(?:\+\d+\s+more|\d+/\d+)\)?$"#,
             with: "",
@@ -616,8 +634,9 @@ final class Asks: ObservableObject {
         // 1. Sequential numbered option groups starting at 1.
         var groups: [Group] = []
         var cur: Group?
-        for (i, line) in rawLines.enumerated() {
-            guard let opt = parseNumberedOption(line) else { continue }
+        let numbered = rawLines.map(parseNumberedOption)
+        for (i, candidate) in numbered.enumerated() {
+            guard let opt = candidate else { continue }
             if opt.num == 1 {
                 if let g = cur { groups.append(g) }
                 cur = Group(start: i, end: i, marked: opt.marked, firstLabel: opt.label, count: 1)
@@ -644,11 +663,13 @@ final class Asks: ObservableObject {
             col = Int.max
             run = []
         }
+        var nonEmpty = [Int](repeating: 0, count: rawLines.count + 1)
         for (i, line) in rawLines.enumerated() {
             let cleaned = stripBoxKeepIndent(line)
             let lead = cleaned.prefix(while: { $0 == " " }).count
             let t = cleaned.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty || parseNumberedOption(line) != nil {
+            nonEmpty[i + 1] = nonEmpty[i] + (t.isEmpty ? 0 : 1)
+            if t.isEmpty || numbered[i] != nil {
                 flushMenu()
                 continue
             }
@@ -670,8 +691,7 @@ final class Asks: ObservableObject {
         flushMenu()
 
         func nonEmptyAfter(_ idx: Int) -> Int {
-            guard idx + 1 < rawLines.count else { return 0 }
-            return rawLines[(idx + 1)...].filter { !stripBox($0).isEmpty }.count
+            nonEmpty[rawLines.count] - nonEmpty[idx + 1]
         }
 
         // 3. Bordered subagent alert hotkey bars (`ctrl+k ... · alt+j manage`).

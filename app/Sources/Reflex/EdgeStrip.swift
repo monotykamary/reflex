@@ -1795,6 +1795,7 @@ struct QuestionCard: View {
     var showAgents: (() -> Void)?
     @State private var hoverKey: String?
     @ObservedObject private var asks = Asks.shared
+    @State private var screenPrompt: ScreenPrompt?
     @ObservedObject private var lifetime = BoatLifetime.shared
     /// The command or plan, all of it.
     @State private var expanded = false
@@ -1803,7 +1804,7 @@ struct QuestionCard: View {
     /// What the agent's session file or active prompt screen says it is asking (see Asks).
     private var ask: AskDetail? {
         guard item.kind != "route", !item.options.isEmpty else { return nil }
-        return asks.ask(for: item) ?? Asks.fromScreen(item, item.body)
+        return asks.ask(for: item) ?? screenPrompt?.detail(for: item)
     }
 
     private var title: String {
@@ -1955,7 +1956,13 @@ struct QuestionCard: View {
         .raySurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(Motion.enter, value: pending?.id)
         .animation(Motion.swap, value: ask)
-        .task(id: item.id) { await asks.load(item, agent: agent) }
+        .task(id: item) {
+            guard asks.ask(for: item) == nil else { return }
+            let parsed = await Blocking.run { [item] in ScreenPrompt(item) }
+            guard !Task.isCancelled else { return }
+            screenPrompt = parsed
+        }
+        .task(id: item) { await asks.load(item, agent: agent) }
         .onChange(of: item.pane) { expanded = false }
     }
 
