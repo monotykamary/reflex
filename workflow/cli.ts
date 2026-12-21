@@ -7,7 +7,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {pathToFileURL} from 'node:url'
 import libs from './libs.json'
-import {admission, admissionLaws, admit} from './admission.generated.ts'
+import {admissionProof, admit} from './admission.ts'
 
 const arg = JSON.parse(await Bun.stdin.text())
 const file = resolve(arg.file)
@@ -21,7 +21,7 @@ const source = readFileSync(file, 'utf8')
 const mode = arg.host ? 'host' : 'embedded'
 const proofs: Array<Pick<ReturnType<typeof emitFun>, "name" | "digest" | "laws">> = []
 
-function requireProof(result: ReturnType<typeof emitFun>) {
+function requireProof(result: Pick<ReturnType<typeof emitFun>, "name" | "digest" | "laws" | "allProven">) {
   if (!result.allProven || !result.laws.length ||
       result.laws.some(l => !l.proven || !l.checked || l.assumes?.length)) {
     throw Error('A workflow law is missing, unproven, or depends on assumptions')
@@ -30,7 +30,7 @@ function requireProof(result: ReturnType<typeof emitFun>) {
 }
 
 async function compile() {
-  requireProof(emitFun(admission, {laws: admissionLaws()}))
+  requireProof(admissionProof)
   if (arg.model) {
     // Explicit opt-in. Never discover or import a sibling model automatically.
     const model = (await import(pathToFileURL(resolve(arg.model)).href)).default

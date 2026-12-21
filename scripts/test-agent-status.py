@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test the real status adapter (daemon/src/herdr.ts) against a disposable Unix socket, not live agents."""
+"""Test the real status adapter (daemon/native/src/terminal.rs) against a disposable Unix socket, not live agents."""
 
 import json
 import os
@@ -12,17 +12,12 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-BUN = os.environ.get("BUN") or shutil.which("bun") or str(Path.home() / ".bun/bin/bun")
 
 
-def build(entry, out):
-    """The program under test: REFLEX_TEST_BIN if given (a binary built elsewhere), else `entry` compiled with Bun."""
-    given = os.environ.get("REFLEX_TEST_BIN")
-    if given:
-        return given
-    subprocess.run([BUN, "build", "--compile", entry, "--outfile", str(out)], cwd=ROOT / "daemon", check=True,
-                   timeout=300, capture_output=True, text=True)
-    return str(out)
+def build():
+    return subprocess.check_output(["sh", "scripts/terminal-adapter.sh"], cwd=ROOT, text=True).strip()
+
+
 STATUSES = {
     "w1:p1": {"agent": {"agent_status": "idle"}},
     "w1:p2": {"agent": {"agent_status": "working"}},
@@ -61,7 +56,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="reflex-agent-status-") as work:
         started = time.monotonic()
-        binary = build("tests/status.ts", Path(work) / "status")
+        binary = build()
         built = time.monotonic()
         socket_path = str(Path(work) / "herdr.sock")
         with socketserver.UnixStreamServer(socket_path, Handler) as server:
@@ -69,7 +64,7 @@ def main():
             worker.start()
             try:
                 run = subprocess.run(
-                    [binary], cwd=ROOT, timeout=10, capture_output=True, text=True,
+                    [binary, "status"], cwd=ROOT, timeout=10, capture_output=True, text=True,
                     env={**os.environ, "REFLEX_TEST_SOCKET": socket_path},
                 )
             finally:
@@ -84,4 +79,4 @@ if __name__ == "__main__":
     try:
         main()
     except subprocess.CalledProcessError as error:
-        raise SystemExit(error.stdout + error.stderr) from error
+        raise SystemExit(str(error.stdout or "") + str(error.stderr or "")) from error

@@ -1,0 +1,809 @@
+//! Native herdr-core and legacy herdr transports. A core address always goes
+//! to the local core, even when it names a remote machine.
+use anyhow::{anyhow, bail, ensure, Result};
+use serde_json::{json, Value};
+use std::{collections::HashMap, env, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+    time::timeout,
+};
+#[path = "terminal/continuity.rs"]
+mod continuity;
+#[path = "terminal/fallback.rs"]
+mod fallback;
+pub(crate) use fallback::use_legacy;
+#[path = "terminal/herdr.rs"]
+mod legacy_stream;
+#[path = "terminal/paint.rs"]
+pub(crate) mod paint;
+#[path = "terminal/rollout.rs"]
+mod rollout;
+#[path = "terminal/stream.rs"]
+pub(crate) mod stream;
+#[path = "terminal/tickets.rs"]
+pub mod tickets;
+pub use stream::websocket;
+
+const MAX: u64 = 8 * 1024 * 1024;
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+fn num(v: &Value) -> u64 {
+    v.as_u64()
+        .or_else(|| v.as_str()?.parse().ok())
+        .unwrap_or_default()
+}
+fn first<'a>(v: &[&'a str]) -> &'a str {
+    v.iter()
+        .copied()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+fn data_dir() -> String {
+    env::var("REFLEX_DATA").unwrap_or_else(|_| {
+        format!(
+            "{}/Library/Application Support/Reflex",
+            env::var("HOME").unwrap_or_default()
+        )
+    })
+}
+fn herdr() -> String {
+    env::var("REFLEX_HERDR_SOCKET").unwrap_or_else(|_| {
+        let mut dir = format!("{}/.config/herdr", env::var("HOME").unwrap_or_default());
+        if let Ok(s) = env::var("HERDR_SESSION") {
+            if !s.is_empty() {
+                dir += &format!("/sessions/{s}")
+            }
+        }
+        format!("{dir}/herdr.sock")
+    })
+}
+async fn line(path: &str, request: Value, seconds: u64) -> Result<Value> {
+    timeout(Duration::from_secs(seconds), async {
+        let mut socket = UnixStream::connect(path).await?;
+        let mut bytes = serde_json::to_vec(&request)?;
+        bytes.push(b'\n');
+        socket.write_all(&bytes).await?;
+        let mut response = Vec::new();
+        BufReader::new(socket.take(MAX + 1))
+            .read_until(b'\n', &mut response)
+            .await?;
+        ensure!(response.len() as u64 <= MAX, "oversized socket reply");
+        Ok(serde_json::from_slice(&response)?)
+    })
+    .await?
+}
+fn answer(mut reply: Value) -> Result<Value> {
+    if let Some(v) = reply.get_mut("result") {
+        return Ok(v.take());
+    }
+    let e = &reply["error"];
+    bail!(
+        "{}: {}",
+        first(&[text(&e["data"], "kind"), text(e, "code"), "invalid reply"]),
+        text(e, "message")
+    )
+}
+pub async fn rpc(core: &str, method: &str, params: Value) -> Result<Value> {
+    let seconds = match method {
+        "terminal.run" => 30,
+        "terminal.send" => 20,
+        "terminal.kill" => 15,
+        "terminal.read" | "terminal.get" => 3,
+        "machine.exec" => num(&params["timeout"]).clamp(1, 600) + 5,
+        _ => 10,
+    };
+    answer(
+        line(
+            core,
+            json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+            seconds,
+        )
+        .await?,
+    )
+}
+async fn link(method: &str, params: Value) -> Result<Value> {
+    let path =
+        env::var("REFLEX_LINK_SOCKET").unwrap_or_else(|_| format!("{}/link.sock", data_dir()));
+    line(
+        &path,
+        json!({"method":method,"params":params}),
+        match method {
+            "window" | "activity" => 2,
+            "wake" => 180,
+            _ => 8,
+        },
+    )
+    .await
+}
+type Times = std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::time::Instant>>>;
+static PAUSED: Times = Times::new(Default::default);
+static ACTIVITY: Times = Times::new(Default::default);
+pub fn pausing(name: &str, paused: bool) {
+    let mut map = PAUSED.lock().unwrap();
+    map.retain(|_, t| t.elapsed() < Duration::from_secs(180));
+    if paused {
+        map.insert(name.to_string(), std::time::Instant::now());
+    } else {
+        map.remove(name);
+    }
+}
+fn activity(pane: &str) {
+    let Some((name, _)) = pane.split_once('/') else {
+        return;
+    };
+    if !simple(name) {
+        return;
+    }
+    let mut active = ACTIVITY.lock().unwrap();
+    active.retain(|_, t| t.elapsed() < Duration::from_secs(2));
+    if !active.contains_key(name) {
+        active.insert(name.to_owned(), std::time::Instant::now());
+        let body = json!({"machine":name});
+        tokio::spawn(async move {
+            let _ = link("activity", body).await;
+        });
+    }
+}
+pub async fn wake(core: &str, name: &str, pane: Option<&str>) {
+    if !simple(name) {
+        return;
+    }
+    let paused = PAUSED
+        .lock()
+        .unwrap()
+        .get(name)
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(180));
+    let down = paused
+        || timeout(Duration::from_secs(3), rpc(core, "machine.list", json!({})))
+            .await
+            .is_ok_and(|result| {
+                result.is_ok_and(|v| {
+                    v["machines"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|m| m["name"] == name && m["state"] != "connected")
+                })
+            });
+    if !down
+        || !link("wake", json!({"machine":name}))
+            .await
+            .is_ok_and(|v| v["ok"] == true)
+    {
+        return;
+    }
+    pausing(name, false);
+    if let Some(pane) = pane.filter(|p| is_core(p)) {
+        for _ in 0..32 {
+            if rpc(core, "terminal.get", json!({"terminal":pane}))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await
+        }
+    }
+}
+pub(crate) async fn old(socket: &str, method: &str, params: Value) -> Result<Value> {
+    answer(
+        line(
+            socket,
+            json!({"id":"reflex","method":method,"params":params}),
+            if method == "agent.start" { 50 } else { 10 },
+        )
+        .await?,
+    )
+}
+fn known(kind: &str) -> bool {
+    matches!(
+        kind,
+        "claude"
+            | "pi"
+            | "pi-fabric"
+            | "codex"
+            | "grok"
+            | "opencode"
+            | "agy"
+            | "amp"
+            | "droid"
+            | "cursor-agent"
+            | "copilot"
+            | "qwen"
+            | "aider"
+            | "goose"
+            | "crush"
+            | "kimi"
+    )
+}
+fn argv0(t: &Value) -> &str {
+    t["argv"][0]
+        .as_str()
+        .unwrap_or("")
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('-')
+}
+fn shell(t: &Value) -> bool {
+    matches!(
+        argv0(&t["foreground"]),
+        "bash" | "zsh" | "sh" | "fish" | "dash" | "ksh" | "tcsh" | "nu" | "login"
+    ) && text(&t["status"], "app").is_empty()
+}
+fn kind(t: &Value) -> &str {
+    let app = match text(&t["status"], "app") {
+        "claude-code" => "claude",
+        "codex-cli" => "codex",
+        "antigravity" => "agy",
+        k => k,
+    };
+    let explicit = first(&[text(&t["labels"], "reflex.kind"), app]);
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    for name in [argv0(&t["foreground"]), argv0(t)] {
+        if known(name) {
+            return name;
+        }
+        if name.starts_with("pi-fabric-tty-") {
+            return "pi-fabric";
+        }
+    }
+    ""
+}
+fn agent(t: &Value) -> Value {
+    let pane = text(t, "address");
+    let k = kind(t);
+    let mut title = text(t, "title");
+    let glyph = match title.split_once(' ') {
+        Some(("◐" | "◑" | "◓" | "◒", rest)) => {
+            title = rest;
+            "working"
+        }
+        Some(("✳", rest)) => {
+            title = rest;
+            "idle"
+        }
+        _ => "unknown",
+    };
+    let status = match text(&t["status"], "state") {
+        "error" | "finished" | "done" => "done",
+        s @ ("working" | "idle" | "blocked") => s,
+        _ if k == "claude" => glyph,
+        _ => "unknown",
+    };
+    json!({"pane":pane,"name":first(&[text(t,"name"),pane]),"kind":k,"status":status,"blockKind":text(&t["status"],"kind"),
+ "cwd":first(&[text(&t["foreground"],"cwd"),text(t,"cwd")]),"title":title,"seq":num(&t["status_ms"])%1_000_000_000,
+ "session":text(&t["labels"],"reflex.session"),"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
+}
+// Mark a kept shell only after the foreground job is known. A replaced
+// shell retains the old pid, which distinguishes restart from a normal exit.
+async fn mark_shell(core: &str, t: &Value) {
+    let pid = num(&t["pid"]);
+    if t["keep"] != true
+        || t["state"] == "finished"
+        || pid == 0
+        || num(&t["foreground"]["pid"]) == 0
+    {
+        return;
+    }
+    let previous = text(&t["labels"], "reflex.shell");
+    let pid = pid.to_string();
+    let next = if !shell(t) && !kind(t).is_empty() {
+        pid.as_str()
+    } else if previous == pid {
+        ""
+    } else {
+        previous
+    };
+    if next != previous {
+        let _ = rpc(
+            core,
+            "terminal.label",
+            json!({"terminal":t["address"],"labels":{"reflex.shell":next}}),
+        )
+        .await;
+    }
+}
+pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)> {
+    let mut raw = vec![];
+    let backend = env::var("REFLEX_BACKEND").unwrap_or_default();
+    let mut out = Vec::new();
+    let mut error = None;
+    if backend != "herdr" {
+        match rpc(core, "terminal.list", json!({"all":true})).await {
+            Ok(mut list) => {
+                if let Value::Array(xs) = list["terminals"].take() {
+                    raw = xs;
+                }
+                for t in &raw {
+                    mark_shell(core, t).await;
+                    if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
+                        let mut a = agent(t);
+                        if a["kind"] == "claude"
+                            && a["session"] == ""
+                            && !text(&a, "pane").contains('/')
+                        {
+                            let pid = num(&t["foreground"]["pid"]);
+                            let profile = text(&a, "profile");
+                            if pid > 0 && (profile.is_empty() || simple(profile)) {
+                                let home = env::var("HOME").unwrap_or_default();
+                                let dir = if profile.is_empty() {
+                                    format!("{home}/.claude")
+                                } else {
+                                    format!("{home}/.reflex/profiles/claude/{profile}/claude")
+                                };
+                                if let Ok(raw) =
+                                    tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await
+                                {
+                                    if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
+                                        a["session"] = json!(text(&record, "sessionId"))
+                                    }
+                                }
+                            }
+                        }
+                        if cfg!(target_os = "macos")
+                            && a["kind"] == "codex"
+                            && a["session"] == ""
+                            && !text(&a, "pane").contains('/')
+                        {
+                            a["session"] = json!(rollout::recover(&a, t).await)
+                        }
+                        out.push(a)
+                    }
+                }
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    let mut tunnels = fallback::tunnels().await;
+    if backend == "herdr" || tokio::fs::try_exists(herdr()).await.unwrap_or(false) {
+        tunnels.push(String::new());
+    }
+    for result in futures_util::future::join_all(tunnels.iter().map(|m| fallback::agents(m))).await
+    {
+        match result {
+            Ok(mut legacy) => {
+                out.append(&mut legacy);
+                error = None;
+            }
+            Err(e) if backend == "herdr" && out.is_empty() => error = Some(e),
+            Err(_) => {}
+        }
+    }
+    if let Some(e) = error {
+        return Err(e);
+    }
+    // Fetch blocked frames concurrently without stalling the poller on each pane.
+    use futures_util::{stream, StreamExt};
+    stream::iter(out.iter_mut().filter(|a| a["status"] == "blocked"))
+        .for_each_concurrent(8, |a| async move {
+            let read = api(
+                core,
+                "/api/pane",
+                &json!({"pane":a["pane"],"source":"visible"}),
+            )
+            .await;
+            if let Ok(r) = read {
+                a["screen"] = json!(text(&r, "text"));
+            }
+        })
+        .await;
+    Ok((out, raw))
+}
+fn stopped(list: &Value) -> Vec<Value> {
+    let Some(all) = list["terminals"].as_array() else {
+        return vec![];
+    };
+    all.iter()
+        .filter_map(|t| {
+            let why = match (text(t, "state"), text(t, "reason")) {
+                (
+                    "finished",
+                    reason @ ("stopped_by_restart" | "server_stop" | "holder_lost"
+                    | "host_shutdown" | "signaled"),
+                ) => reason,
+                ("finished", _) => return None,
+                _ if shell(t)
+                    && !text(&t["labels"], "reflex.shell").is_empty()
+                    && num(&t["labels"]["reflex.shell"]) != num(&t["pid"]) =>
+                {
+                    "restart"
+                }
+                _ => return None,
+            };
+            let mut a = agent(t);
+            let session = text(&a, "session");
+            let name = text(t, "name");
+            if kind(t).is_empty()
+                || all.iter().any(|x| {
+                    let other = text(&x["labels"], "reflex.session");
+                    text(x, "state") != "finished"
+                        && x["address"] != t["address"]
+                        && ((!name.is_empty() && name == text(x, "name"))
+                            || (!session.is_empty()
+                                && !other.is_empty()
+                                && (session == other
+                                    || session.ends_with(&format!("_{other}.jsonl"))
+                                    || other.ends_with(&format!("_{session}.jsonl")))))
+                })
+            {
+                return None;
+            }
+            a["why"] = json!(why);
+            a["at"] = json!(num(&t["finished_ms"]).to_string());
+            Some(a)
+        })
+        .collect()
+}
+fn simple(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+fn key(k: &str) -> String {
+    match k {
+        "escape" => "esc".into(),
+        "return" => "enter".into(),
+        _ => k.replace('-', "+"),
+    }
+}
+pub(crate) fn is_core(pane: &str) -> bool {
+    !pane.is_empty() && !pane.contains(':')
+}
+pub(crate) fn address<'a>(
+    core: &str,
+    herdr: &str,
+    dir: &str,
+    pane: &'a str,
+) -> Result<(String, &'a str)> {
+    if is_core(pane) {
+        return Ok((core.into(), pane));
+    }
+    let (socket, id) = if let Some((machine, id)) = pane.split_once('/') {
+        ensure!(simple(machine), "invalid machine");
+        (format!("{dir}/{machine}.sock"), id)
+    } else {
+        (herdr.into(), pane)
+    };
+    Ok((socket, id))
+}
+fn legacy_address(pane: &str) -> Result<(String, &str)> {
+    address("", &herdr(), &format!("{}/machines", data_dir()), pane)
+}
+async fn legacy(path: &str, pane: &str, b: &Value) -> Result<Value> {
+    let (socket, id) = legacy_address(pane)?;
+    if path == "/api/term" {
+        let dims = stream::size(num(&b["cols"]), num(&b["rows"]), (80, 24));
+        let held = legacy_stream::control(
+            &socket,
+            id,
+            dims,
+            b["take"] == true || b["take"] == "true",
+            b,
+        )
+        .await?;
+        return Ok(json!({"ok":true,"held":held}));
+    }
+    let msg = text(b, "text");
+    let (method, params, done) = match path {
+        "/api/pane" => {
+            let ansi = text(b, "format") == "ansi";
+            let r=old(&socket,"pane.read",json!({"pane_id":id,"source":first(&[text(b,"source"),"recent_unwrapped"]),"lines":num(&b["lines"]),"format":if ansi{"ansi"}else{"text"},"strip_ansi":!ansi})).await?;
+            return Ok(json!({"ok":true,"text":text(&r["read"],"text")}));
+        }
+        "/api/send" => ("agent.prompt", json!({"target":id,"text":msg}), "sent"),
+        "/api/text" => ("pane.send_text", json!({"pane_id":id,"text":msg}), "typed"),
+        "/api/keys" => (
+            "pane.send_keys",
+            json!({"pane_id":id,"keys":text(b,"key").split_whitespace().collect::<Vec<_>>()}),
+            "pressed",
+        ),
+        "/api/close" => ("pane.close", json!({"pane_id":id}), "closed"),
+        _ => bail!("unsupported legacy operation"),
+    };
+    old(&socket, method, params).await?;
+    Ok(json!({"ok":true,"text":done}))
+}
+pub async fn api(core: &str, path: &str, b: &Value) -> Result<Value> {
+    let pane = first(&[text(b, "pane"), text(b, "id")]);
+    if path == "/api/sessions" {
+        return sessions(b).await;
+    }
+    if path == "/api/stopped" {
+        let list = rpc(core, "terminal.list", json!({"all":true})).await?;
+        return Ok(json!({"ok":true,"stopped":stopped(&list)}));
+    }
+    if matches!(path, "/api/resume" | "/api/spawn") {
+        return launch(core, b, path == "/api/resume").await;
+    }
+    ensure!(!pane.is_empty(), "missing pane");
+    if matches!(path, "/api/send" | "/api/text" | "/api/keys") {
+        if let Some((name, _)) = pane.split_once('/') {
+            wake(core, name, Some(pane)).await;
+            activity(pane)
+        }
+    }
+    if !is_core(pane) {
+        return legacy(path, pane, b).await;
+    }
+    let p = json!({"terminal":pane});
+    let result=match path{
+ "/api/pane"=>{
+ if text(b,"format")=="ansi"{return link("screen",p).await}
+ let lines=if text(b,"source")=="visible"{0}else if b["lines"].is_null(){120}else{num(&b["lines"]).min(100000)};
+ let r=rpc(core,"terminal.read",json!({"terminal":pane,"lines":lines})).await?;
+ return Ok(json!({"ok":true,"text":text(&r,"text")}))
+ },
+ "/api/send"=>{
+ let t=rpc(core,"terminal.get",p).await?;
+ if matches!(kind(&t),"claude"|"pi"|"pi-fabric"){ensure!(!text(&t["status"],"state").is_empty(),"agent_not_ready: it has not said it is ready yet")}
+ rpc(core,"terminal.send",json!({"terminal":pane,"text":text(b,"text")})).await?;"sent"},
+ "/api/keys"=>{let keys:Vec<_>=text(b,"key").split_whitespace().map(key).collect();
+ rpc(core,"terminal.keys",json!({"terminal":pane,"keys":keys})).await?;"pressed"},
+ "/api/text"=>{let r=link("type",json!({"terminal":pane,"text":text(b,"text")})).await?;
+ ensure!(r["ok"]==true,"{}",text(&r,"error"));"typed"},
+ "/api/close"=>{rpc(core,"terminal.kill",p.clone()).await?;let _=rpc(core,"terminal.rm",p).await;"closed"},
+ "/api/term"=>return link("control",json!({"terminal":pane,"cols":num(&b["cols"]),"rows":num(&b["rows"]),"take":b["take"]==true||b["take"]=="true","scroll":text(b,"scroll"),"n":num(&b["n"])})).await,
+ _=>bail!("unsupported terminal operation")
+ };
+    Ok(json!({"ok":true,"text":result}))
+}
+async fn sessions(b: &Value) -> Result<Value> {
+    let path = format!("{}/sessions.tsv", data_dir());
+    let mut data = String::new();
+    if let Ok(f) = tokio::fs::File::open(path).await {
+        f.take(MAX).read_to_string(&mut data).await?;
+    }
+    let search = text(b, "q").to_lowercase();
+    let sessions:Vec<_>=data.lines().filter(|s|s.to_lowercase().contains(&search)).filter_map(|s|{
+ let fields:Vec<_>=s.split('\t').collect();
+ if fields.len()<7{return None}
+ let mut v=json!({"agent":fields[0],"id":fields[1],"cwd":fields[2],"title":fields[3],"last":fields[4],"ageHours":fields[5].parse::<u32>().unwrap_or_default(),"state":fields[6]});
+ if fields.len()>7&&!fields[7].is_empty(){v["profile"]=json!(fields[7])}
+ Some(v)
+ }).collect();
+    Ok(json!({"ok":true,"sessions":sessions}))
+}
+fn resume_args<'a>(kind: &str, mode: &str, id: &'a str) -> Vec<&'a str> {
+    match (kind, mode) {
+        ("amp", m) => vec![
+            "threads",
+            "continue",
+            if m == "continue" { "--last" } else { id },
+        ],
+        ("codex", "continue") => vec!["resume", "--last"],
+        (_, "continue") => vec!["--continue"],
+        ("codex", _) => vec!["resume", id],
+        ("agy", _) => vec!["--conversation", id],
+        ("claude", "attach") => vec!["attach", id],
+        ("claude", "fork") => vec!["--resume", id, "--fork-session"],
+        ("pi" | "pi-fabric", "fork") => vec!["--fork", id],
+        ("pi" | "pi-fabric" | "opencode", _) => vec!["--session", id],
+        _ => vec!["--resume", id],
+    }
+}
+pub(crate) fn launch_params(b: &Value, resume: bool) -> Result<Value> {
+    let fallback = env::var("REFLEX_HARNESS").unwrap_or_else(|_| "claude".into());
+    let spec = first(&[text(b, "kind"), &fallback]);
+    let (kind, inline) = spec
+        .strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .unwrap_or((spec, ""));
+    ensure!(known(kind), "unknown harness");
+    let raw = text(b, "cwd");
+    let (machine, cwd) = if raw.starts_with('/') {
+        ("", raw)
+    } else {
+        raw.split_once(':').unwrap_or(("", raw))
+    };
+    ensure!(machine.is_empty() || simple(machine), "invalid machine");
+    let profile = first(&[
+        text(b, "profile"),
+        if machine.is_empty() || !text(b, "kind").is_empty() {
+            inline
+        } else {
+            ""
+        },
+    ]);
+    ensure!(profile.is_empty() || simple(profile), "invalid profile");
+    let alias = if profile.is_empty() && !resume {
+        kind.into()
+    } else {
+        format!("{kind}[{profile}]")
+    };
+    let mut args = Vec::<String>::new();
+    let session = if resume {
+        text(b, "session").to_owned()
+    } else if matches!(kind, "pi" | "pi-fabric" | "claude") {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        String::new()
+    };
+    if kind == "codex" {
+        if !resume {
+            args.push("--no-daemon".into())
+        }
+        args.push("--no-alt-screen".into())
+    }
+    if resume {
+        let mode = text(b, "mode");
+        ensure!(
+            mode == "continue" || (!session.is_empty() && !session.starts_with('-')),
+            "invalid session"
+        );
+        let id = session.as_str();
+        let flags = resume_args(kind, mode, id);
+        args.extend(flags.into_iter().map(str::to_owned));
+    } else if !session.is_empty() {
+        args.extend(["--session-id".into(), session.clone()])
+    }
+    let prompt = text(b, "text");
+    if !prompt.trim().is_empty() && !(resume && b["mode"] == "attach") {
+        match kind {
+            "agy" => args.push("-i".into()),
+            "amp" => args.push("--reflex-prompt".into()),
+            _ if prompt.starts_with('-') => args.push("--".into()),
+            _ => {}
+        }
+        args.push(prompt.into());
+    }
+    let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let shell = if matches!(shell.rsplit('/').next(), Some("fish" | "nu")) {
+        "/bin/sh"
+    } else {
+        &shell
+    };
+    let mut argv:Vec<String>=if machine.is_empty(){
+ vec![shell,"-lic",r#""$@"; exec "$0" -li"#,shell]
+ }else{
+ vec!["sh","-c",r#"s="${SHELL:-/bin/sh}"; case "${s##*/}" in fish|nu) s=/bin/sh;; esac; exec "$s" -lic '"$@"; exec "$0" -li' "$s" "$@""#,"sh"]
+ }.into_iter().map(str::to_owned).collect();
+    if kind == "amp" {
+        argv.extend(["reflex".into(), "profile".into(), "run".into(), alias])
+    } else {
+        argv.extend(["sh".into(),"-c".into(),r#"if command -v reflex >/dev/null 2>&1 && reflex profile ls >/dev/null 2>&1; then exec reflex profile run "$0" "$@"; else exec "${0%%[*}" "$@"; fi"#.into(),alias])
+    }
+    argv.extend(args);
+    let mut params = json!({"name":format!("{}-{}",kind,&uuid::Uuid::new_v4().simple().to_string()[..8]),"cwd":cwd,"argv":argv,
+ "labels":{"reflex.kind":kind},"env":{"TERM":"xterm-256color","COLORTERM":"truecolor","PI_CLIPBOARD_OSC52":"1"},"keep":true,"no_parent":true});
+    if !machine.is_empty() {
+        params["on"] = json!(machine)
+    }
+    if !session.is_empty() && b["mode"] != "fork" {
+        params["labels"]["reflex.session"] = json!(session)
+    }
+    if !profile.is_empty() {
+        params["labels"]["reflex.profile"] = json!(profile)
+    }
+    if kind == "pi-fabric" {
+        params["env"]["PI_FABRIC_WINDOW_ENV"] = json!("HC_*,HERDR_*,REFLEX_*,PI_CLIPBOARD_OSC52")
+    }
+    Ok(params)
+}
+async fn launch(core: &str, b: &Value, resume: bool) -> Result<Value> {
+    let mut params = launch_params(b, resume)?;
+    if use_legacy(core, text(&params, "on")).await {
+        let args = if resume {
+            resume_args(
+                text(&params["labels"], "reflex.kind"),
+                text(b, "mode"),
+                text(b, "session"),
+            )
+        } else {
+            vec![]
+        };
+        return fallback::start(&params, &args, text(b, "text")).await;
+    }
+    if params["on"].is_null() {
+        let k = text(&params["labels"], "reflex.kind").to_owned();
+        let key = match k.as_str() {
+            "claude" => "CLAUDE_CONFIG_DIR",
+            "codex" => "CODEX_HOME",
+            "pi" | "pi-fabric" => "PI_CODING_AGENT_DIR",
+            _ => "",
+        };
+        let mut profile = text(&params["labels"], "reflex.profile").to_string();
+        let home = env::var("HOME").unwrap_or_default();
+        let root = format!("{home}/.reflex/profiles");
+        if !key.is_empty() && profile.is_empty() && !resume {
+            if let Ok(defaults) = tokio::fs::read_to_string(format!("{root}/defaults")).await {
+                for line in defaults.lines() {
+                    let mut fields = line.split_whitespace();
+                    if fields.next() != Some(k.as_str()) {
+                        continue;
+                    }
+                    if let Some(name) = fields.next().filter(|s| simple(s)) {
+                        if tokio::fs::try_exists(format!("{root}/{k}/{name}/{k}"))
+                            .await
+                            .unwrap_or(false)
+                        {
+                            profile = name.into()
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        if !key.is_empty() && !profile.is_empty() && !home.is_empty() {
+            params["env"][key] = json!(format!("{root}/{k}/{profile}/{k}"));
+            params["env"]["REFLEX_HARNESS_PROFILE"] = json!(format!("{k}[{profile}]"))
+        }
+    }
+    wake(core, text(&params, "on"), None).await;
+    let result = rpc(core, "terminal.run", params).await?;
+    let addr = text(&result, "address");
+    ensure!(!addr.is_empty(), "terminal.run omitted address");
+    if resume && b["mode"] == "attach" && !text(b, "text").trim().is_empty() {
+        timeout(Duration::from_secs(20), async {
+            loop {
+                let t = rpc(core, "terminal.get", json!({"terminal":addr})).await?;
+                if !text(&t["status"], "state").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            rpc(
+                core,
+                "terminal.send",
+                json!({"terminal":addr,"text":b["text"]}),
+            )
+            .await
+        })
+        .await??;
+    }
+    Ok(json!({"ok":true,"pane":addr,"text":addr}))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn classify() {
+        let t = json!({"address":"box/t3","status":{"app":"claude-code"},"title":"◐ Running","status_ms":1797869120345u64});
+        let a = agent(&t);
+        assert_eq!(a["kind"], "claude");
+        assert_eq!(a["title"], "Running");
+        assert_eq!(a["seq"], 869120345);
+        assert_eq!(a["status"], "working");
+    }
+    #[test]
+    fn launch_is_argument_safe() {
+        let p = launch_params(
+            &json!({"kind":"codex[tom]","session":"abcdef","cwd":"box:/work","text":"$(date)"}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(p["on"], "box");
+        assert_eq!(p["labels"]["reflex.profile"], "tom");
+        assert_eq!(p["argv"].as_array().unwrap().last().unwrap(), "$(date)");
+        assert!(launch_params(&json!({"kind":"sh","cwd":"/tmp"}), false).is_err());
+    }
+    #[tokio::test]
+    async fn socket_request() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("test.sock");
+        let l = tokio::net::UnixListener::bind(&path).unwrap();
+        let t = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut b = String::new();
+            BufReader::new(&mut s).read_line(&mut b).await.unwrap();
+            let args: Value = serde_json::from_str(&b).unwrap();
+            assert_eq!(args["params"]["keys"], json!(["ctrl+c", "esc", "enter"]));
+            s.write_all(b"{\"result\":{}}\n").await.unwrap();
+        });
+        let r = api(
+            path.to_str().unwrap(),
+            "/api/keys",
+            &json!({"pane":"t1","key":"ctrl-c escape return"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r["ok"], true);
+        t.await.unwrap()
+    }
+}

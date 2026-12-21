@@ -205,7 +205,7 @@
       <!-- Shell header -->
       <text x="20" y="27" class="sans" font-size="14" font-weight="700" fill="#f0f1f4">reflexd</text>
       <text x="78" y="27" class="mono" font-size="10.5" fill="#525768">·</text>
-      <text x="90" y="27" class="mono" font-size="10.5" fill="#8b91a6">TypeScript · single Bun native binary · Bun.serve</text>
+      <text x="90" y="27" class="mono" font-size="10.5" fill="#8b91a6">Rust · native binary · Axum and Tokio</text>
 
       <rect x="706" y="12" width="180" height="20" rx="10" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.09"/>
       <text x="796" y="25.5" text-anchor="middle" class="mono" font-size="9.5" letter-spacing="0.4" fill="#9ea4b8">IMPERATIVE SHELL · IO</text>
@@ -214,7 +214,7 @@
       <g transform="translate(16, 40)">
         <rect class="proven-border" width="872" height="44" rx="10" fill="url(#coreInner)" stroke="#40d187" stroke-opacity="0.46" stroke-width="1.15"/>
         <circle cx="18" cy="22" r="3.8" fill="#40d187" class="live-dot" filter="url(#glowGreen)"/>
-        <text x="30" y="26" class="mono" font-size="11.5" font-weight="650" fill="#e2faee">core.step(State, Msg) → (State, dispatches)</text>
+        <text x="30" y="26" class="mono" font-size="11.5" font-weight="650" fill="#e2faee">State transitions and scheduled dispatches</text>
 
         <!-- Zero-IO tag -->
         <rect x="344" y="12" width="96" height="20" rx="6" fill="#40d187" fill-opacity="0.09" stroke="#40d187" stroke-opacity="0.22"/>

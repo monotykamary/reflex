@@ -1,0 +1,666 @@
+// The CLI socket and HTTP handlers share the same transaction and notification path.
+// Preserve unrecognized fields in feed.json so newer clients can round-trip posts.
+use crate::terminal::rpc;
+use anyhow::{anyhow, ensure, Result};
+use gdp_wired_macros::gdp_fun;
+use reflex_policies::{Order, OrderInput, Tier, TierInput};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    os::unix::fs::{FileTypeExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    fs,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::Mutex,
+};
+mod children;
+mod delivery;
+mod discovery;
+mod media;
+mod peers;
+mod posts;
+mod ranking;
+mod recipients;
+mod transcripts;
+
+gdp_fun! {
+ pub fn FeedRoute{
+ inputs { open:Bool, author:Bool, direct:Bool, broadcast:Bool, relevant:Bool, high:Bool, decision:Bool }
+ returns {
+ enqueue: bool = open && !author && (direct || broadcast || relevant),
+ urgent: bool = open && !author && (direct || (broadcast && high) || (relevant && (high || (!broadcast && decision))))
+ }
+ law exclusions("closed threads and own posts never enqueue"){ (!open || author) => (!out.enqueue && !out.urgent) }
+ law directed("direct mentions are urgent"){(open && !author && direct) => out.urgent}
+ law urgent_queued("urgency requires delivery"){out.urgent => out.enqueue}
+ }
+}
+gdp_fun! {
+ pub fn Nudge{
+ inputs {pending: Bool, idle: Bool, hook: Bool, budget: Bool, owned: Bool}
+ returns {deliver:bool = pending && (idle || hook) && budget && owned}
+ law owner("only owner may notify"){out.deliver => owned}
+ law bounded("nudge budget cannot be exceeded"){!budget => !out.deliver}
+ law busy("no interrupt on a busy session"){(!hook && !idle) => !out.deliver}
+ }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("").trim()
+}
+fn list<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v[k].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn number(v: &Value, k: &str) -> u64 {
+    v[k].as_u64().or_else(|| s(v, k).parse().ok()).unwrap_or(0)
+}
+fn yes(v: &Value, k: &str) -> bool {
+    v[k] == true || matches!(s(v, k), "true" | "1" | "yes")
+}
+fn fail(e: &str) -> Value {
+    json!({"ok":false,"error":e})
+}
+fn machine(pane: &str) -> &str {
+    pane.split_once('/').map_or("", |x| x.0)
+}
+fn read(p: &Value) -> bool {
+    !p["userSeenAt"].is_null()
+        && list(p, "replies")
+            .iter()
+            .all(|r| r["author"] == "user" || list(p, "userSeenReplies").contains(&r["id"]))
+}
+fn active(p: &Value, t: u64) -> bool {
+    p["status"] == "open"
+        && p["userUrgency"] != "ignore"
+        && number(p, "snoozedUntil") <= t
+        && !read(p)
+}
+fn ordered(a: &Value, b: &Value) -> std::cmp::Ordering {
+    let (at, bt) = (number(a, "updatedAt"), number(b, "updatedAt"));
+    let o = Order::run(&OrderInput {
+        a: a["priority"] == true,
+        b: b["priority"] == true,
+        newer: at > bt,
+        older: at < bt,
+    });
+    o.after.cmp(&o.before)
+}
+
+#[derive(Default)]
+struct Subscriber {
+    resolving: bool,
+    last_passive: u64,
+    scores: HashMap<String, u32>,
+    seen: HashSet<String>,
+    nudges: u8,
+    last: String,
+    brief: String,
+}
+struct State {
+    aliases: peers::Aliases,
+    repair_due: HashMap<String, u64>,
+    to_score: std::collections::VecDeque<String>,
+    data: Value,
+    rev: u64,
+    agents: Vec<Value>,
+    subscribers: HashMap<String, Subscriber>,
+    host: String,
+    node: String,
+    resumed: HashMap<String, (String, u64)>,
+    launches: HashMap<String, Vec<u64>>,
+}
+pub struct Feed {
+    state: Mutex<State>,
+    path: PathBuf,
+    core: String,
+    listener: tokio::task::AbortHandle,
+    resume: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
+}
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.listener.abort();
+    }
+}
+impl Feed {
+    pub async fn new(data: &Path, core: &str) -> Result<Arc<Self>> {
+        fs::create_dir_all(data).await?;
+        let path = data.join("feed.json");
+        let mut store: Value = match fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                json!({"version":1,"posts":[],"contacts":[]})
+            }
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(store["posts"].is_array(), "invalid feed store");
+        if !store["prefs"].is_object() {
+            store["prefs"] = json!({"rules":"","likedExamples":[],"dismissedExamples":[]})
+        }
+        let seq = list(&store, "posts")
+            .iter()
+            .map(|p| number(p, "seq"))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        store["nextSeq"] = json!(seq.max(number(&store, "nextSeq")));
+        let host = hostname::get()?
+            .to_string_lossy()
+            .to_lowercase()
+            .trim_end_matches(".local")
+            .to_string();
+        let home = std::env::var("HOME").unwrap_or_default();
+        let node = format!(
+            "{:x}",
+            Sha256::digest(format!("{host}|{home}|{}", data.display()))
+        )[..6]
+            .to_string();
+        let socket = data.join("feed.sock");
+        if let Ok(m) = fs::symlink_metadata(&socket).await {
+            ensure!(m.file_type().is_socket(), "refusing to replace non-socket");
+            match UnixStream::connect(&socket).await {
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    fs::remove_file(&socket).await?
+                }
+                _ => anyhow::bail!("feed socket already in use"),
+            }
+        }
+        let server = UnixListener::bind(&socket)?;
+        fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).await?;
+        let (tx, rx) = tokio::sync::oneshot::channel::<std::sync::Weak<Self>>();
+        let task = tokio::spawn(async move {
+            let Ok(weak) = rx.await else { return };
+            while let Ok((stream, _)) = server.accept().await {
+                let Some(feed) = weak.upgrade() else { break };
+                tokio::spawn(async move {
+                    let _ = feed.serve(stream).await;
+                });
+            }
+        });
+        let feed = Arc::new(Self {
+            path,
+            core: core.into(),
+            state: Mutex::new(State {
+                aliases: Default::default(),
+                repair_due: Default::default(),
+                to_score: Default::default(),
+                data: store,
+                rev: now(),
+                host,
+                node,
+                resumed: HashMap::new(),
+                launches: HashMap::new(),
+                agents: vec![],
+                subscribers: HashMap::new(),
+            }),
+            listener: task.abort_handle(),
+            resume: Mutex::new(HashMap::new()),
+        });
+        let _ = tx.send(Arc::downgrade(&feed));
+        feed.start_sync();
+        Ok(feed)
+    }
+    async fn serve(&self, mut stream: UnixStream) -> Result<()> {
+        let mut line = String::new();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            BufReader::new((&mut stream).take(8 << 20)).read_line(&mut line),
+        )
+        .await??;
+        let result = match serde_json::from_str::<Value>(&line) {
+            Ok(v) => self
+                .api("", &v)
+                .await
+                .unwrap_or_else(|e| fail(&e.to_string())),
+            Err(_) => fail("invalid feed request"),
+        };
+        stream.write_all(format!("{result}\n").as_bytes()).await?;
+        Ok(())
+    }
+    async fn save(&self, st: &mut State) -> Result<()> {
+        let tmp = self
+            .path
+            .with_extension(format!("tmp-{}", rand::random::<u64>()));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .await?;
+        f.write_all(&serde_json::to_vec(&st.data)?).await?;
+        f.sync_all().await?;
+        fs::rename(tmp, &self.path).await?;
+        st.rev += 1;
+        Ok(())
+    }
+    pub async fn summary(&self) -> Value {
+        self.state.lock().await.summary(now())
+    }
+    pub async fn alert_ids(&self) -> Vec<String> {
+        let t = now();
+        let mut ids = Vec::new();
+        let st = self.state.lock().await;
+        for p in st.posts().iter().filter(|p| active(p, t)) {
+            ids.push(s(p, "id").into());
+            for r in list(p, "replies") {
+                if r["author"] != "user" && !list(p, "userSeenReplies").contains(&r["id"]) {
+                    ids.push(format!("{}/{}", s(p, "id"), s(r, "id")))
+                }
+            }
+        }
+        ids
+    }
+    pub async fn api(&self, path: &str, q: &Value) -> Result<Value> {
+        let op = match path {
+            "" => s(q, "op"),
+            "/api/feed" => "feed",
+            _ => path.strip_prefix("/api/feed/").unwrap_or(""),
+        };
+        let pane = s(q, "pane");
+        let mut st = self.state.lock().await;
+        let out = match op {
+            "feed" => {
+                let result = st.snapshot(q, path.is_empty());
+                if !yes(q, "peek")
+                    && list(&result, "items")
+                        .iter()
+                        .any(|p| p["parentPane"] == pane)
+                {
+                    for p in list(&result, "items") {
+                        if p["parentPane"] == pane {
+                            if let Some(i) = st.find(s(p, "id")) {
+                                st.data["posts"][i]["parentRead"] = json!(true);
+                            }
+                        }
+                    }
+                    self.save(&mut st).await?;
+                }
+                return Ok(result);
+            }
+            "hint" => return Ok(st.hint(pane, true)),
+            "profile" => {
+                if pane.is_empty() {
+                    return Ok(fail("pane required"));
+                }
+                let brief = s(q, "brief").chars().take(600).collect::<String>();
+                st.subscribers.entry(pane.into()).or_default().brief = brief.clone();
+                return Ok(json!({"ok":true,"pane":pane,"brief":brief}));
+            }
+            "prefs" => {
+                if q["rules"].is_string() {
+                    st.data["prefs"]["rules"] =
+                        json!(s(q, "rules").chars().take(1200).collect::<String>());
+                    self.save(&mut st).await?
+                }
+                return Ok(json!({"ok":true,"prefs":st.data["prefs"]}));
+            }
+            "post" => {
+                let child = match st.child(pane, q) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(fail(&e.to_string())),
+                };
+                if let Some(c) = child {
+                    drop(st);
+                    let addr = match self.address_child(&c).await {
+                        Ok(v) => v,
+                        Err(e) => return Ok(fail(&e.to_string())),
+                    };
+                    st = self.state.lock().await;
+                    let mut q = q.clone();
+                    q["_parent"] = Value::Null;
+                    q["_child"] = json!(addr);
+                    st.post(&q)?
+                } else {
+                    let mut q = q.clone();
+                    if let Some(o) = q.as_object_mut() {
+                        o.remove("_child");
+                        o.remove("_parent");
+                    }
+                    st.post(&q)?
+                }
+            }
+            "sync" => {
+                let result = st.sync(q)?;
+                if result["changed"] == false {
+                    return Ok(result);
+                }
+                result
+            }
+            "reply" => {
+                drop(st);
+                return self.reply(q, !path.is_empty()).await;
+            }
+            _ => {
+                let Some(idx) = st.find(s(q, "id")) else {
+                    return Ok(fail("post not found"));
+                };
+                if op == "open" {
+                    let post = st.posts()[idx].clone();
+                    drop(st);
+                    let (pane, resumed) = self.ensure_session(&post, true, "", "").await?;
+                    return Ok(json!({"ok":true,"post":post,"pane":pane,"resumed":resumed}));
+                }
+                let p = &mut st.data["posts"][idx];
+                match op {
+                    "show" => return Ok(json!({"ok":true,"post":p})),
+                    "read" => {
+                        let ids: Vec<_> = list(p, "replies")
+                            .iter()
+                            .filter(|r| r["author"] != "user")
+                            .map(|r| r["id"].clone())
+                            .collect();
+                        if p["status"] != "open"
+                            || !ids.iter().all(|id| list(q, "replyIds").contains(id))
+                        {
+                            return Ok(json!({"ok":false}));
+                        }
+                        if read(p) {
+                            return Ok(json!({"ok":true}));
+                        }
+                        p["userSeenAt"] = json!(now());
+                        p["userSeenReplies"] = json!(ids)
+                    }
+                    "snooze" => {
+                        let minutes = number(q, "minutes");
+                        p["snoozedUntil"] = json!(now().saturating_add(
+                            if minutes > 0 { minutes } else { 60 }.saturating_mul(60000)
+                        ));
+                        p["updatedAt"] = json!(now())
+                    }
+                    "resolve" | "dismiss" => {
+                        let by = [s(q, "by"), pane, "user"]
+                            .into_iter()
+                            .find(|x| !x.is_empty())
+                            .unwrap();
+                        posts::finish(
+                            p,
+                            if op == "resolve" {
+                                "resolved"
+                            } else {
+                                "dismissed"
+                            },
+                            by,
+                            s(q, "note"),
+                        );
+                    }
+                    _ => return Ok(fail("unknown feed operation")),
+                }
+                let result = json!({"ok":true,"post":p});
+                if op == "dismiss" && yes(q, "lessLikeThis") {
+                    st.preference(idx, "dismissedExamples")
+                }
+                if op == "resolve" && result["post"]["resolvedBy"] == "user" {
+                    st.preference(idx, "likedExamples")
+                }
+                result
+            }
+        };
+        self.save(&mut st).await?;
+        Ok(out)
+    }
+}
+impl State {
+    fn posts(&self) -> &[Value] {
+        list(&self.data, "posts")
+    }
+    fn find(&self, id: &str) -> Option<usize> {
+        self.posts().iter().position(|p| p["id"] == id)
+    }
+    fn summary(&self, t: u64) -> Value {
+        let mut open = 0;
+        let mut urgent = 0;
+        for p in self.posts().iter().filter(|p| active(p, t)) {
+            open += 1;
+            if p["userUrgency"] == "urgent" {
+                urgent += 1
+            }
+        }
+        json!({"ok":true,"rev":self.rev,"open":open,"urgent":urgent})
+    }
+    fn snapshot(&mut self, q: &Value, cli: bool) -> Value {
+        let pane = s(q, "pane");
+        let scope = s(q, "scope");
+        let limit = match number(q, "limit") {
+            0 if cli => 12,
+            0 => 80,
+            n => n.min(if cli { 50 } else { 500 }) as usize,
+        };
+        if scope == "agent" || cli && !pane.is_empty() && scope.is_empty() {
+            let mut items = self.items(pane);
+            let total = items.len();
+            if yes(q, "urgentOnly") || yes(q, "urgent") {
+                items.retain(|p| p["urgency"] == "urgent")
+            }
+            items.truncate(limit);
+            if !yes(q, "peek") {
+                let sub = self.subscribers.entry(pane.into()).or_default();
+                for item in &items {
+                    sub.seen.insert(s(item, "id").to_string());
+                }
+            }
+            return json!({"ok":true,"pane":pane,"items":items,"remaining":total.saturating_sub(items.len())});
+        }
+        let t = now();
+        let mut result = self.summary(t);
+        let mut posts: Vec<_> = self
+            .posts()
+            .iter()
+            .filter(|p| {
+                s(q, "project").is_empty() || s(p, "project").eq_ignore_ascii_case(s(q, "project"))
+            })
+            .cloned()
+            .collect();
+        posts.sort_by_key(|p| std::cmp::Reverse(number(p, "updatedAt")));
+        if scope == "children" || scope == "all" {
+            if scope == "children" && pane.is_empty() {
+                return fail("--children needs a parent terminal");
+            }
+            posts.retain(|p| {
+                (scope != "children" || p["parentPane"] == pane)
+                    && (yes(q, "includeClosed") || p["status"] == "open")
+            });
+            posts.truncate(limit);
+            result["posts"] = json!(posts);
+            return result;
+        }
+        result["prefs"] = self.data["prefs"].clone();
+        result["projects"] = json!(self
+            .posts()
+            .iter()
+            .map(|p| s(p, "project"))
+            .filter(|p| !p.is_empty())
+            .collect::<BTreeSet<_>>());
+        if scope == "timeline" {
+            posts.retain(|p| p["status"] != "open" || p["userUrgency"] != "ignore");
+            for p in &mut posts {
+                let read = read(p);
+                let tier = Tier::run(&TierInput {
+                    open: p["status"] == "open",
+                    read,
+                    snoozed: number(p, "snoozedUntil") > t,
+                    actionable: !list(p, "options").is_empty()
+                        || matches!(s(p, "kind"), "decision" | "question" | "blocker"),
+                });
+                p["read"] = json!(read);
+                p["priority"] = json!(tier.priority);
+                p["needsAnswer"] = json!(tier.answer)
+            }
+            posts.sort_by(ordered);
+            result["overflow"] = json!(posts
+                .iter()
+                .skip(limit)
+                .map(|p| &p["id"])
+                .collect::<Vec<_>>());
+            posts.truncate(limit);
+            result["posts"] = json!(posts);
+        } else {
+            let continuous = yes(q, "continuous");
+            let mut unseen: Vec<_> = posts.iter().filter(|p| active(p, t)).collect();
+            if !continuous {
+                unseen.sort_by_key(|p| {
+                    (
+                        p["userUrgency"] != "urgent",
+                        std::cmp::Reverse(number(p, "userScore") / 1500),
+                    )
+                })
+            }
+            let mut history: Vec<_> = posts
+                .iter()
+                .filter(|p| {
+                    p["status"] != "open"
+                        || read(p)
+                        || (continuous
+                            && p["userUrgency"] != "ignore"
+                            && number(p, "snoozedUntil") > t)
+                })
+                .collect();
+            if !continuous {
+                history.sort_by_key(|p| {
+                    std::cmp::Reverse(
+                        p["resolvedAt"]
+                            .as_u64()
+                            .or_else(|| p["userSeenAt"].as_u64())
+                            .unwrap_or_else(|| number(p, "updatedAt")),
+                    )
+                })
+            }
+            result["history"] = json!(history.iter().take(limit).collect::<Vec<_>>());
+            result["resolved"] = json!(posts
+                .iter()
+                .filter(|p| !continuous && p["status"] != "open")
+                .take(limit.min(40))
+                .collect::<Vec<_>>());
+            result["all"] = json!(posts
+                .iter()
+                .filter(|p| q["includeAll"] != "0"
+                    && q["includeAll"] != false
+                    && q["includeAll"] != "false"
+                    && (yes(q, "includeClosed") || p["status"] == "open"))
+                .take(limit)
+                .collect::<Vec<_>>());
+            result["forYou"] = json!(unseen.iter().take(limit).collect::<Vec<_>>());
+            if continuous && (unseen.len() > limit || history.len() > limit) {
+                result["overflow"] = json!({"forYou":unseen.iter().skip(limit).map(|p|&p["id"]).collect::<Vec<_>>(),"history":history.iter().skip(limit).map(|p|&p["id"]).collect::<Vec<_>>()})
+            }
+        }
+        result
+    }
+}
+mod alerts;
+pub use alerts::Alerts;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn delivery_laws() {
+        use gdp_wired::prelude::prove_decision;
+        let v = prove_decision(&FeedRoute::machine(), &FeedRoute::laws());
+        assert!(v.proven && v.checked);
+        let v = prove_decision(&Nudge::machine(), &Nudge::laws());
+        assert!(v.proven && v.checked);
+    }
+    #[tokio::test]
+    async fn socket_post_and_stale_read() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let f = Feed::new(dir.path(), "").await?;
+        let socket = dir.path().join("feed.sock");
+        assert_eq!(
+            fs::metadata(&socket).await?.permissions().mode() & 0o777,
+            0o600
+        );
+        let mut client = UnixStream::connect(&socket).await?;
+        client.write_all(b"{\"op\":\"post\",\"pane\":\"t1\",\"kind\":\"decision\",\"title\":\"Ready?\",\"options\":[\"yes\",\"no\"]}\n").await?;
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).await?;
+        let post = serde_json::from_str::<Value>(&line)?["post"].clone();
+        let id = &post["id"];
+        assert_eq!(post["options"][1]["key"], "2");
+        assert_eq!(f.summary().await["urgent"], 1);
+        let a = f
+            .api(
+                "/api/feed/reply",
+                &json!({"id":id,"author":"t2","body":"check","resolve":false}),
+            )
+            .await?;
+        let r = &a["post"]["replies"][0]["id"];
+        assert_eq!(f.alert_ids().await.len(), 2);
+        assert_eq!(
+            f.api("/api/feed/read", &json!({"id":id})).await?["ok"],
+            false
+        );
+        assert_eq!(
+            f.api("/api/feed/read", &json!({"id":id,"replyIds":[r]}))
+                .await?["ok"],
+            true
+        );
+        let p = f.api("/api/feed", &json!({"scope":"timeline"})).await?["posts"][0].clone();
+        assert_eq!(p["priority"], false);
+        assert_eq!(p["needsAnswer"], true);
+        assert!(f.alert_ids().await.is_empty());
+        let disk: Value = serde_json::from_slice(&fs::read(dir.path().join("feed.json")).await?)?;
+        assert!(read(&disk["posts"][0]));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn restrict_media() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let f = Feed::new(dir.path(), "").await?;
+        let p = dir.path().join("clip.mp4");
+        fs::write(&p, b"test").await?;
+        let p = p.to_str().unwrap();
+        f.api(
+            "/api/feed/post",
+            &json!({"title":"clip","pane":"t3","media":[p]}),
+        )
+        .await?;
+        assert!(f.media(p, "").await.is_some());
+        assert!(f.media(p, "peer").await.is_none());
+        assert!(f.media("/tmp/../.ssh/id.jpg", "").await.is_none());
+        assert!(f.media("/tmp/.ssh/key.txt", "").await.is_none());
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod integration {
+    use super::*;
+    #[tokio::test]
+    async fn queue_busy_replies_and_keep_peer_closure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let f = Feed::new(dir.path(), "").await?;
+        let agent = json!({"status":"working","pane":"t3","name":"Review","kind":"codex","session":"abc","cwd":"/tmp"});
+        f.observe(&[agent]).await;
+        let mut post = f
+            .api(
+                "/api/feed/post",
+                &json!({"title":"Approve?","kind":"decision","pane":"t3"}),
+            )
+            .await?["post"]
+            .clone();
+        let id = post["id"].clone();
+        let reply = f
+            .api("/api/feed/reply", &json!({"id":id,"body":"Yes"}))
+            .await?;
+        assert_eq!(reply["queued"], true);
+        assert_eq!(reply["delivered"], false);
+        let mut st = f.state.lock().await;
+        assert_eq!(st.data["outbox"].as_object().unwrap().len(), 1);
+        post["updatedAt"] = json!(now() + 10000);
+        post["replies"] = json!([{"author":"peer/t5","id":"later","at":now(),"body":"late note"}]);
+        st.sync(&json!({"fromHost":"peer","posts":[post]}))?;
+        assert_eq!(st.posts()[0]["status"], "resolved");
+        assert_eq!(list(&st.posts()[0], "replies").len(), 2);
+        Ok(())
+    }
+}

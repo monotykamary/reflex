@@ -3,25 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build --compile --minify --target=bun-darwin-arm64 src/main.ts --outfile ../build/reflexd",
-    "build:linux": "bun build --compile --minify --target=bun-linux-x64 src/main.ts --outfile ../build/reflexd-linux-x64",
+    "build": "./build.sh build",
+    "build:linux": "./build.sh linux",
     "policies:build": "cargo build --locked --manifest-path policies/Cargo.toml --release --target wasm32-unknown-unknown && bun policies/embed.ts",
-    "policies:check": "cargo test --locked --manifest-path policies/Cargo.toml && bun run policies:build && bun test tests/policies.test.ts && git diff --exit-code -- src/policies.generated.ts",
-    "typecheck": "tsc --noEmit -p .",
-    "laws": "bun run laws/run.ts",
-    "test": "bun test tests",
-    "check": "tsc --noEmit -p . && bun test tests"
+    "policies:check": "bun run policies:build && git diff --exit-code -- policies/bridge.generated.ts",
+    "laws": "./build.sh check",
+    "test": "./build.sh check && bun test tests",
+    "check": "bun run test"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
-    "@types/web-push": "^3.6.4",
-    "gdp-wired-cli": "^0.72.2",
-    "typescript": "^7.0.2"
-  },
-  "dependencies": {
     "@xterm/addon-unicode11": "0.9.0",
-    "@xterm/headless": "6.0.0",
-    "gdp-wired": "^0.72.2",
-    "web-push": "^4.0.0"
+    "@xterm/headless": "6.0.0"
   }
 }

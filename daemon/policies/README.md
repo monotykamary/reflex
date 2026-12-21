@@ -1,35 +1,22 @@
-# Rust daemon policies
+# Shared Rust decisions
 
-The daemon runs 12 gdp-wired decisions in one embedded WebAssembly module.
-Bun loads it once. There is no external library, filesystem lookup or per-call
-serialization. The normal daemon build uses the checked-in module and needs
-only Bun. The web client and standalone workflow CLI keep their existing builds.
+The native daemon links this crate directly. Edit the decisions and their
+gdp-wired laws together in `src/lib.rs`. Service-specific laws live beside
+their callers in `../native/src`. Run `./build.sh check` from `daemon` to run
+both crates' tests, including the proof checks.
 
-Edit `src/lib.rs` for decisions and their Rust laws. The adapter in
-`../src/policies.ts` converts scores, timestamps and counters to predicates
-before crossing the Wasm boundary. Outputs use one bit per flag. Resume state
-belongs to the caller and the next state comes from the Rust decision.
-The Rust proofs cover these predicates. They do not cover terminal parsing,
-hook scheduling, score thresholds, or the TypeScript adapter.
+The workflow CLI is a TypeScript compiler. Its admission check uses the same
+Rust decision through a small Wasm module. The bridge generator runs the Rust prover and compares all 16 native results
+with Wasm. The compiler includes those checked law reports. The bridge
+does not need a Wasm runtime in the daemon.
 
-The checked-in module was built with rustc 1.99.0 and gdp-wired 0.72.2.
-From `daemon/`, use the following commands to update a rule.
+To regenerate the checked-in bridge from `daemon` with rustc 1.99.0 and Bun, run
 
 ```sh
 rustup target add wasm32-unknown-unknown
 bun run policies:build
-cargo test --locked --manifest-path policies/Cargo.toml
-bun test tests/policies.test.ts
-bun run laws
+bun test tests/bridge.test.ts
 ```
 
-Commit the regenerated `src/policies.generated.ts` with the Rust change.
-On a clean checkout, `bun run policies:check` rebuilds and checks the diff.
-The source hash catches stale generated code in ordinary Bun tests. Rebuilding with
-a different Rust compiler can change the binary even if behavior is unchanged.
-
-The TypeScript reference models in `../laws/` and the workflow admission model in
-`../src/cua-policy.ts` provide independent comparisons. The test covers all
-393,216 gate inputs, all menu and hook flags, ordering and budget boundaries,
-and all 4,096 four-event resume traces. Run `bun policies/bench.ts` for a
-warmed gate microbenchmark. It excludes startup, I/O and model inference.
+The test checks the source digest and ABI. Use `bun run policies:check` in a
+clean checkout to also compare the rebuilt bytes against Git.

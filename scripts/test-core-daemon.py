@@ -4,12 +4,14 @@ own), no herdr anywhere. Its API lists the core's agents, a prompt reaches one a
 answered, a session starts there (pi, with no request: nothing is sent to any model) with
 the session id Reflex chose, and closing it ends it.
 
-Needs Bun, pi, and hc (on PATH, or REFLEX_TEST_HC=/path/to/herdr-core).
+Needs Cargo, pi, and hc (on PATH, or REFLEX_TEST_HC=/path/to/herdr-core).
 """
 
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,17 +20,16 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-BUN = os.environ.get("BUN") or shutil.which("bun") or str(Path.home() / ".bun/bin/bun")
-
-
-def build(entry, out):
-    """The program under test: REFLEX_TEST_BIN if given (a binary built elsewhere), else `entry` compiled with Bun."""
-    given = os.environ.get("REFLEX_TEST_BIN")
-    if given:
+def build():
+    if given := os.environ.get("REFLEX_TEST_BIN"):
         return given
-    subprocess.run([BUN, "build", "--compile", entry, "--outfile", str(out)], cwd=ROOT / "daemon", check=True,
-                   timeout=300, capture_output=True, text=True)
-    return str(out)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "daemon/native/target")).resolve()
+    cargo = Path.home() / ".cargo/bin/cargo"
+    subprocess.run([str(cargo) if cargo.is_file() else "cargo", "build", "--locked", "--manifest-path", "daemon/native/Cargo.toml",
+                    "--target-dir", str(target), "--bin", "reflexd"], cwd=ROOT, check=True)
+    return str(target / "debug/reflexd")
+
+
 HC = os.environ.get("REFLEX_TEST_HC") or shutil.which("hc") or shutil.which("herdr-core")
 TOKEN = "rxtest-token"
 R = r"""r(){ printf '\033]7501;%s\033\\' "$1"; }; """
@@ -58,11 +59,24 @@ def until(what, fn, timeout=20):
     raise SystemExit(f"timed out waiting for {what}")
 
 
+def seed_pi_session(agent_dir, cwd, session):
+    # Pi defers persistence until a turn is recorded. This fixture never
+    # submits a prompt, so give --session an actual, empty session to open.
+    cwd = str(cwd.resolve())
+    directory = agent_dir / "sessions" / ("--" + cwd.lstrip("/").replace("/", "-").replace(":", "-") + "--")
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    path = directory / f"{timestamp.replace(':', '-')}_{session}.jsonl"
+    header = {"type": "session", "version": 3, "id": session, "timestamp": timestamp, "cwd": cwd}
+    path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+
+
 def main():
     if not HC:
         raise SystemExit("hc not found: install herdr-core or set REFLEX_TEST_HC")
     run_dir = tempfile.mkdtemp(prefix="rxd", dir="/tmp")
     work = Path(tempfile.mkdtemp(prefix="reflex-core-daemon-"))
+    agent_dir = work / "pi"
     core_env = {**os.environ, "HC_SESSION": "rxdaemon", "XDG_RUNTIME_DIR": run_dir,
                 "XDG_STATE_HOME": f"{work}/state", "XDG_CONFIG_HOME": f"{work}/config"}
     for k in ("HC_SOCKET", "HC_TERMINAL_ID"):
@@ -71,18 +85,30 @@ def main():
     daemon = None
     port = free_port()
     try:
-        reflexd = build("src/main.ts", work / "reflexd")
+        reflexd = build()
         subprocess.run([HC, "run", "--bg", "--no-parent", "--name", "echo", "--", "sh", "-c", ECHO],
                        env=core_env, check=True, capture_output=True, timeout=30)
         (work / "data").mkdir()
         (work / "roots" / "proj").mkdir(parents=True)
+        # launchd starts the core with its own environment. Set the isolated
+        # Pi home in the shell it runs, so this also holds across restarts.
+        shell = work / "zsh"
+        shell_only = work / "shell-only"
+        shell.write_text(
+            "#!/bin/sh\n"
+            f"if [ -f {shlex.quote(str(shell_only))} ]; then exec /bin/zsh -fi; fi\n"
+            f"export PI_CODING_AGENT_DIR={shlex.quote(str(agent_dir))}\n"
+            f"export PATH={shlex.quote(os.environ['PATH'])}\n"
+            'exec /bin/zsh -f "$@"\n'
+        )
+        shell.chmod(0o700)
         log = open(work / "reflexd.log", "w")
         daemon = subprocess.Popen([reflexd], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env={
             **core_env, "REFLEX_TOKEN": TOKEN, "REFLEX_PORT": str(port), "REFLEX_BIND": "127.0.0.1",
             "REFLEX_DATA": f"{work}/data", "REFLEX_WEB": str(ROOT / "web"), "REFLEX_SCAN": str(ROOT / "scripts/reflex-scan.sh"),
             "REFLEX_ROOTS": f"{work}/roots",
             "REFLEX_CORE_SOCKET": sock, "REFLEX_HERDR_SOCKET": f"{work}/no-herdr.sock", "REFLEX_BACKEND": "core",
-            "SHELL": "/bin/zsh"})
+            "SHELL": str(shell)})
         until("reflexd", lambda: _try(lambda: api(port, "/api/health")))
 
         state = until("the core's agents", lambda: (lambda s: s if any(a["name"] == "echo" for a in s.get("agents", [])) else None)(api(port, "/api/state")))
@@ -105,6 +131,7 @@ def main():
         api(port, "/api/close", {"pane": new["pane"]})
         until("it to end", lambda: all(a["pane"] != new["pane"] for a in api(port, "/api/state")["agents"]))
         print("ok   closed it")
+        seed_pi_session(agent_dir, work / "roots" / "proj", new["session"])
 
         # What moving an agent from herdr does once herdr has closed it: the
         # same session, resumed in the core, in the same folder.
@@ -116,15 +143,32 @@ def main():
         assert f"--session {new['session']}" in argv, argv
         print(f"ok   resumed that session in {back['pane']} (pi --session …)")
 
-        # The core loses it (stopped, then started: a restart alone keeps programs
-        # running): its kept terminal gets a new shell, and Reflex shows the
-        # agent as stopped, not as a plain shell nor as nothing.
+        # Core versions differ in whether they replay a kept command or
+        # restore only its shell. Verify automatic recovery when supported.
         def hcget(pane):
             return json.loads(subprocess.run([HC, "get", "--json", pane], env=core_env, capture_output=True, text=True).stdout)
-        until("its shell marked", lambda: hcget(back["pane"])["labels"].get("reflex.shell") == str(hcget(back["pane"])["pid"]))
-        subprocess.run([HC, "server", "stop"], env=core_env, check=True, capture_output=True, timeout=30)
-        subprocess.run([HC, "server", "start"], env=core_env, check=True, capture_output=True, timeout=30)
-        lost = until("it listed as stopped", lambda: next((x for x in api(port, "/api/stopped").get("stopped", []) if x["pane"] == back["pane"]), None), timeout=30)
+        def running_pi(pane):
+            t = hcget(pane)
+            return (t["labels"].get("reflex.shell") == str(t["pid"])
+                    and (t.get("status") or {}).get("app") == "pi"
+                    and t["labels"].get("reflex.session") == new["session"])
+        def cycle():
+            for action in ("stop", "start"):
+                subprocess.run([HC, "server", action], env=core_env, check=True, capture_output=True, timeout=30)
+        def stopped():
+            return next((x for x in api(port, "/api/stopped").get("stopped", []) if x["pane"] == back["pane"]), None)
+
+        until("Pi running in its marked shell", lambda: running_pi(back["pane"]))
+        cycle()
+        lost = until("recovery or a stopped shell", lambda: stopped() or running_pi(back["pane"]), timeout=30)
+        if lost is True:
+            print("ok   the core recovered Pi in its kept terminal")
+            # Exercise loss too. On this restart the real login wrapper can
+            # restore the shell, but cannot relaunch its foreground process.
+            shell_only.touch()
+            cycle()
+            lost = until("it listed as stopped", stopped, timeout=30)
+            shell_only.unlink()
         assert lost["kind"] == "pi" and lost["session"] == new["session"] and lost["why"] == "restart", lost
         # The state is the last poll's (each 0.7 s): it drops out there too.
         until("it out of the live agents", lambda: all(a["pane"] != back["pane"] for a in api(port, "/api/state")["agents"]), timeout=10)
@@ -135,6 +179,7 @@ def main():
         api(port, "/api/close", {"pane": lost["pane"]})
         again = until("it back", lambda: next((a for a in api(port, "/api/state")["agents"] if a["session"] == new["session"]), None), timeout=40)
         assert again["pane"] != back["pane"], again
+        until("Pi running in its replacement terminal", lambda: running_pi(again["pane"]))
         assert all(x["pane"] != lost["pane"] for x in api(port, "/api/stopped")["stopped"]), "resumed: no longer stopped"
         print(f"ok   brought it back in {again['pane']}; the stopped one is gone")
         api(port, "/api/close", {"pane": again["pane"]})

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build reflexd (TypeScript, one native binary by Bun) and Reflex.app (Swift),
+# Build reflexd (Rust) and Reflex.app (Swift),
 # then assemble build/Reflex.app.
 #
 #   scripts/build-app.sh            # daemon + app
@@ -29,12 +29,10 @@ if [ "$mode" != --app ]; then
   mkdir -p build
   (
     cd daemon
-    PATH="$(dirname "$bun"):$PATH"
-    "$bun" install --frozen-lockfile >/dev/null
-    echo "reflexd: types, laws and tests"
-    "$bun" run check >/dev/null 2>&1 || { "$bun" run check; exit 1; }
+    echo "reflexd: native rules and tests"
+    ./build.sh check
     echo "reflexd: building"
-    "$bun" run build >/dev/null
+    ./build.sh build
   )
 fi
 [ "$mode" = --daemon ] && exit 0
@@ -48,6 +46,7 @@ echo "reflex-keys: building"
   bun build --minify --target=bun src/cli.ts --outfile ../build/reflex-keys.js >/dev/null)
 
 echo "reflex cua: building TypeScript and gdp-wired support"
+"$bun" test daemon/tests/bridge.test.ts
 (cd workflow && "$bun" install --frozen-lockfile && "$bun" build.ts && "$bun" run tsc -p .)
 cp workflow/node_modules/typescript/LICENSE.txt build/typescript-LICENSE.txt
 cp workflow/node_modules/gdp-wired/LICENSE build/gdp-LICENSE.txt
@@ -198,7 +197,7 @@ codesign --force --sign - "$app/Contents/Frameworks/Sparkle.framework"
 if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension" ]; then
   codesign --force --sign - "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
 fi
-codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflexd"
+codesign --force --sign - "$app/Contents/Resources/reflexd"
 codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflex-keys"
 codesign --force --sign - "$app/Contents/Resources/cua-driver"
 codesign --force --sign - "$app/Contents/Resources/scripts/reflex-link"

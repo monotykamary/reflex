@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Test reflexd's herdr-core adapter (daemon/src/hc.ts, daemon/src/term.ts) against a real,
+"""Test reflexd's herdr-core adapter (daemon/native/src/terminal.rs) against a real,
 disposable core with fake agents: no live agent, no API calls, never your own core.
 
-Needs Bun and hc (on PATH, or REFLEX_TEST_HC=/path/to/herdr-core).
+Needs Cargo and hc (on PATH, or REFLEX_TEST_HC=/path/to/herdr-core).
 """
 
 import json
@@ -14,17 +14,12 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-BUN = os.environ.get("BUN") or shutil.which("bun") or str(Path.home() / ".bun/bin/bun")
 
 
-def build(entry, out):
-    """The program under test: REFLEX_TEST_BIN if given (a binary built elsewhere), else `entry` compiled with Bun."""
-    given = os.environ.get("REFLEX_TEST_BIN")
-    if given:
-        return given
-    subprocess.run([BUN, "build", "--compile", entry, "--outfile", str(out)], cwd=ROOT / "daemon", check=True,
-                   timeout=300, capture_output=True, text=True)
-    return str(out)
+def build():
+    return subprocess.check_output(["sh", "scripts/terminal-adapter.sh"], cwd=ROOT, text=True).strip()
+
+
 HC = os.environ.get("REFLEX_TEST_HC") or shutil.which("hc") or shutil.which("herdr-core")
 
 # Fake agents: `r <report>` sends an OSC 7501 status report, as an agent would.
@@ -79,7 +74,7 @@ EXPECT = [
     "wBE:p1 core=no at=/herdr.sock bare=wBE:p1 on=work/wBE:p1",
     "work/wBE:p1 core=no at=/m/work.sock bare=wBE:p1 on=work/work/wBE:p1",
     " core=no at=/herdr.sock bare= on=work/",
-    "uuid 12345678-9abc-4ef0-8fff-ffff00000000",
+
     "agent claudeish kind=claude status=idle session=s-from-file",
     "agent echo kind=pi status=idle session=s-echo",
     "agent slow kind=claude status=unknown session=",
@@ -122,7 +117,7 @@ def main():
     home = Path(work) / "home"
     try:
         started = time.monotonic()
-        core = build("tests/core.ts", f"{work}/core")
+        core = build()
         built = time.monotonic()
         for name, script in AGENTS.items():
             labels = [x for l in LABELS.get(name, []) for x in ("--label", l)]
@@ -145,10 +140,14 @@ def main():
         pid = got["foreground"]["pid"]
         (home / ".claude" / "sessions").mkdir(parents=True)
         (home / ".claude" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": "s-from-file"}))
-        run = subprocess.run([core], cwd=ROOT, timeout=60, capture_output=True, text=True,
-                             env={**os.environ, "REFLEX_TEST_CORE": sock, "REFLEX_TEST_HOME": str(home)})
+        run = subprocess.run([core, "core"], cwd=ROOT, timeout=60, capture_output=True, text=True,
+                             env={**os.environ, "REFLEX_TEST_CORE": sock, "HOME": str(home), "SHELL": "/bin/sh", "REFLEX_BACKEND": "core", "REFLEX_HERDR_SOCKET": str(home / "missing.sock")})
         out = [l for l in run.stdout.splitlines() if l.strip()]
         missing = [e for e in EXPECT if not any(l.startswith(e) for l in out)]
+        import uuid
+        value = next((line.split()[1] for line in out if line.startswith("uuid ")), "")
+        if not value or uuid.UUID(value).version != 4:
+            missing.append("valid version 4 UUID")
         missing += [f"(not) {n}" for n in NOT if any(l.startswith(n) for l in out)]
         echo_at = json.loads(hc(env, "get", "--json", "echo").stdout)["address"]
         for n, want in (("helper", echo_at), ("echo", "")):
@@ -172,8 +171,8 @@ def main():
             raise SystemExit(f"the restart didn't give kept a new shell: {again['state']} pid {again['pid']}")
         hc(env, "run", "--bg", "--no-parent", "--name", "dup", "--", "sleep", "300")
         hc(env, "run", "--bg", "--no-parent", "--name", "carrier", "--label", "reflex.session=s-carried", "--", "sleep", "300")
-        after = subprocess.run([core], cwd=ROOT, timeout=60, capture_output=True, text=True,
-                               env={**os.environ, "REFLEX_TEST_CORE": sock, "REFLEX_TEST_HOME": str(home), "REFLEX_TEST_PHASE": "after"})
+        after = subprocess.run([core, "core"], cwd=ROOT, timeout=60, capture_output=True, text=True,
+                               env={**os.environ, "REFLEX_TEST_CORE": sock, "HOME": str(home), "SHELL": "/bin/sh", "REFLEX_BACKEND": "core", "REFLEX_HERDR_SOCKET": str(home / "missing.sock"), "REFLEX_TEST_PHASE": "after"})
         line = next((l for l in after.stdout.splitlines() if l.startswith("stopped-json ")), "")
         if after.returncode or not line:
             raise SystemExit("no stopped list after the restart:\n" + after.stdout + after.stderr)

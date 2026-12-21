@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regression: HerdrMove allows same-machine resume-by-id for agy (and opencode/amp)
-# matching daemon/src/route.ts's resumeArgs, while keeping cross-machine moves
+# matching daemon/native/src/terminal.rs's resumeArgs, while keeping cross-machine moves
 # restricted to kinds supported by scripts/reflex.sh's session().
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)

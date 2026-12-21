@@ -14,6 +14,7 @@ import tempfile
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
+adapter = subprocess.check_output(['sh','scripts/terminal-adapter.sh'],cwd=root,text=True).strip()
 async def check_input():
     cls = runpy.run_path(str(root/'scripts/reflex-quic.py'))['Paint']
     lane = object.__new__(cls)
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         port = s.getsockname()[1]
     env = dict(os.environ, REFLEX_TOKEN='local-fixture', SPIN_TEST='quic',
                REFLEX_QUIC_URL=f'https://127.0.0.1:{port}/paint')
-    fixture = subprocess.Popen(['bun','run','tests/mobile-link.ts'],cwd=root/'daemon',env=env,
+    fixture = subprocess.Popen([adapter, 'mobile'],cwd=root/'daemon',env=env,
                                stdout=subprocess.PIPE,text=True)
     relay = None
     try:

@@ -1,0 +1,400 @@
+// The HTTP and local-hook interfaces use the same state and native decision.
+// Never hold the state lock over a model call or a terminal read.
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    env,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    fs,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::{Mutex, Semaphore},
+    time::timeout,
+};
+
+mod agy;
+mod children;
+mod decision;
+mod hard;
+mod history;
+mod prompt;
+mod remote;
+mod script;
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or_default()
+}
+fn number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+fn yes(v: &Value) -> bool {
+    v.as_bool() == Some(true) || matches!(v.as_str(), Some("true" | "1" | "yes" | "on"))
+}
+fn ask(reason: &str) -> Value {
+    json!({"ok":true,"verdict":"ask","rawVerdict":"ask","decision":"ask","reason":reason,"summary":reason})
+}
+fn config() -> Value {
+    let mut c = json!({"mode":"off","away":"auto","awayIdleSec":600,"idleSec":0,"shadow":false,"undoMs":0,"overnightDesign":false});
+    c["parentPermissionGraceSec"] = json!(env::var("REFLEX_PARENT_PERMISSION_GRACE_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60));
+    for (key, name) in [
+        ("mode", "MODE"),
+        ("away", "AWAY"),
+        ("awayIdleSec", "AWAY_IDLE_SEC"),
+        ("shadow", "SHADOW"),
+        ("undoMs", "UNDO_MS"),
+        ("overnightDesign", "OVERNIGHT_DESIGN"),
+    ] {
+        if let Ok(v) = env::var(format!("REFLEX_GATE_{name}")) {
+            configure(&mut c, &json!({(key):v}));
+        }
+    }
+    c
+}
+fn configure(c: &mut Value, b: &Value) {
+    if matches!(s(b, "mode"), "off" | "intent" | "harmless") {
+        c["mode"] = b["mode"].clone()
+    }
+    if matches!(s(b, "away"), "auto" | "on" | "off") {
+        c["away"] = b["away"].clone()
+    }
+    for k in ["shadow", "overnightDesign"] {
+        if !b[k].is_null() {
+            c[k] = json!(yes(&b[k]))
+        }
+    }
+    for (k, min, max) in [
+        ("idleSec", 0, u32::MAX as u64),
+        ("parentPermissionGraceSec", 0, u32::MAX as u64),
+        ("awayIdleSec", 30, u32::MAX as u64),
+        ("undoMs", 0, 10000),
+    ] {
+        if let Some(n) = number(&b[k]) {
+            c[k] = json!(n.clamp(min, max))
+        }
+    }
+}
+fn away(c: &Value) -> bool {
+    match s(c, "away") {
+        "on" => true,
+        "auto" => number(&c["idleSec"]) >= number(&c["awayIdleSec"]),
+        _ => false,
+    }
+}
+struct Retry {
+    key: String,
+    expires: u64,
+    consumed: bool,
+}
+#[derive(Default)]
+struct Pane {
+    epoch: u64,
+    veto: bool,
+    rejected: Vec<String>,
+    intent: Vec<String>,
+    pending: Vec<(String, String, u64)>,
+    running: usize,
+    last_hook: u64,
+    decisions: VecDeque<(String, String, u64, String)>,
+    review: Option<String>,
+    audited: Option<String>,
+    sent: Option<(String, u64)>,
+    evaluating: Option<String>,
+    retries: VecDeque<Retry>,
+}
+struct State {
+    children: children::Children,
+    config: Value,
+    panes: HashMap<String, Pane>,
+    events: VecDeque<Value>,
+    active: HashMap<String, String>,
+    next: u64,
+    compacted: u64,
+    bridges: Vec<String>,
+    remote_reviews: HashMap<String, (u64, HashSet<String>)>,
+    checking: HashSet<String>,
+}
+impl State {
+    fn pane(&mut self, p: &str) -> &mut Pane {
+        self.panes.entry(p.to_owned()).or_default()
+    }
+    fn active_event(&self, e: &Value) -> bool {
+        let session = s(e, "session");
+        self.active.contains_key(s(e, "pane"))
+            || (!session.is_empty() && self.active.values().any(|v| v == session))
+    }
+    fn status(&self, b: &Value, log: bool, dir: &Path) -> Value {
+        let mut counts = json!({"total":self.events.len(),"activeSession":0,"approve":0,"redirect":0,"defer":0,"reject_hard":0,"ask":0});
+        let mut events = Vec::new();
+        let mut verdicts: Vec<&str> = s(b, "verdict")
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .collect();
+        if let Some(a) = b["verdicts"].as_array() {
+            verdicts.extend(a.iter().filter_map(Value::as_str))
+        }
+        let limit = number(&b["limit"]).unwrap_or(50) as usize;
+        let since = number(&b["sinceMs"])
+            .or_else(|| number(&b["since"]))
+            .unwrap_or_default();
+        for e in &self.events {
+            let active = self.active_event(e);
+            let verdict = history::effective(e);
+            if let Some(n) = number(&counts[verdict]) {
+                counts[verdict] = json!(n + 1)
+            }
+            if active {
+                counts["activeSession"] =
+                    json!(number(&counts["activeSession"]).unwrap_or_default() + 1)
+            }
+            if limit > 0 && events.len() >= limit {
+                continue;
+            }
+            let pane = s(b, "pane");
+            if log
+                && ((!active && (yes(&b["activeOnly"]) || yes(&b["active"])))
+                    || number(&e["at"]).unwrap_or_default() < since
+                    || !["harness", "session"]
+                        .iter()
+                        .all(|k| s(b, k).is_empty() || s(e, k) == s(b, k))
+                    || !s(e, "cwd").contains(s(b, "cwd"))
+                    || !(pane.is_empty()
+                        || s(e, "pane") == pane
+                        || (!pane.contains('/') && s(e, "pane").ends_with(&format!("/{pane}"))))
+                    || (!verdicts.is_empty()
+                        && !verdicts.contains(&verdict)
+                        && !verdicts.contains(&s(e, "verdict"))))
+            {
+                continue;
+            }
+            events.push(e)
+        }
+        let mut out = self.config.clone();
+        out["ok"] = json!(true);
+        out["isAway"] = json!(away(&self.config));
+        out["counts"] = counts;
+        out["sock"] = json!(dir.join("gate.sock"));
+        out["logPath"] = json!(dir.join("gate-log.jsonl"));
+        out["activeSessions"] = json!(self
+            .active
+            .values()
+            .filter(|v| !v.is_empty())
+            .collect::<HashSet<_>>());
+        out["activePanes"] = json!(self.active.keys().collect::<Vec<_>>());
+        out["remoteBridges"] = json!(self.bridges);
+        out[if log { "events" } else { "recent" }] = json!(events);
+        out
+    }
+}
+#[derive(Clone)]
+pub struct Gate {
+    dir: PathBuf,
+    core: String,
+    state: Arc<Mutex<State>>,
+    slots: Arc<Semaphore>,
+}
+impl Gate {
+    pub async fn new(data: &Path, core: &str) -> Result<Arc<Self>> {
+        fs::create_dir_all(data).await?;
+        let path = data.join("gate.sock");
+        if fs::symlink_metadata(&path).await.is_ok() {
+            use std::os::unix::fs::FileTypeExt;
+            if !fs::symlink_metadata(&path).await?.file_type().is_socket() {
+                bail!("gate.sock is not a socket")
+            }
+            match UnixStream::connect(&path).await {
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    fs::remove_file(&path).await?
+                }
+                _ => bail!("gate.sock already active"),
+            }
+        }
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await?;
+        let mut events = VecDeque::<Value>::new();
+        match fs::File::open(data.join("gate-log.jsonl")).await {
+            Ok(file) => {
+                let mut lines = BufReader::new(file).lines();
+                while let Some(line) = lines.next_line().await? {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if v.is_object() {
+                            events.push_front(v)
+                        }
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let next = events
+            .iter()
+            .filter_map(|e| number(&e["id"]))
+            .max()
+            .unwrap_or_default()
+            + 1;
+        let gate = Arc::new(Self {
+            dir: data.to_owned(),
+            core: core.to_owned(),
+            state: Arc::new(Mutex::new(State {
+                children: Default::default(),
+                config: config(),
+                panes: HashMap::new(),
+                events,
+                active: HashMap::new(),
+                next,
+                compacted: 0,
+                bridges: Vec::new(),
+                remote_reviews: HashMap::new(),
+                checking: HashSet::new(),
+            })),
+            slots: Arc::new(Semaphore::new(8)),
+        });
+        remote::start(Arc::downgrade(&gate));
+        let weak = Arc::downgrade(&gate);
+        tokio::spawn(async move {
+            let connections = Arc::new(Semaphore::new(64));
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let Some(gate) = weak.upgrade() else { break };
+                let Ok(slot) = connections.clone().try_acquire_owned() else {
+                    continue;
+                };
+                tokio::spawn(async move {
+                    let _slot = slot;
+                    let mut line = Vec::new();
+                    let request = timeout(
+                        Duration::from_secs(3),
+                        BufReader::new((&mut socket).take(1048577)).read_until(b'\n', &mut line),
+                    )
+                    .await;
+                    if !matches!(request, Ok(Ok(_))) || line.len() > 1048576 {
+                        return;
+                    }
+                    let out = match serde_json::from_slice::<Value>(&line) {
+                        Ok(b) => {
+                            let path = match s(&b, "op") {
+                                "state" | "status" => "/api/gate/status",
+                                "log" => "/api/gate/log",
+                                "eval" => "/api/gate/eval",
+                                _ => "/api/gate",
+                            };
+                            gate.api(path, &b)
+                                .await
+                                .unwrap_or_else(|_| ask("gate failure"))
+                        }
+                        Err(_) => ask("invalid json"),
+                    };
+                    let _ = timeout(
+                        Duration::from_secs(3),
+                        socket.write_all(format!("{out}\n").as_bytes()),
+                    )
+                    .await;
+                });
+            }
+        });
+        Ok(gate)
+    }
+    pub async fn turn(&self, pane: &str, text: &str) {
+        let mut state = self.state.lock().await;
+        let p = state.pane(pane);
+        let mut intent = std::mem::take(&mut p.intent);
+        if !text.is_empty() {
+            intent.push(text.chars().take(8192).collect());
+            if intent.len() > 8 {
+                intent.remove(0);
+            }
+        }
+        *p = Pane {
+            epoch: p.epoch + 1,
+            intent,
+            ..Default::default()
+        };
+    }
+    pub async fn veto(&self, pane: &str) {
+        let mut state = self.state.lock().await;
+        let p = state.pane(pane);
+        p.veto = true;
+        p.epoch += 1;
+        p.pending.clear();
+        p.retries.clear();
+        p.running = 0;
+        p.decisions.clear();
+        p.evaluating = None;
+    }
+    pub async fn api(&self, path: &str, b: &Value) -> Result<Value> {
+        match path {
+            "/api/gate/veto" => {
+                self.veto(s(b, "pane")).await;
+                Ok(json!({"ok":true}))
+            }
+            "/api/gate/status" | "/api/gate/log" | "/api/gate/config" => {
+                let mut state = self.state.lock().await;
+                if path.ends_with("/config") {
+                    configure(&mut state.config, b)
+                }
+                if yes(&b["reviews"]) {
+                    return Ok(json!(state
+                        .panes
+                        .iter()
+                        .filter(|(name, _)| !name.contains('/'))
+                        .filter_map(|(_, p)| p.review.as_ref())
+                        .collect::<Vec<_>>()));
+                }
+                Ok(state.status(b, path.ends_with("/log"), &self.dir))
+            }
+            "/api/gate" | "/api/gate/eval" => {
+                self.evaluate(b, path.ends_with("/eval"), false).await
+            }
+            _ => bail!("unknown gate endpoint"),
+        }
+    }
+    async fn record(&self, state: &mut State, mut event: Value) -> Result<()> {
+        event["id"] = json!(format!("{}-{}", now(), state.next));
+        state.next += 1;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(self.dir.join("gate-log.jsonl"))
+            .await?;
+        file.write_all(format!("{event}\n").as_bytes()).await?;
+        file.flush().await?;
+        state.events.push_front(event);
+        Ok(())
+    }
+}
+
+pub use decision::{decide, decision_wire, supports_images};
+pub use prompt::menu_options;
+
+impl Gate {
+    pub async fn desktop_allowed(&self, pane: &str) -> bool {
+        pane.is_empty()
+            || !self
+                .state
+                .lock()
+                .await
+                .panes
+                .get(pane)
+                .is_some_and(|p| p.veto)
+    }
+    pub async fn audit_desktop(&self, pane: &str, machine: &str, name: &str, verdict: &str) {
+        let mut state = self.state.lock().await;
+        let event = json!({"at":now(),"pane":pane,"session":state.active.get(pane).map(String::as_str).unwrap_or(""),"cwd":"","harness":"reflex","source":"prompt","verdict":verdict,"rawVerdict":verdict,"shadow":false,"away":away(&state.config),"command":format!("reflex cua --on {machine} {name}"),"reason":"Desktop control"});
+        if let Err(e) = self.record(&mut state, event).await {
+            eprintln!("desktop audit failed: {e}")
+        }
+    }
+}

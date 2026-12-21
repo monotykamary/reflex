@@ -26,7 +26,7 @@ Inspired by [One](https://getone.one), built with three deliberate principles:
 
 - **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **pi-fabric**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
 - **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to a System 1 decision model — [TypeSafe Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev), **Gemini Decision** (`gemini-decision-2`), **OpenAI Decisions** (`gpt-6-luna`), [SubQ Snap](https://docs.subq.ai/), OpenRouter, or Vercel via [jev-fabric](https://github.com/fabric-runtime/jev-fabric) — over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
-- **Formally proven core.** The daemon (`reflexd`) is written in TypeScript, compiled into a single native [Bun](https://bun.sh) binary, and its core safety rules are stated as laws and proven with [gdp-wired](https://github.com/monotykamary/gdp-wired).
+- **Rust daemon.** Cargo builds `reflexd` as a native binary. Its decision rules and safety laws use [gdp-wired](https://github.com/monotykamary/gdp-wired).
 
 ---
 
@@ -38,14 +38,14 @@ Grab the latest notarized DMG from [GitHub Releases](https://github.com/monotyka
 
 **Option 2 — Build from source**
 
-Requires an **Apple Silicon Mac on macOS 26+**, [Bun](https://bun.sh) 1.4+, and Xcode / Swift 6 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+Requires an **Apple Silicon Mac on macOS 26+**, Rust with Cargo, OpenSSL development libraries (`brew install openssl`), [Bun](https://bun.sh) 1.4+, and Xcode / Swift 6 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 
 ```sh
 scripts/build-app.sh          # builds reflexd, reflex-keys & Reflex.app → build/Reflex.app
 open build/Reflex.app
 ```
 
-The build also compiles the [React mobile client](frontend/README.md). For web-only development or standalone daemon tests, run `cd frontend && bun install --frozen-lockfile && bun run build` first.
+The build also compiles the [React mobile client](frontend/README.md). Run `cd frontend && bun install --frozen-lockfile && bun run build` for web-only development.
 
 On first launch, onboarding walks you through installing `herdr-core`, connecting a System 1 provider (optional), picking project roots, and setting up `⌥⌥` and the edge rail. Everything can be revisited anytime in **Settings → Setup**.
 
@@ -100,7 +100,7 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 
 Workflow conventions belong to the agent. Put standing safety constraints under a `## Permission Guard` heading in your global instructions to include them explicitly. The guard also extracts common prohibitions and limits outside that section. Missing transcripts cannot grant external authority. Ambiguous prompts, failed checks and incomplete commands go to you. **Harmless** also requires positive evidence that a command is routine.
 
-The audit log records the separate scores in basis points. To replay the fixed examples against a configured Gemini decision provider, run `REFLEX_LIVE_GATE_REPLAY=1 bun test tests/gate-replay.test.ts` in `daemon`. The replay submits example text for evaluation and never executes the commands.
+The audit log records the separate scores in basis points.
 
 - Both modes support native hooks for **Claude Code**, **agy**, **pi** / **pi-fabric**, **opencode**, and **Codex**. The TUI watcher handles fallback prompts.
 - For Codex, check `/hooks` for the trusted Reflex `PermissionRequest` entry. Current Codex uses `hooks = true` under `[features]`. Reflex profile launches use `--no-daemon` on supported local Codex TUIs so hooks inherit the correct terminal ID. The Codex badge shows the latest recorded decision source when available. Restart the TUI to pick up launcher changes.
@@ -146,22 +146,9 @@ Keep work and personal subscriptions cleanly separated as named profiles (`claud
   <img src="docs/assets/architecture.svg" alt="Reflex architecture: Swift app and mobile web UI over reflexd pure proven core and backend adapters" width="100%" />
 </p>
 
-Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `feed-policy.ts`, `size-policy.ts`, `voxl-policy.ts`) import **no IO**. Every state transition passes through one actor (`core.step(State, Msg) → (State, dispatches)`), and core safety invariants are checked in `daemon/laws/` with `gdp-wired` (`cd daemon && bun run laws` → `ALL LAWS PROVEN`):
+The daemon links the Rust decisions in `daemon/policies`. Service-specific gdp-wired rules live alongside the code that uses them under `daemon/native/src`. The workflow compiler calls the shared admission rule through a generated [Wasm bridge](daemon/policies/README.md).
 
-<details>
-<summary><strong>Proven invariants (gdp-wired)</strong></summary>
-
-- **Scheduling (`core.ts`)**: `fired_are_ripe`, `kept_are_unripe`, `fire_partitions`, `cancel_removes`, `tick_runs_ripe`, `tick_keeps_unripe`, `enqueue_runs_nothing`, `answer_runs_nothing` — scheduled dispatches run once when due, never after cancellation, and only the clock fires them.
-- **Inbox (`core.ts`)**: `new_blocked_agent_asks`, `finished_turn_reports`, `answered_question_clears`.
-- **Routing safety (`route.ts`, `folders.ts`)**: `unsure_target_never_acts`, `unsure_folder_never_acts`, `unsure_resume_changes_nothing`, `live_session_beats_resume`, `rank_is_bounded` — when the decision model is unsure Reflex always asks; old sessions never supersede a live fit; candidate lists stay bounded.
-- **Shared board & Feed (`feed-policy.ts`)**: no self-delivery, strict passive de-duplication & explicit-post superseding, bounded per-agent queues, zero-interrupt nudging (never interrupts working agents, bounded nudges per turn), and media path allowlisting.
-- **Multi-viewer terminal size ownership (`size-policy.ts`)**: read-only repaints and sub-cell layout jitter never steal size ownership from an active viewer.
-- **Desktop sidecar & reverse-proxy access (`voxl-policy.ts`)**: enforces auth, same-origin CSRF, valid machine IDs, per-launch secrets, loopback upstreams, and bounded crash backoff.
-- **Single-holder OAuth leases (`keys/`)**: prevents concurrent refresh-token collisions across machines.
-
-*Trust boundary*: the laws cover `reflexd`'s pure policy and `reflex-keys`; `herdr-core`, System 1 decision model providers, harnesses, Bun, and the IO shell (`main.ts`) are runtime assumptions verified by integration tests.
-
-</details>
+Run `cd daemon && ./build.sh check` to check the laws and run the service tests. The laws cover modeled decisions such as dispatch deadlines, permission visibility, session ownership, terminal resizing and desktop admission. The socket and HTTP tests exercise the integration with these decisions. External programs, model providers, terminal parsing and OS behavior remain outside the proofs.
 
 ---
 
@@ -192,7 +179,7 @@ Pure decision modules (`core.ts`, `route.ts`, `folders.ts`, `feed-policy.ts`, `s
 <summary><strong>Testing</strong></summary>
 
 ```sh
-cd daemon && bun run check        # TypeScript typecheck + gdp-wired laws + all unit/integration tests
+cd daemon && ./build.sh check     # Rust policy proofs, service tests and socket integration tests
 ```
 
 Additional targeted harnesses in `scripts/`:
@@ -267,8 +254,8 @@ Remote paths use `<machine>:<path>` (e.g. `studio:/Users/you/VCS/app`). `profile
 <details>
 <summary><strong>Development Notes</strong></summary>
 
-- Pure logic (`model`, `core`, `route`, `folders`, `past`, `js`, `http`, `str`, `feed-policy`, `size-policy`, `voxl-policy` in `daemon/src/`) performs zero IO; IO lives in `main.ts`, `feed-runtime.ts`, `hc.ts`, `herdr.ts`, `term.ts`, `term-ws.ts`, `voxl.ts`, `link.ts`, and `host.ts`.
-- `cd daemon && bun run build:linux` builds a standalone `linux-x64` `reflexd` binary.
+- `daemon/native/src/main.rs` owns the HTTP and WebSocket server. The [shared policy crate](daemon/policies/README.md) also provides the workflow compiler bridge.
+- On an x86-64 Linux host, `cd daemon && ./build.sh linux` builds `build/reflexd-linux-x64`. Cross-builds require the Rust target and a Linux linker.
 - `docs/design.md` documents the **Meniscus** visual language and motion tokens (`app/Sources/Reflex/Design.swift`).
 - Dev hooks (`REFLEX_SHOW=bar|inbox|rail|agents|settings|onboarding|pairing|…`) open any surface directly at launch for screenshots and testing.
 
@@ -278,4 +265,4 @@ Remote paths use `<machine>:<path>` (e.g. `studio:/Users/you/VCS/app`). `profile
 
 ## License
 
-[MIT](LICENSE). The JSON reader in `daemon/src/js.ts` is a port of the strict-json reader, Apache-2.0 (see `daemon/vendor/strict-json`'s `LICENSE` and `PROVENANCE.md`).
+[MIT](LICENSE).

@@ -143,64 +143,15 @@ The QUIC outage fixture separates a reliable input and reply stream from disposa
 
 ## Check for rendering artifacts
 
-With daemon dependencies and Playwright Chromium and WebKit installed, run from the repository root.
-
-```sh
-export SUPERCOMPUTER_OUTPUT_DIR="${SUPERCOMPUTER_OUTPUT_DIR:-$(mktemp -d)}"
-(cd daemon && STRESS_FRAMES=2000 STRESS_TRACE="$SUPERCOMPUTER_OUTPUT_DIR/render.json" bun run tests/stress-stream.ts)
-uv run --with playwright --with pillow python scripts/test-stream-pixels.py
-BROWSER=webkit uv run --with playwright --with pillow python scripts/test-stream-pixels.py
-BROWSER=webkit uv run --with playwright python scripts/test-mobile-spin.py
-uv run --with playwright python scripts/test-mobile-link.py
-```
-
-The seeded test splits synthetic PTY output into 1–29 byte pieces and checks projected frames against an independently fed xterm at four sizes. It forces a display tick per frame and periodic full resyncs. The browser test samples the first 40 frames per size using Chromium DOM, software WebGL and WebKit DOM. It also verifies the selected text of a URL spanning multiple rows and saves differing screenshots in the output directory. These tests check rendering fidelity. The raw counts exclude compression and packet headers. The `inputWire` and `patchWire` estimates include the nine-byte header and the production gzip policy, assuming one packet per nonempty frame. This forced-paint test intentionally bypasses Auto pacing and cost-based fallback. On the 8,000-frame mixed workload, the estimated projected total dropped from 2,242,766 to 1,988,335 bytes. Original packets totaled 1,159,435 bytes. Plain and styled rows can send changed spans, including wide glyphs. Detached continuation cells still use whole-row reconstruction. Long runs of spaces and block characters use REP.
-
-The mobile link test runs a loopback Bun WebSocket server with a synthetic terminal, delayed acknowledgments, 800 ms pauses and two abrupt TCP disconnects. It verifies that Chromium and WebKit reconnect and paint the final session's text, colors and wide glyphs without stale rows.
+Run `cd daemon && ./build.sh check` for the native terminal delivery, size ownership and screen tests. The historical throughput, pixel and latency measurements in this document were taken with the Bun daemon. Its test harnesses and full law suite are available at revision `7907070`. They are not measurements of the Rust implementation.
 
 ### Physical phone verification
 
 Use a disposable pane on an iPhone over a trusted Reflex connection. In Safari, watch a changing numbered counter surrounded by styled text and a long URL. Move from Wi-Fi to cellular, background Safari, rotate the phone and foreground it again. Confirm the final counter agrees with the host, the wrapped URL copies intact, and taking control accepts input exactly once. Repeat in Bytes mode for comparison. Record iOS version, connectivity changes and the observed recovery time. Browser emulation cannot validate the radio handoff or device GPU.
 
-### Measuring frame encoding
-
-Run `bun run tests/bench-paint.ts` from `daemon` to time snapshot creation and delta encoding after parsing finishes. It measures the middle and 95th percentile of 200 frames after 20 warmups at each size. Both workloads change a counter on styled text. The dense workload also rewrites the background. Use the same worker for comparisons. The timing excludes xterm parsing, compression, network transfer and browser paint.
-
-Set `STRESS_SEED` to vary the randomized rendering workload. The original seed is 333857. To reproduce the split alternate-screen entry case use `STRESS_SEED=17`.
-
-## What the streaming laws cover
-
-Run `bun run laws` from `daemon`. The terminal streaming entries in `laws/stream.ts` check the following with gdp-wired.
-
-- The byte fallback requires a sufficient sample and both cost thresholds.
-- A side chain requires a bound socket and no outstanding primary dependencies. The side window pauses under pressure, while the first paint can start immediately.
-- A partial repair requires negotiation, pending side updates, complete row coverage and no wrapped lines.
-- The slow-link reserve requires a fresh update during interaction with exactly one outstanding primary paint. A recognized spinner tick cannot consume that slot.
-- A synchronized redraw records its first start time, ignores repeated starts and releases on end.
-- A raw write cannot use the direct path while an earlier parser callback is queued.
-- Scheduling respects visibility, readiness, pending changes, an existing timer and the six-frame window. An active viewer blocked on that window schedules recovery. While its recovery snapshot is outstanding, the scheduler arms neither a second probe nor a delta.
-
-The runner checks counterexamples for broken versions of these rules. It compares the production helpers with every Boolean combination for routing and scheduling, and with generated sequences for the timer. The proofs apply to the modeled decisions. Parser behavior, callback ordering and pixels still need the integration tests above.
-
-## Delayed delivery
-
-Run `bun run tests/stress-stall.ts` from `daemon` to exercise the five-second probe and 30-second disconnect with real timers.
-
-Run `bun run tests/stress-latency.ts` from `daemon`. This drives the production terminal session and xterm parser with 120 updates, independently delayed data and acknowledgments, and a 400 ms stall on the eighth packet. It checks ordering, base IDs, the six-packet projection limit and convergence to the last counter. The synthetic link preserves TCP ordering. It does not model congestion control, cellular handoffs or physical display latency.
-
-One run measured the following total bytes for terminal packets, including the nine-byte protocol header and negotiated gzip. WebSocket, TLS, control and ACK traffic are excluded. Auto coalesces intermediate frames under pressure, so these numbers reflect both frame pacing and encoding.
-
-| Simulated RTT | Sparse Auto | Sparse Bytes | Redraw Auto | Redraw Bytes |
-| --- | ---: | ---: | ---: | ---: |
-| 80 ms | 2,615 | 4,485 | 2,804 | 23,737 |
-| 250 ms | 1,247 | 4,485 | 1,328 | 23,737 |
-| 500 ms | 864 | 4,485 | 915 | 23,737 |
-
-In this run Auto delivered the last update 76–311 ms after it was produced, compared with 57–266 ms for Bytes. The workload changes a counter on a stable background. Applications that already emit compact styled updates can favor Bytes.
-
 ## Field regression checks
 
-Run the browser fixture with Bun dependencies installed in `daemon` and Playwright Chromium installed. It launches a disposable loopback daemon fixture, generates an ephemeral certificate and pins it in the test browser only. It checks primary input and recovery without a browser WebSocket, a real HTTP/3 datagram, a large stream, a deliberately discarded received datagram, relay termination and a reconnect with UDP unavailable.
+Run the browser fixture with Cargo installed and Playwright Chromium installed. It launches a disposable loopback daemon fixture, generates an ephemeral certificate and pins it in the test browser only. It checks primary input and recovery without a browser WebSocket, a real HTTP/3 datagram, a large stream, a deliberately discarded received datagram, relay termination and a reconnect with UDP unavailable.
 
 ```sh
 uv run --with playwright --with aioquic==1.3.0 --with websockets==15.0.1 python scripts/test-quic-link.py

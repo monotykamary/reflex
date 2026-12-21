@@ -1,6 +1,4 @@
-// macOS fixture. Real HTTP and AVFoundation, with a local stand-in for the peer.
-import {MediaStreams} from '../daemon/src/media-stream.ts'
-import * as Js from '../daemon/src/js.ts'
+// macOS fixture. Real HTTP and AVFoundation, through the Rust daemon.
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {mkdtempSync, rmSync, truncateSync, openSync, closeSync, writeSync} from 'node:fs'
@@ -33,26 +31,35 @@ try {
   const fd = openSync(wav, 'r+')
   writeSync(fd, tone, 0, tone.length, 44 + Math.floor(length * 0.85 / 4) * 4)
   closeSync(fd)
-  const streams = new MediaStreams(async (_, method, params) => {
-    assert.equal(method, 'machine.exec')
-    const p = Bun.spawnSync(['sh', '-c', JSON.parse(params).line])
-    return Js.read(JSON.stringify({code: p.exitCode, stdout: p.stdout.toString('base64')}))
+  const mp4 = join(temp, 'clip.mp4')
+  await Bun.write(mp4, Bun.file('site/assets/doomscroll.mp4'))
+  const daemon = Bun.spawn([process.env.REFLEX_TEST_BIN || 'build/reflexd'], {
+    env: {PATH: '/usr/bin:/bin', HOME: temp, REFLEX_PORT: '0', REFLEX_TOKEN: 'fixture',
+      REFLEX_DATA: temp, REFLEX_CORE_SOCKET: join(temp, 'missing'), REFLEX_SCAN: '/usr/bin/false'},
+    stdout: 'pipe', stderr: 'inherit'
   })
-  const ranges: string[] = []
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 120, fetch(req) {
-    if (req.headers.get('authorization') !== 'Bearer fixture') return new Response(null, {status: 401})
-    const video = new URL(req.url).pathname === '/mp4'
-    if (req.method !== 'HEAD') ranges.push(req.headers.get('range') || '')
-    return streams.serve(req, '', 'fixture', video ? 'site/assets/doomscroll.mp4' : wav, video ? 'video/mp4' : 'audio/wav')
-  }})
   try {
-    const proc = Bun.spawn([bin, server.url.href, 'wav', 'mp4'], {stdout: 'inherit', stderr: 'inherit'})
-    assert.equal(await proc.exited, 0)
-    assert(ranges.length > 1)
-    assert(ranges.every(range => {
-      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
-      return match && Number(match[2]) - Number(match[1]) < 512 * 1024
-    }))
-    console.log('PASS bounded authenticated requests', ranges.length)
-  } finally { server.stop(true) }
+    const {value} = await daemon.stdout.getReader().read()
+    const url = JSON.parse(new TextDecoder().decode(value).split('\n')[0]).ready.url
+    const ranges: string[] = []
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 120, async fetch(req) {
+      if (req.headers.get('authorization') !== 'Bearer fixture') return new Response(null, {status: 401})
+      const video = new URL(req.url).pathname === '/mp4'
+      if (req.method !== 'HEAD') ranges.push(req.headers.get('range') || '')
+      const path = video ? mp4 : wav
+      const headers = new Headers({authorization: 'Bearer fixture'})
+      if (req.headers.has('range')) headers.set('range', req.headers.get('range')!)
+      return fetch(url + '/api/media?path=' + encodeURIComponent(path), {method: req.method, headers})
+    }})
+    try {
+      const proc = Bun.spawn([bin, server.url.href, 'wav', 'mp4'], {stdout: 'inherit', stderr: 'inherit'})
+      assert.equal(await proc.exited, 0)
+      assert(ranges.length > 1)
+      assert(ranges.every(range => {
+        const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+        return match && Number(match[2]) - Number(match[1]) < 512 * 1024
+      }))
+      console.log('PASS bounded authenticated requests', ranges.length)
+    } finally { server.stop(true) }
+  } finally { daemon.kill(); await daemon.exited }
 } finally { rmSync(temp, {recursive: true, force: true}) }

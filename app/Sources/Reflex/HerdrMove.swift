@@ -45,7 +45,7 @@ final class HerdrMove: ObservableObject {
         case notHere
     }
 
-    /// Agents Reflex can resume by id on the same machine (matches daemon/src/route.ts's resumeArgs).
+    /// Agents Reflex can resume by id on the same machine (matches daemon/native/src/terminal.rs's resumeArgs).
     static let resumableKinds: Set = ["claude", "pi", "pi-fabric", "codex", "agy", "opencode", "amp"]
     /// Agents whose conversation files scripts/reflex.sh's session() can copy to another machine.
     static let crossMachineKinds: Set = ["claude", "pi", "pi-fabric", "codex"]

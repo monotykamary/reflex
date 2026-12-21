@@ -56,7 +56,7 @@
     <ul>
       <li>While away, <strong>only</strong> genuinely catastrophic or hard-never commands are automatically rejected (capped at 2 rejections per turn and deduplicated by command hash to prevent loops).</li>
       <li>Uncertain non-catastrophic actions and open design questions never auto-defer or guess — they park cleanly in your inbox and rail as <code>ask</code> until you return.</li>
-      <li>All 15 gate decision laws, 4 pane anti-thrash laws, 7 UI anti-flash mask laws, and 5 retention decay laws are formally proven in <code>daemon/laws/gate.ts</code> with <code>gdp-wired</code>.</li>
+      <li>Permission decisions and their laws live in <code>daemon/policies/src/lib.rs</code> with <code>gdp-wired</code>.</li>
     </ul>
 
     <h2 id="hooks">4. Installing harness hooks</h2>

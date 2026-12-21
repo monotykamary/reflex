@@ -2,6 +2,7 @@
 # Offline. No Amp accounts or credentials, no network.
 set -eu
 cd "$(dirname "$0")/.."
+export REFLEX_TEST_BIN="$(sh scripts/terminal-adapter.sh)"
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export HOME="$d" XDG_CONFIG_HOME="$d/.config" PATH="$d/.local/bin:$PATH"
@@ -47,10 +48,9 @@ bun - <<'JS'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync} from 'node:fs'
 import register from './integrations/amp/reflex.ts'
-import {argv,profiled} from './daemon/src/hc.ts'
 const home = process.env.HOME
 const msg = 'a "$HOME"\nb'
-const launch = profiled('amp','',argv('amp',['threads','continue','T-123'],msg))
+const launch = JSON.parse(Bun.spawnSync([process.env.REFLEX_TEST_BIN, 'amp', msg]).stdout.toString())
 const r = Bun.spawnSync(launch,{env:{...process.env,PATH:home+'/.local/bin:/usr/bin:/bin'}})
 assert.equal(r.stdout.toString(),'threads\ncontinue\nT-123\n'+msg)
 const events = {}

@@ -638,7 +638,7 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Mirrors daemon/src/hc.ts: finished, or back at a plain shell with no
+    /// Mirrors daemon/native/src/terminal.rs: finished, or back at a plain shell with no
     /// OSC 7501 app reported.
     private static let shells: Set<String> = ["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "nu", "login"]
     private static func isEndedOrShell(_ t: [String: Any]) -> Bool {

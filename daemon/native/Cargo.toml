@@ -1,0 +1,37 @@
+[package]
+name = "reflexd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+reflex-policies = { path = "../policies" }
+tokio = {version = "1", features = ["full"]}
+tokio-util = {version = "0.7", features = ["io"]}
+axum = {version = "0.8", features = ["ws","query"]}
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+futures-util = "0.3"
+subtle = "2"
+rand = "0.9"
+url = "2"
+libc = "0.2"
+regex = "1"
+mime_guess = "2"
+anyhow = "1"
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+flate2 = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio-tungstenite = "0.28"
+reqwest = { version = "0.12", default-features = false, features = ["json","stream","rustls-tls"] }
+sha2 = "0.10"
+hostname = "0.4"
+chrono = {version="0.4",default-features=false,features=["std"]}
+vt100 = "0.16"
+web-push = { version = "0.11", default-features = false }
+p256 = "0.13"
+[dev-dependencies]
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+tempfile = "3"

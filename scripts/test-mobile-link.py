@@ -5,9 +5,10 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
+adapter = subprocess.check_output(['sh','scripts/terminal-adapter.sh'],cwd=root,text=True).strip()
 with sync_playwright() as p:
     for engine in [p.chromium, p.webkit]:
-        server = subprocess.Popen(['bun', 'run', 'tests/mobile-link.ts'], cwd=root / 'daemon',
+        server = subprocess.Popen([adapter, 'mobile'], cwd=root / 'daemon',
                                   stdout=subprocess.PIPE, text=True)
         try:
             url = server.stdout.readline().strip()

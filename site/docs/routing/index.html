@@ -86,7 +86,7 @@
 
     <h2 id="memory-and-laws">4. Routing memory &amp; proven safety laws</h2>
     <p>Reflex keeps a local memory on your Mac (<code>memory.json</code>) of where recent requests went (so <em>“also add tests for that”</em> lands in the same session) and where you overrode Jev. Inspect or forget entries anytime in <strong>Settings → Routing</strong>.</p>
-    <p>The routing policy in <code>daemon/laws/routing.ts</code> is formally proven and kernel-checked with <code>gdp-wired</code>:</p>
+    <p>The routing policy in <code>daemon/native/src/routing.rs</code> includes safety laws checked with <code>gdp-wired</code>:</p>
     <ul>
       <li><strong>Unsure never acts:</strong> Below the 60% confidence threshold, Reflex never sends on its own — it highlights Jev’s guess for you to confirm or override.</li>
       <li><strong>Live session beats resume:</strong> Reflex never resurrects an old transcript over a fitting live session.</li>

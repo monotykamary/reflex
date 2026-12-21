@@ -303,7 +303,7 @@
         <div class="gate-list">
           <div class="gate-row">
             <div>
-              <div class="gate-cmd">bun test daemon/tests/gate.test.ts</div>
+              <div class="gate-cmd">cargo test --manifest-path daemon/native/Cargo.toml --test gate</div>
               <div class="gate-meta">claude · reflex · matches user intent · 410 ms</div>
             </div>
             <span class="pill green">Approved</span>
@@ -549,7 +549,7 @@
   <div class="wrap">
     <div class="kicker fade">Under the hood</div>
     <h2 class="rise">A System 1 model, backed by formal proofs.</h2>
-    <p class="sub fade">The routing and policy daemon (<code>reflexd</code>) is a single native TypeScript/Bun binary. It asks a System 1 model (<a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">TypeSafe Jev</a>, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel via <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a>) typed questions over deterministic candidates, with every core safety rule proven using <a class="u" href="https://github.com/monotykamary/gdp-wired">gdp-wired</a>.</p>
+    <p class="sub fade">The routing and policy daemon (<code>reflexd</code>) is a single native Rust binary. It asks a System 1 model (<a class="u" href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">TypeSafe Jev</a>, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel via <a class="u" href="https://github.com/fabric-runtime/jev-fabric">jev-fabric</a>) typed questions over deterministic candidates, with every core safety rule proven using <a class="u" href="https://github.com/monotykamary/gdp-wired">gdp-wired</a>.</p>
 
     <div class="steps">
       <div class="step fade">
