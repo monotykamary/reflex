@@ -261,6 +261,10 @@ async fn publish(app: Shared) {
             _=tokio::time::sleep_until((last+Duration::from_secs(3)).into())=>{},
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
+        if app.alert_snapshots.receiver_count() > 0 {
+            let ids = snapshot(&app, true).await.to_string();
+            app.alert_snapshots.send_replace(ids);
+        }
         if app.snapshots.receiver_count() == 0 {
             last = Instant::now();
             prior = Value::Null;
@@ -277,38 +281,27 @@ async fn publish(app: Shared) {
     }
 }
 pub async fn stream(app: Shared, alerts: bool, mut ws: WebSocket) {
-    if !alerts {
-        let mut updates = app.snapshots.subscribe();
-        // Never replay a cached snapshot from before the last disconnect.
-        let initial = snapshot(&app, false).await;
-        if ws
-            .send(Message::Text(initial.to_string().into()))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        loop {
-            tokio::select! {
-                result=updates.changed()=>{
-                    if result.is_err(){return}
-                    let data=updates.borrow_and_update().clone();
-                    if ws.send(Message::Text(data.into())).await.is_err(){return}
-                }
-                msg=ws.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)|Message::Text(_)))){return}
-            }
-        }
+    let mut updates = if alerts {
+        app.alert_snapshots.subscribe()
+    } else {
+        app.snapshots.subscribe()
+    };
+    // Subscribe before reading so changes during the initial send aren't lost.
+    let mut initial = snapshot(&app, alerts).await.to_string();
+    if ws
+        .send(Message::Text(initial.clone().into()))
+        .await
+        .is_err()
+    {
+        return;
     }
-    let mut prior = Value::Null;
-    let mut interval = tokio::time::interval(Duration::from_millis(200));
     loop {
         tokio::select! {
-            _=interval.tick()=>{
-                let next=snapshot(&app,true).await;
-                if prior!=next {
-                    if ws.send(Message::Text(next.to_string().into())).await.is_err(){return}
-                    prior=next;
-                }
+            result=updates.changed()=>{
+                if result.is_err(){return}
+                let data=updates.borrow_and_update().clone();
+                if alerts {if initial==data {continue} initial=data.clone();}
+                if ws.send(Message::Text(data.into())).await.is_err(){return}
             }
             msg=ws.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)|Message::Text(_)))){return}
         }
@@ -386,6 +379,9 @@ pub fn start(app: Shared) {
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
         });
+        // A restored shell can briefly look stopped before the process and
+        // its labels reappear. Reconcile promptly while Core reconnects.
+        let mut settling = Instant::now();
         loop {
             let fast;
             match terminal::agents_with_children(&a.cfg.core).await {
@@ -403,6 +399,9 @@ pub fn start(app: Shared) {
                     a.state.lock().await.online = false
                 }
             }
+            if !connected.load(std::sync::atomic::Ordering::Relaxed) {
+                settling = Instant::now();
+            }
             changed.notify_one();
             let ids = snapshot(&a, true).await;
             a.alerts
@@ -411,7 +410,7 @@ pub fn start(app: Shared) {
             tokio::select! {
                 _ = a.feed.changed.notified() => {},
                 _ = wake.notified() => {tokio::time::sleep(Duration::from_millis(100)).await;},
-                _ = tokio::time::sleep(if fast || !connected.load(std::sync::atomic::Ordering::Relaxed) {Duration::from_millis(450)}else{Duration::from_secs(5)}) => {},
+                _ = tokio::time::sleep(if fast || settling.elapsed()<Duration::from_secs(4) {Duration::from_millis(450)}else{Duration::from_secs(5)}) => {},
             }
         }
     });

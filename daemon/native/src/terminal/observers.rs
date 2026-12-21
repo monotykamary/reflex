@@ -14,6 +14,7 @@ const QUEUE: usize = 32;
 pub(super) const REATTACH: u8 = 255;
 #[derive(Default)]
 struct Group {
+    closed: Arc<tokio::sync::Notify>,
     prefix: Option<Vec<u8>>,
     viewers: Vec<mpsc::Sender<Frame>>,
 }
@@ -76,7 +77,8 @@ impl Group {
 pub(super) fn subscribe(core: &str, pane: &str, cols: u16, rows: u16) -> Channel {
     let key = (core.to_string(), pane.to_string(), cols, rows);
     let (tx, rx) = mpsc::channel(QUEUE);
-    let channel = Channel {
+    let mut channel = Channel {
+        on_close: None,
         writer: None,
         id: 1,
         rx,
@@ -85,11 +87,16 @@ pub(super) fn subscribe(core: &str, pane: &str, cols: u16, rows: u16) -> Channel
     let mut groups = GROUPS.lock().unwrap();
     groups.retain(|_, g| g.strong_count() > 0);
     if let Some(group) = groups.get(&key).and_then(Weak::upgrade) {
-        if group.lock().unwrap().join(tx.clone()) {
+        let mut state = group.lock().unwrap();
+        if state.join(tx.clone()) {
+            channel.on_close = Some(state.closed.clone());
             return channel;
         }
     }
+    let closed = Arc::new(tokio::sync::Notify::new());
+    channel.on_close = Some(closed.clone());
     let group = Arc::new(Mutex::new(Group {
+        closed,
         prefix: Some(vec![]),
         viewers: vec![tx],
     }));
@@ -108,7 +115,7 @@ async fn drive((core, pane, cols, rows): Key, group: &Mutex<Group>) -> Result<()
         Channel::attach(&core, &pane, cols, rows, false),
     )
     .await??;
-    let mut reap = tokio::time::interval(Duration::from_millis(500));
+    let closed = group.lock().unwrap().closed.clone();
     loop {
         tokio::select! {
             frame=source.rx.recv()=>{
@@ -120,9 +127,11 @@ async fn drive((core, pane, cols, rows): Key, group: &Mutex<Group>) -> Result<()
                 group.lock().unwrap().publish(&frame.bytes);
                 source.write(1,&n.to_le_bytes()).await?;
             }
-            _=reap.tick()=>group.lock().unwrap().viewers.retain(|tx|!tx.is_closed()),
+            _=closed.notified()=>group.lock().unwrap().viewers.retain(|tx|!tx.is_closed()),
         }
-        if group.lock().unwrap().viewers.is_empty() {
+        let mut state = group.lock().unwrap();
+        if state.viewers.is_empty() {
+            state.prefix = None;
             break;
         }
     }

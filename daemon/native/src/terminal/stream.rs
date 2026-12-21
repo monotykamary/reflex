@@ -118,9 +118,14 @@ pub(crate) struct Channel {
     id: u32,
     pub(crate) rx: mpsc::Receiver<Frame>,
     reader: Option<tokio::task::JoinHandle<()>>,
+    on_close: Option<Arc<tokio::sync::Notify>>,
 }
 impl Drop for Channel {
     fn drop(&mut self) {
+        if let Some(wake) = &self.on_close {
+            self.rx.close();
+            wake.notify_one();
+        }
         if let Some(reader) = &self.reader {
             reader.abort()
         }
@@ -177,6 +182,7 @@ impl Channel {
             id,
             rx,
             reader: Some(reader),
+            on_close: None,
         })
     }
     pub(crate) async fn write(&mut self, kind: u8, bytes: &[u8]) -> Result<()> {

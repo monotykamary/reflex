@@ -238,7 +238,16 @@ def main():
 
         until("Pi running in its marked shell", lambda: running_pi(back["pane"]))
         cycle()
-        lost = until("recovery or a stopped shell", lambda: stopped() or running_pi(back["pane"]), timeout=30)
+        # A restored shell can appear before it launches Pi. Wait for a
+        # stable shell before treating it as a lost foreground process.
+        def recovered_or_stopped():
+            if running_pi(back["pane"]):
+                return True
+            if not stopped():
+                return None
+            time.sleep(1)
+            return running_pi(back["pane"]) or stopped()
+        lost = until("recovery or a stopped shell", recovered_or_stopped, timeout=30)
         if lost is True:
             print("ok   the core recovered Pi in its kept terminal")
             # Exercise loss too. On this restart the real login wrapper can
@@ -248,7 +257,7 @@ def main():
             lost = until("it listed as stopped", stopped, timeout=30)
             shell_only.unlink()
         assert lost["kind"] == "pi" and lost["session"] == new["session"] and lost["why"] == "restart", lost
-        # The state is the last poll's (each 0.7 s): it drops out there too.
+        # The event-driven registry must also drop the lost process.
         until("it out of the live agents", lambda: all(a["pane"] != back["pane"] for a in api(port, "/api/state")["agents"]), timeout=10)
         print(f"ok   the core lost it: {lost['pane']} stopped ({lost['why']}), session {lost['session']}")
 
