@@ -1,6 +1,39 @@
 use super::*;
 use reflex_policies::{Ownership, OwnershipInput};
 
+// Resolve the evidence before handing the existing ownership rule the
+// right to launch. A missing identity is not proof the author exited.
+gdp_fun! {
+    pub fn ResumeEvidence {
+        inputs { connected:Bool, matched:Bool, unidentified:Bool, starting:Bool }
+        returns {
+            reuse:bool = connected && matched,
+            vacant:bool = connected && !matched && !unidentified && !starting,
+            wait:bool = !connected || (!matched && (unidentified || starting))
+        }
+        law unknown("an unidentified writer never permits launch") { unidentified => !out.vacant }
+        law live("reuse a known connected writer") { (connected && matched) => (out.reuse && !out.vacant) }
+        law concurrent("an in-flight start holds the slot") { starting => !out.vacant }
+        law down("a disconnected snapshot cannot authorize any action") { !connected => (out.wait && !out.vacant && !out.reuse) }
+        law exclusive("exactly one outcome") {
+            (out.wait || out.reuse || out.vacant) && !(out.wait && out.reuse) &&
+            !(out.wait && out.vacant) && !(out.reuse && out.vacant)
+        }
+        law progress("confirmed vacancy permits a claim") {
+            (connected && !matched && !unidentified && !starting) => out.vacant
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct AwaitOwner;
+impl std::fmt::Display for AwaitOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("session owner unconfirmed; waiting for a fresh terminal list")
+    }
+}
+impl std::error::Error for AwaitOwner {}
+
 impl State {
     pub(super) fn resume_budget(&self, id: &str) -> bool {
         self.launches.get(id).is_none_or(|ts| {
@@ -32,9 +65,6 @@ impl Feed {
         } else {
             raw.split_once(':').unwrap_or(("", raw))
         };
-        if !host.is_empty() && crate::terminal::use_legacy(&self.core, host).await {
-            return crate::terminal::api(&self.core, "/api/resume", q).await;
-        }
         let target = json!({"authorSession":q["session"],"authorProfile":profile,"authorKind":kind,"cwd":cwd,"machine":host});
         let (pane, resumed) = self.obtain(&target, q, "").await?;
         if !resumed && !s(q, "text").is_empty() {
@@ -81,6 +111,35 @@ impl Feed {
         };
         self.obtain(p,&json!({"kind":p["authorKind"],"cwd":path,"session":p["authorSession"],"profile":p["authorProfile"],"text":prompt}),budget).await
     }
+    fn resume_owner(
+        agents: &[Value],
+        p: &Value,
+        connected: bool,
+        starting: bool,
+    ) -> Result<String> {
+        let target = State::target_in(agents, p);
+        let unidentified = agents.iter().any(|a| {
+            if machine(s(a, "pane")) != s(p, "machine") || !s(a, "session").is_empty() {
+                return false;
+            }
+            (!s(p, "authorPane").is_empty() && a["pane"] == p["authorPane"])
+                || (a["kind"] == "claude"
+                    && p["authorKind"] == "claude"
+                    && a["cwd"] == p["cwd"]
+                    && s(a, "profile") == s(p, "authorProfile"))
+        });
+        let evidence = ResumeEvidence::run(&ResumeEvidenceInput {
+            connected,
+            matched: !target.is_empty(),
+            unidentified,
+            starting,
+        });
+        if evidence.reuse {
+            return Ok(target);
+        }
+        ensure!(evidence.vacant, AwaitOwner);
+        Ok(String::new())
+    }
     async fn obtain(&self, p: &Value, request: &Value, budget: &str) -> Result<(String, bool)> {
         let session = s(p, "authorSession");
         let host = s(p, "machine");
@@ -122,22 +181,23 @@ impl Feed {
             // after waking, before giving this owner permission to launch.
             let addr = s(p, "authorPane");
             crate::terminal::wake(&self.core, host, (!addr.is_empty()).then_some(addr)).await;
-            let (agents, _) = crate::terminal::agents_with_children(&self.core).await?;
-            let target = State::target_in(&agents, p);
-            if !target.is_empty() {
-                return Ok((target, false));
-            }
         }
-        let connected = host.is_empty()
-            || rpc(&self.core, "machine.list", json!({}))
-                .await
-                .is_ok_and(|r| {
-                    list(&r, "machines")
-                        .iter()
-                        .any(|m| m["name"] == host && m["state"] == "connected")
-                });
+        // Background replies also need a fresh lookup. Remote Claude panes
+        // can be live before their owning Mac has published a session label.
+        let (agents, connected) = crate::terminal::session_snapshot(&self.core, host)
+            .await
+            .map_err(|_| AwaitOwner)?;
         let mut st = self.state.lock().await;
-        let live = st.target(p);
+        // A poll may have found the owner while this lookup was in flight.
+        let observed = st.target(p);
+        if !observed.is_empty() {
+            return Ok((observed, false));
+        }
+        let starting = st
+            .resumed
+            .get(&key)
+            .is_some_and(|(_, until)| *until > now());
+        let live = Self::resume_owner(&agents, p, connected, starting)?;
         let decide = Ownership::run(&OwnershipInput {
             request: false,
             live: !live.is_empty(),
@@ -290,6 +350,67 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resume_evidence_laws() {
+        let v =
+            gdp_wired::prelude::prove_decision(&ResumeEvidence::machine(), &ResumeEvidence::laws());
+        assert!(v.proven && v.checked, "{v:?}");
+    }
+    #[test]
+    fn reply_never_relaunches_an_unidentified_live_author() -> Result<()> {
+        let post = json!({"authorPane":"air/t1","machine":"air","authorKind":"claude","authorProfile":"tom","authorSession":"abc"});
+        let mut live = json!({"pane":"air/t1","kind":"claude","profile":"tom","session":""});
+        assert!(Feed::resume_owner(&[live.clone()], &post, true, false).is_err());
+        live["session"] = json!("abc");
+        assert_eq!(Feed::resume_owner(&[live], &post, true, false)?, "air/t1");
+        assert!(Feed::resume_owner(&[], &post, true, false)?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn remote_reply_waits_for_identity_then_uses_original_pane() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("fake.sock");
+        let core = UnixListener::bind(&path)?;
+        let f = Feed::new(dir.path(), path.to_str().unwrap()).await?;
+        let task = tokio::spawn(async move {
+            let (mut conn, _) = core.accept().await.unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut conn)
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&line).unwrap()["method"],
+                "terminal.list"
+            );
+            let resp = json!({"result":{"machines":[{"name":"air","state":"connected"}],
+                "terminals":[{"address":"air/t1","state":"live","status":{"app":"claude-code","state":"done"},
+                "labels":{"reflex.kind":"claude","reflex.profile":"tom"}}]}});
+            conn.write_all(format!("{resp}\n").as_bytes())
+                .await
+                .unwrap();
+        });
+        let post = json!({"authorPane":"air/t1","machine":"air","authorKind":"claude","authorProfile":"tom","authorSession":"abc","cwd":"/tmp","id":"p","replies":[{"id":"r"}]});
+        let reply = json!({"author":"t2","id":"r"});
+        f.state.lock().await.data["posts"] = json!([post]);
+        let result = f.deliver("p", &reply, &post, "hello").await?;
+        task.await?;
+        assert_eq!(result, ("air/t1".to_owned(), false, false));
+        let mut st = f.state.lock().await;
+        assert!(st.resumed.is_empty());
+        assert_eq!(st.data["posts"][0]["replies"][0]["queued"], true);
+        st.data["outbox"]["p/r/air/t1"]["retryAt"] = json!(0);
+        assert!(f.collect_pending(&mut st).is_empty());
+        st.agents = vec![
+            json!({"pane":"air/t1","session":"abc","kind":"claude","profile":"tom","status":"done"}),
+        ];
+        let pending = f.collect_pending(&mut st);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].2, "air/t1");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn feed_and_ui_share_a_single_launch() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -297,6 +418,20 @@ mod tests {
         let core = UnixListener::bind(&path)?;
         let f = Feed::new(dir.path(), path.to_str().unwrap()).await?;
         let task = tokio::spawn(async move {
+            let (mut snapshot, _) = core.accept().await.unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut snapshot)
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&line).unwrap()["method"],
+                "terminal.list"
+            );
+            snapshot
+                .write_all(b"{\"result\":{\"terminals\":[]}}\n")
+                .await
+                .unwrap();
             let (mut conn, _) = core.accept().await.unwrap();
             let mut line = String::new();
             BufReader::new(&mut conn)

@@ -294,6 +294,30 @@ async fn mark_shell(core: &str, t: &Value) {
         .await;
     }
 }
+/// Recheck ownership on the selected backend without collecting screens.
+pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Value>, bool)> {
+    if use_legacy(core, host).await {
+        return Ok((fallback::agents(host).await?, true));
+    }
+    let snapshot = rpc(core, "terminal.list", json!({"all":true})).await?;
+    let terminals = snapshot["terminals"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing terminal list"))?;
+    // Connectivity and ownership must describe the same instant. A later
+    // machine.list could see a reconnect after an incomplete terminal.list.
+    let connected = host.is_empty()
+        || snapshot["machines"].as_array().is_some_and(|ms| {
+            ms.iter()
+                .any(|m| m["name"] == host && m["state"] == "connected")
+        });
+    let owners = terminals
+        .iter()
+        .filter(|t| t["state"] != "finished" && !shell(t))
+        .map(agent)
+        .collect();
+    Ok((owners, connected))
+}
+
 pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)> {
     let mut raw = vec![];
     let backend = env::var("REFLEX_BACKEND").unwrap_or_default();
@@ -326,7 +350,15 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                                     tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await
                                 {
                                     if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
-                                        a["session"] = json!(text(&record, "sessionId"))
+                                        let id = text(&record, "sessionId");
+                                        a["session"] = json!(id);
+                                        // Only the owning Mac can read Claude's PID record.
+                                        // Share the identity with peers for the lifetime of
+                                        // this direct agent, never a reusable shell.
+                                        if t["keep"] == false && !id.is_empty() && simple(id) {
+                                            let _ = rpc(core, "terminal.label",
+                                                json!({"terminal":t["address"],"labels":{"reflex.session":id}})).await;
+                                        }
                                     }
                                 }
                             }

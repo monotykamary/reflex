@@ -134,9 +134,21 @@ impl Feed {
             return Ok(Default::default());
         }
         let (pane, resumed) = if allowed.resume {
-            self.ensure_session(t, true, prompt, if user { "" } else { id })
+            match self
+                .ensure_session(t, true, prompt, if user { "" } else { id })
                 .await
-                .unwrap_or_default()
+            {
+                Ok(owner) => owner,
+                Err(err) if err.is::<super::delivery::AwaitOwner>() => {
+                    // Queue by session. Only collect_pending may resolve it to
+                    // a verified idle owner when the identity arrives.
+                    let addr = s(t, "authorPane");
+                    self.record(id, s(r, "id"), addr, false, Some(prompt), t)
+                        .await?;
+                    return Ok((addr.to_owned(), false, false));
+                }
+                Err(_) => return Ok(Default::default()),
+            }
         } else {
             (pane, false)
         };
