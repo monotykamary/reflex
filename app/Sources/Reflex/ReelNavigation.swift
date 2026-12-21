@@ -1,5 +1,12 @@
 import SwiftUI
 
+// Backdrop materials sample the moving AVPlayerLayer behind every control.
+// Keep the whole header on one opaque, appearance-aware surface, including
+// during buffering, pause and the handoff between adjacent reels.
+enum ReelHeaderStyle {
+    static let background = Color(nsColor: NSColor.windowBackgroundColor.withAlphaComponent(1))
+}
+
 /// The trailing controls stay mounted. Only the leading inset and the
 /// scroll-to-top icon change when crossing the first page.
 struct ReelNavigation: View {
@@ -32,7 +39,7 @@ struct ReelNavigation: View {
                 .accessibilityHidden(!expanded)
         }
         .padding(.horizontal, 4).padding(.vertical, 3)
-        .background(.regularMaterial, in: Capsule())
+        .background(ReelHeaderStyle.background, in: Capsule())
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
         .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
     }

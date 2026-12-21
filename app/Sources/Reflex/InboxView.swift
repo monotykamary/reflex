@@ -117,7 +117,7 @@ private struct PlaybackButton: View {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 10.5, weight: .semibold))
                 .frame(width: 26, height: 26)
-                .background(.regularMaterial, in: Circle())
+                .background(ReelHeaderStyle.background, in: Circle())
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
         }
@@ -378,7 +378,7 @@ struct InboxView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Tone.blocked)
                     .padding(6)
-                    .background(.regularMaterial, in: Circle())
+                    .background(ReelHeaderStyle.background, in: Circle())
                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                     .help(Settings.shared.usesCore ? "herdr-core unreachable" : "herdr unreachable")
                     .opacity(hideChrome ? 0 : 1)
@@ -415,7 +415,7 @@ struct InboxView: View {
                             if model.hudHidden {
                                 Circle().fill(Color.black.opacity(hudBtnHovered ? 0.72 : 0.42))
                             } else {
-                                Circle().fill(.regularMaterial)
+                                Circle().fill(ReelHeaderStyle.background)
                             }
                         }
                         .overlay(
@@ -438,7 +438,7 @@ struct InboxView: View {
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.primary)
                         .frame(width: 26, height: 26)
-                        .background(.regularMaterial, in: Circle())
+                        .background(ReelHeaderStyle.background, in: Circle())
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.6))
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 }
