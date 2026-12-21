@@ -39,7 +39,7 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
     let mut present = false;
     if kind == "agy" {
         if install {
-            root["reflex-gate"] = json!({"enabled":true,"PreToolUse":[entry("run_command|read_file|write_file|edit_file|view_file",false)]});
+            root["reflex-gate"] = json!({"enabled":true,"PreToolUse":[entry("run_command|read_file|write_file|edit_file|view_file",false)],"Stop":[entry("",false)]});
         } else if sub == "uninstall" {
             root.as_object_mut().unwrap().remove("reflex-gate");
         }
@@ -56,7 +56,7 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
                 "PreToolUse",
                 "Stop",
             ] {
-                if kind == "codex" && event != "PermissionRequest" {
+                if kind == "codex" && !matches!(event, "PermissionRequest" | "Stop") {
                     continue;
                 }
                 if !h.contains_key(event) && !install {
@@ -145,6 +145,12 @@ pub(super) fn run(sub: &str, args: &[String]) -> Result<()> {
             || args
                 .iter()
                 .any(|a| a == kind || kind == "pi" && a == "pi-fabric");
+        if selected && sub == "install" && matches!(kind, "amp" | "opencode" | "pi") {
+            atomic(
+                &home.join(".local/lib/reflex/turn.mjs"),
+                include_bytes!("../../../integrations/turn.mjs"),
+            )?;
+        }
         let action = if selected { sub } else { "status" };
         let mut bases = roots(&home, kind, dir, profile);
         if kind == "pi" {

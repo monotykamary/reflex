@@ -17,16 +17,7 @@ gdp_fun! {
  law exists("cannot invent a target"){!known => !out.act}
  }
 }
-const KINDS: [&str; 8] = [
-    "claude",
-    "codex",
-    "agy",
-    "pi",
-    "pi-fabric",
-    "opencode",
-    "amp",
-    "grok",
-];
+use crate::capabilities::HARNESSES as KINDS;
 async fn read(path: PathBuf) -> String {
     fs::read_to_string(path).await.unwrap_or_default()
 }
@@ -148,7 +139,7 @@ async fn profiles(home: &str) -> (Vec<String>, Value) {
         }
     }
     let mut names = vec![];
-    for h in KINDS {
+    for &h in KINDS {
         if let Ok(mut dir) = fs::read_dir(root.join(h)).await {
             while let Ok(Some(e)) = dir.next_entry().await {
                 let p = e.file_name().to_string_lossy().to_string();
@@ -279,7 +270,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
         machines.sort();
         machines.dedup();
         if profiles.is_empty() {
-            profiles = KINDS.map(String::from).to_vec()
+            profiles = KINDS.iter().copied().map(String::from).collect()
         }
         if let Some(list) = settings["choices"].as_array().filter(|l| !l.is_empty()) {
             profiles = list

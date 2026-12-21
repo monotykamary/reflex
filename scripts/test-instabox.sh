@@ -10,7 +10,7 @@
 #   5. machine pause and off: suspended or stopped now.
 #   6. manually added instabox boxes (`instabox ssh workbench`): managed for
 #      extend, lapse, state, pause, resume, busy; refused by `machine rm`.
-#   7. BUSY_PROBE: idle agy/opencode/amp/grok in herdr-core terminals do not
+#   7. BUSY_PROBE: idle agy/opencode/amp in herdr-core terminals do not
 #      count as background work; genuine background commands still do.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)

@@ -24,7 +24,7 @@
 
 Inspired by [One](https://getone.one), built with three deliberate principles:
 
-- **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **pi-fabric**, **agy**, **opencode**, **amp**, **Grok**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
+- **Terminal-native, subscription-native.** Your agents (**Claude Code**, **Codex**, **pi**, **pi-fabric**, **agy**, **opencode**, **amp**) keep running in their real TUIs inside [herdr-core](https://herdr.dev/core/), on the plans you already pay for. Reflex never wraps them in an SDK, ACP, or chat API.
 - **System 1 routing — never a middleman LLM.** Instead of an LLM rewriting your prompt, Reflex sends typed questions to a System 1 decision model — [TypeSafe Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev), **Gemini Decision** (`gemini-decision-2`), **OpenAI Decisions** (`gpt-6-luna`), [SubQ Snap](https://docs.subq.ai/), OpenRouter, or Vercel via [jev-fabric](https://github.com/fabric-runtime/jev-fabric) — over candidates it built deterministically. Your words and images arrive **verbatim** in about a second. Reflex decides *where* and *when*; your agents decide *what*.
 - **Rust daemon.** Cargo builds `reflexd` as a native binary. Its decision rules and safety laws use [gdp-wired](https://github.com/monotykamary/gdp-wired).
 
@@ -178,7 +178,7 @@ Run `cd daemon && ./build.sh check` to check the laws and run the service tests.
 |---|---|
 | **Mac** | Apple Silicon Mac running **macOS 26** or later |
 | **Terminal backend** | [herdr-core](https://herdr.dev/core/) 0.1.14+ (`hc`, one-click Install & auto-update checks in *Settings → Setup*). Legacy [herdr](https://herdr.dev) 0.9+ stays supported with one-click *Move from herdr* migration. |
-| **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, pi-fabric, agy, opencode, amp, or Grok |
+| **Coding agents** | At least one CLI agent: [Claude Code](https://claude.com/claude-code), Codex, pi, pi-fabric, agy, opencode, or amp |
 | **System 1 routing** *(optional)* | `jev-fabric` + a key for TypeSafe Jev, Gemini Decision, OpenAI Decisions, SubQ Snap, OpenRouter, or Vercel (stored in Keychain). Without it, everything else works and you pick targets manually. |
 | **Phone & remote desktops** *(optional)* | [Tailscale](https://tailscale.com) on Mac and phone; `voxl-server` (`brew install x264 opus pkgconf esbuild && cargo install voxl-server`) for desktop streaming. Install Reflex Microphone from Settings for mic passthrough. |
 

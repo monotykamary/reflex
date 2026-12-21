@@ -17,6 +17,7 @@ use uuid::Uuid;
 mod codec;
 #[path = "cua.rs"]
 mod cua;
+mod feed_write;
 mod hooks;
 mod install;
 mod log;

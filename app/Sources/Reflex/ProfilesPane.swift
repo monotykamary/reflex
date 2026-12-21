@@ -358,7 +358,6 @@ enum HarnessLook {
         case "pi-fabric": return "square.grid.2x2.fill"
         case "opencode": return "curlybraces"
         case "amp": return "bolt.fill"
-        case "grok": return "xmark"
         default: return "terminal.fill"
         }
     }
@@ -371,7 +370,6 @@ enum HarnessLook {
         case "pi-fabric": return Color(red: 0.24, green: 0.56, blue: 0.73)
         case "opencode": return Color(red: 0.93, green: 0.62, blue: 0.16)
         case "amp": return Color(red: 0.95, green: 0.33, blue: 0.24)
-        case "grok": return Color(white: 0.55)
         default: return Color(white: 0.45)
         }
     }
@@ -393,8 +391,8 @@ struct HarnessLogo: View {
         // (The app's Resources/logos, or the checkout's app/Resources/logos under REFLEX_DEV_ROOT.)
         let root = ProcessInfo.processInfo.environment["REFLEX_DEV_ROOT"].map { $0 + "/app/Resources" } ?? (Bundle.main.resourcePath ?? ".")
         let dir = root + "/logos"
-        let templateNames: Set<String> = ["grok", "opencode", "typesafe", "openai", "openrouter", "vercel"]
-        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "amp", "grok", "opencode", "typesafe", "gemini", "openai", "openrouter", "vercel", "subq"] {
+        let templateNames: Set<String> = ["opencode", "typesafe", "openai", "openrouter", "vercel"]
+        for h in ["claude", "codex", "agy", "pi", "pi-fabric", "amp", "opencode", "typesafe", "gemini", "openai", "openrouter", "vercel", "subq"] {
             guard let im = NSImage(contentsOfFile: "\(dir)/\(h).png") else { continue }
             im.isTemplate = templateNames.contains(h)
             out[h] = im

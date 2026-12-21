@@ -179,7 +179,7 @@ Holder refresh triggers
 | Claude | its own daemon, `claude daemon run --log-file ~/.reflex/keys/claude-SPEC.log` with the profile's env, kept running by `watch` on the holder | about 4 min before expiry |
 | Codex | `codex app-server`: `initialize`, `initialized`, `account/read {refreshToken: true}` | under a day left, or a day since the last |
 | pi | `pi auth print-bearer-token --provider X --min-expiry 120m` | under 2 h left |
-| opencode, grok | none (they refresh themselves when used on the holder) | - |
+| opencode | none (they refresh themselves when used on the holder) | - |
 | Amp | `amp threads list --limit 1` lets the CLI renew its own OAuth session | check every 30 s during the last five minutes |
 | agy, Copilot | don't rotate: copied as they are | - |
 
@@ -212,7 +212,6 @@ Placeholders and locks per harness:
   account must match.
 - pi: `reflex-keys:not-the-holder`, written under `<realpath>.lock`. Only `anthropic` and
   `openai-codex` rotate.
-- grok: `refresh_token` left out, under a flock on `auth.json.lock`.
 - opencode: rows of `credential` in `opencode.db`, written with SQL. Rotating rows (openai, xai,
   opencode, gitlab) get `refresh: ""`, `expires: 0`. MCP rows stay per machine.
 - Amp uses the current multi-account CLI. The [named profile](amp.md) has its own XDG data and cache

@@ -105,7 +105,6 @@ final class Onboarding: ObservableObject {
         "pi": ".pi/agent/extensions/herdr-agent-state.ts",
         "codex": ".codex/herdr-agent-state.sh",
         "opencode": ".config/opencode/plugins/herdr-agent-state.js",
-        "grok": ".grok/hooks/herdr-agent-state.sh",
     ]
 
     /// Installs the missing integrations (Claude's and pi's when none is known).

@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 function realHome() {
-  return os.homedir().replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
+  return (process.env.HOME || os.homedir()).replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
 }
 
 function normalizeProfile(raw) {
@@ -151,7 +151,7 @@ function extractUserText(output) {
   return "";
 }
 
-export const ReflexGatePlugin = async ({ directory }) => {
+export const ReflexGatePlugin = async ({ directory, client }) => {
   // Strictly inert outside a Reflex-managed terminal.
   const pane = process.env.HC_TERMINAL_ID || process.env.HERDR_PANE_ID || "";
   if (!pane) return {};
@@ -159,13 +159,40 @@ export const ReflexGatePlugin = async ({ directory }) => {
   const lastUserBySession = new Map();
   let lastUserFallback = "";
 
+  // A server can host multiple sessions. Only follow a foreground root
+  // that received a prompt in this plugin, never a child or an error.
+  let foreground = "";
+  const pending = new Set();
   return {
+    event: async ({ event }) => {
+      const sid = event?.properties?.sessionID;
+      if (!sid || sid !== foreground) return;
+      if (event.type === "session.error") { foreground = ""; return; }
+      if (event.type !== "session.idle" || !client?.session?.promptAsync || pending.has(sid)) return;
+      pending.add(sid);
+      try {
+        const { data } = await client.session.get({ path: { id: sid }, query: { directory } });
+        if (data?.id !== sid || data.parentID || foreground !== sid) return;
+        const feed = await import(path.join(realHome(), ".local/lib/reflex/turn.mjs"));
+        await feed.handoff(pane, "opencode", sid, async reason => {
+          if (foreground !== sid) return false;
+          const result = await client.session.promptAsync({
+            path: { id: sid }, query: { directory },
+            body: { parts: [{ type: "text", text: reason }] },
+          });
+          return result?.response?.ok === true && !result.error;
+        });
+      } catch {
+        // A disconnected server leaves the feed entry pending.
+      } finally { pending.delete(sid); }
+    },
     "chat.message": async (input, output) => {
       const txt = extractUserText(output);
       if (!txt) return;
       lastUserFallback = txt;
       const sid = typeof input?.sessionID === "string" ? input.sessionID : "";
       if (sid) {
+        foreground = sid;
         if (lastUserBySession.size >= 32) {
           const oldest = lastUserBySession.keys().next().value;
           if (oldest !== undefined) lastUserBySession.delete(oldest);

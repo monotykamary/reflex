@@ -88,7 +88,7 @@ your template the first time.
   reflex profile new|login|relogin|run|exec|ls|default|shell|adopt|rm ...
                                   another account for one harness: claude[NAME],
                                   codex[NAME], agy[NAME], pi[NAME], pi-fabric[NAME],
-                                  opencode, amp, grok (bare claude:
+                                  opencode, amp (bare claude:
                                   your own). Its own login and sessions, your
                                   settings, skills and everything else shared
     new SPEC                      made (login, run and exec make it too)

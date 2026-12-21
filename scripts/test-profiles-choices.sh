@@ -12,10 +12,10 @@ trap 'rm -rf "$d"' EXIT
 cat > "$d/stub.swift" <<'SWIFT'
 import Foundation
 enum ProfilesModel {
-    nonisolated static let harnesses = ["claude", "codex", "agy", "pi", "pi-fabric", "opencode", "amp", "grok"]
+    nonisolated static let harnesses = ["claude", "codex", "agy", "pi", "pi-fabric", "opencode", "amp"]
 }
 enum Onboarding {
-    nonisolated static let harnesses = ["claude", "codex", "pi", "pi-fabric", "grok", "opencode", "amp", "agy"]
+    nonisolated static let harnesses = ["claude", "codex", "pi", "pi-fabric", "opencode", "amp", "agy"]
 }
 SWIFT
 

@@ -12,7 +12,7 @@ cat > "$root/reflex-keys" <<'SH'
 [ "$1" = require-holder ] && [ "$2" = "$EXPECTED" ]
 SH
 chmod +x "$root/reflex-keys"
-for h in claude codex agy amp grok pi pi-fabric opencode; do
+for h in claude codex agy amp pi pi-fabric opencode; do
   cat > "$root/bin/$h" <<'SH'
 #!/bin/sh
 echo "$REFLEX_HARNESS_PROFILE $*"

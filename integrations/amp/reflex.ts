@@ -32,12 +32,16 @@ export default function reflex(amp: PluginAPI) {
   amp.on('agent.start', event => {
     if (event.thread.id === active) save(active, event.message, '')
   })
-  amp.on('agent.end', event => {
+  amp.on('agent.end', async event => {
     if (event.thread.id !== active) return
     const last = event.messages.at(-1)
     if (event.status !== 'done' || last?.role !== 'assistant' || last.stopReason !== 'end_turn') return
     const body = last.content.flatMap(c => c.type === 'text' ? [c.text] : []).join('\n\n').trim()
     save(active, event.message, body)
+    const id = active
+    const feed = await import(join(realHome, '.local/lib/reflex/turn.mjs')).catch(() => null)
+    return feed?.handoff(pane, 'amp', id, (reason: string) =>
+      active === id ? {action: 'continue' as const, userMessage: reason} : undefined)
   })
   amp.on('tool.call', async (event, ctx) => {
     const shell = amp.helpers.shellCommandFromToolCall(event)

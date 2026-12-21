@@ -35,16 +35,6 @@ fn stores() -> Result<()> {
     assert!(p.write(&json!({"value":"not JSON"}), false, false).is_err());
     assert_eq!(read(&p.file)?, c);
     assert_eq!(p.file.metadata()?.permissions().mode() & 0o777, 0o600);
-    let p = Profile::parse("grok[t]")?;
-    let c = json!({"oidc":{"auth_mode":"oidc","key":"k","refresh_token":"r"},"api":{"auth_mode":"api_key","key":"key"}});
-    save(&p.file, &json!({"other":{"key":"mine"}}))?;
-    assert!(p.usable(&c));
-    p.write(&c, false, false)?;
-    let v = p.read()?;
-    assert!(!p.usable(&v));
-    assert!(v["oidc"]["refresh_token"].is_null());
-    assert_eq!(v["api"]["key"], "key");
-    assert_eq!(v["other"]["key"], "mine");
     let p = Profile::parse("pi-fabric[w]")?;
     assert!(Profile::parse("pi-fabric")?.name.is_empty());
     assert!(p.file.ends_with("pi-fabric/auth.json"));

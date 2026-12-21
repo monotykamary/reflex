@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 function realHome() {
-  return os.homedir().replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
+  return (process.env.HOME || os.homedir()).replace(/\/\.reflex\/profiles\/[^/]+\/[^/]+\/home$/, "");
 }
 
 function normalizeProfile(raw) {
@@ -148,6 +148,30 @@ export default function reflexGate(pi) {
   const pane = process.env.HC_TERMINAL_ID || process.env.HERDR_PANE_ID || "";
   if (!pane) return;
 
+  const rawProfile = process.env.REFLEX_HARNESS_PROFILE || "";
+  const isPiFabric =
+      rawProfile.startsWith("pi-fabric[") ||
+      (typeof process.argv?.[1] === "string" && /(?:^|[/\\])pi-fabric(?:[/\\]|$)/.test(process.argv[1]));
+  const harness = isPiFabric ? "pi-fabric" : "pi";
+  pi.on("agent_before_settle", async (event, ctx) => {
+    const last = event.lastAssistantMessage;
+    if (event.aborted || ctx.signal?.aborted || last?.errorMessage ||
+        ["aborted", "error"].includes(last?.stopReason)) return;
+    const session = ctx.sessionManager?.getSessionId?.();
+    const feed = await import(path.join(realHome(), ".local/lib/reflex/turn.mjs")).catch(() => null);
+    return feed?.handoff(pane, harness, session, reason => {
+      if (ctx.signal?.aborted || ctx.sessionManager.getSessionId() !== session) return;
+      // Pi commits entries. Fabric's compatibility layer reads message.
+      return {
+        entries: [...(event.entries ?? []), {
+          type: "custom_message", customType: "reflex-feed", content: reason, display: true,
+        }],
+        message: reason,
+        continue: true,
+      };
+    });
+  });
+
   pi.on("tool_call", async (event, ctx) => {
     const tool = event?.toolName || event?.tool || "";
     if (tool !== "bash") return;
@@ -158,13 +182,9 @@ export default function reflexGate(pi) {
 
     const sessionId = ctx?.sessionManager?.getSessionId?.() || "";
     const sessionFile = ctx?.sessionManager?.getSessionFile?.() || "";
-    const rawProfile = process.env.REFLEX_HARNESS_PROFILE || "";
-    const isPiFabric =
-      rawProfile.startsWith("pi-fabric[") ||
-      (typeof process.argv?.[1] === "string" && /(?:^|[/\\])pi-fabric(?:[/\\]|$)/.test(process.argv[1]));
     const cwd = ctx?.sessionManager?.getCwd?.() || ctx?.cwd || process.cwd();
     const resp = await queryGate(sock, {
-      harness: isPiFabric ? "pi-fabric" : "pi",
+      harness,
       pane,
       profile: normalizeProfile(rawProfile),
       session: typeof sessionId === "string" ? sessionId : "",

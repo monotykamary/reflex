@@ -8,7 +8,6 @@ pub const HARNESSES: &[&str] = &[
     "pi-fabric",
     "opencode",
     "amp",
-    "grok",
 ];
 pub const FEED_RESUME: &[&str] = HARNESSES;
 pub const MOVE: &[&str] = &[
@@ -27,7 +26,6 @@ pub const ONBOARDING: &[&str] = &[
     "codex",
     "pi",
     "pi-fabric",
-    "grok",
     "opencode",
     "amp",
     "agy",

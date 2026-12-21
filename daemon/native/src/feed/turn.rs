@@ -7,11 +7,19 @@ impl Feed {
         let pane = s(q, "pane");
         let mut st = self.state.lock().await;
         let a = st.agent(pane);
+        // Older Claude helpers omitted harness. A fresh non-Claude pane
+        // may have only a pane address until its first session is published.
+        let kind = q.get("harness").and_then(Value::as_str).unwrap_or("claude");
+        let session = s(q, "session");
+        let owner = s(a, "session");
         if pane.is_empty()
             || !machine(pane).is_empty()
-            || a["kind"] != "claude"
+            || !crate::capabilities::HARNESSES.contains(&kind)
+            || a["kind"] != kind
+            || session.is_empty()
             || a["status"] == "blocked"
-            || !crate::identity::same(s(a, "session"), s(q, "session"))
+            || (owner.is_empty() && !matches!(kind, "agy" | "opencode" | "codex"))
+            || (!owner.is_empty() && !crate::identity::same(owner, session))
         {
             return Ok(());
         }
@@ -81,6 +89,39 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn session_and_harness_gate_every_adapter() -> Result<()> {
+        for kind in crate::capabilities::HARNESSES {
+            let dir = tempfile::tempdir()?;
+            let f = Feed::new(dir.path(), "").await?;
+            let mut a = json!({"pane":"t1","kind":kind,"session":"abc","status":"blocked"});
+            f.observe(&[a.clone()]).await;
+            f.api(
+                "",
+                &json!({"op":"post","pane":"t2","mentions":["t1"],"title":"Review"}),
+            )
+            .await?;
+            let (mut server, mut client) = UnixStream::pair()?;
+            let q = json!({"pane":"t1","harness":kind,"session":"abc"});
+            f.turn_end(&mut server, &q).await?;
+            a["status"] = json!("working");
+            f.observe(&[a]).await;
+            for wrong in [
+                json!({"session":"def","harness":kind,"pane":"t1"}),
+                json!({"session":"abc","harness":"unknown","pane":"t1"}),
+            ] {
+                f.turn_end(&mut server, &wrong).await?;
+            }
+            client.write_all(b"+").await?;
+            f.turn_end(&mut server, &q).await?;
+            drop(server);
+            let mut response = String::new();
+            client.read_to_string(&mut response).await?;
+            assert_eq!(response.lines().count(), 1, "{kind}");
+            assert!(response.contains("Review"));
+        }
+        Ok(())
+    }
     #[tokio::test]
     async fn working_claude_gets_posts_and_replies_once_on_confirmed_stop() -> Result<()> {
         let dir = tempfile::tempdir()?;

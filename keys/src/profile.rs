@@ -38,7 +38,6 @@ impl Profile {
                 ".gemini/antigravity-cli/antigravity-oauth-token",
             ),
             "opencode" => ("", "home", ".local/share/opencode/opencode.db"),
-            "grok" => ("", "home", ".grok/auth.json"),
             "amp" => ("", "home", ".local/share/amp/accounts.json"),
             _ => bail!("not a profile: {key}"),
         };

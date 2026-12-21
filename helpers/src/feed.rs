@@ -225,6 +225,10 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                 };
                 q[k] = json!(val()?.trim())
             }
+            ("reply", "--body" | "-b") => {
+                ensure!(q["body"].is_null(), "provide one reply body");
+                q["body"] = json!(val()?.trim());
+            }
             ("reply", "--choice" | "-c") => q["choiceKey"] = json!(val()?.trim()),
             ("reply", "--resolve" | "--keep-open") => q["resolve"] = json!(a == "--resolve"),
             ("reply", "--media" | "-m") => q["mediaPath"] = json!(val()?.trim()),
@@ -299,7 +303,14 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
         "show" | "open" | "reply" | "dismiss" | "resolve" | "snooze" => {
             q["id"] = json!(pos.first().context("post ID required")?);
             if op == "reply" {
-                q["body"] = json!(pos[1..].join(" ").trim())
+                if q["body"].is_null() {
+                    q["body"] = json!(pos[1..].join(" ").trim())
+                } else {
+                    ensure!(
+                        pos.len() == 1,
+                        "use positional reply text or --body, not both"
+                    );
+                }
             }
             if op == "snooze" {
                 q["minutes"] = json!(pos.get(1).unwrap_or(&"60").parse::<u64>()?)
@@ -455,6 +466,10 @@ mod tests {
             "--keep-open",
             "note",
         ]);
+        assert_eq!(
+            request(&["feed", "reply", "f", "--body", "On it"])["body"],
+            "On it"
+        );
         assert_eq!(q["mediaCount"], 3);
         assert_eq!(q["resolve"], false);
         assert_eq!(

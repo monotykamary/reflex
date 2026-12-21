@@ -107,8 +107,6 @@ impl Profile {
             "pi" | "pi-fabric" => {
                 entries(v).any(|(k, x)| pi(k, x) && !matches!(s(x, "refresh"), "" | PI_PLACEHOLDER))
             }
-            "grok" => entries(v)
-                .any(|(_, x)| x["auth_mode"] == "oidc" && !s(x, "refresh_token").is_empty()),
             "opencode" => rows(v, "rows")
                 .iter()
                 .any(|r| rot(r) && !s(&r["value"], "refresh").is_empty()),
@@ -125,13 +123,6 @@ impl Profile {
                 for (k, t) in x.as_object_mut().into_iter().flatten() {
                     if pi(k, t) {
                         t["refresh"] = json!(PI_PLACEHOLDER)
-                    }
-                }
-            }
-            "grok" => {
-                for (_, t) in x.as_object_mut().into_iter().flatten() {
-                    if t["auth_mode"] == "oidc" {
-                        remove(t, "refresh_token")
                     }
                 }
             }
@@ -155,10 +146,6 @@ impl Profile {
             "pi" | "pi-fabric" => entries(v)
                 .filter(|(k, x)| pi(k, x))
                 .filter_map(|(_, x)| x["expires"].as_i64())
-                .min(),
-            "grok" => entries(v)
-                .filter(|(_, x)| x["auth_mode"] == "oidc")
-                .filter_map(|(_, x)| date(&x["expires_at"]))
                 .min(),
             "opencode" => rows(v, "rows")
                 .iter()
@@ -204,7 +191,6 @@ impl Profile {
             ],
             "codex" => vec![Lock::file(&self.dir.join("auth.lock"))?],
             "pi" | "pi-fabric" => vec![Lock::dir(&file_lock, 30, 30)?],
-            "grok" => vec![Lock::file(&file_lock)?],
             _ => vec![],
         })
     }
@@ -212,12 +198,11 @@ impl Profile {
         ensure!(v.is_object(), "invalid login");
         let next = if full { v.clone() } else { self.strip(v) };
         mkdir(&self.dir)?;
-        let _guards =
-            if !guarded && matches!(self.kind.as_str(), "pi" | "pi-fabric" | "codex" | "grok") {
-                self.guard()?
-            } else {
-                vec![]
-            };
+        let _guards = if !guarded && matches!(self.kind.as_str(), "pi" | "pi-fabric" | "codex") {
+            self.guard()?
+        } else {
+            vec![]
+        };
         match self.kind.as_str() {
             "claude" => {
                 ensure!(

@@ -58,7 +58,7 @@ fn exe(args: &str) -> &str {
 }
 fn agent(args: &str) -> bool {
     static HARNESS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(pi|pi-fabric|pi-fabric-tty(-[a-z0-9-]+)?|claude|codex|agy|antigravity|opencode|amp|grok|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)$").unwrap()
+        Regex::new(r"^(pi|pi-fabric|pi-fabric-tty(-[a-z0-9-]+)?|claude|codex|agy|antigravity|opencode|amp|droid|cursor-agent|copilot|qwen|aider|goose|crush|kimi)$").unwrap()
     });
     let name = exe(args);
     HARNESS.is_match(name)
@@ -184,7 +184,7 @@ mod tests {
     use super::*;
     #[test]
     fn background_work() {
-        let ps="10 1 3500 alice ? herdr-core serve\n20 10 3000 alice pts/0 -zsh\n21 20 2999 alice pts/0 /usr/local/bin/agy\n22 10 3000 alice pts/1 bash --login\n23 22 2999 alice pts/1 node /usr/lib/opencode\n24 10 3000 alice pts/2 /opt/bin/amp\n25 10 3000 alice pts/3 bun /opt/grok/grok";
+        let ps="10 1 3500 alice ? herdr-core serve\n20 10 3000 alice pts/0 -zsh\n21 20 2999 alice pts/0 /usr/local/bin/agy\n22 10 3000 alice pts/1 bash --login\n23 22 2999 alice pts/1 node /usr/lib/opencode\n24 10 3000 alice pts/2 /opt/bin/amp\n25 10 3000 alice pts/3 bun /opt/pi-fabric";
         assert_eq!(processes("alice", 3600, ps.lines()), "none");
         let ps=format!("{ps}\n30 21 2800 alice ? cargo build\n31 21 2800 alice ? mcp\n32 1 10 alice ? python -u task");
         assert_eq!(

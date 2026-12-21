@@ -11,7 +11,6 @@ Antigravity's masked gradients.
 | codex.png | codex-color.svg |
 | agy.png | antigravity-color.svg |
 | amp.png | amp-color.svg |
-| grok.png | grok.svg (one colour: drawn as a template) |
 | opencode.png | opencode.svg (one colour: drawn as a template) |
 | pi.png | Pi 1.0 colour mark from https://pi.dev/ (100 px mark centered in 128 px canvas for optical parity with the other logos) |
 | typesafe.png | TypeSafe mark from https://typesafe.ai/ (one colour: drawn as a template, 118 px tall centered in 128 px) |

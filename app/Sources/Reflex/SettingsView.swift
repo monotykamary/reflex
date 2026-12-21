@@ -80,7 +80,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .routing: return "jev decision provider api key keychain credential typesafe gemini google openai luna openrouter vercel subq extended context 262k test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
-        case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp grok default holder refresh keys token keychain"
+        case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp default holder refresh keys token keychain"
         case .phone: return "browser window android mirror remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
         case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream instabox boat sandbox cli update"
         case .about: return "version"

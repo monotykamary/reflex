@@ -192,7 +192,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
   const KNOWN_LOGOS = new Set(harnessCapabilities.profiles)
   const LOGO_FILES = {'pi-fabric': 'pi'}
-  const MONO_LOGOS = new Set(['grok', 'opencode'])
+  const MONO_LOGOS = new Set(['opencode'])
   function baseHarness(kind) {
     return String(kind || '')
       .toLowerCase()

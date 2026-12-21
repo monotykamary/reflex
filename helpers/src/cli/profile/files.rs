@@ -297,7 +297,6 @@ impl Profile {
                 let mut private = match h.as_str() {
                     "agy" => vec![".gemini"],
                     "opencode" => vec![".local/share/opencode", ".local/state/opencode"],
-                    "grok" => vec![".grok"],
                     _ => bail!("unsupported harness"),
                 };
                 private.push(".reflex");

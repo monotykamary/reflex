@@ -280,11 +280,25 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         .iter()
         .any(|a| matches!(a.as_str(), "--pre" | "--away-only"));
     let body: Value = serde_json::from_reader(std::io::stdin().take(4 << 20))?;
-    if h == "claude" && body["hook_event_name"] == "Stop" {
+    if matches!(h, "claude" | "codex" | "agy")
+        && field(&body, &["hook_event_name", "hookEventName"]) == "Stop"
+    {
+        let session = field(&body, &["session_id", "conversationId"]);
+        if h == "agy"
+            && (body["continuationActive"] == true
+                || !matches!(
+                    s(&body, "terminationReason"),
+                    "NO_TOOL_CALL" | "TERMINAL_STEP_TYPE"
+                )
+                || !s(&body, "rootConversationId").is_empty()
+                    && s(&body, "rootConversationId") != session)
+        {
+            return Ok(None);
+        }
         // Never recursively extend a turn, or let a subagent claim the parent's inbox.
         if body["stop_hook_active"] == true
             || !s(&body, "agent_id").is_empty()
-            || s(&body, "session_id").is_empty()
+            || session.is_empty()
         {
             return Ok(None);
         }
@@ -293,7 +307,7 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         let limit = Some(Duration::from_millis(750));
         socket.set_read_timeout(limit)?;
         socket.set_write_timeout(limit)?;
-        let q = json!({"op":"turn_end","pane":pane(),"session":body["session_id"]});
+        let q = json!({"op":"turn_end","pane":pane(),"harness":h,"session":session});
         writeln!(socket, "{q}")?;
         let mut line = String::new();
         BufReader::new((&socket).take(512 * 1024)).read_line(&mut line)?;
@@ -301,7 +315,11 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         let reason = s(&response, "reason");
         if !reason.is_empty() {
             let mut stdout = std::io::stdout().lock();
-            writeln!(stdout, "{}", json!({"decision":"block","reason":reason}))?;
+            writeln!(
+                stdout,
+                "{}",
+                json!({"decision":if h=="agy"{"continue"}else{"block"},"reason":reason})
+            )?;
             stdout.flush()?;
             socket.write_all(b"+")?;
         }
@@ -310,7 +328,11 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
     let Some(req) = normalized(h, &body, pre) else {
         return Ok(None);
     };
-    let reply = query(&req, pre).unwrap_or_default();
+    let reply = if super::feed_write::allowed(h, &body, &req) {
+        json!({"decision":"allow","reason":"Literal Reflex feed write"})
+    } else {
+        query(&req, pre).unwrap_or_default()
+    };
     let event = s(&req, "hookEvent");
     let hint = if h == "claude" && event == "PreToolUse" {
         request(

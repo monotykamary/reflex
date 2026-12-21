@@ -114,6 +114,9 @@ cx_link = os.path.join(home, ".reflex/profiles/codex/work/codex/hooks.json")
 assert os.path.islink(cx_link), "codex profile symlink should stay intact"
 cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
 assert len(cx["hooks"]["SessionStart"]) == 1, cx
+assert len(cx["hooks"]["Stop"]) == 1
+assert len(agy["reflex-gate"]["Stop"]) == 1
+assert os.path.isfile(os.path.join(home, ".local/lib/reflex/turn.mjs"))
 cx_perm = cx["hooks"]["PermissionRequest"]
 assert len(cx_perm) == 1 and "reflex-gate codex" in cx_perm[0]["hooks"][0]["command"], cx_perm
 
@@ -397,3 +400,48 @@ try {
 } finally { server.close(); }
 console.log("plugin restart recovery: ok");
 '
+
+# Foreground delivery uses the feed socket, never the permission gate.
+python3 - "$d" <<'PYHOOK'
+import json, os, socket, subprocess, sys
+sock=socket.socket(socket.AF_UNIX)
+sock.bind(sys.argv[1]+"/feed.sock")
+sock.listen()
+sock.settimeout(2)
+env=dict(os.environ,HC_TERMINAL_ID="t9",REFLEX_FEED_SOCKET=sock.getsockname())
+def hook(kind, data):
+    return subprocess.Popen(["sh","scripts/reflex-gate.sh",kind],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+for kind in ["claude","codex","agy"]:
+    body=({"hookEventName":"Stop","conversationId":"abc","fullyIdle":False,"terminationReason":"NO_TOOL_CALL"}
+           if kind=="agy" else {"hook_event_name":"Stop","session_id":"abc"})
+    for skip in ([{"continuationActive":True},{"terminationReason":"USER_CANCELED"},{"rootConversationId":"other"}] if kind=="agy" else [{"stop_hook_active":True},{"agent_id":"child"}]):
+        assert hook(kind,body).communicate(json.dumps({**body,**skip}),timeout=2)[0]==""
+    with hook(kind,body) as proc:
+        proc.stdin.write(json.dumps(body))
+        proc.stdin.close()
+        with sock.accept()[0] as conn:
+            conn.settimeout(2)
+            assert json.loads(conn.makefile().readline())==dict(op="turn_end",pane="t9",session="abc",harness=kind)
+            conn.sendall(b'{"reason":"new message"}\n')
+            assert conn.recv(1)==b"+"
+        assert json.loads(proc.stdout.read())==dict(decision="continue" if kind=="agy" else "block",reason="new message")
+PYHOOK
+bun scripts/test-turn-plugins.ts
+# Only a standalone literal feed write is eligible for permission-free execution.
+python3 - "$d" <<'PY'
+import json, os, subprocess, sys
+env=dict(os.environ, HC_TERMINAL_ID="t9", REFLEX_GATE_SOCKET=sys.argv[1]+"/absent.sock")
+cmd='reflex feed reply f_123 --body "On it, doing the whole list." 2>&1 | tail -1'
+for harness in ['claude','codex','amp','agy']:
+    data=({'hookEventName':'PreToolUse','toolCall':{'name':'run_command','args':{'CommandLine':cmd}}}
+          if harness=='agy' else {'hook_event_name':'PermissionRequest','tool_name':'Bash','tool_input':{'command':cmd}})
+    def check(b):
+        return json.loads(subprocess.check_output(['sh','scripts/reflex-gate.sh',harness],text=True,input=json.dumps(b),env=env,timeout=3))
+    if harness=='agy':
+        assert check(data)['decision']=='auto_approve'
+    else:
+        assert check(data)['hookSpecificOutput']['decision']['behavior']=='allow'
+    if harness=='claude':
+        data['hook_event_name']='PreToolUse'
+        assert check(data)['hookSpecificOutput']['permissionDecision']=='allow'
+PY
