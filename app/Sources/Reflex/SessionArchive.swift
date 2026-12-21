@@ -431,11 +431,13 @@ final class SessionArchive: ObservableObject {
     nonisolated static func read(agent: String, url: URL, modified: Date) -> PastSession? {
         guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? h.close() }
-        let head = (try? h.read(upToCount: 96 * 1024)) ?? Data()
+        // Codex can write over 100 KiB of tool definitions before the first prompt.
+        let headLimit = (agent == "codex" ? 256 : 96) * 1024
+        let head = (try? h.read(upToCount: headLimit)) ?? Data()
         let size = (try? h.seekToEnd()) ?? 0
         var tail = Data()
-        if size > 96 * 1024 {
-            let from = size > 256 * 1024 ? size - 256 * 1024 : 96 * 1024
+        if size > headLimit {
+            let from = size > 256 * 1024 ? size - 256 * 1024 : UInt64(headLimit)
             try? h.seek(toOffset: from)
             tail = (try? h.readToEnd()) ?? Data()
         }
@@ -526,7 +528,9 @@ final class SessionArchive: ObservableObject {
               let id = meta["id"] as? String, let cwd = meta["cwd"] as? String else { return nil }
         func userText(_ l: [String: Any]) -> String? {
             guard let p = l["payload"] as? [String: Any], (p["role"] as? String) == "user" else { return nil }
-            return prompt(text(p["content"]))
+            // Codex injects project instructions as a separate user message.
+            guard let body = text(p["content"]), !body.hasPrefix("# AGENTS.md instructions") else { return nil }
+            return prompt(body)
         }
         guard let first = head.lazy.compactMap(userText).first else { return nil }
         let last = tail.reversed().lazy.compactMap(userText).first ?? first

@@ -12,7 +12,7 @@
 #
 #   F  agent  mtime  path  head  tail
 #
-# head and tail (base64 of its first 64 KB and, past that, its last 128 KB)
+# head and tail (base64 of its first 64 KB (256 KB for Codex) and, past that, its last 128 KB)
 # only for a file the app hasn't read at that mtime; empty otherwise. Then,
 # when Claude Code is installed there, one line "A<TAB>json" with its own
 # list of sessions (`claude agents --json --all`): which are open elsewhere.
@@ -61,9 +61,11 @@ list() {
     continue
   fi
   if [ -n "$gnu" ]; then size=$(stat -c %s "$p" 2>/dev/null || echo 0); else size=$(stat -f %z "$p" 2>/dev/null || echo 0); fi
-  h=$(head -c 65536 "$p" | base64 | tr -d '\n')
+  head_limit=65536
+  [ "$agent" = codex ] && head_limit=262144
+  h=$(head -c "$head_limit" "$p" | base64 | tr -d '\n')
   t=""
-  [ "$size" -gt 65536 ] && t=$(tail -c 131072 "$p" | base64 | tr -d '\n')
+  [ "$size" -gt "$head_limit" ] && t=$(tail -c 131072 "$p" | base64 | tr -d '\n')
   printf 'F\t%s\t%s\t%s\t%s\t%s\n' "$agent" "$m" "$p" "$h" "$t"
 done
 

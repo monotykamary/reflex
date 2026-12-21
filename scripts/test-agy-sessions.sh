@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regression tests for agy session discovery (local SessionArchive.swift and
+# Regression tests for Codex and agy session discovery (local SessionArchive.swift and
 # remote scripts/reflex-remote.sh): cleared workspace_uris recovery via
 # history.jsonl, conversations/<id>.db executor_metadata, real-home fallback,
 # WAL visibility, whole-second timestamps, and empty stub filtering.
@@ -72,6 +72,20 @@ let profRoot = "\(home)/.reflex/profiles"
 precondition(SessionArchive.profileHomes(profRoot, for: "agy").count == 1)
 precondition(SessionArchive.profileHomes(profRoot, for: "amp").isEmpty)
 print("SessionArchive.swift agy scan: ok")
+
+// Recent Codex rollouts put tools and injected instructions before the prompt.
+let rollout = URL(fileURLWithPath: home + "/.codex/sessions/rollout-test.jsonl")
+try FileManager.default.createDirectory(at: rollout.deletingLastPathComponent(), withIntermediateDirectories: true)
+let records = """
+{"type":"session_meta","payload":{"id":"test","cwd":"/project"}}
+{"type":"response_item","payload":{"role":"developer","content":"\(String(repeating: "x", count: 128 * 1024))"}}
+{"type":"response_item","payload":{"role":"user","content":"# AGENTS.md instructions for /project"}}
+{"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"Find my session"}]}}
+"""
+try records.write(to: rollout, atomically: true, encoding: .utf8)
+let session = SessionArchive.read(agent: "codex", url: rollout, modified: Date())
+precondition(session?.title == "Find my session")
+print("SessionArchive.swift Codex scan: ok")
 SWIFT
 
 # Compile SessionArchive.swift + stubs (drop @MainActor ObservableObject SwiftUI/AppKit bits not needed? No, AppKit/Foundation are available on macOS!).
@@ -84,7 +98,7 @@ CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$d/clang-cache}" \
 # and run both Swift SessionArchive.agy and scripts/reflex-remote.sh (with and without sqlite3)
 # while the WAL remains uncheckpointed.
 python3 - "$AGY_PROF" "$HOME_DIR" "$d" <<'PY'
-import json, os, shutil, sqlite3, subprocess, sys
+import base64, json, os, shutil, sqlite3, subprocess, sys
 
 agy_dir, home, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 db = os.path.join(agy_dir, "conversation_summaries.db")
@@ -152,12 +166,16 @@ def check_remote(label, env):
     )
     got = {}
     amp_count = 0
+    codex_head = b""
     for line in out.splitlines():
         f = line.split("\t")
-        if f[0] == "S" and f[1] == "agy":
+        if f[:2] == ["F", "codex"]:
+            codex_head = base64.b64decode(f[4])
+        elif f[0] == "S" and f[1] == "agy":
             got[f[2]] = (f[4], f[5], f[7])
         elif f[0] == "S" and f[1] == "amp":
             amp_count += 1
+    assert b"Find my session" in codex_head, f"{label}: truncated Codex prompt"
     assert amp_count == 1, f"{label}: expected 1 amp row, got {amp_count}"
     assert set(got.keys()) == {"s-direct", "s-hist", "s-meta", "s-home", "s-wal"}, f"{label}: unexpected agy ids: {got}"
     assert got["s-direct"][0] == f"file://{home}/proj-direct", got["s-direct"]
