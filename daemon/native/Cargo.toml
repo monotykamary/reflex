@@ -25,8 +25,8 @@ libc = "0.2"
 regex = "1"
 mime_guess = "2"
 anyhow = "1"
-gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
-gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
 flate2 = "1"
 uuid = { version = "1", features = ["v4"] }
 tokio-tungstenite = "0.28"
@@ -38,5 +38,5 @@ vt100 = "0.16"
 web-push = { version = "0.11", default-features = false }
 p256 = "0.13"
 [dev-dependencies]
-gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
 tempfile = "3"
