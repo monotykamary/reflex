@@ -11,6 +11,7 @@ mod routing;
 mod state;
 #[allow(dead_code)]
 mod capabilities;
+mod identity;
 mod terminal;
 use anyhow::Result;
 use axum::{

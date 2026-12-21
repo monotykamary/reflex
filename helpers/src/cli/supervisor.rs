@@ -31,15 +31,10 @@ struct Inventory {
 
 impl MachineSession {
     fn same(&self, other: &Self) -> bool {
-        let (a, b) = (&self.session, &other.session);
         self.kind == other.kind
-            && self.profile.as_deref().unwrap_or_default()
-                == other.profile.as_deref().unwrap_or_default()
-            && !a.is_empty()
-            && !b.is_empty()
-            && (a == b
-                || a.ends_with(&format!("_{b}.jsonl"))
-                || b.ends_with(&format!("_{a}.jsonl")))
+            && crate::identity::profile(self.profile.as_deref().unwrap_or_default())
+                == crate::identity::profile(other.profile.as_deref().unwrap_or_default())
+            && crate::identity::same(&self.session, &other.session)
     }
 }
 fn missing(want: Vec<MachineSession>, live: Option<&Inventory>) -> Vec<MachineSession> {

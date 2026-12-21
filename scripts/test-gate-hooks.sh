@@ -136,7 +136,7 @@ srv.bind(sock_path)
 srv.listen(16)
 
 def serve():
-    for idx in range(16):
+    for idx in range(17):
         conn, _ = srv.accept()
         raw = conn.recv(65536).decode("utf-8").strip()
         seen.append(json.loads(raw))
@@ -185,19 +185,20 @@ payloads = [
     ("agy", [], {"toolCall": {"name": "write_file", "args": {"Path": json.dumps(d + "/new.ts"), "Content": "x" * 50000}}, "workspacePaths": [d], "cwd": d}),
     ("agy", [], {"toolCall": {"name": "edit_file", "args": {"Path": d + "/existing.ts", "Edits": []}}, "cwd": d}),
     ("agy", [], {"toolCall": {"name": "write_file", "args": {"Path": sock_path, "Overwrite": True}}, "cwd": d}),
+    ("amp", [], {"tool_name": "Bash", "tool_input": {"command": "pwd"}, "session_id": "T-abc", "cwd": d}),
 ]
 for idx, (h, extra_args, p) in enumerate(payloads):
     penv = env.copy()
     if h == "claude":
         penv["REFLEX_HARNESS_PROFILE"] = "claude[work]"
-    elif h == "codex":
-        penv["REFLEX_HARNESS_PROFILE"] = "codex[work]"
+    elif h in ("codex","amp"):
+        penv["REFLEX_HARNESS_PROFILE"] = h+"[work]"
     r = subprocess.run(["sh", "scripts/reflex-gate.sh", h, *extra_args], input=json.dumps(p), text=True, capture_output=True, env=penv, check=True)
     out = json.loads(r.stdout)
     if h == "agy":
         want = "deny" if idx == 4 else "auto_approve"
         assert out["decision"] == want, (idx, out)
-    elif h == "codex":
+    elif h in ("codex","amp"):
         hso = out["hookSpecificOutput"]
         assert hso["hookEventName"] == "PermissionRequest", out
         if idx == 12:
@@ -219,7 +220,8 @@ for idx, (h, extra_args, p) in enumerate(payloads):
 
 t.join(timeout=3)
 srv.close()
-assert len(seen) == 16, seen
+assert len(seen) == 17, seen
+assert (seen[16]["harness"], seen[16]["session"], seen[16]["profile"], seen[16]["command"]) == ("amp","T-abc","work","pwd")
 assert seen[0]["profile"] == "work" and seen[0]["sandboxed"] is True, seen[0]
 assert seen[1]["profile"] == "work" and seen[1]["sandboxed"] is False and seen[1]["command"] == "git push", seen[1]
 assert seen[2]["profile"] == "work" and seen[2]["sandboxed"] is False and seen[2]["command"] == "echo hi", seen[2]

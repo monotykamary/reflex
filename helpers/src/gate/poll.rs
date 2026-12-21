@@ -10,6 +10,24 @@ mod transcript;
 
 fn context(req: &Value) -> Result<Value> {
     let h = home()?.canonicalize()?;
+    if req["harness"] == "amp" {
+        let path = transcript::amp_path(&h, req).context("invalid Amp thread")?;
+        ensure!(
+            path.canonicalize()? == path && path.is_file(),
+            "invalid thread path"
+        );
+        let mut bytes = Vec::new();
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?
+            .take(16 * 1024 * 1024)
+            .read_to_end(&mut bytes)?;
+        let turns = transcript::turns("amp", s(req, "session"), &bytes, false);
+        return Ok(
+            json!({"userMessages":turns.messages,"lastExplicitUserMessage":turns.messages.last()}),
+        );
+    }
     let mut file = PathBuf::from(s(req, "transcriptPath")).canonicalize()?;
     ensure!(
         file.starts_with(&h) && file.is_file(),

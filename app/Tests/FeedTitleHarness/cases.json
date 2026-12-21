@@ -1,4 +1,7 @@
 [
+  ["passive", "## **Amp result**", "## **Amp result**\n\n- Passed", ""],
+  ["passive", "## Amp result", "## Amp result\n\nDetails", ""],
+  ["explicit", "## Amp result", "## Amp result\n\nDetails", "## Amp result"],
   ["passive", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/workspace/gdp-wired-motion-072/audio.js)", ""],
   ["explicit", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/workspace/gdp-wired-motion-072/audio.js)", "ElevenLabs Sound Design & Voiceover (/data/workspace/gdp-wired-motion-072/audio-gen.mjs, /data/…"],
   ["passive", "Design…", "Design details", "Design…"],

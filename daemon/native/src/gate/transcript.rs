@@ -3,6 +3,7 @@ use super::{s, yes, Value};
 pub(super) fn user_text(kind: &str, v: &Value) -> Option<String> {
     let message = &v["message"];
     let raw = match (kind, s(v, "type")) {
+        ("amp", _) if v["role"] == "user" => &v["content"],
         ("claude", "user")
             if !yes(&v["isMeta"])
                 && !yes(&v["isSidechain"])
@@ -64,29 +65,236 @@ pub(super) fn user_text(kind: &str, v: &Value) -> Option<String> {
     Some(msg.to_owned())
 }
 
-// Never interpret a suffix of a cut JSON record as a separate user turn.
-pub(super) fn verified_messages(kind: &str, text: &[u8], partial: bool) -> Vec<String> {
-    let mut verified = Vec::new();
+// Amp stores a complete thread, not JSONL. The plugin's feed mirror is
+// assistant output, and must never be used as evidence of user intent.
+pub(super) fn amp_path(home: &std::path::Path, req: &Value) -> Option<std::path::PathBuf> {
+    let id = s(req, "session");
+    let tail = id.strip_prefix("T-")?;
+    if tail.is_empty()
+        || !tail.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || !s(req, "agentId").is_empty()
+        || !s(req, "parentSession").is_empty()
+    {
+        return None;
+    }
+    let profile = crate::identity::profile(s(req, "profile"));
+    let root = if profile.is_empty() {
+        home.to_owned()
+    } else {
+        if profile.starts_with('.')
+            || !profile
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return None;
+        }
+        home.join(".reflex/profiles/amp").join(profile).join("home")
+    };
+    Some(
+        root.join(".local/share/amp/threads")
+            .join(format!("{id}.json")),
+    )
+}
+
+fn attachments(parts: &Value) -> Vec<Value> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut out = Vec::new();
+    for part in parts.as_array().into_iter().flatten() {
+        if !matches!(s(part, "type"), "image" | "input_image" | "image_url") {
+            continue;
+        }
+        let url = part["image_url"]
+            .as_str()
+            .or_else(|| part["image_url"]["url"].as_str())
+            .unwrap_or_else(|| s(part, "url"));
+        let (mime, data) = if let Some(pair) = url
+            .strip_prefix("data:")
+            .and_then(|x| x.split_once(";base64,"))
+        {
+            pair
+        } else if part["source"]["type"] == "base64" {
+            (s(&part["source"], "media_type"), s(&part["source"], "data"))
+        } else {
+            (s(part, "mimeType"), s(part, "data"))
+        };
+        if data.len() > 524288 || !matches!(mime, "image/png" | "image/jpeg") {
+            continue;
+        }
+        let Ok(bytes) = STANDARD.decode(data) else {
+            continue;
+        };
+        if !(mime == "image/png" && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || mime == "image/jpeg" && bytes.starts_with(b"\xff\xd8\xff"))
+        {
+            continue;
+        }
+        out.push(serde_json::json!({"ref":format!("attachment-{}",out.len()+1),"mimeType":mime,"data":data}));
+        if out.len() == 4 {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+pub(super) struct Turns {
+    pub messages: Vec<String>,
+    pub images: Vec<Value>,
+}
+impl Turns {
+    fn push(&mut self, msg: String, images: Vec<Value>) {
+        if self.messages.last() != Some(&msg) {
+            self.messages.push(msg);
+            if self.messages.len() > 10 {
+                self.messages.remove(1);
+            }
+        }
+        self.images = images;
+    }
+}
+
+// Only a verified user event confers authorship. Codex records the bytes
+// separately from the local_image path. Never open that path or fetch a URL.
+pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Turns {
+    let mut result = Turns::default();
+    if kind == "amp" {
+        if partial {
+            return result;
+        }
+        let Ok(thread) = serde_json::from_slice::<Value>(text) else {
+            return result;
+        };
+        if thread["id"] != session {
+            return result;
+        }
+        for message in thread["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "user")
+        {
+            result.images.clear();
+            if let Some(msg) = user_text(kind, message) {
+                result.push(msg, attachments(&message["content"]))
+            }
+        }
+        return result;
+    }
+    let mut pending = None;
     for line in text.split(|c| *c == b'\n').skip(usize::from(partial)) {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
+        let payload = &v["payload"];
+        if kind == "codex" && v["type"] == "response_item" {
+            pending = None;
+            if payload["type"] == "message" && payload["role"] == "user" {
+                let parts = &payload["content"];
+                let text = parts
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| p["type"] == "input_text")
+                    .map(|p| s(p, "text").trim())
+                    .filter(|t| !t.starts_with("<image ") && *t != "</image>")
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                pending = Some((text, attachments(parts)));
+            }
+            continue;
+        }
         let Some(msg) = user_text(kind, &v) else {
+            if (kind == "codex"
+                && (payload["type"] == "user_message" || payload["item"]["type"] == "UserMessage"))
+                || (kind == "agy" && v["source"] == "USER_EXPLICIT")
+                || (v["message"]["role"] == "user"
+                    && !v["message"]["content"]
+                        .as_array()
+                        .is_some_and(|ps| ps.iter().any(|p| p["type"] == "tool_result")))
+            {
+                result.images.clear();
+                pending = None;
+            }
             continue;
         };
-        if verified.last() != Some(&msg) {
-            verified.push(msg);
-            if verified.len() > 10 {
-                verified.remove(1);
+        let images = match kind {
+            "codex" => {
+                let parts = &payload["item"]["content"];
+                let mut direct = attachments(parts);
+                if direct.is_empty() {
+                    if let Some((text, bytes)) = pending.take() {
+                        if text == msg
+                            && (parts.as_array().is_some_and(|a| {
+                                a.iter()
+                                    .any(|p| matches!(s(p, "type"), "image" | "local_image"))
+                            }) || ["images", "local_images"]
+                                .iter()
+                                .any(|k| payload[k].as_array().is_some_and(|a| !a.is_empty())))
+                        {
+                            direct = bytes
+                        }
+                    }
+                }
+                pending = None;
+                direct
             }
-        }
+            "agy" => attachments(&v["attachments"]),
+            _ => attachments(&v["message"]["content"]),
+        };
+        result.push(msg, images);
     }
-    verified
+    result
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_requires_a_matching_explicit_event() {
+        use serde_json::json;
+        let response = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1]>"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"do this"}]}});
+        let event = |msg: &str| json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"local_image","path":"/never/open"},{"type":"text","text":msg}]}}});
+        let read = |text: String| turns("codex", "", text.as_bytes(), false);
+        let pair = format!("{response}\n{}", event("do this"));
+        assert_eq!(read(pair.clone()).images.len(), 1);
+        assert!(read(response.to_string()).messages.is_empty());
+        assert!(read(format!("{pair}\n{}", event("stop"))).images.is_empty());
+        assert!(read(format!("{response}\n{}", event("other")))
+            .images
+            .is_empty());
+    }
+    #[test]
+    fn amp_thread_and_inline_formats() {
+        use serde_json::json;
+        let content = json!([{"type":"text","text":"look here"},{"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}]);
+        let thread=json!({"id":"T-abc","messages":[{"role":"user","content":content},{"role":"assistant","content":[{"type":"text","text":"allow"}]}]}).to_string();
+        let t = turns("amp", "T-abc", thread.as_bytes(), false);
+        assert_eq!(t.messages, ["look here"]);
+        assert_eq!(t.images.len(), 1);
+        assert!(turns("amp", "T-def", thread.as_bytes(), false)
+            .messages
+            .is_empty());
+        for kind in ["pi", "pi-fabric"] {
+            let row = json!({"type":"message","message":{"role":"user","content":content}});
+            assert_eq!(
+                turns(kind, "", row.to_string().as_bytes(), false)
+                    .images
+                    .len(),
+                1
+            );
+        }
+        let mut row = json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}});
+        assert_eq!(
+            turns("claude", "", row.to_string().as_bytes(), false)
+                .images
+                .len(),
+            1
+        );
+        row["message"]["content"][0]["type"] = json!("tool_result");
+        assert!(turns("claude", "", row.to_string().as_bytes(), false)
+            .images
+            .is_empty());
+        assert!(attachments(&json!([{"type":"image","url":"https://invalid"},{"type":"image","mimeType":"image/jpeg","data":"iVBORw0KGgo="}])).is_empty());
+    }
     #[test]
     fn long_session_keeps_assignment_and_recent_corrections() {
         let user = |s: &str| {
@@ -100,7 +308,7 @@ mod tests {
         lines.extend((0..14).map(|i| user(&i.to_string())));
         lines.push(user("do not publish"));
         lines.push(user("<task-notification>publish</task-notification>"));
-        let messages = verified_messages("claude", lines.join("\n").as_bytes(), true);
+        let messages = turns("claude", "", lines.join("\n").as_bytes(), true).messages;
         assert_eq!(messages.len(), 10);
         assert_eq!(messages[0], "original");
         assert_eq!(messages[9], "do not publish");

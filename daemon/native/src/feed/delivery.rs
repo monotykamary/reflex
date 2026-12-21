@@ -46,7 +46,14 @@ impl State {
 }
 impl Feed {
     pub async fn resume_action(&self, q: &Value) -> Result<Value> {
-        if s(q, "mode") == "fork" || s(q, "session").is_empty() {
+        if s(q, "mode") == "fork" {
+            ensure!(
+                matches!(
+                    s(q, "kind").split('[').next(),
+                    Some("claude" | "pi" | "pi-fabric")
+                ),
+                "this harness cannot fork safely"
+            );
             return crate::terminal::api(&self.core, "/api/resume", q).await;
         }
         let spec = s(q, "kind");
@@ -66,6 +73,10 @@ impl Feed {
             raw.split_once(':').unwrap_or(("", raw))
         };
         let target = json!({"authorSession":q["session"],"authorProfile":profile,"authorKind":kind,"cwd":cwd,"machine":host});
+        ensure!(
+            !s(q, "session").is_empty() || q["mode"] == "continue",
+            "invalid session"
+        );
         let (pane, resumed) = self.obtain(&target, q, "").await?;
         if !resumed && !s(q, "text").is_empty() {
             ensure!(
@@ -119,14 +130,14 @@ impl Feed {
     ) -> Result<String> {
         let target = State::target_in(agents, p);
         let unidentified = agents.iter().any(|a| {
-            if machine(s(a, "pane")) != s(p, "machine") || !s(a, "session").is_empty() {
+            if machine(s(a, "pane")) != s(p, "machine")
+                || (!s(p, "authorSession").is_empty() && !s(a, "session").is_empty())
+            {
                 return false;
             }
             (!s(p, "authorPane").is_empty() && a["pane"] == p["authorPane"])
-                || (a["kind"] == "claude"
-                    && p["authorKind"] == "claude"
-                    && a["cwd"] == p["cwd"]
-                    && s(a, "profile") == s(p, "authorProfile"))
+                || (State::compatible(a, p)
+                    && (s(a, "cwd").is_empty() || s(p, "cwd").is_empty() || a["cwd"] == p["cwd"]))
         });
         let evidence = ResumeEvidence::run(&ResumeEvidenceInput {
             connected,
@@ -143,11 +154,18 @@ impl Feed {
     async fn obtain(&self, p: &Value, request: &Value, budget: &str) -> Result<(String, bool)> {
         let session = s(p, "authorSession");
         let host = s(p, "machine");
-        let key = format!(
-            "{host}/{}/{}:{session}",
-            s(p, "authorKind"),
-            s(p, "authorProfile")
-        );
+        // Profile-less feed metadata and named restores can refer to the same
+        // writer. Serialize before testing compatibility with an existing pane.
+        let key = if session.is_empty() {
+            format!(
+                "{host}/continue/{}/{}/{}",
+                s(p, "authorKind"),
+                s(p, "authorProfile"),
+                s(p, "cwd")
+            )
+        } else {
+            format!("{host}/{}", crate::identity::id(session))
+        };
         let guard = {
             let mut locks = self.resume.lock().await;
             locks.retain(|_, v| v.strong_count() > 0);
@@ -161,7 +179,7 @@ impl Feed {
         let _owner = guard.lock().await;
         let st = self.state.lock().await;
         let live = st.target(p);
-        let booting = st.resumed.get(&key).filter(|(_, until)| *until > now());
+        let booting = st.resumed.get(&key).filter(|(_, until, _)| *until > now());
         let claim = Ownership::run(&OwnershipInput {
             request: true,
             live: !live.is_empty(),
@@ -172,7 +190,8 @@ impl Feed {
         if !live.is_empty() {
             return Ok((live, false));
         }
-        if let Some((pane, _)) = booting {
+        if let Some((pane, _, owner)) = booting {
+            ensure!(State::compatible(owner, p), AwaitOwner);
             return Ok((pane.clone(), false));
         }
         drop(st);
@@ -196,7 +215,7 @@ impl Feed {
         let starting = st
             .resumed
             .get(&key)
-            .is_some_and(|(_, until)| *until > now());
+            .is_some_and(|(_, until, _)| *until > now());
         let live = Self::resume_owner(&agents, p, connected, starting)?;
         let decide = Ownership::run(&OwnershipInput {
             request: false,
@@ -218,15 +237,22 @@ impl Feed {
             st.launches.entry(budget.into()).or_default().push(now());
         }
         drop(st);
-        let result = crate::terminal::api(&self.core, "/api/resume", request).await?;
+        let mut launch = request.clone();
+        // --last can select a different thread than the one we just checked.
+        if !session.is_empty() && launch["mode"] == "continue" {
+            launch["mode"] = json!("resume");
+        }
+        let result = crate::terminal::api(&self.core, "/api/resume", &launch).await?;
         let pane = s(&result, "pane");
         ensure!(!pane.is_empty(), "resume failed");
         let mut st = self.state.lock().await;
-        st.resumed.retain(|_, (_, until)| *until > now());
-        st.resumed.insert(key, (pane.to_owned(), now() + 30000));
+        st.resumed.retain(|_, (_, until, _)| *until > now());
+        let owner = json!({"kind":p["authorKind"],"profile":p["authorProfile"],"session":session});
+        st.resumed
+            .insert(key, (pane.to_owned(), now() + 30000, owner));
         let mut changed = false;
         for post in st.data["posts"].as_array_mut().unwrap() {
-            if s(post, "authorSession") == session
+            if crate::identity::same(s(post, "authorSession"), session)
                 && s(post, "machine") == host
                 && s(post, "authorKind") == s(p, "authorKind")
                 && s(post, "authorProfile") == s(p, "authorProfile")
@@ -351,6 +377,22 @@ impl Feed {
 mod tests {
     use super::*;
     #[test]
+    fn sandbox_restores_wait_for_identity_across_harnesses() -> Result<()> {
+        for kind in crate::capabilities::FEED_RESUME {
+            let post = json!({"machine":"box","authorKind":kind,"authorProfile":"tom","authorSession":"T-abc","cwd":"/repo"});
+            let mut pane =
+                json!({"pane":"box/t2","kind":kind,"cwd":"/repo","profile":format!("{kind}[tom]")});
+            assert!(Feed::resume_owner(&[pane.clone()], &post, true, false).is_err());
+            pane["session"] = json!("T-abc");
+            assert_eq!(
+                Feed::resume_owner(&[pane.clone()], &post, true, false)?,
+                "box/t2"
+            );
+            assert!(Feed::resume_owner(&[pane], &post, false, false).is_err());
+        }
+        Ok(())
+    }
+    #[test]
     fn resume_evidence_laws() {
         let v =
             gdp_wired::prelude::prove_decision(&ResumeEvidence::machine(), &ResumeEvidence::laws());
@@ -456,6 +498,10 @@ mod tests {
         assert_eq!(a["pane"], "t9");
         assert_eq!(a["pane"], b["pane"]);
         assert_ne!(a["resumed"], b["resumed"]);
+        f.observe(&[json!({"pane":"t9","kind":"codex","session":"","cwd":"/tmp"})])
+            .await;
+        let alias = json!({"kind":"codex[tom]","session":"time_abc.jsonl","cwd":"/tmp"});
+        assert_eq!(f.resume_action(&alias).await?["pane"], "t9");
         f.observe(&[json!({"pane":"t9","kind":"codex","session":"abc","cwd":"/tmp"})])
             .await;
         assert_eq!(f.resume_action(&action).await?["pane"], "t9");

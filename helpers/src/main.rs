@@ -2,6 +2,8 @@ mod amp;
 #[allow(dead_code)]
 #[path = "../../daemon/native/src/capabilities.rs"]
 mod capabilities;
+#[path = "../../daemon/native/src/identity.rs"]
+mod identity;
 mod cli;
 mod feed;
 mod gate;

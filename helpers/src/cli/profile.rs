@@ -31,6 +31,39 @@ struct Profile {
     name: String,
     path: PathBuf,
 }
+// Independent daemons can both observe a vacant sandbox. Take the final
+// claim on the execution host. The OS releases it on exit, even after a crash.
+fn claim_resume(dir: &Path, harness: &str, session: &str) -> Result<fs::File> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::OpenOptionsExt;
+    mkdir(dir)?;
+    let key = Sha256::digest(format!("{harness}/{}", crate::identity::id(session)));
+    let fd = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(format!("{key:x}")))?;
+    fd.try_lock()
+        .context("session already resuming or active on this machine")?;
+    Ok(fd)
+}
+
+#[test]
+fn concurrent_resumes_share_a_host_claim() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let first = claim_resume(d.path(), "amp", "T-abc")?;
+    assert!(claim_resume(d.path(), "amp", "T-abc").is_err());
+    assert!(claim_resume(d.path(), "amp", "T-def").is_ok());
+    drop(first);
+    assert!(claim_resume(d.path(), "amp", "T-abc").is_ok());
+    let _pi = claim_resume(d.path(), "pi", "time_abc.jsonl")?;
+    assert!(claim_resume(d.path(), "pi", "abc").is_err());
+    Ok(())
+}
+
 impl Profile {
     fn parse(spec: &str) -> Result<Self> {
         let (h, explicit) = match spec.strip_suffix(']').and_then(|v| v.split_once('[')) {
@@ -77,6 +110,17 @@ impl Profile {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn();
+        }
+        let session = var("REFLEX_RESUME_ID");
+        if !session.is_empty() {
+            use std::os::unix::process::ExitStatusExt;
+            let _claim = claim_resume(&home().join(".reflex/resume"), &self.harness, &session)?;
+            let status = cmd.env_remove("REFLEX_RESUME_ID").status()?;
+            std::process::exit(
+                status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
+            )
         }
         execute(cmd)
     }

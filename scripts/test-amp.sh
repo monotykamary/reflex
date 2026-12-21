@@ -44,6 +44,20 @@ test "$(cat "$d/args")" = '--executor
 orb
 Check $HOME "test"'
 if scripts/reflex.sh run --executor orb codex hey 2>/dev/null; then exit 1; fi
+# Two controllers may independently dispatch the same resume to this host.
+python3 - <<'PY'
+import os, subprocess
+cmd=['scripts/reflex.sh','profile','run','amp[work]','threads','continue','T-abc']
+env=dict(os.environ, REFLEX_RESUME_ID='T-abc')
+first=subprocess.Popen(cmd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+try:
+    assert first.stdout.readline()==b'threads\n'
+    other=subprocess.run(cmd,env=env,input=b'',capture_output=True,timeout=5)
+    assert other.returncode and b'already resuming' in other.stderr, other
+finally:
+    first.communicate(timeout=5)
+assert subprocess.run(cmd,env=env,input=b'',capture_output=True,timeout=5).returncode==0
+PY
 bun - <<'JS'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync,unlinkSync} from 'node:fs'
@@ -72,6 +86,8 @@ events['agent.end']({...event,messages,status:'cancelled'})
 assert.equal(body(),'')
 events['agent.end']({...event,messages,status:'done'})
 assert.equal(body(),'## Header')
+events['agent.end']({...event,thread:{id:'T-def'},messages:[{...messages[0],content:[{type:'text',text:'side thread'}]}],status:'done'})
+assert.equal(body(),'## Header')
 const gate = home+'/.local/lib/reflex/amp/reflex-gate.sh'
 unlinkSync(gate) // Never follow a launcher symlink into the source or bundle.
 let asks=0
@@ -83,5 +99,8 @@ for (const [behavior,expected] of [['deny','reject-and-continue'],['allow','allo
   assert.equal(JSON.parse(readFileSync(home+'/request')).tool_input.command,'pwd')
 }
 assert.equal(asks,2)
+assert.equal(JSON.parse(readFileSync(home+'/request')).session_id,'T-abc')
+await events['tool.call']({...event,thread:{id:'T-def'}},ctx)
+assert.equal(JSON.parse(readFileSync(home+'/request')).agent_id,'T-def')
 console.log('Amp launch, resume, imports, Markdown, tool guard and human fallback passed')
 JS

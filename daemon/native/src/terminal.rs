@@ -312,7 +312,13 @@ pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Valu
         });
     let owners = terminals
         .iter()
-        .filter(|t| t["state"] != "finished" && !shell(t))
+        .filter(|t| {
+            t["state"] != "finished"
+                && (!shell(t)
+                    || (!kind(t).is_empty()
+                        && text(&t["labels"], "reflex.shell").is_empty()
+                        && num(&t["foreground"]["pid"]) == 0))
+        })
         .map(agent)
         .collect();
     Ok((owners, connected))
@@ -444,9 +450,7 @@ fn stopped(list: &Value) -> Vec<Value> {
                         && ((!name.is_empty() && name == text(x, "name"))
                             || (!session.is_empty()
                                 && !other.is_empty()
-                                && (session == other
-                                    || session.ends_with(&format!("_{other}.jsonl"))
-                                    || other.ends_with(&format!("_{session}.jsonl")))))
+                                && crate::identity::same(session, other)))
                 })
             {
                 return None;
@@ -694,6 +698,9 @@ pub(crate) fn launch_params(b: &Value, resume: bool) -> Result<Value> {
         params["on"] = json!(machine)
     }
     if !session.is_empty() && b["mode"] != "fork" {
+        if resume {
+            params["env"]["REFLEX_RESUME_ID"] = json!(session);
+        }
         params["labels"]["reflex.session"] = json!(session)
     }
     if !profile.is_empty() {

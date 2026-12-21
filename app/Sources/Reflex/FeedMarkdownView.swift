@@ -71,7 +71,7 @@ enum FeedMarkdown {
         case .list(let items): opening = items.first?.text ?? ""
         default: return title
         }
-        if opening == title { return "" }
+        if opening == title || body.split(separator: "\n").first?.trimmingCharacters(in: .whitespaces) == title { return "" }
         // feed-decision clips generated titles to 95 UTF-16 units plus an ellipsis.
         if title.utf16.count == 96, title.hasSuffix("…") {
             let line = opening.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")

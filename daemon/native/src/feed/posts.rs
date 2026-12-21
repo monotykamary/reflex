@@ -132,6 +132,14 @@ impl State {
     pub(super) fn target(&self, p: &Value) -> String {
         Self::target_in(&self.agents, p)
     }
+    pub(super) fn compatible(a: &Value, p: &Value) -> bool {
+        let x = crate::identity::profile(s(p, "authorProfile"));
+        let y = crate::identity::profile(s(a, "profile"));
+        (x.is_empty() || y.is_empty() || x == y)
+            && (matches!(s(p, "authorKind"), "" | "agent")
+                || s(a, "kind").is_empty()
+                || p["authorKind"] == a["kind"])
+    }
     pub(super) fn target_in(agents: &[Value], p: &Value) -> String {
         let session = s(p, "authorSession");
         agents
@@ -142,17 +150,7 @@ impl State {
                         a["pane"] == p["authorPane"]
                             && (s(p, "cwd").is_empty() || p["cwd"] == a["cwd"])
                     } else {
-                        (s(a, "session") == session
-                            || s(a, "session").ends_with(&format!("_{session}.jsonl"))
-                            || (!s(a, "session").is_empty()
-                                && session.ends_with(&format!("_{}.jsonl", s(a, "session")))))
-                            && (s(p, "authorProfile").is_empty()
-                                || s(a, "profile").is_empty()
-                                || p["authorProfile"] == a["profile"])
-                            && (s(p, "authorKind").is_empty()
-                                || s(a, "kind").is_empty()
-                                || p["authorKind"] == "agent"
-                                || p["authorKind"] == a["kind"])
+                        crate::identity::same(s(a, "session"), session) && Self::compatible(a, p)
                     }
             })
             .map(|a| s(a, "pane").into())
@@ -510,8 +508,13 @@ impl Feed {
         // Hand ownership from the launch cache to the live registry on the
         // first successful observation. A later stopped/restarted pane must
         // be immediately resumable, even within the original boot window.
-        st.resumed.retain(|_, (pane, until)| {
-            *until > now() && !agents.iter().any(|a| s(a, "pane") == pane.as_str())
+        st.resumed.retain(|_, (pane, until, owner)| {
+            *until > now()
+                && !agents.iter().any(|a| {
+                    s(a, "pane") == pane.as_str()
+                        && (s(owner, "session").is_empty()
+                            || crate::identity::same(s(owner, "session"), s(a, "session")))
+                })
         });
         for a in agents {
             let pane = s(a, "pane");
@@ -628,7 +631,7 @@ impl Feed {
     pub async fn cancel_child(&self, pane: &str) {
         let mut st = self.state.lock().await;
         st.subscribers.remove(pane);
-        st.resumed.retain(|_, (addr, _)| addr.as_str() != pane);
+        st.resumed.retain(|_, (addr, _, _)| addr.as_str() != pane);
         if let Some(c) = st.data["contacts"].as_array_mut() {
             for child in c
                 .iter_mut()

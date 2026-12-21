@@ -29,7 +29,7 @@ fn profile(a: &Value) -> Option<&str> {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)))
     .then_some(name)
 }
-fn locate(dir: &Path, suffix: &str, depth: u8) -> Option<PathBuf> {
+pub(crate) fn locate(dir: &Path, suffix: &str, depth: u8) -> Option<PathBuf> {
     let mut dirs = vec![];
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let Ok(t) = e.file_type() else { continue };

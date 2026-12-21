@@ -278,8 +278,8 @@ struct RoutingPane: View {
             .padding(.vertical, 4)
 
             Toggle(isOn: $s.decisionImages) {
-                RowLabel("Use images for routing",
-                         "While you type, Ask sends up to four image previews to supported decision models. Turn off for text-only routing. The selected agent still receives the originals.")
+                RowLabel("Use images for routing and permissions",
+                         "Ask can send up to four previews while you type. Permission Guard can send up to four small images from your latest local request to supported decision models. Turn off for text-only decisions.")
             }
             if s.jevProvider == "typesafe" {
                 Toggle(isOn: $s.jevLongContext) {

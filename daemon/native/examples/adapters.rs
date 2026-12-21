@@ -2,6 +2,9 @@
 #[allow(dead_code)]
 #[path = "../src/capabilities.rs"]
 mod capabilities;
+#[allow(dead_code)]
+#[path = "../src/identity.rs"]
+mod identity;
 #[path = "support/mobile.rs"]
 mod mobile;
 #[allow(dead_code, unused_imports)]

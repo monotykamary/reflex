@@ -2338,6 +2338,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const opening =
       first.type === 'heading' ? first.text : first.type === 'list' ? first.items[0]?.text : first.lines?.[0]
     if (!opening) return title
+    if (body.trimStart().split('\n', 1)[0].trim() === title) return ''
     if (title.length === 96 && title.endsWith('…')) {
       const line = opening.replace(/\s+/g, ' ').trim()
       if (line.length > 96 && line.startsWith(title.slice(0, -1))) return ''

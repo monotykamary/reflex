@@ -29,6 +29,7 @@ mod push;
 mod ranking;
 mod recipients;
 mod transcripts;
+pub(crate) use transcripts::locate;
 
 gdp_fun! {
  pub fn FeedRoute{
@@ -132,7 +133,7 @@ struct State {
     subscribers: HashMap<String, Subscriber>,
     host: String,
     node: String,
-    resumed: HashMap<String, (String, u64)>,
+    resumed: HashMap<String, (String, u64, Value)>,
     launches: HashMap<String, Vec<u64>>,
 }
 pub struct Feed {
