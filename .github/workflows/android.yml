@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'monotykamary/reflex' && 'instabox-large' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,7 @@ jobs:
           if-no-files-found: error
   emulator:
     if: github.ref_type == 'branch'
+    # The Android emulator requires /dev/kvm. Instabox CI boxes do not support nested KVM.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
