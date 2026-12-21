@@ -1,0 +1,104 @@
+
+Advanced operations
+  machine new --size VxG | resume NAME [--size VxG] | available
+  machine busy|sessions|terminals|unshare|stream-via NAME | hold NAME HOLDER [PANE...]
+  feed dismiss|snooze|hint|profile|prefs      See reflex feed --help
+  permissions log|list|deferred|state | status | install|uninstall [HARNESS...]
+  setup skill [--on MACHINE] | template | snapshot MACHINE --manifest FILE
+  setup link init|allow|invite|pair|serve|dial|probe|relay|path
+  keys seed|tick|watch|hold|status|usage      See reflex keys --help
+  bus claim|alive MACHINE ID | fixgit MACHINE DIR
+
+Compatibility commands and detailed syntax
+reflex: take a session to another machine. Reflex's move button and @boat
+use these steps; so does the reflex skill, which an agent follows to build
+your template the first time.
+
+  reflex amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
+  reflex machine new [--provider boat|instabox] [--template | --from SNAPSHOT]
+                     [--type T] [--name N] [--no-link]   (instabox's T: VCPUSxGB, "8x16")
+  reflex machine link NAME       pair a connected sandbox over Tailscale
+  reflex machine rm NAME          reflex machine ls
+  reflex machine extend NAME SECONDS | state NAME | resume NAME
+  reflex machine lapse NAME       an instabox box past its time, no window
+                                  open on it anywhere: paused
+  reflex machine pause NAME       now: an instabox box paused (its programs
+                                  kept, only its disk costs); a boat sandbox
+                                  stopped (boat can't pause)
+  reflex machine off NAME         now: stopped (programs end, its disk stays)
+  reflex lane new NAME [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M]
+                 [--size VxG]     a box of its own for one worktree: a fork of
+                                  M (a clean Instabox box with every
+                                  repo and build as they are), else a new box
+                                  with the repo; the worktree made there on B
+                                  (lane/NAME) from REF. Prints the machine
+                                  (lane-NAME) and the worktree's path.
+  reflex lane ls | fetch NAME [--into M] | rm NAME [--force]
+                                  lanes; NAME's branch back into the repo it
+                                  came from; removed only once its work is
+                                  back (fetched or pushed) and nothing is
+                                  left uncommitted, unless --force
+  (In a session on a box with no instabox login, lane asks the Reflex that
+  moved it, which makes the box with its own.)
+  reflex mesh sync                every machine here, in your other Macs' too
+                                  its sandbox's lifetime, state, restart
+  reflex where MACHINE PATH       the path there (~/x here is ~/x there,
+                                  /tmp/x is /tmp/x)
+  (MACHINE "." is this Mac; --from SRC reads from another machine, so a
+  move can go from anywhere to anywhere, through this Mac)
+  reflex sync MACHINE [DIR] [--include PATH]... [--from SRC]
+                                  the project's files (git's view: tracked
+                                  and untracked but not ignored, plus .git),
+                                  and any ignored PATH you name
+  reflex copy MACHINE PATH... [--from SRC]
+                                  files or folders as they are (Downloads,
+                                  notes, data): each to the same path there
+  reflex creds MACHINE [--claude] [--any]
+  reflex session MACHINE KIND SESSION CWD [--from SRC] [--profile NAME]
+                                  again: only what's new since the last time
+  reflex snapshot MACHINE --manifest FILE
+  reflex template [--provider P] [--json|--keep]
+                                  exit 0 current, 1 changed, 2 none
+                                  (--keep: what's here now is current)
+  reflex move self --to MACHINE [PATH...]
+                                  asks Reflex to move this session, and what
+                                  its work needs; you approve it in the app
+  reflex list PATH [--from SRC]   what's in a folder there
+  reflex run-at [--from SRC] [--cwd DIR] [--timeout S] -- COMMAND
+  reflex bring MACHINE PATH... [--from SRC]
+                                  repositories (sync) and anything else (copy)
+  reflex home fetch PATH... | home ls PATH | home machines
+  reflex home run [--cwd DIR] [--timeout S] COMMAND
+  reflex on NAME fetch|ls|run ...  the same, on another machine (home --on NAME)
+                                  from a session Reflex moved: ask the Reflex
+                                  that moved it, over herdr-core's line
+  reflex bus listen MACHINE | bus reply MACHINE ID   (Reflex's side)
+  reflex id                       this machine's Reflex id
+  reflex skill install [--on MACHINE]
+  reflex install                  link this script as ~/.local/bin/reflex
+  reflex post TITLE [OPTS...]     post a non-blocking update, decision, review, or blocker to the shared board
+  reflex feed [SUBCOMMAND...]     read your personalized For You feed (for agents and you), reply, or resolve
+  reflex run [--bg] [--on MACHINE] [--cwd DIR] [--name NAME] SPEC [ARG...]
+                                  run a profile here or start a child with feed updates
+  reflex gate log|deferred|state  inspect persisted permission decisions & deferred actions
+  reflex permissions [ARGS...]    shortcut for `reflex gate log` (works on remote boxes too)
+  reflex keys install             this Mac: reflex-keys (the login holder) and its service
+  reflex keys send MACHINE        reflex-keys there, to receive logins
+  reflex keys ARGS...             reflex-keys itself (seed SPEC, hold SPEC --on M, status)
+  reflex profile new|login|relogin|run|exec|ls|default|shell|adopt|rm ...
+                                  another account for one harness: claude[NAME],
+                                  codex[NAME], agy[NAME], pi[NAME], pi-fabric[NAME],
+                                  opencode, amp, grok (bare claude:
+                                  your own). Its own login and sessions, your
+                                  settings, skills and everything else shared
+    new SPEC                      made (login, run and exec make it too)
+    login SPEC [PROVIDER]         sign it in (pi / pi-fabric: which provider)
+    run SPEC [ARG...]             the harness in it;  exec SPEC COMMAND...
+    ls                            rm SPEC --yes (its sessions and login go)
+    default SPEC                  what a bare harness starts as on this machine
+                                  (claude[] again: your own)
+
+Machines are herdr-core's (`hc machine ls`); `machine new` makes an instabox
+box (or, --provider boat, a boat.dev sandbox) and adds it as a temporary one. Nothing here
+prints a secret.
+  machine migrate-routes [--apply] NAME...  Preview or migrate legacy stream routes

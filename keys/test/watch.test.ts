@@ -9,6 +9,7 @@ import {readJ, world, writeJ, type World} from './world'
 
 const H = 3_600_000
 const KEYS = resolve(import.meta.dir, '..')
+const BIN = process.env.REFLEX_KEYS_TEST_BIN ?? join(KEYS, "target", "debug", "reflex-keys")
 const worlds: World[] = [], watchers: ReturnType<typeof Bun.spawn>[] = []
 afterAll(() => {
   for (const p of watchers) if (p.exitCode === null) p.kill('SIGKILL')   // each by its own PID
@@ -23,7 +24,7 @@ function setup() {
 }
 const ok = (r: {code: number | null; out: string; err: string}) => { if (r.code !== 0) throw new Error(`exit ${r.code}: ${r.err}${r.out}`); return r }
 const startWatch = (w: World, m: string, extra: Record<string, string> = {}) => {
-  const p = Bun.spawn([process.execPath, join(KEYS, 'src', 'cli.ts'), 'watch', '--quiet'], {
+  const p = Bun.spawn([BIN, 'watch', '--quiet'], {
     cwd: w.home(m), env: {...w.env(m), REFLEX_KEYS_POLL_MS: '300', REFLEX_KEYS_TICK_MS: '600000', ...extra}, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
   })
   watchers.push(p)

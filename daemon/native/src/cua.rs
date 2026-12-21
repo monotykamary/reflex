@@ -2,7 +2,7 @@
 // API can supervise leases, but never accepts tool arguments.
 use crate::{gate::Gate, text};
 use anyhow::{bail, ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
+
 use reflex_policies::{Admission, AdmissionInput};
 use serde_json::{json, Value};
 use std::{
@@ -15,14 +15,15 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
     process::{Child, ChildStdout, Command},
     sync::{watch, Mutex, Semaphore},
     time::{sleep, timeout},
 };
 use uuid::Uuid;
-const MAX: u64 = 16 * 1024 * 1024;
+mod live;
+use live::{read, write, Live, MAX};
 fn success(v: impl Into<Value>) -> Value {
     json!({"ok":true,"result":v.into()})
 }
@@ -85,25 +86,6 @@ fn touch(p: &Path) -> Result<()> {
         .open(p)?;
     Ok(())
 }
-async fn write(w: &mut (impl AsyncWrite + Unpin), v: &Value) -> Result<()> {
-    w.write_all(format!("{v}\n").as_bytes()).await?;
-    w.flush().await?;
-    Ok(())
-}
-async fn read(r: &mut (impl AsyncBufRead + Unpin), id: Option<u64>) -> Result<Value> {
-    loop {
-        let mut line = Vec::new();
-        (&mut *r).take(MAX + 1).read_until(b'\n', &mut line).await?;
-        ensure!(
-            !line.is_empty() && (line.len() as u64) <= MAX,
-            "Driver disconnected or response too large"
-        );
-        let v: Value = serde_json::from_slice(&line)?;
-        if id.is_none() || v["id"].as_u64() == id {
-            return Ok(v);
-        }
-    }
-}
 async fn process(cmd: &mut Command, v: &Value) -> Result<Value> {
     let mut p = cmd
         .kill_on_drop(true)
@@ -124,46 +106,6 @@ async fn process(cmd: &mut Command, v: &Value) -> Result<Value> {
         "Driver refused the call"
     );
     Ok(serde_json::from_slice(&bytes)?)
-}
-struct Live {
-    channel: BufReader<UnixStream>,
-    next: u64,
-}
-impl Live {
-    async fn connect(path: &Path, foreground: bool) -> Result<Self> {
-        let mut channel = BufReader::new(UnixStream::connect(path).await?);
-        write(
-            channel.get_mut(),
-            &json!({"method":"packed_mcp_stream","args":{"foreground":foreground}}),
-        )
-        .await?;
-        ensure!(
-            read(&mut channel, None).await?["ok"] == true,
-            "Live stream unavailable"
-        );
-        write(channel.get_mut(),&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.81.1"}}})).await?;
-        ensure!(
-            read(&mut channel, Some(1)).await?["error"].is_null(),
-            "Live initialization failed"
-        );
-        write(
-            channel.get_mut(),
-            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        )
-        .await?;
-        Ok(Self { channel, next: 2 })
-    }
-    async fn call(&mut self, name: &str, args: &Value) -> Result<Value> {
-        let id = self.next;
-        self.next += 1;
-        write(self.channel.get_mut(),&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}})).await?;
-        let msg = read(&mut self.channel, Some(id)).await?;
-        ensure!(
-            msg["error"].is_null() && !msg["result"].is_null() && msg["result"]["isError"] != true,
-            "Driver refused the call"
-        );
-        Ok(success(msg["result"].clone()))
-    }
 }
 struct Mac {
     dir: PathBuf,
@@ -195,9 +137,8 @@ impl Peer {
                 "--timeout",
                 "245",
                 "--",
-                "python3",
-                "-I",
-                "/Applications/Reflex.app/Contents/Resources/scripts/reflex-cua.py",
+                "/Applications/Reflex.app/Contents/Resources/scripts/reflex-helper",
+                "cua",
                 "_peer",
             ]),
             &body,
@@ -267,7 +208,7 @@ impl Driver {
                 foreground: access.foreground,
             }));
         }
-        let worker = scripts().join("cua-worker.py");
+        let worker = scripts().join("reflex-helper");
         let mut flags = Vec::new();
         if access.profile {
             flags.push("profile")
@@ -276,13 +217,12 @@ impl Driver {
             flags.push("foreground")
         }
         let mut command = if local {
-            let mut c = Command::new("python3");
-            c.args(["-I", "-u"]).arg(worker).args(flags);
+            let mut c = Command::new(worker);
+            c.args(["cua", "_worker"]).args(flags);
             c
         } else if let Some(id) = box_id(text(machine, "target")) {
-            let source = STANDARD.encode(fs::read(worker)?);
             let line = format!(
-                "python3 -I -u -c 'import base64;exec(base64.b64decode(\"{source}\"))' {}",
+                r#"exec "$HOME/.local/bin/reflex-helper" cua _worker {}"#,
                 flags.join(" ")
             );
             let mut c = Command::new("instabox");

@@ -18,17 +18,52 @@ gdp_fun! {
  inputs { question:Bool, completion:Bool, present:Bool, blocked:Bool, working:Bool }
  returns { keep:bool = (!question || (present && blocked)) && (!completion || (present && !working)) }
  law stale("questions expire on unblock"){(question && !blocked) => !out.keep}
+ law gone("agent cards disappear with their agent"){(!present && (question || completion)) => !out.keep}
+ law ongoing("a blocked question stays visible"){(question && !completion && present && blocked) => out.keep}
  law note("notes persist until dismissed"){(!question && !completion) => out.keep}
  }
 }
-gdp_fun! {
- pub fn Dispatch {
- inputs { cancelled:Bool, due:Bool, answered:Bool, same:Bool }
- returns { fire:bool = !cancelled && due && (!answered || same), wait:bool = !cancelled && !due }
- law early("never fire before the deadline"){!due => !out.fire}
- law cancelled("cancelled actions disappear"){cancelled => (!out.fire && !out.wait)}
- law stale("never act on an obsolete menu"){(answered && !same) => !out.fire}
+// Every enqueue creates one independent clock. Keeping completed clocks
+// inert makes the once-only guarantee hold even across repeated ticks.
+gdp_wired_macros::gdp_rule! {
+ pub rule Dispatch {
+    params { due: Nat }
+    inputs { now: Nat, tick: Bool, cancelled: Bool, current: Bool }
+    state { pending: Bool = true, runs: Nat = 0, fire: Bool = false }
+    flags {
+        ripe = tick && now >= due;
+        execute = pending && !cancelled && ripe && current;
+    }
+    step {
+        pending = pending && !cancelled && !ripe;
+        runs = if execute { runs + 1 } else { runs };
+        fire = execute;
+    }
+    law once("a dispatch runs at most once"){runs <= 1}
+    law gone("a completed dispatch is never pending"){(runs > 0) => !pending}
+    law emitted("a firing has exactly one execution"){fire => runs == 1}
+    step_law deadline("only a live, ripe tick fires"){
+        then { after.fire => (before.pending && tick && now >= due && current && !cancelled) }
+    }
+    step_law cancel("cancelling removes a dispatch immediately"){
+        when { cancelled } then { !after.pending && !after.fire }
+    }
+    step_law keep("early ticks and unrelated commands preserve the pending queue"){
+        when { !cancelled && (!tick || now < due) }
+        then { ((after.pending && before.pending) || (!after.pending && !before.pending)) && !after.fire }
+    }
+    step_law partition("every due action leaves the queue and only current ones execute"){
+        when { pending && tick && now >= due && !cancelled }
+        then { !after.pending && ((after.fire && current) || (!after.fire && !current)) }
+    }
+    step_law terminal("completed or cancelled actions never return"){
+        when { !pending } then { !after.pending && !after.fire }
+    }
  }
+}
+struct Queued {
+    data: Value,
+    clock: Dispatch,
 }
 #[derive(Default)]
 pub struct Model {
@@ -36,7 +71,7 @@ pub struct Model {
     pub machines: std::collections::BTreeMap<String, String>,
     pub folders: Vec<Value>,
     inbox: Vec<Value>,
-    pending: Vec<Value>,
+    pending: Vec<Queued>,
     receipts: Vec<Value>,
     next: u64,
     online: bool,
@@ -124,28 +159,38 @@ impl Model {
         self.agents = agents
     }
     fn enqueue(&mut self, action: Value, label: String, item: u64, undo: u64) -> Value {
-        let d = json!({"ok":true,"id":self.id(),"label":label,"item":item,"action":action,"due":self.time()+undo,"left":undo});
-        self.pending.push(d.clone());
+        let due = self.time().saturating_add(undo);
+        let d = json!({"ok":true,"id":self.id(),"label":label,"item":item,"action":action,"due":due,"left":undo});
+        self.pending.push(Queued {
+            data: d.clone(),
+            clock: Dispatch::new(DispatchParams { due }).expect("unconstrained deadline"),
+        });
         public_dispatch(d)
     }
     fn drain(&mut self, cancel: Option<u64>) -> Vec<Value> {
-        let now = self.time();
+        self.drain_at(cancel, self.time())
+    }
+    fn drain_at(&mut self, cancel: Option<u64>, now: u64) -> Vec<Value> {
         let mut due = vec![];
-        self.pending.retain_mut(|d| {
+        self.pending.retain_mut(|entry| {
+            let d = &mut entry.data;
             let left = d["due"].as_u64().unwrap().saturating_sub(now);
             d["left"] = json!(left);
             let id = d["item"].as_u64().unwrap_or_default();
-            let disposition = Dispatch::run(&DispatchInput {
-                cancelled: cancel.is_some_and(|c| d["id"] == c),
-                due: cancel.is_none() && left == 0,
-                answered: id != 0,
-                same: self.inbox.iter().any(|i| i["id"] == id),
-            });
-            if disposition.fire {
+            entry
+                .clock
+                .step(DispatchInput {
+                    now,
+                    tick: cancel.is_none(),
+                    cancelled: cancel.is_some_and(|c| d["id"] == c),
+                    current: id == 0 || self.inbox.iter().any(|i| i["id"] == id),
+                })
+                .expect("bounded dispatch transition");
+            if entry.clock.state().fire {
                 due.push(d.clone());
                 self.inbox.retain(|i| i["id"] != id);
             }
-            disposition.wait
+            entry.clock.state().pending
         });
         due
     }
@@ -186,21 +231,66 @@ async fn snapshot(app: &App, alerts: bool) -> Value {
             o.remove("screen");
         }
     }
-    json!({"now":s.time(),"undo":app.cfg.undo,"herdr":s.online,"folders":s.folders.len(),"agents":agents,"inbox":s.inbox,"pending":s.pending.iter().cloned().map(public_dispatch).collect::<Vec<_>>(),"receipts":s.receipts,"feed":feed})
+    json!({"version":1,"now":s.time(),"undo":app.cfg.undo,"herdr":s.online,"folders":s.folders.len(),"agents":agents,"inbox":s.inbox,"pending":s.pending.iter().map(|d| public_dispatch(d.data.clone())).collect::<Vec<_>>(),"receipts":s.receipts,"feed":feed})
+}
+// Serialize once for every connected UI. Each update is a complete snapshot,
+// so a slow reader can skip revisions and a reconnect needs no replay log.
+async fn publish(app: Shared) {
+    let mut interval = tokio::time::interval(Duration::from_millis(200));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut prior = Value::Null;
+    let mut last = Instant::now();
+    loop {
+        interval.tick().await;
+        if app.snapshots.receiver_count() == 0 {
+            prior = Value::Null;
+            continue;
+        }
+        let mut next = snapshot(&app, false).await;
+        let now = next["now"].take();
+        if next != prior || last.elapsed() >= Duration::from_secs(3) {
+            prior = next.clone();
+            next["now"] = now;
+            app.snapshots.send_replace(next.to_string());
+            last = Instant::now();
+        }
+    }
 }
 pub async fn stream(app: Shared, alerts: bool, mut ws: WebSocket) {
+    if !alerts {
+        let mut updates = app.snapshots.subscribe();
+        // Never replay a cached snapshot from before the last disconnect.
+        let initial = snapshot(&app, false).await;
+        if ws
+            .send(Message::Text(initial.to_string().into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        loop {
+            tokio::select! {
+                result=updates.changed()=>{
+                    if result.is_err(){return}
+                    let data=updates.borrow_and_update().clone();
+                    if ws.send(Message::Text(data.into())).await.is_err(){return}
+                }
+                msg=ws.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)|Message::Text(_)))){return}
+            }
+        }
+    }
     let mut prior = Value::Null;
     let mut interval = tokio::time::interval(Duration::from_millis(200));
     loop {
         tokio::select! {
-        _=interval.tick()=>{
-        let v=snapshot(&app,alerts).await;
-        let mut comparable=v.clone();if let Some(o)=comparable.as_object_mut(){o.remove("now");}
-        if prior!=comparable{
-        if ws.send(Message::Text(v.to_string().into())).await.is_err(){return}
-        prior=comparable;
-        }},
-        msg=ws.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)|Message::Text(_)))){return}
+            _=interval.tick()=>{
+                let next=snapshot(&app,true).await;
+                if prior!=next {
+                    if ws.send(Message::Text(next.to_string().into())).await.is_err(){return}
+                    prior=next;
+                }
+            }
+            msg=ws.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)|Message::Text(_)))){return}
         }
     }
 }
@@ -255,6 +345,7 @@ async fn execute(app: &App, d: &Value) -> Result<String> {
         .to_owned())
 }
 pub fn start(app: Shared) {
+    tokio::spawn(publish(app.clone()));
     let a = app.clone();
     tokio::spawn(async move {
         a.state.lock().await.started = Some(Instant::now());
@@ -272,7 +363,10 @@ pub fn start(app: Shared) {
             a.alerts
                 .observe(serde_json::from_value(ids).unwrap_or_default())
                 .await;
-            tokio::time::sleep(Duration::from_millis(450)).await;
+            tokio::select! {
+                _ = a.feed.changed.notified() => {},
+                _ = tokio::time::sleep(Duration::from_millis(450)) => {},
+            }
         }
     });
     let a = app.clone();
@@ -341,7 +435,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                 .find(|i| i["id"] == item)
                 .context("stale item")?;
             ensure!(
-                !s.pending.iter().any(|d| d["item"] == item),
+                !s.pending.iter().any(|d| d.data["item"] == item),
                 "already queued"
             );
             let opt = i["options"]
@@ -433,7 +527,45 @@ mod tests {
         }
         prove!(Transition);
         prove!(Lifetime);
-        prove!(Dispatch);
+        let proof = gdp_wired::prelude::prove_steps(
+            &Dispatch::machine(),
+            &Dispatch::laws(),
+            &Dispatch::step_laws(),
+        );
+        assert!(
+            proof.proven && proof.checked && proof.assumes.is_empty(),
+            "{proof:?}"
+        );
+    }
+    #[test]
+    fn reject_permanent_pending() {
+        let mut machine = Dispatch::machine();
+        machine
+            .step
+            .state
+            .as_mut()
+            .unwrap()
+            .insert("pending".into(), gdp_wired_ir::E::konst(1));
+        let v = gdp_wired::prove_steps(&machine, &Dispatch::laws(), &Dispatch::step_laws());
+        assert!(!v.proven && v.witness.is_some(), "{v:?}");
+    }
+    #[test]
+    fn draining_partitions_the_queue_and_only_consumes_a_menu_once() {
+        let mut state = Model::default();
+        let item = state.post(json!({"kind":"ask"}));
+        let first = state.enqueue(json!({}), "first".into(), item, 0);
+        state.enqueue(json!({}), "duplicate".into(), item, 0);
+        let later = state.enqueue(json!({}), "later".into(), 0, 1);
+        let cancel = state.enqueue(json!({}), "cancel".into(), 0, 1);
+        assert!(state.drain(cancel["id"].as_u64()).is_empty());
+        let fired = state.drain(None);
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0]["id"], first["id"]);
+        assert!(state.inbox.is_empty());
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(state.pending[0].data["id"], later["id"]);
+        assert_eq!(state.drain_at(None, 1).len(), 1);
+        assert!(state.drain(None).is_empty());
     }
     #[test]
     fn cancelled_and_stale_actions_do_not_run() {

@@ -47,7 +47,7 @@ reflex run claude --resume &lt;ID&gt;   # auto-starts in whichever profile owns 
 
     <h2 id="credential-holder">2. How <code>reflex-keys</code> prevents OAuth logouts</h2>
     <p>Claude Code, Codex, and pi use single-use rotating refresh tokens. Simply copying <code>auth.json</code> or Keychain items to multiple Macs or cloud boxes logs them out as soon as two machines refresh the same token.</p>
-    <p><code>reflex-keys</code> solves this with a <strong>formally proven single-holder lease protocol</strong> (<code>keys/laws/protocol.ts</code>, 11 laws verified by <code>gdp-wired</code>):</p>
+    <p><code>reflex-keys</code> solves this with a <strong>formally proven single-holder lease protocol</strong> (<code>keys/src/protocol.rs</code>, verified by native Rust <code>gdp-wired</code>):</p>
     <ul>
       <li><strong>One holder per profile:</strong> Exactly one machine holds the real refresh token and refreshes proactively using the real harness itself (<code>claude daemon run</code> for Claude, <code>codex app-server</code> for Codex, <code>pi auth print-bearer-token</code> for pi).</li>
       <li><strong>Push over <code>herdr-core</code>:</strong> A background LaunchAgent (<code>reflex-keys watch</code>) watches for token updates every 15 seconds and runs a full tick every 10 minutes, pushing numbered generations to every other Mac and cloud sandbox over <code>hc exec --on M -i</code>.</li>

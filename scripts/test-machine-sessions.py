@@ -1,42 +1,42 @@
-"""Exercise the Linux probe against a synthetic proc tree, including cold recovery."""
-import contextlib
-import io
+"""Drive the actual CLI through hc. No live machine or process scan."""
 import json
+import os
 import pathlib
+import subprocess
 import tempfile
 
-script = pathlib.Path(__file__).with_name("reflex.sh").read_text()
-probe = script.split("SESSIONS_PROBE='", 1)[1].split("'\nmachine_sessions()", 1)[0]
+script = pathlib.Path(__file__).resolve().with_name("reflex.sh")
 with tempfile.TemporaryDirectory() as temp:
-    root = pathlib.Path(temp)
-    cli = root / ".local/bin/hc"
-    cli.parent.mkdir(parents=True)
-    cli.write_text("""#!/bin/sh
-[ "$1" = get ] && [ "$2" = t1 ] || exit 1
-echo '{"labels":{"reflex.kind":"amp","reflex.session":"T-abc"}}'
+    home = pathlib.Path(temp)
+    binary = home / ".local/bin/reflex-helper"
+    stub = home / "fixture"
+    stub.write_text("""#!/bin/sh
+[ "$1" = sessions ] || exit 1
+echo '{"up":800,"agents":[]}'
 """)
-    cli.chmod(0o700)
-
-    for pid, command in enumerate([
-        ["amp", "threads", "continue", "T-123"],
-        ["amp", "threads", "continue", "T-234"],
-        ["codex", "--no-alt-screen", "resume", "codex1"],
-        ["codex", "resume", "--last"],
-    ], start=11):
-        d = root / str(pid)
-        (d / "fd").mkdir(parents=True)
-        (d / "fd/0").symlink_to("/dev/null")
-        (d / "fd/1").symlink_to("/dev/pts/7")
-        (d / "cmdline").write_bytes("\0".join(command).encode())
-        (d / "stat").write_text("X (test) S 1")
-        (d / "cwd").symlink_to(root)
-        (d / "environ").write_bytes(("HC_TERMINAL_ID=t%d\0REFLEX_HARNESS_PROFILE=%s[tom]" % (pid-10, command[0])).encode())
-    (root / "uptime").write_text("800 900")
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        exec(probe.replace("/proc", temp).replace('os.path.expanduser("~")', repr(temp)).replace('os.environ.get("PATH", "")', '""'), {})
-    rows = json.loads(output.getvalue())["agents"]
-    assert sorted((r["kind"], r["session"], r["profile"]) for r in rows) == [
-        ("amp", "T-234", "tom"), ("amp", "T-abc", "tom"), ("codex", "codex1", "tom")
-    ], rows
+    stub.chmod(0o700)
+    hc = home / "hc"
+    hc.write_text("""#!/bin/sh
+set -eu
+[ "$1 $2 $3" = 'exec --on test' ]
+while [ "$1" != -- ]; do shift; done
+shift
+cd "$HOME"
+"$@"
+case "$3" in
+  *'chmod 700 '*)
+    test -x .local/bin/reflex-helper
+    cmp .local/bin/reflex-helper "$REFLEX_HELPER"
+    echo sent >> "$HOME/log"
+    cp fixture .local/bin/reflex-helper ;;
+esac
+""")
+    hc.chmod(0o700)
+    env = dict(HOME=temp, PATH=temp + ":/usr/bin:/bin",
+               REFLEX_HELPER=os.environ.get("REFLEX_HELPER", str(script.parent.parent / "build/reflex-helper")))
+    for _ in range(2):
+        result = subprocess.check_output([script, "machine", "sessions", "test"], env=env)
+        assert json.loads(result) == {"up": 800, "agents": []}
+        assert binary.is_file()
+    assert (home / "log").read_text() == "sent\n"
 print("Machine session probe passed")

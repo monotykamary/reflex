@@ -97,7 +97,7 @@ final class Onboarding: ObservableObject {
     private(set) var isOpen = false
     private var poll: Timer?
 
-    nonisolated static let harnesses = ["claude", "codex", "pi", "pi-fabric", "grok", "opencode", "amp", "agy"]
+    nonisolated static let harnesses = HarnessCapabilities.onboarding
 
     /// Where `herdr integration install <agent>` puts each agent's hook.
     static let integrationFiles = [

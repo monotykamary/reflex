@@ -1,0 +1,465 @@
+//! One newline-framed request to the owning daemon. Routing and unread state
+//! always belong to reflexd, including when this CLI is run by a remote bus.
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    env,
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    time::Duration,
+};
+
+fn get(k: &str) -> String {
+    env::var(k).unwrap_or_default()
+}
+fn first(p: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .filter_map(|k| p.get(*k)?.as_str())
+        .find(|v| !v.is_empty())
+        .unwrap_or("")
+        .to_owned()
+}
+fn array<'a>(p: &'a Value, k: &str) -> &'a [Value] {
+    p[k].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn query(q: &Value) -> Result<Value> {
+    let path = env::var_os("REFLEX_FEED_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = get("HOME");
+            let real = home.split("/.reflex/profiles/").next().unwrap_or(&home);
+            env::var_os("REFLEX_DATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(real).join("Library/Application Support/Reflex"))
+                .join("feed.sock")
+        });
+    let mut sock = UnixStream::connect(&path)
+        .with_context(|| format!("reflexd is not listening at {}", path.display()))?;
+    sock.set_read_timeout(Some(Duration::from_secs(20)))?;
+    sock.set_write_timeout(Some(Duration::from_secs(20)))?;
+    writeln!(sock, "{q}")?;
+    sock.shutdown(std::net::Shutdown::Write)?;
+    let mut line = String::new();
+    BufReader::new(sock).take(64 << 20).read_line(&mut line)?;
+    let r: Value = serde_json::from_str(&line).context("invalid response from reflexd")?;
+    ensure!(
+        r["ok"] == true,
+        "{}",
+        r["error"].as_str().unwrap_or("feed request failed")
+    );
+    Ok(r)
+}
+
+pub fn sync() -> Result<()> {
+    let request: Value = serde_json::from_reader(io::stdin().lock().take(64 << 20))?;
+    ensure!(request["op"] == "sync", "expected feed sync request");
+    let response = query(&request)?;
+    let mut out = flate2::write::GzEncoder::new(io::stdout().lock(), flate2::Compression::fast());
+    serde_json::to_writer(&mut out, &response)?;
+    out.finish()?.flush()?;
+    Ok(())
+}
+
+fn post(p: &Value, full: bool) {
+    let text = |k: &str| p[k].as_str().unwrap_or("");
+    let urgent = if first(p, &["urgency", "userUrgency"]) == "urgent" {
+        "URGENT "
+    } else {
+        ""
+    };
+    let status = match text("status") {
+        "" | "open" => String::new(),
+        s => format!(" ({s})"),
+    };
+    println!(
+        "{}  [{urgent}{}]{status}  {}",
+        text("id"),
+        text("kind").to_uppercase(),
+        text("title")
+    );
+    let mut meta = vec![first(p, &["author", "authorName"]), text("project").into()];
+    if !text("machine").is_empty() {
+        meta.push(format!("@{}", text("machine")))
+    }
+    if let Some(d) = p["at"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    {
+        meta.push(d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+    }
+    meta.push(first(p, &["reason", "userReason"]));
+    meta.retain(|v| !v.is_empty());
+    if !meta.is_empty() {
+        println!("  {}", meta.join(" · "))
+    }
+    let mut lines = text("body").trim().lines();
+    for l in lines.by_ref().take(if full { usize::MAX } else { 6 }) {
+        println!("  {l}")
+    }
+    let n = lines.count();
+    if n > 0 {
+        println!(
+            "  … ({n} more lines — run `reflex feed show {}`)",
+            text("id")
+        )
+    }
+    for m in array(p, "media") {
+        println!(
+            "  media: {}:{}",
+            first(m, &["kind"]),
+            first(m, &["displayPath", "path"])
+        )
+    }
+    for o in array(p, "options") {
+        println!("  {}. {}", first(o, &["key"]), first(o, &["label"]))
+    }
+    let rs = array(p, "replies");
+    for r in rs
+        .iter()
+        .skip(if full { 0 } else { rs.len().saturating_sub(8) })
+    {
+        let mut parts = vec![];
+        if let Some(i) = r["mediaIndex"].as_u64() {
+            parts.push(
+                r["mediaCount"]
+                    .as_u64()
+                    .map(|n| format!("{i}/{n}"))
+                    .unwrap_or_else(|| format!("slide {i}")),
+            )
+        }
+        if let Some(path) = r["mediaDisplayPath"].as_str() {
+            parts.push(path.to_owned())
+        }
+        let tag = if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", parts.join(" · "))
+        };
+        print!(
+            "  ↳ {}{tag}: {}",
+            first(r, &["authorLabel", "author"]),
+            first(r, &["body"])
+        );
+        for image in array(r, "images") {
+            print!(" [image: {}]", image.as_str().unwrap_or(""))
+        }
+        println!()
+    }
+}
+fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
+    let mut it = args.iter().map(String::as_str).peekable();
+    let cmd = it.next().unwrap_or("feed");
+    let op = if cmd == "post" {
+        "post"
+    } else if it.peek().is_some_and(|s| !s.starts_with('-')) {
+        it.next().unwrap()
+    } else {
+        "feed"
+    };
+    if op == "help" || (op == "post" && it.peek().is_none()) {
+        return Ok(None);
+    }
+    let mut q = json!({"op":op});
+    let mut pane = get("HC_TERMINAL_ID");
+    if pane.is_empty() {
+        pane = get("HERDR_PANE_ID")
+    }
+    let mut pos = vec![];
+    let mut as_json = false;
+    let mut cwd = env::current_dir()?.display().to_string();
+    if op == "post" {
+        q = json!({"op":"post","body":"","kind":"update","mentions":[],"options":[],"tags":[],"media":[]})
+    }
+    if op == "feed" {
+        q = json!({"op":"feed","scope":"","peek":false,"urgentOnly":false,"includeClosed":false,"limit":12,"project":""})
+    }
+    while let Some(a) = it.next() {
+        let mut val = || it.next().with_context(|| format!("{a} requires a value"));
+        match (op, a) {
+            (_, "--help" | "-h") => return Ok(None),
+            (_, "--json") => as_json = true,
+            (_, "--pane") => pane = val()?.trim().into(),
+            ("post", "--body" | "-b") => {
+                let v = val()?;
+                q["body"] = json!(if v == "-" {
+                    io::read_to_string(io::stdin())?
+                } else {
+                    v.to_string()
+                })
+            }
+            ("post", "--kind" | "-k") => q["kind"] = json!(val()?),
+            ("post", "--tag" | "-t" | "--for" | "--mention") => {
+                let k = if matches!(a, "--tag" | "-t") {
+                    "tags"
+                } else {
+                    "mentions"
+                };
+                q[k].as_array_mut().unwrap().extend(
+                    val()?
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(Value::from),
+                );
+            }
+            ("post", "--media" | "--artifact" | "-m" | "--option" | "-o") => {
+                let k = if matches!(a, "--option" | "-o") {
+                    "options"
+                } else {
+                    "media"
+                };
+                q[k].as_array_mut().unwrap().push(json!(val()?));
+            }
+            ("post", "--cwd") => cwd = val()?.trim().into(),
+            (
+                "post",
+                "--name" | "--harness" | "--session" | "--thread" | "--machine" | "--supersedes",
+            ) => {
+                let k = match a {
+                    "--name" => "authorName",
+                    "--harness" => "authorKind",
+                    "--session" => "authorSession",
+                    "--thread" => "threadId",
+                    _ => &a[2..],
+                };
+                q[k] = json!(val()?.trim())
+            }
+            ("reply", "--choice" | "-c") => q["choiceKey"] = json!(val()?.trim()),
+            ("reply", "--resolve" | "--keep-open") => q["resolve"] = json!(a == "--resolve"),
+            ("reply", "--media" | "-m") => q["mediaPath"] = json!(val()?.trim()),
+            ("reply", "--image" | "-i") => {
+                let v = val()?.trim();
+                let path = v
+                    .strip_prefix("~/")
+                    .map(|p| PathBuf::from(get("HOME")).join(p))
+                    .unwrap_or_else(|| PathBuf::from(v));
+                if q["images"].is_null() {
+                    q["images"] = json!([])
+                }
+                q["images"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(std::path::absolute(path)?));
+            }
+            ("reply", "--slide") => {
+                let mut bits = val()?.split('/');
+                q["mediaIndex"] = json!(bits.next().unwrap().parse::<u64>()?);
+                if let Some(n) = bits.next() {
+                    q["mediaCount"] = json!(n.parse::<u64>()?)
+                }
+            }
+            ("resolve", "--note") => q["note"] = json!(val()?),
+            ("dismiss", "--less") => q["lessLikeThis"] = json!(true),
+            ("feed", "--peek") => q["peek"] = json!(true),
+            ("feed", "--closed") => q["includeClosed"] = json!(true),
+            ("feed", "--urgent") => q["urgentOnly"] = json!(true),
+            ("feed", "--children" | "--all" | "--user") => q["scope"] = json!(&a[2..]),
+            ("feed", "--project") => q["project"] = json!(val()?.trim()),
+            ("feed", "--limit") => q["limit"] = json!(val()?.parse::<i64>()?.max(1)),
+            (_, v) if !v.starts_with('-') => pos.push(v),
+            _ => bail!("reflex {op}: unknown option {a:?}"),
+        }
+    }
+    if op == "post" || (op == "reply" && !pane.is_empty()) {
+        q["cwd"] = json!(cwd);
+        let spec = get("REFLEX_HARNESS_PROFILE");
+        let (kind, profile) = spec
+            .strip_suffix(']')
+            .and_then(|v| v.split_once('['))
+            .unwrap_or((&spec, ""));
+        let mut session = get("CLAUDE_SESSION_ID");
+        if session.is_empty() {
+            session = get("REFLEX_SESSION_ID")
+        }
+        for (k, v) in [
+            ("authorKind", kind),
+            ("authorProfile", profile),
+            ("authorSession", &session),
+        ] {
+            if !v.is_empty() && q[k].is_null() {
+                q[k] = json!(v)
+            }
+        }
+    }
+    if matches!(
+        op,
+        "post" | "show" | "reply" | "profile" | "resolve" | "hint" | "feed"
+    ) {
+        q["pane"] = json!(pane)
+    }
+    match op {
+        "post" => {
+            q["title"] = json!(pos.join(" ").trim());
+            ensure!(
+                q["title"] != "" || q["body"] != "",
+                "provide a title or --body"
+            )
+        }
+        "show" | "open" | "reply" | "dismiss" | "resolve" | "snooze" => {
+            q["id"] = json!(pos.first().context("post ID required")?);
+            if op == "reply" {
+                q["body"] = json!(pos[1..].join(" ").trim())
+            }
+            if op == "snooze" {
+                q["minutes"] = json!(pos.get(1).unwrap_or(&"60").parse::<u64>()?)
+            }
+        }
+        "prefs" => {
+            if !pos.is_empty() {
+                q["rules"] = json!(pos.join(" "))
+            }
+        }
+        "profile" => q["brief"] = json!(pos.join(" ")),
+        "hint" => {}
+        "feed" => {
+            if q["scope"] == "" {
+                q["scope"] = json!(if pane.is_empty() { "user" } else { "agent" })
+            }
+        }
+        _ => bail!("unknown feed command {op}"),
+    }
+    Ok(Some((q, as_json)))
+}
+pub fn run(args: &[String]) -> Result<()> {
+    let Some((q, raw)) = parse(args)? else {
+        print!("{}", include_str!("feed-help.txt"));
+        return Ok(());
+    };
+    let r = query(&q)?;
+    if raw {
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        return Ok(());
+    }
+    let id = first(&q, &["id"]);
+    let pane = first(&r, &["pane"]);
+    match q["op"].as_str().unwrap() {
+        "post" => {
+            let p = &r["post"];
+            let n = array(p, "media").len();
+            let info = if n > 0 {
+                format!(" · {n} media preview{}", if n == 1 { "" } else { "s" })
+            } else {
+                String::new()
+            };
+            println!(
+                "posted {} [{}]{info}: {}",
+                first(p, &["id"]),
+                first(p, &["kind"]),
+                first(p, &["title"])
+            )
+        }
+        "show" => post(&r["post"], true),
+        "open" => println!(
+            "{}: {pane}",
+            if r["resumed"] == true {
+                "resumed"
+            } else {
+                "live"
+            }
+        ),
+        "reply" => println!(
+            "replied to {id}{}",
+            if r["resumed"] == true {
+                format!(" (resumed session in {pane} & delivered)")
+            } else if r["delivered"] == true {
+                " (delivered to agent)".into()
+            } else if r["queued"] == true {
+                " (queued — will deliver when agent is idle)".into()
+            } else {
+                String::new()
+            }
+        ),
+        "resolve" => println!("resolved {id}"),
+        "dismiss" => println!("dismissed {id}"),
+        "snooze" => println!("snoozed {id} for {}m", q["minutes"]),
+        "profile" => println!("updated feed brief for {pane}"),
+        "prefs" => {
+            let p = &r["prefs"];
+            println!(
+                "Rules: {}",
+                p["rules"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("(none)")
+            );
+            let v = array(p, "dismissedExamples");
+            if !v.is_empty() {
+                println!(
+                    "Less like this: {}",
+                    v.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            }
+        }
+        "hint" => {
+            if let Some(h) = r["hint"].as_str().filter(|v| !v.is_empty()) {
+                println!("{h}")
+            }
+        }
+        _ => {
+            let items = ["items", "forYou", "posts"]
+                .iter()
+                .find_map(|k| r[*k].as_array())
+                .context("no feed items")?;
+            if items.is_empty() {
+                println!("For You feed is clear.")
+            }
+            for (i, p) in items.iter().enumerate() {
+                if i > 0 {
+                    println!()
+                }
+                post(p, false)
+            }
+            if let Some(n) = r["remaining"].as_u64().filter(|n| *n > 0) {
+                println!("\n({n} more unread in feed — run `reflex feed` again)")
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn request(s: &[&str]) -> Value {
+        parse(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .unwrap()
+            .unwrap()
+            .0
+    }
+    #[test]
+    fn arguments() {
+        let q = request(&[
+            "post",
+            "review",
+            "--for",
+            "parent, t3",
+            "--body",
+            "--help",
+            "-o",
+            "yes",
+            "-o",
+            "no",
+        ]);
+        assert_eq!(q["mentions"], json!(["parent", "t3"]));
+        assert_eq!(q["options"], json!(["yes", "no"]));
+        assert_eq!(q["body"], "--help");
+        let q = request(&[
+            "feed",
+            "reply",
+            "f",
+            "--slide",
+            "2/3",
+            "--keep-open",
+            "note",
+        ]);
+        assert_eq!(q["mediaCount"], 3);
+        assert_eq!(q["resolve"], false);
+        assert_eq!(
+            request(&["feed", "--peek", "--children"])["scope"],
+            "children"
+        );
+    }
+}

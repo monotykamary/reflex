@@ -11,6 +11,10 @@ import sys
 root, work = map(Path, sys.argv[1:])
 source = (root / 'app/Sources/Reflex/Machines.swift').read_text()
 source += '\n' + (root / 'app/Tests/MachineRemovalHarness/fixtures.swift').read_text()
+remote = (root / 'app/Sources/Reflex/RemoteIndex.swift').read_text()
+start = remote.index('    static func sshArgument(')
+end = remote.index('\n    }', start) + len('\n    }')
+source += '\nextension RemoteIndex {\n' + remote[start:end] + '\n}\n'
 (work / 'Machines.swift').write_text(source)
 core = (root / 'app/Sources/Reflex/HerdrCore.swift').read_text()
 assert core.count('enum CoreMachines {') == 1

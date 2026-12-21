@@ -71,7 +71,7 @@ print("Profiles.choices: ok")
 SWIFT
 
 CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$d/clang-cache}" \
-  swiftc -o "$d/profiles-test" "$d/stub.swift" "$root/app/Sources/Reflex/Profiles.swift" "$d/main.swift"
+  swiftc -o "$d/profiles-test" "$d/stub.swift" "$root/app/Sources/Reflex/HarnessCapabilities.generated.swift" "$root/app/Sources/Reflex/Profiles.swift" "$d/main.swift"
 
 HOME_DIR="$d/home"
 mkdir -p \

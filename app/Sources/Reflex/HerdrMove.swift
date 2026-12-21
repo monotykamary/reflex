@@ -45,10 +45,10 @@ final class HerdrMove: ObservableObject {
         case notHere
     }
 
-    /// Agents Reflex can resume by id on the same machine (matches daemon/native/src/terminal.rs's resumeArgs).
-    static let resumableKinds: Set = ["claude", "pi", "pi-fabric", "codex", "agy", "opencode", "amp"]
-    /// Agents whose conversation files scripts/reflex.sh's session() can copy to another machine.
-    static let crossMachineKinds: Set = ["claude", "pi", "pi-fabric", "codex"]
+    /// Harnesses that support resume by ID on the same machine.
+    static let resumableKinds = Set(HarnessCapabilities.move)
+    /// Harnesses whose conversation files the Rust CLI can transfer.
+    static let crossMachineKinds = Set(HarnessCapabilities.crossMachine)
 
     static func inHerdr(_ a: AgentInfo) -> Bool { !HerdrCore.isCore(a.pane) }
 

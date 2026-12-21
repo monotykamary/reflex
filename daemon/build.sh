@@ -9,10 +9,11 @@ case "${1:-build}" in
     # build separate from the daemon graph, which enables different features.
     cargo test --locked --manifest-path policies/Cargo.toml --target-dir "$CARGO_TARGET_DIR/policy-tests"
     cargo test --locked --manifest-path native/Cargo.toml
+    cargo run --locked --manifest-path native/Cargo.toml --example ui
+    ../scripts/contracts.sh
     exit 0 ;;
-  build) set --; dir=$CARGO_TARGET_DIR; name=reflexd ;;
-  linux) target=x86_64-unknown-linux-gnu
-    set -- --target "$target"; dir=$CARGO_TARGET_DIR/$target; name=reflexd-linux-x64 ;;
+  build) target=host; name=reflexd ;;
+  linux) target=x86_64-unknown-linux-gnu; name=reflexd-linux-x64 ;;
   *) echo 'usage: build.sh [check|build|linux]' >&2; exit 2 ;;
 esac
 # Web Push depends on OpenSSL through ece. The signed app must be portable
@@ -24,12 +25,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$name" = reflexd ]; then
     fi
     export OPENSSL_STATIC=1
 fi
-cargo build --locked --release --manifest-path native/Cargo.toml --bin reflexd "$@"
-if [ "$(uname -s)" = Darwin ] && [ "$name" = reflexd ]; then
-    if otool -L "$dir/release/reflexd" | grep -Eq '/(libcrypto|libssl)[.].*dylib'; then
-        echo 'Set OPENSSL_DIR to a prefix with static OpenSSL libraries.' >&2
-        exit 1
-    fi
-fi
-mkdir -p ../build
-install -m 755 "$dir/release/reflexd" "../build/$name"
+# The shared builder checks macOS linkage before publishing any backend.
+out=${REFLEX_BUILD_DIR:-build}
+case "$out" in /*) ;; *) out=../$out ;; esac
+exec ../scripts/rust-build.sh native/Cargo.toml reflexd "$target" "$CARGO_TARGET_DIR" "$out/$name" build

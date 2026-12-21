@@ -1,6 +1,6 @@
 # Reflex Link protocol and rollout
 
-The direct helper is built by `scripts/build-app.sh`. A standalone build needs Go 1.26 or later. Run `(cd link && CGO_ENABLED=0 go build -o ../build/reflex-link .)` after creating `build/`. Execute that binary in place of `reflex link` on hosts without the app. It transports an installed hc client. It does not provide a general-purpose login shell.
+The direct helper is built by `scripts/build-app.sh`. The Rust implementation uses Quinn and rustls. Run `scripts/build-tools.sh host link` for a standalone `build/reflex-link`. Execute that binary in place of `reflex link` on hosts without the app. It transports an installed hc client. It does not provide a general-purpose login shell.
 
 ## Pairing and route selection
 
@@ -135,7 +135,7 @@ A cold browser checkpoint omits completed BEL and OSC 52 effects offered to the 
 
 V3 uses QUIC datagrams when both peers support them. A paired sender tracks each writable attachment on the PTY host with a headless VT emulator. The real client owns input, the primary buffer and replies to terminal queries. The emulator follows ordered output as well as candidate paints, preserving parser state across split control sequences and UTF-8. The sender can project a complete synchronized update, an update bracketed by rendition resets or a plain alternate-screen edit with a known default pen. The first frame establishes a reliable baseline.
 
-For eligible paints, the sender also carries cumulative assignments for cursor keys, cursor visibility, application keypad, selected mouse protocols, bracketed paste and explicit palette or foreground, background and cursor colors. Mouse transitions retain enable and disable operations so a skipped generation cannot resurrect an earlier tracking mode. Paired OSC 8 links with short printable parameters and URLs are part of cell changes. The sender closes the last link before ending a paint. These edits use existing state packet formats. Standalone mode changes, ambiguous combinations, queries, bells, clipboard operations and unknown extensions stay on the reliable lane. The sender pauses cell projection after recognized inline graphics until a full terminal reset.
+For eligible paints, the sender also carries cumulative assignments for cursor keys, cursor visibility, application keypad, selected mouse protocols, bracketed paste and explicit palette or foreground, background and cursor colors. Mouse transitions retain enable and disable operations so a skipped generation cannot resurrect an earlier tracking mode. Standalone mode changes, ambiguous combinations, queries, bells, clipboard operations and unknown extensions stay on the reliable lane. OSC 8 hyperlinks and inline graphics travel on the reliable lane. After the link closes, a reliable baseline lets projection resume. Overwriting linked text removes the old link even if the glyphs are identical. For Kitty, Sixel and iTerm2 graphics, the sender waits for a full alternate-screen clear (ED2), a fresh alternate screen or a terminal reset. This avoids replaying placement effects. Neither path needs a new connection.
 
 The sender compares visible cells, rendition and cursor position. An update covers every position changed since the last reliable frame, including edits that reverted. A receiver can apply generation 8 after generation 2 without generations 3–7. A full-clear paint can instead use a smaller byte delta against the reliable frame. The sender forces an ordered update after 32 diverted generations and limits outstanding state to 64 generations and 64 KiB per channel.
 
@@ -181,7 +181,7 @@ use a different counter.
 
 ## Reproduce the comparison
 
-Use a disposable Linux VM with Go, Python 3, OpenSSH server, Mosh and a UTF-8 locale. Run `python3 scripts/bench-terminal-links.py build/reflex-link` as root only in that isolated VM. It starts a temporary loopback SSH server and uses a synthetic framed hc peer. The workload redraws 28 rows at 60 Hz for 120 frames, changing one counter. The test checks the final marker. It does not measure presentation latency, all terminal cells or real app throughput.
+Use a disposable Linux VM with Rust, Python 3, OpenSSH server, Mosh and a UTF-8 locale. Run `python3 scripts/bench-terminal-links.py build/reflex-link` as root only in that isolated VM. It starts a temporary loopback SSH server and uses a synthetic framed hc peer. The workload redraws 28 rows at 60 Hz for 120 frames, changing one counter. The test checks the final marker. It does not measure presentation latency, all terminal cells or real app throughput.
 
 | Transport | Downstream median bytes | Upstream median bytes |
 | --- | ---: | ---: |
@@ -196,11 +196,11 @@ Three runs in batch `20261213-172139-tlbmj0` counted transport payloads after th
 
 With the previous emulator and batching changes, v3 measured 8,919 down and 6,717 up in batch `20261213-165918-t5phr5`. The initial v3 measured 9,865 down and 7,105 up in batch `20261213-164217-lulei4`. A separate receipt experiment (`20261213-164642-zgxgou`) measured 7,053 bytes up with the original timer, 6,704 with larger batches and 6,088 with receipts disabled and credit artificially refunded. That last configuration is only a diagnostic. Dropping applied receipts in production would break flow control. Batch `20261213-171554-dfcle6` compared full-rate receipt schedules without path probing. The 18/22 ms schedule used 3,533 bytes up and the default 36/128 ms schedule used 2,349.
 
-For a cross-emulator check, set `REFLEX_VT_TRACE=/tmp/trace.json` when running `go test -count=1 -run TestTerminalTrace` in `link/`. Then run `bun run tests/check-link-vt.ts /tmp/trace.json` in `daemon/` with its dependencies installed. This checks the decoded updates against a directly fed xterm and a viewer that misses intermediate generations. It compares visible cells, attributes, wrap flags and cursor position, normalizing blanks and the right-margin cursor.
+For a cross-emulator check, set `REFLEX_VT_TRACE=/tmp/trace.json` when running `cargo test --locked terminal_trace` in `link/`. Then run `bun run tests/check-link-vt.ts /tmp/trace.json` in `daemon/` with its dependencies installed. This checks the decoded updates against a directly fed xterm and a viewer that misses intermediate generations. It compares visible cells, attributes, wrap flags and cursor position, normalizing blanks and the right-margin cursor.
 
 An earlier v2 comparison in batch `20261213-154732-yyl4cx` measured 8,906 bytes downstream and 6,145 upstream. Its synthetic peer omitted the attach request, so that fixture cannot exercise the v3 screen model.
 
-Run `go test -race ./...` in `link/`, then run `python3 scripts/test-relay-path.py build/reflex-link` and `python3 scripts/test-machine-link.py build/reflex-link` from the repository root. The first script uses a fake peer, and the second requires installed hc. Real provider NAT, roaming between Wi-Fi and cellular, and device render latency require separate field checks.
+Run `cargo test --locked` in `link/`, then run `python3 scripts/test-relay-path.py build/reflex-link` and `python3 scripts/test-machine-link.py build/reflex-link` from the repository root. The first script uses a fake peer, and the second requires installed hc. On Linux, run `python3 link/tests/roaming.py build/reflex-link` to change the live UDP address and port twice, lose a packet at each handoff and verify ordered delivery on the original session. This models NAT rebinding. Provider policies, Wi-Fi to cellular radio transitions and device render latency require field checks.
 
 ## Comparing Rex and Reflex Link
 

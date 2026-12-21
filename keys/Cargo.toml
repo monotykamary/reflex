@@ -1,0 +1,27 @@
+[package]
+name = "reflex-keys"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = "0.4"
+gdp-wired-ir = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2"}
+gdp-wired-macros = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2"}
+hostname = "0.4"
+libc = "0.2"
+rand = "0.9"
+regex = "1"
+reqwest = {version="0.12", default-features=false, features=["rustls-tls","json","blocking"]}
+rusqlite = {version="0.37",features=["bundled"]}
+serde = {version="1",features=["derive"]}
+serde_json = {version="1",features=["preserve_order"]}
+sha2 = "0.10"
+tempfile = "3"
+unicode-normalization = "0.1"
+wait-timeout = "0.2"
+
+[dev-dependencies]
+gdp-wired = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2"}

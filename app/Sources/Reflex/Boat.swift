@@ -5,7 +5,7 @@ import Foundation
 /// A service Reflex makes machines on: instabox's boxes (the default: a box
 /// Reflex pauses when it's done keeps its programs, and comes back as it
 /// was), or boat.dev's sandboxes, offered only while the boat CLI is installed.
-/// scripts/reflex.sh tells a machine's by its id.
+/// the Rust CLI tells a machine's by its id.
 enum Sandbox: String, CaseIterable, Identifiable {
     case instabox, boat
     var id: String { rawValue }
@@ -51,7 +51,7 @@ enum Sandbox: String, CaseIterable, Identifiable {
 }
 
 /// Other machines for a session: boat.dev sandboxes Reflex makes, or any
-/// machine herdr-core has added. The steps are scripts/reflex.sh's, the
+/// machine herdr-core has added. The steps are the Rust CLI's, the
 /// `reflex` command the reflex skill uses too: make a machine, copy the
 /// project, the logins and the session there. HerdrMove closes the agent here
 /// and resumes it there.
@@ -65,7 +65,7 @@ enum Boat {
     /// "@boat", and the move menu's new boat machine.
     static let key = "boat"
 
-    static var script: String { Daemon.resources.appendingPathComponent("scripts/reflex.sh").path }
+    static var helper: String { Daemon.helper.path }
     static var skill: URL { Daemon.resources.appendingPathComponent("integrations/skills/reflex") }
 
     /// What the button says to an agent when there's no template yet.
@@ -97,7 +97,7 @@ enum Boat {
 
     /// hc's environment (this core's session, the login PATH), and where
     /// Reflex keeps its machines.
-    private static func environment() -> [String: String] {
+    fileprivate static func environment() -> [String: String] {
         var env = HerdrCore.environment()
         env["REFLEX_DATA"] = Settings.supportDir.path
         if let path = Daemon.shared.childEnvironment()["PATH"] { env["PATH"] = path }
@@ -106,8 +106,8 @@ enum Boat {
 
     /// `reflex <args>`: what it printed, or its last complaint.
     static func reflex(_ args: [String], timeout: TimeInterval = 600) async throws -> String {
-        let env = environment(), exe = script
-        let r = await Blocking.run { MachineSetup.run(env, "/bin/sh", [exe] + args, timeout: timeout) }
+        let env = environment(), exe = helper
+        let r = await Blocking.run { MachineSetup.run(env, exe, ["cli"] + args, timeout: timeout) }
         guard r.status == 0 else {
             let why = r.err.split(separator: "\n").last { !$0.isEmpty }.map(String.init) ?? "reflex \(args.first ?? "") failed (\(r.status))"
             throw Failure(message: why.replacingOccurrences(of: "reflex: ", with: ""))
@@ -143,9 +143,9 @@ enum Boat {
 
     /// A shell line on `from`: its output (stdout and stderr) and exit code.
     static func runAt(_ command: String, from: String, dir: String, timeout: Int) async -> (code: Int32, output: String) {
-        let env = environment(), exe = script
-        let args = [exe, "run-at", "--from", from, "--cwd", dir, "--timeout", String(timeout), "--", command]
-        let r = await Blocking.run { MachineSetup.run(env, "/bin/sh", args, timeout: TimeInterval(timeout + 30)) }
+        let env = environment(), exe = helper
+        let args = ["cli", "run-at", "--from", from, "--cwd", dir, "--timeout", String(timeout), "--", command]
+        let r = await Blocking.run { MachineSetup.run(env, exe, args, timeout: TimeInterval(timeout + 30)) }
         return (r.status, r.out + r.err)
     }
 
@@ -255,11 +255,11 @@ enum Boat {
     /// the main thread; a build without it (none bundled) is left alone.
     static func installKeys() {
         guard FileManager.default.isExecutableFile(atPath: Daemon.resources.appendingPathComponent("reflex-keys").path) else { return }
-        let script = script
+        let exe = helper
         Task.detached(priority: .utility) {
             let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = [script, "keys", "install"]
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = ["cli", "keys", "install"]
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             p.standardInput = FileHandle.nullDevice
@@ -275,9 +275,9 @@ enum Boat {
         let bin = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".local/bin")
         try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
         let link = bin.appendingPathComponent("reflex")
-        guard (try? fm.destinationOfSymbolicLink(atPath: link.path)) != script else { return true }
+        guard (try? fm.destinationOfSymbolicLink(atPath: link.path)) != helper else { return true }
         try? fm.removeItem(at: link)
-        return (try? fm.createSymbolicLink(atPath: link.path, withDestinationPath: script)) != nil
+        return (try? fm.createSymbolicLink(atPath: link.path, withDestinationPath: helper)) != nil
     }
 }
 
@@ -320,9 +320,9 @@ final class BoatTemplate: ObservableObject {
         guard Date().timeIntervalSince(at) > fresh else { return }
         at = Date()
         let env = ["REFLEX_DATA": Settings.supportDir.path, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
-        let exe = Boat.script
-        let args = [exe, "template", "--provider", provider.rawValue, "--json"]
-        let r = await Blocking.run { MachineSetup.run(env, "/bin/sh", args, timeout: 10) }
+        let exe = Boat.helper
+        let args = ["cli", "template", "--provider", provider.rawValue, "--json"]
+        let r = await Blocking.run { MachineSetup.run(env, exe, args, timeout: 10) }
         guard let reply = try? JSONDecoder().decode(Reply.self, from: Data(r.out.utf8)) else { return }
         apply(reply)
     }
@@ -339,10 +339,10 @@ final class BoatTemplate: ObservableObject {
     /// What changed here doesn't matter to the template: it's current.
     func keep() {
         let env = ["REFLEX_DATA": Settings.supportDir.path, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
-        let exe = Boat.script
-        let args = [exe, "template", "--provider", provider.rawValue, "--keep"]
+        let exe = Boat.helper
+        let args = ["cli", "template", "--provider", provider.rawValue, "--keep"]
         Task {
-            _ = await Blocking.run { MachineSetup.run(env, "/bin/sh", args, timeout: 10) }
+            _ = await Blocking.run { MachineSetup.run(env, exe, args, timeout: 10) }
             at = .distantPast
             await refresh(fresh: 0)
         }
@@ -449,93 +449,20 @@ final class MoveRequests: ObservableObject {
     func decline(_ r: Request) { pending.removeAll { $0.id == r.id } }
 }
 
-/// How long Reflex's boat machines stay up. Each starts with an hour; while
-/// an agent there works (or waits on you), Reflex keeps renewing it, so the
-/// hour only runs once the machine is idle (or Reflex isn't watching: quit,
-/// asleep). One with a session's terminal window open on any of your Macs
-/// never stops (it holds itself up while one does), nor one whose CPUs
-/// work. A machine boat stopped is shown as stopped, with Resume: its
-/// disk is kept, and its kept terminals start their agents again (same
-/// sessions, same terminals), so their windows reattach.
-/// How long Reflex's sandboxes stay up. Instabox boxes pause (keeping memory
-/// and processes intact) 15 minutes after going idle (10 minutes for lanes),
-/// including while an agent waits on you or an idle window stays open;
-/// answering a notification or opening its terminal resumes it automatically.
-/// boat sandboxes have no pause (stop ends processes), so they keep a 1-hour
-/// idle window, hold open windows, and stay up while blocked on you.
+/// UI state and macOS observations for the native machine supervisor.
 @MainActor
 final class BoatLifetime: ObservableObject {
     static let shared = BoatLifetime()
-    static let hour = 3600
-    static let instaboxIdle = 900
-    static let laneIdle = 600
-
-    /// Machines boat stopped or instabox paused, with their agents as last seen.
-    @Published private(set) var down: [String: [AgentInfo]] = [:]
     @Published private(set) var resuming: Set<String> = []
-    /// Why the last resume of a machine didn't work.
     @Published private(set) var problem: [String: String] = [:]
-    /// When each machine last came back (windows on it reattach).
     @Published private(set) var back: [String: Date] = [:]
-
-    private var seen: [String: [AgentInfo]] = [:]
-    private var working: [String: Bool] = [:]
-    private var renewed: [String: Date] = [:]
-    private var asked: [String: Date] = [:]
-    /// Since when its agents have all been idle, and when it was last asked
-    /// for work left running (`reflex machine busy`).
-    private var quietSince: [String: Date] = [:]
-    private var probedAt: [String: Date] = [:]
-    /// Kept up by background work alone for `backgroundLimit`: no longer.
-    private var capped: Set<String> = []
-    /// How long low-CPU background processes keep a sandbox up while its agents
-    /// are idle (high CPU >= 0.75 cores keeps it up indefinitely).
-    static let boatBackgroundLimit: TimeInterval = 12 * 3600
-    static let instaboxBackgroundLimit: TimeInterval = 2 * 3600
-    private var timer: Timer?
-    private var wakeObserver: NSObjectProtocol?
-    /// What this Mac last told each boat machine it holds (its open windows'
-    /// panes there; [] let go), and when; a hold being sent.
-    private var held: [String: [String]] = [:]
-    private var heldAt: [String: Date] = [:]
-    private var holding: Set<String> = []
-    /// This Mac's name in holds (`reflex id`).
-    private var holder: String?
-    /// When a held machine boat stopped anyway was last resumed by itself.
-    private var autoResumed: [String: Date] = [:]
-    /// Why each machine is down: boat's word ("stopped", or "error" for one
-    /// whose machine boat lost), or "suspended" for a paused instabox box.
     @Published private(set) var downWhy: [String: String] = [:]
-    /// Since when boat has called a machine `error` (lost): down past a grace.
-    private var erroredAt: [String: Date] = [:]
-    static let errorGrace: TimeInterval = 600
-    /// The sessions each machine ran when last looked at (`reflex machine
-    /// sessions`: whoever started them, an agent too), kept on disk: what one
-    /// boat lost has again.
-    struct Ran: Codable, Equatable {
-        var kind: String; var cwd: String; var session: String
-        /// The harness profile it ran in (none: your own; an older record has none).
-        var profile: String? = nil
-    }
-    private struct Sessions: Decodable { var up: Int; var agents: [Ran] }
-    private var ran: [String: [Ran]] = [:]
-    private var ranAt: [String: Date] = [:]
-    private var recording: Set<String> = []
-    /// When each instabox box was last asked whether its time is up, and active checks.
-    private var lapsedAt: [String: Date] = [:]
-    private var lapsing: Set<String> = []
-    /// Grace window right after suspending/stopping while herdr-core drops the dead SSH socket.
-    private var sleepGrace: [String: Date] = [:]
-    /// Being paused or turned off now (Settings → Machines).
     @Published private(set) var sleeping: Set<String> = []
-    /// Paused or turned off by you: down until you resume it, and when.
     @Published private(set) var putDown: [String: Date] = [:]
-    /// Machines being turned off (vs paused), so Settings says "Turning off…".
     @Published private(set) var turningOff: Set<String> = []
-
     static func idleSeconds(for m: String) -> Int {
-        guard Sandbox.of(m) == .instabox else { return hour }
-        return m.hasPrefix("lane-") ? laneIdle : instaboxIdle
+        guard Sandbox.of(m) == .instabox else { return MachineTiming.boatIdle }
+        return m.hasPrefix("lane-") ? MachineTiming.laneIdle : MachineTiming.instaboxIdle
     }
 
     static func idleLabel(for m: String) -> String {
@@ -543,548 +470,248 @@ final class BoatLifetime: ObservableObject {
         return s == 3600 ? "an hour" : "\(s / 60) minutes"
     }
 
-    static func backgroundLimit(for m: String) -> TimeInterval {
-        Sandbox.of(m) == .instabox ? instaboxBackgroundLimit : boatBackgroundLimit
-    }
-
-    static func renewInterval(for m: String) -> TimeInterval {
-        min(600, Double(idleSeconds(for: m)) / 3)
-    }
-
-    static func probeInterval(for m: String) -> TimeInterval {
-        Sandbox.of(m) == .instabox ? 180 : 300
-    }
-
-    /// Interactive user input in a terminal (Mac or phone) keeps an instabox
-    /// box from pausing while actively used.
-    func noteActivity(on m: String) {
-        guard !m.isEmpty, Sandbox.of(m) == .instabox, down[m] == nil, !resuming.contains(m) else { return }
-        quietSince[m] = nil
-        capped.remove(m)
-        if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
-            extend(m, "terminal input")
-        }
-    }
-
-    /// Drop an intentionally closed or ended pane from cached machine state so
-    /// pausing right afterwards doesn't record or resume a dead session.
-    func forget(_ pane: String) {
-        let m = Machines.machine(of: pane)
-        guard !m.isEmpty else { return }
-        if var xs = seen[m] {
-            xs.removeAll { $0.pane == pane }
-            seen[m] = xs.isEmpty ? nil : xs
-        }
-        if var xs = down[m] {
-            xs.removeAll { $0.pane == pane }
-            down[m] = xs
-        }
-    }
-
-    /// Paused (an instabox box: its programs kept, only its disk costs) or
-    /// turned off (stopped; a boat sandbox can only be this), now.
-    func sleep(_ m: String, off: Bool) {
-        guard !sleeping.contains(m), !resuming.contains(m), down[m] == nil else { return }
-        sleeping.insert(m)
-        if off { turningOff.insert(m) }
-        problem[m] = nil
-        Task {
-            defer {
-                sleeping.remove(m)
-                turningOff.remove(m)
-            }
-            await Client.local.setMachinePausing(m, paused: true)
-            do {
-                let s = try await Boat.reflex(["machine", off ? "off" : "pause", m], timeout: 600)
-                let now = Date()
-                putDown[m] = now
-                sleepGrace[m] = now
-                down[m] = seen[m] ?? Store.shared.state.agents.filter { $0.machine == m }
-                downWhy[m] = s == "paused" ? "suspended" : "stopped"
-                working[m] = nil
-                held[m] = nil
-                Store.shared.forgetMachine(m)
-                NSLog("Reflex: %@ %@ (asked here)", m, s)
-            } catch {
-                await Client.local.setMachinePausing(m, paused: false)
-                problem[m] = error.localizedDescription
-            }
-        }
-    }
-
-    /// Every sandbox up, paused (boat's stopped): the quick way to stop paying for them.
-    func sleepAll() {
-        let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        for m in managed where up.contains(m) && down[m] == nil { sleep(m, off: Sandbox.of(m) == .boat) }
-    }
-
-    /// Up sandboxes this Mac manages: what Pause All would pause.
-    var awake: [String] {
-        let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        return managed.filter { up.contains($0) && down[$0] == nil }
-    }
-
-    func start() {
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
-            MainActor.assumeIsolated { BoatLifetime.shared.tick() }
-        }
-        // After Mac wake, re-check instabox deadlines right away so any box
-        // herdr-core woke via SSH reconnect with an already-expired deadline
-        // pauses promptly instead of lingering.
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                BoatLifetime.shared.lapsedAt = [:]
-                BoatLifetime.shared.tick()
-            }
-        }
-        tick()
-    }
-
-    /// The machines Reflex made here (their records).
     private var made: [String] {
         let dir = Settings.supportDir.appendingPathComponent("boat/machines")
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }
     }
 
-    /// The sandboxes another Mac shared with this one.
-    private var shared: [String] {
-        let dir = Settings.supportDir.appendingPathComponent("boat/shared")
-        let names = Set(((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") })
-        return CoreMachines.known.filter { names.contains($0.name) && Sandbox.of($0.name) != nil }.map(\.name)
-    }
-
-    /// Every sandbox this Mac manages: Reflex-made, shared, and any instabox
-    /// box added directly to herdr-core (e.g. `hc machine add --via "instabox ssh workbench"`).
-    private var managed: [String] {
-        var out: [String] = []
-        var seenNames = Set<String>()
-        for m in made + shared where seenNames.insert(m).inserted { out.append(m) }
-        for m in CoreMachines.known where Sandbox.of(m.name) == .instabox && seenNames.insert(m.name).inserted {
-            out.append(m.name)
-        }
-        return out
-    }
-
-    /// Whether the Mac that shared `m` is reachable (it says when it stops).
-    private func ownerAround(_ m: String) -> Bool {
-        func base(_ s: String) -> String { s.lowercased().replacingOccurrences(of: ".local", with: "") }
-        guard let owner = CoreMachines.sharedFrom(m), !owner.isEmpty else { return false }
-        return CoreMachines.known.contains { $0.state == "connected" && !$0.host.isEmpty && base($0.host) == base(owner) }
-    }
-
-    /// Instabox pauses cleanly with memory intact, so an agent merely waiting
-    /// on user input (`blocked`) does not keep the box running forever; boat
-    /// stops kill processes, so `blocked` keeps boat sandboxes up.
-    static func isWorking(_ a: AgentInfo, on service: Sandbox) -> Bool {
-        if service == .instabox { return ["working", "busy"].contains(a.status) }
-        return ["working", "blocked", "busy"].contains(a.status)
-    }
-
-    private func tick() {
-        let machines = managed
-        let agents = Store.shared.state.agents
-        let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
-        for m in Array(sleepGrace.keys) where !up.contains(m) { sleepGrace[m] = nil }
-        for m in machines where down[m] == nil && !resuming.contains(m) && !sleeping.contains(m) && up.contains(m) {
-            let svc = Sandbox.of(m) ?? .boat
-            let here = agents.filter { $0.machine == m }
-            if !here.isEmpty { seen[m] = here }
-            let now = here.contains { Self.isWorking($0, on: svc) }
-            if now {
-                // Never near the end while it works.
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
-                    extend(m, "an agent works there")
-                }
-                quietSince[m] = nil
-                capped.remove(m)
-            } else {
-                if working[m] == true {
-                    // Transitioned from working to idle: start a fresh idle window.
-                    extend(m, "idle from now")
-                    quietSince[m] = Date()
-                } else if working[m] == nil {
-                    // First seen idle (launch, reconnect, second Mac): preserve the
-                    // box's existing `~/.reflex/until` instead of resetting its clock.
-                    if svc == .boat { extend(m, "idle from now") }
-                    quietSince[m] = quietSince[m] ?? Date()
-                }
-                // Agents idle isn't the sandbox idle: one may be waiting on
-                // work it left running there.
-                if Date().timeIntervalSince(probedAt[m] ?? .distantPast) > Self.probeInterval(for: m) { probe(m) }
-                // An instabox box's time is Reflex's to end: past it, it pauses
-                // with memory and processes preserved.
-                if svc == .instabox, Date().timeIntervalSince(lapsedAt[m] ?? .distantPast) > 60 { lapse(m) }
-            }
-            working[m] = now
-            erroredAt[m] = nil
-            record(m)
-        }
-        hold(machines, up: up)
-        for m in Array(down.keys) where !machines.contains(m) {
-            down[m] = nil; downWhy[m] = nil; putDown[m] = nil; sleepGrace[m] = nil
-        }
-        // Back without Resume here (another Reflex, boat itself, a script):
-        // not stopped any more, and its windows reattach. Its sessions again,
-        // from the Mac that made it (one Mac, not each).
-        for m in Array(down.keys) where up.contains(m) && !resuming.contains(m) && resumes[m] == nil {
-            // (Just paused here: herdr-core takes a moment to see it gone.)
-            if let at = sleepGrace[m], Date().timeIntervalSince(at) < 120 { continue }
-            putDown[m] = nil
-            sleepGrace[m] = nil
-            NSLog("Reflex: %@ is connected again", m)
-            let were = down[m] ?? []
-            let wasSuspended = downWhy[m] == "suspended"
-            down[m] = nil
-            downWhy[m] = nil
-            back[m] = Date()
-            if made.contains(m), !wasSuspended {
-                resumes[m] = Task {
-                    defer { self.resumes[m] = nil }
-                    await self.bringBack(m, were: were)
-                }
-            }
-        }
-        Task { await checkDown(machines) }
-    }
-
-    /// Work an agent left running there (a waiter on a remote run, a build,
-    /// a loop) keeps the box renewed while agents are idle, up to
-    /// `backgroundLimit(for:)` (high CPU >= 0.75 cores keeps it up indefinitely).
-    private func probe(_ m: String) {
-        probedAt[m] = Date()
-        Task {
-            guard let out = try? await Boat.reflex(["machine", "busy", m], timeout: 60) else {
-                // No answer in time: a machine too busy to answer isn't idle
-                // (a slow one is what full CPUs look like from here).
-                guard working[m] == false, down[m] == nil else { return }
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
-                    extend(m, "it didn't answer the check for work")
-                }
-                return
-            }
-            let lines = out.split(separator: "\n").map(String.init)
-            guard let first = lines.first, first != "none", working[m] == false, down[m] == nil else { return }
-            let quiet = Date().timeIntervalSince(quietSince[m] ?? Date())
-            // Its CPUs working is never idle, however long.
-            let cpu = lines.dropFirst().first?.hasPrefix("cpu:") == true
-            if quiet < Self.backgroundLimit(for: m) || cpu {
-                if Date().timeIntervalSince(renewed[m] ?? .distantPast) > Self.renewInterval(for: m) {
-                    extend(m, "background work: \(lines.dropFirst().first ?? first)".prefix(160).description)
-                }
-            } else if !capped.contains(m) {
-                capped.insert(m)
-                let svc = Sandbox.of(m) ?? .boat
-                let hrs = max(1, Int(quiet / 3600))
-                let soon = Self.idleLabel(for: m)
-                NSLog("Reflex: %@ kept up %d h by background work alone; final %@ window starts", m, hrs, soon)
-                if svc == .instabox {
-                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) pauses in \(soon)",
-                                      body: "Its agents have been idle \(hrs) hours while background work runs there. Reflex kept it up that long; it pauses in \(soon) unless an agent works or CPUs stay busy.")
-                } else {
-                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stops in an hour",
-                                      body: "Its agents have been idle \(hrs) hours while work they left runs there. Reflex kept it up that long; it stops in an hour unless an agent works.")
-                }
-            }
-        }
-    }
-
-    /// For boat sandboxes (which kill processes on stop): a session with its
-    /// terminal window open holds the machine up and auto-resumes if boat
-    /// stopped it anyway. Instabox boxes pause cleanly with memory intact and
-    /// resume on demand, so open windows do not hold or auto-resume them.
-    private func hold(_ machines: [String], up: Set<String>) {
-        let open = Dictionary(grouping: AppDelegate.current?.openPanes ?? [], by: { Machines.machine(of: $0) })
-        for m in machines where Sandbox.of(m) == .boat {
-            let panes = (open[m] ?? []).sorted()
-            if !panes.isEmpty {
-                if down[m] != nil {
-                    // (One you paused stays paused: Resume brings it back.)
-                    if putDown[m] == nil, !resuming.contains(m), Date().timeIntervalSince(autoResumed[m] ?? .distantPast) > 300 {
-                        autoResumed[m] = Date()
-                        NSLog("Reflex: %@ stopped with a window open on it here; resuming it", m)
-                        resume(m)
-                    }
-                } else if up.contains(m), Date().timeIntervalSince(renewed[m] ?? .distantPast) > 600 {
-                    extend(m, "a window is open on it here")
-                }
-            }
-            guard up.contains(m), down[m] == nil, !holding.contains(m) else { continue }
-            // (Changed, or again every 10 minutes while held: a restart there
-            // ends its loop.)
-            if held[m] == panes && (panes.isEmpty || Date().timeIntervalSince(heldAt[m] ?? .distantPast) < 600) { continue }
-            holding.insert(m)
-            Task {
-                defer { holding.remove(m) }
-                if holder == nil { holder = try? await Boat.reflex(["id"], timeout: 30) }
-                guard let me = holder, !me.isEmpty else { return }
-                do {
-                    _ = try await Boat.reflex(["machine", "hold", m, me] + panes, timeout: 60)
-                    if held[m] != panes { NSLog("Reflex: %@ %@", m, panes.isEmpty ? "let go (no window open on it here)" : "held by \(panes.count) open window(s) here") }
-                    held[m] = panes
-                    heldAt[m] = Date()
-                } catch {
-                    NSLog("Reflex: holding %@ didn't work: %@", m, error.localizedDescription)
-                }
-            }
-        }
-    }
-
-    /// `reflex machine lapse`: pause an instabox box once its idle deadline passes.
-    private func lapse(_ m: String) {
-        guard !lapsing.contains(m), !sleeping.contains(m), !resuming.contains(m), down[m] == nil else { return }
-        lapsing.insert(m)
-        lapsedAt[m] = Date()
-        let ttl = Self.idleSeconds(for: m)
-        Task {
-            defer { lapsing.remove(m) }
-            // Mark pausing in reflexd before suspend so blocked agents and
-            // their inbox ask cards survive the SSH drop without any race.
-            await Client.local.setMachinePausing(m, paused: true)
-            let out = try? await Boat.reflex(["machine", "lapse", m, String(ttl)], timeout: 60)
-            if out == "paused" {
-                let now = Date()
-                sleepGrace[m] = now
-                down[m] = seen[m] ?? Store.shared.state.agents.filter { $0.machine == m }
-                downWhy[m] = "suspended"
-                working[m] = nil
-                Store.shared.forgetMachine(m)
-                NSLog("Reflex: %@ paused (%@ idle)", m, Self.idleLabel(for: m))
-            } else {
-                await Client.local.setMachinePausing(m, paused: false)
-            }
-        }
-    }
-
-    private func extend(_ m: String, _ why: String) {
-        let ttl = Self.idleSeconds(for: m)
-        NSLog("Reflex: %@ stays up another %@ (%@)", m, Self.idleLabel(for: m), why)
-        renewed[m] = Date()
-        Task { _ = try? await Boat.reflex(["machine", "extend", m, String(ttl)], timeout: 60) }
-    }
-
-    /// One herdr-core can't reach: boat's or instabox's word on it (a minute apart).
-    private func checkDown(_ machines: [String]) async {
-        let states = Dictionary(await CoreMachines.list().map { ($0.name, $0.state) }, uniquingKeysWith: { a, _ in a })
-        for m in machines where states[m] != "connected" && states[m] != "connecting" && down[m] == nil && !resuming.contains(m) {
-            guard Date().timeIntervalSince(asked[m] ?? .distantPast) > 60 else { continue }
-            asked[m] = Date()
-            guard let s = try? await Boat.reflex(["machine", "state", m], timeout: 30) else { continue }
-            // boat lost its machine (unreachable): down once that lasts (it
-            // can come back by itself), and brought back like a stopped one.
-            if s == "error" {
-                let since = erroredAt[m] ?? Date()
-                erroredAt[m] = since
-                guard Date().timeIntervalSince(since) >= Self.errorGrace else { continue }
-            } else {
-                erroredAt[m] = nil
-            }
-            if ["stopped", "stopping", "archived", "suspended", "error"].contains(s), down[m] == nil {
-                down[m] = seen[m] ?? []
-                downWhy[m] = s
-                working[m] = nil
-                let svc = Sandbox.of(m) ?? .boat
-                NSLog("Reflex: %@ %@ %@ (%@), %d agents there", svc.rawValue, s == "error" ? "lost" : "stopped", m, s, down[m]?.count ?? 0)
-                // (One Mac says so: the one that made it, else any that sees it.)
-                guard made.contains(m) || !ownerAround(m) else { continue }
-                if s == "error" {
-                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stopped answering",
-                                      body: "\(svc.rawValue) lost the machine it runs on (unreachable for \(Int(Self.errorGrace / 60)) minutes). Its disk is kept: Resume in its window or Settings → Machines brings it back with its sessions.")
-                    if !(seen[m] ?? []).isEmpty { NSApp.requestUserAttention(.informationalRequest) }
-                } else if svc == .instabox && s == "suspended" {
-                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) paused",
-                                      body: "Reflex pauses an instabox box after \(Self.idleLabel(for: m)) idle. Its programs are kept as they were: answering a waiting prompt, opening its terminal, or clicking Resume carries on where it left off.")
-                } else {
-                    MachineNotes.post(seen[m]?.first?.pane ?? "", title: "\(m) stopped",
-                                      body: "boat stops a sandbox after an hour idle. Its disk is kept 14 days: Resume in its window or Settings → Machines brings it back with its agents.")
-                    if !(seen[m] ?? []).isEmpty { NSApp.requestUserAttention(.informationalRequest) }
-                }
-            }
-        }
-    }
-
-    func isDown(_ machine: String) -> Bool { down[machine] != nil }
-
-    /// Fast synchronous hint that `m` is a sandbox currently paused, stopped,
-    /// resuming, or disconnected in herdr-core (used for immediate optimistic copy).
-    func needsWake(_ machine: String) -> Bool {
-        guard !machine.isEmpty, Sandbox.of(machine) != nil else { return false }
-        if down[machine] != nil || resuming.contains(machine) || connectTasks[machine] != nil { return true }
-        return CoreMachines.known.first(where: { $0.name == machine })?.state != "connected"
-    }
-
-    /// Resolves as soon as the sandbox is running and reconnected in herdr-core.
-    private var connectTasks: [String: Task<Void, Never>] = [:]
-    /// Resolves after `connectTasks` plus restoring any sessions lost across a stop.
-    private var resumes: [String: Task<Void, Never>] = [:]
 
     struct WakeFailed: LocalizedError {
         let machine: String, why: String
         var errorDescription: String? { "\(machine) didn't come back: \(why)" }
     }
 
-    /// Up before something starts there: a sandbox that is paused, stopped
-    /// or out of reach is resumed first, and waited for. Pass `waitForSessions: true`
-    /// when resuming an earlier conversation so `bringBack` finishes first and
-    /// avoids starting a duplicate writer; brand-new spawns return as soon as
-    /// herdr-core is connected.
-    func wake(_ m: String, waitForSessions: Bool = false) async throws {
-        guard !m.isEmpty, Sandbox.of(m) != nil else { return }
-        if waitForSessions, let full = resumes[m] {
-            await full.value
-            if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
-            return
-        }
-        if let connect = connectTasks[m] {
-            await (waitForSessions ? (resumes[m] ?? connect) : connect).value
-            if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
-            return
-        }
-        if down[m] == nil, !resuming.contains(m),
-           await CoreMachines.list(fresh: 0).first(where: { $0.name == m })?.state == "connected" {
-            // A reconnect can start a restore while the list call suspends.
-            if waitForSessions { await resumes[m]?.value }
-            return
-        }
-        NSLog("Reflex: %@ isn't up; resuming it first", m)
-        resume(m)
-        await (waitForSessions ? resumes[m] : connectTasks[m])?.value
-        if let why = problem[m] { throw WakeFailed(machine: m, why: why) }
+    private var managed: [String] {
+        let dir = Settings.supportDir.appendingPathComponent("boat/shared")
+        let shared = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        return Set(made + CoreMachines.known.filter {
+            Sandbox.of($0.name) == .instabox || (shared.contains($0.name) && Sandbox.of($0.name) != nil)
+        }.map(\.name)).sorted()
     }
 
-    private static func ranFile(_ m: String) -> URL {
-        Settings.supportDir.appendingPathComponent("boat/sessions").appendingPathComponent(m + ".json")
+    private func ownerAround(_ m: String) -> Bool {
+        func base(_ s: String) -> String { s.lowercased().replacingOccurrences(of: ".local", with: "") }
+        guard let owner = CoreMachines.sharedFrom(m), !owner.isEmpty else { return false }
+        return CoreMachines.known.contains { $0.state == "connected" && !$0.host.isEmpty && base($0.host) == base(owner) }
     }
 
-    /// What `m` last ran (from disk after a launch).
-    private func lastRan(_ m: String) -> [Ran] {
-        if let r = ran[m] { return r }
-        let r = (try? Data(contentsOf: Self.ranFile(m))).flatMap { try? JSONDecoder().decode([Ran].self, from: $0) } ?? []
-        ran[m] = r
-        return r
+    private func sample(_ m: String) -> MachineSample {
+        let agents = Store.shared.state.agents.filter { $0.machine == m }.map {
+            MachineAgent(pane: $0.pane, status: $0.status,
+                         run: MachineSession(kind: $0.kind, cwd: $0.cwd, session: $0.session, profile: $0.profile))
+        }
+        let panes = (AppDelegate.current?.openPanes ?? []).filter { Machines.machine(of: $0) == m }.sorted()
+        return MachineSample(name: m, instabox: Sandbox.of(m) == .instabox, owner: made.contains(m),
+                             ownerAround: ownerAround(m), state: CoreMachines.known.first { $0.name == m }?.state ?? "",
+                             panes: panes, agents: agents, resumeArgs: Boat.resumeArgs(m))
     }
 
-    /// Looked at every 2 minutes while it's up. Not in its first 10 minutes
-    /// up: what it runs then isn't what it ran yet (its sessions are coming
-    /// back), and the record stays.
-    private func record(_ m: String) {
-        guard !recording.contains(m), Date().timeIntervalSince(ranAt[m] ?? .distantPast) > 120 else { return }
-        recording.insert(m)
-        ranAt[m] = Date()
+    private var process: Process?
+    private var input: FileHandle?
+    private let writer = DispatchQueue(label: "reflex.supervisor.input")
+    private var wakeObserver: NSObjectProtocol?
+    private var waiters: [String: [(Bool, CheckedContinuation<Void, Error>)]] = [:]
+    private var restoring = Set<String>()
+    private var preparing = Set<String>()
+    private var lastInput: [String: Date] = [:]
+
+    private func complete(_ m: String, connectedOnly: Bool = false, failure: String? = nil) {
+        for (full, waiter) in waiters.removeValue(forKey: m) ?? [] {
+            if connectedOnly && full { waiters[m, default: []].append((full, waiter)) }
+            else if let failure { waiter.resume(throwing: WakeFailed(machine: m, why: failure)) }
+            else { waiter.resume() }
+        }
+    }
+
+    func start() {
+        guard process == nil else { return }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { _ in Task { @MainActor in BoatLifetime.shared.send(MachineInput(kind: "wake")) } }
+        }
+        let p = Process(), incoming = Pipe(), outgoing = Pipe()
+        p.executableURL = URL(fileURLWithPath: Boat.helper)
+        p.environment = Boat.environment()
+        p.arguments = ["supervise"]
+        p.standardInput = incoming
+        p.standardOutput = outgoing
+        do { try p.run() } catch {
+            NSLog("Reflex: supervisor launch failed %@", error.localizedDescription)
+            return
+        }
+        process = p
+        input = incoming.fileHandleForWriting
         Task {
-            defer { recording.remove(m) }
-            guard let s = await Self.sessions(on: m), s.up >= 600, s.agents != lastRan(m) else { return }
-            ran[m] = s.agents
-            let f = Self.ranFile(m)
-            try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(s.agents).write(to: f, options: .atomic)
+            do {
+                for try await line in outgoing.fileHandleForReading.bytes.lines {
+                    let effect = try JSONDecoder().decode(MachineEffect.self, from: Data(line.utf8))
+                    await apply(effect, source: p)
+                }
+            } catch { NSLog("Reflex: supervisor disconnected %@", error.localizedDescription) }
+            if p.isRunning { p.terminate() }
+            process = nil
+            input = nil
+            let interrupted = resuming.union(restoring).union(preparing).union(waiters.keys)
+            for m in interrupted {
+                problem[m] = "Machine supervisor disconnected"
+                complete(m, failure: problem[m])
+            }
+            preparing.removeAll()
+            resuming.removeAll()
+            restoring.removeAll()
+            sleeping.removeAll()
+            turningOff.removeAll()
+            for m in interrupted { await Client.local.setMachinePausing(m, paused: false) }
+            try? await Task.sleep(for: .seconds(2))
+            start()
+        }
+        for (m, why) in downWhy {
+            send(MachineInput(kind: putDown[m] == nil ? "down" : "manual", name: m, samples: [sample(m)], value: why))
         }
     }
 
-    private static func sessions(on m: String) async -> Sessions? {
-        guard let out = try? await Boat.reflex(["machine", "sessions", m], timeout: 60) else { return nil }
-        return try? JSONDecoder().decode(Sessions.self, from: Data(out.utf8))
-    }
-
-    /// Back after boat stopped or lost it: every session it ran that doesn't
-    /// run there now starts again, in its conversation. What it ran is its
-    /// last record (agents' own sessions too), else the agents last listed
-    /// here; what runs now is what it says (asked while it starts), never the
-    /// list here, which can still show them as they were.
-    private func bringBack(_ m: String, were: [AgentInfo]) async {
-        var want = lastRan(m)
-        if want.isEmpty {
-            want = were.filter { HerdrMove.resumableKinds.contains($0.kind) && !$0.session.isEmpty }
-                .map { Ran(kind: $0.kind, cwd: $0.cwd, session: $0.session, profile: $0.profile) }
-        }
-        func same(_ a: Ran, _ b: Ran) -> Bool {
-            a.kind == b.kind && (a.profile ?? "") == (b.profile ?? "") && Store.sameSession(a.session, b.session)
-        }
-        var once: [Ran] = []
-        for r in want where !r.session.isEmpty && !once.contains(where: { same($0, r) }) {
-            once.append(r)
-        }
-        want = once
-        guard !want.isEmpty else { return }
-        var now: [Ran]?
-        for attempt in 0..<4 {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(5)) }
-            if let s = await Self.sessions(on: m) { now = s.agents; break }
-        }
-        guard let now else {
-            NSLog("Reflex: %@ didn't say what it runs; its %d sessions weren't started again", m, want.count)
+    private func send(_ message: MachineInput) {
+        if process == nil { start() }
+        guard let input, let p = process, let bytes = try? JSONEncoder().encode(message) else {
+            if let m = message.name {
+                problem[m] = "Machine supervisor unavailable"
+                resuming.remove(m)
+                complete(m, failure: problem[m])
+            }
             return
         }
-        // (A pi session is its id or its file's name, which ends with it.)
-        func runs(_ r: Ran) -> Bool {
-            now.contains { same($0, r) }
-        }
-        for r in want where !runs(r) {
-            let folder = (r.cwd as NSString).lastPathComponent
-            NSLog("Reflex: %@ in %@ on %@ didn't come back; resuming its session", r.kind, folder, m)
-            do {
-                _ = try await Client.local.resume(cwd: Place.on(m, r.cwd), kind: r.kind, profile: r.profile, session: r.session,
-                                                  label: "resume \(r.kind) · \(folder) on \(m)")
-            } catch {
-                NSLog("Reflex: resuming %@'s session on %@ didn't work: %@", r.kind, m, error.localizedDescription)
-            }
+        writer.async {
+            do { try input.write(contentsOf: bytes + Data([10])) }
+            catch { if p.isRunning { p.terminate() } }
         }
     }
 
-    /// Up again: boat/instabox resumes it, herdr-core reconnects, and its
-    /// agents carry on (suspended instabox) or restart in the same terminals.
+    private func apply(_ e: MachineEffect, source: Process) async {
+        let m = e.name
+        switch e.kind {
+        case "sample":
+            _ = await CoreMachines.list(fresh: 0)
+            send(MachineInput(kind: "snapshot", samples: managed.map { sample($0) }))
+        case "restore":
+            Task {
+                var reply = MachineInput(kind: "reply", name: m, token: e.token)
+                for r in e.sessions ?? [] {
+                    guard source === process else { return }
+                    let folder = (r.cwd as NSString).lastPathComponent
+                    do {
+                        _ = try await Client.local.resume(cwd: Place.on(m, r.cwd), kind: r.kind,
+                            profile: r.profile, session: r.session, label: "resume \(r.kind) · \(folder) on \(m)")
+                    } catch { reply.error = error.localizedDescription }
+                }
+                if source === process { send(reply) }
+            }
+        case "rejected":
+            resuming.remove(m)
+            problem[m] = e.value
+            complete(m, failure: e.value)
+        case "pause", "off", "lapse":
+            preparing.insert(m)
+            if e.kind != "lapse" { sleeping.insert(m) }
+            if e.kind == "off" { turningOff.insert(m) }
+            if e.kind != "lapse" { problem[m] = nil }
+            await Client.local.setMachinePausing(m, paused: true)
+            send(MachineInput(kind: "ready", name: m, token: e.token))
+        case "manual", "down":
+            preparing.remove(m)
+            sleeping.remove(m)
+            turningOff.remove(m)
+            downWhy[m] = e.value
+            if e.kind == "manual" { putDown[m] = Date() }
+            Store.shared.forgetMachine(m)
+        case "notice":
+            let lost = downWhy[m] == "error", paused = downWhy[m] == "suspended"
+            let title = lost ? "\(m) stopped answering" : paused ? "\(m) paused" : "\(m) stopped"
+            MachineNotes.post(e.value ?? "", title: title, body: paused
+                ? "Its programs are kept. Resume in the terminal or Settings → Machines to continue."
+                : "Resume in its window or Settings → Machines to bring it back with its sessions.")
+            if !paused && e.value?.isEmpty == false { NSApp.requestUserAttention(.informationalRequest) }
+        case "resuming":
+            resuming.insert(m)
+            problem[m] = nil
+        case "connected", "removed":
+            downWhy[m] = nil
+            putDown[m] = nil
+            resuming.remove(m)
+            problem[m] = nil
+            await Client.local.setMachinePausing(m, paused: false)
+            if e.kind == "connected" {
+                restoring.insert(m)
+                _ = await CoreMachines.list(fresh: 0)
+                complete(m, connectedOnly: true)
+            }
+        case "back": back[m] = Date()
+        case "unpause":
+            preparing.remove(m)
+            await Client.local.setMachinePausing(m, paused: false)
+        case "finished", "failed":
+            if preparing.remove(m) != nil {
+                sleeping.remove(m)
+                turningOff.remove(m)
+                await Client.local.setMachinePausing(m, paused: false)
+            }
+            resuming.remove(m)
+            restoring.remove(m)
+            problem[m] = e.value
+            complete(m, failure: e.value)
+        default: NSLog("Reflex: unknown supervisor event %@", e.kind)
+        }
+    }
+
+    func noteActivity(on m: String) {
+        guard !m.isEmpty, Sandbox.of(m) == .instabox,
+              Date().timeIntervalSince(lastInput[m] ?? .distantPast) >= 1 else { return }
+        lastInput[m] = Date()
+        send(MachineInput(kind: "activity", name: m, samples: [sample(m)]))
+    }
+
+    func forget(_ pane: String) {
+        let m = Machines.machine(of: pane)
+        if !m.isEmpty { send(MachineInput(kind: "forget", name: m, value: pane)) }
+    }
+
+    func sleep(_ m: String, off: Bool) {
+        send(MachineInput(kind: off ? "off" : "pause", name: m, samples: [sample(m)]))
+    }
+
+    func sleepAll() {
+        for m in awake { sleep(m, off: Sandbox.of(m) == .boat) }
+    }
+
+    var awake: [String] {
+        let up = Set(CoreMachines.known.filter { $0.state == "connected" }.map(\.name))
+        return managed.filter { up.contains($0) && !isDown($0) }
+    }
+
+    func isDown(_ m: String) -> Bool { downWhy[m] != nil }
+
+    func needsWake(_ m: String) -> Bool {
+        guard !m.isEmpty, Sandbox.of(m) != nil else { return false }
+        return isDown(m) || resuming.contains(m) || CoreMachines.known.first { $0.name == m }?.state != "connected"
+    }
+
     func resume(_ m: String) {
-        guard !resuming.contains(m), connectTasks[m] == nil, resumes[m] == nil else { return }
+        guard !resuming.contains(m), !restoring.contains(m) else { return }
         resuming.insert(m)
         problem[m] = nil
-        let were = down[m] ?? []
-        let wasSuspended = Sandbox.of(m) == .instabox && downWhy[m] != "stopped" && downWhy[m] != "error"
-        let connect = Task { () -> Bool in
-            defer {
-                self.resuming.remove(m)
-                self.connectTasks[m] = nil
-            }
-            do {
-                // (A lost machine's stop can take a while to give up.)
-                _ = try await Boat.reflex(["machine", "resume", m] + Boat.resumeArgs(m), timeout: 2400)
-                NSLog("Reflex: %@ resumed", m)
-                self.putDown[m] = nil
-                self.sleepGrace[m] = nil
-                self.down[m] = nil
-                self.downWhy[m] = nil
-                self.erroredAt[m] = nil
-                self.working[m] = nil
-                self.renewed[m] = Date()
-                await Client.local.setMachinePausing(m, paused: false)
-                _ = await CoreMachines.list(fresh: 0)
-                if wasSuspended { self.back[m] = Date() }
-                return true
-            } catch {
-                self.problem[m] = error.localizedDescription
-                return false
-            }
+        send(MachineInput(kind: "resume", name: m, samples: [sample(m)]))
+    }
+
+    func wake(_ m: String, waitForSessions: Bool = false) async throws {
+        guard !m.isEmpty, Sandbox.of(m) != nil else { return }
+        if !isDown(m) && !resuming.contains(m) && !restoring.contains(m) {
+            _ = await CoreMachines.list(fresh: 0)
         }
-        connectTasks[m] = Task { _ = await connect.value }
-        resumes[m] = Task {
-            defer { self.resumes[m] = nil }
-            guard await connect.value else { return }
-            if wasSuspended {
-                // Memory and running terminals survived suspend; run bringBack as
-                // a quick safety check only for Reflex-made boxes in case it cold-booted.
-                if self.made.contains(m) {
-                    try? await Task.sleep(for: .seconds(3))
-                    await self.bringBack(m, were: were)
-                }
-                return
-            }
-            // (Its kept terminals take a moment to start their agents.)
-            try? await Task.sleep(for: .seconds(8))
-            self.back[m] = Date()
-            // Any that didn't come back (a stopped VM ran nothing on, so
-            // its herdr-core starts empty): their sessions again, there.
-            await self.bringBack(m, were: were)
+        if !needsWake(m) && !(waitForSessions && restoring.contains(m)) { return }
+        if restoring.contains(m) && !waitForSessions { return }
+        try await withCheckedThrowingContinuation { waiter in
+            waiters[m, default: []].append((waitForSessions, waiter))
+            resume(m)
         }
     }
 }

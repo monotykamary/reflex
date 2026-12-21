@@ -35,8 +35,11 @@ codesign --force --options runtime $stamp --sign "$identity" "$fw/Updater.app"
 codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Frameworks/Sparkle.framework"
 codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/reflexd"
 codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/cua-driver"
-codesign --force --options runtime $stamp --entitlements scripts/bun.entitlements --sign "$identity" "$app/Contents/Resources/reflex-keys"
+codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/reflex-keys"
 codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/scripts/reflex-link"
+codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/scripts/reflex-stream-native"
+codesign --force --options runtime $stamp --sign "$identity" "$app/Contents/Resources/scripts/reflex-helper"
+gzip -nc "$app/Contents/Resources/scripts/reflex-helper" > "$app/Contents/Resources/scripts/reflex-helper.gz"
 
 # Embed Developer ID provisioning profiles and sign the Reflex Camera CMIOExtension
 # when signing with a Developer ID certificate.

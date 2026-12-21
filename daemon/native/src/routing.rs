@@ -88,7 +88,13 @@ pub async fn index(app: &App, scan: bool) {
     if !scan {
         return;
     }
-    if let Ok(data) = process(&env("REFLEX_SCAN", "reflex-scan.sh"), &[], 180).await {
+    let scan = env("REFLEX_SCAN", "");
+    let result = if scan.is_empty() {
+        process(&env("REFLEX_HELPER", "reflex-helper"), &["scan".into()], 180).await
+    } else {
+        process(&scan, &[], 180).await
+    };
+    if let Ok(data) = result {
         let tmp = file.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
         if fs::write(&tmp, &data).await.is_ok() {
             let _ = fs::rename(tmp, file).await;

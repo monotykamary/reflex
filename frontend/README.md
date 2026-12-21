@@ -41,3 +41,17 @@ React hydrates the shell and renders each route inside `#shell`. Page snapshots 
 While the feed is open, surviving IDs retain their order and incoming items append. Reopening or tapping the current subtab adopts the latest ranking. React keys each card by its ID and media identity. Removing or replacing a card retires its players. A playback owner checks the active reel, slide and fullscreen state before starting or advancing media. The Chromium test simulates media events and WebSocket updates, including late events from detached players.
 
 Code Keys mounts through `src/CodeKeys.tsx`. The TypeScript controller owns the key surface and handles pointer capture, repeat timers and callouts. It is disposed when the keyboard unmounts. The layout and encoding functions in `src/keyboard/layout.ts` and the tap model in `src/keyboard/prediction.ts` have no browser runtime dependencies.
+
+## Shared UI decisions
+
+From the repository root, regenerate the Swift and TypeScript response types and the shared session-close and comment timing decisions after changing their Rust sources.
+
+```sh
+scripts/contracts.sh --write
+cargo run --locked --manifest-path daemon/native/Cargo.toml --example ui -- --write
+(cd frontend && node laws/session-close.ts --write && node laws/check-comment-time.ts --write)
+frontend/node_modules/.bin/gdp-wired emit frontend/laws/comment-time.ts#commentTime --out frontend/src/comment-time.generated.ts --from any --verify
+(cd frontend && bun run laws)
+```
+
+The daemon checks the Rust decision tables. The frontend checks generated files and temporal properties across UI events. On macOS, `scripts/prove-comment-time.sh` checks the emitted Swift implementation and a deliberately broken variant.

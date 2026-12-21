@@ -3,13 +3,12 @@ The clock models a stalled link, not a physical keyboard or a cellular radio.
 """
 import signal
 import json
-import runpy
+import threading
 import struct
 import subprocess
-import sys
 from pathlib import Path
 
-codec = runpy.run_path(str(Path(__file__).with_name('reflex-stream')))
+codec = Path(__file__).with_name('reflex-stream')
 
 def frame(channel, body):
     return struct.pack('<IBI', channel, 0, len(body)) + body
@@ -23,38 +22,28 @@ def measure(frames):
     # Do not let the pipe merge consecutive PTY writes. Release the next
     # frame only after the real decoder restores every byte of this one.
     sizes = []
-    with subprocess.Popen([sys.executable,'-I','-c',codec['ENCODER'],'cat'],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        class Probe:
-            count = 0
-            pos = 0
-
-            def read(self, n):
-                received = proc.stdout.read(n)
-                self.count += len(received)
-                return received
-
-            def write(self, data):
-                current = frames[len(sizes)]
-                assert current[self.pos:self.pos+len(data)] == data
-                self.pos += len(data)
-
-            def flush(self):
-                if self.pos == len(frames[len(sizes)]):
-                    sizes.append(self.count)
-                    self.count = self.pos = 0
-                    if len(sizes) == len(frames):
-                        proc.stdin.close()
-                    else:
-                        proc.stdin.write(frames[len(sizes)])
-                        proc.stdin.flush()
-
+    with subprocess.Popen([codec,'--encode'],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc, \
+         subprocess.Popen([codec,'--decode'],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as decoder:
         assert proc.stdout.read(4) == b'RS2Z'
-        proc.stdin.write(frames[0])
-        proc.stdin.flush()
-        probe = Probe()
-        codec['decode'](probe,probe)
-        assert proc.wait(timeout=5) == 0 and len(sizes) == len(frames)
+        total = 0
+        def forward():
+            nonlocal total
+            while data := proc.stdout.read1(65536):
+                total += len(data)
+                decoder.stdin.write(data)
+                decoder.stdin.flush()
+            decoder.stdin.close()
+        thread = threading.Thread(target=forward, daemon=True)
+        thread.start()
+        for frame in frames:
+            start = total
+            proc.stdin.write(frame)
+            proc.stdin.flush()
+            assert decoder.stdout.read(len(frame)) == frame
+            sizes.append(total-start)
+        proc.stdin.close()
+        thread.join(5)
+        assert proc.wait(timeout=5) == 0 and decoder.wait(timeout=5) == 0
     return sizes[1:]  # exclude hello and attach
 
 def timeout(*_):

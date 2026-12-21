@@ -38,10 +38,12 @@ Grab the latest notarized DMG from [GitHub Releases](https://github.com/monotyka
 
 **Option 2 — Build from source**
 
-Requires an **Apple Silicon Mac on macOS 26+**, Rust with Cargo, OpenSSL development libraries (`brew install openssl`), [Bun](https://bun.sh) 1.4+, and Xcode / Swift 6 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+Requires an **Apple Silicon Mac on macOS 26+**, Rust with Cargo and rustup, either cargo-portable or Zig with cargo-zigbuild, Node 24, OpenSSL development libraries (`brew install openssl`), [Bun](https://bun.sh) 1.4+, and Xcode / Swift 6 with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 
 ```sh
-scripts/build-app.sh          # builds reflexd, reflex-keys & Reflex.app → build/Reflex.app
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+cargo install cargo-zigbuild --locked  # fallback for Linux targets
+scripts/build-app.sh          # builds the native tools, web assets and build/Reflex.app
 open build/Reflex.app
 ```
 
@@ -82,9 +84,10 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 - **Shared Board & Feed** sits above raw terminal chat for both you and your agents across every session, project, and machine:
   - Agents explicitly post decisions, review artifacts, blockers, or handoffs (`reflex post`) and check what is relevant to them (`reflex feed`), while `reflexd` passively surfaces unresolved decisions and media artifacts without duplicating explicit posts.
   - Start a child with `reflex run --bg --name review claude "Review the diff"`. Exits stay quiet. Reach a child by name or pane with `reflex post "Check the parser" --for review`. Use `reflex post "Review complete" --for parent` in the child and `reflex feed --children` in the parent. Direct posts bypass ranking.
-  - Your configured System 1 decision model scores discovery posts per recipient (user and each active agent), filtering out chatter. Open the feed for the newest unseen update, with live prompts first. Scroll down for older posts. If a new post arrives while you’re scrolled down, tap the pill at the top to return to the newest posts. Viewing a post for 1.5 seconds marks it read across devices. A new agent reply makes it unread again. Questions, blockers, decisions, and posts with choices stay pending until answered. Choosing an option leaves your answer on the same post. Slide comments keep the thread open.
+  - Your configured System 1 decision model scores undirected posts for the owner and up to 20 active agents, prioritizing the same project. Open the feed for the newest unseen update, with live prompts first. Scroll down for older posts. If a new post arrives while you’re scrolled down, tap the pill at the top to return to the newest posts. Viewing a post for 1.5 seconds marks it read across devices. A new agent reply makes it unread again. Questions, blockers, decisions, and posts with choices stay pending until answered. Choosing an option leaves your answer on the same post. Slide comments keep the thread open.
   - **Inline image & video previews**: local and remote image/video paths (explicit `--media` or inline paths in post bodies) render directly in swipeable carousels with native video playback (`AVKit` on Mac, HTTP `206` Range streaming on phone), quick choices, inline replies delivered back to the author's terminal, and automatic resolution when answered directly in a terminal.
-  - **Zero-interrupt agent delivery**: relevant cross-agent posts ride piggyback on hook tool calls (`Claude` / `pi`) and only direct messages wake idle agents.
+  - **Filtered push delivery** wakes idle agents for direct handoffs (including `--for parent`) and urgent explicit posts scored at least 1.55 out of 2. Claude and pi can preview urgent posts on tool calls while working. Routine matches (0.65 and up), broadcasts and passive discoveries stay in the inbox. Without a score, undirected posts are visible to agents in the same directory.
+  - Pushes include up to 12 IDs, authors and titles, with direct handoffs first and oldest first within each group. A preview never marks a post read. Use `reflex feed show <id>` to read one thread, `reflex feed` to consume a page, or `reflex feed --peek` to inspect without consuming. Failed sends retry. After four successful batches in a minute, further batches wait for capacity or a user message.
 - **Stopped recovery**: agents lost to a core restart or crash wait under **Stopped** for one-click **Resume**.
 - **Prefer a clean edge?** Switch to **Menu Bar mode** in *Settings → Edge & Rail* for live amber/blue counts in the menu bar and no Dock icon unless a terminal is open.
 - **Keep awake** prevents idle sleep while agents are working (releasing automatically on low battery).
@@ -146,7 +149,15 @@ Keep work and personal subscriptions cleanly separated as named profiles (`claud
   <img src="docs/assets/architecture.svg" alt="Reflex architecture: Swift app and mobile web UI over reflexd pure proven core and backend adapters" width="100%" />
 </p>
 
+Cargo builds the daemon, credential manager, CLI, Link transport and streaming relay. The installed `reflex` command links to `reflex-helper`. The macOS app calls the same binary directly. The app ships static Linux builds of Link, the helper and the credential manager for x86-64 and arm64. The Rust CLI manages provisioning, profiles, transfers, lanes and approval requests. It uses shell commands for remote filesystem operations, process sampling and host service setup. Agent extensions and user-authored TypeScript workflows run in their respective hosts.
+
+Swift and the browser subscribe to the same versioned state stream. [Rust declarations](daemon/native/src/wire.rs) generate their shared response models. The [Rust harness lists](daemon/native/src/capabilities.rs) define which agents can resume, move and transfer sessions. Run `scripts/contracts.sh --write` after editing these lists or the schema. The [frontend instructions](frontend/README.md) cover regenerating shared decisions.
+
 The daemon links the Rust decisions in `daemon/policies`. Service-specific gdp-wired rules live alongside the code that uses them under `daemon/native/src`. The workflow compiler calls the shared admission rule through a generated [Wasm bridge](daemon/policies/README.md).
+
+The app runs [reflex-helper supervise](helpers/src/cli/supervisor.rs) over private JSON lines on stdin and stdout. Rust schedules checks, runs provider commands, enforces [gdp-wired rules](helpers/src/cli/supervisor/policy.rs), checkpoints sessions and reconciles them with a live inventory. Swift reports window, agent and wake events, acknowledges the pause barrier, reconnects UI sessions and displays the result. Closing the pipe ends supervision. Run `scripts/contracts.sh --write` after changing the [desktop protocol](helpers/src/cli/supervisor/wire.rs).
+
+[The native builder](scripts/rust-build.sh) tries Prism Forge with the cargo-portable SDK, then cargo-portable, then Cargo with Zig for cross-compilation. Set `REFLEX_RUST_BUILD=forge` or `portable` to require that toolchain and its audit, or `cargo` to select the fallback. Set `REFLEX_AUDIT_NATIVE=1` to require the audit on the fallback too. The Linux portable daemon builds OpenSSL from source to match the SDK, so it needs Perl and make. Swift packaging and signing run on macOS. See [route migration](docs/terminal-streaming.md) for previewing old registrations before reconnecting them.
 
 Run `cd daemon && ./build.sh check` to check the laws and run the service tests. The laws cover modeled decisions such as dispatch deadlines, permission visibility, session ownership, terminal resizing and desktop admission. The socket and HTTP tests exercise the integration with these decisions. External programs, model providers, terminal parsing and OS behavior remain outside the proofs.
 
@@ -179,7 +190,11 @@ Run `cd daemon && ./build.sh check` to check the laws and run the service tests.
 <summary><strong>Testing</strong></summary>
 
 ```sh
-cd daemon && ./build.sh check     # Rust policy proofs, service tests and socket integration tests
+daemon/build.sh check     # Rust policy proofs, service tests and socket integration tests
+for tool in keys helpers link streaming; do cargo test --locked --all-targets --manifest-path "$tool/Cargo.toml" || exit 1; done
+sh scripts/test-rust-build.sh
+sh scripts/test-machine-policy.sh  # Swift ↔ Rust supervisor handshake
+scripts/test-native-bundle.sh    # after building Reflex.app on macOS
 ```
 
 Additional targeted harnesses in `scripts/`:
@@ -214,7 +229,7 @@ Store `NOTARY_PROFILE` once with `xcrun notarytool store-credentials reflex --ap
 
 ```sh
 scripts/build-app.sh --daemon
-REFLEX_TOKEN=dev REFLEX_SCAN=$PWD/scripts/reflex-scan.sh \
+REFLEX_TOKEN=dev REFLEX_HELPER=$PWD/build/reflex-helper \
   REFLEX_WEB=$PWD/web JEV_PROVIDER=typesafe TYPESAFE_API_KEY=... build/reflexd
 curl -H 'authorization: Bearer dev' localhost:47823/api/state
 ```

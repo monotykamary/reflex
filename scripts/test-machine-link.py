@@ -46,10 +46,10 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
     ssh = root/'ssh'
     ssh.write_text('#!/bin/sh\necho attempted >> '+str(log)+'\nexit 1\n')
     ssh.chmod(0o700)
-    via = shlex.join(['env','REFLEX_LINK_DIR='+client['REFLEX_LINK_DIR'], 'REFLEX_LINK_BIN='+binary, 'python3', '-I', relay, str(ssh), 'mock'])
+    via = shlex.join(['env','REFLEX_LINK_DIR='+client['REFLEX_LINK_DIR'], 'REFLEX_LINK_BIN='+binary, relay, str(ssh), 'mock'])
     command = """sh -c 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x "$p" ] || { echo "herdr-core is not installed here" >&2; exit 127; }; HC_SESSION=%s exec "$p" connect'""" % session
     def wrapped(target):
-        return sp.run(['python3','-I',relay,str(ssh),target,command], env=client,
+        return sp.run([relay,str(ssh),target,command], env=client,
                       input=b'input',capture_output=True,timeout=6)
     proc = sp.Popen([binary, 'serve', addr, session], env=server, stderr=sp.PIPE)
     try:
@@ -103,7 +103,7 @@ time.sleep(.4)
                     elif ch==channel and kind==0:
                         screen.extend(payload)
                         sizes.append(n)
-                # hc can answer DSR locally. The transport test in Go
+                # hc can answer DSR locally. The Rust transport test
                 # covers a DSR that actually reaches the link.
                 assert screen.count(b'FINISHED') == 1
                 assert b'\x1b[1;56H5' in screen or b'aaaaa5' in screen

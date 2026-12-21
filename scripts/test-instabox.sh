@@ -88,6 +88,7 @@ esac
 EOF
 chmod +x "$W/bin/"*
 
+export REFLEX_HELPER=${REFLEX_HELPER:-"$HERE/../build/reflex-helper"}
 rx() { HOME="$W/mac" W="$W" REFLEX_DATA="$W/data" PATH="$W/bin:$PATH" sh "$HERE/reflex.sh" "$@" 2>>"$W/err"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; printf '  want: %s\n  got:  %s\n' "$2" "$3"; fail=1; fi; }
@@ -100,7 +101,7 @@ check "the size asked for, 15m idle pause on" \
   "create --json --auto-suspend 15m --meta reflex=1 --vcpus 8 --mem-mib 16384 --name reflex-" "$(grep '^create' "$W/calls" | sed 's/reflex-[0-9a-f]*$/reflex-/')"
 check "reached over instabox ssh" 1 "$(grep -c 'machine add --via sh -c .*reflex-stream.* instabox ssh m_abcdefghijklmnop -- --name instabox-abcdefgh --temp' "$W/calls")"
 check "its record" m_abcdefghijklmnop "$(sed -n 1p "$W/data/boat/machines/instabox-abcdefgh")"
-u=$(cat "$W/box/.reflex/until"); left=$((u - now))
+u=$(cat "$W/box/.reflex/until"); left=$((u - $(date +%s)))
 check "15m time on a regular box" yes "$([ $left -ge 890 ] && [ $left -le 910 ] && echo yes || echo "no ($left)")"
 
 # 1b. Free-plan spec_not_allowed fallback omits --auto-suspend and still succeeds.
@@ -125,7 +126,7 @@ check "a boat sandbox: never" kept "$(rx machine lapse boat-test)"
 echo m_lane1234567890 > "$W/data/boat/machines/lane-demo"
 rm -f "$W/lane/.reflex/until"
 check "lane lapse initializes until" kept "$(rx machine lapse lane-demo)"
-lu=$(cat "$W/lane/.reflex/until"); lleft=$((lu - now))
+lu=$(cat "$W/lane/.reflex/until"); lleft=$((lu - $(date +%s)))
 check "lane gets 10m ttl" yes "$([ $lleft -ge 590 ] && [ $lleft -le 610 ] && echo yes || echo "no ($lleft)")"
 
 # 3. Its state, in boat's words.
@@ -138,12 +139,12 @@ for st in suspended:resume stopped:start lost:restart; do
   echo "${st%%:*}" > "$W/state"; : > "$W/calls"; rm -f "$W/box/.reflex/until"
   rx machine resume instabox-abcdefgh >/dev/null || { cat "$W/err"; fail=1; }
   check "${st%%:*}: instabox ${st#*:}" "${st#*:} m_abcdefghijklmnop" "$(grep -v '^get' "$W/calls")"
-  ru=$(cat "$W/box/.reflex/until"); rleft=$((ru - now))
+  ru=$(cat "$W/box/.reflex/until"); rleft=$((ru - $(date +%s)))
   check "${st%%:*}: 15m time again" yes "$([ $rleft -ge 890 ] && [ $rleft -le 910 ] && echo yes || echo "no ($rleft)")"
 done
 echo suspended > "$W/lane_state"; rm -f "$W/lane/.reflex/until"
 rx machine resume lane-demo >/dev/null || { cat "$W/err"; fail=1; }
-lru=$(cat "$W/lane/.reflex/until"); lrleft=$((lru - now))
+lru=$(cat "$W/lane/.reflex/until"); lrleft=$((lru - $(date +%s)))
 check "lane resume gets 10m ttl" yes "$([ $lrleft -ge 590 ] && [ $lrleft -le 610 ] && echo yes || echo "no ($lrleft)")"
 
 # 5. Paused or turned off now.
@@ -157,10 +158,52 @@ check "off: stopped" stopped "$(rx machine off instabox-abcdefgh)"
 check "off: instabox stop" "stop m_abcdefghijklmnop" "$(cat "$W/calls")"
 check "off, then its state" stopped "$(rx machine state instabox-abcdefgh)"
 
+# 5b. The real native supervisor drives the same isolated CLI. No provider
+# command before readiness, no duplicate command after a repeated acknowledgment.
+echo running > "$W/state"; : > "$W/calls"
+HOME="$W/mac" W="$W" REFLEX_DATA="$W/data" PATH="$W/bin:$PATH" python3 - <<'PYTHON'
+import json, os, subprocess, signal
+from pathlib import Path
+signal.alarm(20)
+m = "instabox-abcdefgh"
+info = dict(name=m, owner=True, ownerAround=False, instabox=True, state="connected",
+            panes=[], agents=[], resumeArgs=[])
+log = Path(os.environ["W"]) / "calls"
+with subprocess.Popen([os.environ["REFLEX_HELPER"], "supervise"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+    def send(kind, **kwargs):
+        print(json.dumps(dict(kind=kind, name=m, **kwargs)), file=p.stdin, flush=True)
+    def expect(kind):
+        event = json.loads(p.stdout.readline())
+        assert event["kind"] == kind, event
+        return event
+    expect("sample")
+    send("pause", samples=[info])
+    token = expect("pause")["token"]
+    send("ready", token=token+1)
+    send("wake")
+    expect("sample")
+    assert not log.read_text()
+    send("ready", token=token)
+    send("ready", token=token)
+    assert expect("manual")["value"] == "suspended"
+    send("resume", samples=[info])
+    expect("resuming")
+    expect("connected")
+    expect("back")
+    expect("finished")
+    p.stdin.close()
+    assert p.wait(timeout=3) == 0
+    calls = log.read_text().splitlines()
+    assert calls.count("suspend m_abcdefghijklmnop") == 1, calls
+    assert calls.count("resume m_abcdefghijklmnop") == 1, calls
+print("ok   supervisor pause barrier, resume, reconciliation and EOF")
+PYTHON
+
 # 6. Manually added instabox box (not in boat/machines, named target `workbench`).
 check "manual box: not ours (rm refused)" refused "$(rx machine rm workbench >/dev/null 2>&1 && echo ok || echo refused)"
 rx machine extend workbench 900 >/dev/null
-wbu=$(cat "$W/wb/.reflex/until"); wbleft=$((wbu - now))
+wbu=$(cat "$W/wb/.reflex/until"); wbleft=$((wbu - $(date +%s)))
 check "manual box: extend sets until" yes "$([ $wbleft -ge 890 ] && [ $wbleft -le 910 ] && echo yes || echo "no ($wbleft)")"
 echo $((now - 10)) > "$W/wb/.reflex/until"
 : > "$W/calls"
@@ -171,25 +214,10 @@ check "manual box: state is suspended" suspended "$(rx machine state workbench)"
 rx machine resume workbench >/dev/null || { cat "$W/err"; fail=1; }
 check "manual box: resume workbench" "resume workbench" "$(grep -v '^get' "$W/calls")"
 
-# 7. BUSY_PROBE recognizes agy/opencode/amp/grok as idle agents (not background work).
-BUSY_AWK=$(sed -n "/^function walk/,/^}'\"'\"/p" "$HERE/reflex.sh" | sed "\$s/}'\"'\"/}/")
-busy_eval() {
-  printf '%s\n' "$1" | awk -v me="alice" -v up="3600" "$BUSY_AWK"
-}
-check "BUSY_PROBE: idle agy/opencode/amp/grok under herdr-core are idle" none "$(busy_eval '10 1 3500 alice ? herdr-core serve
-20 10 3000 alice pts/0 -zsh
-21 20 2999 alice pts/0 /usr/local/bin/agy
-22 10 3000 alice pts/1 bash --login
-23 22 2999 alice pts/1 node /usr/lib/opencode
-24 10 3000 alice pts/2 /opt/bin/amp
-25 10 3000 alice pts/3 bun /opt/grok/grok')"
-check "BUSY_PROBE: genuine build under herdr-core terminal is busy" 1 "$(busy_eval '10 1 3500 alice ? herdr-core serve
-20 10 3000 alice pts/0 -zsh
-21 20 50 alice pts/0 cargo test' | head -n 1)"
-
+# Process classification fixtures now exercise the Rust busy probe in helpers.
 # A clean template stays unpaired, even with a provisioner configured.
 mkdir -p "$W/mac/.reflex/link" "$W/app"
-cp "$HERE/reflex.sh" "$HERE/reflex-cua.py" "$HERE/reflex-stream" "$HERE/reflex-provision.sh" "$W/app/"
+cp "$HERE/reflex.sh" "$HERE/reflex-stream" "$W/app/"
 cat > "$W/mac/.reflex/link/enroll" <<'KEY'
 #!/bin/sh
 echo "$1" >> "$W/enrolled"

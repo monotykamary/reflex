@@ -21,7 +21,7 @@ struct TestNavigation: View {
     var body: some View {
         HStack(spacing: 6) {
             Spacer()
-            ReelNavigation(index: probe.position ?? 0, count: 68, scrollToTop: {}, step: { _ in })
+            ReelNavigation(index: probe.position ?? 0, count: probe.shown ? 68 : 0, scrollToTop: {}, step: { _ in })
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("header")) } action: {
                     probe.capsuleFrames.append($0)
                 }
@@ -165,9 +165,19 @@ func exercise() {
     precondition(abs(probe.frames[51]?.minY ?? .infinity) < 1)
     print("Reopened after reordering and removing the active reel")
     let nav = Probe()
-    window.contentView = NSHostingView(rootView: TestNavigation(probe: nav))
+    nav.shown = false
+    window.contentView = NSHostingView(rootView: ZStack(alignment: .top) {
+        ReelPlaceholder().padding(.top, 56)
+        TestNavigation(probe: nav)
+    })
+    pump(0.25)
+    let loading = nav.capsuleFrames.last!
+    precondition(loading.width > 0 && loading.height > 0)
+    nav.shown = true
     pump(0.25)
     let initial = nav.capsuleFrames.last!
+    precondition(abs(initial.maxX - loading.maxX) < 1 && abs(initial.minY - loading.minY) < 1)
+    print("Feed header visible and aligned before the first post loads")
     nav.capsuleFrames.removeAll()
     nav.position = 1
     pump(0.32)
@@ -217,7 +227,7 @@ MainActor.assumeIsolated { exercise() }
 func checkAnswerContinuity() throws {
     let data = Data(#"""
     {"ok":true,"post":{"id":"q","seq":1,"at":1,"updatedAt":2,"source":"agent","kind":"question",
-      "status":"resolved","authorPane":"","authorName":"Demo","authorKind":"demo","cwd":"","project":"",
+      "status":"resolved","needsAnswer":false,"authorPane":"","authorName":"Demo","authorKind":"demo","cwd":"","project":"",
       "machine":"","title":"Choose","body":"","mentions":[],"tags":[],"userScore":0,"userUrgency":"","userReason":"",
       "media":[{"path":"a","displayPath":"a","kind":"image","machine":"","mime":"image/png"},
                {"path":"b","displayPath":"b","kind":"video","machine":"","mime":"video/mp4"}],
@@ -228,16 +238,17 @@ func checkAnswerContinuity() throws {
     let response = try JSONDecoder().decode(FeedReplyResponse.self, from: data)
     var question = response.post!
     question.status = "open"
+    question.needsAnswer = true
     question.replies = []
     var first = question
     first.id = "first"
     var snapshot = FeedSnapshotResponse.empty
     snapshot.posts = [first, question]
     snapshot.confirm(nil, for: "q")
-    precondition(snapshot.posts[1].needsAnswer)
+    precondition(snapshot.posts[1].needsAnswer == true)
     snapshot.confirm(response, for: "q")
     let confirmed = snapshot.posts[1]
-    precondition(!confirmed.needsAnswer && confirmed.selectedOption?.label == "B")
+    precondition(confirmed.needsAnswer == false && confirmed.selectedOption?.label == "B")
     precondition(confirmed.visualMedia == question.visualMedia)
     let order = snapshot.posts.map(\.id)
     precondition(order == ["first", "q"])

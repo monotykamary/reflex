@@ -51,7 +51,7 @@ impl Feed {
                 !matches!(s(a, "status"), "working" | "blocked"),
             )
         });
-        for a in candidates.into_iter().take(8) {
+        for a in candidates.into_iter().take(20) {
             let pane = s(a, "pane");
             let brief = st
                 .subscribers
@@ -63,6 +63,10 @@ impl Feed {
         if profiles.is_empty() {
             return Ok(());
         }
+        let sessions: Vec<_> = profiles
+            .iter()
+            .map(|(pane, _)| s(st.agent(pane), "session").to_owned())
+            .collect();
         let mut request = json!({"questions":{},"state":{"post":{"title":p["title"],"body":s(p,"body").chars().take(1400).collect::<String>(),"project":p["project"],"kind":p["kind"],"tags":p["tags"],"media":p["media"]},"subscribers":{}}});
         for (i, (_, profile)) in profiles.iter().enumerate() {
             let key = format!("sub{i}");
@@ -89,13 +93,13 @@ impl Feed {
                 p["userReason"] = json!("decision model");
                 changed = true;
             } else {
-                st.subscribers
-                    .entry(pane.clone())
-                    .or_default()
-                    .scores
-                    .insert(id.clone(), value);
+                let entry = st.inbox_entry(&id, pane);
+                entry["score"] = json!(value);
+                entry["session"] = json!(sessions[n]);
+                changed = true;
             }
         }
+        self.changed.notify_one();
         if changed {
             self.save(&mut st).await?
         }

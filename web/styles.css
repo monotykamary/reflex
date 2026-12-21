@@ -2979,6 +2979,38 @@ html.feed-mode #feedTop {
   position: static;
 }
 
+.reel-placeholder {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 12px;
+  padding: 0 var(--control-inset) max(16px, env(safe-area-inset-bottom));
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.reel-placeholder > div {
+  background: currentColor;
+  border-radius: 16px;
+  opacity: 0.1;
+}
+
+.reel-placeholder .reel-placeholder-media {
+  flex: 1;
+  opacity: 0.05;
+}
+
+.reel-placeholder-author { width: 34%; height: 14px; }
+.reel-placeholder-caption { width: 78%; height: 10px; }
+
+.reel-placeholder .reel-placeholder-reply {
+  height: 38px;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 20px;
+  opacity: 0.16;
+}
+
 .reel-empty {
   width: 100%;
   min-height: 100%;

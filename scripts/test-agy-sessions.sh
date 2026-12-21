@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regression tests for Codex and agy session discovery (local SessionArchive.swift and
-# remote scripts/reflex-remote.sh): cleared workspace_uris recovery via
+# remote reflex-helper remote): cleared workspace_uris recovery via
 # history.jsonl, conversations/<id>.db executor_metadata, real-home fallback,
 # WAL visibility, whole-second timestamps, and empty stub filtering.
 set -eu
@@ -95,10 +95,10 @@ CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$d/clang-cache}" \
   swiftc -o "$d/agy-test" "$d/stub.swift" "$root/app/Sources/Reflex/SessionArchive.swift" "$d/main.swift"
 
 # Build SQLite fixtures (conversation_summaries.db in WAL mode + conversations/s-meta.db)
-# and run both Swift SessionArchive.agy and scripts/reflex-remote.sh (with and without sqlite3)
+# and run both Swift SessionArchive.agy and the Rust remote index (with and without system tools)
 # while the WAL remains uncheckpointed.
 python3 - "$AGY_PROF" "$HOME_DIR" "$d" <<'PY'
-import base64, json, os, shutil, sqlite3, subprocess, sys
+import base64, json, os, sqlite3, subprocess, sys
 
 agy_dir, home, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 db = os.path.join(agy_dir, "conversation_summaries.db")
@@ -160,7 +160,8 @@ mcon.close()
 
 def check_remote(label, env):
     out = subprocess.check_output(
-        ["/bin/sh", "scripts/reflex-remote.sh", "scripts/reflex-remote.sh"],
+        [env["REFLEX_HELPER"] or os.path.abspath("build/reflex-helper"), "remote"],
+        input="",
         env=env,
         text=True,
     )
@@ -185,22 +186,21 @@ def check_remote(label, env):
     assert got["s-wal"][0] == f"file://{home}/proj-wal", got["s-wal"]
     for k, v in got.items():
         assert v[2] == "work", f"{label}: expected profile work for {k}, got {v}"
-    print(f"reflex-remote.sh ({label}): ok")
+    print(f"reflex-helper remote ({label}): ok")
 
 # 1. Swift SessionArchive.agy while WAL is live.
 print(subprocess.check_output([os.path.join(tmp, "agy-test"), db, home], text=True).strip())
 
-# 2. Remote script with sqlite3 CLI.
-check_remote("sqlite3", {**os.environ, "HOME": home})
-
-# 3. Remote script without sqlite3 CLI (python3 fallback, as on minimal Linux boxes).
-nosq = os.path.join(tmp, "bin")
-os.makedirs(nosq, exist_ok=True)
-for tool in ("sh", "sed", "mktemp", "rm", "stat", "find", "sort", "head", "grep", "base64", "tr", "ls", "python3", "printf"):
-    p = shutil.which(tool)
-    if p:
-        os.symlink(p, os.path.join(nosq, tool))
-check_remote("python3-only", {"HOME": home, "PATH": nosq, "TMPDIR": tmp})
+# 2. No real harnesses. Use only the synthetic Claude command in this fixture.
+bin_dir = os.path.join(home, ".local", "bin")
+os.makedirs(bin_dir, exist_ok=True)
+claude = os.path.join(bin_dir, "claude")
+with open(claude, "w") as f:
+    f.write("#!/bin/sh\necho '[]'\n")
+os.chmod(claude, 0o755)
+env = {"HOME": home, "TMPDIR": tmp, "REFLEX_HELPER": os.environ.get("REFLEX_HELPER", "")}
+check_remote("native", {**env, "PATH": os.environ["PATH"]})
+check_remote("no command-line dependencies", {**env, "PATH": bin_dir})
 
 con.close()
 PY

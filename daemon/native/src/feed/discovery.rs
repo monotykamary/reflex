@@ -40,13 +40,11 @@ impl Feed {
         drop(st);
         // Keep user content on stdin, not in shell arguments. Old peers use the
         // same newline-delimited feed.sock protocol and support half-close.
-        let line = r#"python3 -c 'import gzip,os,socket,sys
-s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-s.settimeout(8)
-s.connect(os.path.expanduser("~/Library/Application Support/Reflex/feed.sock"))
-s.sendall(sys.stdin.buffer.read()+b"\n")
-s.shutdown(socket.SHUT_WR)
-sys.stdout.buffer.write(gzip.compress(s.makefile("rb").read(8388608)))'"#;
+        let line = r#"for h in "/Applications/Reflex.app/Contents/Resources/scripts/reflex-helper" "$HOME/.local/bin/reflex-helper" "$HOME/.local/lib/reflex/scripts/reflex-helper"; do
+    if [ -x "$h" ]; then exec "$h" feed-sync; fi
+done
+# Older macOS installs expose the same socket without the native CLI.
+{ cat; printf '\n'; } | /usr/bin/nc -U -w 8 "$HOME/Library/Application Support/Reflex/feed.sock" | /usr/bin/gzip -c"#;
         let result=rpc(&self.core,"machine.exec",json!({"on":peer,"line":line,"input":STANDARD.encode(serde_json::to_vec(&data)?),"timeout":10})).await?;
         ensure!(result["code"] == 0, "peer unavailable");
         let bytes = STANDARD.decode(s(&result, "stdout"))?;

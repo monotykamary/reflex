@@ -166,20 +166,21 @@ function Reel({item, retire}: {item: ReelState; retire: FeedState['retire']}) {
     </article>
   )
 }
-const emptyMessages = {
-  loading: ['Loading your feed…', 'Fetching decisions, reviews, and media from your agents.'],
-  empty: [
-    'No posts yet',
-    'When an agent needs a decision or shares an image/video preview via reflex post, it appears here.',
-  ],
-} as const
-
 function EmptyFeed({state}: {state: FeedState['empty']}) {
-  const [title, detail] = emptyMessages[state]
+  if (state === 'loading') {
+    return (
+      <div className="reel-placeholder" role="status" aria-label="Loading feed">
+        <div className="reel-placeholder-media" />
+        <div className="reel-placeholder-author" />
+        <div className="reel-placeholder-caption" />
+        <div className="reel-placeholder-reply" />
+      </div>
+    )
+  }
   return (
     <div className="reel-empty" role="status">
-      <b>{title}</b>
-      <span>{detail}</span>
+      <b>No posts yet</b>
+      <span>When an agent needs a decision or shares an image/video preview via reflex post, it appears here.</span>
     </div>
   )
 }
@@ -190,7 +191,7 @@ export function Feed({screen: s}: {screen: FeedState}) {
     <div className="feed-desk-wrap" id="feedDeskWrap">
       <div className={s.reels.length ? s.stageClass : s.stageClass + ' is-empty'} id="feedStage">
         <FragmentView className="reel-header" id="feedHeader" html={s.header} />
-        <div className="reel-feed" id="feedTrack">
+        <div className="reel-feed" id="feedTrack" aria-busy={s.empty === 'loading'}>
           {s.reels.length ? (
             s.reels.map((item) => <Reel key={JSON.stringify([item.id, item.mediaSig])} item={item} retire={s.retire} />)
           ) : (

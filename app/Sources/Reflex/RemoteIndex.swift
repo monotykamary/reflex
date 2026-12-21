@@ -4,11 +4,11 @@ import Foundation
 // and "@machine" requests. For each machine with a tunnel up (Machines), over
 // ssh, with your own config, keys and agent, and nothing installed there:
 //
-// - folders: scripts/reflex-scan.sh runs there, under the same roots as here
+// - folders: reflex-helper scan runs there, under the same roots as here
 //   relative to its home (~/VCS here is ~/VCS there). Written, as
 //   "<machine>:<path>", to machines/<machine>.folders, which reflexd merges
 //   into its index. Every 15 minutes, and when a machine comes up.
-// - sessions: scripts/reflex-remote.sh lists the session files there; the
+// - sessions: reflex-helper remote lists the session files there; the
 //   ones not yet read at that mtime come back as their start and end, read
 //   with SessionArchive's own code. Every minute; a session open in a
 //   terminal there forks (never two writers), and `claude --bg` sessions stay
@@ -91,10 +91,8 @@ final class RemoteIndex: @unchecked Sendable {
 
     private static func sessions(_ m: Machines.Reach, env: [String: String],
                                  cached: [String: (mtime: String, session: PastSession?)]) -> (read: [String: (mtime: String, session: PastSession?)], found: [PastSession])? {
-        guard let script = script("reflex-remote.sh") else { return nil }
         let knownLines = cached.map { "\($0.value.mtime)\t\($0.key)" }.joined(separator: "\n")
-        let input = script + (script.hasSuffix("\n") ? "" : "\n") + knownLines + "\n"
-        guard let out = run(m, #"f=$(mktemp "${TMPDIR:-/tmp}/reflex.XXXXXX"); cat > "$f"; sh "$f" "$f"; rm -f "$f""#, input: input, env: env, timeout: 90) else { return nil }
+        guard let out = index(m, action: "remote", input: knownLines + "\n", env: env, timeout: 90) else { return nil }
         var next: [String: (mtime: String, session: PastSession?)] = [:]
         var open = Set<String>()
         var background = Set<String>()
@@ -146,17 +144,15 @@ final class RemoteIndex: @unchecked Sendable {
     // MARK: Folders
 
     private static func folders(_ m: Machines.Reach, env: [String: String]) {
-        guard let script = script("reflex-scan.sh") else { return }
         // This Mac's roots, as the same places under that Mac's home.
         let home = NSHomeDirectory()
         let roots = (env["REFLEX_ROOTS"] ?? home + "/VCS").split(separator: ":").compactMap { r -> String? in
             let r = String(r)
             guard r == home || r.hasPrefix(home + "/") else { return nil }
-            return "$HOME" + r.dropFirst(home.count)
+            return #""$HOME""# + sshArgument(String(r.dropFirst(home.count)))
         }
-        let list = roots.isEmpty ? "$HOME/VCS" : roots.joined(separator: ":")
-        let cmd = #"f=$(mktemp "${TMPDIR:-/tmp}/reflex-scan.XXXXXX"); cat > "$f"; chmod +x "$f"; REFLEX_ROOTS="\#(list)" "$f"; rm -f "$f""#
-        guard let out = run(m, cmd, input: script, env: env, timeout: 240) else { return }
+        let list = roots.isEmpty ? #""$HOME/VCS""# : roots.joined(separator: ":")
+        guard let out = index(m, action: "scan", roots: list, env: env, timeout: 240) else { return }
         // How often sessions started in each of its folders, from here.
         let usage = (try? String(contentsOf: Settings.supportDir.appendingPathComponent("usage.tsv"), encoding: .utf8)) ?? ""
         var uses: [String: Int] = [:]
@@ -186,9 +182,46 @@ final class RemoteIndex: @unchecked Sendable {
 
     // MARK: ssh
 
-    private static func script(_ name: String) -> String? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("scripts/\(name)") else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+    // Provisioned peers already have a helper. On a bare Mac or Linux box,
+    // stream a temporary executable and remove it when this request ends.
+    private static func index(_ m: Machines.Reach, action: String, roots: String? = nil,
+                              input: String = "", env: [String: String], timeout: TimeInterval) -> String? {
+        let probe = #"""
+        for f in "$HOME/.local/bin/reflex-helper" "$HOME/.local/lib/reflex/scripts/reflex-helper" /Applications/Reflex.app/Contents/Resources/scripts/reflex-helper; do
+          if [ -x "$f" ] && [ "$("$f" index-version 2>/dev/null)" = 1 ]; then printf 'helper:%s' "$f"; exit 0; fi
+        done
+        printf '%s-%s' "$(uname -s)" "$(uname -m)"
+        """#
+        guard let platform = run(m, probe, input: "", env: env, timeout: 20) else { return nil }
+        let prefix = roots.map { "export REFLEX_ROOTS=" + $0 + "; " } ?? ""
+        if platform.hasPrefix("helper:") {
+            let file = sshArgument(String(platform.dropFirst(7)))
+            return run(m, prefix + "exec " + file + " " + action, input: input, env: env, timeout: timeout)
+        }
+        let file: String, decode: String
+        switch platform {
+        case "Darwin-arm64": file = "reflex-helper.gz"; decode = "base64 -D"
+        case "Linux-x86_64": file = "reflex-helper-linux-amd64.gz"; decode = "base64 -d"
+        case "Linux-aarch64", "Linux-arm64": file = "reflex-helper-linux-arm64.gz"; decode = "base64 -d"
+        default: return nil
+        }
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("scripts/" + file),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        let encoded = bytes.base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed])
+        let script = #"""
+        set -eu
+        umask 077
+        f=$(mktemp "${TMPDIR:-/tmp}/reflex-index.XXXXXXXX")
+        trap 'rm -f "$f"' EXIT
+        \#(decode) <<'END_BINARY' | gzip -dc > "$f"
+        \#(encoded)
+        END_BINARY
+        chmod 700 "$f"
+        \#(prefix)\#(decode) <<'END_INPUT' | "$f" \#(action)
+        \#(Data(input.utf8).base64EncodedString())
+        END_INPUT
+        """#
+        return run(m, "sh -s", input: script + "\n", env: env, timeout: timeout)
     }
 
     /// `command` on the machine: through herdr-core for one it added, else

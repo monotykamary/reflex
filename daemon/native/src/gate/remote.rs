@@ -7,7 +7,7 @@ use reflex_policies::{Bridge, BridgeInput, Hook, HookInput};
 use std::sync::Weak;
 use tokio::{task::JoinSet, time::sleep};
 
-const POLL: &str = include_str!("remote_poll.py");
+const POLL: &str = r#"exec "$HOME/.local/lib/reflex/scripts/reflex-helper" gate-poll "$@""#;
 
 fn valid(s: &str, kind: &str) -> bool {
     let (min, max, punct) = match kind {
@@ -112,7 +112,7 @@ impl Gate {
         if !self.owner_record(m) || mode == "off" {
             bail!("bridge inactive")
         }
-        let params = json!({"on":m,"argv":["python3","-I","-c",POLL,mode,if away(&state.config){"1"}else{"0"},"25",now().to_string()],"timeout":30});
+        let params = json!({"on":m,"argv":["sh","-c",POLL,"reflex",mode,if away(&state.config){"1"}else{"0"},"25",now().to_string()],"timeout":30});
         drop(state);
         let result = rpc(&self.core, "machine.exec", params).await?;
         if result["code"] != 0 {

@@ -9,6 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
 mode=${1:-all}
+scripts/contracts.sh
 
 bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
 [ -x "$bun" ] || { echo "Reflex needs Bun: curl -fsSL https://bun.sh/install | bash"; exit 1; }
@@ -35,15 +36,13 @@ if [ "$mode" != --app ]; then
     ./build.sh build
   )
 fi
-[ "$mode" = --daemon ] && exit 0
+if [ "$mode" = --daemon ]; then
+  scripts/build-tools.sh host helpers
+  exit 0
+fi
 
-# reflex-keys (keys/): this Mac's own, and as one script for boxes, run with their Bun.
-# Always built (seconds): --app reuses only reflexd, and a reused reflex-keys once
-# shipped an app whose Settings asked it for a command it didn't have yet.
-echo "reflex-keys: building"
-(cd keys && bun install --frozen-lockfile >/dev/null &&
-  bun build --compile --minify --target=bun-darwin-arm64 src/cli.ts --outfile ../build/reflex-keys >/dev/null &&
-  bun build --minify --target=bun src/cli.ts --outfile ../build/reflex-keys.js >/dev/null)
+scripts/build-tools.sh
+build/reflex-helper cua _bundle build/cua-driver
 
 echo "reflex cua: building TypeScript and gdp-wired support"
 "$bun" test daemon/tests/bridge.test.ts
@@ -86,28 +85,24 @@ rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 cp build/reflexd "$app/Contents/Resources/reflexd"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
-cp build/reflex-keys.js "$app/Contents/Resources/scripts/reflex-keys.js"
-if [ "${REFLEX_PREBUILT:-0}" != 1 ]; then
-  (cd link && CGO_ENABLED=0 go build -trimpath -o ../build/reflex-link .)
-  python3 -I scripts/cua-worker.py bundle build/cua-driver
-fi
+cp build/reflex-helper "$app/Contents/Resources/scripts/"
+cp build/reflex-stream "$app/Contents/Resources/scripts/reflex-stream-native"
 for arch in amd64 arm64; do
-  if [ "${REFLEX_PREBUILT:-0}" != 1 ]; then
-    (cd link && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../build/reflex-link-linux-$arch" .)
-  fi
-  gzip -nc "build/reflex-link-linux-$arch" > "$app/Contents/Resources/scripts/reflex-link-linux-$arch.gz"
+  for tool in reflex-link reflex-helper reflex-keys; do
+    gzip -nc "build/$tool-linux-$arch" > "$app/Contents/Resources/scripts/$tool-linux-$arch.gz"
+  done
 done
-expected_driver=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' scripts/cua-worker.py)
+expected_driver=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' helpers/src/cua/worker.rs)
 [ -n "$expected_driver" ] && [ "$(build/cua-driver --version)" = "cua-driver $expected_driver" ] || {
-  echo "Stale Cua Driver. Rebuild with python3 -I scripts/cua-worker.py bundle build/cua-driver" >&2
+  echo "Stale Cua Driver. Rebuild with build/reflex-helper cua _bundle build/cua-driver" >&2
   exit 1
 }
 cp build/cua-driver "$app/Contents/Resources/cua-driver"
 cp build/reflex-workflow.js build/typescript-LICENSE.txt build/gdp-LICENSE.txt workflow/api.d.ts "$app/Contents/Resources/scripts/"
 mkdir -p "$app/Contents/Resources/workflow"
 cp workflow/examples/*.ts "$app/Contents/Resources/workflow/"
-cp scripts/cua-worker.py scripts/cua-LICENSE.md scripts/reflex-cua.py "$app/Contents/Resources/scripts/"
-cp build/reflex-link scripts/amp.py scripts/reflex-provision.sh scripts/reflex-stream scripts/reflex-quic.py scripts/reflex-scan.sh scripts/reflex-remote.sh scripts/reflex-gate.sh scripts/reflex-feed.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
+cp scripts/cua-LICENSE.md "$app/Contents/Resources/scripts/"
+cp build/reflex-link scripts/reflex-stream scripts/reflex-gate.sh scripts/reflex.sh "$app/Contents/Resources/scripts/"
 cp -R web/. "$app/Contents/Resources/web/"
 mkdir -p "$app/Contents/Resources/logos"
 cp app/Resources/logos/*.png "$app/Contents/Resources/logos/"
@@ -198,8 +193,11 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
   codesign --force --sign - "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
 fi
 codesign --force --sign - "$app/Contents/Resources/reflexd"
-codesign --force --sign - --entitlements scripts/bun.entitlements "$app/Contents/Resources/reflex-keys"
+codesign --force --sign - "$app/Contents/Resources/reflex-keys"
 codesign --force --sign - "$app/Contents/Resources/cua-driver"
+codesign --force --sign - "$app/Contents/Resources/scripts/reflex-helper"
+gzip -nc "$app/Contents/Resources/scripts/reflex-helper" > "$app/Contents/Resources/scripts/reflex-helper.gz"
 codesign --force --sign - "$app/Contents/Resources/scripts/reflex-link"
+codesign --force --sign - "$app/Contents/Resources/scripts/reflex-stream-native"
 codesign --force --sign - "$app"
 echo "built $app"

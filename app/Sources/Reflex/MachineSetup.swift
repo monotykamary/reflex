@@ -29,18 +29,10 @@ final class MachineSetup: ObservableObject {
     @Published var host = ""
     @Published var compress = true
 
-    // --via needs a separate hc name. Keep hc's native handling of ports,
-    // IPv6 literals and unusual aliases instead of guessing how to split them.
-    var compressionRoute: [String]? {
-        guard core, target.range(of: #"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$"#,
-                                 options: .regularExpression) != nil,
-              let helper = Bundle.main.path(forResource: "reflex-stream", ofType: nil, inDirectory: "scripts"),
-              let name = target.split(separator: "@").last else { return nil }
-        let quoted = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        // Keep the registered route usable after an app move or Python removal.
-        let relay = #"helper=$1; shift; if [ -x "$helper" ] && python3 -I -c "import zlib" 2>/dev/null; then exec python3 -I "$helper" "$@"; fi; exec "$@""#
-        let via = "sh -c '\(relay)' reflex-stream \(quoted) /usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=15 \(target)"
-        return ["machine", "add", "--via", via, "--name", String(name), "--json"]
+    // The helper supplies the complete argument list when adding the route.
+    var canCompress: Bool {
+        core && target.range(of: MachineRoute.sshAlias, options: .regularExpression) != nil
+            && Bundle.main.path(forResource: "reflex-stream-native", ofType: nil, inDirectory: "scripts") != nil
     }
     @Published var phase = Phase.idle
 
@@ -63,7 +55,7 @@ final class MachineSetup: ObservableObject {
         phase = .testing
         let env = Daemon.shared.childEnvironment()
         let core = core
-        let link = compress && compressionRoute != nil
+        let link = compress && canCompress
             ? Bundle.main.path(forResource: "reflex-link", ofType: nil, inDirectory: "scripts") : nil
         Task {
             if let link {
@@ -94,8 +86,20 @@ final class MachineSetup: ObservableObject {
         let env = core ? HerdrCore.environment() : Daemon.shared.childEnvironment()
         let core = core
         let hc = HerdrCore.binary(env) ?? "hc"
-        let args = (compress ? compressionRoute : nil) ?? ["machine", "add", target, "--json"]
+        let useRelay = compress && canCompress
         Task {
+            let args: [String]
+            if useRelay {
+                do {
+                    let route = try await Boat.reflex(["machine", "ssh-route", target], timeout: 10)
+                    args = try JSONDecoder().decode([String].self, from: Data(route.utf8))
+                } catch {
+                    phase = .addFailed(error.localizedDescription)
+                    return
+                }
+            } else {
+                args = ["machine", "add", target, "--json"]
+            }
             let r = await Blocking.run { core ? Self.run(env, hc, args)
                 : Self.run(env, "/bin/sh", ["-c", "herdr machine add \"$1\"", "herdr-add", target]) }
             await MainActor.run {
@@ -209,7 +213,7 @@ struct AddMachineView: View {
                     .tint(Tone.remote)
                     .disabled(!ready)
             }
-            if setup.compressionRoute != nil {
+            if setup.canCompress {
                 Toggle("Prefer Reflex Link with SSH fallback", isOn: $setup.compress)
                     .controlSize(.small)
                     .disabled(setup.phase == .adding)

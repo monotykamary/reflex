@@ -1,4 +1,4 @@
-//! One framed connection per terminal view. All reads are owned by a single
+//! Active owners have private channels. Read-only observers share a bounded replay. All reads are owned by a single
 //! task so a competing browser input cannot cancel a partially consumed frame.
 use super::*;
 use axum::extract::ws::{Message, WebSocket};
@@ -9,6 +9,14 @@ use std::{
     time::Instant,
 };
 use tokio::{net::unix::OwnedWriteHalf, sync::mpsc};
+
+#[path = "grid.rs"]
+mod grid;
+#[path = "observers.rs"]
+mod observers;
+#[path = "ownership.rs"]
+mod ownership;
+use ownership::{Event as ViewEvent, Viewers, ViewersParams};
 
 gdp_fun! {
  pub fn Authority {
@@ -106,14 +114,16 @@ async fn send(w: &mut OwnedWriteHalf, id: u32, kind: u8, bytes: &[u8]) -> Result
     Ok(())
 }
 pub(crate) struct Channel {
-    writer: OwnedWriteHalf,
+    writer: Option<OwnedWriteHalf>,
     id: u32,
     pub(crate) rx: mpsc::Receiver<Frame>,
-    reader: tokio::task::JoinHandle<()>,
+    reader: Option<tokio::task::JoinHandle<()>>,
 }
 impl Drop for Channel {
     fn drop(&mut self) {
-        self.reader.abort()
+        if let Some(reader) = &self.reader {
+            reader.abort()
+        }
     }
 }
 impl Channel {
@@ -163,14 +173,18 @@ impl Channel {
             }
         });
         Ok(Self {
-            writer,
+            writer: Some(writer),
             id,
             rx,
-            reader,
+            reader: Some(reader),
         })
     }
     pub(crate) async fn write(&mut self, kind: u8, bytes: &[u8]) -> Result<()> {
-        send(&mut self.writer, self.id, kind, bytes).await
+        if let Some(writer) = &mut self.writer {
+            return send(writer, self.id, kind, bytes).await;
+        }
+        ensure!(kind == 1, "read-only attachment");
+        Ok(())
     }
 }
 pub(crate) fn packet(id: u32, bytes: &[u8], gzip: bool) -> Vec<u8> {
@@ -300,6 +314,18 @@ pub async fn websocket(
     }
     let _ = ws.send(Message::Close(None)).await;
 }
+// Only a known open -> closed window is a handoff. A failed RPC or
+// another remote viewer changing the grid is not evidence of a close.
+async fn window_change(p: &Value, open: bool) -> bool {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if let Ok(result) = link("window", p.clone()).await {
+            if result["open"] == !open {
+                return !open;
+            }
+        }
+    }
+}
 async fn session(
     core: &str,
     observer: bool,
@@ -354,7 +380,7 @@ async fn session(
             wake(core, name, Some(pane)).await
         }
     }
-    let mut mac = false;
+    let mut window_open = false;
     let mut dims = phone;
     if !observer {
         let (info, window) = tokio::join!(
@@ -362,8 +388,8 @@ async fn session(
             link("window", p.clone())
         );
         let info = info?;
-        mac = window.is_ok_and(|r| r["open"] == true);
-        if mac {
+        window_open = window.is_ok_and(|r| r["open"] == true);
+        if window_open {
             dims = size(num(&info["cols"]), num(&info["rows"]), phone)
         }
     }
@@ -380,10 +406,18 @@ async fn session(
     };
     let mut events = SizeEvents::default();
     let mut asked = VecDeque::new();
-    let mut active = !observer && !mac;
+    let mut viewers = Viewers::new(ViewersParams {}).map_err(|e| anyhow!("{e:?}"))?;
+    if window_open {
+        viewers.apply(ViewEvent::Native)?;
+    }
+    if !observer {
+        viewers.apply(ViewEvent::Open)?;
+    }
+    let window = window_change(&p, window_open);
+    tokio::pin!(window);
     let mut serial = 0u32;
     let mut renewals = tickets::Renewals::default();
-    let mut generation = 0u32;
+    let mut generation = 0u64;
     let identity = continuity::Identity {
         core: core.into(),
         pane: pane.into(),
@@ -391,7 +425,7 @@ async fn session(
         gzip,
         dims,
     };
-    let mut resumed = if continuation && active {
+    let mut resumed = if continuation && viewers.state().owns {
         continuity::restore(
             text(&request, "token"),
             &identity,
@@ -401,6 +435,8 @@ async fn session(
         None
     };
     'attach: loop {
+        let active = viewers.state().owns;
+        let mut mac = viewers.state().mac;
         if active {
             asked.push_back((dims, Instant::now()))
         }
@@ -409,6 +445,12 @@ async fn session(
         let warm = resumed.is_some();
         let (mut channel, payload, credit) = if let Some(old) = resumed.take() {
             old
+        } else if observer {
+            (
+                observers::subscribe(core, pane, dims.0, dims.1),
+                Vec::new(),
+                0,
+            )
         } else {
             (
                 timeout(
@@ -420,7 +462,9 @@ async fn session(
                 0,
             )
         };
-        generation = generation.wrapping_add(1);
+        generation = generation
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("attachment generation exhausted"))?;
         let mut pending = VecDeque::<(u32, u32)>::new();
         let mut replay = !warm;
         let end = tokio::time::sleep(Duration::from_millis(220));
@@ -451,8 +495,8 @@ async fn session(
         let mut deferred = 0u32;
         let mut urgent = false;
         let mut batch = RawBatch::default();
-        let repair_deadline = tokio::time::sleep(Duration::from_secs(5));
-        tokio::pin!(repair_deadline);
+        let mut grid =
+            (active && !warm && arg("stream") == "screen-v1").then(|| grid::Grid::new(dims));
         let mut dirty = true;
         loop {
             if dirty {
@@ -474,14 +518,12 @@ async fn session(
                     }
                     pending.push_back((serial, std::mem::take(&mut deferred)));
                     urgent = false;
-                    repair_deadline
-                        .as_mut()
-                        .reset(tokio::time::Instant::now() + paint::REPAIR_TIMEOUT);
                 }
             }
             if pending.is_empty() {
                 if let Some(bytes) = batch.take() {
                     serial = serial.wrapping_add(1).max(1);
+                    grid = None;
                     if capability.is_some() {
                         journal.append(&bytes)
                     }
@@ -490,7 +532,30 @@ async fn session(
                         .await?;
                 }
             }
+            let deadline = projected.as_ref().and_then(paint::Screen::deadline);
             let raw = tokio::select! {
+            open=&mut window, if !observer => {
+                let previous = dims;
+                window.set(window_change(&p, open));
+                if open {
+                    let Ok(info) = rpc(core, "terminal.get", p.clone()).await else {
+                        window.set(window_change(&p, false));
+                        continue;
+                    };
+                    viewers.apply(ViewEvent::Native)?;
+                    dims=size(num(&info["cols"]), num(&info["rows"]), dims);
+                } else {
+                    viewers.apply(ViewEvent::NativeClosed)?;
+                    dims=phone;
+                }
+                asked.clear();
+                if active == viewers.state().owns && previous == dims {
+                    mac = viewers.state().mac;
+                    dirty = true;
+                    continue;
+                }
+                continue 'attach;
+            },
             event=async{facts.as_mut().unwrap().rx.recv().await},if facts.is_some()=>{
                 let Some(frame)=event.filter(|f|f.kind!=2)else{facts=None;continue};
                 if frame.kind!=0{continue}
@@ -501,11 +566,10 @@ async fn session(
                 if next==dims||active&&(next==phone||asked.iter().any(|(d,_)|*d==next)){continue}
                 asked.clear();
                 dims=next;
-                active=false;
-                mac=true;
+                viewers.apply(ViewEvent::Native)?;
                 continue 'attach;
             },
-            _=&mut repair_deadline, if projected.as_ref().is_some_and(paint::Screen::needs_repair)=>{
+            _=async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some()=>{
                 serial=serial.wrapping_add(1).max(1);
                 projected.as_mut().unwrap().push(ws,serial,&[],true).await?;
                 let n=pending.drain(..).map(|(_,n)|n).sum::<u32>()+std::mem::take(&mut deferred);
@@ -516,6 +580,7 @@ async fn session(
             frame=channel.rx.recv(),if (projected.is_none() && pending.len()<128) || (projected.is_some() && !hidden && (pending.is_empty()||projected.as_ref().is_some_and(paint::Screen::needs_repair)))=>{
             let Some(frame)=frame else{break};
             if frame.channel!=channel.id{continue}
+            if observer && frame.kind==observers::REATTACH{continue 'attach}
             if frame.kind==2{break}
             if frame.kind!=0||frame.bytes.is_empty(){continue}
             let n=frame.bytes.len() as u32;
@@ -530,16 +595,17 @@ async fn session(
                 if let Some(hint)=screen.hint(){json_send(ws,hint).await?}
                 urgent=false;
                 pending.push_back((serial,n));
-                repair_deadline.as_mut().reset(tokio::time::Instant::now()+paint::REPAIR_TIMEOUT);
                 continue
             }
             let data=if gzip&&v1{
                 let Some(data)=batch.push(frame.bytes,!pending.is_empty(),replay)else{continue};data
             }else{frame.bytes};
+            let credit=data.len() as u32;
+            let data=if let Some(grid)=&mut grid{grid.compact(data)}else{data};
             if capability.is_some(){journal.append(&data)}
             let bytes=if v1{
             serial=serial.wrapping_add(1).max(1);
-            pending.push_back((serial,data.len()as u32));packet(serial,&data,gzip)
+            pending.push_back((serial,credit));packet(serial,&data,gzip)
             }else{data};
             timeout(Duration::from_secs(10),ws.send(Message::Binary(bytes.into()))).await??;
             if !v1{channel.write(1,&n.to_le_bytes()).await?;}
@@ -581,6 +647,14 @@ async fn session(
                 _ => continue,
             };
             let action = text(&msg, "type");
+            if matches!(action, "take" | "release" | "resize" | "query-reply")
+                && msg
+                    .get("gen")
+                    .is_some_and(|g| g.as_u64() != Some(generation))
+            {
+                viewers.apply(ViewEvent::Passive)?;
+                continue;
+            }
             let next = size(num(&msg["cols"]), num(&msg["rows"]), phone);
             let rights = Authority::run(&AuthorityInput {
                 observer,
@@ -617,7 +691,10 @@ async fn session(
                     }
                 }
                 "ping" => json_send(ws, json!({"type":"pong"})).await?,
-                "finish" => return Ok(()),
+                "finish" => {
+                    viewers.apply(ViewEvent::Close)?;
+                    return Ok(());
+                }
                 "resync" => continue 'attach,
                 _ if !rights.input => continue,
                 "renew" => {
@@ -684,18 +761,23 @@ async fn session(
                 }
                 "take" => {
                     phone = next;
-                    active = true;
+                    viewers.apply(ViewEvent::Take)?;
+                    if active && dims == phone {
+                        continue;
+                    }
                     dims = phone;
                     continue 'attach;
                 }
                 "release" if mac => {
-                    active = false;
+                    viewers.apply(ViewEvent::Native)?;
                     continue 'attach;
                 }
                 "resize" => {
                     phone = next;
                     if rights.resize {
+                        viewers.apply(ViewEvent::Resize)?;
                         capability = None;
+                        grid = None;
                         dims = phone;
                         asked.push_back((dims, Instant::now()));
                         if asked.len() > 128 {

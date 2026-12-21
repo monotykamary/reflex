@@ -25,6 +25,7 @@ mod discovery;
 mod media;
 mod peers;
 mod posts;
+mod push;
 mod ranking;
 mod recipients;
 mod transcripts;
@@ -43,11 +44,14 @@ gdp_fun! {
 }
 gdp_fun! {
  pub fn Nudge{
- inputs {pending: Bool, idle: Bool, hook: Bool, budget: Bool, owned: Bool}
- returns {deliver:bool = pending && (idle || hook) && budget && owned}
+ inputs {pending: Bool, idle: Bool, hook: Bool, budget: Bool, owned: Bool, urgent: Bool, inflight: Bool}
+ returns {deliver:bool = pending && owned && budget && !inflight && urgent && (hook || idle)}
  law owner("only owner may notify"){out.deliver => owned}
  law bounded("nudge budget cannot be exceeded"){!budget => !out.deliver}
  law busy("no interrupt on a busy session"){(!hook && !idle) => !out.deliver}
+ law quiet("routine posts stay queued"){(!urgent) => !out.deliver}
+ law once("only one push at a time"){inflight => !out.deliver}
+ law wake("pending work reaches idle owners"){(pending && urgent && idle && !hook && owned && budget && !inflight) => out.deliver}
  }
 }
 
@@ -87,6 +91,19 @@ fn active(p: &Value, t: u64) -> bool {
         && number(p, "snoozedUntil") <= t
         && !read(p)
 }
+fn annotate(p: &mut Value, t: u64) {
+    let read = read(p);
+    let tier = Tier::run(&TierInput {
+        open: p["status"] == "open",
+        read,
+        snoozed: number(p, "snoozedUntil") > t,
+        actionable: !list(p, "options").is_empty()
+            || matches!(s(p, "kind"), "decision" | "question" | "blocker"),
+    });
+    p["read"] = json!(read);
+    p["priority"] = json!(tier.priority);
+    p["needsAnswer"] = json!(tier.answer)
+}
 fn ordered(a: &Value, b: &Value) -> std::cmp::Ordering {
     let (at, bt) = (number(a, "updatedAt"), number(b, "updatedAt"));
     let o = Order::run(&OrderInput {
@@ -102,10 +119,7 @@ fn ordered(a: &Value, b: &Value) -> std::cmp::Ordering {
 struct Subscriber {
     resolving: bool,
     last_passive: u64,
-    scores: HashMap<String, u32>,
-    seen: HashSet<String>,
-    nudges: u8,
-    last: String,
+    push: push::Delivery,
     brief: String,
 }
 struct State {
@@ -126,6 +140,7 @@ pub struct Feed {
     path: PathBuf,
     core: String,
     listener: tokio::task::AbortHandle,
+    pub changed: tokio::sync::Notify,
     resume: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 }
 impl Drop for Feed {
@@ -205,6 +220,7 @@ impl Feed {
                 subscribers: HashMap::new(),
             }),
             listener: task.abort_handle(),
+            changed: Default::default(),
             resume: Mutex::new(HashMap::new()),
         });
         let _ = tx.send(Arc::downgrade(&feed));
@@ -229,6 +245,21 @@ impl Feed {
         Ok(())
     }
     async fn save(&self, st: &mut State) -> Result<()> {
+        if st.data["feedDelivery"].is_object() {
+            let ids: HashSet<_> = st
+                .posts()
+                .iter()
+                .filter(|p| p["status"] == "open")
+                .map(|p| s(p, "id").to_owned())
+                .collect();
+            for sub in st.subscribers.values_mut() {
+                sub.push.prune(&ids);
+            }
+            st.data["feedDelivery"]
+                .as_object_mut()
+                .unwrap()
+                .retain(|id, _| ids.contains(id));
+        }
         let tmp = self
             .path
             .with_extension(format!("tmp-{}", rand::random::<u64>()));
@@ -272,23 +303,15 @@ impl Feed {
         let out = match op {
             "feed" => {
                 let result = st.snapshot(q, path.is_empty());
-                if !yes(q, "peek")
-                    && list(&result, "items")
-                        .iter()
-                        .any(|p| p["parentPane"] == pane)
-                {
+                if !yes(q, "peek") && !pane.is_empty() && !list(&result, "items").is_empty() {
                     for p in list(&result, "items") {
-                        if p["parentPane"] == pane {
-                            if let Some(i) = st.find(s(p, "id")) {
-                                st.data["posts"][i]["parentRead"] = json!(true);
-                            }
-                        }
+                        st.mark_delivery(s(p, "id"), pane, "read");
                     }
                     self.save(&mut st).await?;
                 }
                 return Ok(result);
             }
-            "hint" => return Ok(st.hint(pane, true)),
+            "hint" => return Ok(st.hint(pane)),
             "profile" => {
                 if pane.is_empty() {
                     return Ok(fail("pane required"));
@@ -351,9 +374,19 @@ impl Feed {
                     let (pane, resumed) = self.ensure_session(&post, true, "", "").await?;
                     return Ok(json!({"ok":true,"post":post,"pane":pane,"resumed":resumed}));
                 }
+                if op == "show" {
+                    let id = s(q, "id");
+                    if path.is_empty()
+                        && !pane.is_empty()
+                        && st.unread(&st.posts()[idx], pane).is_some()
+                    {
+                        st.mark_delivery(id, pane, "read");
+                        self.save(&mut st).await?;
+                    }
+                    return Ok(json!({"ok":true,"post":st.posts()[idx]}));
+                }
                 let p = &mut st.data["posts"][idx];
                 match op {
-                    "show" => return Ok(json!({"ok":true,"post":p})),
                     "read" => {
                         let ids: Vec<_> = list(p, "replies")
                             .iter()
@@ -407,6 +440,9 @@ impl Feed {
             }
         };
         self.save(&mut st).await?;
+        if matches!(op, "post" | "sync") && out["ok"] == true {
+            self.changed.notify_one();
+        }
         Ok(out)
     }
 }
@@ -426,9 +462,13 @@ impl State {
                 urgent += 1
             }
         }
-        json!({"ok":true,"rev":self.rev,"open":open,"urgent":urgent})
+        json!(crate::contracts::FeedSummaryInfo {
+            rev: self.rev as i64,
+            open,
+            urgent
+        })
     }
-    fn snapshot(&mut self, q: &Value, cli: bool) -> Value {
+    fn snapshot(&self, q: &Value, cli: bool) -> Value {
         let pane = s(q, "pane");
         let scope = s(q, "scope");
         let limit = match number(q, "limit") {
@@ -443,16 +483,11 @@ impl State {
                 items.retain(|p| p["urgency"] == "urgent")
             }
             items.truncate(limit);
-            if !yes(q, "peek") {
-                let sub = self.subscribers.entry(pane.into()).or_default();
-                for item in &items {
-                    sub.seen.insert(s(item, "id").to_string());
-                }
-            }
             return json!({"ok":true,"pane":pane,"items":items,"remaining":total.saturating_sub(items.len())});
         }
         let t = now();
         let mut result = self.summary(t);
+        result["ok"] = json!(true);
         let mut posts: Vec<_> = self
             .posts()
             .iter()
@@ -484,17 +519,7 @@ impl State {
         if scope == "timeline" {
             posts.retain(|p| p["status"] != "open" || p["userUrgency"] != "ignore");
             for p in &mut posts {
-                let read = read(p);
-                let tier = Tier::run(&TierInput {
-                    open: p["status"] == "open",
-                    read,
-                    snoozed: number(p, "snoozedUntil") > t,
-                    actionable: !list(p, "options").is_empty()
-                        || matches!(s(p, "kind"), "decision" | "question" | "blocker"),
-                });
-                p["read"] = json!(read);
-                p["priority"] = json!(tier.priority);
-                p["needsAnswer"] = json!(tier.answer)
+                annotate(p, t);
             }
             posts.sort_by(ordered);
             result["overflow"] = json!(posts
@@ -606,6 +631,7 @@ mod tests {
             true
         );
         let p = f.api("/api/feed", &json!({"scope":"timeline"})).await?["posts"][0].clone();
+        serde_json::from_value::<crate::contracts::FeedPostInfo>(p.clone())?;
         assert_eq!(p["priority"], false);
         assert_eq!(p["needsAnswer"], true);
         assert!(f.alert_ids().await.is_empty());

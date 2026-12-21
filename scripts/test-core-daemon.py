@@ -33,7 +33,7 @@ def build():
 HC = os.environ.get("REFLEX_TEST_HC") or shutil.which("hc") or shutil.which("herdr-core")
 TOKEN = "rxtest-token"
 R = r"""r(){ printf '\033]7501;%s\033\\' "$1"; }; """
-ECHO = R + "r state=idle:app=pi; stty -echo; while read -r l; do r state=working; echo \"got:$l\"; r state=done; done"
+ECHO = R + "r state=idle:app=pi; stty -echo; while read -r l; do r state=working:app=pi; echo \"got:$l\"; r state=done:app=pi; done"
 
 
 def free_port():
@@ -71,6 +71,66 @@ def seed_pi_session(agent_dir, cwd, session):
     path.write_text(json.dumps(header) + "\n", encoding="utf-8")
 
 
+def handoff(port, pane, path):
+    # The real core supplies the PTY. Only the Mac window-open signal is faked.
+    import socketserver
+    import threading
+    from websockets.sync.client import connect
+    opened = threading.Event()
+    opened.set()
+
+    class Window(socketserver.StreamRequestHandler):
+        def handle(self):
+            request = json.loads(self.rfile.readline())
+            reply = {"ok": True}
+            if request["method"] == "window":
+                reply["open"] = opened.is_set()
+            self.wfile.write(json.dumps(reply).encode() + b"\n")
+
+    with socketserver.UnixStreamServer(path, Window) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"ws://127.0.0.1:{port}/ws/term?pane={pane}&stream=v1&cols=63&rows=17"
+            with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+                def wait(kind, expected_owner=None):
+                    deadline = time.monotonic() + 8
+                    while True:
+                        raw = ws.recv(timeout=max(0, deadline - time.monotonic()))
+                        if isinstance(raw, bytes):
+                            ws.send(json.dumps({"type":"applied","id":int.from_bytes(raw[1:5], "little")}))
+                            continue
+                        msg = json.loads(raw)
+                        assert msg["type"] not in ("error", "closed"), msg
+                        if msg["type"] == kind:
+                            return msg
+                        if msg["type"] == "state":
+                            # hc may restore the original grid after the active
+                            # channel detaches. Ownership must stay with the Mac.
+                            assert expected_owner and msg["owner"] == expected_owner, msg
+
+                first = wait("state")
+                assert first["owner"] == "other", first
+                opened.clear()
+                second = wait("state")
+                assert second["owner"] == "phone" and second["gen"] > first["gen"], second
+                for gen in (first["gen"], second["gen"]):
+                    ws.send(json.dumps({"type":"resize", "cols":71, "rows":19, "gen":gen}))
+                    if gen == first["gen"]:
+                        ws.send('{"type":"ping"}')
+                        wait("pong")
+                third = wait("state")
+                assert third["ptyCols"] == 71 and third["ptyRows"] == 19, third
+                opened.set()
+                last = wait("state")
+                assert last["owner"] == "other" and last["gen"] > second["gen"], last
+                ws.send(json.dumps({"type":"take", "gen":second["gen"]}))
+                ws.send('{"type":"ping"}')
+                wait("pong", expected_owner="other")
+                print("ok   native handoff, stale resize and delayed takeover")
+        finally:
+            server.shutdown()
+
+
 def main():
     if not HC:
         raise SystemExit("hc not found: install herdr-core or set REFLEX_TEST_HC")
@@ -105,8 +165,9 @@ def main():
         log = open(work / "reflexd.log", "w")
         daemon = subprocess.Popen([reflexd], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env={
             **core_env, "REFLEX_TOKEN": TOKEN, "REFLEX_PORT": str(port), "REFLEX_BIND": "127.0.0.1",
-            "REFLEX_DATA": f"{work}/data", "REFLEX_WEB": str(ROOT / "web"), "REFLEX_SCAN": str(ROOT / "scripts/reflex-scan.sh"),
+            "REFLEX_DATA": f"{work}/data", "REFLEX_WEB": str(ROOT / "web"), "REFLEX_HELPER": os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper")),
             "REFLEX_ROOTS": f"{work}/roots",
+            "REFLEX_LINK_SOCKET": f"{run_dir}/link.sock",
             "REFLEX_CORE_SOCKET": sock, "REFLEX_HERDR_SOCKET": f"{work}/no-herdr.sock", "REFLEX_BACKEND": "core",
             "SHELL": str(shell)})
         until("reflexd", lambda: _try(lambda: api(port, "/api/health")))
@@ -120,6 +181,23 @@ def main():
         api(port, "/api/send", {"pane": echo["pane"], "text": "hello from reflexd", "label": "test"})
         until("the answer", lambda: "got:hello from reflexd" in (api(port, f"/api/pane?id={echo['pane']}&lines=20").get("text") or ""))
         print("ok   a prompt reached it and it answered")
+
+        # The terminal must receive the handoff without an agent polling its inbox.
+        posted = api(port, "/api/feed/post", {"title": "Review ready", "mentions": [echo["pane"]]})
+        post_id = posted["post"]["id"]
+        until("filtered feed push", lambda: post_id in api(port, f"/api/pane?id={echo['pane']}&lines=40").get("text", ""))
+        cli_env = {**core_env, "REFLEX_FEED_SOCKET": str(work / "data/feed.sock"), "HC_TERMINAL_ID": echo["pane"]}
+        def feed(*args):
+            return json.loads(subprocess.check_output(
+                [os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper")), "feed", *args, "--json"],
+                env=cli_env, timeout=5))
+        assert feed("--peek")["items"][0]["id"] == post_id
+        assert feed("show", post_id)["post"]["id"] == post_id
+        assert not feed("--peek")["items"]
+        print("ok   an idle agent received a feed push and read the thread")
+
+        if os.environ.get("REFLEX_TEST_HANDOFF") == "1":
+            handoff(port, echo["pane"], f"{run_dir}/link.sock")
 
         before = {a["pane"] for a in api(port, "/api/state")["agents"]}
         api(port, "/api/spawn", {"cwd": f"{work}/roots/proj", "kind": "pi", "text": ""})

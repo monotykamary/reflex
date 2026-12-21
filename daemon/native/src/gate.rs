@@ -20,12 +20,16 @@ use tokio::{
 
 mod agy;
 mod children;
+mod codex;
 mod decision;
 mod hard;
 mod history;
 mod prompt;
 mod remote;
 mod script;
+mod transcript;
+mod turn;
+use turn::{Operation, PaneGate};
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -102,8 +106,7 @@ struct Retry {
 #[derive(Default)]
 struct Pane {
     epoch: u64,
-    veto: bool,
-    rejected: Vec<String>,
+    guard: PaneGate,
     intent: Vec<String>,
     pending: Vec<(String, String, u64)>,
     running: usize,
@@ -111,6 +114,7 @@ struct Pane {
     decisions: VecDeque<(String, String, u64, String)>,
     review: Option<String>,
     audited: Option<String>,
+    steer: Option<(String, u64)>,
     sent: Option<(String, u64)>,
     evaluating: Option<String>,
     retries: VecDeque<Retry>,
@@ -316,7 +320,9 @@ impl Gate {
                 intent.remove(0);
             }
         }
+        p.guard.change(Operation::NewTurn);
         *p = Pane {
+            guard: std::mem::take(&mut p.guard),
             epoch: p.epoch + 1,
             intent,
             ..Default::default()
@@ -325,7 +331,8 @@ impl Gate {
     pub async fn veto(&self, pane: &str) {
         let mut state = self.state.lock().await;
         let p = state.pane(pane);
-        p.veto = true;
+        p.guard.change(Operation::Veto);
+        p.steer = None;
         p.epoch += 1;
         p.pending.clear();
         p.retries.clear();
@@ -388,7 +395,7 @@ impl Gate {
                 .await
                 .panes
                 .get(pane)
-                .is_some_and(|p| p.veto)
+                .is_some_and(|p| p.guard.vetoed())
     }
     pub async fn audit_desktop(&self, pane: &str, machine: &str, name: &str, verdict: &str) {
         let mut state = self.state.lock().await;

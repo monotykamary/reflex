@@ -2,7 +2,6 @@
 import base64
 import signal
 import json
-import runpy
 import shlex
 import statistics
 import subprocess
@@ -10,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-relay = runpy.run_path(str(Path(__file__).with_name('reflex-stream')))
+relay = Path(__file__).with_name('reflex-stream')
 # Each side generates the same bytes independently. Start timing only after
 # login, interpreter startup and the echo probes, with one interactive pipe.
 fixture = r'''
@@ -46,7 +45,7 @@ class Counter:
 def run(transport, packed):
     remote = command(sender)
     if packed:
-        remote = command('import sys; sys.argv=["encoder",%r]\n' % remote + relay['ENCODER'])
+        remote = 'exec "$HOME/.local/lib/reflex/scripts/reflex-helper" stream-encode ' + shlex.quote(remote)
     with subprocess.Popen(transport+[remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         if packed:
             assert proc.stdout.read(4) == b'RS2Z'
@@ -71,16 +70,7 @@ def run(transport, packed):
         proc.stdin.flush()
         source = Counter(proc.stdout)
         if packed:
-            class Sink:
-                def __init__(self):
-                    self.data = bytearray()
-                def write(self, data):
-                    self.data.extend(data)
-                def flush(self):
-                    pass
-            out = Sink()
-            relay['decode'](source,out)
-            data_out = out.data
+            data_out = subprocess.check_output([relay,'--decode'], input=source.read(-1), timeout=15)
         else:
             data_out = source.read(len(body))
         elapsed = time.monotonic()-start

@@ -18,7 +18,7 @@ struct ReelNavigation: View {
     var body: some View {
         let expanded = index > 0
         HStack(spacing: 3) {
-            Text("\(index + 1)/\(count)")
+            Text(count == 0 ? "Feed" : "\(index + 1)/\(count)")
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
@@ -54,5 +54,27 @@ struct ReelNavigation: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+}
+
+/// Reserve the media, caption and reply areas without making fake controls.
+struct ReelPlaceholder: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .opacity(0.05)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 8) {
+                Circle().frame(width: 24, height: 24)
+                Capsule().frame(width: 104, height: 10)
+            }.opacity(0.13)
+            Capsule().frame(height: 9).opacity(0.09)
+            Capsule().frame(width: 174, height: 9).opacity(0.09)
+            Capsule().strokeBorder(lineWidth: 1).frame(height: 38).opacity(0.14)
+        }
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading feed")
+        .allowsHitTesting(false)
     }
 }

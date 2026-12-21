@@ -278,7 +278,7 @@ enum CoreMachines {
         }
     }
 
-    /// A boat machine Reflex made (scripts/reflex.sh keeps a record of each).
+    /// A boat machine Reflex made (the Rust CLI keeps a record of each).
     /// A sandbox another of your Macs' Reflex made and shared with this one
     /// (`reflex machine share`): shown here, its lifetime kept there.
     static func sharedByReflex(_ name: String) -> Bool { sharedFrom(name) != nil }

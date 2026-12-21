@@ -198,25 +198,11 @@ pub(crate) async fn old(socket: &str, method: &str, params: Value) -> Result<Val
     )
 }
 fn known(kind: &str) -> bool {
-    matches!(
-        kind,
-        "claude"
-            | "pi"
-            | "pi-fabric"
-            | "codex"
-            | "grok"
-            | "opencode"
-            | "agy"
-            | "amp"
-            | "droid"
-            | "cursor-agent"
-            | "copilot"
-            | "qwen"
-            | "aider"
-            | "goose"
-            | "crush"
-            | "kimi"
-    )
+    crate::capabilities::HARNESSES.contains(&kind)
+        || matches!(
+            kind,
+            "droid" | "cursor-agent" | "copilot" | "qwen" | "aider" | "goose" | "crush" | "kimi"
+        )
 }
 fn argv0(t: &Value) -> &str {
     t["argv"][0]
@@ -806,4 +792,15 @@ mod tests {
         assert_eq!(r["ok"], true);
         t.await.unwrap()
     }
+}
+
+/// Recheck the live process before sending an unsolicited feed notification.
+pub(crate) fn ready_for_feed(t: &Value, session: &str) -> bool {
+    let live = agent(t);
+    let current = text(&live, "session");
+    !shell(t)
+        && !kind(t).is_empty()
+        && text(t, "state") != "finished"
+        && matches!(text(&t["status"], "state"), "idle" | "finished" | "done")
+        && (session.is_empty() || current.is_empty() || current == session)
 }

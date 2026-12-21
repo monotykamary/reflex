@@ -13,7 +13,7 @@ final class DesktopsModel: ObservableObject {
 
     @Published var shown = false
     @Published var cardSize: CGSize = .zero
-    @Published private(set) var items: [Client.DesktopInfo] = []
+    @Published private(set) var items: [DesktopInfo] = []
     @Published private(set) var loading = false
     @Published var launching: Set<String> = []
     @Published var stopping: Set<String> = []
@@ -376,7 +376,7 @@ struct DesktopsCard: View {
 }
 
 private struct DesktopMachineRow: View {
-    var desktop: Client.DesktopInfo
+    var desktop: DesktopInfo
     var isLaunching: Bool
     var isStopping: Bool
     var onStream: () -> Void
@@ -949,7 +949,7 @@ private final class FullscreenKeyCapture {
 }
 
 private struct ComputerUseControls: View {
-    let control: Client.ComputerUse
+    let control: ComputerUse
     let send: (String) -> Void
 
     var body: some View {

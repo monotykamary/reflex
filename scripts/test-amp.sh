@@ -46,7 +46,7 @@ Check $HOME "test"'
 if scripts/reflex.sh run --executor orb codex hey 2>/dev/null; then exit 1; fi
 bun - <<'JS'
 import assert from 'node:assert/strict'
-import {readFileSync,writeFileSync} from 'node:fs'
+import {readFileSync,writeFileSync,unlinkSync} from 'node:fs'
 import register from './integrations/amp/reflex.ts'
 const home = process.env.HOME
 const msg = 'a "$HOME"\nb'
@@ -73,11 +73,12 @@ assert.equal(body(),'')
 events['agent.end']({...event,messages,status:'done'})
 assert.equal(body(),'## Header')
 const gate = home+'/.local/lib/reflex/amp/reflex-gate.sh'
+unlinkSync(gate) // Never follow a launcher symlink into the source or bundle.
 let asks=0
 const ctx={ui:{confirm:async opts=>{assert(opts.requireHuman); asks++;return false}}}
 for (const [behavior,expected] of [['deny','reject-and-continue'],['allow','allow'],['ask','reject-and-continue'],['malformed','reject-and-continue']]) {
   const response = behavior==='malformed'?'bad':JSON.stringify({hookSpecificOutput:{decision:{behavior}}})
-  writeFileSync(gate,"#!/bin/sh\ncat > \"$HOME/request\"\necho '"+response+"'\n")
+  writeFileSync(gate,"#!/bin/sh\ncat > \"$HOME/request\"\necho '"+response+"'\n",{mode:0o700})
   assert.equal((await events['tool.call'](event,ctx)).action,expected)
   assert.equal(JSON.parse(readFileSync(home+'/request')).tool_input.command,'pwd')
 }

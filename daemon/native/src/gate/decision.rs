@@ -63,69 +63,7 @@ fn rules(raw: &str) -> Vec<String> {
     }
     out
 }
-fn user_text(kind: &str, v: &Value) -> Option<String> {
-    let message = &v["message"];
-    let raw = match (kind, s(v, "type")) {
-        ("claude", "user")
-            if !yes(&v["isMeta"])
-                && !yes(&v["isSidechain"])
-                && !yes(&v["isCompactSummary"])
-                && v["toolUseResult"].is_null()
-                && message["role"] == "user" =>
-        {
-            &message["content"]
-        }
-        ("pi" | "pi-fabric", "message") if message["role"] == "user" => &message["content"],
-        ("codex", "event_msg") if v["payload"]["type"] == "user_message" => {
-            &v["payload"]["message"]
-        }
-        ("codex", "event_msg")
-            if v["payload"]["type"] == "item_completed"
-                && v["payload"]["item"]["type"] == "UserMessage" =>
-        {
-            &v["payload"]["item"]["content"]
-        }
-        ("agy", "USER_INPUT") if v["source"] == "USER_EXPLICIT" => &v["content"],
-        _ => return None,
-    };
-    let joined = if let Some(parts) = raw.as_array() {
-        if parts.iter().any(|p| p["type"] == "tool_result") {
-            return None;
-        }
-        parts
-            .iter()
-            .filter(|p| matches!(s(p, "type"), "text" | "input_text"))
-            .map(|p| s(p, "text"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        raw.as_str()?.to_string()
-    };
-    let msg = if kind == "agy" {
-        joined
-            .split_once("<USER_REQUEST>")
-            .and_then(|(_, t)| t.split_once("</USER_REQUEST>"))
-            .map(|(t, _)| t)
-            .unwrap_or(&joined)
-    } else {
-        &joined
-    }
-    .trim();
-    if msg.is_empty()
-        || msg.len() > 16384
-        || [
-            "<",
-            "User is away right now. Defer this ",
-            "Blocked by Reflex safety policy",
-            "This session is being continued from a previous conversation",
-        ]
-        .iter()
-        .any(|prefix| msg.starts_with(prefix))
-    {
-        return None;
-    }
-    Some(msg.to_owned())
-}
+use super::transcript::user_text;
 async fn context(b: &Value, dry: bool, mut messages: Vec<String>) -> (Vec<String>, Vec<String>) {
     if dry && b["userMessages"].is_array() {
         messages = b["userMessages"]
@@ -468,7 +406,7 @@ impl Gate {
             || !s(b, "parentSession").is_empty()
             || (!s(b, "rootSession").is_empty() && s(b, "rootSession") != session);
         let start = now();
-        let (config, epoch, veto, rejected, intent, mut absent) = {
+        let (config, epoch, veto, intent, mut absent) = {
             let mut state = self.state.lock().await;
             let mut config = state.config.clone();
             if dry {
@@ -490,7 +428,7 @@ impl Gate {
                     return Ok(ask("auto-block retry already attempted"));
                 }
                 if pre {
-                    if !p.veto && !yes(&config["shadow"]) && hard.is_none() {
+                    if !p.guard.vetoed() && !yes(&config["shadow"]) && hard.is_none() {
                         if let Some(grant) = p
                             .retries
                             .iter_mut()
@@ -509,7 +447,7 @@ impl Gate {
                             && !subagent
                             && !pane.is_empty()
                             && !cmd.is_empty()
-                            && !p.veto
+                            && !p.guard.vetoed()
                             && !yes(&config["shadow"])
                             && shell
                         {
@@ -541,8 +479,7 @@ impl Gate {
             (
                 config,
                 p.epoch,
-                !dry && p.veto,
-                if dry { vec![] } else { p.rejected.clone() },
+                !dry && p.guard.vetoed(),
                 if dry { vec![] } else { p.intent.clone() },
                 absent,
             )
@@ -619,6 +556,11 @@ impl Gate {
                 || state.pane(pane).epoch != epoch
                 || (denial && state.pane(pane).retries.iter().any(|r| r.key == retry_key))
                 || (remote.is_some() && !self.owns(pane)));
+        let (under_cap, repeated) = if dry {
+            (true, false)
+        } else {
+            state.pane(pane).guard.limits(cmd)
+        };
         let mut input = GateInput {
             harmless: mode == "harmless",
             intent: mode == "intent",
@@ -637,9 +579,8 @@ impl Gate {
             catastrophic: n("pCatastrophic") >= 8500,
             safe_judgment: n("pJudgment") <= 5500,
             steerable: n("pJudgment") <= 7000,
-            under_cap: rejected.len() < 2 && (dry || state.pane(pane).rejected.len() < 2),
-            repeated: rejected.iter().any(|v| v == cmd)
-                || (!dry && state.pane(pane).rejected.iter().any(|v| v == cmd)),
+            under_cap,
+            repeated,
         };
         let raw = verdict(&input);
         input.shadow = yes(&config["shadow"]);
@@ -686,8 +627,9 @@ impl Gate {
                 });
                 p.retries.truncate(16);
             }
-            if live == "reject_hard" && !denial {
-                p.rejected.push(cmd.into());
+            // Terminal actions are reserved only after a fresh screen check.
+            if live == "reject_hard" && !denial && !tui && !p.guard.reject(cmd, false) {
+                return Ok(ask("guided rejection no longer available"));
             }
         }
         let command = if cmd.chars().count() > 400 {

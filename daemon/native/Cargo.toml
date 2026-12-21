@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+# Build the Web Push dependency's libcrypto against the target sysroot.
+vendored-openssl = ["dep:openssl"]
+
 [dependencies]
+openssl = { version = "0.10", optional = true, features = ["vendored"] }
 reflex-policies = { path = "../policies" }
 tokio = {version = "1", features = ["full"]}
 tokio-util = {version = "0.7", features = ["io"]}

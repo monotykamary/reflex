@@ -1,7 +1,7 @@
 #!/bin/sh
 # Regression: HerdrMove allows same-machine resume-by-id for agy (and opencode/amp)
 # matching daemon/native/src/terminal.rs's resumeArgs, while keeping cross-machine moves
-# restricted to kinds supported by scripts/reflex.sh's session().
+# restricted to kinds supported by the Rust session transfer command.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -61,5 +61,5 @@ print("PASS herdr-move agy resume")
 """)
 PY
 
-swiftc -swift-version 5 "$work/main.swift" -o "$work/test"
+swiftc -swift-version 5 "$root/app/Sources/Reflex/HarnessCapabilities.generated.swift" "$work/main.swift" -o "$work/test"
 "$work/test"

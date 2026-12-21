@@ -140,7 +140,8 @@ struct InboxView: View {
     @State private var reels: [InboxReelItem] = []
     @State private var backlog = Set<String>()
     @State private var arrivals = Set<String>()
-    @State private var ready = false
+    @State private var refreshed = false
+    private var ready: Bool { model.shown && (refreshed || !reels.isEmpty) }
     @State private var headerPlayer: HeaderPlayer?
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
@@ -158,7 +159,7 @@ struct InboxView: View {
     // Reconcile only when feed data or prompts change. Paging, playback and
     // header updates all read the same snapshot, including confirmed replies.
     private func updateReels(opening: Bool = false) {
-        guard model.shown, ready || opening else { return }
+        guard model.shown else { return }
         let old = opening ? [] : reels.map(\.id)
         let fresh = unseen
         let older = opening ? [] : fresh.filter { backlog.contains($0.id) }
@@ -189,12 +190,16 @@ struct InboxView: View {
         return idx
     }
 
+    private var canStartAtTop: Bool {
+        !refreshed && currentIndex == 0 && replyFocusedPostId == nil && model.commentsOpenPostId == nil
+    }
+
     private var currentReel: InboxReelItem? {
         reels.first { $0.id == activeReelId }
     }
 
     private var readingPost: FeedPostInfo? {
-        guard ready, model.shown, case .post(let post) = currentReel,
+        guard refreshed, model.shown, case .post(let post) = currentReel,
               post.status == "open", post.read == false else { return nil }
         return post
     }
@@ -223,7 +228,12 @@ struct InboxView: View {
                 }
                 .opacity(ready ? 1 : 0)
                 .allowsHitTesting(ready)
-                if !ready { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if !ready {
+                    ReelPlaceholder()
+                        .padding(.horizontal, ReelLayout.inset)
+                        .padding(.top, ReelLayout.controls + 38)
+                        .padding(.bottom, ReelLayout.inset)
+                }
 
                 if ready && reels.isEmpty { emptyStage }
                 floatingHeader
@@ -238,15 +248,18 @@ struct InboxView: View {
             .opacity(model.shown ? 1 : 0)
             .scaleEffect(model.shown || reduce ? 1 : 0.97, anchor: .trailing)
             .offset(x: model.shown || reduce ? 0 : 14)
-            .blur(radius: model.shown || reduce ? 0 : 3)
             .animation(model.shown ? Motion.enter : Motion.exit, value: model.shown)
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { handle($0) }
             .onPreferenceChange(HeaderPlayerKey.self) { headerPlayer = $0 }
             .onChange(of: model.shown, initial: true) { _, shown in
-                if !shown {
-                    ready = false
+                if shown {
+                    // Seed the pager before starting I/O. Subsequent snapshots
+                    // reconcile against the page the reader has reached.
+                    updateReels(opening: true)
+                } else {
+                    refreshed = false
                     activeReelId = nil
                     arrivals.removeAll()
                     replyFocusedPostId = nil
@@ -259,8 +272,9 @@ struct InboxView: View {
                 replies.refresh(liveAsks, agents: store.state.agents)
                 await store.refreshFeed()
                 guard !Task.isCancelled, model.shown else { return }
-                updateReels(opening: true)
-                ready = true
+                // SwiftUI may deliver the snapshot change after this task resumes.
+                updateReels(opening: canStartAtTop)
+                refreshed = true
             }
             .onChange(of: activeReelId) { _, new in
                 if model.commentsOpenPostId != nil { model.commentsOpenPostId = nil }
@@ -273,7 +287,10 @@ struct InboxView: View {
                 guard !Task.isCancelled, readingPost == post else { return }
                 store.markFeedRead(post)
             }
-            .onChange(of: store.feed) { _, _ in updateReels() }
+            .onChange(of: store.feed) { _, _ in
+                // Start at the newest post unless the reader already moved or is replying.
+                updateReels(opening: canStartAtTop)
+            }
             .onChange(of: liveAsks) { _, _ in
                 updateReels()
                 replies.refresh(liveAsks, agents: store.state.agents)
@@ -385,8 +402,8 @@ struct InboxView: View {
                     .allowsHitTesting(!hideChrome)
             }
 
-            if ready && reels.count > 1 {
-                ReelNavigation(index: currentIndex, count: reels.count,
+            if !ready || reels.count > 1 {
+                ReelNavigation(index: currentIndex, count: ready ? reels.count : 0,
                                scrollToTop: scrollToTop, step: stepReel)
                     .opacity(hideChrome ? 0 : 1)
                     .allowsHitTesting(!hideChrome)
@@ -1794,7 +1811,7 @@ private struct FeedReelCard: View, Equatable {
         let onDark = !inSheet && isCinema
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let canSend = (!trimmed.isEmpty || !currentAttachments.isEmpty) && !copyingImages && !isSending
-        let answering = !inSheet && post.needsAnswer && post.options.isEmpty && !hasMedia
+        let answering = !inSheet && post.needsAnswer == true && post.options.isEmpty && !hasMedia
         let placeholderText: String = {
             if inSheet {
                 if let item = activeMedia {

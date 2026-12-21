@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 
 const KEYS = resolve(import.meta.dir, '..')
+const BIN = process.env.REFLEX_KEYS_TEST_BIN ?? join(KEYS, "target", "debug", "reflex-keys")
 const BUN = process.execPath
 
 export type World = ReturnType<typeof world>
@@ -62,7 +63,7 @@ esac`)
     mkdirSync(join(d, '.reflex'), {recursive: true})
     writeFileSync(join(d, '.os'), os)
     writeFileSync(join(d, '.reflex', 'id'), `${name}-id\n`)
-    writeFileSync(join(d, '.local', 'bin', 'reflex-keys'), `#!/bin/sh\nexec "${BUN}" "${KEYS}/src/cli.ts" "$@"\n`)
+    writeFileSync(join(d, '.local', 'bin', 'reflex-keys'), `#!/bin/sh\nexec "${BIN}" "$@"\n`)
     chmodSync(join(d, '.local', 'bin', 'reflex-keys'), 0o755)
   }
   const env = (name: string): Record<string, string> => ({
@@ -76,7 +77,7 @@ esac`)
     path: (name: string, ...rel: string[]) => join(root, 'm', name, ...rel),
     env,
     run(name: string, args: string[], input?: string, extra: Record<string, string> = {}) {
-      const r = Bun.spawnSync([BUN, join(KEYS, 'src', 'cli.ts'), ...args], {cwd: join(root, 'm', name), env: {...env(name), ...extra}, stdin: input === undefined ? 'ignore' : Buffer.from(input), stdout: 'pipe', stderr: 'pipe'})
+      const r = Bun.spawnSync([BIN, ...args], {cwd: join(root, 'm', name), env: {...env(name), ...extra}, stdin: input === undefined ? 'ignore' : Buffer.from(input), stdout: 'pipe', stderr: 'pipe'})
       const out = r.stdout.toString(), err = r.stderr.toString()
       transcript.push(out, err)
       return {code: r.exitCode, out, err}
@@ -89,7 +90,7 @@ esac`)
       rmSync(d, {recursive: true, force: true}); rmSync(join(root, 'down', name), {force: true})
       mkdirSync(join(d, '.local', 'bin'), {recursive: true}); mkdirSync(join(d, '.reflex'), {recursive: true})
       writeFileSync(join(d, '.os'), os); writeFileSync(join(d, '.reflex', 'id'), `${newId}\n`)
-      writeFileSync(join(d, '.local', 'bin', 'reflex-keys'), `#!/bin/sh\nexec "${BUN}" "${KEYS}/src/cli.ts" "$@"\n`)
+      writeFileSync(join(d, '.local', 'bin', 'reflex-keys'), `#!/bin/sh\nexec "${BIN}" "$@"\n`)
       chmodSync(join(d, '.local', 'bin', 'reflex-keys'), 0o755)
     },
     rename: (from: string, to: string) => { renameSync(join(root, 'm', from), join(root, 'm', to)) },

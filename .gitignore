@@ -18,7 +18,6 @@ web/optimistic-echo.js
 
 workflow/node_modules/
 workflow/libs.json
-workflow/admission.generated.ts
 android/.gradle/
 android/.kotlin/
 android/local.properties

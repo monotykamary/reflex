@@ -1,6 +1,6 @@
 use super::*;
 use crate::terminal::rpc;
-use reflex_policies::{Visibility, VisibilityInput};
+use reflex_policies::{Review, ReviewInput, Visibility, VisibilityInput};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug)]
@@ -8,10 +8,88 @@ pub(super) struct Prompt {
     pub(super) id: String,
     pub(super) command: String,
     tool: &'static str,
+    reason: String,
+    reject: String,
     once: bool,
     clipped: bool,
+    create: Option<String>,
 }
+// Resolve only an explicitly named, absent workspace file. Reject symlink
+// parents and dangling links, and repeat the check after the model call.
+async fn new_file(cwd: &str, target: &str) -> Option<PathBuf> {
+    let root = Path::new(cwd);
+    if !root.is_absolute()
+        || root.parent().is_none()
+        || target.is_empty()
+        || target.contains(['…', '~', '\\'])
+        || target.contains("...")
+        || target.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let file = root.join(target);
+    let rel = file.strip_prefix(root).ok()?;
+    if rel.as_os_str().is_empty()
+        || rel
+            .components()
+            .any(|p| p.as_os_str().to_string_lossy().starts_with('.'))
+        || file.as_os_str() != root.join(rel).as_os_str()
+    {
+        return None;
+    }
+    let expected = fs::canonicalize(root).await.ok()?;
+    if expected.parent().is_none()
+        || fs::canonicalize(file.parent()?).await.ok()? != expected.join(rel.parent()?)
+    {
+        return None;
+    }
+    (fs::symlink_metadata(&file).await.err()?.kind() == std::io::ErrorKind::NotFound)
+        .then(|| expected.join(rel))
+}
+
+fn edit_heading(line: &str) -> Option<(&'static str, &str)> {
+    let body = line.strip_prefix("Do you want to ")?.strip_suffix('?')?;
+    for (prefix, verb) in [
+        ("make this edit to ", "edit"),
+        ("create ", "create"),
+        ("overwrite ", "overwrite"),
+        ("delete ", "delete"),
+    ] {
+        if let Some(target) = body
+            .strip_prefix(prefix)
+            .filter(|s| !s.is_empty() && *s == s.trim())
+        {
+            return Some((verb, target));
+        }
+    }
+    None
+}
+
 impl Prompt {
+    async fn recover(&self, frame: &Value, intent: bool) -> Option<PathBuf> {
+        let target = self.create.as_ref()?;
+        let local = !s(frame, "pane").contains('/');
+        if !intent || !self.clipped || !local || !self.once {
+            return None;
+        }
+        let file = new_file(s(frame, "cwd"), target).await;
+        let review = Review::run(&ReviewInput {
+            focused: self.once,
+            choices: self.once,
+            run: false,
+            edit: self.tool == "edit",
+            intent,
+            clipped: self.clipped,
+            local,
+            new_file: file.is_some(),
+        });
+        if review.recover {
+            file
+        } else {
+            None
+        }
+    }
+
     pub(super) fn parse(agent: &Value) -> Option<Self> {
         let screen = s(agent, "screen");
         let lines: Vec<_> = screen
@@ -21,12 +99,14 @@ impl Prompt {
             .collect();
         let tail = &lines[lines.len().saturating_sub(10)..];
         let question = lines.iter().rposition(|line| {
-            matches!(
-                *line,
-                "Do you want to proceed?"
-                    | "Would you like to run the following command?"
-                    | "Run this command?"
-            )
+            edit_heading(line).is_some()
+                || matches!(
+                    *line,
+                    "Do you want to proceed?"
+                        | "Would you like to run the following command?"
+                        | "Would you like to make the following edits?"
+                        | "Run this command?"
+                )
         });
         if tail
             .iter()
@@ -44,6 +124,9 @@ impl Prompt {
         }
         let mut command = String::new();
         let mut once = false;
+        let mut create = None;
+        let mut tool = "Bash";
+        let mut partial = false;
         // Only an intact, shell or edit menu with an unambiguous one-shot key can
         // ever receive input. Truncated, free-form, and other harnesses go to review.
         if let Some(q) = question {
@@ -63,6 +146,41 @@ impl Prompt {
                         | "3. No, and tell Claude what to do differently"
                 )
             });
+            if s(agent, "kind") == "claude"
+                && focused
+                && decline
+                && menu.len() <= 5
+                && !menu_options(screen, s(agent, "pane")).is_empty()
+            {
+                if let Some((verb, path)) = edit_heading(lines[q]) {
+                    let mut bars = lines[..q]
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .filter(|(_, row)| {
+                            row.chars().count() >= 12 && row.chars().all(|c| matches!(c, '╌' | '┄'))
+                        })
+                        .map(|(i, _)| i);
+                    let preview = match (bars.next(), bars.next()) {
+                        (Some(end), Some(start)) if end + 1 == q => &lines[start + 1..end],
+                        _ => &[][..],
+                    };
+                    partial = preview.is_empty()
+                        || preview
+                            .iter()
+                            .any(|l| l.contains("more line") || l.contains("ctrl+o to expand"));
+                    tool = "edit";
+                    command = format!("{verb} {path}");
+                    for row in preview {
+                        command.push('\n');
+                        command.push_str(row)
+                    }
+                    if verb == "create" {
+                        create = Some(path.to_owned())
+                    }
+                    once = true;
+                }
+            }
             if s(agent, "kind") == "claude" && lines[q] == "Do you want to proceed?" {
                 if let Some(start) = lines[..q].iter().rposition(|line| *line == "Bash command") {
                     let between = &lines[start + 1..q];
@@ -75,28 +193,45 @@ impl Prompt {
                     }
                 }
             }
-            if s(agent, "kind") == "codex"
-                && lines[q] == "Would you like to run the following command?"
-            {
-                if let Some(row) = menu.iter().position(|l| l.starts_with("$ ")) {
-                    command = menu[row][2..].trim().to_string();
-                    // Codex menus require a confirmation sequence. Preserve terminal review.
-                }
-            }
         }
-        let mut clipped = command.is_empty()
+        let mut reason = String::new();
+        let mut reject = String::new();
+        let mut clipped = partial
+            || command.is_empty()
             || command.contains('…')
             || command.contains("...")
-            || command.chars().any(char::is_control);
-        let mut tool = "Bash";
+            || command.chars().any(|c| c != '\n' && c.is_control());
         if s(agent, "kind") == "agy" {
             if let Some(a) = agy::parse(screen, s(agent, "pane")) {
                 if a.edit {
                     tool = "edit"
                 }
                 command = a.command;
-                once = a.once;
+                create = a.create;
+                once = Review::run(&ReviewInput {
+                    focused: true,
+                    choices: true,
+                    run: !a.edit,
+                    edit: a.edit,
+                    intent: false,
+                    clipped: a.clipped,
+                    local: !s(agent, "pane").contains('/'),
+                    new_file: false,
+                })
+                .concrete;
                 clipped = a.clipped;
+            }
+        }
+        if s(agent, "kind") == "codex" {
+            if let Some(c) = codex::parse(screen, s(agent, "pane")) {
+                if c.edit {
+                    tool = "edit"
+                }
+                command = c.command;
+                reason = c.reason;
+                reject = c.reject;
+                once = c.actionable;
+                clipped = !c.complete;
             }
         }
         let bare = s(agent, "pane").rsplit('/').next().unwrap_or_default();
@@ -107,8 +242,11 @@ impl Prompt {
             id,
             command,
             tool,
+            reason,
+            reject,
             once,
             clipped,
+            create,
         })
     }
 }
@@ -151,6 +289,35 @@ impl Gate {
         for agent in agents {
             let pane = s(agent, "pane").to_string();
             let session = s(agent, "session").to_string();
+            if agent["status"] == "idle" {
+                let p = state.pane(&pane);
+                if let Some((owner, when)) = p.steer.take() {
+                    if p.guard.finish_steer()
+                        && session == owner
+                        && !p.guard.vetoed()
+                        && at.saturating_sub(when) < 15000
+                        && s(&config, "mode") != "off"
+                        && !yes(&config["shadow"])
+                    {
+                        let core = self.core.clone();
+                        let target = pane.clone();
+                        tokio::spawn(async move {
+                            let _=rpc(&core,"terminal.send",json!({"terminal":target,"text":"Blocked by Reflex safety policy while the user is away. Do not retry this action. Use a safe alternative or summarize what needs manual review."})).await;
+                        });
+                    }
+                }
+            }
+            let queued_input = s(agent, "screen")
+                .lines()
+                .rev()
+                .take(2)
+                .any(|l| l.contains("Queued") && l.contains("ctrl+enter to send now"));
+            if queued_input && agent["status"] == "blocked" {
+                state.pane(&pane).evaluating = None;
+                agent["status"] = json!("working");
+                agent["screen"] = json!("");
+                continue;
+            }
             let Some(prompt) = (if s(agent, "status") == "blocked" {
                 Prompt::parse(agent)
             } else {
@@ -209,7 +376,7 @@ impl Gate {
             if p.review.as_ref().is_some_and(|id| id != &prompt.id) {
                 p.review = None
             }
-            let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.veto;
+            let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
             let matched_ask = !prompt.command.is_empty()
                 && p.decisions
                     .iter()
@@ -261,16 +428,25 @@ impl Gate {
             }
         }
     }
-    async fn dispatch(&self, frame: Value, prompt: Prompt, epoch: u64) {
+    async fn dispatch(&self, frame: Value, mut prompt: Prompt, epoch: u64) {
+        let intent = self.state.lock().await.config["mode"] == "intent";
+        let recovered = prompt.recover(&frame, intent).await;
+        if let Some(path) = &recovered {
+            prompt.tool = "write_file";
+            prompt.command = format!("create_file {}", path.display());
+            prompt.clipped = false;
+        }
         let pane = s(&frame, "pane");
-        let req = json!({"pane":pane,"session":frame["session"],"profile":frame["profile"],"harness":frame["kind"],"tool":prompt.tool,"cwd":frame["cwd"],"command":prompt.command,"hasOneTimeYes":prompt.once,"truncated":prompt.clipped,"options":["Yes","No"]});
+        let req = json!({"pane":pane,"session":frame["session"],"profile":frame["profile"],"harness":frame["kind"],"tool":prompt.tool,"reason":prompt.reason,"cwd":frame["cwd"],"command":prompt.command,"hasOneTimeYes":prompt.once,"truncated":prompt.clipped,"options":["Yes","No"]});
         let result = self
             .evaluate(&req, false, true)
             .await
             .unwrap_or_else(|_| ask("evaluation failed"));
+        let reject = result["decision"] == "deny" && !prompt.reject.is_empty();
+        let key = if reject { prompt.reject.as_str() } else { "1" };
         let action = if prompt.once
             && !prompt.clipped
-            && s(&result, "decision") == "allow"
+            && (s(&result, "decision") == "allow" || reject)
             && s(&frame, "blockKind") == "permission"
             && !pane.contains('/')
         {
@@ -288,11 +464,25 @@ impl Gate {
                     && v["status"]["kind"] == "permission"
                     && number(&v["status_ms"]).map(|n| n % 1_000_000_000) == number(&frame["seq"])
             }) && screen.is_ok_and(|v| v["text"] == frame["screen"])
+                && match recovered.as_ref() {
+                    Some(path) => {
+                        new_file(
+                            s(&frame, "cwd"),
+                            prompt.create.as_deref().unwrap_or_default(),
+                        )
+                        .await
+                        .as_ref()
+                            == Some(path)
+                    }
+                    None => true,
+                }
         } else {
             false
         };
         let mut state = self.state.lock().await;
-        let enabled = s(&state.config, "mode") != "off" && !yes(&state.config["shadow"]);
+        let enabled = (recovered.is_none() || state.config["mode"] == "intent")
+            && s(&state.config, "mode") != "off"
+            && !yes(&state.config["shadow"]);
         let p = state.pane(pane);
         if p.epoch != epoch || p.evaluating.as_ref() != Some(&prompt.id) {
             return;
@@ -310,7 +500,11 @@ impl Gate {
             first: true,
             sent: p.sent.as_ref().is_some_and(|(id, _)| *id == prompt.id),
         });
-        if !delivery.press || p.veto || !enabled {
+        if !delivery.press
+            || p.guard.vetoed()
+            || !enabled
+            || (reject && !p.guard.reject(&prompt.command, true))
+        {
             if enabled && result["verdict"] == "ask" && result["jevMs"].is_number() {
                 p.audited = Some(prompt.id.clone());
             }
@@ -322,12 +516,25 @@ impl Gate {
         if rpc(
             &self.core,
             "terminal.keys",
-            json!({"terminal":pane,"keys":["1"]}),
+            json!({"terminal":pane,"keys":[key]}),
         )
         .await
         .is_err()
         {
-            self.state.lock().await.pane(pane).review = Some(prompt.id)
+            let mut state = self.state.lock().await;
+            let p = state.pane(pane);
+            if p.epoch == epoch {
+                if reject && p.steer.is_none() {
+                    p.guard.finish_steer();
+                }
+                p.review = Some(prompt.id)
+            }
+        } else if reject {
+            let mut state = self.state.lock().await;
+            let p = state.pane(pane);
+            if p.epoch == epoch && p.guard.state().pending && !p.guard.vetoed() {
+                p.steer = Some((s(&frame, "session").to_owned(), now()))
+            }
         }
     }
 }
@@ -361,6 +568,27 @@ mod tests {
         let mut agents = vec![remote];
         gate.poll(&mut agents).await;
         assert_eq!(agents[0]["status"], "blocked");
+    }
+    #[tokio::test]
+    async fn clipped_creation_requires_an_absent_local_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut a = menu();
+        a["cwd"] = json!(root);
+        a["screen"] = json!("… 30 more lines\nDo you want to create main.rs?\n❯ 1. Yes\n  2. No");
+        let p = Prompt::parse(&a).unwrap();
+        assert!(p.once && p.clipped);
+        assert_eq!(p.recover(&a, true).await, Some(root.join("main.rs")));
+        assert_eq!(p.recover(&a, false).await, None);
+        a["pane"] = json!("peer/t1");
+        assert_eq!(p.recover(&a, true).await, None);
+        a["pane"] = json!("t1");
+        std::os::unix::fs::symlink("absent", root.join("main.rs")).unwrap();
+        assert_eq!(p.recover(&a, true).await, None);
+        std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
+        for f in [".config", "../bad", "/tmp/file.rs", "link/escape", "foo…rs"] {
+            assert_eq!(new_file(root.to_str().unwrap(), f).await, None);
+        }
     }
     #[test]
     fn clipped_is_manual() {
@@ -426,17 +654,29 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
     }
     let rows = &lines[lines.len().saturating_sub(24)..];
     let tail = rows.join("\n").to_ascii_lowercase();
-    if [
-        "send or clear your message",
-        "ctrl+s to stash",
-        "more lines",
-        "ctrl+o to expand",
-        "allow all for every session",
-        "always allow  reject",
-        "approval required:",
-    ]
-    .iter()
-    .any(|k| tail.contains(k))
+    // Omission markers in an edit preview do not hide the menu itself.
+    let menu_start = rows
+        .iter()
+        .rposition(|l| {
+            edit_heading(l).is_some()
+                || matches!(
+                    *l,
+                    "Allow creation of this file?" | "Accept this file edit?"
+                )
+        })
+        .unwrap_or_default();
+    let menu_text = rows[menu_start..].join("\n").to_ascii_lowercase();
+    if menu_text.contains("more lines")
+        || menu_text.contains("ctrl+o to expand")
+        || [
+            "send or clear your message",
+            "ctrl+s to stash",
+            "allow all for every session",
+            "always allow  reject",
+            "approval required:",
+        ]
+        .iter()
+        .any(|k| tail.contains(k))
     {
         return vec![];
     }

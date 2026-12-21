@@ -8,7 +8,7 @@ See [Reflex Link](reflex-link.md) for invitations, outbound-only paths, wire rec
 
 A paired route tries Reflex Link first. The local core passes its normal machine traffic to the bundled helper. The remote helper listens on an explicit UDP address and runs a fixed `hc connect` for one session. This works without a running SSH server once the route is paired and the remote core is installed. A peer with access to this session can run programs as the serving user. Pair only trusted devices.
 
-Both machines need Reflex Link. The Mac app builds it with Go 1.26 or later. On a Linux sandbox build it with `(cd link && CGO_ENABLED=0 go build -o "$HOME/.local/bin/reflex-link" .)` and use `reflex-link` wherever the examples say `reflex link`. Choose an address reachable directly from the client, such as a private network address. A provider that exposes only an SSH gateway needs an additional UDP route for this to work.
+Both machines need Reflex Link. The Mac app bundles the Rust binary. On a Linux sandbox run `scripts/build-tools.sh host link` and `install -m 755 build/reflex-link "$HOME/.local/bin/reflex-link"` and use `reflex-link` wherever the examples say `reflex link`. Choose an address reachable directly from the client, such as a private network address. A provider that exposes only an SSH gateway needs an additional UDP route for this to work.
 
 1. Run `reflex link init` on each machine. It prints a public certificate. Exchange and verify those strings through an independently trusted channel. Keep each machine's private `~/.reflex/link/identity.json` local.
 2. On the remote machine run `reflex link allow laptop CLIENT_CERT`, then `reflex link serve 192.0.2.10:47825`. Replace the address with the remote machine's actual interface address. Keep the listener under a supervisor as the intended user with hc on PATH.
@@ -17,17 +17,30 @@ Both machines need Reflex Link. The Mac app builds it with Go 1.26 or later. On 
 
 Pairing refuses to overwrite files. Stop the listener before removing a revoked peer's file from `allowed/`, then restart to reload trust. To replace an endpoint, move its file out of `routes/` and pair again. Certificates last three years. Rotate before expiration.
 
-The negotiated `reflex-hc/5`, `reflex-hc/4`, `reflex-hc/3`, `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. V5 adds [per-lane graphics caching](reflex-link.md#v5-terminal-graphics). V4 and V5 can replace a lost connection while both helpers retain the attachment and all reliable stream positions agree. See [connection replacement](reflex-link.md#v4-connection-replacement). Older versions end the attachment on disconnect. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
+The negotiated `reflex-hc/6`, `reflex-hc/5`, `reflex-hc/4`, `reflex-hc/3`, `reflex-hc/2` or legacy `reflex-hc/1` protocol pins each peer certificate in addition to normal mutual TLS verification. The client sends a session name and waits up to 1.8 seconds for READY before committing. A probe stops there. Only a commit starts a child and consumes stdin. Unreachable routes and busy listeners can use the existing transport. Certificate errors and wrong sessions fail closed. V5 adds [per-lane graphics caching](reflex-link.md#v5-terminal-graphics). V4 and later can replace a lost connection while both helpers retain the attachment and all reliable stream positions agree. See [connection replacement](reflex-link.md#v4-connection-replacement). Older versions end the attachment on disconnect. A fresh connection can take the fallback path. Never replay commands whose delivery is uncertain.
 
 Channel zero and client input each retain their order on a bidirectional QUIC stream. Eight independent output streams carry complete hc frames by channel number. Each output frame waits for earlier RPCs. A new attach reply waits for older data and close on its assigned lane. The receiver writes whole frames to the core and preserves byte credit. Only recognized terminal DATA can use independent DEFLATE blocks. Files, control and input remain literal. Frames are limited to 16 MiB. Channels sharing a lane, the core pipes, bounded queues and shared network congestion can still impose backpressure. A full UDP outage pauses delivery until recovery or the 12-second idle timeout.
 
-Run `cd link && go test ./...` for loss and channel-reuse coverage. From the repository root run `python3 scripts/test-machine-link.py build/reflex-link` with hc installed for an isolated machine registration, real remote execution, rejected peer tests and an SSH tripwire.
+Run `cd link && cargo test --locked` for loss and channel-reuse coverage. From the repository root run `python3 scripts/test-machine-link.py build/reflex-link` with hc installed for an isolated machine registration, real remote execution, rejected peer tests and an SSH tripwire.
+
+## Upgrade an existing route
+
+Run these commands on the machine that owns the registrations, using names from `hc machine ls`. The first command previews the proposed registrations without contacting peers or writing backups. The second reconnects each named machine, so choose a time when a brief disconnection is safe.
+
+```sh
+reflex machine migrate-routes mini sandbox
+reflex machine migrate-routes --apply mini sandbox
+```
+
+The command accepts connected SSH aliases, direct Instabox and Boat routes, and those same routes using a recognized Reflex wrapper, including the older Python launcher or a previous app path. It skips current registrations and refuses custom commands and multi-hop relays. A checkout needs `scripts/build-tools.sh host streaming` first.
+
+With `--apply`, Reflex tests each new route in an isolated hc session, checking the peer ID and a short command. It saves the original registration in a private JSON file under `boat/route-backups` in the Reflex data folder and prints its path. It checks the registration again, preserves its session and temporary flag, then installs and verifies the native relay. If verification fails, Reflex attempts to restore the original route. A conflicting registration is left alone. Keep the backup for manual recovery if restoration fails. A failure stops the batch, leaving earlier verified machines upgraded.
 
 ## SSH fallback
 
 Compression is on by default when adding a compatible SSH alias in Settings → Machines or creating a new Instabox or Boat machine through Reflex. Existing registrations stay unchanged. Uncheck **Prefer Reflex Link with SSH fallback** or use `REFLEX_STREAM=raw reflex machine new` for a direct connection. Use an SSH config alias for nonstandard ports or IPv6 addresses.
 
-The saved route falls back to the original transport if the app helper is missing or local Python 3 with zlib is unavailable. A small remote encoder travels in the command. It executes the requested shell command once, passes stdin and stderr through unchanged and leaves no installed files. A remote without Python 3 or zlib returns `RS2R` followed by the original bytes. A broken stream fails closed without trying the remote command again.
+The saved route falls back to the original transport if the app helper is missing. A shell bootstrap invokes the installed Rust encoder, executes the requested shell command once and passes stdin and stderr through unchanged. A remote without reflex-helper returns `RS2R` followed by the original bytes. A broken stream fails closed without trying the remote command again.
 
 The local decoder ships its matching encoder over SSH for each connection. The encoder recognizes framed hc hello and terminal attach replies. All hc frames, including their channel numbers, lengths and byte credit, are restored in order. Control, files and unknown channels stay literal.
 
@@ -92,14 +105,14 @@ For negotiated kind 3, the daemon tracks the rows changed by each unacknowledged
 
 ## HTTP/3 terminal relay
 
-The relay is an opt-in browser transport for installations with a secure browser origin, a certificate trusted by that browser and a directly reachable UDP port. Without a relay, Auto uses WebSockets. The app bundles `scripts/reflex-quic.py`. Running it requires uv and Python 3.11 or newer. The script pins aioquic and websockets.
+The relay is an opt-in browser transport for installations with a secure browser origin, a certificate trusted by that browser and a directly reachable UDP port. Without a relay, Auto uses WebSockets. The app bundles the Rust relay. From a checkout run `scripts/build-tools.sh host streaming` first.
 
 1. Configure the daemon with `REFLEX_QUIC_URL=https://terminal.example.org:47824/paint`, substituting the relay hostname. The relay and browser UI may have different origins.
 2. Run the relay on the daemon host with `REFLEX_TOKEN` set to the same secret as the daemon in the service environment. Keep the token and TLS key out of command arguments and logs. Supply the exact browser origin, certificate chain and key. The default UDP bind address is loopback. Use an address reachable by the intended viewers.
 3. Run the relay under a service supervisor and restart it after certificate or token rotation. The daemon must accept the relay connection on loopback. A TCP-only reverse proxy cannot serve the UDP endpoint.
 
 ```sh
-uv run --script scripts/reflex-quic.py --bind 192.0.2.10 --port 47824 \
+scripts/reflex-stream --quic --bind 192.0.2.10 --port 47824 \
   --local-port 47823 --origin https://terminal.example.org \
   --cert /path/to/fullchain.pem --key /path/to/privkey.pem
 ```
@@ -154,7 +167,7 @@ Use a disposable pane on an iPhone over a trusted Reflex connection. In Safari, 
 Run the browser fixture with Cargo installed and Playwright Chromium installed. It launches a disposable loopback daemon fixture, generates an ephemeral certificate and pins it in the test browser only. It checks primary input and recovery without a browser WebSocket, a real HTTP/3 datagram, a large stream, a deliberately discarded received datagram, relay termination and a reconnect with UDP unavailable.
 
 ```sh
-uv run --with playwright --with aioquic==1.3.0 --with websockets==15.0.1 python scripts/test-quic-link.py
+uv run --with playwright python scripts/test-quic-link.py
 ```
 
 After a macOS release build, run `sh scripts/test-native-observer.sh`, `sh scripts/test-observer-paint.sh`, `sh scripts/test-size-ownership.sh` and `sh scripts/test-corelink.sh`. The native observer fixture exercises a real URLSession client and SwiftTerm against a synthetic PTY.

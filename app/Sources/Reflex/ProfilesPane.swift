@@ -173,7 +173,7 @@ final class ProfilesModel: ObservableObject {
     }
 
     /// The harnesses in the order Reflex shows them (most used first).
-    nonisolated static let harnesses = ["claude", "codex", "agy", "pi", "pi-fabric", "opencode", "amp", "grok"]
+    nonisolated static let harnesses = HarnessCapabilities.profiles
 
     /// Usage, read again when it is a few minutes old (the services are asked, not a file).
     func loadUsage(force: Bool = false) async {
@@ -196,8 +196,8 @@ final class ProfilesModel: ObservableObject {
     func load() async {
         Task { await loadUsage() }
         let fresh = await Blocking.run { Self.keysStatus() }
-        let script = Boat.script
-        let here = await Blocking.run { Self.run(script, ["profile", "ls"]) }
+        let helper = Boat.helper
+        let here = await Blocking.run { Self.run(helper, ["cli", "profile", "ls"]) }
         if here != nil || !places.contains(where: { $0.name.isEmpty }) {
             put(Self.place("", Host.current().localizedName ?? "This Mac", connected: true, ls: here), at: 0)
         }
@@ -298,9 +298,9 @@ final class ProfilesModel: ObservableObject {
         let spec = "\(harness)[\(name)]"
         Task {
             let ok: Bool
-            let script = Boat.script
+            let helper = Boat.helper
             if p.name.isEmpty {
-                ok = await Blocking.run { Self.run(script, ["profile", "default", spec]) != nil }
+                ok = await Blocking.run { Self.run(helper, ["cli", "profile", "default", spec]) != nil }
             } else {
                 ok = await Blocking.run {
                     // (A spec is letters, digits and . _ - : safe in single quotes.)
@@ -329,17 +329,12 @@ final class ProfilesModel: ObservableObject {
 
     nonisolated static func harnessOrder(_ h: String) -> Int { harnesses.firstIndex(of: h) ?? harnesses.count }
 
-    /// A program's output when it exits 0 (a shell script through /bin/sh).
+    /// A program's output when it exits 0.
     nonisolated static func run(_ path: String, _ args: [String]) -> String? {
         let p = Process()
-        if path.hasSuffix(".sh") {
-            p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = [path] + args
-        } else {
-            guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
-            p.executableURL = URL(fileURLWithPath: path)
-            p.arguments = args
-        }
+        guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
         p.environment = HerdrCore.environment()
         let out = Pipe()
         p.standardOutput = out
@@ -605,7 +600,7 @@ private struct LoginCard: View {
         let command = """
         #!/bin/zsh -il
         /bin/rm -f -- "$0"
-        exec /bin/sh \(quote(Boat.script)) profile relogin \(quote(login.profile))
+        exec \(quote(Boat.helper)) cli profile relogin \(quote(login.profile))
         """
         do {
             try command.write(to: file, atomically: true, encoding: .utf8)

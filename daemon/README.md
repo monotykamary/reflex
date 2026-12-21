@@ -30,14 +30,14 @@ TypeScript compiler.
 From the repository root after a release build, the macOS checks include
 
 ```sh
-REFLEX_TEST_BIN="$PWD/build/reflexd" python3 scripts/test-core-daemon.py
+REFLEX_TEST_HANDOFF=1 REFLEX_TEST_BIN="$PWD/build/reflexd" uv run --with websockets==15.0.1 python scripts/test-core-daemon.py
 bun scripts/test-media-stream.ts
 sh scripts/test-native-observer.sh
 ```
 
 The Core test uses an isolated socket, Pi home and project. It checks both
 automatic recovery and manual resume after the foreground process is lost.
-The native observer check requires a Swift release build.
+With REFLEX_TEST_HANDOFF it also uses a synthetic Mac window signal and real PTY to check native reclamation, automatic handoff and rejection of stale phone commands. The native observer check requires a Swift release build.
 
 Build the web assets before running the browser checks. These use the
 Rust adapter in `native/examples` with a synthetic terminal.
@@ -47,23 +47,35 @@ Rust adapter in `native/examples` with a synthetic terminal.
 (cd daemon && bun install --frozen-lockfile && bun test tests)
 uv run --with playwright python scripts/test-mobile-link.py
 uv run --with playwright python scripts/test-spinner-link.py
-uv run --with playwright --with aioquic==1.3.0 --with websockets==15.0.1 python scripts/test-quic-link.py
+scripts/build-tools.sh host streaming
+uv run --with playwright python scripts/test-quic-link.py
 ```
 
 Install the matching Playwright Chromium and WebKit browsers first.
 
-## Scope of the experiment
+## Migration boundaries
 
-- Active terminal owners use a lossless byte stream with compression and
-  batching. Passive views can use screen diffs. The old shared observer
-  pool and active grid optimization have no Rust equivalent yet.
-- Incomplete permission previews and Codex terminal prompts can require
-  manual review. Hook decisions and stale-answer checks run in Rust.
-- Remote hosts without Reflex still use transport helpers. The permission
-  bridge collects local context through Python, the feed relays socket
-  requests through Python, and desktop setup uses shell scripts. The CUA
-  driver and its worker remain separate programs.
-- The former Bun implementation and its internal test and benchmark
-  harnesses are available at revision `7907070`. The Rust tests cover
-  native behavior directly. Their passing count does not establish parity
-  with every old law, benchmark or device configuration.
+- Active owners have private input channels. Eligible alternate-screen redraws use a compact grid. Unknown sequences or a resize switch to ordered output. Passive viewers of the same pane and geometry share a read-only attachment while its exact replay prefix fits in 2 MiB. New viewers beyond that bound get a fresh attachment.
+- Permission decisions, Codex terminal prompts and transcript recovery run in Rust. Incomplete previews that cannot be reconstructed safely require manual review.
+- Swift and web clients consume full snapshots on a common WebSocket, with HTTP recovery. The feed revision invalidates the filtered view. Addressed posts and replies also trigger targeted agent delivery independently of open UI connections.
+- Rust helpers handle credentials, remote indexing, hook and feed traffic, supervised computer use and terminal transports. The external Cua Driver is a separate binary. The Rust CLI owns command dispatch, machine provisioning, profile setup and session transfers. Remote file operations, service startup and hardware probes use host commands. New routes execute the native streaming binary. Old saved routes can invoke the Python-compatible launcher, which forwards to the same binary.
+- Revision `7907070` contains the former Bun implementation and its benchmarks. Native proofs cover the modeled decisions. Integration tests cover real adapters and protocol boundaries. Neither establishes equivalence for every workload or deployment.
+
+### Where the old law groups are checked
+
+| Area from the TypeScript suite | Rust decisions and behavior checks |
+| --- | --- |
+| Machine lifecycle | `../helpers/src/cli/machine/` (power transitions and Link enrollment), `../helpers/src/cli/supervisor.rs` (native scheduling, idle, renewal, wake and recovery) |
+| Resume | `policies/src/lib.rs` (Ownership), `native/src/feed/delivery.rs`, disposable Core restart and resume fixture |
+| Undo and inbox | `native/src/state.rs` (Dispatch, Transition, Lifetime), deadline partitioning and stale-menu tests |
+| Routing | `native/src/routing.rs` (Select), live targets and uncertainty |
+| Permissions | `policies/src/lib.rs`, `native/src/gate/`, `native/tests/gate.rs`, hook installation and restart fixtures |
+| Feed | `native/src/feed.rs`, `native/src/feed/`, `native/tests/feed.rs`, including buried handoffs, retries and restart |
+| Size and terminal delivery | `native/src/terminal/{stream,grid,paint,observers}.rs`, `../link/src/paint.rs`, native observer and xterm replay fixtures |
+| Desktop | `native/src/desktop.rs` (DesktopPolicy), admission in `policies/src/lib.rs` and workflow bridge checks |
+
+The service runs the native state machines that the step proofs check. Each pending dispatch owns a one-shot clock. The pane gate tracks vetoes, duplicate rejections and turn boundaries. Feed receipts, queue bounds and the send budget live in `feed/push.rs`. The desktop lifecycle tracks launch, credentials, viewers, idle ticks, exits and crash backoff. The HTTP middleware checks authentication and cookie origin separately from the desktop upstream checks.
+
+For each interactive socket, `terminal/ownership.rs` models one phone and its competing native viewer. A changed Mac window signal or authoritative grid change can cause a handoff. Query replies and stale size events cannot take ownership. The wire generation belongs to the attachment, so a reconnect starts a new sequence. Clients that omit the generation remain compatible. The side-paint repair clock uses the first unacknowledged sequence and time even if more paints arrive. The active grid accepts only complete synchronized redraws, so it has no timer for partial escape sequences.
+
+These proofs cover the model inputs and transitions. The Core, browser and Link fixtures exercise observation and delivery across process boundaries.

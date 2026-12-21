@@ -1,3 +1,5 @@
+#[path = "../src/contracts.rs"]
+mod contracts;
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{redirect::Policy, Client};
@@ -176,6 +178,43 @@ async fn identity_grants_state_and_phone() -> Result<()> {
         serde_json::from_str::<Value>(first.to_text()?)?["undo"],
         30000
     );
+    let initial: contracts::StateInfo = serde_json::from_str(first.to_text()?)?;
+    assert_eq!(initial.version, Some(1));
+    let notice = post("note")
+        .json(&json!({"title":"streamed","body":"new state"}))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let frame = stream.next().await.unwrap()?;
+            let update: contracts::StateInfo = serde_json::from_str(frame.to_text()?)?;
+            if update.inbox.iter().any(|i| i.title == "streamed") {
+                break;
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    let (mut resumed, _) = connect_async(ws("state")).await?;
+    let current = timeout(Duration::from_secs(3), resumed.next())
+        .await?
+        .unwrap()?;
+    let snapshot: contracts::StateInfo = serde_json::from_str(current.to_text()?)?;
+    assert!(snapshot.inbox.iter().any(|i| i.title == "streamed"));
+    post("dismiss")
+        .json(&notice)
+        .send()
+        .await?
+        .error_for_status()?;
+    let timeline = get("/api/feed?scope=timeline")
+        .bearer_auth(secret)
+        .send()
+        .await?
+        .json::<contracts::FeedSnapshotResponse>()
+        .await?;
+    assert!(timeline.ok);
     let (mut viewer, _) = connect_async(ws("phone/viewer")).await?;
     viewer.send(Message::Text("qr".into())).await?;
     let invite = timeout(Duration::from_secs(3), viewer.next())

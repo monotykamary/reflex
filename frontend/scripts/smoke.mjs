@@ -44,6 +44,8 @@ try {
   const first = {...post('first'), at: 2},
     second = {...post('second', 'audio'), at: 1},
     third = post('third')
+  let snapshot = Promise.withResolvers()
+  const preview = Promise.withResolvers()
   let posts = []
   let history = []
   let overflow
@@ -129,7 +131,8 @@ try {
         state.feed.rev++
         return route.fulfill({json: {ok: true}})
       }
-      if (path === '/api/feed')
+      if (path === '/api/feed') {
+        await snapshot.promise
         return route.fulfill({
           json: {
             ok: true,
@@ -141,6 +144,8 @@ try {
             open: 2,
           },
         })
+      }
+      if (path === '/api/media' && route.request().url().includes('slow.png')) await preview.promise
       if (path === '/api/media') return route.fulfill({status: 204})
       return route.fulfill({json: path === '/api/state' ? state : {ok: true, posts: [], machines: [], desktops: []}})
     }
@@ -212,6 +217,23 @@ try {
   await tab('feed').click()
   await page.locator('#feedTrack').waitFor()
   assert.equal(await page.locator('[data-feed-subtab]').count(), 0)
+  // Gate metadata and the first image independently, including a warm reopen.
+  await page.locator('.reel-placeholder').waitFor()
+  assert.ok(await page.locator('[data-feed-back]').isVisible())
+  posts = [{...post('slow'), media: [{kind: 'image', path: '/slow.png'}]}, second]
+  const requested = page.waitForRequest(r => r.url().includes('slow.png'))
+  snapshot.resolve()
+  await requested
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/2')
+  await page.locator('[data-feed-back]').click()
+  snapshot = Promise.withResolvers()
+  await tab('feed').click()
+  await page.locator('[data-reel-id="slow"]').waitFor()
+  assert.ok(await page.locator('[data-toggle-hud]').isVisible())
+  assert.equal(await page.locator('.reel-placeholder').count(), 0)
+  preview.resolve()
+  posts = []
+  snapshot.resolve()
   async function checkEmptyFeed(title) {
     await page.getByText(title, {exact: true}).waitFor()
     const [header, heading, detail] = await Promise.all([
@@ -350,8 +372,9 @@ try {
     const swipe = (type, y) => touch.send('Input.dispatchTouchEvent', {
       type, touchPoints: y ? [{x: Math.round(box.x + 40), y: Math.round(y)}] : [],
     })
-    await swipe('touchStart', box.y + box.height - 10)
-    await swipe('touchMove', box.y + 10)
+    // Keep the gesture within the scrollable content, clear of the edge fades.
+    await swipe('touchStart', box.y + box.height * 0.8)
+    await swipe('touchMove', box.y + box.height * 0.2)
     await swipe('touchEnd')
     await page.waitForFunction(() => document.querySelector('.reel-details').scrollTop > 0)
     assert.equal(await more.getAttribute('aria-expanded'), 'false')
@@ -395,7 +418,7 @@ try {
     el.scrollTop = el.scrollHeight
     return el.scrollTop > 0 && el.textContent.endsWith('End of report')
   }))
-  publish([post('read-test'), {...second, kind: 'question'}])
+  publish([post('read-test'), {...second, kind: 'question', needsAnswer: true}])
   await page.locator('[data-reel-id="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
   await page.waitForTimeout(400)
@@ -588,7 +611,7 @@ try {
   })
   assert.ok(railGap >= 10, 'action labels must clear a tall reply field')
   history = [second]
-  publish([{...first, kind: 'question', media: [...first.media, ...second.media]}])
+  publish([{...first, kind: 'question', needsAnswer: true, media: [...first.media, ...second.media]}])
   await page.locator('.reel-stories').waitFor()
   await checkInsets(18.5)
   await page.locator('#feedHeader').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
@@ -646,7 +669,10 @@ try {
   publish([third])
   await tab('feed').click()
   await active('third')
-  const question = {...third, kind: 'question', options: [{key: '1', label: 'Keep it'}],
+  // Playback can start from cache. Wait for the single-post snapshot before
+  // sending the next revision so this exercises an in-session insertion.
+  await page.locator('#feedTrack[aria-busy="false"] .reel:only-child').waitFor()
+  const question = {...third, kind: 'question', needsAnswer: true, options: [{key: '1', label: 'Keep it'}],
     media: [{kind: 'image', path: '/preview.png'}, ...third.media]}
   overflow = ['first']
   publish([post('newer'), question])

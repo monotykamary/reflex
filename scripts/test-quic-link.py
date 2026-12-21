@@ -1,6 +1,4 @@
 """Exercise browser WebTransport and the real relay against a disposable PTY fixture."""
-import asyncio
-import runpy
 import base64
 import hashlib
 import os
@@ -15,27 +13,6 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
 adapter = subprocess.check_output(['sh','scripts/terminal-adapter.sh'],cwd=root,text=True).strip()
-async def check_input():
-    cls = runpy.run_path(str(root/'scripts/reflex-quic.py'))['Paint']
-    lane = object.__new__(cls)
-    lane.available, lane.credit = asyncio.Event(), asyncio.Event()
-    lane.outstanding = 2
-    lane.pending = bytearray(bytes([255])*8 + (3).to_bytes(4,'big') + b'key')
-    lane.available.set()
-    seen = asyncio.Event()
-    class Socket:
-        async def send(self, message):
-            assert message == 'key'
-            seen.set()
-    task = asyncio.create_task(lane.input_loop(Socket()))
-    try:
-        await asyncio.wait_for(seen.wait(), 1)
-        assert not lane.pending and not lane.outstanding
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-asyncio.run(check_input())
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     key, cert = tmp + '/key', tmp + '/cert'
     subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1',
@@ -53,11 +30,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     try:
         url = fixture.stdout.readline().strip()
         assert url.startswith('http://127.0.0.1:'), url
-        relay = subprocess.Popen([sys.executable, str(root/'scripts/reflex-quic.py'),
+        relay = subprocess.Popen([str(root/'scripts/reflex-stream'), '--quic',
             '--cert',cert,'--key',key,'--port',str(port),'--origin',url,
             '--local-port',url.rstrip('/').split(':')[-1]],env=env,stdout=subprocess.PIPE,text=True)
         assert 'ready' in relay.stdout.readline()
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(channel=os.environ.get("REFLEX_TEST_CHANNEL"))
         page = browser.new_page()
         page.on('pageerror', lambda e: print(e,flush=True))
         page.on('console', lambda m: print(m.text[:180],flush=True))

@@ -1,0 +1,33 @@
+[package]
+name = "reflex-link"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+crc32fast = "1"
+flate2 = "1"
+futures-util = "0.3"
+quinn = { version = "0.11", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+regex = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring","std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = "0.3"
+tokio = { version = "1", features = ["full"] }
+vt100 = "0.16"
+x509-parser = "0.18"
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+
+[dev-dependencies]
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.72.2" }
+
+[profile.release]
+strip = true
+lto = "thin"

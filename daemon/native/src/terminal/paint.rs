@@ -21,7 +21,31 @@ gdp_fun! {
 }
 // Let a primary interaction supersede a stalled side patch. The timer is
 // only a last resort for a client that sends no other traffic.
-pub(crate) const REPAIR_TIMEOUT: Duration = Duration::from_millis(2200);
+gdp_wired_macros::gdp_rule! {
+    pub rule Repair {
+        inputs { start: Bool, serial: Nat, now: Nat }
+        state { pending: Nat = 0, since: Nat = 0 }
+        flags { arm = start && serial > 0 && pending == 0; }
+        step {
+            pending = if !start { 0 } else if arm { serial } else { pending };
+            since = if !start { 0 } else if arm { now } else { since };
+        }
+        law inactive("idle clock has no start"){ (pending == 0) => (since == 0) }
+        step_law first("first paint records its time and sequence"){
+            when { flag::arm } then { after.pending == serial && after.since == now }
+        }
+        step_law repeat("new paints never extend an outstanding repair deadline"){
+            when { start && pending > 0 } then { after.pending == before.pending && after.since == before.since }
+        }
+        step_law release("completion clears the clock"){ when { !start } then { after.pending == 0 && after.since == 0 } }
+    }
+}
+#[test]
+fn redraw_deadlines() {
+    let v = gdp_wired::prove_steps(&Repair::machine(), &Repair::laws(), &Repair::step_laws());
+    assert!(v.proven && v.checked && v.assumes.is_empty(), "{v:?}");
+}
+const REPAIR_TIMEOUT: Duration = Duration::from_millis(2200);
 type Offers = HashMap<String, oneshot::Sender<WebSocket>>;
 static OFFERS: LazyLock<Mutex<Offers>> = LazyLock::new(Default::default);
 pub(crate) async fn bind(ws: WebSocket) -> Result<()> {
@@ -121,7 +145,8 @@ pub(crate) struct Screen {
     base: u32,
     invitation: Option<oneshot::Receiver<WebSocket>>,
     socket: Option<WebSocket>,
-    waiting: Option<u32>,
+    repair: Repair,
+    epoch: tokio::time::Instant,
     offered: bool,
     priority_until: Instant,
 }
@@ -137,7 +162,8 @@ impl Screen {
             base: 0,
             invitation: None,
             socket: None,
-            waiting: None,
+            repair: Repair::new(RepairParams {}).expect("no parameters"),
+            epoch: tokio::time::Instant::now(),
             offered: false,
             priority_until: Instant::now(),
         }
@@ -182,9 +208,22 @@ impl Screen {
     pub(crate) fn interact(&mut self) {
         self.priority_until = Instant::now() + Duration::from_millis(300)
     }
+    fn set_pending(&mut self, id: u32) {
+        self.repair
+            .step(RepairInput {
+                start: id != 0,
+                serial: id.into(),
+                now: self.epoch.elapsed().as_micros() as u64,
+            })
+            .expect("bounded repair clock");
+    }
+    pub(crate) fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.needs_repair()
+            .then(|| self.epoch + Duration::from_micros(self.repair.state().since) + REPAIR_TIMEOUT)
+    }
     pub(crate) fn ack(&mut self, id: u32) {
-        if self.waiting == Some(id) {
-            self.waiting = None;
+        if id != 0 && self.repair.state().pending == u64::from(id) {
+            self.set_pending(0);
             self.prior = None;
         }
     }
@@ -192,7 +231,7 @@ impl Screen {
         self.parser.process(bytes)
     }
     pub(crate) fn hint(&mut self) -> Option<Value> {
-        if self.waiting.is_some() {
+        if self.needs_repair() {
             return None;
         }
         self.last_motion
@@ -200,7 +239,7 @@ impl Screen {
             .map(|glyphs| json!({"type":"motion","base":self.base,"glyphs":glyphs,"ms":100}))
     }
     pub(crate) fn needs_repair(&self) -> bool {
-        self.waiting.is_some()
+        self.repair.state().pending != 0
     }
     pub(crate) async fn push(
         &mut self,
@@ -223,7 +262,7 @@ impl Screen {
                     packet.extend(recovery(screen, prior, sent));
                     self.previous = Some(screen.clone());
                     self.prior = None;
-                    self.waiting = None;
+                    self.set_pending(0);
                     self.base = id;
                     ws.send(Message::Binary(packet.into())).await?;
                     return Ok(());
@@ -271,7 +310,7 @@ impl Screen {
         let rights = Delivery::run(&DeliveryInput {
             bound: self.socket.is_some(),
             patch: packet[0] == 2,
-            pending: self.waiting.is_some(),
+            pending: self.needs_repair(),
             priority: Instant::now() < self.priority_until,
         });
         if rights.side {
@@ -285,12 +324,12 @@ impl Screen {
                 Ok(Ok(()))
             ) {
                 self.prior = before;
-                self.waiting = Some(id);
+                self.set_pending(id);
                 return Ok(());
             }
             self.socket = None;
         }
-        self.waiting = None;
+        self.set_pending(0);
         timeout(
             Duration::from_secs(10),
             ws.send(Message::Binary(packet.into())),

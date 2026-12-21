@@ -105,7 +105,7 @@ sha256(dir)>`), Codex `CODEX_HOME`, pi / pi-fabric `PI_CODING_AGENT_DIR`, agy on
 
 Claude, Codex and pi refresh tokens work once: the refresh replaces them. Copying one login to several
 machines therefore logs them out: the first to refresh invalidates everyone else's copy. Today's
-`creds()` in `scripts/reflex.sh` does exactly this for `.codex/auth.json` and pi's `auth.json`.
+The Rust CLI in `helpers/src/cli/transfer/creds.rs` does exactly this for `.codex/auth.json` and pi's `auth.json`.
 
 Instead, for each profile one machine is the **holder**, the only one that ever refreshes. It refreshes
 early and pushes the result to every other machine. Rules:
@@ -143,10 +143,10 @@ more to spare. The holder pushes straight after each refresh.
 
 ### Built: `reflex-keys` (keys/)
 
-A Bun program, shipped as `bun build --compile` binaries (`cd keys && bun run build`:
-`dist/reflex-keys-darwin-arm64`, `dist/reflex-keys-linux-x64`). Its records live in
-`~/.reflex/keys/`; the machine's identity is `~/.reflex/id` (`reflex id`); other machines are
-reached with `hc exec --on M -i` running `~/.local/bin/reflex-keys` there, payloads on stdin and
+Build the Rust CLI with `cargo build --locked --release --manifest-path keys/Cargo.toml`.
+The executable is `keys/target/release/reflex-keys`. Its records live in
+`~/.reflex/keys/`. The machine identity is in `~/.reflex/id` (`reflex id`). The CLI contacts
+other machines with `hc exec --on M -i` running `~/.local/bin/reflex-keys` there, payloads on stdin and
 stdout only.
 
     reflex-keys seed SPEC               this Mac, where SPEC is signed in, holds it (epoch 1)
@@ -156,19 +156,21 @@ stdout only.
     reflex-keys hold SPEC --on M --force    the holder gone for good: M, signed in again, takes over
     reflex-keys status [--json]         holder, epoch, generation, expiry, login end, who's current
 
-The protocol is `keys/laws/protocol.ts`, a gdp-wired rule over any number of machines. Its laws
-are proven and kernel-checked with no assumed invariant: at most one machine can refresh, at
-most one holds the lease, a non-holder never stores a usable refresh token, the holder has the
-newest generation, a receiver's generation and epoch never decrease, and after a handover the
-new holder has the newest generation. Five broken variants are refused by real runs:
-- a handover that doesn't stop the old holder;
-- a forced takeover;
-- no version check;
-- a push carrying the token;
-- a handover sending an older copy.
+The Rust decisions in `keys/src/lease.rs` use native gdp-wired. The network model in
+`keys/src/protocol.rs` covers any number of machines. The checked laws establish that
+at most one machine holds the lease, only that holder can refresh, and the holder has
+the newest generation. Receiver generations and epochs never decrease. The old holder
+stops before sending a handover, and the new holder receives the newest generation.
+A forced takeover starts a new lineage. A disconnected former holder may continue
+refreshing until it learns of the new epoch.
 
-`src/lease.ts` holds one machine's decisions. It is run beside the compiled rule on 12,000
-random steps, and every map cell must agree. `bun test` runs all of it.
+Run `cargo test --locked --manifest-path keys/Cargo.toml` for the proofs, store and CLI
+tests, and 12,000 simulated steps comparing the local decisions with the network model.
+On macOS, set `REFLEX_KEYS_KEYCHAIN_TESTS=1` to include temporary Keychains.
+For multi-machine and watch tests, build the debug executable with
+`cargo build --locked --manifest-path keys/Cargo.toml` and run
+`bun test keys/test/flow.test.ts keys/test/watch.test.ts`. Bun runs only the synthetic
+test harness. Set `REFLEX_KEYS_TEST_BIN` to test a different executable.
 
 Holder refresh triggers
 

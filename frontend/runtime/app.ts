@@ -85,9 +85,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   let authed = !!token
   let offline = false
-  let state = null
+  let state: import("../src/contracts.generated").StateInfo = null
   let stateWs = null
   let stateWsRetry = null
+  let stateReceived = 0
 
   async function api(path: string, body?: unknown) {
     const headers: Record<string, string> = {'content-type': 'application/json'}
@@ -189,7 +190,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let searchQuery = ''
 
   // Harness logo assets served from /logos/<kind>.png (exact match to macOS HarnessLogo)
-  const KNOWN_LOGOS = new Set(['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'amp', 'grok', 'opencode'])
+  const KNOWN_LOGOS = new Set(harnessCapabilities.profiles)
   const LOGO_FILES = {'pi-fabric': 'pi'}
   const MONO_LOGOS = new Set(['grok', 'opencode'])
   function baseHarness(kind) {
@@ -320,7 +321,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   // Feed state
   const FEED_POS_KEY = 'reflex.feed.pos'
   let openingFeed = false
-  let feedData = null
+  let feedData: import("../src/contracts.generated").FeedSnapshotResponse = null
   let feedLoading = false
   let lastFeedRev = -1
   let feedDrafts = {}
@@ -437,7 +438,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let desktopListTimer = null
 
   // Main Reflex computer config (default harness/profile, signed-in choices, default machine)
-  const DEFAULT_HARNESS_CHOICES = ['claude', 'codex', 'agy', 'pi', 'pi-fabric', 'opencode', 'amp', 'grok']
+  const DEFAULT_HARNESS_CHOICES = harnessCapabilities.profiles
   let serverConfig = {
     decisionImages: false,
     harness: '',
@@ -842,7 +843,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     })
   }
 
-  function applyIncomingState(next) {
+  function applyIncomingState(next: import("../src/contracts.generated").StateInfo) {
     // A stale push can follow even a snapshot that omitted the pane.
     if (closingPanes.size && Array.isArray(next?.agents)) {
       const present = new Set(next.agents.map((a) => a.pane))
@@ -931,7 +932,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const ws = new WebSocket(`${proto}//${location.host}/ws/state${q}`)
     stateWs = ws
     ws.addEventListener('open', () => {
-      offline = false
+      stateReceived = Date.now()
     })
     ws.addEventListener('message', (ev) => {
       if (typeof ev.data !== 'string') return
@@ -939,6 +940,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'pong') return
         if (ws === stateWs && Array.isArray(msg.agents)) {
+          if (msg.version != null && msg.version !== 1) { ws.close(); return }
+          stateReceived = Date.now()
           stateRevision++
           state = applyIncomingState(msg)
           offline = false
@@ -1069,6 +1072,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           const loaded = new Map(feedData.posts.map(p => [p.id, p]))
           for (const id of res.overflow) if (loaded.has(id)) res.posts.push(loaded.get(id))
         }
+        // Replace a cached first page with the latest ordering, but respect
+        // navigation and replies made while the opening request was pending.
+        if (openingFeed && activeTab === 'feed' && renderedReels.keys().next().value === feedActiveReelId &&
+            !feedRepliesOpen.size && !document.activeElement?.closest('[data-feed-reply-form]')) {
+          readingOrder.reset()
+          feedActiveReelId = ''
+        }
         feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
@@ -1081,7 +1091,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function needsFeedAnswer(post) {
-    return post.status === 'open' && (post.options?.length || ['decision', 'question', 'blocker'].includes(post.kind))
+    return post.needsAnswer === true
   }
 
   function findFeedPostById(postId) {
@@ -1153,7 +1163,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
-  const RESUMABLE_FEED_HARNESSES = new Set(['claude', 'agy', 'pi', 'pi-fabric', 'codex', 'opencode', 'amp', 'grok'])
+  const RESUMABLE_FEED_HARNESSES = new Set(harnessCapabilities.feedResume)
 
   function sameSessionId(a, b) {
     if (!a || !b) return false
@@ -1238,7 +1248,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (choiceKey && (post.status !== 'open' || !post.options?.some(o => o.key === choiceKey))) return
     const activeSlide = !choiceKey && visuals.length > 0 ? visuals[slideIdx] : null
     const mediaPath = activeSlide?.path
-    const mediaDisplayPath = activeSlide && (activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path))
+    const mediaDisplayPath = activeSlide && (activeSlide.displayPath || leaf(activeSlide.path))
     const mediaIndex = activeSlide ? slideIdx + 1 : undefined
     const mediaCount = activeSlide ? visuals.length : undefined
     const shouldResolve = Boolean(choiceKey) || (needsFeedAnswer(post) && !post.options?.length &&
@@ -2915,7 +2925,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       : ''
 
     const activeLabel = activeSlide
-      ? activeSlide.displayPath || activeSlide.label || leaf(activeSlide.path) || activeSlide.path
+      ? activeSlide.displayPath || leaf(activeSlide.path) || activeSlide.path
       : ''
     const activeKindIcon =
       activeSlide?.kind === 'video'
@@ -2982,7 +2992,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       : ''
     const placeholder = storyPlaceholderForSlide(authorName, activeSlide, savedIdx, visuals.length)
     const sheetPlaceholder = activeSlide
-      ? `Add a comment on ${visuals.length > 1 ? `${savedIdx + 1}/${visuals.length} · ` : ''}${leaf(activeSlide.displayPath || activeSlide.label || activeSlide.path)}…`
+      ? `Add a comment on ${visuals.length > 1 ? `${savedIdx + 1}/${visuals.length} · ` : ''}${leaf(activeSlide.displayPath || activeSlide.path)}…`
       : `Add a comment for ${authorName}…`
     const ms = draftTimes.get(dKey)?.ms
     const stamp = `<span class="reel-draft-time" data-draft-time${ms == null ? ' hidden' : ''}>${ms == null ? '' : fmtMediaTime(ms / 1000)}</span>`
@@ -3188,10 +3198,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function buildFeedItems() {
-    const entries = (feedData?.posts ?? []).map(post => ({type: 'post', id: post.id, post}))
+    const entries = (feedData?.posts ?? []).map(post => ({type: 'post' as const, id: post.id, post}))
     const posts = entries.filter(item => item.post.priority)
     const prompts = (state?.inbox || []).filter(asks).map(item => ({
-      type: 'live', id: `live_${item.id}`, item,
+      type: 'live' as const, id: `live_${item.id}`, item,
     }))
     const unseen = [...prompts, ...posts]
     return readingOrder.reconcile(entries.filter(item => !item.post.priority), unseen, feedActiveReelId, feedData?.overflow)
@@ -3704,7 +3714,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const slideObj = visuals[clamped] || {path: active?.dataset?.slidePath || label, displayPath: label}
       const inSheet = Boolean(draftInp.closest?.('.reel-comments-sheet'))
       draftInp.placeholder = inSheet
-        ? `Add a comment on ${slides.length > 1 ? `${clamped + 1}/${slides.length} · ` : ''}${leaf(slideObj.displayPath || slideObj.label || slideObj.path)}…`
+        ? `Add a comment on ${slides.length > 1 ? `${clamped + 1}/${slides.length} · ` : ''}${leaf(slideObj.displayPath || slideObj.path)}…`
         : storyPlaceholderForSlide(authorName, slideObj, clamped, slides.length)
       if (slideChanged || document.activeElement !== draftInp) {
         draftInp.value = feedDrafts[feedDraftKey(postId, clamped)] ?? ''
@@ -4232,7 +4242,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       feedRenderDeferredAfterFs = true
       return
     }
-    const items = openingFeed ? [] : buildFeedItems()
+    const items = buildFeedItems()
     const focused = document.activeElement?.closest<HTMLElement>('[data-feed-reply-form]')?.dataset.feedReplyForm || ''
     const reels = items.map((entry) =>
       entry.type === 'live' ? liveSnapshot(entry.item, state) : postSnapshot(entry.post, force, focused),
@@ -6575,6 +6585,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     // Gentle fallback poll when WS is down
     setInterval(() => {
+      if (stateWs?.readyState === WebSocket.OPEN && Date.now() - stateReceived > 12000) stateWs.close()
       if (authed && (!stateWs || stateWs.readyState !== WebSocket.OPEN)) {
         void refreshState()
       }

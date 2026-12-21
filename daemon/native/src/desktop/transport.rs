@@ -46,7 +46,7 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
             .start(&app, id, None, matches!(path.as_str(), "/" | "/index.html"))
             .await?
     };
-    let (_, allowed, can_cam) = up.policy();
+    let (allowed, can_cam) = up.policy();
     if !allowed || cam && !can_cam {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -98,7 +98,7 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
     }
     let mut request = CLIENT
         .request(parts.method.clone(), url)
-        .bearer_auth(&up.secret);
+        .bearer_auth(up.life.credential().context("Desktop stopped")?);
     for name in [
         "content-type",
         "accept",
@@ -154,8 +154,7 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
 struct Viewer(Arc<Upstream>);
 impl Drop for Viewer {
     fn drop(&mut self) {
-        self.0.touch();
-        self.0.viewers.fetch_sub(1, Ordering::Relaxed);
+        self.0.life.event(Event::Leave);
     }
 }
 async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
@@ -163,13 +162,22 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         .url(if cam { "/cam" } else { "/ws" })
         .replacen("http:", "ws:", 1)
         .into_client_request()?;
-    req.headers_mut()
-        .insert("authorization", format!("Bearer {}", up.secret).parse()?);
+    req.headers_mut().insert(
+        "authorization",
+        format!(
+            "Bearer {}",
+            up.life.credential().context("Desktop stopped")?
+        )
+        .parse()?,
+    );
     let (mut server, _) = timeout(Duration::from_secs(8), connect_async(req)).await??;
     let _view = if cam {
         None
     } else {
-        up.viewers.fetch_add(1, Ordering::Relaxed);
+        ensure!(
+            up.life.event(Event::Join) == Phase::Running,
+            "Desktop stopped"
+        );
         Some(Viewer(up.clone()))
     };
     let mut timer = tokio::time::interval(Duration::from_millis(20));

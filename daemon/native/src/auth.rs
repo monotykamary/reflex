@@ -126,6 +126,30 @@ pub fn relay(app: &App, h: &HeaderMap) -> bool {
         .as_ref()
         .is_some_and(|key| matches(header(h, "authorization"), &format!("Bearer {key}")))
 }
+gdp_wired_macros::gdp_fun! {
+    pub fn Access {
+        inputs { direct: Bool, session: Bool, query: Bool, sensitive: Bool, phone: Bool, origin: Bool, same: Bool }
+        returns {
+            authenticated: bool = direct || session || query,
+            allow: bool = (direct || session || query)
+                && (direct || query || !sensitive || same)
+                && (!phone || (same && origin && !query))
+        }
+        law authenticated("protected routes require credentials"){ out.allow => out.authenticated }
+        law cookie("a cross-origin cookie cannot authorize a desktop, socket or mutation"){
+            (session && !direct && !query && sensitive && !same) => !out.allow
+        }
+        law phone("phone sockets require an explicit matching origin and no query credential"){
+            (phone && out.allow) => (same && origin && !query)
+        }
+        law local("direct credentials work on non-phone routes"){ (direct && !phone) => out.allow }
+    }
+}
+#[test]
+fn protected_routes() {
+    let v = gdp_wired::prove_decision(&Access::machine(), &Access::laws());
+    assert!(v.checked && v.proven && v.assumes.is_empty(), "{v:?}");
+}
 pub async fn check(State(app): State<Shared>, req: Request, next: Next) -> Response {
     let h = req.headers();
     let path = req.uri().path();
@@ -190,15 +214,19 @@ pub async fn check(State(app): State<Shared>, req: Request, next: Next) -> Respo
         }
     }
     if (api || ws || desktop) && !matches!(path, "/api/health" | "/api/pair") {
-        if !(direct || session || query) {
+        let access = Access::run(&AccessInput {
+            direct,
+            session,
+            query,
+            sensitive: ws || desktop || !matches!(*req.method(), Method::GET | Method::HEAD),
+            phone: path.starts_with("/ws/phone/"),
+            origin: h.contains_key("origin"),
+            same: same_origin(h),
+        });
+        if !access.authenticated {
             return error(StatusCode::UNAUTHORIZED, "bad token");
         }
-        if ((!direct && !query)
-            && (ws || desktop || !matches!(*req.method(), Method::GET | Method::HEAD))
-            && !same_origin(h))
-            || (path.starts_with("/ws/phone/")
-                && (!same_origin(h) || !h.contains_key("origin") || query))
-        {
+        if !access.allow {
             return error(StatusCode::FORBIDDEN, "cross-origin request refused");
         }
     }

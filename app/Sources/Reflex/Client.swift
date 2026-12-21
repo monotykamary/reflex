@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// A thin client for reflexd's JSON API, plus the polled state the UI renders.
+// A thin client for reflexd's JSON API, plus the streamed state the UI renders.
 
 struct Client {
     var base: URL
@@ -34,6 +34,16 @@ struct Client {
     @discardableResult
     func post(_ path: String, _ body: [String: Any]) async -> Bool {
         (try? await URLSession.shared.data(for: request(path, body: body))) != nil
+    }
+
+    func stateSocket() -> URLSessionWebSocketTask {
+        var r = request("/ws/state")
+        var parts = URLComponents(url: r.url!, resolvingAgainstBaseURL: true)!
+        parts.scheme = base.scheme == "https" ? "wss" : "ws"
+        r.url = parts.url!
+        let socket = URLSession.shared.webSocketTask(with: r)
+        socket.maximumMessageSize = 8 << 20
+        return socket
     }
 
     func state() async throws -> StateInfo { try await get("/api/state", as: StateInfo.self) }
@@ -221,65 +231,9 @@ struct Client {
         await post("/api/gate/veto", ["pane": pane])
     }
 
-    struct ComputerUse: Decodable, Equatable {
-        var id: String
-        var controller: String
-        var existingProfile: Bool
-        var observe: Bool
-        var state: String
-        var tool: String
-        var busy: Bool
-    }
-
     func desktopControl(_ machine: String, id: String, action: String) async -> Bool {
         let body = ["machine": machine, "id": id, "action": action]
         return (try? await post("/api/desktops/control", body, as: OkReply.self))?.ok ?? false
-    }
-
-    struct DesktopInfo: Decodable, Identifiable, Equatable {
-        var cua: ComputerUse?
-        var id: String
-        var name: String
-        var local: Bool
-        var online: Bool
-        var host: String?
-        var os: String?
-        var model: String?
-        var phase: String
-        var viewers: Int
-        var readOnly: Bool?
-        var relayAvailable: Bool?
-        var voxlInstalled: Bool?
-        var voxlVersion: String?
-        var errorCode: String?
-        var error: String?
-        var accessibilityWarning: Bool?
-        var micDevice: String?
-        var micMissingLoopback: Bool?
-        var url: String?
-        var directUrl: String?
-    }
-
-    struct DesktopsListResponse: Decodable {
-        var ok: Bool
-        var desktops: [DesktopInfo]?
-    }
-
-    struct DesktopLaunchResponse: Decodable {
-        var ok: Bool
-        var mode: String?
-        var machine: String?
-        var baseUrl: String?
-        var cleanUrl: String?
-        var url: String?
-        var error: String?
-    }
-
-    struct AuthGrantResponse: Decodable {
-        var ok: Bool
-        var grant: String?
-        var baseUrl: String?
-        var url: String?
     }
 
     struct VoxlStreamSettings: Codable, Equatable {
@@ -406,7 +360,7 @@ final class Store: ObservableObject {
 
     @Published private(set) var state = StateInfo.empty
     /// Latest server timestamp (ms) from reflexd, kept off `@Published` so
-    /// unchanged 600 ms polls don't trigger SwiftUI view rebuilds.
+    /// unchanged snapshots don't trigger SwiftUI view rebuilds.
     private(set) var serverNow: Int = 0
     @Published private(set) var connected = false
     /// When reflexd last answered (DaemonWatch restarts one that stops).
@@ -463,83 +417,127 @@ final class Store: ObservableObject {
     /// from a closed remote agent.
     private var probingMissing: Set<String> = []
 
+    private var streamTask: Task<Void, Never>?
+    private var socket: URLSessionWebSocketTask?
+    private var lastPush = Date.distantPast
+
     func start() {
         loop?.cancel()
+        streamTask?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let client = Client.local
+                let ws = client.stateSocket()
+                self.socket = ws
+                ws.resume()
+                do {
+                    while !Task.isCancelled {
+                        let message = try await ws.receive()
+                        guard self.socket === ws, client.base == Client.local.base else { break }
+                        let data: Data
+                        switch message {
+                        case .string(let raw): data = Data(raw.utf8)
+                        case .data(let bytes): data = bytes
+                        @unknown default: continue
+                        }
+                        let next = try JSONDecoder().decode(StateInfo.self, from: data)
+                        guard (next.version ?? 1) == 1 else { break }
+                        self.lastPush = Date()
+                        await self.apply(next, started: .now)
+                    }
+                } catch { /* HTTP covers reconnects and older daemons. */ }
+                ws.cancel(with: .goingAway, reason: nil)
+                if self.socket === ws {
+                    self.socket = nil
+                    self.lastPush = .distantPast
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refresh()
-                // Poll faster while an undo window is open so "sent" lands on time.
-                let busy = !(self?.state.pending.isEmpty ?? true)
-                try? await Task.sleep(for: .milliseconds(busy ? 250 : 600))
+                guard let self else { return }
+                if Date().timeIntervalSince(self.lastPush) > 9 {
+                    if self.lastPush != .distantPast { self.socket?.cancel(with: .goingAway, reason: nil) }
+                    await self.refresh()
+                }
+                try? await Task.sleep(for: .milliseconds(self.state.pending.isEmpty ? 600 : 250))
             }
         }
     }
 
     func refresh() async {
+        let started = ContinuousClock.now
         do {
-            let started = ContinuousClock.now
-            var next = try await Client.local.state()
-            guard started >= lastAppliedPoll else { return }
-            lastAppliedPoll = started
-            let now = Date()
-            // A missing row can precede a stale snapshot. Keep the full 15s
-            // grace period, counting only polls started after confirmation.
-            let rawPanes = Set(next.agents.map(\.pane))
-            for (pane, entry) in closing {
-                let expired = entry.confirmedAt.map { $0.duration(to: started) >= .seconds(15) } ?? false
-                if !entry.advance(expired ? .expired : rawPanes.contains(pane) ? .present : .absent) {
-                    closing[pane] = nil
-                    closingPanes.remove(pane)
-                }
-            }
-            if !closing.isEmpty {
-                for pane in closing.keys { missing.forget(pane) }
-                next.agents.removeAll { closing[$0.pane] != nil }
-                next.inbox.removeAll { closing[$0.pane] != nil && $0.kind != "route" }
-                next.pending.removeAll { p in p.action.pane.map { closing[$0] != nil } ?? false }
-            }
-            // Being cleared: gone at once, not back for a poll or two.
-            clearing.formIntersection(next.inbox.map(\.id))
-            next.inbox.removeAll { clearing.contains($0.id) }
-            // Optimistic answers stay visible until reflexd's real pending or
-            // cleared inbox reflects them.
-            let inboxIDs = Set(next.inbox.map(\.id))
-            let pendingItems = Set(next.pending.map(\.item))
-            for (id, entry) in answering {
-                let limit: TimeInterval = entry.waking ? 240 : 10
-                if !inboxIDs.contains(id) || pendingItems.contains(id) || now.timeIntervalSince(entry.at) > limit {
-                    answering[id] = nil
-                } else {
-                    next.pending.append(entry.pending)
-                }
-            }
-            holdMissing(&next)
-            observe(next)
-            serverNow = next.now
-            if !next.sameContent(as: state) {
-                state = next
-            }
-            let feedRev = next.feed?.rev ?? 0
-            if feedRev != lastFeedRev {
-                lastFeedRev = feedRev
-                feedRefresh.schedule()
-            }
-            reconcileStarting(with: next, now: now)
-            Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
-            lastOK = Date()
-            if Date().timeIntervalSince(stoppedAt) > 3 { await refreshStopped() }
-            if Settings.shared.gateMode != "off", Date().timeIntervalSince(gateSyncedAt) > 15 {
-                await syncGateConfig()
-            }
-            // `herdr`: whether your agents can be reached (herdr-core, or herdr).
-            // Without herdr-core installed, sessions start in herdr: keep it up.
-            if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
-            // Acknowledge passive notices for the focused session.
-            if let pane = watching() { seen(pane) }
-            if !connected { connected = true }
+            let next = try await Client.local.state()
+            await apply(next, started: started)
         } catch {
-            if connected { connected = false }
+            if started >= lastAppliedPoll && connected { connected = false }
         }
+    }
+
+    private func apply(_ snapshot: StateInfo, started: ContinuousClock.Instant) async {
+        guard started >= lastAppliedPoll else { return }
+        lastAppliedPoll = started
+        var next = snapshot
+        let now = Date()
+        // A missing row can precede a stale snapshot. Keep the full 15s
+        // grace period, counting only polls started after confirmation.
+        let rawPanes = Set(next.agents.map(\.pane))
+        for (pane, entry) in closing {
+            let expired = entry.confirmedAt.map { $0.duration(to: started) >= .seconds(15) } ?? false
+            if !entry.advance(expired ? .expired : rawPanes.contains(pane) ? .present : .absent) {
+                closing[pane] = nil
+                closingPanes.remove(pane)
+            }
+        }
+        if !closing.isEmpty {
+            for pane in closing.keys { missing.forget(pane) }
+            next.agents.removeAll { closing[$0.pane] != nil }
+            next.inbox.removeAll { closing[$0.pane] != nil && $0.kind != "route" }
+            next.pending.removeAll { p in p.action.pane.map { closing[$0] != nil } ?? false }
+        }
+        // Being cleared: gone at once, not back for a poll or two.
+        clearing.formIntersection(next.inbox.map(\.id))
+        next.inbox.removeAll { clearing.contains($0.id) }
+        // Optimistic answers stay visible until reflexd's real pending or
+        // cleared inbox reflects them.
+        let inboxIDs = Set(next.inbox.map(\.id))
+        let pendingItems = Set(next.pending.map(\.item))
+        for (id, entry) in answering {
+            let limit: TimeInterval = entry.waking ? 240 : 10
+            if !inboxIDs.contains(id) || pendingItems.contains(id) || now.timeIntervalSince(entry.at) > limit {
+                answering[id] = nil
+            } else {
+                next.pending.append(entry.pending)
+            }
+        }
+        holdMissing(&next)
+        observe(next)
+        serverNow = next.now
+        if !next.sameContent(as: state) {
+            state = next
+        }
+        let feedRev = next.feed?.rev ?? 0
+        if feedRev != lastFeedRev {
+            lastFeedRev = feedRev
+            feedRefresh.schedule()
+        }
+        reconcileStarting(with: next, now: now)
+        Asks.shared.forget(keeping: Set(next.inbox.filter { $0.kind == "ask" }.map(\.pane)))
+        lastOK = Date()
+        if Date().timeIntervalSince(stoppedAt) > 3 { await refreshStopped() }
+        if Settings.shared.gateMode != "off", Date().timeIntervalSince(gateSyncedAt) > 15 {
+            await syncGateConfig()
+        }
+        // `herdr`: whether your agents can be reached (herdr-core, or herdr).
+        // Without herdr-core installed, sessions start in herdr: keep it up.
+        if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
+        // Acknowledge passive notices for the focused session.
+        if let pane = watching() { seen(pane) }
+        if !connected { connected = true }
     }
 
     /// Register an optimistic starting session row until the real agent appears.
@@ -683,9 +681,7 @@ final class Store: ObservableObject {
     @Published private(set) var sendingFeedPostIds: Set<String> = []
     @Published var openingFeedPostIds: Set<String> = []
 
-    static let resumableFeedHarnesses: Set<String> = [
-        "claude", "agy", "pi", "pi-fabric", "codex", "opencode", "amp", "grok",
-    ]
+    static let resumableFeedHarnesses = Set(HarnessCapabilities.feedResume)
 
     static func sameSession(_ a: String, _ b: String) -> Bool {
         guard !a.isEmpty, !b.isEmpty else { return false }

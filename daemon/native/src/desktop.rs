@@ -6,7 +6,7 @@ use gdp_wired_macros::gdp_fun;
 use std::{
     process::Stdio,
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, Ordering},
         LazyLock,
     },
 };
@@ -16,6 +16,8 @@ use tokio::{
     sync::mpsc,
     time::timeout,
 };
+mod lifecycle;
+use lifecycle::{Event, Lifecycle, Phase};
 mod machines;
 mod mic;
 mod process;
@@ -28,17 +30,15 @@ const LOCAL: &str = "this-mac";
 
 gdp_fun! {
  pub fn DesktopPolicy {
- inputs { running: Bool, idle: Bool, viewed: Bool, readonly: Bool, secret: Bool, loopback: Bool, crashed: Bool }
+ inputs { running: Bool, readonly: Bool, secret: Bool, loopback: Bool }
  returns {
- reap: bool = running && idle && !viewed,
  proxy: bool = running && secret && loopback,
- camera: bool = running && secret && loopback && !readonly,
- launch: bool = !running && !crashed
+ camera: bool = running && secret && loopback && !readonly
  }
  law no_camera("read-only viewers cannot drive a camera") { readonly => !out.camera }
  law protected("every upstream requires a secret on loopback") { out.proxy => (loopback && secret) }
- law active("active viewers are never reaped") { viewed => !out.reap }
- law backoff("a crash loop cannot restart itself") { crashed => !out.launch }
+ law camera_access("camera requires an active protected desktop") { out.camera => out.proxy }
+ law live("retired generations cannot proxy") { out.proxy => running }
  }
 }
 #[derive(Default)]
@@ -52,19 +52,17 @@ pub struct Manager {
 struct Entry {
     proc: Option<Child>,
     up: Option<Arc<Upstream>>,
-    crashes: u8,
+    life: Arc<Lifecycle>,
     error: String,
     code: String,
     readonly: bool,
 }
 struct Upstream {
     port: u16,
-    secret: String,
     relay: bool,
     readonly: bool,
     machine: Value,
-    viewers: AtomicUsize,
-    last: AtomicU64,
+    life: Arc<Lifecycle>,
     diagnostics: Arc<Mutex<Value>>,
     mic: Mutex<Value>,
     mic_owner: AtomicU64,
@@ -90,48 +88,50 @@ impl Upstream {
             }
         )
     }
-    fn touch(&self) {
-        self.last.store(now(), Ordering::Relaxed)
-    }
-    fn viewers(&self) -> usize {
-        self.viewers.load(Ordering::Relaxed)
-    }
-    fn policy(&self) -> (bool, bool, bool) {
+    fn policy(&self) -> (bool, bool) {
+        let (running, secret, loopback) = self.life.access();
         let p = DesktopPolicy::run(&DesktopPolicyInput {
-            running: true,
-            idle: now().saturating_sub(self.last.load(Ordering::Relaxed)) >= 300_000,
-            viewed: self.viewers() > 0,
+            running,
             readonly: self.readonly,
-            loopback: self.port > 0,
-            secret: !self.secret.is_empty(),
-            crashed: false,
+            loopback,
+            secret,
         });
-        (p.reap, p.proxy, p.camera)
+        (p.proxy, p.camera)
     }
 }
 impl Entry {
     fn stop(&mut self) {
+        self.life.event(Event::Stop);
+        self.detach();
+    }
+    fn detach(&mut self) {
+        // Retire before releasing the child so a late viewer cannot subscribe
+        // to another launch or decrement its viewer count.
         if let Some(up) = self.up.take() {
+            self.life = Arc::new(self.life.retire());
             up.camera_owner.store(0, Ordering::Relaxed);
             up.mic_owner.store(0, Ordering::Relaxed);
         }
         self.proc.take();
     }
     fn poll(&mut self) {
-        if self
-            .proc
-            .as_mut()
-            .is_some_and(|p| !matches!(p.try_wait(), Ok(None)))
+        // Launch holds the entry lock through its health check. Finding a
+        // starting generation here means the request was cancelled.
+        if self.life.phase() == Phase::Starting
+            || self
+                .proc
+                .as_mut()
+                .is_some_and(|p| !matches!(p.try_wait(), Ok(None)))
         {
-            self.stop();
             self.failed("Desktop process exited".into());
-        } else if self.up.as_ref().is_some_and(|u| u.policy().0) {
-            self.stop()
+        } else if self.up.is_some() && self.life.poll() != Phase::Running {
+            self.detach()
         }
     }
     fn failed(&mut self, msg: String) {
-        self.crashes = self.crashes.saturating_add(1);
-        self.code = if self.crashes >= 4 {
+        let phase = self.life.event(Event::Exit);
+        self.detach();
+        self.code = if phase == Phase::Backoff {
             "backoff"
         } else if msg.contains("not installed") {
             "not_installed"
@@ -219,24 +219,15 @@ impl Manager {
         e.poll();
         if let Some(up) = &e.up {
             if mode.is_none_or(|ro| ro == up.readonly) {
-                up.touch();
+                up.life.event(Event::Touch);
                 return Ok(up.clone());
             }
             e.stop()
         }
         if reset {
-            e.crashes = 0
+            e.life.event(Event::Reset);
         }
-        let policy = DesktopPolicy::run(&DesktopPolicyInput {
-            running: false,
-            idle: false,
-            viewed: false,
-            readonly: false,
-            loopback: false,
-            secret: false,
-            crashed: e.crashes >= 4,
-        });
-        ensure!(policy.launch, "Desktop is in backoff");
+        ensure!(e.life.phase() == Phase::Stopped, "Desktop is in backoff");
         if let Some(ro) = mode {
             e.readonly = ro
         }
@@ -246,8 +237,17 @@ impl Manager {
             app.broker.writable(id).await
         }
         let settings = self.settings(app, None).await?;
-        match process::launch(&app.cfg, m, e.readonly, &settings["settings"]).await {
+        match process::launch(
+            &app.cfg,
+            m,
+            e.readonly,
+            &settings["settings"],
+            e.life.clone(),
+        )
+        .await
+        {
             Ok((proc, up)) => {
+                e.life.event(Event::Healthy);
                 e.proc = Some(proc);
                 e.up = Some(up.clone());
                 e.error.clear();
@@ -290,12 +290,12 @@ impl Manager {
                     code = e.code.clone();
                     if let Some(up) = &e.up {
                         phase = "running";
-                        viewers = up.viewers();
+                        viewers = up.life.viewers();
                         diag = up.diagnostics.lock().await.clone();
                         if id != LOCAL {
                             relay = Some(up.relay)
                         }
-                    } else if e.crashes >= 4 {
+                    } else if e.life.phase() == Phase::Backoff {
                         phase = "backoff"
                     }
                 } else {
@@ -355,7 +355,7 @@ impl Manager {
                 };
                 let v: Value = CLIENT
                     .get(up.stats())
-                    .bearer_auth(&up.secret)
+                    .bearer_auth(up.life.credential().context("Desktop stopped")?)
                     .timeout(Duration::from_secs(2))
                     .send()
                     .await?
@@ -427,7 +427,7 @@ impl Manager {
 mod tests {
     use super::*;
     #[test]
-    fn lifecycle_proof() {
+    fn upstream_proof() {
         let result = gdp_wired::prove_decision(&DesktopPolicy::machine(), &DesktopPolicy::laws());
         assert!(result.proven && result.checked)
     }

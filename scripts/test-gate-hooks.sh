@@ -74,6 +74,9 @@ python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"
 
 sh scripts/reflex-gate.sh install >/dev/null
 sh scripts/reflex-gate.sh install >/dev/null # idempotent
+sh scripts/reflex-gate.sh install amp >/dev/null
+[ -x "$HOME/.local/lib/reflex/amp/reflex-gate.sh" ]
+"$HOME/.local/lib/reflex/amp/reflex-gate.sh" status --json >/dev/null
 
 st1=$(sh scripts/reflex-gate.sh status --json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":True,"claude":True,"pi":True,"opencode":True,"amp":True,"codex":"hook"}, d' "$st1"

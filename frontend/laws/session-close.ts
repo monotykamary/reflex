@@ -1,3 +1,4 @@
+import {close} from './ui.generated.ts'
 import assert from 'node:assert/strict'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {bool, oneOf, proveSteps, rule} from 'gdp-wired'
@@ -10,11 +11,18 @@ function policy(fault?: 'web' | 'mac') {
     .inputs({event: oneOf(...events)})
     .state({hidden: bool.from(true), confirmed: bool.from(false)})
     .step(({hidden, confirmed, event}) => {
-      const rollback = event.is('failure').and(confirmed.not())
-      let release = rollback.or(event.is('expired').and(confirmed))
+      function output(key: 'release' | 'confirmed') {
+        let result = confirmed.and(confirmed.not())
+        for (const e of events) {
+          const [pending, done] = close[e].map(row => row[key])
+          if (pending || done) result = result.or(pending && done ? event.is(e) : event.is(e).and(done ? confirmed : confirmed.not()))
+        }
+        return result
+      }
+      let release = output('release')
       if (fault === 'web') release = release.or(event.is('success'))
       if (fault === 'mac') release = release.or(event.is('absent').and(confirmed))
-      return {hidden: hidden.and(release.not()), confirmed: confirmed.or(event.is('success'))}
+      return {hidden: hidden.and(release.not()), confirmed: output('confirmed')}
     })
   const laws = [
     m.stepLaw('success keeps the row hidden', (_, a) => a.hidden.and(a.confirmed),

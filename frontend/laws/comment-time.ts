@@ -1,3 +1,4 @@
+import {comment} from './ui.generated.ts'
 import {bool, nat, oneOf, rule, when} from 'gdp-wired'
 
 // One instance per (post, slide). The clock is in whole milliseconds. Pausing
@@ -9,18 +10,33 @@ export function policy(fault?: typeof faults[number]) {
     .inputs({event: oneOf(...events), cursor: nat})
     .state({pinned: bool.from(false), ms: 0, pause: bool.from(false), seek: bool.from(false)})
     .step(({pinned, ms, event, cursor}) => {
+      // Lift the native transition table into symbolic expressions. The
+      // multi-step proofs below cover arbitrary timestamps and event sequences.
+      type Row = typeof comment[keyof typeof comment][number]
+      function matches(test: (row: Row) => boolean) {
+        let result = pinned.and(pinned.not())
+        for (const e of events) {
+          const [off, on] = comment[e].map(test)
+          if (off || on) result = result.or(off && on ? event.is(e) : event.is(e).and(on ? pinned : pinned.not()))
+        }
+        return result
+      }
       const focus = event.is('focus')
-      const scrub = event.is('scrub').and(pinned)
-      const reset = event.is('empty').or(fault === 'stale' ? event.is('empty') : event.is('sent'))
-      const clear = fault === 'loseDraft' ? reset.or(event.is('leave')) : reset
-      const restore = focus.and(fault === 'zero' ? pinned.and(ms.gt(0)) : pinned)
-      const capture = fault === 'recapture' ? focus : focus.and(restore.not())
-      const write = fault === 'ignoreScrub' ? capture : capture.or(scrub)
+      const scrub = event.is('scrub')
+      const reset = matches(row => row.write === 'zero')
+      const capture = matches(row => row.write === 'cursor')
+      const seek = matches(row => row.seek)
+      const pause = matches(row => row.pause)
+      const pin = matches(row => row.pin)
+      const clear = fault === 'stale' ? reset.and(event.is('sent').not()) : reset
+      const write = fault === 'ignoreScrub' ? capture.and(scrub.not()) :
+        fault === 'recapture' ? capture.or(focus) :
+        fault === 'drift' ? capture.or(event.is('playback')) : capture
       return {
-        pinned: clear.not().and(focus.or(pinned)),
-        ms: when(clear, 0, when(fault === 'drift' ? write.or(event.is('playback')) : write, cursor, ms)),
-        pause: focus.or(fault === 'pauseOrdinary' ? event.is('scrub') : scrub),
-        seek: fault === 'noSeek' ? focus.and(focus.not()) : restore,
+        pinned: fault === 'loseDraft' ? pin.and(event.is('leave').not()) : pin,
+        ms: when(clear, 0, when(write, cursor, ms)),
+        pause: fault === 'pauseOrdinary' ? pause.or(scrub) : pause,
+        seek: fault === 'noSeek' ? seek.and(seek.not()) : fault === 'zero' ? seek.and(ms.gt(0)) : seek,
       }
     })
 }

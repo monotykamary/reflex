@@ -35,4 +35,5 @@ sh scripts/reflex.sh setup skill
 check_skill .codex
 sh scripts/reflex.sh setup skill --on .
 check_skill .claude .codex .pi/agent .gemini/config
-cmp scripts/reflex.sh "$HOME/.local/bin/reflex"
+test "$(readlink "$HOME/.local/bin/reflex")" = reflex-helper
+"$HOME/.local/bin/reflex" --help | grep -q 'run agents'

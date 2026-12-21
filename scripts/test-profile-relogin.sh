@@ -1,11 +1,12 @@
 #!/bin/sh
 # Exercise Settings' exact profile selection without touching real logins.
 set -eu
+export REFLEX_HELPER=${REFLEX_HELPER:-"$PWD/build/reflex-helper"}
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 export HOME="$root" REFLEX_PROFILES="$root/profiles" PATH="$root/bin:/usr/bin:/bin"
 mkdir -p "$root/bin" "$REFLEX_PROFILES"
-cp "$(dirname "$0")/reflex.sh" "$(dirname "$0")/reflex-provision.sh" "$root/bin/"
+cp "$(dirname "$0")/reflex.sh" "$root/bin/"
 cat > "$root/reflex-keys" <<'SH'
 #!/bin/sh
 [ "$1" = require-holder ] && [ "$2" = "$EXPECTED" ]

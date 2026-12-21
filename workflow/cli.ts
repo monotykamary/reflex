@@ -94,7 +94,7 @@ async function compile() {
     used++
     if (typeof machine !== 'string' || !/^[\w.-]+$/.test(machine)) throw Error('Invalid machine')
     if (op === 'call' && (typeof tool !== 'string' || !/^[a-z_]+$/.test(tool))) throw Error('Invalid tool')
-    const child = Bun.spawn([arg.python, '-I', arg.cli, '--on', machine, '--session', arg.owner, op, ...(tool ? [tool, '-'] : [])],
+    const child = Bun.spawn([arg.cli, 'cua', '--on', machine, '--session', arg.owner, op, ...(tool ? [tool, '-'] : [])],
       {stdin: new Blob([JSON.stringify(args ?? {})]), stdout: 'pipe', stderr: 'pipe'})
     const [out, err, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
     if (status) throw Error(err)

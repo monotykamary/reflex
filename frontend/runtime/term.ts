@@ -1100,6 +1100,7 @@
       }
       ws.binaryType = 'arraybuffer'
       this.ws = ws
+      this.gen = 0 // Generations are scoped to this connection.
 
       ws.addEventListener('open', () => {
         if (this.ws !== ws || this.closed) return
@@ -1326,6 +1327,10 @@
           this._cpuSample = {cpuMs: msg.cpuMs, uptimeMs: msg.uptimeMs}
           return
         }
+        if (['state', 'replay-start', 'replay-end'].includes(msg.type) && Number.isSafeInteger(msg.gen)) {
+          if (msg.gen < this.gen) return
+          this.gen = msg.gen
+        }
         if (msg.type === 'motion') return animate(msg)
         if (msg.type === 'replay-start' || msg.type === 'closed') closePaint()
         if (['replay-start', 'state', 'closed', 'error'].includes(msg.type)) stopMotion()
@@ -1510,6 +1515,7 @@
       try {
         const input =
           this._input?.socket === this.ws && (obj.type === 'input' || obj.type === 'keys') ? this._input : null
+        if (this.gen && ['take', 'release', 'resize', 'query-reply'].includes(obj.type)) obj = {...obj, gen: this.gen}
         this.ws.send(JSON.stringify(input ? {...obj, seq: input.sent + 1} : obj))
         if (input) {
           input.sent++

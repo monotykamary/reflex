@@ -180,7 +180,6 @@ async fn session(mut ws: WebSocket, q: Params) -> Result<()> {
         tokio::spawn(animation(tx.clone(), attempt));
     }
     let mut dirty = false;
-    let mut deadline = Instant::now();
     let mut delayed_ack = None;
     // Emulate a PTY read that combines adjacent input echoes in one frame.
     let mut echo = String::new();
@@ -191,7 +190,7 @@ async fn session(mut ws: WebSocket, q: Params) -> Result<()> {
         let mut bytes = String::new();
         tokio::select! {
         _=tokio::time::sleep_until(flush),if !echo.is_empty()=>{urgent=true;bytes=std::mem::take(&mut echo);grid.interact()},
-        _=tokio::time::sleep_until(deadline),if grid.needs_repair()=>{repair=true},
+        _=tokio::time::sleep_until(grid.deadline().unwrap_or_else(Instant::now)),if grid.needs_repair()=>{repair=true},
         _=tokio::time::sleep_until(delayed_ack.map(|(t,_)|t).unwrap_or_else(Instant::now)),if delayed_ack.is_some()=>{
         let (_,ack)=delayed_ack.take().unwrap();grid.ack(ack);
         if !dirty||grid.needs_repair(){continue}
@@ -262,9 +261,6 @@ async fn session(mut ws: WebSocket, q: Params) -> Result<()> {
         id += 1;
         repair |= urgent && grid.needs_repair();
         grid.push(&mut ws, id, bytes.as_bytes(), repair).await?;
-        if grid.needs_repair() {
-            deadline = Instant::now() + paint::REPAIR_TIMEOUT
-        }
         if grid.motion {
             if let Some(hint) = grid.hint() {
                 send(&mut ws, hint).await?

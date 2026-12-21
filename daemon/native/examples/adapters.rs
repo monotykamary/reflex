@@ -1,4 +1,7 @@
 //! Disposable socket, SwiftTerm consumer and traffic probes using the native daemon code.
+#[allow(dead_code)]
+#[path = "../src/capabilities.rs"]
+mod capabilities;
 #[path = "support/mobile.rs"]
 mod mobile;
 #[allow(dead_code, unused_imports)]

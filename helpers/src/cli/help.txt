@@ -1,0 +1,28 @@
+Reflex — run agents, share work and move sessions
+
+  run [--bg] [--name NAME] [--on MACHINE] [--cwd DIR] [--executor local|orb|runner:ID] SPEC [ARG...]
+      Start a profile such as claude or 'codex[work]'. Put launch flags before
+      the profile. Children can post to --for parent. Exits stay quiet.
+  amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
+  post TITLE [--for parent|user|PANE] [--kind KIND] [--body TEXT]
+  feed [--peek|--children|--all]       Read updates. --peek preserves unread items.
+  feed show|open|reply|resolve ID       Inspect a thread, open its author or respond.
+
+  move --to MACHINE [PATH...]           Request a session move.
+  machine ls|new|state|resume|pause|off|rm|available
+  cua [--on MACHINE] COMMAND           Request supervised desktop control (cua --help).
+  lane new|ls|fetch|rm                 Work on an isolated branch and machine (--desktop for GUI).
+  files push MACHINE PATH...           Send projects or files to a connected machine.
+  files fetch|ls MACHINE PATH          Use home for the machine you moved from.
+  exec MACHINE [--cwd DIR] [--timeout S] -- COMMAND
+
+  profile ls|login|default|adopt|rm    Manage harness accounts.
+  permissions [deferred|state|status|install|uninstall] [FILTERS]
+  keys status|usage                    Check account sync and plan usage.
+  setup install|skill|template|snapshot|link|mesh
+
+  reflex run --bg --name review claude "Review the changes"
+  reflex post "Should I ship this?" --kind question --for parent
+  reflex feed --children
+
+Use reflex --help-all for the full reference and compatibility commands.

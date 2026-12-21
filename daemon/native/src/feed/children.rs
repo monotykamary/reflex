@@ -10,20 +10,7 @@ impl State {
             .trim()
             .trim_start_matches('@')
             .to_lowercase();
-        if matches!(
-            id.as_str(),
-            "" | "parent"
-                | "user"
-                | "human"
-                | "me"
-                | "owner"
-                | "all"
-                | "everyone"
-                | "agents"
-                | "team"
-                | "swarm"
-                | "*"
-        ) {
+        if posts::reserved(&id) {
             return Ok(None);
         }
         let contacts = list(&self.data, "contacts");

@@ -75,26 +75,31 @@ fn options(q: &Value) -> Vec<Value> {
     }
     opts
 }
+fn broadcast_alias(name: &str) -> bool {
+    matches!(name, "all" | "everyone" | "team" | "swarm" | "agents" | "*")
+}
+fn user_alias(name: &str) -> bool {
+    matches!(name, "user" | "human" | "owner" | "me")
+}
+pub(super) fn reserved(name: &str) -> bool {
+    name.is_empty() || name == "parent" || broadcast_alias(name) || user_alias(name)
+}
 pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Option<&'static str> {
     let mentions = list(p, "mentions");
     let user = pane == "user";
-    let broadcast = mentions.iter().any(|x| {
-        matches!(
-            x.as_str(),
-            Some("all" | "everyone" | "team" | "swarm" | "agents" | "*")
-        )
-    });
+    let broadcast = mentions
+        .iter()
+        .any(|x| x.as_str().is_some_and(broadcast_alias));
     let direct = if !s(p, "childPane").is_empty() {
         p["childPane"] == pane
     } else if user {
-        mentions
-            .iter()
-            .any(|x| matches!(x.as_str(), Some("user" | "human" | "owner" | "me")))
+        mentions.iter().any(|x| x.as_str().is_some_and(user_alias))
     } else {
         p["parentPane"] == pane
-            || mentions
-                .iter()
-                .any(|x| x == &pane.to_lowercase() || x == &s(a, "name").to_lowercase())
+            || mentions.iter().any(|x| {
+                !reserved(x.as_str().unwrap_or(""))
+                    && (x == &pane.to_lowercase() || x == &s(a, "name").to_lowercase())
+            })
     };
     let relevant = mentions.is_empty()
         && score.map_or(
@@ -110,7 +115,7 @@ pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Opt
         relevant,
         high: score.map_or(
             user && matches!(s(p, "kind"), "blocker" | "question"),
-            |v| v >= 14500,
+            |v| v >= 15500,
         ),
         decision: user && p["kind"] == "decision",
     });
@@ -223,7 +228,11 @@ impl State {
         }
         if !s(q, "_child").is_empty() {
             p["childPane"] = q["_child"].clone()
-        } else if !pane.is_empty() && mentions.len() == 1 {
+        } else if parent.is_empty()
+            && !pane.is_empty()
+            && mentions.len() == 1
+            && !reserved(&mentions[0])
+        {
             let children: Vec<_> = self
                 .agents
                 .iter()
@@ -291,27 +300,27 @@ impl State {
             items.remove(0);
         }
     }
-    pub(super) fn items(&self, pane: &str) -> Vec<Value> {
-        if pane.is_empty() {
-            return vec![];
+    pub(super) fn unread(&self, p: &Value, pane: &str) -> Option<(&'static str, Option<u32>)> {
+        let id = s(p, "id");
+        if pane.is_empty()
+            || p["status"] != "open"
+            || self.delivery(id, pane) == "read"
+            || p["parentPane"] == pane && p["parentRead"] == true
+        {
+            return None;
         }
         let agent = self.agent(pane);
+        let entry = &self.data["feedDelivery"][id][pane];
+        let score = entry["score"]
+            .as_u64()
+            .filter(|_| s(entry, "session") == s(agent, "session"))
+            .map(|v| v as u32);
+        route(p, pane, agent, score).map(|urgency| (urgency, score))
+    }
+    pub(super) fn items(&self, pane: &str) -> Vec<Value> {
         let mut items = vec![];
         for p in self.posts() {
-            if self
-                .subscribers
-                .get(pane)
-                .is_some_and(|sub| sub.seen.contains(s(p, "id")))
-                || p["parentPane"] == pane && p["parentRead"] == true
-            {
-                continue;
-            }
-            let score = self
-                .subscribers
-                .get(pane)
-                .and_then(|sub| sub.scores.get(s(p, "id")))
-                .copied();
-            let Some(urgency) = route(p, pane, agent, score) else {
+            let Some((urgency, score)) = self.unread(p, pane) else {
                 continue;
             };
             let mut item = p.clone();
@@ -334,35 +343,7 @@ impl State {
                 std::cmp::Reverse(number(p, "scoreBp")),
             )
         });
-        items.truncate(40);
         items
-    }
-    pub(super) fn hint(&mut self, pane: &str, hook: bool) -> Value {
-        let items = self.items(pane);
-        let unread = items.len();
-        let urgent = items.iter().filter(|p| p["urgency"] == "urgent").count();
-        let a = self.agent(pane);
-        let idle = matches!(s(a, "status"), "idle" | "finished" | "done");
-        let sub = self.subscribers.entry(pane.into()).or_default();
-        let top = items
-            .iter()
-            .find(|p| p["reason"] == "direct @mention")
-            .unwrap_or(&Value::Null);
-        let can = Nudge::run(&NudgeInput {
-            pending: urgent > 0 && top["source"] == "explicit" && sub.last != s(top, "id"),
-            budget: sub.nudges < 4,
-            idle,
-            hook,
-            owned: machine(pane).is_empty(),
-        });
-        let hint = if can.deliver {
-            sub.nudges += 1;
-            sub.last = s(top, "id").to_owned();
-            format!("[reflex feed: {urgent} urgent, {unread} unread (top: \"{}\") — run `reflex feed` to read]",s(top,"title").chars().take(64).collect::<String>())
-        } else {
-            String::new()
-        };
-        json!({"ok":true,"hint":hint,"urgent":urgent,"unread":unread})
     }
     pub(super) fn sync(&mut self, q: &Value) -> Result<Value> {
         let (peer, peer_host, mut merged) = self.bind_peer(q)?;
@@ -532,6 +513,16 @@ impl Feed {
         st.resumed.retain(|_, (pane, until)| {
             *until > now() && !agents.iter().any(|a| s(a, "pane") == pane.as_str())
         });
+        for a in agents {
+            let pane = s(a, "pane");
+            let old = st.agent(pane);
+            if !s(old, "session").is_empty()
+                && !s(a, "session").is_empty()
+                && old["session"] != a["session"]
+            {
+                st.subscribers.remove(pane);
+            }
+        }
         st.agents = agents.to_vec();
         for a in agents.iter().filter(|a| {
             matches!(s(a, "kind"), "codex" | "agy")
@@ -610,9 +601,8 @@ impl Feed {
                 continue;
             }
             let pane = s(a, "pane");
-            let hint = st.hint(pane, false);
-            if !s(&hint, "hint").is_empty() {
-                nudges.push(json!({"terminal":pane,"text":hint["hint"]}))
+            if let Some(batch) = st.reserve_push(pane) {
+                nudges.push(batch);
             }
         }
         drop(st);
@@ -628,10 +618,10 @@ impl Feed {
                 let _ = feed.dispatch(&id, &rid, &pane, &text, &target).await;
             });
         }
-        for params in nudges {
-            let core = self.core.clone();
+        for batch in nudges {
+            let feed = self.clone();
             tokio::spawn(async move {
-                let _ = rpc(&core, "terminal.send", params).await;
+                feed.push(batch).await;
             });
         }
     }
@@ -655,7 +645,11 @@ impl Feed {
             return;
         }
         let mut st = self.state.lock().await;
-        st.subscribers.entry(pane.into()).or_default().nudges = 0;
+        st.subscribers
+            .entry(pane.into())
+            .or_default()
+            .push
+            .reset_budget();
         let text = text.trim();
         if text.is_empty()
             || text.starts_with('/')
@@ -899,8 +893,10 @@ impl Feed {
         let Some(idx) = st.find(id) else {
             return Ok(fail("post not found"));
         };
+        let mut post = st.posts()[idx].clone();
+        annotate(&mut post, now());
         Ok(
-            json!({"ok":true,"post":st.posts()[idx],"delivered":delivered,"queued":queued,"resumed":resumed,"pane":pane}),
+            json!({"ok":true,"post":post,"delivered":delivered,"queued":queued,"resumed":resumed,"pane":pane}),
         )
     }
 }

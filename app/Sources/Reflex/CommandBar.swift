@@ -334,7 +334,7 @@ final class CommandModel: ObservableObject {
         let core = CoreMachines.known.map { (key: $0.name, label: $0.name) }
         let herdr = MachinesModel.shared.rows.filter { r in r.link != .off && !core.contains { $0.key == r.key } }
             .map { (key: $0.key, label: $0.label) }
-        // "@boat", "@instabox": a new machine there each time (scripts/reflex.sh).
+        // "@boat", "@instabox": a new machine there each time via the Rust CLI.
         let sandboxes = Sandbox.available.map { (key: $0.key, label: $0.key) }
         return sandboxes + core + herdr
     }

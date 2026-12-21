@@ -1,14 +1,14 @@
 // Agy's visual diff may contain both wrapped lines and omitted regions.
 // Preserve the original gutter when deciding if the full edit is visible.
 use super::*;
-use reflex_policies::{Diff, DiffInput, Review, ReviewInput};
+use reflex_policies::{Diff, DiffInput};
 use regex::Regex;
 use std::sync::LazyLock;
 
 pub(super) struct Menu {
     pub command: String,
     pub edit: bool,
-    pub once: bool,
+    pub create: Option<String>,
     pub clipped: bool,
 }
 pub(super) fn parse(screen: &str, pane: &str) -> Option<Menu> {
@@ -24,6 +24,7 @@ pub(super) fn parse(screen: &str, pane: &str) -> Option<Menu> {
     let first = s(&options[0], "label");
     let last = s(options.last()?, "label");
     let before = &lines[..idx - 1];
+    let mut target = None;
     let (command, edit, clipped) = match (head, first, last) {
         ("Run this command?", "Yes, run command", "No, cancel") => {
             if !options[1..options.len() - 1]
@@ -59,31 +60,21 @@ pub(super) fn parse(screen: &str, pane: &str) -> Option<Menu> {
                         "Pending edit"
                     }
             })?;
-            let (body, complete) = diff(&before[start + 1..], create)?;
+            let (body, complete, new_path) = diff(&before[start + 1..], create)?;
+            target = new_path;
             (body, true, !complete)
         }
         _ => return None,
     };
-    let review = Review::run(&ReviewInput {
-        focused: true,
-        choices: true,
-        run: !edit,
-        edit,
-        clipped,
-        local: !pane.contains('/'),
-        // A clipped file must stay with the user even if the name appears new.
-        intent: false,
-        new_file: false,
-    });
     Some(Menu {
         command,
         edit,
         clipped,
-        once: review.concrete,
+        create: target,
     })
 }
 
-fn diff(lines: &[&str], create: bool) -> Option<(String, bool)> {
+fn diff(lines: &[&str], create: bool) -> Option<(String, bool, Option<String>)> {
     static HEADER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(/.*?)\s+(?:\+(\d+))?\s*(?:-(\d+))?$").unwrap());
     static ROW: LazyLock<Regex> =
@@ -133,7 +124,16 @@ fn diff(lines: &[&str], create: bool) -> Option<(String, bool)> {
         omitted,
     })
     .complete;
-    Some((body, complete))
+    let path = &header[1];
+    let new_path = (create
+        && added > 0
+        && removed == 0
+        && count(3) == 0
+        && path.rsplit_once('.').is_some_and(|(_, ext)| {
+            !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        }))
+    .then(|| path.to_owned());
+    Some((body, complete, new_path))
 }
 
 #[cfg(test)]
@@ -143,7 +143,7 @@ mod tests {
     fn diff_counts_and_gutters() {
         let screen="Pending edit\n──────────\n/work/main.ts +1\n1 + const version = 2\nAccept this file edit?\n> 1. Yes, accept this change\n  2. No, reject this change\n↑/↓ Navigate · f full diff\nesc to cancel";
         let m = parse(screen, "p1").unwrap();
-        assert!(m.once && m.edit && !m.clipped);
+        assert!(m.edit && !m.clipped);
         assert!(parse(&screen.replace("+1", "+2"), "p1").unwrap().clipped);
         assert!(
             parse(&screen.replace(" = 2", " = 2\nunattributed"), "p1")

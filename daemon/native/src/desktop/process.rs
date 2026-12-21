@@ -56,13 +56,12 @@ pub(super) async fn launch(
     m: &Value,
     readonly: bool,
     s: &Value,
+    life: Arc<Lifecycle>,
 ) -> Result<(Child, Arc<Upstream>)> {
     let local = m["local"] == true;
     let relay = relay(cfg, m).await;
-    let port = TcpListener::bind(("127.0.0.1", 0))
-        .await?
-        .local_addr()?
-        .port();
+    let address = TcpListener::bind(("127.0.0.1", 0)).await?.local_addr()?;
+    let port = address.port();
     let (remote, secret) = relay.clone().unwrap_or_else(|| {
         (
             if local {
@@ -73,6 +72,10 @@ pub(super) async fn launch(
             auth::random(),
         )
     });
+    ensure!(
+        life.begin(address, &secret),
+        "Desktop requires a secret on loopback"
+    );
     let mut args = vec![
         remote.to_string(),
         format!("{} — Reflex", text(m, "name")),
@@ -179,12 +182,10 @@ pub(super) async fn launch(
         proc,
         Arc::new(Upstream {
             port,
-            secret,
             relay: relay.is_some(),
             readonly,
             machine: m.clone(),
-            last: AtomicU64::new(now()),
-            viewers: AtomicUsize::new(0),
+            life,
             diagnostics: diag,
             mic: Mutex::default(),
             mic_owner: AtomicU64::default(),

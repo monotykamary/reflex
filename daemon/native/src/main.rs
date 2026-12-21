@@ -1,5 +1,6 @@
 use sha2::Digest;
 mod auth;
+mod contracts;
 mod cua;
 mod desktop;
 mod feed;
@@ -8,6 +9,8 @@ mod media;
 mod phone;
 mod routing;
 mod state;
+#[allow(dead_code)]
+mod capabilities;
 mod terminal;
 use anyhow::Result;
 use axum::{
@@ -113,6 +116,7 @@ struct App {
     feed: Arc<feed::Feed>,
     gate: Arc<gate::Gate>,
     state: Mutex<state::Model>,
+    snapshots: tokio::sync::watch::Sender<String>,
     alerts: Arc<feed::Alerts>,
     phones: phone::Relay,
     auth: auth::Sessions,
@@ -330,6 +334,7 @@ async fn main() -> Result<()> {
         broker,
         relay,
         state: Mutex::new(state::Model::default()),
+        snapshots: tokio::sync::watch::channel(String::new()).0,
         phones: Default::default(),
         auth: Default::default(),
         desktop: Default::default(),
