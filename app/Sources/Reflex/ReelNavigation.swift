@@ -4,7 +4,14 @@ import SwiftUI
 // Keep the whole header on one opaque, appearance-aware surface, including
 // during buffering, pause and the handoff between adjacent reels.
 enum ReelHeaderStyle {
-    static let background = Color(nsColor: NSColor.windowBackgroundColor.withAlphaComponent(1))
+    // Resolve in the same SwiftUI environment as .primary. Applying alpha
+    // to a shared NSColor can freeze the appearance of the first window.
+    struct Surface: ShapeStyle {
+        func resolve(in environment: EnvironmentValues) -> Color {
+            Color(white: environment.colorScheme == .dark ? 0.19 : 0.94)
+        }
+    }
+    static let background = Surface()
 }
 
 /// The trailing controls stay mounted. Only the leading inset and the

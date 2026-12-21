@@ -91,6 +91,17 @@ struct LongPost: View {
 func exercise() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    // Reuse one surface across appearance changes just like the live header.
+    let surface = ReelHeaderStyle.background
+    var environment = EnvironmentValues()
+    for scheme in [ColorScheme.light, .dark, .light] {
+        environment.colorScheme = scheme
+        let bg = surface.resolve(in: environment).resolve(in: environment)
+        let fg = Color.primary.resolve(in: environment)
+        precondition(bg.opacity == 1 && abs(bg.green - fg.green) > 0.6,
+                     "Feed header lost contrast in \(scheme)")
+    }
+    print("Feed header retains contrast across light/dark/light changes")
     let probe = Probe()
     let window = NSWindow(contentRect: NSRect(x: -5000, y: 0, width: 460, height: 740),
                           styleMask: .borderless, backing: .buffered, defer: false)

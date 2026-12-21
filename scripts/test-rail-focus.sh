@@ -45,6 +45,19 @@ func check(_ cond: Bool, _ msg: String) {
 
 @MainActor
 func runTests() {
+    let tracking = RailMenuTracking()
+    let popup = NSMenu()
+    let parent = NSMenu()
+    let item = parent.addItem(withTitle: "More", action: nil, keyEquivalent: "")
+    check(tracking.begin(popup) && tracking.active, "root popup holds focus")
+    item.submenu = popup
+    check(!tracking.end(parent) && tracking.active, "unrelated close cannot release popup")
+    check(tracking.end(popup) && !tracking.active, "reparented popup releases focus")
+    autoreleasepool {
+        let transient = NSMenu()
+        check(tracking.begin(transient), "track temporary popup")
+    }
+    check(!tracking.active, "discarded popup cannot latch the rail")
     let dz = CGSize(width: 48, height: 36)
     let column = NSRect(x: 1390, y: 300, width: 50, height: 300)
     let sideTall = NSRect(x: 1000, y: 200, width: 380, height: 500)

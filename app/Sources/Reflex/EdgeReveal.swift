@@ -1,5 +1,25 @@
 import AppKit
 
+// Match the same popup at both ends of tracking. A submenu can be
+// reparented between notifications, and a discarded menu must release focus.
+@MainActor
+final class RailMenuTracking {
+    private weak var root: NSMenu?
+    var active: Bool { root != nil }
+
+    func begin(_ menu: NSMenu) -> Bool {
+        guard menu.supermenu == nil else { return false }
+        root = menu
+        return true
+    }
+
+    func end(_ menu: NSMenu) -> Bool {
+        guard menu === root else { return false }
+        root = nil
+        return true
+    }
+}
+
 // When the rail opens, and when it goes.
 //
 //   tab showing   hover the tab (a short intent) and the rail opens there

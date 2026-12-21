@@ -754,15 +754,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &bag)
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard (note.object as? NSMenu)?.supermenu == nil else { return }
-                self?.menuTracking = true
+                guard let menu = note.object as? NSMenu, self?.trackingMenu.begin(menu) == true else { return }
                 self?.edge.noteActivity()
             }
         }
         NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard (note.object as? NSMenu)?.supermenu == nil else { return }
-                self?.menuTracking = false
+                // AppKit can reparent a menu while it tracks. Match the
+                // original object even if it now has a supermenu.
+                guard let menu = note.object as? NSMenu, self?.trackingMenu.end(menu) == true else { return }
+                self?.updateMouse()
                 self?.edge.noteActivity()
             }
         }
@@ -801,16 +802,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the old content shifted for a frame when it does — the jumps).
         // Each is as large as it can need and clear; the window takes the
         // mouse only over what it shows, and clicks elsewhere go through.
-        mouseGate = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updateMouse() }
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateMouse() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        mouseGate = timer
     }
 
     private var clickMonitors: [Any] = []
-    private var menuTracking = false
+    private let trackingMenu = RailMenuTracking()
 
     private var hasOpenPopupMenu: Bool {
-        MoreMenuState.isOpen || menuTracking
+        MoreMenuState.isOpen || trackingMenu.active
     }
 
     /// A click anywhere else closes the inbox, and the rail when it lands
@@ -1061,7 +1064,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateMouse() {
-        if hasOpenPopupMenu || InboxModel.shared.videoFullScreen { return }
+        // Menu tracking protects focus and dismissal, never pointer routing.
+        // A panel left in click-through mode still animates but cannot receive
+        // even its first click after the menu closes.
+        if InboxModel.shared.videoFullScreen { return }
         let m = NSEvent.mouseLocation
         updateBarMouse()
         func gate(_ w: NSWindow?, _ r: NSRect?) {
