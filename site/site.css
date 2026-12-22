@@ -631,33 +631,51 @@ h2.editorial-wide { max-width: 24ch; }
 
 /* =========================================================================
    Interactive Mobile & iPhone Duo Showcase (#mobile-duo)
-   Pure dark product stage + crisp hairline-separated spec grid.
+   Open, transparent product stage floating directly on the page background
+   in both light and dark modes + crisp hairline-separated spec grid.
    ========================================================================= */
-.duo-section { padding-top: 136px; position: relative; }
+.duo-section {
+  padding-top: 136px;
+  position: relative;
+  background: transparent;
+  overflow: visible;
+}
 .duo-stage-band {
   position: relative;
   z-index: 1;
-  max-width: 1200px;
-  margin: 44px auto 0;
-  padding: 0 24px;
+  max-width: 1220px;
+  margin: 48px auto 0;
+  padding: 20px 24px 28px;
+  background: transparent;
+  overflow: visible;
 }
 .duo-stage-frame {
-  border-radius: 26px;
-  background: #0a0c12;
-  border: 1px solid var(--hair);
-  padding: 28px 24px 24px;
-  overflow: hidden;
-  box-shadow: 0 32px 96px rgba(0, 0, 0, 0.56);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  overflow: visible;
 }
 @media (max-width: 640px) {
-  .duo-stage-band { padding: 0 14px; }
-  .duo-stage-frame { border-radius: 20px; padding: 18px 12px 16px; }
+  .duo-stage-band {
+    margin-top: 36px;
+    padding: 12px 14px 20px;
+  }
+  .duo-stage-frame {
+    border-radius: 0;
+    padding: 0;
+  }
 }
-#reflex-duo-sim { width: 100%; min-width: 0; }
+#reflex-duo-sim {
+  width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
 #reflex-duo-sim:empty {
-  min-height: 440px;
+  min-height: 480px;
   border-radius: 18px;
-  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border: 1px dashed var(--line);
   display: grid;
   place-items: center;
 }
@@ -722,81 +740,7 @@ h2.editorial-wide { max-width: 24ch; }
 .duo-footnote code { color: var(--ink2); }
 .duo-footnote-links { display: inline-flex; align-items: center; gap: 20px; color: var(--ink2); font-weight: 500; }
 
-/* Remote Desktop + Mic/Camera Passthrough Spotlight */
-.voxl-spotlight {
-  margin-top: 44px;
-  border-radius: 24px;
-  background: linear-gradient(180deg, rgba(41, 179, 199, 0.06), var(--surface) 38%);
-  border: 1px solid rgba(41, 179, 199, 0.24);
-  padding: 26px;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.48);
-}
-@media (max-width: 640px) { .voxl-spotlight { padding: 18px; } }
-.voxl-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
-  gap: 20px;
-  align-items: stretch;
-}
-@media (max-width: 900px) { .voxl-top { grid-template-columns: 1fr; } }
-.voxl-preview {
-  display: grid;
-  min-width: 0;
-  align-items: center;
-  padding: 12px 2px;
-  background: radial-gradient(ellipse, rgba(65, 154, 215, 0.16), transparent 72%);
-}
-.voxl-phone {
-  position: relative;
-  padding: 1.35%;
-  border-radius: 7.8% / 16.4%;
-  background: linear-gradient(167deg, #9b9fa4, #41434a 12%, #bec1c5 36%, #56585f 55%, #b2b6b9 87%, #38393c);
-  box-shadow: inset 0 0 0 1px #ffffff52, 0 18px 36px -12px #020510ac;
-  isolation: isolate;
-}
-.voxl-phone::before {
-  content: "";
-  position: absolute;
-  inset: .65% .32%;
-  border-radius: 7.55% / 16%;
-  background: #060608;
-  box-shadow: inset 0 0 0 1px #24252a;
-  z-index: -1;
-}
-.voxl-phone img { display: block; width: 100%; height: auto; border-radius: 6.7% / 14.55%; }
-.voxl-phone::after {
-  content: "";
-  position: absolute;
-  width: 24%;
-  height: 1.05%;
-  bottom: 4.2%;
-  left: 38%;
-  border-radius: 100px;
-  background: #fff;
-  box-shadow: 0 0 2px #0005;
-}
-.voxl-island {
-  position: absolute;
-  left: 2.6%;
-  top: 35%;
-  width: 4.1%;
-  height: 30%;
-  border-radius: 100px;
-  background: radial-gradient(circle at 50% 84%, #29354d 0%, #14182e 4%, #070711 7%, #020204 9%);
-  box-shadow: 0 0 0 1px #17171c;
-}
-.voxl-aside {
-  border-radius: 16px;
-  background: #090b10;
-  border: 1px solid var(--hair);
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.voxl-aside h3 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
-.voxl-aside p { margin: 0; font-size: 14px; color: var(--ink2); }
-.spec-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; }
+/* Feature Highlight Cards (Feed) */
 .voxl-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1310,18 +1254,7 @@ h2.editorial-wide { max-width: 24ch; }
   .gate-row.escalated { border-color: rgba(184, 108, 0, 0.32); }
   .meter { background: rgba(16, 18, 24, 0.09); }
 
-  /* Keep the interactive Duo product stage crisp obsidian so hardware & backlit KeyDeck read accurately */
-  .duo-stage-frame {
-    border-color: rgba(16, 18, 24, 0.14);
-    box-shadow: 0 24px 64px rgba(15, 18, 30, 0.14);
-  }
-
-  .voxl-spotlight {
-    background: linear-gradient(180deg, rgba(14, 126, 143, 0.06), #ffffff 36%);
-    border-color: rgba(14, 126, 143, 0.22);
-    box-shadow: 0 20px 56px rgba(15, 18, 30, 0.08);
-  }
-  .voxl-aside, .voxl-card { background: #f8f9fb; }
+  .voxl-card { background: #f8f9fb; }
 
   /* Light-mode quiet waitlist surface */
   .waitlist-card {

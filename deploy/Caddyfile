@@ -20,6 +20,7 @@
 		header /assets/* Cache-Control "public, max-age=86400"
 		header /film/* Cache-Control "public, max-age=3600"
 		header /duo-sim.* Cache-Control "public, max-age=3600"
+		header /vendor/* Cache-Control "public, max-age=86400"
 	}
 
 	handle_errors 404 {

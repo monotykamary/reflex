@@ -35,7 +35,6 @@
       <a class="hide-md" href="#feed">Feed</a>
       <a class="hide-md" href="#where">Routing</a>
       <a class="hide-md" href="#permissions">Permissions</a>
-      <a class="hide-sm" href="#remote">Remote</a>
       <a class="hide-xs nav-tf" href="#testflight">TestFlight</a>
       <a href="/docs/">Docs</a>
       <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
@@ -473,8 +472,8 @@
 
       <article class="duo-spec fade" style="--d:120">
         <span class="duo-spec-num">03 · Liquid Glass &amp; voxl</span>
-        <h3>3-capsule hotbar with mic &amp; camera</h3>
-        <p>A floating 3-capsule dock with the breathing <b>Meniscus Agent Bead</b> keeps macOS desktop streams unobstructed — with one-tap <b>Reflex Microphone</b> and <b>Reflex Camera</b> passthrough into calls on your Mac.</p>
+        <h3>60 fps Mac desktop with mic &amp; camera</h3>
+        <p>A floating 3-capsule hotbar with the breathing <b>Meniscus Agent Bead</b> keeps <code>voxl</code> desktop streams unobstructed over Tailscale HTTPS — with one-tap <b>Reflex Microphone</b> and <b>Reflex Camera</b> passthrough into calls on your Mac. <a class="u" href="/docs/phone-and-desktops/">Phone pairing &amp; mic/camera setup →</a></p>
       </article>
 
       <article class="duo-spec fade" style="--d:180">
@@ -487,58 +486,11 @@
     <div class="duo-footnote fade" style="--d:120">
       <p>Android Compose &amp; Foldables (<code>v0.1.323</code>) ships today. iOS &amp; iPhone Duo is rolling out in TestFlight waves.</p>
       <div class="duo-footnote-links">
+        <a class="u" href="/docs/phone-and-desktops/">Phone &amp; voxl docs →</a>
         <a class="u" href="#testflight">Join TestFlight ↓</a>
         <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk">Download Android APK</a>
       </div>
     </div>
-  </div>
-</section>
-
-<section id="remote">
-  <div class="wrap">
-    <div class="kicker fade">Remote Desktops &amp; Phone <span class="tag teal">voxl · Mic + Camera Passthrough</span></div>
-    <h2 class="rise">Your full Mac desktop — with mic &amp; camera passthrough.</h2>
-    <p class="sub fade">Almost no remote desktop tool lets you pass <b>both your phone’s microphone and camera</b> straight into your Mac as native hardware devices. Reflex streams your Macs and cloud Linux desktops at 60 fps via <code>voxl</code> over Tailscale HTTPS — so you can code, click, and even join Google Meet or Zoom on your Mac right from your phone.</p>
-
-    <div class="voxl-spotlight fade">
-      <div class="voxl-top">
-        <div class="voxl-preview">
-          <div class="voxl-phone">
-            <img src="/assets/voxl-mac.png" width="1748" height="804" loading="lazy"
-                 alt="Landscape iPhone streaming a simulated Mac desktop with Finder, Terminal and the Dock. The voxl toolbar shows the microphone and camera enabled.">
-            <span class="voxl-island" aria-hidden="true"></span>
-          </div>
-        </div>
-
-        <div class="voxl-aside">
-          <h3>Use your iPhone camera and mic on your Mac</h3>
-          <p>Join a call on your Mac. In the voxl toolbar on your phone, turn on the mic and camera. Tap the flip button to switch between front and rear cameras.</p>
-          <p>Choose <b>Reflex Camera</b> and <b>Reflex Microphone</b> in your meeting app. Your Mac sends the desktop and call audio back to your phone.</p>
-          <div class="spec-pills">
-            <span class="pill teal">Direct-first Tailnet</span>
-            <span class="pill blue">Android Desktop Mode</span>
-            <span class="pill green">Bluetooth + Homerow</span>
-            <span class="pill dim">Sandbox X11</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="voxl-cards">
-        <div class="voxl-card">
-          <h4><i class="badge-dot blue"></i>Sharp, Balanced &amp; Custom encoder presets</h4>
-          <p>Tuned out of the box to H.264 High Profile (CRF 18 with crisp still paint-over at CRF 12, up to 2560×1600 @ 60 fps), with full bitrate, thread, clipboard, and live stats controls in Settings → Phone.</p>
-        </div>
-        <div class="voxl-card">
-          <h4><i class="badge-dot teal"></i>Zero-flicker mobile terminal &amp; KeyDeck</h4>
-          <p>Formally proven multi-viewer size ownership (observing your phone never resizes your Mac window), plus the unified etched-glass <b>Reflex KeyDeck</b> and 5-row Code Keys programmer keyboard with diagonal symbol swipes.</p>
-        </div>
-        <div class="voxl-card">
-          <h4><i class="badge-dot green"></i>Private by default via Tailscale Serve HTTPS</h4>
-          <p>Reflex configures Tailscale Serve HTTPS automatically on a free port so WebCodecs, clipboard, camera, mic, and keyboard lock work cleanly. Scan a 10-minute one-time QR code — zero third-party relay required.</p>
-        </div>
-      </div>
-    </div>
-    <a class="section-link fade" href="/docs/phone-and-desktops/">Set up Phone pairing, voxl Desktops, Reflex Microphone &amp; Reflex Camera →</a>
   </div>
 </section>
 
@@ -972,6 +924,6 @@
 </footer>
 
 <script src="site.js"></script>
-<script defer src="duo-sim.js"></script>
+<script type="module" src="duo-sim.js"></script>
 </body>
 </html>

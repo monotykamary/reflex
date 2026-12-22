@@ -9,12 +9,12 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const file = path.resolve(root, '.' + url.pathname + (url.pathname.endsWith('/') ? 'index.html' : ''))
   if (!file.startsWith(root + '/') || !fs.existsSync(file)) return res.writeHead(404).end()
-  const type = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.xml':'application/xml'}[path.extname(file)]
+  const type = {'.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.xml':'application/xml'}[path.extname(file)]
   if (type) res.setHeader('Content-Type', type + '; charset=utf-8')
   fs.createReadStream(file).pipe(res)
 })
 async function test() {
-  const browser = await chromium.launch({channel: 'chrome'})
+  const browser = await chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: 'chrome'})
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(4000)
@@ -70,18 +70,35 @@ async function test() {
     await page.waitForSelector('#adapter')
     assert(await page.evaluate(() => !document.body.classList.contains('nav-open') && document.documentElement.scrollWidth <= innerWidth))
     await page.goto('http://127.0.0.1:' + server.address().port + '/')
+    assert.equal(await page.locator('#remote').count(), 0)
+    assert.equal(await page.locator('.voxl-phone').count(), 0)
     for (const width of [390, 1280]) {
       await page.setViewportSize({width, height: 900})
-      const phone = page.locator('.voxl-phone')
-      await phone.scrollIntoViewIfNeeded()
-      await page.locator('.voxl-phone img').evaluate(img => img.decode())
-      assert(await phone.evaluate(el => {
+      const section = page.locator('#mobile-duo')
+      const sim = page.locator('#reflex-duo-sim')
+      await section.scrollIntoViewIfNeeded()
+      await sim.scrollIntoViewIfNeeded()
+      assert.equal(await section.count(), 1)
+      assert.equal(await sim.count(), 1)
+      assert(await page.evaluate(() => {
+        const el = document.querySelector('#reflex-duo-sim')
+        const frame = document.querySelector('.duo-stage-frame')
+        if (!el || !frame) return false
         const rect = el.getBoundingClientRect()
-        return rect.left >= 0 && rect.right <= innerWidth && rect.width > rect.height * 2
+        const cs = getComputedStyle(frame)
+        return (
+          document.documentElement.scrollWidth <= innerWidth &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          cs.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          cs.boxShadow === 'none'
+        )
       }))
       if (process.env.REFLEX_SCREENSHOT) {
         await page.waitForTimeout(950)
-        await phone.screenshot({path: process.env.REFLEX_SCREENSHOT + width + '.png'})
+        await section.screenshot({path: process.env.REFLEX_SCREENSHOT + width + '.png'})
       }
     }
     assert.deepEqual(errors, [])
