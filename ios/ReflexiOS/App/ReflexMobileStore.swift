@@ -76,6 +76,7 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var isDemoMode: Bool
     @Published public private(set) var connected: Bool = false
     @Published public private(set) var transportBackend: ReflexCoreTransportBackend = .offlineDemo
+    @Published public private(set) var rustCoreReport: ReflexRustSelfTestReport
 
     @Published public var serverURLString: String
     @Published public var serverToken: String
@@ -105,6 +106,7 @@ public final class ReflexMobileStore: ObservableObject {
     private var pollTask: Task<Void, Never>?
 
     public init(demoMode: Bool = false) {
+        self.rustCoreReport = ReflexCoreBridge.bootstrap()
         let savedURL = UserDefaults.standard.string(forKey: "reflex.serverURL") ?? ""
         let savedToken = DeviceKeychain.load(account: "daemon-token") ?? ""
         self.serverURLString = savedURL

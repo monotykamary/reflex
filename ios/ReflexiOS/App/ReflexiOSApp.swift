@@ -27,6 +27,7 @@ public struct ReflexiOSApp: App {
     private let preferLandscape: Bool
 
     public init() {
+        _ = ReflexCoreBridge.bootstrap()
         let args = ProcessInfo.processInfo.arguments
         let demo = args.contains("--demo") || args.contains { $0.hasPrefix("--demo-") }
 

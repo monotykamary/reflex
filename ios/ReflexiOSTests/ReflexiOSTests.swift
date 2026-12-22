@@ -146,4 +146,109 @@ final class ReflexiOSTests: XCTestCase {
         let blocks = FeedMarkdown.parseBlocks("# Heading\n\n- item one\n- item two")
         XCTAssertEqual(blocks.count, 2)
     }
+
+    // MARK: - Live UniFFI Rust Core Verification (`core/reflex-client` via `ReflexClientFFI.xcframework`)
+
+    func testLiveRustUniFFICoreBootAndTokens() {
+        XCTAssertTrue(
+            ReflexCoreBridge.isRustCoreAvailable,
+            "ReflexClientFFI.xcframework must be linked so the live gdp-wired Rust UniFFI core is active"
+        )
+
+        let report = ReflexCoreBridge.bootstrap()
+        XCTAssertTrue(report.isActive)
+        XCTAssertTrue(report.passed, "Rust core boot self-test failed: \(report.diagnosticLine)")
+        XCTAssertEqual(report.tokenVersion, "meniscus-nimvo-1")
+        XCTAssertEqual(report.handles, ["VirtualKeyboard", "RemoteControl", "TerminalSession", "FeedInbox"])
+        XCTAssertTrue(
+            report.diagnosticLine.hasPrefix("ReflexRustCore: ACTIVE version="),
+            "Unexpected diagnostic line: \(report.diagnosticLine)"
+        )
+        XCTAssertTrue(
+            report.diagnosticLine.contains("tokens=meniscus-nimvo-1 handles=[VirtualKeyboard,RemoteControl,TerminalSession,FeedInbox] selfTest=PASS"),
+            "Unexpected diagnostic line: \(report.diagnosticLine)"
+        )
+
+        // Verify real Rust meniscusDesignTokens() values hydrated into MeniscusMetrics
+        let tokens = MeniscusMetrics.canonicalTokens
+        XCTAssertTrue(tokens.sourceIsRust)
+        XCTAssertEqual(tokens.version, "meniscus-nimvo-1")
+        XCTAssertEqual(tokens.enterMs, 240)
+        XCTAssertEqual(tokens.exitMs, 160)
+        XCTAssertEqual(tokens.dragLockHoldMs, 350)
+        XCTAssertEqual(tokens.postureResizeDebounceMs, 250)
+        XCTAssertEqual(tokens.hingeCreasePt, 14.0, accuracy: 0.01)
+        XCTAssertEqual(tokens.darkWorkingHex, "#5C8CFF")
+        XCTAssertEqual(tokens.darkBlockedHex, "#FFB021")
+        XCTAssertEqual(tokens.darkDoneHex, "#40D187")
+        XCTAssertEqual(tokens.darkMicLiveHex, "#FF8A2B")
+        XCTAssertEqual(tokens.darkKeyPressedGlowHex, "#3B82F6")
+        XCTAssertEqual(tokens.builtInThemeNames.count, 4)
+
+        // Transport factory must select the live UniFFI Rust backend
+        let cfg = ReflexCoreConfig(baseURL: URL(string: "https://mac-studio.tailnet.ts.net")!, token: "test-token")
+        let transport = ReflexCoreBridge.makeTransport(config: cfg)
+        XCTAssertEqual(transport.backend, .uniffiRust)
+    }
+
+    func testLiveRustUniFFIKeyboardRemoteTerminalAndFeedHandles() {
+        let runtime = ReflexCoreBridge.makeIsolatedRuntime()
+        XCTAssertTrue(runtime.isActive)
+
+        // 1. VirtualKeyboardHandle: layouts + gdp-wired KeyboardModifiers chord & one-shot clear
+        XCTAssertEqual(runtime.keyboardLayoutRowCount(clamshell: false), 5)
+        XCTAssertEqual(runtime.keyboardLayoutRowCount(clamshell: true), 6)
+
+        XCTAssertEqual(runtime.tapModifier(.control), .oneShot)
+        let ctrlC = runtime.encodeChar("c", kittyFlags: 0)
+        XCTAssertEqual(ctrlC.vt100Sequence, "\u{03}")
+        XCTAssertEqual(ctrlC.hidModifiers, 0x01)
+        XCTAssertEqual(ctrlC.controlModeAfter, .off, "One-shot Control must clear after emitting chord")
+
+        XCTAssertEqual(runtime.tapModifier(.shift), .oneShot)
+        let shiftEnter = runtime.encodeEnter(kittyFlags: 1)
+        XCTAssertEqual(shiftEnter.vt100Sequence, "\u{1B}[13;2u")
+        XCTAssertEqual(shiftEnter.hidUsage, 0x28)
+        XCTAssertEqual(shiftEnter.shiftModeAfter, .off)
+
+        // 2. RemoteControlHandle: 5-posture transitions, 350ms drag-lock law, zoom + Fit
+        let clamshell = runtime.setRemotePosture(.clamshell)
+        XCTAssertEqual(clamshell.posture, .clamshell)
+
+        let tooShortHold = runtime.longPressDragLock(holdMs: 200)
+        XCTAssertFalse(tooShortHold.dragLocked, "gdp-wired drag_lock_requires_350ms law forbids <350ms drag lock")
+
+        let engaged = runtime.longPressDragLock(holdMs: 350)
+        XCTAssertTrue(engaged.dragLocked)
+
+        let released = runtime.releaseDragLock()
+        XCTAssertFalse(released.dragLocked)
+
+        let direct = runtime.setRemotePointerMode(.directTouch)
+        XCTAssertEqual(direct.pointerMode, .directTouch)
+
+        let zoomed = runtime.pinchZoom(percent: 250)
+        XCTAssertEqual(zoomed.zoomPct, 250)
+        let fitted = runtime.fitZoom()
+        XCTAssertEqual(fitted.zoomPct, 100)
+
+        let unfolded = runtime.setRemotePosture(.unfoldedFlat)
+        XCTAssertEqual(unfolded.posture, .unfoldedFlat)
+
+        // 3. TerminalSessionHandle: live Rust vt100 parsing of ANSI bytes
+        let termBytes = Data("\u{1B}[32mReflex\u{1B}[0m Rust Core\r\n$ ".utf8)
+        let termSnap = runtime.feedOfflineTerminalBytes(termBytes, pane: "ios-unit-test", cols: 80, rows: 24)
+        XCTAssertEqual(termSnap.pane, "ios-unit-test")
+        XCTAssertEqual(termSnap.cols, 80)
+        XCTAssertEqual(termSnap.rows, 24)
+        XCTAssertTrue(
+            termSnap.textLines.contains(where: { $0.contains("Reflex Rust Core") }),
+            "Expected Rust vt100 grid to render 'Reflex Rust Core', got: \(termSnap.textLines.prefix(4))"
+        )
+
+        // 4. FeedInboxHandle: gdp-wired FeedThreadLaw unread -> markRead transition
+        let feedCycle = runtime.evaluateFeedUnreadCycle(postId: "ios-unit-feed-1")
+        XCTAssertEqual(feedCycle.before, 1)
+        XCTAssertEqual(feedCycle.after, 0)
+    }
 }

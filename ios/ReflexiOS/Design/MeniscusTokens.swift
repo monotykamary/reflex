@@ -8,6 +8,13 @@ import UIKit
 // MARK: - Spacing & Radii
 
 public enum MeniscusMetrics {
+    /// Canonical Meniscus × Nimvo token table hydrated from live Rust `meniscusDesignTokens()`
+    /// when `ReflexClientFFI.xcframework` is linked, with automatic SwiftPM fallback.
+    public static var canonicalTokens: MeniscusCanonicalTokens { ReflexCoreBridge.meniscusTokens }
+    public static var canonicalTokenVersion: String { canonicalTokens.version }
+    public static var dragLockHoldMs: Int { canonicalTokens.dragLockHoldMs }
+    public static var postureResizeDebounceMs: Int { canonicalTokens.postureResizeDebounceMs }
+
     public static let deckTopRadiusPortrait: CGFloat = 24
     public static let deckTopRadiusClamshell: CGFloat = 22
     public static let keywellRadiusPortrait: CGFloat = 14
@@ -24,7 +31,7 @@ public enum MeniscusMetrics {
     public static let hotbarHeightCompact: CGFloat = 36
     public static let hotbarHeightExpanded: CGFloat = 38
     public static let accessoryBarHeight: CGFloat = 40
-    public static let hingeCreaseDeadZone: CGFloat = 14
+    public static var hingeCreaseDeadZone: CGFloat { canonicalTokens.hingeCreasePt }
 }
 
 // MARK: - Native Liquid Glass Surface Modifiers (iOS 26+)

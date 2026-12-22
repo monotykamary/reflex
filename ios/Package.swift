@@ -21,6 +21,7 @@ let package = Package(
             path: "ReflexiOS",
             exclude: [
                 "App/ReflexiOSApp.swift",
+                "Generated",
                 "Resources",
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]

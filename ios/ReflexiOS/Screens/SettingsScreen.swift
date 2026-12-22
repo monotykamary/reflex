@@ -43,6 +43,11 @@ public struct SettingsScreen: View {
                             Text(store.transportBackend.rawValue)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
+                            if store.rustCoreReport.isActive {
+                                Text("UniFFI Rust v\(store.rustCoreReport.coreVersion) · \(store.rustCoreReport.tokenVersion)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(Tone.done)
+                            }
                         }
                         Spacer()
                         Button("Pair QR") {

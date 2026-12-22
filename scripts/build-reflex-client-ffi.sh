@@ -10,6 +10,8 @@
 #   scripts/build-reflex-client-ffi.sh apple
 #       Generate UniFFI 0.28 Swift bindings + ReflexClientFFI.xcframework
 #       (aarch64-apple-darwin via Forge + cargo-portable + audit; iOS/iOS-sim via Xcode iOS SDK)
+#       and stage ios/ReflexiOS/Generated/{reflex_client.swift,reflex_wire.swift}
+#       + ios/Frameworks/ReflexClientFFI.xcframework (disable staging with IOS_STAGE_FFI=0)
 #   scripts/build-reflex-client-ffi.sh wasm
 #       Build wasm32-unknown-unknown release bundle
 #   scripts/build-reflex-client-ffi.sh all
@@ -363,13 +365,19 @@ build_apple() {
     )
 
     # Combine both crate FFI headers + modulemaps so one XCFramework exposes
-    # both `reflex_clientFFI` and `reflex_wireFFI` cleanly to Swift.
-    cp "$swift_dir/reflex_clientFFI.h" "$headers_dir/"
-    cp "$swift_dir/reflex_wireFFI.h" "$headers_dir/"
+    # both `reflex_wireFFI` and `reflex_clientFFI` cleanly to Swift with a single
+    # canonical RustBuffer/ForeignBytes/RustCallStatus definition shared via
+    # Clang module import (preventing cross-module RustBuffer type mismatches).
+    cp "$swift_dir/reflex_wireFFI.h" "$headers_dir/reflex_wireFFI.h"
     {
-        cat "$swift_dir/reflex_clientFFI.modulemap"
-        printf '\n'
+        printf '#pragma once\n'
+        printf '#include "reflex_wireFFI.h"\n\n'
+        cat "$swift_dir/reflex_clientFFI.h"
+    } > "$headers_dir/reflex_clientFFI.h"
+    {
         cat "$swift_dir/reflex_wireFFI.modulemap"
+        printf '\n'
+        cat "$swift_dir/reflex_clientFFI.modulemap"
     } > "$headers_dir/module.modulemap"
 
     # Desktop macOS slice uses Prism Forge + cargo-portable + cargo portable audit.
@@ -389,6 +397,20 @@ build_apple() {
         -library "$libs_dir/aarch64-apple-ios-sim/libreflex_client.a" -headers "$headers_dir" \
         -library "$libs_dir/aarch64-apple-darwin/libreflex_client.a" -headers "$headers_dir" \
         -output "$xcfw_path"
+
+    if [ "${IOS_STAGE_FFI:-1}" = "1" ] && [ -d "$ROOT/ios/ReflexiOS" ]; then
+        local ios_generated_dir="$ROOT/ios/ReflexiOS/Generated"
+        local ios_frameworks_dir="$ROOT/ios/Frameworks"
+        local ios_xcfw="$ios_frameworks_dir/ReflexClientFFI.xcframework"
+        log "Staging UniFFI Swift bindings into $ios_generated_dir and XCFramework into $ios_xcfw ..."
+        mkdir -p "$ios_generated_dir" "$ios_frameworks_dir"
+        cp -f "$swift_dir/reflex_client.swift" "$ios_generated_dir/reflex_client.swift"
+        cp -f "$swift_dir/reflex_wire.swift" "$ios_generated_dir/reflex_wire.swift"
+        rm -rf "$ios_xcfw"
+        cp -R "$xcfw_path" "$ios_xcfw"
+        ls -lh "$ios_generated_dir/reflex_client.swift" "$ios_generated_dir/reflex_wire.swift"
+        ls -ld "$ios_xcfw"
+    fi
 
     ls -lh "$swift_dir/reflex_client.swift" "$swift_dir/reflex_wire.swift"
     ls -ld "$xcfw_path"
