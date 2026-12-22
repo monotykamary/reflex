@@ -374,7 +374,7 @@
   clip-path: inset(0 round 33px);
 }
 .rds-css3d-screen.is-fold-half {
-  width: 405px;
+  width: 406px;
   height: 590px;
 }
 .rds-css3d-screen.is-fold-left {
@@ -420,7 +420,7 @@
   pointer-events: none;
 }
 .rds-css3d-screen.is-fold-right .rds-fold-clip-inner {
-  transform: translateX(-405px);
+  transform: translateX(-404px);
 }
 
 /* Whisper-Subtle Wide Flexible-OLED Central Crease (Unfolded & Clamshell)
@@ -2901,12 +2901,15 @@ button.rds-duo-widget-card:active {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  background: rgba(255, 255, 255, 0.94);
-  color: #111318;
+  background: rgba(10, 12, 20, 0.56);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 0.75px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
   font-family: var(--rds-mono);
   font-size: 10px;
   font-weight: 700;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
 }
 .rds-reels-nav-btn {
   width: 18px;
@@ -2915,14 +2918,114 @@ button.rds-duo-widget-card:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #111318;
+  color: #ffffff;
 }
 .rds-reels-nav-btn:hover:not(:disabled) {
-  background: rgba(17, 19, 24, 0.10);
+  background: rgba(255, 255, 255, 0.16);
 }
 .rds-reels-nav-btn:disabled {
-  opacity: 0.30;
+  opacity: 0.32;
 }
+
+/* Consistent Light Mode Reflex Feed (matches Meniscus Light when System/App theme is Light!) */
+.rds-app-theme-light .rds-reels-root {
+  background: #f2f4fa;
+  color: #141826;
+}
+.rds-app-theme-light .rds-reel-canvas {
+  background: linear-gradient(155deg, #eef2fc 0%, #e4eaf8 54%, #eaecf7 100%) !important;
+}
+.rds-app-theme-light .rds-slide-grid {
+  opacity: 0.22;
+  background-image:
+    linear-gradient(rgba(30, 48, 96, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 48, 96, 0.08) 1px, transparent 1px);
+}
+.rds-app-theme-light .rds-slide-stage-card {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(20, 28, 52, 0.12);
+  box-shadow: 0 14px 34px rgba(17, 24, 48, 0.10), inset 0 1px 0 #ffffff;
+  color: #141826;
+}
+.rds-app-theme-light .rds-slide-stage-card [style*="rgba(255,255,255"] {
+  color: rgba(20, 24, 38, 0.56) !important;
+}
+.rds-app-theme-light .rds-slide-pill {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.28);
+  color: #1d4ed8;
+}
+.rds-app-theme-light .rds-slide-headline { color: #111522; }
+.rds-app-theme-light .rds-slide-code {
+  background: #f5f7fc;
+  border-color: rgba(20, 28, 52, 0.10);
+  color: #242b40;
+}
+.rds-app-theme-light .rds-slide-kpi {
+  background: #f4f6fb;
+  border-color: rgba(20, 28, 52, 0.09);
+}
+.rds-app-theme-light .rds-slide-kpi-v { color: #111522; }
+.rds-app-theme-light .rds-slide-kpi-k { color: rgba(20, 24, 38, 0.56); }
+
+.rds-app-theme-light .rds-story-seg { background: rgba(17, 22, 38, 0.16); }
+.rds-app-theme-light .rds-story-seg > i { background: #1d4ed8; }
+
+.rds-app-theme-light .rds-reels-nav-pill,
+.rds-app-theme-light .rds-reels-icon-btn {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(17, 22, 38, 0.12);
+  color: #141826;
+  box-shadow: 0 4px 14px rgba(17, 24, 48, 0.12);
+}
+.rds-app-theme-light .rds-reels-nav-btn { color: #141826; }
+.rds-app-theme-light .rds-reels-nav-btn:hover:not(:disabled),
+.rds-app-theme-light .rds-reels-icon-btn:hover { background: rgba(17, 22, 38, 0.08); }
+
+.rds-app-theme-light .rds-rail-action { color: #141826; }
+.rds-app-theme-light .rds-rail-circle {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(17, 22, 38, 0.14);
+  color: #141826;
+  box-shadow: 0 6px 16px rgba(17, 24, 48, 0.12);
+}
+.rds-app-theme-light .rds-rail-avatar-circle {
+  background: #ffffff;
+  border-color: rgba(17, 22, 38, 0.22);
+}
+.rds-app-theme-light .rds-rail-avatar-badge { border-color: #ffffff; }
+.rds-app-theme-light .rds-rail-lbl {
+  color: #141826;
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.9);
+}
+
+.rds-app-theme-light .rds-reels-scrim {
+  background: linear-gradient(
+    to top,
+    rgba(242, 244, 250, 0.98) 0%,
+    rgba(242, 244, 250, 0.88) 54%,
+    rgba(242, 244, 250, 0.35) 82%,
+    rgba(242, 244, 250, 0) 100%
+  );
+}
+.rds-app-theme-light .rds-reels-handle { color: #111522; text-shadow: none; }
+.rds-app-theme-light .rds-reels-ago,
+.rds-app-theme-light .rds-reels-subline { color: rgba(20, 24, 38, 0.62); text-shadow: none; }
+.rds-app-theme-light .rds-reels-caption { color: #1b2030; text-shadow: none; }
+.rds-app-theme-light .rds-reels-caption strong { color: #111522; }
+.rds-app-theme-light .rds-reels-kind-pill {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.28);
+  color: #1d4ed8;
+}
+.rds-app-theme-light .rds-reels-reply-bar {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(17, 22, 38, 0.14);
+}
+.rds-app-theme-light .rds-reels-reply-bar input { color: #141826; }
+.rds-app-theme-light .rds-reels-reply-bar input::placeholder { color: rgba(20, 24, 38, 0.45); }
+.rds-app-theme-light .rds-reels-scrubber { background: rgba(17, 22, 38, 0.12); }
+.rds-app-theme-light .rds-reels-scrubber > i { background: #1d4ed8; }
 .rds-reels-root.is-hud-hidden .rds-reels-header-left,
 .rds-reels-root.is-hud-hidden .rds-reels-header-right > :not([data-action="feed-toggle-hud"]) {
   opacity: 0;

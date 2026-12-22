@@ -2365,20 +2365,28 @@
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
       const portalScaleX = typeof o.portalScaleX === 'number' ? o.portalScaleX : 1.0;
 
+      const counterDeg = typeof o.counterRotYDeg === 'number' ? o.counterRotYDeg : 0;
+
+      // TRUE STATIONARY SOFTWARE PLANE:
+      // Counter-rotates the UI viewport + its pre-blurred clone in true 3D perspective around the hinge edge
+      // so the software stays FLAT facing the viewer while the physical leaf swings like a frosted window,
+      // naturally revealing trapezoidal OLED black space around the lifted outer edge (ZERO backdrop-filter -> 0 flicker!)
+      const hasPlaneWarp = Math.abs(counterDeg) > 0.15 || Math.abs(portalScaleX - 1.0) > 0.002;
       const optics = screenEl.querySelector('[data-fold-optics]');
       const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
       // Disable ALL inner backdrop-filter while 3D folding so macOS Chromium Metal NEVER evicts/flickers tiles!
-      screenEl.classList.toggle('is-folding', active || Math.abs(portalScaleX - 1.0) > 0.002);
+      screenEl.classList.toggle('is-folding', active || hasPlaneWarp);
 
-      // Pure-2D hinge-anchored horizontal contraction applied identically to sharp base UI + pre-blurred clones!
-      // Keeps hinge edge 100% flush & full-height while pulling outer edge inward to reveal authentic OLED black space!
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
+      const planeTransform = hasPlaneWarp
+        ? ('perspective(980px) rotateY(' + counterDeg.toFixed(2) + 'deg) scaleX(' + portalScaleX.toFixed(4) + ')')
+        : '';
       const syncScale = function (node) {
         if (!node) return;
         if (node.style.filter) node.style.filter = '';
-        if (Math.abs(portalScaleX - 1.0) > 0.002) {
+        if (hasPlaneWarp) {
           node.style.transformOrigin = o.originX || '0% 50%';
-          node.style.transform = 'scaleX(' + portalScaleX.toFixed(4) + ')';
+          node.style.transform = planeTransform;
         } else if (node.style.transform && !node.classList.contains('rds-fold-clip-inner')) {
           node.style.transform = '';
           node.style.transformOrigin = '';
@@ -2460,24 +2468,25 @@
       //    revealing pure-2D black space + silky 3-layer feathered spatial blur before powering off!
       const coverAngleRad = THREE.MathUtils.degToRad(Math.min(90, deg));
       const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
-      const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.95) : 0;
-      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.35) * 0.90 : 0;
-      const coverBlackout = isBook ? smoothstepRange(deg, 20, 56) : 0;
-      const coverScaleX = (isBook && deg > 1.5 && deg < 76) ? (1.0 - coverSin * 0.115) : 1.0;
+      const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.90) : 0;
+      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.30) * 0.85 : 0;
+      const coverBlackout = isBook ? smoothstepRange(deg, 24, 58) : 0;
+      const coverCounterRotY = (isBook && deg > 1.0 && deg < 76) ? Math.min(34, deg * 0.72) : 0;
+      const coverScaleX = (isBook && deg > 1.0 && deg < 76) ? (1.0 - coverSin * 0.04) : 1.0;
 
-      // 2. Inner Unfolded Displays (waking up ~54°->104°, converging onto software plane at 180°):
-      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO BLACK SPACE!
-      //    - Left Wing (foldLeft): Hinge edge (RIGHT) is 100% SHARP & FLUSH on the software plane;
-      //      outer LEFT edge pulls cleanly into OLED black space + gradual 3-layer spatial blur,
-      //      smoothly closing the black space and converging to 0px blur at 180°!
+      // 2. Inner Unfolded Displays (waking up early 14°->42°, converging onto stationary flat software plane at 180°):
+      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO TILT!
+      //    - Left Wing (foldLeft): Counter-rotates negatively around right hinge edge so software stays FLAT
+      //      and coplanar with Right Half while the left physical screen swings toward it like a frosted window!
       const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
       const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
       const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
-      const leftBlur = inMidFold ? Math.pow(innerSin, 0.88) : 0;
-      const leftDark = inMidFold ? Math.pow(innerSin, 1.30) * 0.85 : 0;
+      const leftBlur = inMidFold ? Math.pow(innerSin, 0.86) : 0;
+      const leftDark = inMidFold ? Math.pow(innerSin, 1.28) * 0.82 : 0;
       // Inner displays wake up EARLY (14° -> 42°) so the software-plane blur feels alive right as you open the Duo!
       const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 14, 42)) : 0;
-      const leftScaleX = (inMidFold && alphaDeg > 1.5 && alphaDeg < 88) ? (1.0 - innerSin * 0.125) : 1.0;
+      const leftCounterRotY = (inMidFold && alphaDeg > 1.0 && alphaDeg < 95) ? -Math.min(34, alphaDeg * 0.64) : 0;
+      const leftScaleX = (inMidFold && alphaDeg > 1.0 && alphaDeg < 95) ? (1.0 - innerSin * 0.04) : 1.0;
 
       const activeMetric = deg < 90 ? coverBlur : leftBlur;
       ctx.hingeOpticsFactor = activeMetric > 0.012 ? Number(activeMetric.toFixed(3)) : 0;
@@ -2486,16 +2495,16 @@
 
       driveFrostedWindow(ctx.screenEls.cover, {
         blur: coverBlur, dark: coverDark, blackout: coverBlackout,
-        portalScaleX: coverScaleX, originX: '0% 50%'
+        counterRotYDeg: coverCounterRotY, portalScaleX: coverScaleX, originX: '0% 50%'
       });
-      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, portalScaleX: 1.0 });
+      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, counterRotYDeg: 0, portalScaleX: 1.0 });
       driveFrostedWindow(ctx.screenEls.foldLeft, {
         blur: leftBlur, dark: leftDark, blackout: innerBlackout,
-        portalScaleX: leftScaleX, originX: '405px 50%'
+        counterRotYDeg: leftCounterRotY, portalScaleX: leftScaleX, originX: '406px 50%'
       });
       // Plane-locked Right Half: NEVER blurs, NEVER shifts! Only wakes smoothly from black on hardware handoff!
       driveFrostedWindow(ctx.screenEls.foldRight, {
-        blur: 0, dark: 0, blackout: innerBlackout, portalScaleX: 1.0
+        blur: 0, dark: 0, blackout: innerBlackout, counterRotYDeg: 0, portalScaleX: 1.0
       });
 
       // Layer 3 subtle frosted-glass scattering overlay (ZERO on plane-locked foldRight & flat!)
@@ -2771,14 +2780,15 @@
         ? computeSlabOcclusionOnScreen([-303.5, 303.5, -1.5, 20.5, -2.0, 397.5], ctx.duoClamGroup.matrixWorld, ctx.cssObjs.clamTop, 590, 384)
         : null;
 
+      // Stop occluder slabs 2.5px BEFORE the hinge (x = 0) so NEITHER leaf ever clips a black hairline slit at the crease!
       const foldRightOcc = (inMidFold && ctx.bookLeftMesh)
-        ? computeSlabOcclusionOnScreen([-413.5, 1.5, -303.5, 303.5, -10.5, 10.5], ctx.bookLeftMesh.matrixWorld, ctx.cssObjs.foldRight, 405, 590)
+        ? computeSlabOcclusionOnScreen([-413.5, -2.5, -303.5, 303.5, -10.5, 10.5], ctx.bookLeftMesh.matrixWorld, ctx.cssObjs.foldRight, 406, 590)
         : null;
       const foldLeftOcc = (inMidFold && ctx.bookRightPivot)
-        ? computeSlabOcclusionOnScreen([-1.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.foldLeft, 405, 590)
+        ? computeSlabOcclusionOnScreen([2.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.foldLeft, 406, 590)
         : null;
       const coverOcc = (isBook && deg < 74 && ctx.bookRightPivot)
-        ? computeSlabOcclusionOnScreen([-1.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.cover, 398, 590)
+        ? computeSlabOcclusionOnScreen([2.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.cover, 398, 590)
         : null;
 
       // Apply exact silhouette polygon clips (constant polygon(evenodd) on book halves -> ZERO clip-layer flicker!)
@@ -3563,13 +3573,13 @@
         coverObj.rotation.y = Math.PI;
         cssLeftInner.add(coverObj);
 
-        // Hinged Bent-Half CSS3D Panels for Real 3D Mid-Fold Optics (2° .. 176°)
+        // Hinged Bent-Half CSS3D Panels for Real 3D Mid-Fold Optics (406px wide at ±202.0 -> 1px seamless crease overlap!)
         const foldLeftObj = new THREE.CSS3DObject(screens.foldLeft);
-        foldLeftObj.position.set(-202.5, 0, DUO_HALF_T + 0.55);
+        foldLeftObj.position.set(-202.0, 0, DUO_HALF_T + 0.55);
         cssLeftInner.add(foldLeftObj);
 
         const foldRightObj = new THREE.CSS3DObject(screens.foldRight);
-        foldRightObj.position.set(202.5, 0, DUO_HALF_T + 0.55);
+        foldRightObj.position.set(202.0, 0, DUO_HALF_T + 0.55);
         cssBookGroup.add(foldRightObj);
 
         // CSS3D Seamless Unfolded 7.6" Inner Screen (at resting 180°; z=+0.50 behind fold halves +0.55 for 0-blink overlap!)
@@ -3620,7 +3630,8 @@
           new THREE.PlaneGeometry(412, 604),
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [40, 0.5, 0.5, 40],
-            innerW: 404, innerH: 588, innerOffsetX: 4, innerR: [32, 0.5, 0.5, 32],
+            // Extend inner cutout 6px past the hinge edge so ZERO black bezel border paints at the center crease!
+            innerW: 410, innerH: 588, innerOffsetX: 7, innerR: [32, 0.5, 0.5, 32],
             rimT: 2.0, hingeSide: 1.0
           })
         );
@@ -3638,7 +3649,8 @@
           new THREE.PlaneGeometry(412, 604),
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [0.5, 40, 40, 0.5],
-            innerW: 404, innerH: 588, innerOffsetX: -4, innerR: [0.5, 32, 32, 0.5],
+            // Extend inner cutout 6px past the hinge edge so ZERO black bezel border paints at the center crease!
+            innerW: 410, innerH: 588, innerOffsetX: -7, innerR: [0.5, 32, 32, 0.5],
             rimT: 2.0, hingeSide: -1.0
           })
         );
@@ -6218,7 +6230,7 @@
         tabContent = renderAgentsTabHtml(false);
       }
 
-      const isCinemaFeed = !state.terminalPushed && state.activeTab === 'feed';
+      const isCinemaFeed = !state.terminalPushed && state.activeTab === 'feed' && getEffectiveAppTheme() === 'dark';
 
       // 5.4" Folded Duo Cover: Authentic iOS 27 Duo persistent right-edge rail (NO top status bar, NO bottom tab bar!)
       if (mode === 'duo-cover') {
