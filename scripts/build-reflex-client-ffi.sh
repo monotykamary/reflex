@@ -304,6 +304,7 @@ build_android() {
         "$TARGET_DIR/debug/uniffi-bindgen" generate \
             --library "$host_lib" \
             --language kotlin \
+            --config "$CORE_DIR/reflex-client/uniffi.toml" \
             --out-dir "$kotlin_out"
     )
 
