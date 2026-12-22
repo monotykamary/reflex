@@ -178,4 +178,178 @@
       setTimeout(() => { btn.textContent = "Copy"; }, 1600);
     })
   );
+
+  // First-party iOS & iPhone Duo TestFlight Waitlist hydration & submission.
+  const wlForm = document.getElementById("waitlist-form");
+  if (wlForm) {
+    const emailInput = wlForm.querySelector("#wl-email");
+    const noteInput = wlForm.querySelector("#wl-note");
+    const honeypotInput = wlForm.querySelector("#wl-company");
+    const errorBox = wlForm.querySelector("[data-waitlist-error]");
+    const offlineBox = wlForm.querySelector("[data-waitlist-offline]");
+    const submitBtn = wlForm.querySelector("[data-waitlist-submit]");
+    const submitLabel = wlForm.querySelector("[data-waitlist-submit-label]");
+    const confirmBox = document.querySelector("[data-waitlist-confirm]");
+    const confirmBadge = document.querySelector("[data-waitlist-badge]");
+    const confirmTitle = document.querySelector("[data-waitlist-confirm-title]");
+    const confirmSub = document.querySelector("[data-waitlist-confirm-sub]");
+    const confirmEmail = document.querySelector("[data-waitlist-confirm-email]");
+    const confirmPos = document.querySelector("[data-waitlist-position]");
+    const confirmPosTotal = document.querySelector("[data-waitlist-pos-total]");
+    const resetBtn = document.querySelector("[data-waitlist-reset]");
+    const liveCounterEls = dl("[data-waitlist-counter]");
+    const totalNumEls = dl("[data-waitlist-total]");
+    const duoNumEls = dl("[data-waitlist-duo]");
+
+    const renderStats = (count, duoCount) => {
+      const safeCount = Number.isFinite(count) && count >= 0 ? count : null;
+      const safeDuo = Number.isFinite(duoCount) && duoCount >= 0 ? duoCount : null;
+      if (safeCount === null) return;
+
+      totalNumEls.forEach((el) => { el.textContent = safeCount.toLocaleString(); });
+      if (safeDuo !== null) {
+        duoNumEls.forEach((el) => { el.textContent = safeDuo.toLocaleString(); });
+      }
+
+      const summary =
+        safeCount === 0
+          ? "Wave 1 open · Claim a founding spot"
+          : safeDuo && safeDuo > 0
+            ? `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} queued · ${safeDuo.toLocaleString()} on iPhone Duo`
+            : `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} queued for TestFlight`;
+      liveCounterEls.forEach((el) => { el.textContent = summary; });
+    };
+
+    fetch("/api/waitlist/stats", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((data) => {
+        if (data && data.ok) renderStats(data.count, data.duoCount);
+      })
+      .catch(() => {
+        // Static preview or offline fallback — keep graceful default copy.
+        totalNumEls.forEach((el) => { if (el.textContent === "—") el.textContent = "Wave 1"; });
+        duoNumEls.forEach((el) => { if (el.textContent === "—") el.textContent = "Priority"; });
+      });
+
+    const showError = (msg) => {
+      if (offlineBox) offlineBox.hidden = true;
+      if (errorBox) {
+        errorBox.textContent = msg;
+        errorBox.hidden = false;
+      }
+    };
+    const clearAlerts = () => {
+      if (errorBox) { errorBox.textContent = ""; errorBox.hidden = true; }
+      if (offlineBox) offlineBox.hidden = true;
+    };
+
+    const isLikelyEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+
+    wlForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearAlerts();
+
+      const email = (emailInput?.value || "").trim().toLowerCase();
+      if (!isLikelyEmail(email)) {
+        showError("Please enter a valid Apple ID email address (e.g. you@icloud.com).");
+        emailInput?.focus();
+        return;
+      }
+
+      const devices = Array.from(wlForm.querySelectorAll('input[name="devices"]:checked')).map((el) => el.value);
+      if (devices.length === 0) {
+        showError("Select at least one Apple device so we send the right TestFlight build.");
+        return;
+      }
+
+      const harnesses = Array.from(wlForm.querySelectorAll('input[name="harnesses"]:checked')).map((el) => el.value);
+      const note = (noteInput?.value || "").trim();
+      const company = honeypotInput?.value || "";
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (submitLabel) submitLabel.textContent = "Reserving your spot…";
+
+      try {
+        const res = await fetch("/api/waitlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ email, devices, harnesses, note, company }),
+        });
+
+        let payload = null;
+        try {
+          payload = await res.json();
+        } catch {
+          payload = null;
+        }
+
+        if (res.ok && payload && payload.ok) {
+          const position = Number(payload.position) || 1;
+          const total = Number(payload.total) || position;
+          if (typeof payload.total === "number") {
+            const currentDuo = Number(payload.duoCount);
+            renderStats(payload.total, Number.isFinite(currentDuo) ? currentDuo : undefined);
+          }
+
+          if (confirmBadge) {
+            confirmBadge.textContent = payload.alreadyRegistered ? "Already Registered" : "Spot Reserved";
+          }
+          if (confirmTitle) {
+            confirmTitle.textContent = payload.alreadyRegistered
+              ? "Your Apple ID is already in the TestFlight queue."
+              : "You’re on the iOS & iPhone Duo TestFlight list.";
+          }
+          if (confirmSub) {
+            confirmSub.textContent = payload.alreadyRegistered
+              ? "Your original wave position is preserved — no need to register again."
+              : `Registered for ${devices.join(", ")}. We’ll invite testers in wave order.`;
+          }
+          if (confirmEmail) confirmEmail.textContent = email;
+          if (confirmPos) confirmPos.textContent = `#${position.toLocaleString()}`;
+          if (confirmPosTotal) {
+            confirmPosTotal.textContent = `of ${total.toLocaleString()} ${total === 1 ? "tester" : "testers"}`;
+          }
+
+          wlForm.hidden = true;
+          if (confirmBox) confirmBox.hidden = false;
+          return;
+        }
+
+        if (res.status === 400 || res.status === 429) {
+          showError(payload?.error || "Could not complete signup. Please check your details and try again.");
+          return;
+        }
+
+        if (offlineBox) offlineBox.hidden = false;
+      } catch {
+        if (offlineBox) offlineBox.hidden = false;
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+        if (submitLabel) submitLabel.textContent = "Reserve TestFlight Spot →";
+      }
+    });
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        clearAlerts();
+        if (confirmBox) confirmBox.hidden = true;
+        wlForm.hidden = false;
+        if (emailInput) {
+          emailInput.value = "";
+          emailInput.focus();
+        }
+        if (noteInput) noteInput.value = "";
+      });
+    }
+  }
+
+  // Smooth jump to waitlist focuses email gently when clicking TestFlight CTAs.
+  dl('a[href="#testflight"]').forEach((link) => {
+    link.addEventListener("click", () => {
+      const target = document.getElementById("wl-email");
+      if (target && !document.getElementById("waitlist-form")?.hidden) {
+        setTimeout(() => target.focus({ preventScroll: true }), 420);
+      }
+    });
+  });
 })();

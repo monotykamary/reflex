@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reflex — Say what. Reflex finds where.</title>
-<meta name="description" content="Terminal-native control for every coding agent you run — on this Mac, your other Macs, cloud sandboxes, and your phone. System 1 routing, a Reels-style feed, Permission Guard, harness profiles, and voxl remote desktops with mic and camera passthrough.">
-<meta name="theme-color" content="#08090c">
+<meta name="description" content="Terminal-native control for every coding agent you run — on this Mac, your other Macs, cloud sandboxes, iPhone Duo, iOS, and Android Foldables. System 1 routing, Reels-style feed, Permission Guard, etched-glass KeyDeck, and voxl remote desktops with mic and camera passthrough.">
+<meta name="theme-color" content="#07080c">
 <meta property="og:title" content="Reflex — Say what. Reflex finds where.">
-<meta property="og:description" content="Terminal-native control for every coding agent across your Macs, cloud sandboxes, and phone. System 1 routing, Reels-style feed, Permission Guard, profiles, and remote desktops with mic &amp; camera passthrough.">
+<meta property="og:description" content="Terminal-native control for every coding agent across your Macs, cloud sandboxes, iPhone Duo, iOS, and Android. System 1 routing, Reels-style feed, Permission Guard, etched-glass KeyDeck, and remote desktops with mic &amp; camera passthrough.">
 <link rel="canonical" href="https://reflex.farm/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://reflex.farm/">
@@ -20,6 +20,7 @@
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="alternate" type="application/rss+xml" title="Reflex updates" href="appcast.xml">
 <link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="duo-sim.css">
 </head>
 <body>
 
@@ -27,45 +28,53 @@
   <div class="wrap">
     <a class="brand" href="/"><img src="assets/icon-512.png" alt=""><span>Reflex</span></a>
     <div class="links">
-      <a class="hide-sm" href="#feed">Feed</a>
-      <a class="hide-sm" href="#where">Routing</a>
-      <a class="hide-sm" href="#permissions">Permissions</a>
-      <a class="hide-xs" href="#remote">Remote Desktop</a>
+      <a class="hide-sm" href="#mobile-duo">iPhone Duo</a>
+      <a class="hide-md" href="#feed">Feed</a>
+      <a class="hide-md" href="#where">Routing</a>
+      <a class="hide-md" href="#permissions">Permissions</a>
+      <a class="hide-sm" href="#remote">Remote</a>
+      <a class="hide-xs nav-tf" href="#testflight">TestFlight</a>
       <a href="/docs/">Docs</a>
-      <a class="hide-sm" href="#faq">FAQ</a>
-      <a class="hide-xs" href="https://github.com/monotykamary/reflex">GitHub</a>
+      <a class="hide-sm" href="https://github.com/monotykamary/reflex">GitHub</a>
       <a class="get" data-platform-download data-get href="https://github.com/monotykamary/reflex/releases/latest">Download</a>
     </div>
   </div>
 </nav>
 
 <header class="hero">
+  <div class="hero-aurora" aria-hidden="true"></div>
   <div class="wrap">
-    <a class="hero-badge fade" href="#reflex-link">
+    <a class="hero-badge fade" href="#mobile-duo">
       <i class="dot" aria-hidden="true"></i>
-      <span><strong data-version>v0.1.213</strong> · Watch Reflex Link in action →</span>
+      <span><strong data-version>v0.1.322</strong> · Interactive iPhone Duo, KeyDeck &amp; TestFlight →</span>
     </a>
     <img class="icon fade" style="--d:40" src="assets/icon-512.png" alt="Reflex">
     <h1 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h1>
     <p class="lede fade" style="--d:160">
-      Terminal-native control for every coding agent you run — on <b>this Mac</b>, your <b>other Macs</b>, <b>cloud sandboxes</b>, and your <b>phone</b>. Routed by a System 1 model, guarded by intent, and streamed with live desktop, mic and camera passthrough.
+      Terminal-native control for every coding agent you run — on <b>this Mac</b>, your <b>other Macs</b>, <b>cloud sandboxes</b>, and your <b>phone &amp; iPhone Duo</b>. Routed by a System 1 model, guarded by intent, and streamed with live desktop, mic and camera passthrough.
     </p>
     <div class="ctas fade" style="--d:240">
       <a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest">
         <svg width="16" height="18" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true"><path d="M13.3 9.6c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.8-.8C4.4 4.5 3 5.4 2.2 6.8.7 9.5 1.8 13.4 3.3 15.5c.7 1 1.5 2.2 2.6 2.1 1-.1 1.4-.7 2.7-.7 1.2 0 1.6.7 2.7.6 1.1 0 1.8-1 2.5-2.1.8-1.2 1.1-2.3 1.1-2.4 0 0-2.1-.8-2.1-3.4zM11.2 3.2c.6-.7 1-1.7.9-2.7-.9 0-1.9.6-2.5 1.3-.6.6-1 1.6-.9 2.6 1 .1 1.9-.5 2.5-1.2z"/></svg>
         <span data-get-label>Download for Mac</span>
       </a>
-      <a class="btn ghost" data-android href="https://github.com/monotykamary/reflex/releases/download/v0.1.299/Reflex-Android-Control.apk">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
-        Download Android APK
+      <a class="btn meniscus-cta" href="#testflight">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>
+        <span>Join iOS &amp; Duo TestFlight</span>
       </a>
-      <a class="btn ghost" href="/docs/">Get Started Docs</a>
+      <a class="btn ghost" data-android href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk" title="Native Jetpack Compose + Foldables + Rust UniFFI Core (v0.1.323)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
+        <span>Download Android APK</span>
+        <span class="btn-tag">v0.1.323</span>
+      </a>
       <a class="btn ghost" href="https://github.com/monotykamary/reflex">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.6 0 0 3.6 0 8c0 3.5 2.3 6.5 5.5 7.6.4.1.5-.2.5-.4v-1.4c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.2 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8.6-.2 1.3-.3 2-.3s1.4.1 2 .3c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.7-3.7 3.9.3.3.6.8.6 1.5v2.2c0 .2.1.5.6.4C13.7 14.5 16 11.5 16 8c0-4.4-3.6-8-8-8z"/></svg>
         GitHub
       </a>
     </div>
-    <div class="fine fade" style="--d:280"><span data-get-fine>Free and open source · macOS 26 · Apple Silicon</span> · <a class="u" href="/docs/phone-and-desktops/#tailscale-qr">Android 11+ pairing guide</a></div>
+    <div class="fine fade" style="--d:280">
+      <span data-get-fine>Free and open source · macOS 26 · Apple Silicon</span> · Android Compose + Foldables + Rust core (<code>v0.1.323</code>) · <a class="u" href="/docs/phone-and-desktops/#tailscale-qr">Pairing guide</a> · <a class="u" href="/docs/">Docs</a>
+    </div>
 
     <!-- Relaunch film stage (muted autoplay loop + Watch with sound) -->
     <div class="stage fade" style="--d:320" data-stage data-stage-title="relaunch film">
@@ -83,7 +92,7 @@
       </div>
       <div class="stage-prog" aria-hidden="true"><i id="film-bar" data-stage-bar></i></div>
     </div>
-    <div class="stage-note fade" style="--d:360">Reflex overview film · <a class="u" href="#feed">feed film</a> · <a class="u" href="/film/launch.html">original live-coded launch film</a></div>
+    <div class="stage-note fade" style="--d:360">Reflex overview film · <a class="u" href="#mobile-duo">try interactive iPhone Duo simulator</a> · <a class="u" href="#feed">feed film</a> · <a class="u" href="/film/launch.html">original live-coded launch film</a></div>
 
     <!-- Real harness & System 1 provider logos -->
     <div class="eco-strip fade" style="--d:400" aria-label="Supported harnesses and System 1 routing providers">
@@ -431,6 +440,103 @@
   </div>
 </section>
 
+<!-- Flagship Interactive Mobile & iPhone Duo Showcase -->
+<section id="mobile-duo" class="duo-section">
+  <div class="duo-ambient" aria-hidden="true"></div>
+  <div class="wrap duo-header">
+    <div class="kicker fade">
+      Native Mobile &amp; Foldables
+      <span class="tag">iPhone Duo · 5 Postures</span>
+      <span class="tag teal">Android Compose · v0.1.323</span>
+    </div>
+    <h2 class="rise editorial-wide">Your Mac &amp; every agent. Now in your pocket — and unfolded on iPhone Duo.</h2>
+    <p class="sub fade">
+      Built with Meniscus Liquid Glass and Nimvo-grade tactile craft. Fold iPhone Duo into a 90° mini-MacBook with an etched-glass backlit KeyDeck, unfold into a dual-pane agent + desktop workspace, or pair your Android foldable over one formally verified Rust core.
+    </p>
+  </div>
+
+  <div class="duo-stage-band fade" style="--d:90">
+    <div class="duo-stage-frame">
+      <div class="duo-stage-chrome">
+        <div class="duo-chrome-left">
+          <span class="duo-live-bead" aria-hidden="true"></span>
+          <strong>Live iPhone Duo &amp; Mobile Posture Simulator</strong>
+        </div>
+        <div class="duo-chrome-pills">
+          <span class="pill blue">UIHingeInteraction</span>
+          <span class="pill violet">Reflex KeyDeck</span>
+          <span class="pill teal">3-Capsule Hotbar</span>
+          <span class="pill green">UniFFI Rust Core</span>
+        </div>
+      </div>
+      <div class="duo-stage-body">
+        <div id="reflex-duo-sim" data-reflex-duo-sim></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="breakthrough-grid">
+      <article class="breakthrough-card fade">
+        <div class="bt-top">
+          <span class="bt-icon blue" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><line x1="8" y1="16.5" x2="16" y2="16.5"/></svg>
+          </span>
+          <span class="pill blue">5 Postures</span>
+        </div>
+        <h3>iPhone Duo 5-Posture UX</h3>
+        <p>Live <code>UIHingeInteraction</code> &amp; crease dead-zone choreography adapts instantaneously: <b>90° Clamshell mini-MacBook</b> (unobstructed desktop on top, 6-row backlit deck below), <b>Unfolded 7.6" Dual-Pane</b>, <b>5.4" Cover</b> with a machined right-edge vertical scroll wheel, plus Regular Portrait and Landscape Slab.</p>
+      </article>
+
+      <article class="breakthrough-card fade" style="--d:60">
+        <div class="bt-top">
+          <span class="bt-icon violet" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
+          </span>
+          <span class="pill violet">Backlit LED Bloom</span>
+        </div>
+        <h3>Etched-Glass Reflex KeyDeck</h3>
+        <p>Chunky soft-matte keycaps nested in a continuous recessed keywell with <b>electric-blue LED press bloom</b>, dual shifted legends, latched &amp; locked modifier bars (<code>⌃ ⌥ ⌘ ⇧ fn</code>), and a high-contrast live <b>dictation commit capsule</b> (<code>✓</code>) shared across terminals and remote desktops.</p>
+      </article>
+
+      <article class="breakthrough-card fade" style="--d:120">
+        <div class="bt-top">
+          <span class="bt-icon teal" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="3"/><path d="M12 2a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 8v1a7 7 0 0 1-14 0V8"/></svg>
+          </span>
+          <span class="pill teal">Meniscus × Nimvo</span>
+        </div>
+        <h3>3-Capsule Liquid Glass Hotbar &amp; <code>voxl</code> Passthrough</h3>
+        <p>A floating 3-capsule Liquid Glass bottom dock with a breathing <b>Meniscus Agent Bead</b> keeps full-bleed macOS streams unobstructed — with one-tap <b>Reflex Microphone</b> &amp; <b>Reflex Camera</b> passthrough so you can join Meet or Zoom on your Mac straight from glass.</p>
+      </article>
+
+      <article class="breakthrough-card fade" style="--d:180">
+        <div class="bt-top">
+          <span class="bt-icon green" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <span class="pill green">gdp-wired · UniFFI</span>
+        </div>
+        <h3>Formally Verified Rust Core across iOS, Android &amp; macOS</h3>
+        <p>One shared native Rust engine (<code>reflex-client</code> + <code>reflex-wire</code>) compiled via <b>Prism Forge</b> &amp; <b>UniFFI</b> powers native iOS / iPhone Duo, <b>Android Jetpack Compose &amp; Foldables</b> (<code>v0.1.323</code>), and macOS — with kernel-checked <code>gdp-wired</code> proofs for framing, size ownership, and leases.</p>
+      </article>
+    </div>
+
+    <div class="mobile-platform-strip fade" style="--d:120">
+      <div class="mp-copy">
+        <strong>Ready on Android today. Rolling out in waves on iOS &amp; iPhone Duo TestFlight.</strong>
+        <span>Native Jetpack Compose + Foldables + Rust UniFFI core ships in <code>v0.1.323</code>; reserve your Apple ID below for TestFlight.</span>
+      </div>
+      <div class="mp-actions">
+        <a class="btn meniscus-cta" href="#testflight">Join iOS &amp; Duo TestFlight ↓</a>
+        <a class="btn ghost" href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk">
+          Download Android APK <span class="btn-tag">v0.1.323</span>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="remote">
   <div class="wrap">
     <div class="kicker fade">Remote Desktops &amp; Phone <span class="tag teal">voxl · Mic + Camera Passthrough</span></div>
@@ -466,16 +572,188 @@
           <p>Tuned out of the box to H.264 High Profile (CRF 18 with crisp still paint-over at CRF 12, up to 2560×1600 @ 60 fps), with full bitrate, thread, clipboard, and live stats controls in Settings → Phone.</p>
         </div>
         <div class="voxl-card">
-          <h4><i class="badge-dot teal"></i>Overhauled xterm.js 6.0 mobile terminal</h4>
-          <p>Cell-by-cell WebGL terminal with formally proven zero-flicker size ownership (observing your phone never resizes your Mac window), plus the <b>Code Keys</b> 5-row programmer keyboard with diagonal symbol swipes and 4-way spacebar arrows.</p>
+          <h4><i class="badge-dot teal"></i>Zero-flicker mobile terminal &amp; KeyDeck</h4>
+          <p>Formally proven multi-viewer size ownership (observing your phone never resizes your Mac window), plus the unified etched-glass <b>Reflex KeyDeck</b> and 5-row Code Keys programmer keyboard with diagonal symbol swipes.</p>
         </div>
         <div class="voxl-card">
           <h4><i class="badge-dot green"></i>Private by default via Tailscale Serve HTTPS</h4>
-          <p>Reflex configures Tailscale Serve HTTPS automatically on a free port so WebCodecs, clipboard, camera, mic, and keyboard lock work in any browser. Scan a 10-minute one-time QR code — no account of ours, no App Store install.</p>
+          <p>Reflex configures Tailscale Serve HTTPS automatically on a free port so WebCodecs, clipboard, camera, mic, and keyboard lock work cleanly. Scan a 10-minute one-time QR code — zero third-party relay required.</p>
         </div>
       </div>
     </div>
     <a class="section-link fade" href="/docs/phone-and-desktops/">Set up Phone pairing, voxl Desktops, Reflex Microphone &amp; Reflex Camera →</a>
+  </div>
+</section>
+
+<!-- Dedicated iOS & iPhone Duo TestFlight Waitlist Section -->
+<section id="testflight" class="waitlist-section">
+  <div class="waitlist-ambient" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="kicker fade">
+      iOS &amp; iPhone Duo Beta
+      <span class="tag">TestFlight Waitlist</span>
+      <span class="waitlist-live-pill" data-waitlist-live>
+        <i class="dot" aria-hidden="true"></i>
+        <span data-waitlist-counter>Wave 1 open · First-party TestFlight queue</span>
+      </span>
+    </div>
+    <h2 class="rise editorial-wide">Be first on iOS &amp; iPhone Duo.</h2>
+    <p class="sub fade">We are onboarding Mac builders in fast TestFlight waves — starting with iPhone Duo clamshell &amp; unfolded testers, iPhone 18 / Pro, and iPad. Enter your Apple ID to claim your spot in line.</p>
+
+    <div class="waitlist-shell fade" style="--d:90">
+      <div class="waitlist-info">
+        <div class="wl-stat-grid">
+          <div class="wl-stat">
+            <span class="wl-stat-label">Registered Testers</span>
+            <strong class="wl-stat-num" data-waitlist-total>—</strong>
+            <span class="wl-stat-sub">Live first-party queue</span>
+          </div>
+          <div class="wl-stat accent">
+            <span class="wl-stat-label">iPhone Duo Priority</span>
+            <strong class="wl-stat-num" data-waitlist-duo>—</strong>
+            <span class="wl-stat-sub">5-posture hinge testers</span>
+          </div>
+        </div>
+
+        <div class="wl-included">
+          <h3>Included in the TestFlight build</h3>
+          <ul>
+            <li><i class="badge-dot blue"></i><span>Native iOS 26/27 Liquid Glass app + <b>iPhone Duo 5-Posture</b> engine</span></li>
+            <li><i class="badge-dot violet"></i><span>Etched-glass <b>Reflex KeyDeck</b> with LED bloom &amp; dictation commit capsule</span></li>
+            <li><i class="badge-dot teal"></i><span>60 fps <code>voxl</code> remote Mac desktop + <b>Reflex Mic &amp; Camera</b> passthrough</span></li>
+            <li><i class="badge-dot green"></i><span>Live Reels agent feed, Ask bar, and formally verified Rust UniFFI core</span></li>
+          </ul>
+        </div>
+
+        <div class="wl-android-note">
+          <div>
+            <strong>On Android or an Android Foldable?</strong>
+            <p>No waitlist required — install the native Jetpack Compose + Foldables + Rust UniFFI build right now.</p>
+          </div>
+          <a class="btn ghost sm" href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk">
+            Get APK <span class="btn-tag">v0.1.323</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="waitlist-form-wrap">
+        <form id="waitlist-form" class="wl-form" novalidate>
+          <div class="wl-field">
+            <label class="wl-label" for="wl-email">Apple ID Email <span class="req-star" aria-hidden="true">*</span></label>
+            <input
+              id="wl-email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              spellcheck="false"
+              placeholder="you@icloud.com"
+              required
+            >
+            <span class="wl-hint">Used only to send your Apple TestFlight invitation — never shared or sold.</span>
+          </div>
+
+          <fieldset class="wl-fieldset">
+            <legend class="wl-label">Your Apple Devices <span class="req-star" aria-hidden="true">*</span> <span class="wl-label-sub">Select one or more</span></legend>
+            <div class="wl-pill-group" role="group" aria-label="Apple devices">
+              <label class="wl-chip">
+                <input type="checkbox" name="devices" value="iPhone Duo" checked>
+                <span>iPhone Duo</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="devices" value="iPhone 18 / Pro">
+                <span>iPhone 18 / Pro</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="devices" value="iPhone (older)">
+                <span>iPhone (older)</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="devices" value="iPad">
+                <span>iPad</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="wl-fieldset">
+            <legend class="wl-label">Primary Mac Harnesses <span class="wl-label-sub">Optional</span></legend>
+            <div class="wl-pill-group harnesses" role="group" aria-label="Primary coding agent harnesses">
+              <label class="wl-chip">
+                <input type="checkbox" name="harnesses" value="Claude Code">
+                <span>Claude Code</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="harnesses" value="Codex">
+                <span>Codex</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="harnesses" value="agy">
+                <span>agy</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="harnesses" value="pi">
+                <span>pi</span>
+              </label>
+              <label class="wl-chip">
+                <input type="checkbox" name="harnesses" value="opencode">
+                <span>opencode</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="wl-field">
+            <label class="wl-label" for="wl-note">Mac setup or workflow note <span class="wl-label-sub">Optional</span></label>
+            <input
+              id="wl-note"
+              name="note"
+              type="text"
+              maxlength="400"
+              placeholder="e.g. Mac Studio + iPhone Duo clamshell over Tailscale"
+            >
+          </div>
+
+          <!-- Honeypot field for bot defense -->
+          <div class="hp-field" aria-hidden="true">
+            <label for="wl-company">Company</label>
+            <input id="wl-company" name="company" type="text" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="wl-alert error" data-waitlist-error role="alert" hidden></div>
+
+          <div class="wl-alert offline" data-waitlist-offline role="status" hidden>
+            <strong>Waitlist service temporarily unreachable.</strong>
+            <span>You can try again in a moment, or watch <a class="u" href="https://github.com/monotykamary/reflex/releases">GitHub Releases</a> for public TestFlight link announcements.</span>
+          </div>
+
+          <button type="submit" class="btn meniscus-cta wl-submit" data-waitlist-submit>
+            <span data-waitlist-submit-label>Reserve TestFlight Spot →</span>
+          </button>
+        </form>
+
+        <!-- Instant Meniscus confirmation state -->
+        <div class="wl-confirm" data-waitlist-confirm hidden aria-live="polite">
+          <div class="wl-confirm-head">
+            <span class="wl-confirm-badge" data-waitlist-badge>Spot Reserved</span>
+            <div class="wl-pos-wrap">
+              <span class="wl-pos-label">Queue Position</span>
+              <strong class="wl-pos-num" data-waitlist-position>#1</strong>
+              <span class="wl-pos-total" data-waitlist-pos-total>of 1 testers</span>
+            </div>
+          </div>
+          <h3 data-waitlist-confirm-title>You’re on the iOS &amp; iPhone Duo TestFlight list.</h3>
+          <p class="wl-confirm-sub" data-waitlist-confirm-sub>We’ve saved your Apple ID and device profile.</p>
+          <ol class="wl-steps">
+            <li>Watch <strong data-waitlist-confirm-email>your Apple ID</strong> for an invite email from Apple TestFlight.</li>
+            <li>Install Apple’s <b>TestFlight</b> app on your iPhone, iPhone Duo, or iPad and tap <b>Accept</b>.</li>
+            <li>Open Reflex on macOS → <b>Settings → Phone</b> and scan the 10-minute Tailscale QR code to pair instantly.</li>
+          </ol>
+          <div class="wl-confirm-actions">
+            <a class="btn ghost sm" href="/docs/phone-and-desktops/">Read Phone Pairing Guide →</a>
+            <button type="button" class="wl-reset-btn" data-waitlist-reset>Register another Apple ID</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -574,9 +852,9 @@
       <div>macOS 26 or later, Apple Silicon</div>
       <div><a class="u" href="https://herdr.dev/core/">herdr-core</a> 0.1.14+ (installed in one click; legacy <a class="u" href="https://herdr.dev">herdr</a> 0.9+ optional)</div>
       <div>Claude Code, Codex, pi, pi-fabric, agy, opencode or amp</div>
+      <div>Mobile: Native iOS &amp; iPhone Duo (<a class="u" href="#testflight">TestFlight</a>) · Android Compose + Foldables (<code>v0.1.323</code>)</div>
       <div>Optional routing: jev-fabric + TypeSafe, Gemini, OpenAI, SubQ, OpenRouter or Vercel key</div>
       <div>Optional remote: Tailscale, voxl-server, Reflex Microphone, sandbox CLI (Instabox / Boat)</div>
-      <div>MIT licensed, built in the open</div>
     </div>
   </div>
 </section>
@@ -671,6 +949,13 @@
     <h2 class="rise">Good to know.</h2>
     <div class="faq fade">
       <details>
+        <summary>How do I get the iOS &amp; iPhone Duo app — and what about Android?</summary>
+        <div class="a">
+          <p>Native iOS and iPhone Duo (with 5-posture hinge awareness, etched-glass KeyDeck, 3-capsule Liquid Glass hotbar, and our shared UniFFI Rust core) is rolling out via Apple TestFlight — <a class="u" href="#testflight">join the waitlist above</a> with your Apple ID.</p>
+          <p>On Android and Android Foldables, the native Jetpack Compose + Rust core APK (<code>v0.1.323</code>) is available to install directly from <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk">GitHub Releases</a> today.</p>
+        </div>
+      </details>
+      <details>
         <summary>How does the feed work — and can agents comment in it too?</summary>
         <div class="a">
           <p>Reflex’s feed turns builds, image/video renders, audio stems, Markdown docs, and waiting prompts from every running agent across your Macs and sandboxes into a single vertical Reels-style stage (with Stories progress bars, Hide HUD, slide-pinned comments, and one-key prompt replies).</p>
@@ -737,18 +1022,22 @@
     <h2 class="rise"><span class="l">Say what.</span><span class="l">Reflex finds where.</span></h2>
     <div class="ctas fade" style="--d:280">
       <a class="btn primary" data-get href="https://github.com/monotykamary/reflex/releases/latest"><span data-get-label>Download for Mac</span></a>
-      <a class="btn ghost" data-android href="https://github.com/monotykamary/reflex/releases/download/v0.1.299/Reflex-Android-Control.apk">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
+      <a class="btn meniscus-cta" href="#testflight">Join iOS &amp; Duo TestFlight</a>
+      <a class="btn ghost" data-android href="https://github.com/monotykamary/reflex/releases/download/v0.1.323/Reflex-Android-Control.apk">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>
         Download Android APK
+        <span class="btn-tag">v0.1.323</span>
       </a>
       <a class="btn ghost" href="/docs/">Read Onboarding Docs</a>
-      <a class="btn ghost" href="https://github.com/monotykamary/reflex#build-and-run">Build from source</a>
+      <a class="btn ghost" href="https://github.com/monotykamary/reflex">GitHub</a>
     </div>
   </div>
 </div>
 
 <footer>
   <span>Reflex · MIT</span>
+  <a href="#mobile-duo">iPhone Duo</a>
+  <a href="#testflight">TestFlight</a>
   <a href="/docs/">Docs</a>
   <a href="https://github.com/monotykamary/reflex">GitHub</a>
   <a href="https://github.com/monotykamary/reflex/releases">Releases</a>
@@ -756,5 +1045,6 @@
 </footer>
 
 <script src="site.js"></script>
+<script defer src="duo-sim.js"></script>
 </body>
 </html>

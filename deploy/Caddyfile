@@ -1,14 +1,26 @@
 # Railway terminates TLS and routes reflex.farm here, on $PORT.
 :{$PORT:8080} {
 	root * /srv
-	encode zstd gzip
-	file_server
 
-	# Sparkle's feed: always fresh, typed as a feed.
-	header /appcast.xml Content-Type "application/rss+xml; charset=utf-8"
-	header /appcast.xml Cache-Control "no-cache"
-	header /assets/* Cache-Control "public, max-age=86400"
-	header /film/* Cache-Control "public, max-age=3600"
+	handle /api/waitlist* {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	handle /api/health {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	handle {
+		encode zstd gzip
+		file_server
+
+		# Sparkle's feed: always fresh, typed as a feed.
+		header /appcast.xml Content-Type "application/rss+xml; charset=utf-8"
+		header /appcast.xml Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=86400"
+		header /film/* Cache-Control "public, max-age=3600"
+		header /duo-sim.* Cache-Control "public, max-age=3600"
+	}
 
 	handle_errors 404 {
 		rewrite * /404.html
