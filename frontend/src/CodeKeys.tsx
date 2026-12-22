@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef} from 'react'
-import {create, type Options, type Scale} from './keyboard/controller'
+import {create, type KeyDeckController, type Options, type Scale} from './keyboard/controller'
 import {viewStore} from './store'
 
 type Keyboard = {options: Options; scale: Scale}
@@ -7,7 +7,7 @@ export const keyboard = viewStore<Keyboard | null>(null)
 
 function KeySurface({options, scale}: Keyboard) {
   const host = useRef<HTMLDivElement>(null)
-  const controller = useRef<ReturnType<typeof create> | null>(null)
+  const controller = useRef<KeyDeckController | null>(null)
   useLayoutEffect(() => {
     const element = host.current
     if (!element) return

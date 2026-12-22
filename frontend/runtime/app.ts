@@ -4490,6 +4490,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
     dock.hidden = false
     if (menuBtn) menuBtn.textContent = 'Hide Code Keys'
+    const activeAgent = openPane ? state?.agents.find((x) => x.pane === openPane) : null
+    const frontmostApp =
+      activeAgent && (activeAgent.kind === 'claude' || activeAgent.kind === 'codex') ? 'claude' : 'terminal'
     oskCtrl = ui.createKeyboard(
       {
         onData: (seq) => termCtrl?.sendInput(seq),
@@ -4500,6 +4503,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         onAttachImage: () => $('oskFile').click(),
         onSettings: () => openKbdSheet(),
         onDismiss: () => setOskOpen(false),
+        frontmostApp,
+        outputMode: 'terminal',
       },
       kbdScale,
     )

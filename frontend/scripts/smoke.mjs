@@ -802,18 +802,18 @@ try {
   await page.locator('[data-open="demo"]').first().click()
   await page.locator('#sKbdBtn').click()
   await page.waitForSelector('.rkbd-key')
-  assert.equal(await page.locator('.rkbd-key').count(), 42)
+  assert.equal(await page.locator('.rkbd-key').count(), 47)
   const fast = await page.evaluate(() => {
     const channel = new MessageChannel()
     window.pulses = []
     channel.port1.onmessage = e => window.pulses.push(e.data)
     window.dispatchEvent(new MessageEvent('message', {data: 'reflex-key-feedback', ports: [channel.port2]}))
-    const key = document.querySelector('[data-key-id="1-0"]')
+    const key = document.querySelector('[data-key-id="1-1"]')
     const box = key.getBoundingClientRect()
     const init = {pointerId: 5, bubbles: true, clientX: box.x + box.width/2, clientY: box.y + box.height/2}
     for (let i = 0; i < 12; i++) {
       key.dispatchEvent(new PointerEvent('pointerdown', init))
-      if (document.querySelector('.rkbd-callout') || getComputedStyle(key).transform !== 'none') return false
+      if (document.querySelector('.rkbd-callout')) return false
       key.dispatchEvent(new PointerEvent('pointerup', init))
     }
     return key.isConnected
@@ -821,16 +821,16 @@ try {
   assert.ok(fast)
   await page.waitForFunction(() => window.pulses.length === 12)
   assert.ok(await page.evaluate(() => window.pulses.every(x => x === 'press')))
-  await page.locator('[data-key-id="1-0"]').hover()
+  await page.locator('[data-key-id="1-1"]').hover()
   await page.mouse.down()
   await page.locator('.rkbd-callout').waitFor()
   await page.mouse.up()
   await page.locator('.rkbd-callout').waitFor({state: 'detached'})
   await page.locator('[data-key-id="3-0"]').tap()
-  assert.equal(await page.locator('[data-key-id="1-0"] .main').textContent(), 'Q')
-  await page.locator('[data-key-id="1-0"]').tap()
-  assert.equal(await page.locator('[data-key-id="1-0"] .main').textContent(), 'q')
-  const alt = await page.locator('[data-key-id="4-1"]').boundingBox()
+  assert.equal(await page.locator('[data-key-id="1-1"] .main').textContent(), 'Q')
+  await page.locator('[data-key-id="1-1"]').tap()
+  assert.equal(await page.locator('[data-key-id="1-1"] .main').textContent(), 'q')
+  const alt = await page.locator('[data-key-id="4-2"]').boundingBox()
   const x = alt.x + alt.width / 2
   const y = alt.y + alt.height / 2
   await page.mouse.move(x, y)
@@ -844,7 +844,7 @@ try {
   await page.locator('#kbdSheet [data-toggle-haptics]').click()
   await page.locator('#kbdSheetClose').click()
   const beforeMutedTap = await page.evaluate(() => window.pulses.length)
-  await page.locator('[data-key-id="1-0"]').tap()
+  await page.locator('[data-key-id="1-1"]').tap()
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.equal(await page.evaluate(() => window.pulses.length), beforeMutedTap)
   await page.locator('#sKbdBtn').click()

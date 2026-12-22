@@ -47,17 +47,70 @@
   --ink: #141418;
   --ink2: rgba(20, 20, 24, 0.64);
   --ink3: rgba(20, 20, 24, 0.42);
-  --blue: #3b6cf6;
-  --amber: #d98200;
-  --green: #1d9a5a;
+  /* Unified Meniscus Design Tokens (Design.swift + mobile-nimvo-ux-spec.md) */
+  --ink-text: var(--ink);
+  --ink-dim: rgba(20, 20, 24, 0.58);
+  --ink-line: rgba(16, 16, 22, 0.1);
+  --ink-hover: rgba(16, 16, 22, 0.08);
+  --tone-working: #3b6cf6;
+  --tone-blocked: #d98200;
+  --tone-done: #1d9a5a;
+  --tone-route: #7856ee;
+  --tone-remote: #0e8fa3;
+  --tone-mic-live: #e66a00;
+  --blue: var(--tone-working);
+  --amber: var(--tone-blocked);
+  --green: var(--tone-done);
   --grey: #92929b;
-  --violet: #7856ee;
+  --violet: var(--tone-route);
+  --remote: var(--tone-remote);
+  --mic-live: var(--tone-mic-live);
   --red: #e04349;
+  --bad: var(--red);
+  /* Meniscus raySurface & Liquid Glass tokens */
+  --ray-veil: rgba(255, 255, 255, 0.4);
+  --ray-blur: blur(28px) saturate(1.75);
+  --glass-bg: rgba(246, 247, 250, 0.76);
+  --glass-capsule: rgba(255, 255, 255, 0.78);
+  --glass-rim: rgba(16, 16, 22, 0.11);
+  --glass-rim-top: rgba(255, 255, 255, 0.88);
+  /* Nimvo KeyDeck & Trackpad Material Tokens */
+  --deck-shell: rgba(238, 240, 244, 0.92);
+  --deck-well: rgba(216, 220, 228, 0.52);
+  --deck-well-rim: rgba(16, 16, 22, 0.12);
+  --key-bg: rgba(255, 255, 255, 0.94);
+  --key-mod-bg: rgba(226, 229, 236, 0.92);
+  --key-rim: rgba(16, 16, 22, 0.09);
+  --key-press-glow: #2563eb;
+  --key-press-bloom: rgba(37, 99, 235, 0.45);
+  --key-latched: #3b6cf6;
+  --key-locked: #2563eb;
+  --key-ink: rgba(20, 20, 24, 0.9);
+  --key-mod-ink: rgba(20, 20, 24, 0.54);
+  --key-ink-sub: rgba(20, 20, 24, 0.38);
+  --pad-bg: rgba(255, 255, 255, 0.84);
+  --pad-halo: rgba(59, 108, 246, 0.24);
+  --drag-lock-rim: rgba(59, 108, 246, 0.72);
+  --commit-bg: #141418;
+  --commit-ink: #ffffff;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Reflex Symbols", sans-serif;
+  --rounded: "SF Pro Rounded", ui-rounded, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   --mono: "Reflex Mono", "Reflex Symbols", "Reflex Nerd Symbols", "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Emil Kowalski / Meniscus Motion Tokens */
   --out: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-enter: 240ms;
+  --motion-exit: 160ms;
+  --motion-swap: 200ms;
+  --motion-micro: 120ms;
+  --motion-spring: 280ms;
+  --press-scale: 0.97;
   --r: 16px;
+  --r-deck-top: 26px;
+  --r-keywell: 15px;
+  --r-keycap: 8px;
+  --r-keycap-fn: 6px;
+  --r-capsule: 9999px;
   --vvh: 100dvh;
   --tabbar-h: 58px;
 }
@@ -69,18 +122,54 @@
     --surface2: #1c1c21;
     --raise: rgba(255, 255, 255, 0.055);
     --raise2: rgba(255, 255, 255, 0.11);
-    --line: rgba(255, 255, 255, 0.11);
-    --hair: rgba(255, 255, 255, 0.07);
+    --line: rgba(255, 255, 255, 0.1);
+    --hair: rgba(255, 255, 255, 0.075);
     --ink: #f0f0f3;
     --orb-filter: invert(1);
     --ink2: rgba(240, 240, 243, 0.64);
     --ink3: rgba(240, 240, 243, 0.4);
-    --blue: #6e94ff;
-    --amber: #ffb224;
-    --green: #3dd68c;
+    --ink-text: #f0f0f3;
+    --ink-dim: rgba(240, 240, 243, 0.58);
+    --ink-line: rgba(255, 255, 255, 0.1);
+    --ink-hover: rgba(255, 255, 255, 0.1);
+    --tone-working: #5c8cff;
+    --tone-blocked: #ffb021;
+    --tone-done: #40d187;
+    --tone-route: #9e7aff;
+    --tone-remote: #29b3c7;
+    --tone-mic-live: #ff8a2b;
+    --blue: var(--tone-working);
+    --amber: var(--tone-blocked);
+    --green: var(--tone-done);
     --grey: #70707a;
-    --violet: #a78bfa;
+    --violet: var(--tone-route);
+    --remote: var(--tone-remote);
+    --mic-live: var(--tone-mic-live);
     --red: #f25f66;
+    --bad: var(--red);
+    --ray-veil: rgba(0, 0, 0, 0.4);
+    --glass-bg: rgba(24, 27, 35, 0.6);
+    --glass-capsule: rgba(28, 32, 42, 0.45);
+    --glass-rim: rgba(255, 255, 255, 0.16);
+    --glass-rim-top: rgba(255, 255, 255, 0.22);
+    --deck-shell: rgba(16, 20, 28, 0.58);
+    --deck-well: rgba(255, 255, 255, 0.025);
+    --deck-well-rim: rgba(255, 255, 255, 0.11);
+    --key-bg: rgba(255, 255, 255, 0.055);
+    --key-mod-bg: rgba(255, 255, 255, 0.03);
+    --key-rim: rgba(255, 255, 255, 0.07);
+    --key-press-glow: #3b82f6;
+    --key-press-bloom: rgba(59, 130, 246, 0.68);
+    --key-latched: rgba(92, 140, 255, 0.85);
+    --key-locked: #3b82f6;
+    --key-ink: rgba(255, 255, 255, 0.88);
+    --key-mod-ink: rgba(255, 255, 255, 0.5);
+    --key-ink-sub: rgba(255, 255, 255, 0.35);
+    --pad-bg: rgba(38, 41, 50, 0.72);
+    --pad-halo: rgba(59, 130, 246, 0.36);
+    --drag-lock-rim: rgba(92, 160, 255, 0.78);
+    --commit-bg: #ffffff;
+    --commit-ink: #121318;
     --shadow: none;
     color-scheme: dark;
   }
@@ -92,18 +181,54 @@
   --surface2: #1c1c21;
   --raise: rgba(255, 255, 255, 0.055);
   --raise2: rgba(255, 255, 255, 0.11);
-  --line: rgba(255, 255, 255, 0.11);
-  --hair: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.1);
+  --hair: rgba(255, 255, 255, 0.075);
   --ink: #f0f0f3;
   --orb-filter: invert(1);
   --ink2: rgba(240, 240, 243, 0.64);
   --ink3: rgba(240, 240, 243, 0.4);
-  --blue: #6e94ff;
-  --amber: #ffb224;
-  --green: #3dd68c;
+  --ink-text: #f0f0f3;
+  --ink-dim: rgba(240, 240, 243, 0.58);
+  --ink-line: rgba(255, 255, 255, 0.1);
+  --ink-hover: rgba(255, 255, 255, 0.1);
+  --tone-working: #5c8cff;
+  --tone-blocked: #ffb021;
+  --tone-done: #40d187;
+  --tone-route: #9e7aff;
+  --tone-remote: #29b3c7;
+  --tone-mic-live: #ff8a2b;
+  --blue: var(--tone-working);
+  --amber: var(--tone-blocked);
+  --green: var(--tone-done);
   --grey: #70707a;
-  --violet: #a78bfa;
+  --violet: var(--tone-route);
+  --remote: var(--tone-remote);
+  --mic-live: var(--tone-mic-live);
   --red: #f25f66;
+  --bad: var(--red);
+  --ray-veil: rgba(0, 0, 0, 0.4);
+  --glass-bg: rgba(24, 27, 35, 0.6);
+  --glass-capsule: rgba(28, 32, 42, 0.45);
+  --glass-rim: rgba(255, 255, 255, 0.16);
+  --glass-rim-top: rgba(255, 255, 255, 0.22);
+  --deck-shell: rgba(16, 20, 28, 0.58);
+  --deck-well: rgba(255, 255, 255, 0.025);
+  --deck-well-rim: rgba(255, 255, 255, 0.11);
+  --key-bg: rgba(255, 255, 255, 0.055);
+  --key-mod-bg: rgba(255, 255, 255, 0.03);
+  --key-rim: rgba(255, 255, 255, 0.07);
+  --key-press-glow: #3b82f6;
+  --key-press-bloom: rgba(59, 130, 246, 0.68);
+  --key-latched: rgba(92, 140, 255, 0.85);
+  --key-locked: #3b82f6;
+  --key-ink: rgba(255, 255, 255, 0.88);
+  --key-mod-ink: rgba(255, 255, 255, 0.5);
+  --key-ink-sub: rgba(255, 255, 255, 0.35);
+  --pad-bg: rgba(38, 41, 50, 0.72);
+  --pad-halo: rgba(59, 130, 246, 0.36);
+  --drag-lock-rim: rgba(92, 160, 255, 0.78);
+  --commit-bg: #ffffff;
+  --commit-ink: #121318;
   --shadow: none;
   color-scheme: dark;
 }
@@ -140,11 +265,11 @@ button {
   padding: 0;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform 0.12s var(--out), background-color 0.15s var(--out), opacity 0.15s var(--out);
+  transition: transform var(--motion-micro) var(--out), background-color var(--motion-exit) var(--out), opacity var(--motion-exit) var(--out);
 }
 
 button:active {
-  transform: scale(0.97);
+  transform: scale(var(--press-scale));
 }
 
 button:disabled {
@@ -178,9 +303,10 @@ button:disabled {
   gap: 8px;
   margin: 0 -16px;
   padding: calc(env(safe-area-inset-top) + 12px) 16px 10px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  background: color-mix(in srgb, var(--ray-veil) 65%, color-mix(in srgb, var(--bg) 70%, transparent));
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  box-shadow: inset 0 -1px 0 var(--ink-line);
 }
 
 .top h1 {
@@ -207,27 +333,29 @@ button:disabled {
   display: none;
   margin-left: 14px;
   padding: 3px;
-  border-radius: 12px;
-  background: var(--raise);
+  border-radius: var(--r-capsule);
+  background: color-mix(in srgb, var(--ink-text) 6%, transparent);
+  border: 1px solid var(--ink-line);
   gap: 2px;
 }
 
 .desktop-tabs button {
   height: 30px;
-  padding: 0 12px;
-  border-radius: 9px;
+  padding: 0 13px;
+  border-radius: var(--r-capsule);
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink2);
+  color: var(--ink-dim);
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: background-color var(--motion-swap) var(--out), color var(--motion-swap) var(--out), transform var(--motion-micro) var(--out);
 }
 
 .desktop-tabs button[aria-current="page"], .desktop-tabs button[aria-selected="true"] {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--hair);
+  background: color-mix(in srgb, var(--ink-text) 14%, transparent);
+  color: var(--ink-text);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 0 0 1px var(--ink-line);
 }
 
 .top-right {
@@ -289,7 +417,7 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-/* Mobile bottom tab bar */
+/* Mobile bottom tab bar — Meniscus Liquid Glass chrome */
 .tabbar {
   position: fixed;
   z-index: 8;
@@ -301,10 +429,11 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 4px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
-  border-top: 1px solid var(--hair);
+  background: var(--glass-bg);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border-top: 1px solid var(--ink-line);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top);
 }
 
 .tabbar button {
@@ -313,15 +442,17 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  border-radius: 12px;
-  color: var(--ink3);
+  border-radius: 14px;
+  color: var(--ink-dim);
   font-size: 11px;
   font-weight: 600;
   position: relative;
+  transition: color var(--motion-swap) var(--out), background-color var(--motion-swap) var(--out), transform var(--motion-micro) var(--out);
 }
 
 .tabbar button[aria-pressed="true"] {
-  color: var(--blue);
+  color: var(--tone-working);
+  background: color-mix(in srgb, var(--tone-working) 12%, transparent);
 }
 
 .tabbar .tbadge {
@@ -748,8 +879,8 @@ button:disabled {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 99px;
-  color: #46b6b0;
-  background: color-mix(in srgb, #46b6b0 13%, transparent);
+  color: var(--tone-remote);
+  background: color-mix(in srgb, var(--tone-remote) 14%, transparent);
 }
 
 .chev {
@@ -802,7 +933,7 @@ button:disabled {
   color: #fff;
 }
 
-/* Status glyphs */
+/* Meniscus Beads of Light (Design.swift Bead + Tone) */
 .g {
   width: 20px;
   height: 20px;
@@ -816,42 +947,94 @@ button:disabled {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--grey);
+  background: color-mix(in srgb, var(--ink-dim) 55%, transparent);
+  transition: background-color var(--motion-swap) var(--out), box-shadow var(--motion-swap) var(--out), opacity var(--motion-swap) var(--out);
 }
 
 .g.working i {
-  width: 14px;
-  height: 14px;
-  background: none;
-  border: 2px solid color-mix(in srgb, var(--blue) 24%, transparent);
-  border-top-color: var(--blue);
-  animation: spin 0.9s linear infinite;
+  width: 9px;
+  height: 9px;
+  background: var(--tone-working);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--tone-working) 75%, transparent), 0 0 4px var(--tone-working);
+  animation: bead-breathe 2.8s ease-in-out infinite;
 }
 
 .g.blocked i {
-  background: var(--amber);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 22%, transparent);
+  width: 9px;
+  height: 9px;
+  background: var(--tone-blocked);
+  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--tone-blocked) 28%, transparent), 0 0 9px color-mix(in srgb, var(--tone-blocked) 65%, transparent);
 }
 
 .g.done i {
-  background: var(--green);
+  width: 9px;
+  height: 9px;
+  background: var(--tone-done);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tone-done) 65%, transparent);
 }
 
 .g.idle i {
-  background: none;
-  border: 1.5px solid var(--grey);
-  width: 10px;
-  height: 10px;
+  background: color-mix(in srgb, var(--ink-dim) 50%, transparent);
+  width: 8px;
+  height: 8px;
 }
 
 .g.route i {
-  background: var(--violet);
+  background: var(--tone-route);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tone-route) 65%, transparent);
+}
+
+@keyframes bead-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
 }
 
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* Meniscus ThinkingLine shimmer */
+.thinking-line {
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+  border-radius: 99px;
+}
+
+.thinking-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, var(--tone-route), transparent);
+  animation: thinking-sweep 0.9s ease-in-out infinite;
+}
+
+@keyframes thinking-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+/* Meniscus raySurface reusable chrome treatment */
+.ray-surface {
+  background: var(--glass-bg);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--ink-line);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top);
 }
 
 /* Question cards */
@@ -1031,10 +1214,10 @@ button:disabled {
   right: 0;
   bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
   padding: 9px 12px 10px; /* Include the 1px top border in the 10px gap. */
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-top: 1px solid var(--hair);
+  background: var(--glass-bg);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border-top: 1px solid var(--ink-line);
   pointer-events: none;
 }
 
@@ -1097,8 +1280,8 @@ button:disabled {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: color-mix(in srgb, #46b6b0 14%, transparent);
-  color: #46b6b0;
+  background: color-mix(in srgb, var(--tone-remote) 14%, transparent);
+  color: var(--tone-remote);
   font: 700 13px/1 var(--sans);
   display: grid;
   place-items: center;
@@ -1183,9 +1366,9 @@ button:disabled {
 }
 
 .ask-token.machine {
-  color: #46b6b0;
-  background: color-mix(in srgb, #46b6b0 15%, var(--surface));
-  border-color: color-mix(in srgb, #46b6b0 35%, transparent);
+  color: var(--tone-remote);
+  background: color-mix(in srgb, var(--tone-remote) 15%, var(--surface));
+  border-color: color-mix(in srgb, var(--tone-remote) 35%, transparent);
 }
 
 .ask-token.harness {
@@ -1353,8 +1536,8 @@ button:disabled {
 }
 
 .attach-btn.machine-btn.active {
-  background: color-mix(in srgb, #46b6b0 18%, transparent);
-  color: #46b6b0;
+  background: color-mix(in srgb, var(--tone-remote) 18%, transparent);
+  color: var(--tone-remote);
 }
 
 .send {
@@ -1386,12 +1569,14 @@ button:disabled {
   align-items: center;
   gap: 10px;
   padding: 10px 12px 10px 14px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  border-radius: 16px;
+  background: var(--glass-capsule);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 10px 30px rgba(0, 0, 0, 0.28);
   font-size: 13.5px;
-  animation: rise 0.2s var(--out) both;
+  animation: surface-in var(--motion-enter) var(--out) both;
 }
 
 .toast span {
@@ -2081,84 +2266,886 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* Terminal bottom dock (Code Keys only) */
+/* Terminal bottom dock — Nested 3-Layer Reflex KeyDeck (Meniscus × Nimvo) */
 .sdock {
-  background: var(--chrome);
-  border-top: 1px solid var(--edge);
-  padding: 4px 6px calc(6px + env(safe-area-inset-bottom));
+  background: transparent;
+  padding: 0;
   flex: none;
+  position: relative;
+  z-index: 10;
 }
 
-/* ---------- Unexpected-Keyboard Programmer OSK (LocalTerm layout) ---------- */
+/* ---------- Reflex KeyDeck (Compact 5-Row Portrait & Full 6-Row Clamshell) ---------- */
 
 .rkbd {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--key-gap);
-  padding: 4px 0 2px;
+  gap: 6px;
+  padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+  border-radius: var(--r-deck-top) var(--r-deck-top) 0 0;
+  background: var(--deck-shell);
+  backdrop-filter: blur(24px) saturate(1.3);
+  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  border-top: 0.75px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 -4px 16px rgba(0, 0, 0, 0.18);
+  color: var(--key-ink);
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-  --key-h: 37px;
-  --key-bottom-h: 39px;
-  --key-gap: 5px;
-  --key-radius: 6px;
-  --key-font: 18px;
-  --key-special-font: 15px;
-  --sub-font: 10px;
-  --icon-size: 18px;
-  --sub-icon-size: 11px;
-}
-
-.rkbd[data-scale="compact"] {
-  --key-h: 32px;
-  --key-bottom-h: 34px;
-  --key-gap: 4px;
-  --key-radius: 5px;
-  --key-font: 16px;
-  --key-special-font: 14px;
-  --sub-font: 9px;
-  --icon-size: 16px;
+  --key-h: 44px;
+  --key-bottom-h: 45px;
+  --key-media-h: 28px;
+  --key-gap-x: 2px;
+  --key-gap-y: 2px;
+  --key-radius: 7px;
+  --key-font: 17.5px;
+  --key-num-font: 15px;
+  --key-num-sub-font: 9.5px;
+  --key-word-font: 11px;
+  --key-special-font: 14.5px;
+  --sub-font: 8.5px;
+  --icon-size: 17px;
   --sub-icon-size: 10px;
 }
 
+.rkbd[data-variant="clamshell"] {
+  border-radius: 20px 20px 0 0;
+  padding: 5px 8px calc(8px + env(safe-area-inset-bottom));
+  --key-h: 42px;
+  --key-bottom-h: 44px;
+  --key-media-h: 28px;
+  --key-gap-x: 2px;
+  --key-gap-y: 2px;
+  --key-radius: 6.5px;
+  --key-font: 15px;
+  --key-num-font: 13.5px;
+  --key-num-sub-font: 9px;
+  --key-word-font: 10.5px;
+  --key-special-font: 13.5px;
+  --icon-size: 15.5px;
+}
+
+.rkbd[data-scale="compact"] {
+  --key-h: 37px;
+  --key-bottom-h: 39px;
+  --key-media-h: 24px;
+  --key-gap-x: 2px;
+  --key-gap-y: 2px;
+  --key-radius: 6px;
+  --key-font: 15.5px;
+  --key-num-font: 13.5px;
+  --key-special-font: 13.5px;
+  --sub-font: 8px;
+  --icon-size: 15.5px;
+  --sub-icon-size: 9.5px;
+}
+
 .rkbd[data-scale="tall"] {
-  --key-h: 44px;
-  --key-bottom-h: 46px;
-  --key-gap: 6px;
-  --key-radius: 7px;
-  --key-font: 21px;
-  --key-special-font: 17px;
-  --sub-font: 11px;
-  --icon-size: 20px;
-  --sub-icon-size: 12.5px;
+  --key-h: 49px;
+  --key-bottom-h: 50px;
+  --key-media-h: 31px;
+  --key-gap-x: 2.5px;
+  --key-gap-y: 2.5px;
+  --key-radius: 8px;
+  --key-font: 19.5px;
+  --key-num-font: 16px;
+  --key-special-font: 16px;
+  --sub-font: 9.5px;
+  --icon-size: 19px;
+  --sub-icon-size: 11px;
+}
+
+/* Layer 0: Floating Live Dictation Transcript Glass Pill above Deck */
+.rkbd-dictation-pill {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  height: 44px;
+  padding: 0 8px 0 14px;
+  border-radius: var(--r-capsule);
+  background: var(--glass-capsule);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 10px 30px rgba(0, 0, 0, 0.38);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 25;
+  animation: surface-in var(--motion-swap) var(--out) both;
+}
+
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+.rkbd-wave {
+  flex: none;
+  width: 20px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rkbd-wave i {
+  display: block;
+  width: 3px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--tone-working);
+  animation: rkbd-wave-bar 0.85s ease-in-out infinite;
+}
+
+.rkbd-wave i:nth-child(2) {
+  animation-delay: 0.14s;
+  height: 13px;
+}
+.rkbd-wave i:nth-child(3) {
+  animation-delay: 0.28s;
+  height: 16px;
+}
+.rkbd-wave i:nth-child(4) {
+  animation-delay: 0.42s;
+  height: 9px;
+}
+
+@keyframes rkbd-wave-bar {
+  0%, 100% {
+    transform: scaleY(0.45);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.rkbd-dictation-text {
+  flex: 1;
+  min-width: 0;
+  font: 400 14px/1.2 var(--sans);
+  letter-spacing: -0.01em;
+  color: var(--key-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.rkbd-dictation-text.placeholder {
+  color: var(--key-ink-sub);
+}
+
+.rkbd-dictation-lang {
+  flex: none;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-capsule);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--glass-rim);
+  color: var(--key-ink);
+  font: 600 12px/1 var(--sans);
+}
+
+/* Layer 1: Centered Grabber */
+.rkbd-grabber {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 0;
+  cursor: pointer;
+}
+
+.rkbd-grabber span {
+  width: 36px;
+  height: 3.5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--key-ink) 24%, transparent);
+}
+
+/* Layer 1B: 44px Top Accessory Strip */
+.rkbd-accessory {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.rkbd-acc-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rkbd-acc-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-capsule);
+  display: inline-grid;
+  place-items: center;
+  color: var(--key-ink);
+  background: color-mix(in srgb, var(--key-ink) 8%, transparent);
+  border: 1px solid var(--key-rim);
+  transition: transform var(--motion-micro) var(--out), background-color var(--motion-exit) var(--out), color var(--motion-exit) var(--out);
+}
+
+.rkbd-acc-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.rkbd-acc-btn.active {
+  background: var(--tone-working);
+  color: #fff;
+  border-color: transparent;
+}
+
+.rkbd-acc-btn.clamshell-mic {
+  width: 34px;
+  height: 34px;
+  background: var(--commit-bg);
+  color: var(--commit-ink);
+  border-color: transparent;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.rkbd-acc-btn.mic.mic-live,
+.rkbd-acc-btn.clamshell-mic.mic-live {
+  background: var(--tone-mic-live);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--tone-mic-live) 65%, transparent);
+}
+
+/* Frontmost App Context Capsule */
+.rkbd-app-capsule {
+  flex: 1;
+  min-width: 0;
+  max-width: 300px;
+  height: 36px;
+  padding: 0 4px 0 6px;
+  border-radius: var(--r-capsule);
+  background: var(--glass-capsule);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: max-width var(--motion-swap) var(--out);
+}
+
+.rkbd-app-capsule.compressed {
+  flex: 0 1 auto;
+  max-width: 132px;
+}
+
+.rkbd-app-ico {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--app-accent, var(--tone-working)) 22%, rgba(255, 255, 255, 0.08));
+  border: 1px solid color-mix(in srgb, var(--app-accent, var(--tone-working)) 42%, transparent);
+  color: var(--app-accent, var(--tone-working));
+  display: inline-grid;
+  place-items: center;
+}
+
+.rkbd-app-ico svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rkbd-sc-btn {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-capsule);
+  font: 600 13px/1 var(--sans);
+  letter-spacing: 0.01em;
+  color: var(--key-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rkbd-sc-btn:hover,
+.rkbd-sc-btn:active {
+  background: color-mix(in srgb, var(--key-ink) 12%, transparent);
+}
+
+.rkbd-sc-chev {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-capsule);
+  display: inline-grid;
+  place-items: center;
+  color: var(--key-ink-sub);
+  transition: transform var(--motion-swap) var(--out);
+}
+
+.rkbd-sc-chev svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rkbd-sc-chev.open {
+  transform: rotate(180deg);
+  color: var(--key-ink);
+}
+
+/* Dictation Commit Capsule [ × | ↵ | ✓ ] */
+.rkbd-commit-capsule {
+  height: 38px;
+  padding: 2px 3px 2px 6px;
+  border-radius: var(--r-capsule);
+  background: var(--glass-capsule);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 6px 20px rgba(0, 0, 0, 0.3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  animation: surface-in var(--motion-swap) var(--out) both;
+}
+
+.rkbd-commit-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-capsule);
+  display: inline-grid;
+  place-items: center;
+  color: var(--key-ink);
+}
+
+.rkbd-commit-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rkbd-commit-btn.cancel:hover,
+.rkbd-commit-btn.return:hover {
+  background: color-mix(in srgb, var(--key-ink) 12%, transparent);
+}
+
+.rkbd-commit-btn.ok {
+  width: 34px;
+  height: 34px;
+  background: var(--commit-bg);
+  color: var(--commit-ink);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+/* Clamshell Pinned App Switcher Strip */
+.rkbd-lang-chip {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-capsule);
+  background: color-mix(in srgb, var(--key-ink) 8%, transparent);
+  border: 1px solid var(--key-rim);
+  font: 600 12px/1 var(--rounded);
+  color: var(--key-ink);
+}
+
+.rkbd-pinned-apps {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px;
+  border-radius: 12px;
+  background: var(--deck-well);
+  border: 1px solid var(--deck-well-rim);
+}
+
+.rkbd-pinned-app {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--key-ink-sub);
+  background: color-mix(in srgb, var(--key-ink) 6%, transparent);
+}
+
+.rkbd-pinned-app .ico svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.rkbd-pinned-app.active {
+  background: color-mix(in srgb, var(--app-accent, var(--tone-working)) 24%, transparent);
+  color: var(--app-accent, var(--tone-working));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent, var(--tone-working)) 45%, transparent);
+}
+
+.rkbd-pinned-app.active::after {
+  content: "";
+  position: absolute;
+  bottom: -2.5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--app-accent, var(--tone-working));
+}
+
+/* Expandable Shortcut Drawer */
+.rkbd-shortcut-drawer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rkbd-shortcut-drawer::-webkit-scrollbar {
+  display: none;
+}
+
+.rkbd-drawer-chip {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--r-capsule);
+  background: var(--key-mod-bg);
+  border: 1px solid var(--key-rim);
+  color: var(--key-ink);
+  font: 600 12.5px/1 var(--sans);
+  white-space: nowrap;
+}
+
+.rkbd-drawer-chip.add {
+  background: color-mix(in srgb, var(--tone-working) 18%, transparent);
+  border-color: color-mix(in srgb, var(--tone-working) 45%, transparent);
+  color: var(--tone-working);
+}
+
+/* Liquid Glass Context Popovers (More Menu & Mic Menu) */
+.rkbd-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  min-width: 230px;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 6px;
+  border-radius: 18px;
+  background: var(--glass-capsule);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 16px 40px rgba(0, 0, 0, 0.44);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: surface-in var(--motion-enter) var(--out) both;
+}
+
+.rkbd-more-menu {
+  left: 10px;
+}
+
+.rkbd[data-variant="clamshell"] .rkbd-more-menu {
+  left: auto;
+  right: 10px;
+}
+
+.rkbd-mic-menu {
+  right: 10px;
+}
+
+.rkbd-pop-item {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  color: var(--key-ink);
+  font: 500 13.5px/1.25 var(--sans);
+}
+
+.rkbd-pop-item:hover {
+  background: var(--ink-hover);
+}
+
+.rkbd-pop-item.active {
+  color: var(--tone-working);
+}
+
+.rkbd-pop-item.mic-live {
+  background: color-mix(in srgb, var(--tone-mic-live) 20%, transparent);
+  color: var(--tone-mic-live);
+}
+
+.rkbd-pop-item kbd {
+  font: 600 11px/1 var(--mono);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--key-ink) 10%, transparent);
+  color: var(--key-ink-sub);
+}
+
+.rkbd-pop-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rkbd-pop-col b {
+  font-weight: 600;
+}
+
+.rkbd-pop-col small {
+  font-size: 11.5px;
+  color: var(--key-ink-sub);
+}
+
+/* Custom Shortcut Builder Sheet (Spec 3.6) */
+.rkbd-shortcut-builder {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 35;
+  padding: 12px;
+  border-radius: 22px;
+  background: var(--deck-shell);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 18px 48px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: surface-in var(--motion-enter) var(--out) both;
+}
+
+.rkbd-sb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rkbd-sb-head b {
+  font: 650 14.5px/1 var(--rounded);
+  color: var(--key-ink);
+}
+
+.rkbd-sb-pill {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-capsule);
+  background: color-mix(in srgb, var(--key-ink) 10%, transparent);
+  border: 1px solid var(--key-rim);
+  color: var(--key-ink);
+  font: 600 12.5px/1 var(--sans);
+}
+
+.rkbd-sb-pill.primary {
+  background: var(--tone-working);
+  color: #fff;
+  border-color: transparent;
+}
+
+.rkbd-sb-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 14px;
+  background: var(--deck-well);
+  border: 1px solid var(--deck-well-rim);
+}
+
+.rkbd-sb-chord {
+  font: 700 16px/1 var(--rounded);
+  letter-spacing: 0.04em;
+  color: var(--key-ink);
+}
+
+.rkbd-sb-try {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-capsule);
+  background: color-mix(in srgb, var(--tone-working) 20%, transparent);
+  color: var(--tone-working);
+  font: 600 12px/1 var(--sans);
+}
+
+.rkbd-sb-label {
+  font: 600 11px/1 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--key-ink-sub);
+}
+
+.rkbd-sb-mods {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--deck-well);
+  border: 1px solid var(--deck-well-rim);
+}
+
+.rkbd-sb-mod {
+  height: 40px;
+  border-radius: 9px;
+  background: var(--key-mod-bg);
+  border: 1px solid var(--key-rim);
+  color: var(--key-ink);
+  font: 600 10.5px/1.1 var(--rounded);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 4px;
+}
+
+.rkbd-sb-mod .m-sym {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.rkbd-sb-mod .m-txt {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.rkbd-sb-mod.on {
+  background: var(--key-press-glow);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 12px var(--key-press-bloom);
+}
+
+.rkbd-sb-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r-capsule);
+  background: var(--deck-well);
+}
+
+.rkbd-sb-tab {
+  height: 26px;
+  border-radius: var(--r-capsule);
+  font: 600 11.5px/1 var(--sans);
+  color: var(--key-ink-sub);
+}
+
+.rkbd-sb-tab.on {
+  background: var(--key-bg);
+  color: var(--key-ink);
+}
+
+.rkbd-sb-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 124px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--deck-well);
+  border: 1px solid var(--deck-well-rim);
+}
+
+.rkbd-sb-key {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--key-bg);
+  border: 1px solid var(--key-rim);
+  color: var(--key-ink);
+  font: 600 12px/1 var(--rounded);
+}
+
+.rkbd-sb-key.on {
+  background: var(--key-press-glow);
+  color: #fff;
+  border-color: transparent;
+}
+
+.rkbd-sb-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rkbd-sb-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: var(--deck-well);
+  border: 1px solid var(--deck-well-rim);
+  color: var(--key-ink);
+  font: 500 12.5px/1 var(--sans);
+  outline: none;
+}
+
+/* Layer 2: Continuous Etched-Glass Frosted Keywell (2px tight flush grid) */
+.rkbd-well {
+  position: relative;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--deck-well);
+  border: 0.75px solid var(--deck-well-rim);
+  box-shadow: none;
+}
+
+.rkbd[data-variant="clamshell"] .rkbd-well {
+  border-radius: 12px;
+  padding: 3px;
+}
+
+.rkbd-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--key-gap-y);
+  touch-action: none;
 }
 
 .rkbd-row {
   display: flex;
-  gap: var(--key-gap);
+  gap: var(--key-gap-x);
+  align-items: flex-end;
 }
 
+/* Layer 3: Flat Translucent Matte Keycaps with Razor Hairlines */
 .rkbd-key {
   position: relative;
   height: var(--key-h);
   min-width: 0;
   border-radius: var(--key-radius);
-  background: var(--ov);
-  border: 1px solid var(--edge);
+  background: var(--key-bg);
+  border: 0.75px solid var(--key-rim);
+  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  font: 500 var(--key-font)/1 var(--sans);
-  color: inherit;
+  font: 500 var(--key-font)/1 var(--rounded);
+  color: var(--key-ink);
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 80ms ease-out;
+  transition: background-color 110ms ease-out, box-shadow 110ms ease-out, transform 90ms ease-out, color 90ms ease-out;
+}
+
+.rkbd-row.media-row .rkbd-key {
+  height: var(--key-media-h);
+  border-radius: var(--r-keycap-fn);
+  background: var(--key-mod-bg);
+  color: var(--key-mod-ink);
+  font: 500 10.5px/1 var(--rounded);
+}
+
+.rkbd-row.media-row .rkbd-key .main.has-icon svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.88;
 }
 
 .rkbd-row.bottom .rkbd-key {
   height: var(--key-bottom-h);
+}
+
+.rkbd-key.word {
+  font: 500 var(--key-word-font)/1 var(--rounded);
+  letter-spacing: -0.01em;
+}
+
+.rkbd-key.space {
+  font: 500 var(--key-word-font)/1 var(--rounded);
+  color: var(--key-ink-sub);
+}
+
+.rkbd-key.align-left {
+  justify-content: flex-start;
+  padding-left: 9px;
+}
+
+.rkbd-key.align-right {
+  justify-content: flex-end;
+  padding-right: 9px;
+}
+
+/* Dual-legend number/symbol keys: primary top 58% (94%), shifted bottom 42% (44%) */
+.rkbd-key.dual {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.5px;
+  padding: 2px 0;
+}
+
+.rkbd-key.dual .main {
+  font: 600 var(--key-num-font)/1 var(--rounded);
+  color: var(--key-ink);
+  opacity: 0.94;
+  transition: opacity var(--motion-micro) var(--out);
+}
+
+.rkbd-key.dual .dual-sub {
+  font: 500 var(--key-num-sub-font)/1 var(--rounded);
+  color: var(--key-ink-sub);
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity var(--motion-micro) var(--out), color var(--motion-micro) var(--out);
+}
+
+/* Shift active inverts dual-legend contrast so the shifted symbol pops forward */
+.rkbd[data-shifted="1"] .rkbd-key.dual .main {
+  opacity: 0.42;
+}
+
+.rkbd[data-shifted="1"] .rkbd-key.dual .dual-sub {
+  color: var(--key-ink);
+  opacity: 0.98;
+}
+
+/* Half-height Inverted-T Arrow Cluster (Clamshell Row 5) */
+.rkbd-arrow-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+  height: var(--key-bottom-h);
+  min-width: 0;
+}
+
+.rkbd-row.bottom .rkbd-key.half {
+  height: calc((var(--key-bottom-h) - 2.5px) / 2);
+  border-radius: 6px;
+  background: var(--key-mod-bg);
+}
+
+.rkbd-key.half .main.has-icon svg {
+  width: 13px;
+  height: 13px;
 }
 
 .rkbd-key .main {
@@ -2174,41 +3161,74 @@ button:disabled {
   height: var(--icon-size);
 }
 
-.rkbd-key.space .main.has-icon svg {
-  width: calc(var(--icon-size) * 1.05);
-  height: calc(var(--icon-size) * 0.44);
-  opacity: 0.72;
-}
-
 .rkbd-key.fn,
 .rkbd-key.mod {
-  background: color-mix(in srgb, var(--ov2) 72%, transparent);
+  background: var(--key-mod-bg);
+  color: var(--key-mod-ink, rgba(20, 20, 24, 0.56));
   font-size: var(--key-special-font);
 }
 
+.rkbd-key.word.fn,
+.rkbd-key.word.mod {
+  font-size: var(--key-word-font);
+}
+
 .rkbd-key.primary {
-  background: color-mix(in srgb, var(--blue) 78%, transparent);
-  color: #fff;
+  background: var(--key-mod-bg);
+  color: var(--key-mod-ink, rgba(20, 20, 24, 0.62));
+  font-weight: 500;
 }
 
+.rkbd-key.space {
+  color: var(--key-mod-ink, rgba(20, 20, 24, 0.5));
+}
+
+/* Caps Lock glowing LED dot */
+.rkbd-key .caps-led {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--key-ink) 18%, transparent);
+  transition: background-color var(--motion-micro) var(--out), box-shadow var(--motion-micro) var(--out);
+}
+
+.rkbd[data-caps="1"] .rkbd-key .caps-led {
+  background: #60a5fa;
+  box-shadow: 0 0 8px #3b82f6;
+}
+
+/* Tactile Press Feedback & Electric-Blue #3B82F6 Backlit LED Glow */
 .rkbd-key.down {
-  background: var(--ov2);
+  background: var(--key-press-glow);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 18px var(--key-press-bloom), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transform: scale(0.96);
   transition: none;
+  z-index: 2;
 }
 
-.rkbd-key.primary.down {
-  background: var(--blue);
+.rkbd-key.down .dual-sub,
+.rkbd-key.down .main {
+  color: #fff;
+  opacity: 1;
 }
 
 .rkbd-key.mod[data-state="on"] {
-  background: color-mix(in srgb, var(--blue) 70%, transparent);
+  background: var(--key-latched);
   color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--tone-working) 48%, transparent);
 }
 
 .rkbd-key.mod[data-state="locked"] {
-  background: var(--blue);
+  background: var(--key-locked);
   color: #fff;
-  box-shadow: inset 0 -3px 0 #fff;
+  border-color: transparent;
+  box-shadow: inset 0 -2.5px 0 #fff, 0 0 14px var(--key-press-bloom);
 }
 
 .rkbd-key .sub {
@@ -2218,9 +3238,13 @@ button:disabled {
   justify-content: center;
   font: 600 var(--sub-font)/1 var(--mono);
   font-style: normal;
-  opacity: 0.56;
+  opacity: 0.38;
   pointer-events: none;
   white-space: nowrap;
+}
+
+.rkbd[data-flicks="0"] .rkbd-key .sub {
+  opacity: 0;
 }
 
 .rkbd-key .sub.has-icon svg {
@@ -2286,14 +3310,8 @@ button:disabled {
 .rkbd-key[data-corner="w"] .sub.w,
 .rkbd-key[data-corner="nw"] .sub.nw {
   opacity: 1;
-  color: var(--blue);
-  font-weight: 700;
-}
-
-.rkbd-key.primary[data-corner="se"] .sub.se,
-.rkbd-key.mod[data-state="on"][data-corner] .sub,
-.rkbd-key.mod[data-state="locked"][data-corner] .sub {
   color: #fff;
+  font-weight: 700;
 }
 
 .rkbd-callouts {
@@ -2307,16 +3325,16 @@ button:disabled {
 .rkbd-callout {
   position: absolute;
   transform: translate(-50%, -100%);
-  min-width: 42px;
+  min-width: 44px;
   height: 44px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: var(--blue);
+  padding: 0 13px;
+  border-radius: 12px;
+  background: var(--key-press-glow);
   color: #fff;
-  font: 700 20px/44px var(--mono);
+  font: 700 19px/44px var(--rounded);
   text-align: center;
   white-space: nowrap;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 0 16px var(--key-press-bloom);
   pointer-events: none;
 }
 
@@ -2329,12 +3347,14 @@ button:disabled {
   z-index: 12;
   min-width: 240px;
   padding: 6px;
-  border-radius: 14px;
-  background: var(--chrome);
-  border: 1px solid var(--edge);
-  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.36);
+  border-radius: 16px;
+  background: var(--glass-capsule);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 16px 44px rgba(0, 0, 0, 0.42);
   transform-origin: top right;
-  animation: pop 0.16s var(--out) both;
+  animation: surface-in var(--motion-swap) var(--out) both;
 }
 
 .switcher {
@@ -2348,11 +3368,13 @@ button:disabled {
   margin: 0 auto;
   z-index: 12;
   padding: 6px;
-  border-radius: 16px;
-  background: var(--chrome);
-  border: 1px solid var(--edge);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.42);
-  animation: pop 0.16s var(--out) both;
+  border-radius: 18px;
+  background: var(--glass-capsule);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 18px 48px rgba(0, 0, 0, 0.44);
+  animation: surface-in var(--motion-swap) var(--out) both;
 }
 
 .switcher button {
@@ -2513,10 +3535,13 @@ dialog::backdrop { background: transparent; }
   overflow-y: auto;
   margin: 0 8px calc(8px + env(safe-area-inset-bottom));
   padding: 10px 16px 16px;
-  border-radius: 24px;
-  background: var(--surface);
-  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.35);
-  animation: up 0.24s var(--out) both;
+  border-radius: 26px;
+  background: var(--glass-bg);
+  backdrop-filter: var(--ray-blur);
+  -webkit-backdrop-filter: var(--ray-blur);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), 0 22px 64px rgba(0, 0, 0, 0.42);
+  animation: up var(--motion-enter) var(--out) both;
 }
 
 @keyframes up {
@@ -5605,11 +6630,20 @@ button.reel-opt:hover {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+    transition-property: opacity, background-color, border-color, color, box-shadow !important;
+  }
+  button:active,
+  .rkbd-key.down {
+    transform: none !important;
   }
   .g.working i {
-    animation: none;
-    border-color: var(--blue);
+    animation: none !important;
+    opacity: 1;
+  }
+  .rkbd-wave i {
+    animation: none !important;
   }
 }
 

@@ -36,6 +36,26 @@ interface Window {
   ) => void
   webkit?: {messageHandlers: {reflexNative?: {postMessage(data: unknown): void}}}
   voxlStats?: {fps: number; kbps: number; decodeMs: number; pipeMs: number; codec: string; queue: number}
+  viewport?: {segments?: DOMRect[]}
+  ReflexKeyboard?: {
+    create(container: HTMLElement, opts?: Record<string, unknown>): {
+      setScale(scale: string): void
+      setVariant(variant: string): void
+      setLayer(layer: string): void
+      setFrontmostApp(appId: string): void
+      setMacMicActive(active: boolean): void
+      startDictation(initialText?: string): void
+      setDictationTranscript(text: string): void
+      commitDictation(sendReturn: boolean): string
+      cancelDictation(): void
+      openShortcutBuilder(): void
+      closeShortcutBuilder(): void
+      getState(): Record<string, unknown>
+      resetModifiers(): void
+      destroy(): void
+    }
+  }
+  __reflexOverlayApi?: Record<string, unknown>
 }
 declare class AudioWorkletProcessor {
   readonly port: MessagePort

@@ -2,19 +2,38 @@ import {transitions} from './transitions'
 import {
   type Action,
   type Cell,
+  type CharCell,
   type Glyph,
+  type HardwareKeyEvent,
+  type KeyDeckLayer,
+  type KeyDeckLayout,
+  type KeyDeckOutputMode,
+  type KeyDeckVariant,
   type Mode,
   type Modifier,
   type Primary,
+  type ShortcutPreset,
+  type ShortcutStep,
+  type SpecialCell,
   ALL_DIRECTIONS,
+  APP_ICONS,
+  APP_SHORTCUT_PRESETS,
+  CLAMSHELL_FULL_LAYOUT,
+  CLAMSHELL_PINNED_APPS,
+  COMPACT_PORTRAIT_LAYOUT,
+  COMPACT_SYMBOL_LAYOUT,
+  DICTATION_LANGUAGES,
   DIR_CLASS,
   ICONS,
+  MOD_GLYPH,
   MODIFIER_POPUP_LABEL,
-  LAYOUT,
+  SHORTCUT_BUILDER_TABS,
   isOn,
-  isPrimaryModKey,
+  isAnyModKey,
   buildCharOutput,
   buildSpecialOutput,
+  buildHardwareKeyForChar,
+  buildHardwareKeyForSpecial,
   computeSlideTarget,
 } from './layout'
 import {
@@ -31,9 +50,13 @@ import {
   TOUCH_OFFSET_MAX_X,
   TOUCH_OFFSET_MAX_Y,
 } from './prediction'
+
 export type Scale = 'compact' | 'normal' | 'tall'
+
 export interface Options {
   onData?: (data: string) => void
+  onHardwareKey?: (type: 'keydown' | 'keyup', ev: HardwareKeyEvent) => void
+  onMediaAction?: (action: string) => void
   onHaptic?: () => boolean
   getHaptics?: () => boolean
   getPreview?: () => boolean
@@ -43,9 +66,20 @@ export interface Options {
   onAttachImage?: () => void
   onSettings?: () => void
   onDismiss?: () => void
+  onToggleTrackpad?: () => void
+  onMacMicToggle?: (active: boolean) => void
+  onSelectApp?: (appId: string) => void
+  onVariantChange?: (variant: KeyDeckVariant) => void
+  variant?: 'auto' | KeyDeckVariant
+  outputMode?: KeyDeckOutputMode
+  frontmostApp?: string
+  showCornerFlicks?: boolean
+  showAccessoryBar?: boolean
 }
+
 type Timer = ReturnType<typeof setTimeout>
 type Repeat = {timeout: Timer | null; interval: ReturnType<typeof setInterval> | null; fired: boolean}
+type ActiveCell = CharCell | SpecialCell
 type Gesture = Hit & {
   pointerId: number
   startX: number
@@ -53,18 +87,103 @@ type Gesture = Hit & {
   selected: Glyph | null
   selectedDir: string
   activeKeyId: string
-  activeCell: Cell
+  activeCell: ActiveCell
   activeRect: Rect
-  heldMod: Primary | null
+  heldMod: Modifier | null
   chordUsed: boolean
+  hwPressed: HardwareKeyEvent | null
 }
+
+type SpeechRecLike = {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  onresult: ((ev: {results: ArrayLike<{isFinal: boolean; 0: {transcript: string}}>}) => void) | null
+  onerror: ((ev: {error: string}) => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+  abort(): void
+}
+
 const SLIDE_THRESHOLD_PX = 18
 const REPEAT_INITIAL_DELAY_MS = 350
 const REPEAT_INTERVAL_MS = 60
 const SHIFT_LONG_PRESS_MS = 400
+const MIC_LONG_PRESS_MS = 380
+const CLAMSHELL_MIN_WIDTH = 660
+const CUSTOM_SHORTCUTS_KEY = 'reflex.keydeck.shortcuts.v1'
+
+const MOD_HW_MAP: Record<Modifier, {key: string; code: string}> = {
+  shift: {key: 'Shift', code: 'ShiftLeft'},
+  control: {key: 'Control', code: 'ControlLeft'},
+  alternate: {key: 'Alt', code: 'AltLeft'},
+  command: {key: 'Meta', code: 'MetaLeft'},
+  function: {key: 'Fn', code: 'Fn'},
+}
+
+function detectAutoVariant(container: HTMLElement): KeyDeckVariant {
+  if (typeof window !== 'undefined') {
+    const segs = (window as Window & {viewport?: {segments?: unknown[]}}).viewport?.segments
+    if (Array.isArray(segs) && segs.length >= 2) return 'clamshell'
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(vertical-viewport-segments: 2)').matches) return 'clamshell'
+      } catch {}
+    }
+  }
+  const w = container.getBoundingClientRect?.().width || (typeof window !== 'undefined' ? window.innerWidth : 390)
+  return w >= CLAMSHELL_MIN_WIDTH ? 'clamshell' : 'compact'
+}
+
+function loadCustomShortcuts(): ShortcutPreset[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_SHORTCUTS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function saveCustomShortcuts(list: ShortcutPreset[]) {
+  try {
+    localStorage.setItem(CUSTOM_SHORTCUTS_KEY, JSON.stringify(list))
+  } catch {}
+}
+
+function formatStepGlyph(step: ShortcutStep): string {
+  const modText = step.mods.map((m) => MOD_GLYPH[m] || '').join('')
+  const keyText =
+    step.key === ' '
+      ? '␣'
+      : step.key === 'Enter'
+        ? '↵'
+        : step.key === 'Backspace'
+          ? '⌫'
+          : step.key === 'Escape'
+            ? 'esc'
+            : step.key === 'Tab'
+              ? '⇥'
+              : step.key === 'ArrowLeft'
+                ? '←'
+                : step.key === 'ArrowRight'
+                  ? '→'
+                  : step.key === 'ArrowUp'
+                    ? '↑'
+                    : step.key === 'ArrowDown'
+                      ? '↓'
+                      : step.key.length === 1
+                        ? step.key.toUpperCase()
+                        : step.key
+  return modText + keyText
+}
 
 export function create(container: HTMLElement, opts: Options = {}) {
   const emit = opts.onData || (() => {})
+  const emitHw = opts.onHardwareKey || null
+  const onMediaAction = opts.onMediaAction || (() => {})
   const getHaptics = opts.getHaptics || (() => true)
   const getPreview = opts.getPreview || (() => true)
   const getRepeat = opts.getRepeat || (() => true)
@@ -73,6 +192,46 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const onAttachImage = opts.onAttachImage || (() => {})
   const onSettings = opts.onSettings || (() => {})
   const onDismiss = opts.onDismiss || (() => {})
+  const onToggleTrackpad = opts.onToggleTrackpad || null
+  const onMacMicToggle = opts.onMacMicToggle || null
+  const onSelectApp = opts.onSelectApp || null
+  const onVariantChange = opts.onVariantChange || null
+
+  const outputMode: KeyDeckOutputMode = opts.outputMode || 'terminal'
+  let variantPref: 'auto' | KeyDeckVariant = opts.variant || 'auto'
+  let activeVariant: KeyDeckVariant = variantPref === 'auto' ? detectAutoVariant(container) : variantPref
+  let activeLayer: KeyDeckLayer = 'primary'
+  let frontmostApp: string =
+    opts.frontmostApp && APP_SHORTCUT_PRESETS[opts.frontmostApp]
+      ? opts.frontmostApp
+      : outputMode === 'desktop'
+        ? 'desktop'
+        : 'terminal'
+  let showCornerFlicks = opts.showCornerFlicks ?? outputMode === 'terminal'
+  const showAccessoryBar = opts.showAccessoryBar ?? true
+  let capsLockOn = false
+  let customShortcuts: ShortcutPreset[] = loadCustomShortcuts()
+
+  // Dictation & Mac Mic state (mutually exclusive)
+  let dictating = false
+  let macMicActive = false
+  let dictationTranscript = ''
+  let dictationLangIdx = 0
+  let dictationHistory: string[] = []
+  let recognition: SpeechRecLike | null = null
+
+  // Floating drawers / popovers
+  let drawerOpen = false
+  let moreMenuOpen = false
+  let micMenuOpen = false
+  let builderOpen = false
+
+  // Shortcut Builder draft state
+  let builderMods = new Set<Modifier>(['command'])
+  let builderTab: keyof typeof SHORTCUT_BUILDER_TABS = 'ABC'
+  let builderSteps: ShortcutStep[] = []
+  let builderSelectedKey: {label: string; key: string; code: string; output: string} = SHORTCUT_BUILDER_TABS.ABC[11] // L
+  let builderLabel = ''
 
   const modifiers: Record<Modifier, Mode> = {
     shift: 'off',
@@ -81,22 +240,38 @@ export function create(container: HTMLElement, opts: Options = {}) {
     command: 'off',
     function: 'off',
   }
-  const heldMods = {shift: 0, control: 0, alternate: 0}
+  const heldMods: Record<Modifier, number> = {
+    shift: 0,
+    control: 0,
+    alternate: 0,
+    command: 0,
+    function: 0,
+  }
   const gestures = new Map<number, Gesture>()
   const repeatTimers = new Map<number, Repeat>()
   const previewTimers = new Map<number, Timer>()
   const callouts = new Map<number, HTMLElement>()
   const keyEls = new Map<string, HTMLElement>()
-  const keyCells = new Map<string, Cell>()
+  const keyCells = new Map<string, ActiveCell>()
   const keyHits = new Map<string, Hit>()
   const tapModel = createTapZoneModel()
   const touchOffset = {x: 0, y: 0}
   let lastLayoutSig = ''
   let nominalUnitPx = 34
-  const letterRefs: {el: HTMLElement; key: string}[] = []
-  const fnAltRefs: {el: HTMLElement; glyph: Glyph}[] = []
-  const shiftAltRefs: {el: HTMLElement; glyph: Glyph}[] = []
-  let shiftFaceEl: HTMLElement | null = null
+
+  let letterRefs: {el: HTMLElement; key: string}[] = []
+  let fnAltRefs: {el: HTMLElement; glyph: Glyph}[] = []
+  let shiftAltRefs: {el: HTMLElement; glyph: Glyph}[] = []
+  let mediaRefs: {el: HTMLElement; cell: SpecialCell}[] = []
+  let modElsByAction: Record<Modifier, HTMLElement[]> = {
+    shift: [],
+    control: [],
+    alternate: [],
+    command: [],
+    function: [],
+  }
+  let capsEls: HTMLElement[] = []
+  let shiftFaceEls: HTMLElement[] = []
   let backspaceFaceEl: HTMLElement | null = null
   let controlSubEl: HTMLElement | null = null
   let commandSubEl: HTMLElement | null = null
@@ -105,13 +280,83 @@ export function create(container: HTMLElement, opts: Options = {}) {
     fired: false,
     pointerId: null,
   }
+  let micHoldTimer: Timer | null = null
+  let micHoldFired = false
 
   container.innerHTML = ''
-  container.classList.add('rkbd')
+  container.classList.add('rkbd', 'rkbd-deck')
+  container.dataset.mode = outputMode
+  container.dataset.variant = activeVariant
+  container.dataset.layer = activeLayer
+  container.dataset.flicks = showCornerFlicks ? '1' : '0'
+  container.dataset.dictating = '0'
+  container.dataset.shifted = '0'
+  container.dataset.caps = '0'
+
+  // Layer 0 (Floating above deck): Live Dictation Transcript Glass Pill
+  const dictationPill = document.createElement('div')
+  dictationPill.className = 'rkbd-dictation-pill'
+  dictationPill.hidden = true
+  dictationPill.setAttribute('role', 'status')
+  dictationPill.setAttribute('aria-live', 'polite')
+  dictationPill.innerHTML = `
+    <span class="rkbd-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span class="rkbd-dictation-text">Listening…</span>
+    <button type="button" class="rkbd-dictation-lang" aria-label="Switch dictation language">English</button>
+  `
+  const dictationTextEl = dictationPill.querySelector('.rkbd-dictation-text') as HTMLElement
+  const dictationLangBtn = dictationPill.querySelector('.rkbd-dictation-lang') as HTMLButtonElement
+  container.appendChild(dictationPill)
+
+  // Layer 1: Deck Outer Shell Grabber
+  const grabberEl = document.createElement('div')
+  grabberEl.className = 'rkbd-grabber'
+  grabberEl.setAttribute('role', 'button')
+  grabberEl.setAttribute('aria-label', 'Collapse keyboard')
+  grabberEl.innerHTML = '<span></span>'
+  container.appendChild(grabberEl)
+
+  // Layer 1B: 44px Top Accessory Strip
+  const accessoryEl = document.createElement('div')
+  accessoryEl.className = 'rkbd-accessory'
+  accessoryEl.hidden = !showAccessoryBar
+  container.appendChild(accessoryEl)
+
+  // Expandable App Shortcut Drawer
+  const drawerEl = document.createElement('div')
+  drawerEl.className = 'rkbd-shortcut-drawer'
+  drawerEl.hidden = true
+  container.appendChild(drawerEl)
+
+  // Floating Menus & Shortcut Builder Sheet
+  const moreMenuEl = document.createElement('div')
+  moreMenuEl.className = 'rkbd-popover rkbd-more-menu'
+  moreMenuEl.hidden = true
+  container.appendChild(moreMenuEl)
+
+  const micMenuEl = document.createElement('div')
+  micMenuEl.className = 'rkbd-popover rkbd-mic-menu'
+  micMenuEl.hidden = true
+  container.appendChild(micMenuEl)
+
+  const builderEl = document.createElement('div')
+  builderEl.className = 'rkbd-shortcut-builder'
+  builderEl.hidden = true
+  container.appendChild(builderEl)
+
+  // Layer 2: Recessed Double-Bordered Inner Keywell
+  const keywellEl = document.createElement('div')
+  keywellEl.className = 'rkbd-well'
+  container.appendChild(keywellEl)
+
+  // Layer 3: Keycap Grid + Callout Layer inside Keywell
+  const gridEl = document.createElement('div')
+  gridEl.className = 'rkbd-grid'
+  keywellEl.appendChild(gridEl)
 
   const calloutLayer = document.createElement('div')
   calloutLayer.className = 'rkbd-callouts'
-  container.appendChild(calloutLayer)
+  keywellEl.appendChild(calloutLayer)
 
   const buzz = (ms = 8) => {
     if (!getHaptics() || opts.onHaptic?.()) return
@@ -126,10 +371,837 @@ export function create(container: HTMLElement, opts: Options = {}) {
     shift: heldMods.shift > 0 ? (modifiers.shift === 'locked' ? 'locked' : 'oneShot') : modifiers.shift,
     control: heldMods.control > 0 ? (modifiers.control === 'locked' ? 'locked' : 'oneShot') : modifiers.control,
     alternate: heldMods.alternate > 0 ? (modifiers.alternate === 'locked' ? 'locked' : 'oneShot') : modifiers.alternate,
-    command: modifiers.command,
-    function: modifiers.function,
+    command: heldMods.command > 0 ? (modifiers.command === 'locked' ? 'locked' : 'oneShot') : modifiers.command,
+    function: heldMods.function > 0 ? (modifiers.function === 'locked' ? 'locked' : 'oneShot') : modifiers.function,
   })
 
+  const activeLayout = (): KeyDeckLayout => {
+    if (activeVariant === 'clamshell') return CLAMSHELL_FULL_LAYOUT
+    return activeLayer === 'symbols' ? COMPACT_SYMBOL_LAYOUT : COMPACT_PORTRAIT_LAYOUT
+  }
+
+  const closePopovers = () => {
+    moreMenuOpen = false
+    micMenuOpen = false
+    moreMenuEl.hidden = true
+    micMenuEl.hidden = true
+  }
+
+  const dispatchHardwareModEdge = (mod: Modifier, down: boolean) => {
+    if (outputMode !== 'desktop' || !emitHw) return
+    const hw = MOD_HW_MAP[mod]
+    const eff = effectiveMods()
+    emitHw(down ? 'keydown' : 'keyup', {
+      key: hw.key,
+      code: hw.code,
+      shiftKey: isOn(eff.shift),
+      ctrlKey: isOn(eff.control),
+      altKey: isOn(eff.alternate),
+      metaKey: isOn(eff.command),
+    })
+  }
+
+  const fireShortcutPreset = (preset: ShortcutPreset) => {
+    buzz(10)
+    for (const step of preset.steps) {
+      if (outputMode === 'desktop' && emitHw) {
+        const modFlags = {
+          shiftKey: step.mods.includes('shift'),
+          ctrlKey: step.mods.includes('control'),
+          altKey: step.mods.includes('alternate'),
+          metaKey: step.mods.includes('command'),
+        }
+        for (const m of step.mods) {
+          emitHw('keydown', {...MOD_HW_MAP[m], ...modFlags})
+        }
+        emitHw('keydown', {key: step.key, code: step.code, ...modFlags})
+        emitHw('keyup', {key: step.key, code: step.code, ...modFlags})
+        for (const m of [...step.mods].reverse()) {
+          emitHw('keyup', {...MOD_HW_MAP[m], ...modFlags})
+        }
+      } else {
+        emit(step.output)
+      }
+    }
+  }
+
+  const emitTextString = (text: string, sendReturn = false) => {
+    if (!text && !sendReturn) return
+    if (outputMode === 'desktop' && emitHw) {
+      for (const ch of text) {
+        const isUpper = /^[A-Z]$/.test(ch)
+        const code = /^[a-zA-Z]$/.test(ch)
+          ? `Key${ch.toUpperCase()}`
+          : ch === ' '
+            ? 'Space'
+            : /^[0-9]$/.test(ch)
+              ? `Digit${ch}`
+              : 'Unidentified'
+        const ev: HardwareKeyEvent = {
+          key: ch,
+          code,
+          shiftKey: isUpper,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+        }
+        emitHw('keydown', ev)
+        emitHw('keyup', ev)
+      }
+      if (sendReturn) {
+        const ret: HardwareKeyEvent = {
+          key: 'Enter',
+          code: 'Enter',
+          shiftKey: false,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+        }
+        emitHw('keydown', ret)
+        emitHw('keyup', ret)
+      }
+    } else {
+      if (text) emit(text)
+      if (sendReturn) emit('\r')
+    }
+  }
+
+  // ---------- Dictation Lifecycle ----------
+  const stopSpeechRecognizer = () => {
+    if (!recognition) return
+    const rec = recognition
+    recognition = null
+    try {
+      rec.onresult = null
+      rec.onerror = null
+      rec.onend = null
+      rec.abort()
+    } catch {}
+  }
+
+  const syncDictationUI = () => {
+    container.dataset.dictating = dictating ? '1' : '0'
+    dictationPill.hidden = !dictating
+    const trimmed = dictationTranscript.trim()
+    dictationTextEl.textContent = trimmed ? trimmed : 'Listening…'
+    dictationTextEl.classList.toggle('placeholder', !trimmed)
+    dictationLangBtn.textContent = DICTATION_LANGUAGES[dictationLangIdx].label
+    renderAccessoryBar()
+  }
+
+  const startDictation = (initialText = '') => {
+    closePopovers()
+    // Mutual exclusion law: dictation ALWAYS takes priority over live Mac Mic
+    if (macMicActive) {
+      macMicActive = false
+      onMacMicToggle?.(false)
+    }
+    dictating = true
+    dictationTranscript = initialText
+    buzz(8)
+    syncDictationUI()
+
+    if (typeof window !== 'undefined') {
+      const SR =
+        (window as Window & {SpeechRecognition?: new () => SpeechRecLike; webkitSpeechRecognition?: new () => SpeechRecLike})
+          .SpeechRecognition ||
+        (window as Window & {webkitSpeechRecognition?: new () => SpeechRecLike}).webkitSpeechRecognition
+      if (SR) {
+        stopSpeechRecognizer()
+        try {
+          const rec = new SR()
+          rec.continuous = true
+          rec.interimResults = true
+          rec.lang = DICTATION_LANGUAGES[dictationLangIdx].code
+          rec.onresult = (ev) => {
+            let full = ''
+            for (let i = 0; i < ev.results.length; i++) {
+              full += ev.results[i][0]?.transcript || ''
+            }
+            if (dictating) {
+              dictationTranscript = full
+              syncDictationUI()
+            }
+          }
+          rec.onerror = () => {}
+          rec.onend = () => {
+            if (recognition === rec) recognition = null
+          }
+          recognition = rec
+          rec.start()
+        } catch {}
+      }
+    }
+  }
+
+  const setDictationTranscript = (text: string) => {
+    dictationTranscript = text
+    if (dictating) syncDictationUI()
+  }
+
+  const commitDictation = (sendReturn: boolean) => {
+    if (!dictating) return ''
+    stopSpeechRecognizer()
+    const committed = dictationTranscript.trim()
+    dictating = false
+    dictationTranscript = ''
+    if (committed) {
+      dictationHistory = [committed, ...dictationHistory.filter((x) => x !== committed)].slice(0, 12)
+      emitTextString(committed, sendReturn)
+    } else if (sendReturn) {
+      emitTextString('', true)
+    }
+    buzz(12)
+    syncDictationUI()
+    return committed
+  }
+
+  const cancelDictation = () => {
+    if (!dictating) return
+    stopSpeechRecognizer()
+    const partial = dictationTranscript.trim()
+    if (partial) {
+      dictationHistory = [partial, ...dictationHistory.filter((x) => x !== partial)].slice(0, 12)
+    }
+    dictating = false
+    dictationTranscript = ''
+    buzz(6)
+    syncDictationUI()
+  }
+
+  dictationLangBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGUAGES.length
+    if (recognition) {
+      try {
+        recognition.lang = DICTATION_LANGUAGES[dictationLangIdx].code
+      } catch {}
+    }
+    syncDictationUI()
+  })
+
+  // ---------- Accessory Strip, Drawers & Shortcut Builder ----------
+  const currentAppPreset = () => APP_SHORTCUT_PRESETS[frontmostApp] || APP_SHORTCUT_PRESETS.terminal
+
+  const renderDrawer = () => {
+    drawerEl.hidden = !drawerOpen
+    if (!drawerOpen) return
+    const app = currentAppPreset()
+    const all = [...app.shortcuts, ...customShortcuts]
+    drawerEl.innerHTML = ''
+    for (const sc of all) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-drawer-chip'
+      btn.textContent = sc.label
+      btn.title = sc.title || sc.label
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        fireShortcutPreset(sc)
+      })
+      drawerEl.appendChild(btn)
+    }
+    const addBtn = document.createElement('button')
+    addBtn.type = 'button'
+    addBtn.className = 'rkbd-drawer-chip add'
+    addBtn.textContent = '+ New shortcut'
+    addBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      drawerOpen = false
+      renderDrawer()
+      openShortcutBuilder()
+    })
+    drawerEl.appendChild(addBtn)
+  }
+
+  const renderMoreMenu = () => {
+    moreMenuEl.hidden = !moreMenuOpen
+    if (!moreMenuOpen) return
+    moreMenuEl.innerHTML = ''
+    const items: {label: string; meta?: string; active?: boolean; onClick: () => void}[] = [
+      {
+        label: activeVariant === 'clamshell' ? 'Switch to Compact 5-row' : 'Switch to Clamshell 6-row',
+        meta: activeVariant === 'clamshell' ? 'Portrait' : 'Full Mac',
+        onClick: () => setVariant(activeVariant === 'clamshell' ? 'compact' : 'clamshell'),
+      },
+      ...(activeVariant === 'compact'
+        ? [
+            {
+              label: activeLayer === 'symbols' ? 'ABC Letters Layer' : 'Symbols & Fn Layer',
+              meta: activeLayer === 'symbols' ? 'ABC' : '#+=',
+              onClick: () => setLayer(activeLayer === 'symbols' ? 'primary' : 'symbols'),
+            },
+          ]
+        : []),
+      {
+        label: 'Corner flick hints',
+        meta: showCornerFlicks ? 'On' : 'Off',
+        active: showCornerFlicks,
+        onClick: () => {
+          showCornerFlicks = !showCornerFlicks
+          container.dataset.flicks = showCornerFlicks ? '1' : '0'
+        },
+      },
+      {
+        label: 'New shortcut…',
+        meta: '⌘+',
+        onClick: () => openShortcutBuilder(),
+      },
+      {
+        label: 'Attach image / file',
+        onClick: () => onAttachImage(),
+      },
+      {
+        label: 'Keyboard settings',
+        onClick: () => onSettings(),
+      },
+      {
+        label: 'Hide keyboard',
+        onClick: () => onDismiss(),
+      },
+    ]
+    for (const item of items) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-pop-item' + (item.active ? ' active' : '')
+      btn.innerHTML = `<span>${item.label}</span>${item.meta ? `<kbd>${item.meta}</kbd>` : ''}`
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        closePopovers()
+        item.onClick()
+      })
+      moreMenuEl.appendChild(btn)
+    }
+  }
+
+  const renderMicMenu = () => {
+    micMenuEl.hidden = !micMenuOpen
+    if (!micMenuOpen) return
+    micMenuEl.innerHTML = ''
+    const lastPhrase = dictationHistory[0] || ''
+    const items: {label: string; sub?: string; active?: boolean; disabled?: boolean; onClick: () => void}[] = [
+      {
+        label: 'Start dictation',
+        sub: 'Live on-device transcript',
+        onClick: () => startDictation(),
+      },
+      {
+        label: macMicActive ? 'Stop Mac microphone' : 'Use as Mac mic',
+        sub: 'Shows up as Reflex Microphone on your Mac',
+        active: macMicActive,
+        onClick: () => {
+          const next = !macMicActive
+          if (next && dictating) cancelDictation()
+          macMicActive = next
+          onMacMicToggle?.(next)
+          renderAccessoryBar()
+        },
+      },
+      {
+        label: 'Type last dictation again',
+        sub: lastPhrase ? `“${lastPhrase.slice(0, 28)}${lastPhrase.length > 28 ? '…' : ''}”` : 'No dictation yet',
+        disabled: !lastPhrase,
+        onClick: () => {
+          if (lastPhrase) emitTextString(lastPhrase, false)
+        },
+      },
+      {
+        label: `Dictation history (${dictationHistory.length})`,
+        disabled: dictationHistory.length === 0,
+        onClick: () => {
+          if (dictationHistory[0]) startDictation(dictationHistory[0])
+        },
+      },
+    ]
+    for (const item of items) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-pop-item' + (item.active ? ' mic-live' : '')
+      btn.disabled = Boolean(item.disabled)
+      btn.innerHTML = `<div class="rkbd-pop-col"><b>${item.label}</b>${item.sub ? `<small>${item.sub}</small>` : ''}</div>`
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        closePopovers()
+        item.onClick()
+      })
+      micMenuEl.appendChild(btn)
+    }
+  }
+
+  const currentBuilderDraftStep = (): ShortcutStep => ({
+    key: builderSelectedKey.key,
+    code: builderSelectedKey.code,
+    output: buildCharOutput(builderSelectedKey.output, {
+      shift: builderMods.has('shift') ? 'oneShot' : 'off',
+      control: builderMods.has('control') ? 'oneShot' : 'off',
+      alternate: builderMods.has('alternate') ? 'oneShot' : 'off',
+      command: builderMods.has('command') ? 'oneShot' : 'off',
+      function: builderMods.has('function') ? 'oneShot' : 'off',
+    }),
+    mods: (['function', 'control', 'alternate', 'shift', 'command'] as Modifier[]).filter((m) => builderMods.has(m)),
+  })
+
+  const renderShortcutBuilder = () => {
+    builderEl.hidden = !builderOpen
+    if (!builderOpen) return
+    const steps = [...builderSteps, currentBuilderDraftStep()]
+    const previewGlyph = steps.map(formatStepGlyph).join(' → ')
+
+    builderEl.innerHTML = ''
+    const head = document.createElement('div')
+    head.className = 'rkbd-sb-head'
+    const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
+    cancelBtn.className = 'rkbd-sb-pill'
+    cancelBtn.textContent = 'Cancel'
+    cancelBtn.addEventListener('click', () => closeShortcutBuilder())
+
+    const title = document.createElement('b')
+    title.textContent = 'New shortcut'
+
+    const addBtn = document.createElement('button')
+    addBtn.type = 'button'
+    addBtn.className = 'rkbd-sb-pill primary'
+    addBtn.textContent = 'Add'
+    addBtn.addEventListener('click', () => {
+      const label = builderLabel.trim() || previewGlyph
+      const preset: ShortcutPreset = {
+        id: 'custom-' + Date.now(),
+        label,
+        title: previewGlyph,
+        steps,
+      }
+      customShortcuts = [...customShortcuts, preset]
+      saveCustomShortcuts(customShortcuts)
+      closeShortcutBuilder()
+      renderAccessoryBar()
+    })
+    head.append(cancelBtn, title, addBtn)
+
+    // Live Preview + Try It
+    const previewRow = document.createElement('div')
+    previewRow.className = 'rkbd-sb-preview'
+    const previewBadge = document.createElement('span')
+    previewBadge.className = 'rkbd-sb-chord'
+    previewBadge.textContent = previewGlyph
+    const tryBtn = document.createElement('button')
+    tryBtn.type = 'button'
+    tryBtn.className = 'rkbd-sb-try'
+    tryBtn.textContent = 'Try it'
+    tryBtn.addEventListener('click', () => {
+      fireShortcutPreset({id: 'try', label: previewGlyph, steps})
+    })
+    previewRow.append(previewBadge, tryBtn)
+
+    // Hold Modifiers Row (5 tactile keycaps)
+    const modLabel = document.createElement('div')
+    modLabel.className = 'rkbd-sb-label'
+    modLabel.textContent = 'Hold'
+    const modRow = document.createElement('div')
+    modRow.className = 'rkbd-sb-mods'
+    const modDefs: [Modifier, string, string][] = [
+      ['function', '🌐', 'fn'],
+      ['control', '⌃', 'ctrl'],
+      ['alternate', '⌥', 'opt'],
+      ['shift', '⇧', 'shift'],
+      ['command', '⌘', 'cmd'],
+    ]
+    for (const [m, glyph, label] of modDefs) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-sb-mod' + (builderMods.has(m) ? ' on' : '')
+      btn.dataset.sbMod = m
+      btn.innerHTML = `<span class="m-sym">${glyph}</span><span class="m-txt">${label}</span>`
+      btn.addEventListener('click', () => {
+        if (builderMods.has(m)) builderMods.delete(m)
+        else builderMods.add(m)
+        renderShortcutBuilder()
+      })
+      modRow.appendChild(btn)
+    }
+
+    // Then press segmented tabs + keycaps
+    const pressLabel = document.createElement('div')
+    pressLabel.className = 'rkbd-sb-label'
+    pressLabel.textContent = 'Then press'
+    const tabBar = document.createElement('div')
+    tabBar.className = 'rkbd-sb-tabs'
+    for (const tabName of Object.keys(SHORTCUT_BUILDER_TABS) as (keyof typeof SHORTCUT_BUILDER_TABS)[]) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-sb-tab' + (builderTab === tabName ? ' on' : '')
+      btn.textContent = tabName
+      btn.addEventListener('click', () => {
+        builderTab = tabName
+        renderShortcutBuilder()
+      })
+      tabBar.appendChild(btn)
+    }
+
+    const keyGrid = document.createElement('div')
+    keyGrid.className = 'rkbd-sb-keys'
+    for (const k of SHORTCUT_BUILDER_TABS[builderTab]) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'rkbd-sb-key' + (builderSelectedKey.code === k.code ? ' on' : '')
+      btn.textContent = k.label
+      btn.addEventListener('click', () => {
+        builderSelectedKey = k
+        renderShortcutBuilder()
+      })
+      keyGrid.appendChild(btn)
+    }
+
+    // Multi-step + custom label footer
+    const foot = document.createElement('div')
+    foot.className = 'rkbd-sb-foot'
+    const labelInput = document.createElement('input')
+    labelInput.type = 'text'
+    labelInput.className = 'rkbd-sb-input'
+    labelInput.placeholder = `Button label (default: ${previewGlyph})`
+    labelInput.value = builderLabel
+    labelInput.addEventListener('input', () => {
+      builderLabel = labelInput.value
+    })
+    const addStepBtn = document.createElement('button')
+    addStepBtn.type = 'button'
+    addStepBtn.className = 'rkbd-sb-pill'
+    addStepBtn.textContent = '+ Add a step'
+    addStepBtn.addEventListener('click', () => {
+      builderSteps = [...builderSteps, currentBuilderDraftStep()]
+      renderShortcutBuilder()
+    })
+    foot.append(labelInput, addStepBtn)
+
+    builderEl.append(head, previewRow, modLabel, modRow, pressLabel, tabBar, keyGrid, foot)
+  }
+
+  const openShortcutBuilder = () => {
+    closePopovers()
+    builderOpen = true
+    builderSteps = []
+    builderLabel = ''
+    renderShortcutBuilder()
+  }
+
+  const closeShortcutBuilder = () => {
+    builderOpen = false
+    builderEl.hidden = true
+  }
+
+  const bindMicButton = (btn: HTMLButtonElement) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation()
+      micHoldFired = false
+      if (micHoldTimer) clearTimeout(micHoldTimer)
+      micHoldTimer = setTimeout(() => {
+        micHoldFired = true
+        buzz(12)
+        moreMenuOpen = false
+        moreMenuEl.hidden = true
+        micMenuOpen = !micMenuOpen
+        renderMicMenu()
+      }, MIC_LONG_PRESS_MS)
+    })
+    const clearMicTimer = () => {
+      if (micHoldTimer) {
+        clearTimeout(micHoldTimer)
+        micHoldTimer = null
+      }
+    }
+    btn.addEventListener('pointerup', clearMicTimer)
+    btn.addEventListener('pointercancel', clearMicTimer)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      clearMicTimer()
+      if (micHoldFired) {
+        micHoldFired = false
+        return
+      }
+      if (dictating) commitDictation(false)
+      else startDictation()
+    })
+  }
+
+  const renderAccessoryBar = () => {
+    accessoryEl.hidden = !showAccessoryBar
+    if (!showAccessoryBar) return
+    accessoryEl.innerHTML = ''
+    const app = currentAppPreset()
+
+    if (activeVariant === 'clamshell') {
+      // Clamshell Top Accessory Strip (Spec 3.5 State 3):
+      // US ⌄  [Claude][Term][Xcode][Safari][Finder]  ━━━  (🎙️) [⊞] [↩] [◫] [•••]
+      const left = document.createElement('div')
+      left.className = 'rkbd-acc-group left'
+
+      const langBtn = document.createElement('button')
+      langBtn.type = 'button'
+      langBtn.className = 'rkbd-lang-chip'
+      langBtn.textContent = 'US ⌄'
+      langBtn.title = 'Keyboard language'
+      langBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGUAGES.length
+        langBtn.textContent = DICTATION_LANGUAGES[dictationLangIdx].code.slice(0, 2).toUpperCase() + ' ⌄'
+      })
+      left.appendChild(langBtn)
+
+      const appStrip = document.createElement('div')
+      appStrip.className = 'rkbd-pinned-apps'
+      for (const appId of CLAMSHELL_PINNED_APPS) {
+        const preset = APP_SHORTCUT_PRESETS[appId]
+        if (!preset) continue
+        const appBtn = document.createElement('button')
+        appBtn.type = 'button'
+        appBtn.className = 'rkbd-pinned-app' + (frontmostApp === appId ? ' active' : '')
+        appBtn.dataset.appId = appId
+        appBtn.title = preset.name
+        appBtn.setAttribute('aria-label', preset.name)
+        appBtn.style.setProperty('--app-accent', preset.accent)
+        appBtn.innerHTML = `<span class="ico">${APP_ICONS[preset.icon]}</span>`
+        appBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          frontmostApp = appId
+          onSelectApp?.(appId)
+          renderAccessoryBar()
+          if (drawerOpen) renderDrawer()
+        })
+        appStrip.appendChild(appBtn)
+      }
+      left.appendChild(appStrip)
+
+      const right = document.createElement('div')
+      right.className = 'rkbd-acc-group right'
+
+      if (dictating) {
+        const commitCap = document.createElement('div')
+        commitCap.className = 'rkbd-commit-capsule'
+        const cancelBtn = document.createElement('button')
+        cancelBtn.type = 'button'
+        cancelBtn.className = 'rkbd-commit-btn cancel'
+        cancelBtn.setAttribute('aria-label', 'Cancel dictation')
+        cancelBtn.innerHTML = ICONS.close
+        cancelBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          cancelDictation()
+        })
+        const retBtn = document.createElement('button')
+        retBtn.type = 'button'
+        retBtn.className = 'rkbd-commit-btn return'
+        retBtn.setAttribute('aria-label', 'Commit dictation and press Return')
+        retBtn.innerHTML = ICONS.enter
+        retBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          commitDictation(true)
+        })
+        const okBtn = document.createElement('button')
+        okBtn.type = 'button'
+        okBtn.className = 'rkbd-commit-btn ok'
+        okBtn.setAttribute('aria-label', 'Commit dictation')
+        okBtn.innerHTML = ICONS.check
+        okBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          commitDictation(false)
+        })
+        commitCap.append(cancelBtn, retBtn, okBtn)
+        right.appendChild(commitCap)
+      } else {
+        const micBtn = document.createElement('button')
+        micBtn.type = 'button'
+        micBtn.className = 'rkbd-acc-btn mic clamshell-mic' + (macMicActive ? ' mic-live' : '')
+        micBtn.setAttribute('aria-label', macMicActive ? 'Mac microphone active' : 'Start dictation')
+        micBtn.title = 'Tap to dictate · Hold for Mac mic & history'
+        micBtn.innerHTML = ICONS.mic
+        bindMicButton(micBtn)
+        right.appendChild(micBtn)
+      }
+
+      const gridBtn = document.createElement('button')
+      gridBtn.type = 'button'
+      gridBtn.className = 'rkbd-acc-btn' + (drawerOpen ? ' active' : '')
+      gridBtn.setAttribute('aria-label', 'App shortcuts & Builder')
+      gridBtn.title = 'App shortcuts & Shortcut Builder'
+      gridBtn.innerHTML = ICONS.grid
+      gridBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        drawerOpen = !drawerOpen
+        renderDrawer()
+        renderAccessoryBar()
+      })
+
+      const retBtn = document.createElement('button')
+      retBtn.type = 'button'
+      retBtn.className = 'rkbd-acc-btn'
+      retBtn.setAttribute('aria-label', 'Return')
+      retBtn.title = 'Return'
+      retBtn.innerHTML = ICONS.enter
+      retBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        handleSpecialAction('enter')
+      })
+
+      const padBtn = document.createElement('button')
+      padBtn.type = 'button'
+      padBtn.className = 'rkbd-acc-btn'
+      padBtn.setAttribute('aria-label', onToggleTrackpad ? 'Toggle trackpad' : 'Hide keyboard')
+      padBtn.title = onToggleTrackpad ? 'Switch to Trackpad' : 'Hide keyboard'
+      padBtn.innerHTML = onToggleTrackpad ? ICONS.trackpad : ICONS.dismiss
+      padBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (onToggleTrackpad) onToggleTrackpad()
+        else onDismiss()
+      })
+
+      const moreBtn = document.createElement('button')
+      moreBtn.type = 'button'
+      moreBtn.className = 'rkbd-acc-btn more'
+      moreBtn.setAttribute('aria-label', 'Keyboard options')
+      moreBtn.innerHTML = ICONS.ellipsis
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        micMenuOpen = false
+        micMenuEl.hidden = true
+        moreMenuOpen = !moreMenuOpen
+        renderMoreMenu()
+      })
+
+      right.append(gridBtn, retBtn, padBtn, moreBtn)
+      accessoryEl.append(left, right)
+      return
+    }
+
+    // Compact Portrait Top Accessory Strip (Spec 3.5 States 1 & 2):
+    // [ ••• ]   [ >_ | ⌘T | ⌘W | ⌘K | ⌄ ]   [ 🎙️ ] [ 👆▭ ]
+    // Dictating: [ ••• ] [ >_ | ⌘T | ⌄ ] [ × | ↵ | (✓) ] [ 👆▭ ]
+    const moreBtn = document.createElement('button')
+    moreBtn.type = 'button'
+    moreBtn.className = 'rkbd-acc-btn more'
+    moreBtn.setAttribute('aria-label', 'Keyboard menu')
+    moreBtn.innerHTML = ICONS.ellipsis
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      micMenuOpen = false
+      micMenuEl.hidden = true
+      moreMenuOpen = !moreMenuOpen
+      renderMoreMenu()
+    })
+
+    const appCapsule = document.createElement('div')
+    appCapsule.className = 'rkbd-app-capsule' + (dictating ? ' compressed' : '')
+
+    const appIco = document.createElement('span')
+    appIco.className = 'rkbd-app-ico'
+    appIco.style.setProperty('--app-accent', app.accent)
+    appIco.title = app.name
+    appIco.innerHTML = APP_ICONS[app.icon]
+    appCapsule.appendChild(appIco)
+
+    const allShortcuts = [...app.shortcuts, ...customShortcuts]
+    const visibleShortcuts = allShortcuts.slice(0, dictating ? 1 : 3)
+    for (const sc of visibleShortcuts) {
+      const scBtn = document.createElement('button')
+      scBtn.type = 'button'
+      scBtn.className = 'rkbd-sc-btn'
+      scBtn.dataset.shortcutId = sc.id
+      scBtn.textContent = sc.label
+      scBtn.title = sc.title || sc.label
+      scBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        fireShortcutPreset(sc)
+      })
+      appCapsule.appendChild(scBtn)
+    }
+
+    const chevBtn = document.createElement('button')
+    chevBtn.type = 'button'
+    chevBtn.className = 'rkbd-sc-chev' + (drawerOpen ? ' open' : '')
+    chevBtn.setAttribute('aria-label', 'More app shortcuts')
+    chevBtn.innerHTML = ICONS.chevronDown
+    chevBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      drawerOpen = !drawerOpen
+      renderDrawer()
+      renderAccessoryBar()
+    })
+    appCapsule.appendChild(chevBtn)
+
+    const right = document.createElement('div')
+    right.className = 'rkbd-acc-group right'
+
+    if (dictating) {
+      const commitCap = document.createElement('div')
+      commitCap.className = 'rkbd-commit-capsule'
+      const cancelBtn = document.createElement('button')
+      cancelBtn.type = 'button'
+      cancelBtn.className = 'rkbd-commit-btn cancel'
+      cancelBtn.setAttribute('aria-label', 'Cancel dictation')
+      cancelBtn.innerHTML = ICONS.close
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        cancelDictation()
+      })
+      const retBtn = document.createElement('button')
+      retBtn.type = 'button'
+      retBtn.className = 'rkbd-commit-btn return'
+      retBtn.setAttribute('aria-label', 'Commit dictation and press Return')
+      retBtn.innerHTML = ICONS.enter
+      retBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        commitDictation(true)
+      })
+      const okBtn = document.createElement('button')
+      okBtn.type = 'button'
+      okBtn.className = 'rkbd-commit-btn ok'
+      okBtn.setAttribute('aria-label', 'Commit dictation')
+      okBtn.innerHTML = ICONS.check
+      okBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        commitDictation(false)
+      })
+      commitCap.append(cancelBtn, retBtn, okBtn)
+      right.appendChild(commitCap)
+    } else {
+      const micBtn = document.createElement('button')
+      micBtn.type = 'button'
+      micBtn.className = 'rkbd-acc-btn mic' + (macMicActive ? ' mic-live' : '')
+      micBtn.setAttribute('aria-label', macMicActive ? 'Mac microphone active' : 'Start dictation')
+      micBtn.title = 'Tap to dictate · Hold for Mac mic & history'
+      micBtn.innerHTML = ICONS.mic
+      bindMicButton(micBtn)
+      right.appendChild(micBtn)
+    }
+
+    const padBtn = document.createElement('button')
+    padBtn.type = 'button'
+    padBtn.className = 'rkbd-acc-btn pad-toggle'
+    padBtn.setAttribute('aria-label', onToggleTrackpad ? 'Switch to trackpad' : 'Hide keyboard')
+    padBtn.title = onToggleTrackpad ? 'Switch to Trackpad' : 'Hide keyboard'
+    padBtn.innerHTML = onToggleTrackpad ? ICONS.trackpad : ICONS.dismiss
+    padBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (onToggleTrackpad) onToggleTrackpad()
+      else onDismiss()
+    })
+    right.appendChild(padBtn)
+
+    accessoryEl.append(moreBtn, appCapsule, right)
+  }
+
+  // Grabber click / swipe-down to dismiss
+  let grabStartY = 0
+  grabberEl.addEventListener('pointerdown', (e) => {
+    grabStartY = e.clientY
+  })
+  grabberEl.addEventListener('pointerup', (e) => {
+    if (e.clientY - grabStartY > 24) onDismiss()
+  })
+  grabberEl.addEventListener('click', (e) => {
+    e.stopPropagation()
+    onDismiss()
+  })
+
+  // ---------- Modifier State & Keycap Synchronization ----------
   const consumeOneShot = () => {
     let changed = false
     for (const name of ['shift', 'control', 'alternate', 'command', 'function'] as const) {
@@ -154,59 +1226,87 @@ export function create(container: HTMLElement, opts: Options = {}) {
     repeatTimers.delete(pointerId)
   }
 
-  // The initial layout already shows the unmodified labels. Keep those nodes
-  // mounted across ordinary taps, including both halves of a pointer gesture.
   let displayed = effectiveMods()
+  let displayedCaps = capsLockOn
   let initialized = false
+
   const syncUI = () => {
     const eff = effectiveMods()
+    const layout = activeLayout()
     if (
       initialized &&
       eff.shift === displayed.shift &&
       eff.function === displayed.function &&
       eff.command === displayed.command &&
       eff.control === displayed.control &&
-      eff.alternate === displayed.alternate
-    ) return
-    initialized = true
+      eff.alternate === displayed.alternate &&
+      capsLockOn === displayedCaps
+    ) {
+      return
+    }
+    const prevUpper = layout.hardwareUppercase || isOn(displayed.shift) || displayedCaps
+    const nextUpper = layout.hardwareUppercase || isOn(eff.shift) || capsLockOn
     const shiftActive = isOn(eff.shift)
     const fnActive = isOn(eff.function)
     const cmdActive = isOn(eff.command)
 
-    if (shiftActive !== isOn(displayed.shift)) {
+    if (!initialized || nextUpper !== prevUpper) {
       for (const {el, key} of letterRefs) {
-        el.textContent = shiftActive ? key.toUpperCase() : key
+        el.textContent = nextUpper ? key.toUpperCase() : key
       }
+    }
+    if (!initialized || shiftActive !== isOn(displayed.shift)) {
+      container.dataset.shifted = shiftActive ? '1' : '0'
       for (const {el, glyph} of shiftAltRefs) {
         el.textContent = shiftActive && glyph.shiftLabel ? glyph.shiftLabel : glyph.label
       }
     }
-    if (shiftFaceEl && (eff.shift === 'locked') !== (displayed.shift === 'locked')) {
-      shiftFaceEl.textContent = eff.shift === 'locked' ? '⇪' : '⇧'
+    if (!initialized || capsLockOn !== displayedCaps) {
+      container.dataset.caps = capsLockOn ? '1' : '0'
     }
-    if (fnActive !== isOn(displayed.function)) {
+    if (!initialized || (eff.shift === 'locked') !== (displayed.shift === 'locked')) {
+      for (const el of shiftFaceEls) {
+        el.textContent = eff.shift === 'locked' ? '⇪' : '⇧'
+      }
+    }
+    if (!initialized || fnActive !== isOn(displayed.function)) {
       for (const {el, glyph} of fnAltRefs) {
         el.textContent = fnActive && glyph.fnLabel ? glyph.fnLabel : glyph.label
       }
-      if (backspaceFaceEl) backspaceFaceEl.innerHTML = fnActive ? ICONS.forwardDelete : ICONS.delete
+      if (backspaceFaceEl && activeVariant === 'compact') {
+        backspaceFaceEl.innerHTML = fnActive ? ICONS.forwardDelete : ICONS.delete
+      }
+      for (const {el, cell} of mediaRefs) {
+        if (fnActive && cell.fnText) {
+          el.classList.remove('has-icon')
+          el.textContent = cell.fnText
+        } else if (cell.mediaIcon && ICONS[cell.mediaIcon]) {
+          el.classList.add('has-icon')
+          el.innerHTML = ICONS[cell.mediaIcon]
+        }
+      }
     }
-    displayed = eff
 
-    const modState = (primary: Mode, secondary: Mode) => {
+    initialized = true
+    displayed = eff
+    displayedCaps = capsLockOn
+
+    const modState = (primary: Mode, secondary: Mode = 'off') => {
       if (primary === 'locked' || secondary === 'locked') return 'locked'
       if (isOn(primary) || isOn(secondary)) return 'on'
       return 'off'
     }
 
-    const shiftEl = keyEls.get('3-0')
-    if (shiftEl) shiftEl.dataset.state = modState(eff.shift, 'off')
+    for (const el of modElsByAction.shift) el.dataset.state = modState(eff.shift)
+    for (const el of modElsByAction.control) {
+      el.dataset.state = activeVariant === 'compact' ? modState(eff.control, eff.function) : modState(eff.control)
+    }
+    for (const el of modElsByAction.alternate) el.dataset.state = modState(eff.alternate)
+    for (const el of modElsByAction.command) el.dataset.state = modState(eff.command)
+    for (const el of modElsByAction.function) el.dataset.state = modState(eff.function)
+    for (const el of capsEls) el.dataset.state = capsLockOn ? 'locked' : 'off'
 
-    const ctrlEl = keyEls.get('4-0')
-    if (ctrlEl) ctrlEl.dataset.state = modState(eff.control, eff.function)
     if (controlSubEl) controlSubEl.dataset.active = fnActive ? '1' : '0'
-
-    const altEl = keyEls.get('4-1')
-    if (altEl) altEl.dataset.state = modState(eff.alternate, eff.command)
     if (commandSubEl) commandSubEl.dataset.active = cmdActive ? '1' : '0'
   }
 
@@ -223,7 +1323,10 @@ export function create(container: HTMLElement, opts: Options = {}) {
       if (shiftActive && glyph.shiftName) {
         return glyph.shiftName
       }
-      if (shiftActive && glyph === cell.center && /^[a-z]$/.test(glyph.label)) {
+      if (shiftActive && glyph === cell.center && glyph.shiftedLabel) {
+        return glyph.shiftedLabel
+      }
+      if ((shiftActive || capsLockOn) && glyph === cell.center && /^[a-z]$/.test(glyph.label)) {
         return glyph.label.toUpperCase()
       }
       return glyph.name ?? glyph.label
@@ -246,6 +1349,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
   }
 
   const syncCallouts = () => {
+    // Clamshell uses electric-blue backlit LED glow rather than floating popups unless sliding a corner alternate
     if (!getPreview()) {
       for (const [, el] of callouts) el.remove()
       callouts.clear()
@@ -259,8 +1363,9 @@ export function create(container: HTMLElement, opts: Options = {}) {
       }
     }
     for (const [pid, g] of gestures) {
+      if (activeVariant === 'clamshell' && !g.selectedDir) continue
       if (previewTimers.has(pid) && !g.selectedDir && g.keyId === g.activeKeyId) continue
-      cr ??= container.getBoundingClientRect()
+      cr ??= keywellEl.getBoundingClientRect()
       const text = calloutLabelFor(g)
       if (!text) continue
       let el = callouts.get(pid)
@@ -277,8 +1382,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
       const cx = rect.left - cr.left + rect.width / 2
       const clampedX = cr.width > estW ? Math.max(half, Math.min(cr.width - half, cx)) : cr.width / 2
       const top = rect.top - cr.top - 8
-      el.style.left = `${clampedX}px`
-      el.style.top = `${top}px`
+      el.style.cssText = `left:${clampedX}px;top:${top}px`
     }
   }
 
@@ -312,7 +1416,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
       const cell = keyCells.get(keyId)
       if (!cell) continue
       const r = el.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0 && (cell.grow ?? 1) <= 1) {
+      if (r.width > 0 && r.height > 0 && (cell.grow ?? 1) <= 1 && !cell.halfHeight) {
         minUnit = Math.min(minUnit, r.width, r.height)
       }
       keyHits.set(keyId, {
@@ -322,8 +1426,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
       })
     }
     if (Number.isFinite(minUnit) && minUnit > 0) nominalUnitPx = minUnit
-    const cr = container.getBoundingClientRect()
-    const sig = `${Math.round(cr.width)}x${Math.round(cr.height)}`
+    const cr = gridEl.getBoundingClientRect()
+    const sig = `${Math.round(cr.width)}x${Math.round(cr.height)}:${activeVariant}:${activeLayer}`
     if (lastLayoutSig && lastLayoutSig !== sig) {
       touchOffset.x = 0
       touchOffset.y = 0
@@ -372,20 +1476,46 @@ export function create(container: HTMLElement, opts: Options = {}) {
     touchOffset.y = clampNum(touchOffset.y * (1 - alpha) + dy * alpha, -TOUCH_OFFSET_MAX_Y, TOUCH_OFFSET_MAX_Y)
   }
 
+  const emitCharGesture = (cell: CharCell, glyph: Glyph) => {
+    const eff = effectiveMods()
+    const modsForLetter =
+      capsLockOn && !isOn(eff.shift) && /^[a-z]$/.test(glyph.output)
+        ? {...eff, shift: 'oneShot' as Mode}
+        : eff
+    if (outputMode === 'desktop' && emitHw) {
+      const hw = buildHardwareKeyForChar(cell, glyph, modsForLetter)
+      emitHw('keydown', hw)
+      emitHw('keyup', hw)
+    } else {
+      const out = buildCharOutput(glyph, modsForLetter)
+      tapModel.recordOutput(out, eff)
+      emit(out)
+    }
+  }
+
   const fireRepeat = (pointerId: number) => {
     const g = gestures.get(pointerId)
     if (!g) return
     const eff = effectiveMods()
     if (g.activeCell.type === 'char') {
-      const out = buildCharOutput(g.selected ?? g.activeCell.center, eff)
-      tapModel.recordOutput(out, eff)
-      emit(out)
+      emitCharGesture(g.activeCell, g.selected ?? g.activeCell.center)
     } else if (g.activeCell.type === 'special' && !g.selected?.action) {
-      const seq = buildSpecialOutput(g.activeCell.action, eff, {kittyKeyboardFlags: getKittyFlags()})
-      if (seq) {
-        if (g.activeCell.action === 'backspace') tapModel.recordBackspace(eff)
-        else tapModel.recordOutput(seq, eff)
-        emit(seq)
+      if (outputMode === 'desktop' && emitHw) {
+        const hw = buildHardwareKeyForSpecial(g.activeCell, eff)
+        if (hw) {
+          emitHw('keydown', hw)
+          emitHw('keyup', hw)
+        }
+      } else {
+        const seq = buildSpecialOutput(g.activeCell.action, eff, {
+          kittyKeyboardFlags: getKittyFlags(),
+          fnOutput: g.activeCell.fnOutput,
+        })
+        if (seq) {
+          if (g.activeCell.action === 'backspace') tapModel.recordBackspace(eff)
+          else tapModel.recordOutput(seq, eff)
+          emit(seq)
+        }
       }
     }
   }
@@ -408,7 +1538,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
     repeatTimers.set(pointerId, st)
   }
 
-  const handleSpecialAction = (action: Action) => {
+  const handleSpecialAction = (action: Action, cell?: SpecialCell) => {
     switch (action) {
       case 'shift':
         modifiers.shift = transitions.shiftTap[modifiers.shift]
@@ -430,6 +1560,25 @@ export function create(container: HTMLElement, opts: Options = {}) {
         modifiers.function = transitions.tap[modifiers.function]
         syncUI()
         return
+      case 'capslock':
+        capsLockOn = !capsLockOn
+        if (outputMode === 'desktop' && emitHw) {
+          const ev: HardwareKeyEvent = {
+            key: 'CapsLock',
+            code: 'CapsLock',
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+          }
+          emitHw('keydown', ev)
+          emitHw('keyup', ev)
+        }
+        syncUI()
+        return
+      case 'symbols':
+        setLayer(activeLayer === 'symbols' ? 'primary' : 'symbols')
+        return
       case 'attach-image':
         onAttachImage()
         return
@@ -439,152 +1588,277 @@ export function create(container: HTMLElement, opts: Options = {}) {
       case 'dismiss':
         onDismiss()
         return
-      default: {
+      case 'media-dictation': {
         const eff = effectiveMods()
-        const seq = buildSpecialOutput(action, eff, {kittyKeyboardFlags: getKittyFlags()})
-        if (seq) {
-          if (action === 'backspace') tapModel.recordBackspace(eff)
-          else tapModel.recordOutput(seq, eff)
-          emit(seq)
+        if (!isOn(eff.function)) {
+          if (dictating) commitDictation(false)
+          else startDictation()
+          return
         }
-        consumeOneShot()
+        break
       }
+      default:
+        break
     }
+
+    const eff = effectiveMods()
+    if (action.startsWith('media-') && !isOn(eff.function)) {
+      onMediaAction(action)
+      if (outputMode === 'desktop' && emitHw && cell) {
+        const hw = buildHardwareKeyForSpecial(cell, eff)
+        if (hw) {
+          emitHw('keydown', hw)
+          emitHw('keyup', hw)
+        }
+      }
+      consumeOneShot()
+      return
+    }
+
+    if (outputMode === 'desktop' && emitHw) {
+      const hw = cell
+        ? buildHardwareKeyForSpecial(cell, eff)
+        : action === 'enter'
+          ? {key: 'Enter', code: 'Enter', shiftKey: isOn(eff.shift), ctrlKey: isOn(eff.control), altKey: isOn(eff.alternate), metaKey: isOn(eff.command)}
+          : action === 'backspace'
+            ? {key: 'Backspace', code: 'Backspace', shiftKey: isOn(eff.shift), ctrlKey: isOn(eff.control), altKey: isOn(eff.alternate), metaKey: isOn(eff.command)}
+            : action === 'escape'
+              ? {key: 'Escape', code: 'Escape', shiftKey: isOn(eff.shift), ctrlKey: isOn(eff.control), altKey: isOn(eff.alternate), metaKey: isOn(eff.command)}
+              : action === 'tab'
+                ? {key: 'Tab', code: 'Tab', shiftKey: isOn(eff.shift), ctrlKey: isOn(eff.control), altKey: isOn(eff.alternate), metaKey: isOn(eff.command)}
+                : null
+      if (hw) {
+        emitHw('keydown', hw)
+        emitHw('keyup', hw)
+      }
+      consumeOneShot()
+      return
+    }
+
+    const seq = buildSpecialOutput(action, eff, {
+      kittyKeyboardFlags: getKittyFlags(),
+      fnOutput: cell?.fnOutput,
+    })
+    if (seq) {
+      if (action === 'backspace') tapModel.recordBackspace(eff)
+      else tapModel.recordOutput(seq, eff)
+      emit(seq)
+    }
+    consumeOneShot()
   }
 
-  // Render 5-row keyboard DOM
-  for (let rIdx = 0; rIdx < LAYOUT.rows.length; rIdx++) {
-    const row = LAYOUT.rows[rIdx]
-    const isBottom = rIdx === LAYOUT.rows.length - 1
-    const rowEl = document.createElement('div')
-    rowEl.className = 'rkbd-row' + (isBottom ? ' bottom' : '')
+  // ---------- Keycap DOM Builder ----------
+  const buildKeyElement = (cell: ActiveCell, keyId: string, isMediaRow: boolean): HTMLElement => {
+    const keyEl = document.createElement('div')
+    const isMod = isAnyModKey(cell) || (cell.type === 'special' && cell.action === 'capslock')
+    const isSpace = cell.type === 'char' && (cell.hwCode === 'Space' || cell.center.name === 'space')
+    const isDual = cell.type === 'char' && Boolean(cell.dual)
+    const isReturn = cell.type === 'special' && cell.action === 'enter'
+    const isWordKey =
+      cell.type === 'special' &&
+      !cell.icon &&
+      !cell.mediaIcon &&
+      (cell.symbol?.length ?? cell.label.length) > 1
 
-    for (let cIdx = 0; cIdx < row.cells.length; cIdx++) {
-      const cell = row.cells[cIdx]
-      const keyId = `${rIdx}-${cIdx}`
-      const keyEl = document.createElement('div')
-      const isMod = isPrimaryModKey(cell)
-      const isSpace = cell.type === 'char' && cell.icon === 'space'
+    keyEl.className =
+      'rkbd-key' +
+      (isMod ? ' mod' : '') +
+      (isReturn ? ' primary' : cell.type === 'special' && !isMod ? ' fn' : '') +
+      (isSpace ? ' space' : '') +
+      (isDual ? ' dual' : '') +
+      (isMediaRow ? ' media' : '') +
+      (isWordKey ? ' word' : '') +
+      (cell.halfHeight ? ' half' : '') +
+      (cell.align ? ` align-${cell.align}` : '')
+    keyEl.style.flexGrow = String(cell.grow ?? 1)
+    keyEl.style.flexBasis = '0'
+    keyEl.dataset.keyId = keyId
+    keyEl.setAttribute('role', 'button')
+    keyEl.setAttribute('aria-label', cell.type === 'char' ? cell.center.name || cell.center.label : cell.label)
+    if (isMod) keyEl.dataset.state = 'off'
 
-      keyEl.className =
-        'rkbd-key' +
-        (isMod ? ' mod' : '') +
-        (cell.type === 'special' && cell.action === 'enter'
-          ? ' primary'
-          : cell.type === 'special' && !isMod
-            ? ' fn'
-            : '') +
-        (isSpace ? ' space' : '')
-      keyEl.style.flexGrow = String(cell.grow ?? 1)
-      keyEl.style.flexBasis = '0'
-      keyEl.dataset.keyId = keyId
-      keyEl.setAttribute('role', 'button')
-      keyEl.setAttribute('aria-label', cell.type === 'char' ? cell.center.label : cell.label)
-      if (isMod) keyEl.dataset.state = 'off'
-
-      if (cell.alternates) {
-        for (const dir of ALL_DIRECTIONS) {
-          const glyph = cell.alternates[dir]
-          if (!glyph) continue
-          const sub = document.createElement('i')
-          sub.className = 'sub ' + DIR_CLASS[dir] + (glyph.icon ? ' has-icon' : '')
-          if (glyph.icon && ICONS[glyph.icon]) {
-            sub.innerHTML = ICONS[glyph.icon]
-          } else {
-            sub.textContent = glyph.label
-          }
-          if (glyph.fnLabel) fnAltRefs.push({el: sub, glyph})
-          if (glyph.shiftLabel) shiftAltRefs.push({el: sub, glyph})
-          if (glyph.action === 'function') controlSubEl = sub
-          if (glyph.action === 'command') commandSubEl = sub
-          keyEl.appendChild(sub)
+    if (cell.alternates) {
+      for (const dir of ALL_DIRECTIONS) {
+        const glyph = cell.alternates[dir]
+        if (!glyph) continue
+        // Dual keys already display their south shifted symbol inside .dual-sub
+        if (isDual && dir === 'south') continue
+        const sub = document.createElement('i')
+        sub.className = 'sub ' + DIR_CLASS[dir] + (glyph.icon ? ' has-icon' : '')
+        if (glyph.icon && ICONS[glyph.icon]) {
+          sub.innerHTML = ICONS[glyph.icon]
+        } else {
+          sub.textContent = glyph.label
         }
+        if (glyph.fnLabel) fnAltRefs.push({el: sub, glyph})
+        if (glyph.shiftLabel) shiftAltRefs.push({el: sub, glyph})
+        if (glyph.action === 'function') controlSubEl = sub
+        if (glyph.action === 'command') commandSubEl = sub
+        keyEl.appendChild(sub)
       }
-
-      const main = document.createElement('span')
-      main.className = 'main' + (cell.icon ? ' has-icon' : '')
-      if (cell.icon && ICONS[cell.icon]) {
-        main.innerHTML = ICONS[cell.icon]
-        if (cell.type === 'special' && cell.action === 'backspace') backspaceFaceEl = main
-      } else if (cell.type === 'special' && cell.symbol) {
-        main.textContent = cell.symbol
-        if (cell.action === 'shift') shiftFaceEl = main
-      } else {
-        const text = cell.type === 'char' ? cell.center.label : cell.label
-        main.textContent = text
-        if (cell.type === 'char' && /^[a-z]$/.test(text)) {
-          letterRefs.push({el: main, key: text})
-        }
-      }
-      keyEl.appendChild(main)
-
-      keyEls.set(keyId, keyEl)
-      keyCells.set(keyId, cell)
-      rowEl.appendChild(keyEl)
     }
-    container.appendChild(rowEl)
+
+    if (cell.type === 'special' && cell.action === 'capslock') {
+      const led = document.createElement('span')
+      led.className = 'caps-led'
+      led.setAttribute('aria-hidden', 'true')
+      keyEl.appendChild(led)
+      capsEls.push(keyEl)
+    }
+
+    const main = document.createElement('span')
+    main.className = 'main' + (cell.icon || cell.mediaIcon ? ' has-icon' : '')
+    if (cell.type === 'special' && cell.mediaIcon && ICONS[cell.mediaIcon]) {
+      main.innerHTML = ICONS[cell.mediaIcon]
+      mediaRefs.push({el: main, cell})
+    } else if (cell.icon && ICONS[cell.icon]) {
+      main.innerHTML = ICONS[cell.icon]
+      if (cell.type === 'special' && cell.action === 'backspace') backspaceFaceEl = main
+    } else if (cell.type === 'special' && cell.symbol) {
+      main.textContent = cell.symbol
+      if (cell.action === 'shift') shiftFaceEls.push(main)
+    } else {
+      const text = cell.type === 'char' ? cell.center.label : cell.label
+      main.textContent = text
+      if (cell.type === 'char' && /^[a-z]$/.test(text)) {
+        letterRefs.push({el: main, key: text})
+      }
+    }
+    keyEl.appendChild(main)
+
+    if (isDual && cell.type === 'char' && cell.dual) {
+      const dualSub = document.createElement('span')
+      dualSub.className = 'dual-sub'
+      dualSub.textContent = cell.dual.shifted
+      keyEl.appendChild(dualSub)
+    }
+
+    if (isAnyModKey(cell)) {
+      modElsByAction[cell.action].push(keyEl)
+    }
+
+    keyEls.set(keyId, keyEl)
+    keyCells.set(keyId, cell)
+    return keyEl
+  }
+
+  const renderGrid = () => {
+    const layout = activeLayout()
+    gridEl.innerHTML = ''
+    keyEls.clear()
+    keyCells.clear()
+    keyHits.clear()
+    letterRefs = []
+    fnAltRefs = []
+    shiftAltRefs = []
+    mediaRefs = []
+    modElsByAction = {shift: [], control: [], alternate: [], command: [], function: []}
+    capsEls = []
+    shiftFaceEls = []
+    backspaceFaceEl = null
+    controlSubEl = null
+    commandSubEl = null
+    initialized = false
+
+    for (let rIdx = 0; rIdx < layout.rows.length; rIdx++) {
+      const row = layout.rows[rIdx]
+      const rowEl = document.createElement('div')
+      rowEl.className =
+        'rkbd-row' + (row.mediaRow ? ' media-row' : '') + (row.bottomRow ? ' bottom' : '')
+
+      for (let cIdx = 0; cIdx < row.cells.length; cIdx++) {
+        const cell = row.cells[cIdx]
+        if (cell.type === 'arrow-stack') {
+          const stack = document.createElement('div')
+          stack.className = 'rkbd-arrow-stack'
+          stack.style.flexGrow = String(cell.grow)
+          stack.style.flexBasis = '0'
+          const upEl = buildKeyElement(cell.up, `${rIdx}-${cIdx}-up`, false)
+          const downEl = buildKeyElement(cell.down, `${rIdx}-${cIdx}-down`, false)
+          upEl.style.flexGrow = '1'
+          downEl.style.flexGrow = '1'
+          stack.append(upEl, downEl)
+          rowEl.appendChild(stack)
+          continue
+        }
+        const keyEl = buildKeyElement(cell, `${rIdx}-${cIdx}`, Boolean(row.mediaRow))
+        rowEl.appendChild(keyEl)
+      }
+      gridEl.appendChild(rowEl)
+    }
+    syncUI()
   }
 
   const releaseHeldFor = (gesture: Gesture) => {
     if (gesture.heldMod) {
-      heldMods[gesture.heldMod] = Math.max(0, heldMods[gesture.heldMod] - 1)
+      const mod = gesture.heldMod
+      heldMods[mod] = Math.max(0, heldMods[mod] - 1)
       gesture.heldMod = null
+      if (heldMods[mod] === 0) dispatchHardwareModEdge(mod, false)
     }
   }
 
+  // ---------- Pointer Handling on Keycap Grid ----------
   const onPointerDown = (e: PointerEvent) => {
+    closePopovers()
     e.preventDefault()
     try {
-      container.setPointerCapture(e.pointerId)
+      gridEl.setPointerCapture(e.pointerId)
     } catch {}
     buildKeyHits()
     const hit = findNearestKey(e.clientX, e.clientY, true)
     if (!hit) return
 
-    const isMod = isPrimaryModKey(hit.cell)
+    const hitCell = hit.cell as ActiveCell
+    const isMod = isAnyModKey(hitCell)
     if (!isMod) {
-      // Any currently-held primary modifier becomes a multi-touch chord.
       for (const g of gestures.values()) {
         if (g.heldMod) g.chordUsed = true
       }
       clearShiftHold()
     }
 
+    const heldMod: Modifier | null = isAnyModKey(hitCell) ? hitCell.action : null
     const gesture: Gesture = {
       pointerId: e.pointerId,
       keyId: hit.keyId,
-      cell: hit.cell,
+      cell: hitCell,
       rect: hit.rect,
       startX: e.clientX,
       startY: e.clientY,
-      selected: hit.cell.type === 'char' ? hit.cell.center : null,
+      selected: hitCell.type === 'char' ? hitCell.center : null,
       selectedDir: '',
       activeKeyId: hit.keyId,
-      activeCell: hit.cell,
+      activeCell: hitCell,
       activeRect: hit.rect,
-      heldMod: isPrimaryModKey(hit.cell) ? hit.cell.action : null,
+      heldMod,
       chordUsed: false,
+      hwPressed: null,
     }
 
     if (gesture.heldMod) {
+      const wasZero = heldMods[gesture.heldMod] === 0
       heldMods[gesture.heldMod]++
+      if (wasZero) dispatchHardwareModEdge(gesture.heldMod, true)
     }
     gestures.set(e.pointerId, gesture)
     buzz()
-    // Quick taps get an immediate highlight. Show a popup for holds and swipes
-    // without flashing a large overlay for every letter in a typing burst.
+
     if (getPreview()) {
       const id = e.pointerId
-      previewTimers.set(id, setTimeout(() => {
-        previewTimers.delete(id)
-        syncCallouts()
-      }, 90))
+      previewTimers.set(
+        id,
+        setTimeout(() => {
+          previewTimers.delete(id)
+          syncCallouts()
+        }, 90),
+      )
     }
 
-    if (!isMod) {
+    if (!isMod && !(hitCell.type === 'special' && hitCell.action === 'capslock')) {
       startRepeat(e.pointerId)
     }
-    if (hit.cell.type === 'special' && hit.cell.action === 'shift') {
+    if (hitCell.type === 'special' && hitCell.action === 'shift') {
       clearShiftHold()
       shiftHold.pointerId = e.pointerId
       shiftHold.timeout = setTimeout(() => {
@@ -609,17 +1883,18 @@ export function create(container: HTMLElement, opts: Options = {}) {
     const dx = e.clientX - g.startX
     const dy = e.clientY - g.startY
     const dist = Math.hypot(dx, dy)
+    const origCell = g.cell as ActiveCell
 
     if (dist < SLIDE_THRESHOLD_PX) {
-      const defaultSelected = g.cell.type === 'char' ? g.cell.center : null
+      const defaultSelected = origCell.type === 'char' ? origCell.center : null
       if (g.selected !== defaultSelected || g.activeKeyId !== g.keyId || g.selectedDir !== '') {
         g.selected = defaultSelected
         g.selectedDir = ''
         g.activeKeyId = g.keyId
-        g.activeCell = g.cell
+        g.activeCell = origCell
         g.activeRect = g.rect
         clearRepeat(e.pointerId)
-        if (!isPrimaryModKey(g.activeCell)) startRepeat(e.pointerId)
+        if (!isAnyModKey(g.activeCell)) startRepeat(e.pointerId)
         refreshActiveVisuals()
       }
       return
@@ -634,16 +1909,15 @@ export function create(container: HTMLElement, opts: Options = {}) {
     let nextRect = g.activeRect
     let resolved = false
 
-    if (g.cell.alternates) {
-      const target = computeSlideTarget(dx, dy, SLIDE_THRESHOLD_PX, g.cell.alternates)
+    if (origCell.alternates) {
+      const target = computeSlideTarget(dx, dy, SLIDE_THRESHOLD_PX, origCell.alternates)
       if (target) {
         nextSelected = target.glyph
         nextDir = DIR_CLASS[target.direction]
         nextKeyId = g.keyId
-        nextCell = g.cell
+        nextCell = origCell
         nextRect = g.rect
         resolved = true
-        // Sliding a modifier key to an alternate (fn / ⌘ / image / settings) ends held chord.
         if (g.heldMod) {
           releaseHeldFor(g)
           syncUI()
@@ -654,20 +1928,21 @@ export function create(container: HTMLElement, opts: Options = {}) {
     if (!resolved) {
       const hit = findNearestKey(e.clientX, e.clientY, false)
       if (hit && hit.keyId !== g.keyId) {
-        nextSelected = hit.cell.type === 'char' ? hit.cell.center : null
+        const hitCell = hit.cell as ActiveCell
+        nextSelected = hitCell.type === 'char' ? hitCell.center : null
         nextDir = ''
         nextKeyId = hit.keyId
-        nextCell = hit.cell
+        nextCell = hitCell
         nextRect = hit.rect
         if (g.heldMod) {
           releaseHeldFor(g)
           syncUI()
         }
       } else {
-        nextSelected = g.cell.type === 'char' ? g.cell.center : null
+        nextSelected = origCell.type === 'char' ? origCell.center : null
         nextDir = ''
         nextKeyId = g.keyId
-        nextCell = g.cell
+        nextCell = origCell
         nextRect = g.rect
       }
     }
@@ -681,7 +1956,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
     g.activeRect = nextRect
 
     clearRepeat(e.pointerId)
-    if (!isPrimaryModKey(nextCell) && !nextSelected?.action) {
+    if (!isAnyModKey(nextCell) && !nextSelected?.action) {
       startRepeat(e.pointerId)
     }
     refreshActiveVisuals()
@@ -723,22 +1998,22 @@ export function create(container: HTMLElement, opts: Options = {}) {
       releaseHeldFor(g)
       if (active.action === 'shift') {
         if (!g.chordUsed && (isDragCorrect || (isTap && !wasShiftHold))) {
-          handleSpecialAction('shift')
+          handleSpecialAction('shift', active)
         }
       } else if (g.selected?.action) {
         handleSpecialAction(g.selected.action)
       } else if (!g.chordUsed && (isDragCorrect || isTap)) {
-        handleSpecialAction(active.action)
+        handleSpecialAction(active.action, active)
       }
       syncUI()
       refreshActiveVisuals()
       return
     }
 
-    const eff = effectiveMods()
-    const out = buildCharOutput(g.selected ?? active.center, eff)
-    tapModel.recordOutput(out, eff)
-    if (getDynamicZones() && active.type === 'char' && (active.grow ?? 1) <= 1 && active.icon !== 'space') {
+    const chosenGlyph = g.selected ?? active.center
+    emitCharGesture(active, chosenGlyph)
+
+    if (getDynamicZones() && active.type === 'char' && (active.grow ?? 1) <= 1 && active.hwCode !== 'Space') {
       if (isTap && !isDragCorrect && g.selected === active.center) {
         if (rectSignedDistance(g.startX, g.startY, g.rect) < -2) {
           updateTouchOffset(g.startX, g.startY, g.rect, TOUCH_OFFSET_ALPHA, 0)
@@ -754,7 +2029,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
         }
       }
     }
-    emit(out)
     releaseHeldFor(g)
     consumeOneShot()
     syncUI()
@@ -764,12 +2038,51 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const onPointerUp = (e: PointerEvent) => finishPointer(e, false)
   const onPointerCancel = (e: PointerEvent) => finishPointer(e, true)
 
-  container.addEventListener('pointerdown', onPointerDown)
-  container.addEventListener('pointermove', onPointerMove)
-  container.addEventListener('pointerup', onPointerUp)
-  container.addEventListener('pointercancel', onPointerCancel)
+  gridEl.addEventListener('pointerdown', onPointerDown)
+  gridEl.addEventListener('pointermove', onPointerMove)
+  gridEl.addEventListener('pointerup', onPointerUp)
+  gridEl.addEventListener('pointercancel', onPointerCancel)
 
-  syncUI()
+  const setVariant = (next: 'auto' | KeyDeckVariant) => {
+    variantPref = next
+    const resolved = next === 'auto' ? detectAutoVariant(container) : next
+    if (resolved !== activeVariant) {
+      activeVariant = resolved
+      if (activeVariant === 'clamshell') activeLayer = 'primary'
+      container.dataset.variant = activeVariant
+      container.dataset.layer = activeLayer
+      touchOffset.x = 0
+      touchOffset.y = 0
+      lastLayoutSig = ''
+      renderAccessoryBar()
+      renderGrid()
+      onVariantChange?.(activeVariant)
+    }
+  }
+
+  const setLayer = (next: KeyDeckLayer) => {
+    if (activeVariant === 'clamshell') return
+    if (next === activeLayer) return
+    activeLayer = next
+    container.dataset.layer = activeLayer
+    touchOffset.x = 0
+    touchOffset.y = 0
+    lastLayoutSig = ''
+    renderGrid()
+  }
+
+  const onWindowResize = () => {
+    if (variantPref === 'auto') {
+      const detected = detectAutoVariant(container)
+      if (detected !== activeVariant) setVariant('auto')
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onWindowResize)
+  }
+
+  renderAccessoryBar()
+  renderGrid()
 
   return {
     setScale(scale: Scale) {
@@ -778,9 +2091,46 @@ export function create(container: HTMLElement, opts: Options = {}) {
       touchOffset.y = 0
       lastLayoutSig = ''
     },
+    setVariant,
+    setLayer,
+    setFrontmostApp(appId: string) {
+      if (APP_SHORTCUT_PRESETS[appId]) {
+        frontmostApp = appId
+        renderAccessoryBar()
+        if (drawerOpen) renderDrawer()
+      }
+    },
+    setMacMicActive(active: boolean) {
+      const next = Boolean(active)
+      if (next && dictating) cancelDictation()
+      macMicActive = next
+      renderAccessoryBar()
+    },
+    startDictation,
+    setDictationTranscript,
+    commitDictation,
+    cancelDictation,
+    openShortcutBuilder,
+    closeShortcutBuilder,
+    getState() {
+      return {
+        variant: activeVariant,
+        layer: activeLayer,
+        outputMode,
+        frontmostApp,
+        dictating,
+        dictationTranscript,
+        macMicActive,
+        capsLockOn,
+        modifiers: effectiveMods(),
+        customShortcuts: [...customShortcuts],
+        dictationHistory: [...dictationHistory],
+      }
+    },
     resetModifiers() {
       for (const name of Object.keys(modifiers) as Modifier[]) modifiers[name] = transitions.reset[modifiers[name]]
-      for (const name of Object.keys(heldMods) as Primary[]) heldMods[name] = 0
+      for (const name of Object.keys(heldMods) as Modifier[]) heldMods[name] = 0
+      capsLockOn = false
       syncUI()
     },
     resetContext() {
@@ -796,21 +2146,25 @@ export function create(container: HTMLElement, opts: Options = {}) {
       }
     },
     destroy() {
+      stopSpeechRecognizer()
       clearShiftHold()
+      if (micHoldTimer) clearTimeout(micHoldTimer)
       for (const pid of [...repeatTimers.keys()]) clearRepeat(pid)
-      for (const timer of previewTimers.values()) clearTimeout(timer)
+      for (const t of previewTimers.values()) clearTimeout(t)
       previewTimers.clear()
       gestures.clear()
-      tapModel.reset()
-      touchOffset.x = 0
-      touchOffset.y = 0
-      for (const [, el] of callouts) el.remove()
+      for (const el of callouts.values()) el.remove()
       callouts.clear()
-      container.removeEventListener('pointerdown', onPointerDown)
-      container.removeEventListener('pointermove', onPointerMove)
-      container.removeEventListener('pointerup', onPointerUp)
-      container.removeEventListener('pointercancel', onPointerCancel)
+      gridEl.removeEventListener('pointerdown', onPointerDown)
+      gridEl.removeEventListener('pointermove', onPointerMove)
+      gridEl.removeEventListener('pointerup', onPointerUp)
+      gridEl.removeEventListener('pointercancel', onPointerCancel)
+      if (typeof window !== 'undefined') window.removeEventListener('resize', onWindowResize)
       container.innerHTML = ''
+      container.classList.remove('rkbd', 'rkbd-deck')
     },
   }
 }
+
+export type KeyDeckController = ReturnType<typeof create>
+export type {Primary}
