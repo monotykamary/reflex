@@ -3,31 +3,51 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reflex — Interactive iPhone Duo &amp; iPhone 18 Pro Simulator</title>
+<title>Reflex — Interactive 3D iPhone Duo &amp; iPhone 18 Pro Simulator</title>
 <link rel="icon" href="assets/favicon.png">
 <link rel="stylesheet" href="duo-sim.css">
 <style>
   :root {
-    --bg: #08090c;
-    --ink: #ededef;
-    --ink2: rgba(237, 237, 239, 0.64);
+    --bg: #07080c;
+    --ink: #f2f3f6;
+    --ink2: rgba(242, 243, 246, 0.64);
+    --kicker-bg: rgba(255, 255, 255, 0.05);
+    --kicker-border: rgba(255, 255, 255, 0.11);
+    --kicker-ink: rgba(237, 237, 239, 0.78);
+    --glow: rgba(92, 140, 255, 0.08);
     --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
   }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f5f7;
+      --ink: #111318;
+      --ink2: rgba(17, 19, 24, 0.64);
+      --kicker-bg: rgba(255, 255, 255, 0.78);
+      --kicker-border: rgba(17, 19, 24, 0.10);
+      --kicker-ink: rgba(17, 19, 24, 0.72);
+      --glow: rgba(47, 92, 230, 0.055);
+    }
+  }
   * { box-sizing: border-box; }
+  html {
+    color-scheme: light dark;
+    background: var(--bg);
+  }
   html, body {
     margin: 0;
     min-height: 100%;
     background:
-      radial-gradient(1100px 620px at 50% -140px, rgba(92, 140, 255, 0.09), transparent 72%),
+      radial-gradient(1100px 620px at 50% -140px, var(--glow), transparent 72%),
       var(--bg);
     color: var(--ink);
     font: 16px/1.5 var(--sans);
     -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
   }
   .preview-shell {
-    max-width: 1120px;
+    max-width: 1180px;
     margin: 0 auto;
-    padding: 36px 20px 56px;
+    padding: 32px 20px 56px;
   }
   .preview-head {
     text-align: center;
@@ -36,14 +56,17 @@
   .preview-kicker {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 8px;
-    padding: 4px 12px;
+    height: 28px;
+    padding: 0 12px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--kicker-bg);
+    border: 1px solid var(--kicker-border);
     font-size: 12px;
     font-weight: 600;
-    color: rgba(237, 237, 239, 0.78);
+    line-height: 1;
+    color: var(--kicker-ink);
     margin-bottom: 12px;
   }
   .preview-kicker i {
@@ -57,12 +80,12 @@
     margin: 0;
     font-size: clamp(28px, 4.2vw, 44px);
     font-weight: 700;
-    letter-spacing: -0.04em;
+    letter-spacing: -0.035em;
     line-height: 1.08;
   }
   .preview-head p {
     margin: 10px auto 0;
-    max-width: 640px;
+    max-width: 660px;
     font-size: 15px;
     color: var(--ink2);
   }
@@ -71,13 +94,13 @@
 <body>
   <main class="preview-shell">
     <header class="preview-head">
-      <div class="preview-kicker"><i></i>Meniscus × Nimvo · Interactive Hardware Simulation</div>
-      <h1>Your Mac &amp; agents. Folded in your pocket.</h1>
-      <p>Try unfolding the iPhone Duo, approving a live agent prompt, scrubbing 2.5× zoom, flipping the 90° clamshell between etched-glass KeyDeck and Trackpad, or dictating straight into Claude Code on iPhone 18 Pro.</p>
+      <div class="preview-kicker"><i></i>Meniscus × Nimvo · Interactive 3D Hardware Simulation</div>
+      <h1>Your Mac &amp; agents. Unfolded on iPhone Duo.</h1>
+      <p>Tap Reflex on the 5.4&Prime; Cover Screen, browse Agents, Terminal, Reels Feed, and Remote Mac, unfold the Grade-5 Titanium chassis in 3D, or orbit the 90&deg; Clamshell mini-MacBook.</p>
     </header>
 
-    <div id="reflex-duo-sim" data-reflex-duo-sim data-auto-tour="true"></div>
+    <div id="reflex-duo-sim" data-reflex-duo-sim></div>
   </main>
-  <script src="duo-sim.js"></script>
+  <script type="module" src="duo-sim.js"></script>
 </body>
 </html>

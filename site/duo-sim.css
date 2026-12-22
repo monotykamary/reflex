@@ -1,14 +1,12 @@
 /* ==========================================================================
-   Reflex Interactive iPhone Duo & iPhone 18 Pro Hardware/OS Web Simulation
-   Zero-dependency, 60fps Meniscus × Nimvo faithful web simulation.
-   Scoped strictly under .rds-root / .rds-* to coexist cleanly with site.css.
+   Reflex Interactive 3D Three.js Free-Roam Full-App Simulator
+   iPhone Duo (5.4" Cover · 7.6" Unfolded · 90° 3D Clamshell) & iPhone 18 Pro
+   Floats directly on the site's Light & Dark backgrounds (100% transparent).
+   Scoped strictly under .rds-root / .rds-*.
    ========================================================================== */
 
 .rds-root {
-  --rds-bg: #08090c;
-  --rds-ink: #ededef;
-  --rds-ink2: rgba(237, 237, 239, 0.68);
-  --rds-ink3: rgba(237, 237, 239, 0.42);
+  /* Core Meniscus × Nimvo semantic palette */
   --rds-blue: #5c8cff;
   --rds-led: #3b82f6;
   --rds-amber: #ffb021;
@@ -16,33 +14,84 @@
   --rds-orange: #ff8a2b;
   --rds-violet: #9e7aff;
   --rds-remote: #29b3c7;
+  --rds-red: #ff5c6c;
 
-  /* Nimvo × Meniscus Glass & Etched KeyDeck Tokens */
-  --rds-glass-capsule: rgba(26, 29, 38, 0.66);
-  --rds-glass-rim: rgba(255, 255, 255, 0.16);
-  --rds-glass-rim-top: rgba(255, 255, 255, 0.28);
-  --rds-deck-shell: rgba(24, 26, 33, 0.88);
-  --rds-deck-well: rgba(12, 13, 18, 0.46);
-  --rds-deck-well-rim: rgba(255, 255, 255, 0.13);
-  --rds-key-fill: rgba(54, 58, 70, 0.62);
-  --rds-key-mod: rgba(38, 41, 52, 0.66);
-  --rds-key-rim: rgba(255, 255, 255, 0.085);
+  /* Outer floating chrome — Dark Mode defaults */
+  --rds-ui-bg: rgba(22, 24, 34, 0.72);
+  --rds-ui-bg-hover: rgba(34, 38, 52, 0.84);
+  --rds-ui-border: rgba(255, 255, 255, 0.13);
+  --rds-ui-border-strong: rgba(255, 255, 255, 0.24);
+  --rds-ui-rim: rgba(255, 255, 255, 0.2);
+  --rds-ui-ink: #f2f3f6;
+  --rds-ui-ink2: rgba(242, 243, 246, 0.66);
+  --rds-ui-ink3: rgba(242, 243, 246, 0.44);
+  --rds-ui-active-bg: rgba(255, 255, 255, 0.15);
+  --rds-ui-active-ink: #ffffff;
+  --rds-ui-active-rim: rgba(255, 255, 255, 0.32);
+  --rds-ui-accent-bg: rgba(59, 130, 246, 0.22);
+  --rds-ui-accent-border: rgba(92, 140, 255, 0.52);
+  --rds-ui-accent-ink: #dbe7ff;
+  --rds-ui-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  --rds-badge-bg: rgba(92, 140, 255, 0.2);
+  --rds-badge-ink: #93b4ff;
+  --rds-badge-border: rgba(92, 140, 255, 0.34);
+
+  /* Inside-phone default Meniscus Dark tokens */
+  --rds-app-bg: #090b10;
+  --rds-app-surface: #10131b;
+  --rds-app-card: rgba(255, 255, 255, 0.045);
+  --rds-app-card-hover: rgba(255, 255, 255, 0.08);
+  --rds-app-border: rgba(255, 255, 255, 0.09);
+  --rds-app-ink: #f2f3f6;
+  --rds-app-ink2: rgba(237, 237, 239, 0.66);
+  --rds-app-ink3: rgba(237, 237, 239, 0.44);
+  --rds-app-pill: rgba(255, 255, 255, 0.075);
+  --rds-app-tab-bg: rgba(24, 27, 38, 0.84);
+  --rds-app-input-bg: rgba(14, 17, 26, 0.88);
 
   --rds-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
   --rds-round: "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   --rds-mono: ui-monospace, "SF Mono", "Geist Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
   --rds-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --rds-spring: cubic-bezier(0.32, 0.72, 0, 1);
 
   position: relative;
   width: 100%;
-  max-width: 1080px;
+  max-width: 1120px;
   margin: 0 auto;
-  color: var(--rds-ink);
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--rds-ui-ink);
   font-family: var(--rds-sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
   outline: none;
+}
+
+/* Light Mode outer chrome — adapts seamlessly to Apple #f5f5f7 / #ffffff site background */
+@media (prefers-color-scheme: light) {
+  .rds-root {
+    --rds-ui-bg: rgba(255, 255, 255, 0.82);
+    --rds-ui-bg-hover: rgba(255, 255, 255, 0.96);
+    --rds-ui-border: rgba(17, 19, 24, 0.11);
+    --rds-ui-border-strong: rgba(17, 19, 24, 0.22);
+    --rds-ui-rim: rgba(255, 255, 255, 0.92);
+    --rds-ui-ink: #111318;
+    --rds-ui-ink2: rgba(17, 19, 24, 0.66);
+    --rds-ui-ink3: rgba(17, 19, 24, 0.46);
+    --rds-ui-active-bg: #111318;
+    --rds-ui-active-ink: #ffffff;
+    --rds-ui-active-rim: rgba(255, 255, 255, 0.18);
+    --rds-ui-accent-bg: rgba(47, 92, 230, 0.12);
+    --rds-ui-accent-border: rgba(47, 92, 230, 0.38);
+    --rds-ui-accent-ink: #1e46bd;
+    --rds-ui-shadow: 0 8px 24px rgba(15, 18, 30, 0.08), 0 1px 2px rgba(15, 18, 30, 0.05);
+    --rds-badge-bg: rgba(47, 92, 230, 0.11);
+    --rds-badge-ink: #244ec9;
+    --rds-badge-border: rgba(47, 92, 230, 0.24);
+  }
 }
 
 .rds-root *,
@@ -66,42 +115,56 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* ==========================================================================
-   Top Control Strip — Sleek Liquid Glass Segmented Controls
-   ========================================================================== */
-
-.rds-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 24px;
+.rds-root input {
+  font-family: inherit;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
-.rds-controls-top {
+/* Inside-phone Meniscus Light Theme (toggled inside Settings!) */
+.rds-app-theme-light {
+  --rds-app-bg: #f3f5fa;
+  --rds-app-surface: #ffffff;
+  --rds-app-card: rgba(255, 255, 255, 0.94);
+  --rds-app-card-hover: #ffffff;
+  --rds-app-border: rgba(17, 24, 39, 0.1);
+  --rds-app-ink: #111318;
+  --rds-app-ink2: rgba(17, 19, 24, 0.64);
+  --rds-app-ink3: rgba(17, 19, 24, 0.45);
+  --rds-app-pill: rgba(17, 24, 39, 0.065);
+  --rds-app-tab-bg: rgba(255, 255, 255, 0.88);
+  --rds-app-input-bg: #eef1f7;
+}
+
+/* ==========================================================================
+   Top Compact Control Strip (Device Switcher + Auto-Tour + Live Posture Pill)
+   Zero 1..5 tour step pills! Floats cleanly on site background.
+   ========================================================================== */
+
+.rds-topbar {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
   gap: 10px;
+  margin-bottom: 14px;
+  position: relative;
+  z-index: 20;
 }
 
 .rds-segmented {
-  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(22, 24, 32, 0.78);
+  background: var(--rds-ui-bg);
   backdrop-filter: blur(24px) saturate(180%);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2), 0 8px 24px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--rds-ui-border);
+  box-shadow: inset 0 0.5px 0 var(--rds-ui-rim), var(--rds-ui-shadow);
 }
 
 .rds-seg-btn {
-  position: relative;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -113,18 +176,18 @@
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.01em;
-  color: rgba(237, 237, 239, 0.66);
-  transition: color 0.22s var(--rds-ease), background-color 0.22s var(--rds-ease), box-shadow 0.22s var(--rds-ease);
+  color: var(--rds-ui-ink2);
+  transition: color 0.2s var(--rds-ease), background-color 0.2s var(--rds-ease), box-shadow 0.2s var(--rds-ease);
 }
 
 .rds-seg-btn:hover {
-  color: rgba(255, 255, 255, 0.92);
+  color: var(--rds-ui-ink);
 }
 
 .rds-seg-btn.is-active {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), 0 2px 10px rgba(0, 0, 0, 0.32);
+  color: var(--rds-ui-active-ink);
+  background: var(--rds-ui-active-bg);
+  box-shadow: inset 0 0.5px 0 var(--rds-ui-active-rim), 0 2px 10px rgba(0, 0, 0, 0.16);
 }
 
 .rds-seg-badge {
@@ -132,16 +195,21 @@
   align-items: center;
   justify-content: center;
   height: 18px;
-  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: rgba(92, 140, 255, 0.2);
-  color: #93b4ff;
-  border: 1px solid rgba(92, 140, 255, 0.32);
+  background: var(--rds-badge-bg);
+  color: var(--rds-badge-ink);
+  border: 1px solid var(--rds-badge-border);
+}
+.rds-seg-btn.is-active .rds-seg-badge {
+  background: rgba(92, 140, 255, 0.26);
+  color: #bcd3ff;
+  border-color: rgba(147, 180, 255, 0.42);
 }
 
 .rds-tour-btn {
@@ -149,39 +217,40 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 40px;
-  padding: 0 14px;
+  height: 42px;
+  padding: 0 15px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(237, 237, 239, 0.78);
-  background: rgba(22, 24, 32, 0.72);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 6px 20px rgba(0, 0, 0, 0.3);
-  transition: border-color 0.2s var(--rds-ease), color 0.2s var(--rds-ease), background-color 0.2s var(--rds-ease);
+  color: var(--rds-ui-ink);
+  background: var(--rds-ui-bg);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--rds-ui-border);
+  box-shadow: inset 0 0.5px 0 var(--rds-ui-rim), var(--rds-ui-shadow);
+  transition: border-color 0.2s var(--rds-ease), background-color 0.2s var(--rds-ease), color 0.2s var(--rds-ease), transform 0.12s var(--rds-ease);
 }
 
 .rds-tour-btn:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: var(--rds-ui-border-strong);
+  background: var(--rds-ui-bg-hover);
 }
-
+.rds-tour-btn:active {
+  transform: scale(0.97);
+}
 .rds-tour-btn.is-playing {
-  border-color: rgba(92, 140, 255, 0.42);
-  color: #dbe7ff;
-  background: rgba(59, 130, 246, 0.16);
+  background: var(--rds-ui-accent-bg);
+  border-color: var(--rds-ui-accent-border);
+  color: var(--rds-ui-accent-ink);
 }
 
 .rds-tour-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.38);
+  background: var(--rds-ui-ink3);
 }
-
 .rds-tour-btn.is-playing .rds-tour-dot {
   background: var(--rds-blue);
   box-shadow: 0 0 10px rgba(92, 140, 255, 0.9);
@@ -193,650 +262,538 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 40px;
-  padding: 0 13px;
+  height: 42px;
+  padding: 0 14px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  color: rgba(237, 237, 239, 0.62);
-  background: rgba(16, 18, 24, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  font-variant-numeric: tabular-nums;
-}
-
-.rds-stages {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 5px;
-  border-radius: 18px;
-  background: rgba(18, 20, 27, 0.72);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.15), 0 10px 30px rgba(0, 0, 0, 0.34);
-  max-width: 100%;
-}
-
-.rds-stage-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 12px;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.005em;
-  color: rgba(237, 237, 239, 0.64);
-  transition: color 0.18s var(--rds-ease), background-color 0.2s var(--rds-ease), box-shadow 0.2s var(--rds-ease), transform 0.12s var(--rds-ease);
-  white-space: nowrap;
-}
-
-.rds-stage-pill:hover {
-  color: rgba(255, 255, 255, 0.92);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.rds-stage-pill:active {
-  transform: scale(0.97);
-}
-
-.rds-stage-pill.is-active {
-  color: #fff;
   font-weight: 600;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.09));
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.32), 0 2px 10px rgba(0, 0, 0, 0.28);
-}
-
-.rds-stage-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 700;
-  background: rgba(255, 255, 255, 0.09);
-  color: rgba(255, 255, 255, 0.72);
+  line-height: 1;
+  color: var(--rds-ui-ink2);
+  background: var(--rds-ui-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--rds-ui-border);
+  box-shadow: inset 0 0.5px 0 var(--rds-ui-rim), var(--rds-ui-shadow);
   font-variant-numeric: tabular-nums;
-}
-
-.rds-stage-pill.is-active .rds-stage-num {
-  background: var(--rds-blue);
-  color: #fff;
-  box-shadow: 0 0 10px rgba(92, 140, 255, 0.6);
 }
 
 /* ==========================================================================
-   Stage Arena & Responsive Auto-Scaler
+   Main Free-Roam Workspace Layout: 3D Hardware Stage + Side Hardware Rail
    ========================================================================== */
 
-.rds-arena {
+.rds-stage-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 172px;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  background: transparent;
+}
+
+.rds-stage-host {
   position: relative;
   width: 100%;
+  height: 672px;
+  min-width: 0;
+  background: transparent;
+  overflow: visible;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rds-3d-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: clip;
+  border-radius: 20px;
+  touch-action: pan-y;
+}
+
+.rds-webgl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  z-index: 1;
+  background: transparent !important;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.rds-webgl-canvas:active {
+  cursor: grabbing;
+}
+
+.rds-css3d-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: clip;
+}
+
+/* Screen Surface mounted inside Three.js CSS3DObject */
+.rds-css3d-screen {
+  pointer-events: auto;
+  overflow: hidden;
+  background: #06070c;
+  position: relative;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
+  touch-action: pan-y;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.rds-css3d-screen.is-cover {
+  width: 396px;
+  height: 580px;
+  border-radius: 14px 36px 36px 14px;
+}
+.rds-css3d-screen.is-flat {
+  width: 792px;
+  height: 580px;
+  border-radius: 28px;
+}
+.rds-css3d-screen.is-clam-top {
+  width: 580px;
+  height: 368px;
+  border-radius: 24px 24px 8px 8px;
+}
+.rds-css3d-screen.is-clam-bottom {
+  width: 580px;
+  height: 368px;
+  border-radius: 8px 8px 24px 24px;
+}
+.rds-css3d-screen.is-pro-portrait {
+  width: 356px;
+  height: 650px;
+  border-radius: 44px;
+}
+.rds-css3d-screen.is-pro-landscape {
+  width: 650px;
+  height: 356px;
+  border-radius: 44px;
+}
+
+/* Fallback 2D hardware frame (only shown if WebGL fails completely) */
+.rds-fallback-frame {
+  position: relative;
+  padding: 12px;
+  border-radius: 44px;
+  background: linear-gradient(155deg, #4b5468 0%, #272d3b 32%, #181c26 68%, #3c4458 100%);
+  box-shadow: 0 32px 72px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Dynamic Island & Home Indicator inside Screen */
+.rds-dynamic-island {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 98px;
+  height: 25px;
+  border-radius: 999px;
+  background: #020305;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 9px;
+  gap: 7px;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.08);
+}
+.rds-island-lens {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2d4c8a, #0a1020 70%);
+  box-shadow: inset 0 0 2px rgba(130, 175, 255, 0.55);
+}
+.rds-island-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+.rds-island-dot.is-orange {
+  background: var(--rds-orange);
+  box-shadow: 0 0 8px rgba(255, 138, 43, 0.95);
+}
+.rds-island-dot.is-amber {
+  background: var(--rds-amber);
+  box-shadow: 0 0 7px rgba(255, 176, 33, 0.85);
+}
+
+.rds-home-indicator {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 118px;
+  height: 12px;
+  z-index: 95;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 2px;
+  cursor: pointer;
+}
+.rds-home-indicator i {
+  display: block;
+  width: 110px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.42);
+  transition: background-color 0.16s ease, transform 0.16s ease;
+}
+.rds-home-indicator:hover i {
+  background: rgba(255, 255, 255, 0.82);
+  transform: scaleX(1.06);
+}
+.rds-app-theme-light .rds-home-indicator i {
+  background: rgba(17, 19, 24, 0.36);
+}
+
+/* ==========================================================================
+   Side Hardware Control Rail (Posture/Hinge + Home + Back + Reset 3D)
+   ========================================================================== */
+
+.rds-hw-rail {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 18px 0 8px;
-}
-
-.rds-arena::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: min(860px, 95%);
-  height: 460px;
-  transform: translate(-50%, -50%);
-  background:
-    radial-gradient(ellipse at 32% 38%, rgba(92, 140, 255, 0.14), transparent 62%),
-    radial-gradient(ellipse at 70% 62%, rgba(158, 122, 255, 0.1), transparent 60%);
-  pointer-events: none;
-  filter: blur(24px);
-}
-
-.rds-scaler {
+  gap: 12px;
+  padding: 12px;
+  border-radius: 22px;
+  background: var(--rds-ui-bg);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid var(--rds-ui-border);
+  box-shadow: inset 0 0.5px 0 var(--rds-ui-rim), var(--rds-ui-shadow);
   position: relative;
-  width: 100%;
+  z-index: 20;
+}
+
+.rds-hw-group {
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  transition: height 0.34s var(--rds-ease);
+  flex-direction: column;
+  gap: 6px;
 }
 
-.rds-scale-inner {
-  position: relative;
-  transform-origin: top center;
-  transition: transform 0.34s var(--rds-ease);
-  will-change: transform;
+.rds-hw-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rds-ui-ink3);
+  padding: 0 4px 2px;
 }
 
-.rds-caption {
-  margin-top: 18px;
+.rds-hw-angle {
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--rds-blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.rds-hw-btn {
   display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--rds-ui-ink2);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color 0.18s var(--rds-ease), color 0.18s var(--rds-ease), border-color 0.18s var(--rds-ease), transform 0.12s var(--rds-ease);
+  white-space: nowrap;
+}
+.rds-hw-btn:hover:not(:disabled) {
+  background: var(--rds-ui-bg-hover);
+  color: var(--rds-ui-ink);
+  border-color: var(--rds-ui-border);
+}
+.rds-hw-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.rds-hw-btn.is-active {
+  background: var(--rds-ui-active-bg);
+  color: var(--rds-ui-active-ink);
+  border-color: var(--rds-ui-active-rim);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+.rds-hw-btn.is-primary {
+  background: var(--rds-ui-accent-bg);
+  color: var(--rds-ui-accent-ink);
+  border-color: var(--rds-ui-accent-border);
+}
+.rds-hw-btn.is-primary:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: rgba(92, 140, 255, 0.72);
+}
+.rds-hw-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+.rds-hw-btn .rds-hw-sub {
+  margin-left: auto;
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.rds-hw-sep {
+  height: 1px;
+  background: var(--rds-ui-border);
+  margin: 0 2px;
+}
+
+/* Subtle bottom micro-hint floating cleanly on site background */
+.rds-micro-hint {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--rds-ui-ink2);
+  display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px 14px;
-  font-size: 12.5px;
-  color: var(--rds-ink2);
-  text-align: center;
-  max-width: 760px;
-  padding: 0 12px;
 }
-
-.rds-caption kbd {
-  font-family: var(--rds-mono);
-  font-size: 11px;
+.rds-micro-hint strong {
+  color: var(--rds-ui-ink);
   font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  color: #fff;
 }
 
-.rds-reset-btn {
+.rds-reset-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 24px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(255, 176, 33, 0.14);
-  border: 1px solid rgba(255, 176, 33, 0.34);
-  color: #ffd07a;
+  color: var(--rds-ui-accent-ink);
+  background: var(--rds-ui-accent-bg);
+  border: 1px solid var(--rds-ui-accent-border);
 }
 
-.rds-reset-btn:hover {
-  background: rgba(255, 176, 33, 0.24);
+/* Responsive layout below 860px: compact mobile stage + evenly spaced glass pill dock */
+@media (max-width: 860px) {
+  .rds-topbar {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .rds-seg-btn {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .rds-tour-btn {
+    height: 38px;
+    padding: 0 13px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .rds-posture-pill {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .rds-stage-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .rds-stage-host {
+    height: 492px;
+  }
+  .rds-stage-host[data-mode="duo-unfolded"] {
+    height: 356px;
+  }
+  .rds-stage-host[data-mode="duo-clamshell"] {
+    height: 396px;
+  }
+  .rds-stage-host[data-mode="pro-landscape"] {
+    height: 310px;
+  }
+  .rds-hw-rail {
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 20px;
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
+  }
+  .rds-hw-group {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .rds-hw-group.is-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rds-hw-label,
+  .rds-hw-btn.is-desktop-only {
+    display: none;
+  }
+  .rds-hw-sep {
+    width: 100%;
+    height: 1px;
+    margin: 0;
+  }
+  .rds-hw-btn {
+    width: 100%;
+    height: 38px;
+    padding: 0 8px;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12px;
+    border-radius: 12px;
+    white-space: nowrap;
+  }
+  .rds-hw-btn .rds-hw-sub {
+    display: none;
+  }
+  .rds-micro-hint {
+    font-size: 11.5px;
+    padding: 0 6px;
+  }
 }
 
-/* ==========================================================================
-   Sculpted Grade-5 Titanium Hardware Chassis (Night Sky Anodized)
-   ========================================================================== */
-
-.rds-device {
-  position: relative;
-  margin: 0 auto;
-  padding: 11px;
-  border-radius: 44px;
-  background:
-    linear-gradient(155deg, #434d62 0%, #242a37 22%, #151922 50%, #2b3344 78%, #3c465a 100%);
-  box-shadow:
-    0 34px 90px rgba(0, 0, 0, 0.72),
-    0 10px 28px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0.8px rgba(255, 255, 255, 0.32),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.7),
-    inset 1px 0 0.8px rgba(255, 255, 255, 0.14),
-    inset -1px 0 0.8px rgba(255, 255, 255, 0.14);
-  transition:
-    width 0.34s var(--rds-ease),
-    height 0.34s var(--rds-ease),
-    border-radius 0.34s var(--rds-ease),
-    padding 0.34s var(--rds-ease),
-    box-shadow 0.34s var(--rds-ease);
-  will-change: width, height, border-radius;
-}
-
-/* Subtle metallic side buttons */
-.rds-hw-btn {
-  position: absolute;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #49546b, #232836);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.6);
-  pointer-events: none;
-  transition: opacity 0.25s var(--rds-ease);
-}
-.rds-hw-btn-power {
-  right: -3px;
-  top: 138px;
-  width: 3px;
-  height: 62px;
-}
-.rds-hw-btn-vol1 {
-  right: -3px;
-  top: 84px;
-  width: 3px;
-  height: 36px;
-}
-
-/* Folded Cover Physical Titanium Hinge Spine (Left edge) */
-.rds-hinge-spine {
-  position: absolute;
-  left: -7px;
-  top: 26px;
-  bottom: 26px;
-  width: 9px;
-  border-radius: 6px 2px 2px 6px;
-  background: linear-gradient(90deg, #1b202b 0%, #4b566d 38%, #282f3f 72%, #11141c 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.6),
-    -4px 0 14px rgba(0, 0, 0, 0.48);
-  opacity: 0;
-  transform: translateX(4px);
-  transition: opacity 0.3s var(--rds-ease), transform 0.3s var(--rds-ease);
-  pointer-events: none;
-}
-
-/* Unfolded Hinge Seam Notches (Top & Bottom middle, like uploaded_media_1) */
-.rds-seam-top,
-.rds-seam-bottom {
-  position: absolute;
-  left: 50%;
-  width: 34px;
-  height: 4px;
-  transform: translateX(-50%);
-  background: linear-gradient(90deg, transparent, #090b0f 20%, #3a4356 50%, #090b0f 80%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.28s var(--rds-ease);
-  z-index: 4;
-}
-.rds-seam-top { top: 0; border-radius: 0 0 3px 3px; }
-.rds-seam-bottom { bottom: 0; border-radius: 3px 3px 0 0; }
-
-/* Device Posture Geometry Modes */
-/* Exact iPhone Duo Cover Passport proportions: inner 412x600 (0.6867 vs real 1398/2034 = 0.6873) */
-.rds-device[data-posture="duo-cover"] {
-  width: 440px;
-  height: 628px;
-  border-radius: 42px;
-}
-.rds-device[data-posture="duo-cover"] .rds-hinge-spine {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.rds-device[data-posture="duo-unfolded"] {
-  width: 812px;
-  height: 588px;
-  border-radius: 34px;
-}
-.rds-device[data-posture="duo-unfolded"] .rds-seam-top,
-.rds-device[data-posture="duo-unfolded"] .rds-seam-bottom {
-  opacity: 1;
-}
-.rds-device[data-posture="duo-unfolded"] .rds-hw-btn {
-  opacity: 0.4;
-}
-
-.rds-device[data-posture="duo-clamshell"] {
-  width: 664px;
-  height: 660px;
-  border-radius: 34px;
-  padding: 10px;
-  background:
-    linear-gradient(180deg, #3c465b 0%, #1d222e 47%, #08090d 50%, #1a1f2a 53%, #313a4c 100%);
-}
-.rds-device[data-posture="duo-clamshell"] .rds-hw-btn {
-  opacity: 0;
-}
-
-.rds-device[data-posture="pro-slab"] {
-  width: 368px;
-  height: 668px;
-  border-radius: 50px;
-  padding: 11px;
-}
-.rds-device[data-posture="pro-slab"] .rds-hw-btn-vol1 {
-  left: -3px;
-  right: auto;
-  top: 120px;
-  height: 44px;
-}
-
-/* Inner Black Display Glass */
-.rds-bezel {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 33px;
-  background: #050608;
-  padding: 3px;
-  overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-  transition: border-radius 0.34s var(--rds-ease);
-}
-.rds-device[data-posture="duo-unfolded"] .rds-bezel,
-.rds-device[data-posture="duo-clamshell"] .rds-bezel {
-  border-radius: 25px;
-}
-.rds-device[data-posture="pro-slab"] .rds-bezel {
-  border-radius: 41px;
-}
-
-.rds-screen {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 30px;
-  overflow: hidden;
-  background: #090a0f;
-  transform: translateZ(0);
-  transition: border-radius 0.34s var(--rds-ease);
-}
-.rds-device[data-posture="duo-unfolded"] .rds-screen,
-.rds-device[data-posture="duo-clamshell"] .rds-screen {
-  border-radius: 23px;
-}
-.rds-device[data-posture="pro-slab"] .rds-screen {
-  border-radius: 38px;
+@media (max-width: 480px) {
+  .rds-topbar {
+    gap: 6px;
+  }
+  .rds-seg-btn {
+    padding: 0 10px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .rds-seg-badge {
+    display: none;
+  }
+  .rds-tour-btn {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 11.5px;
+  }
+  .rds-posture-pill {
+    display: none;
+  }
+  .rds-stage-host {
+    height: 412px;
+  }
+  .rds-stage-host[data-mode="duo-unfolded"] {
+    height: 296px;
+  }
+  .rds-stage-host[data-mode="duo-clamshell"] {
+    height: 334px;
+  }
+  .rds-stage-host[data-mode="pro-portrait"] {
+    height: 448px;
+  }
+  .rds-stage-host[data-mode="pro-landscape"] {
+    height: 266px;
+  }
+  .rds-hw-btn {
+    font-size: 11.5px;
+    padding: 0 6px;
+    gap: 5px;
+  }
 }
 
 /* ==========================================================================
-   Authentic iOS 27 Duo Unfold Blur + Refraction Crossfade (340ms)
+   Faithful iOS Matched-Geometry Spring App Launch / Close Container
    ========================================================================== */
 
 .rds-screen-viewport {
   position: relative;
   width: 100%;
   height: 100%;
-  will-change: filter, transform, opacity;
+  overflow: hidden;
+  background: #080a12;
+  color: #f2f3f6;
 }
 
-.rds-device.is-unfolding .rds-screen-viewport {
-  animation: rds-unfold-refract 340ms var(--rds-ease) both;
-}
-
-@keyframes rds-unfold-refract {
-  0% {
-    filter: blur(0px) brightness(1);
-    transform: scale(0.988);
-  }
-  28% {
-    filter: blur(16px) brightness(1.08) saturate(1.16);
-    transform: scale(1.012);
-  }
-  100% {
-    filter: blur(0px) brightness(1);
-    transform: scale(1);
-  }
-}
-
-/* Specular Refraction Glint Layer across Display during Unfold */
-.rds-refract-sheen {
+.rds-spring-home {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  z-index: 90;
-  opacity: 0;
-  background: linear-gradient(
-    112deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.14) 46%,
-    rgba(130, 175, 255, 0.12) 52%,
-    transparent 76%
-  );
-  transform: translateX(-120%);
+  z-index: 2;
+  transform-origin: center center;
+  will-change: transform, filter, opacity;
+  transition: transform 440ms var(--rds-spring), filter 440ms var(--rds-spring), opacity 320ms ease;
+}
+.rds-spring-home.is-receded {
+  transform: scale(0.91);
+  filter: brightness(0.58);
 }
 
-.rds-device.is-unfolding .rds-refract-sheen {
-  animation: rds-sheen-sweep 360ms var(--rds-ease) both;
+.rds-spring-app {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  will-change: left, top, width, height, border-radius, opacity;
+  background: var(--rds-app-bg);
 }
 
-@keyframes rds-sheen-sweep {
-  0% { opacity: 0; transform: translateX(-85%); }
-  35% { opacity: 1; }
-  100% { opacity: 0; transform: translateX(95%); }
-}
-
-/* Subtle center vertical fold reflection on Unfolded Flat (like uploaded_media_1) */
-.rds-flat-crease {
+.rds-spring-app-inner {
   position: absolute;
   top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 18px;
-  transform: translateX(-50%);
-  pointer-events: none;
-  z-index: 60;
-  opacity: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(0, 0, 0, 0.045) 46%,
-    rgba(255, 255, 255, 0.022) 52%,
-    transparent 100%
-  );
-}
-.rds-device[data-posture="duo-unfolded"] .rds-flat-crease {
-  opacity: 1;
+  left: 0;
+  width: 100%;
+  height: 100%;
 }
 
-/* iPhone 18 Pro Dynamic Island */
-.rds-dynamic-island {
+.rds-spring-icon-veil {
   position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 96px;
-  height: 27px;
-  border-radius: 999px;
-  background: #020305;
-  z-index: 80;
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 9px;
-  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.07);
-}
-.rds-device[data-posture="pro-slab"] .rds-dynamic-island {
+  inset: 0;
+  z-index: 40;
+  background: #14161a;
   display: flex;
-}
-.rds-island-lens {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 35%, #233252 0%, #0d1324 45%, #020306 100%);
-  box-shadow: inset 0 0 0 1px rgba(100, 145, 255, 0.18);
-}
-.rds-island-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--rds-green);
-  box-shadow: 0 0 8px rgba(64, 209, 135, 0.8);
-  opacity: 0.9;
-}
-.rds-island-dot.is-orange {
-  background: var(--rds-orange);
-  box-shadow: 0 0 9px rgba(255, 138, 43, 0.9);
-}
-.rds-island-dot.is-amber {
-  background: var(--rds-amber);
-  box-shadow: 0 0 8px rgba(255, 176, 33, 0.85);
-}
-
-/* Home Indicator (hidden on authentic iOS Home Screen) */
-.rds-home-bar {
-  position: absolute;
-  bottom: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 112px;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.34);
-  z-index: 75;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
-  transition: opacity 0.2s var(--rds-ease);
+  transition: opacity 180ms ease-out;
 }
-.rds-device.is-home-screen .rds-home-bar {
-  opacity: 0;
-}
-
-/* ==========================================================================
-   Wallpaper & Shared iOS / macOS Status HUDs
-   ========================================================================== */
-
-.rds-wallpaper-sequoia {
-  background:
-    radial-gradient(110% 60% at 24% 18%, rgba(255, 186, 128, 0.32) 0%, rgba(168, 125, 198, 0.22) 32%, transparent 66%),
-    radial-gradient(90% 70% at 82% 24%, rgba(92, 136, 240, 0.34) 0%, transparent 64%),
-    radial-gradient(120% 85% at 50% 95%, rgba(44, 58, 114, 0.56) 0%, transparent 68%),
-    linear-gradient(172deg, #1d2846 0%, #272d52 28%, #1d233d 56%, #14182b 82%, #101321 100%);
-}
-
-/* Scenic coastal mountain ridges overlay (matches uploaded_media_1 mood) */
-.rds-wallpaper-mountains {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-.rds-wallpaper-mountains svg {
-  position: absolute;
-  inset: 0;
+.rds-spring-icon-veil img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.72;
+  transform: scale(1.18);
 }
-
-/* Top iOS Status Bar */
-.rds-ios-status {
-  position: relative;
-  z-index: 25;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 28px;
-  padding: 0 18px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-.rds-device[data-posture="pro-slab"] .rds-ios-status {
-  height: 44px;
-  padding: 11px 22px 0;
-  font-size: 12px;
-}
-.rds-ios-status-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-/* iPhone Duo Native verticalBarEdge Right-Edge Status Indicator */
-.rds-duo-edge-bar {
-  position: relative;
-  width: 54px;
-  flex-shrink: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: 74px;
-  gap: 10px;
-  background: linear-gradient(180deg, rgba(10, 13, 22, 0.48), rgba(8, 10, 18, 0.34));
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
-  z-index: 20;
-}
-.rds-edge-time {
-  font-family: var(--rds-round);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: rgba(255, 255, 255, 0.96);
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
-}
-.rds-edge-ring {
-  width: 38px;
-  height: 38px;
-  display: block;
-}
-
-/* Borderless Top-Right Remote Mac HUD (matches uploaded_media_0 & 07) */
-.rds-hud-topright {
-  position: absolute;
-  top: 26px;
-  right: 12px;
-  z-index: 42;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: 12px;
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
-  transition: transform 0.16s var(--rds-ease);
-}
-.rds-hud-topright:hover {
-  transform: scale(1.04);
-}
-.rds-hud-topright .rds-hud-clock {
-  font-family: var(--rds-round);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-.rds-hud-ring {
-  width: 28px;
-  height: 28px;
-  display: block;
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55));
-}
-
-.rds-telemetry-pop {
-  position: absolute;
-  top: 30px;
-  right: 10px;
-  z-index: 55;
-  width: 196px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(20, 22, 30, 0.84);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.52), inset 0 0.5px 0 rgba(255, 255, 255, 0.24);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.88);
-  animation: rds-pop-in 180ms var(--rds-ease) both;
-}
-.rds-telemetry-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 3px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  font-variant-numeric: tabular-nums;
-}
-.rds-telemetry-row:last-child { border-bottom: 0; }
-.rds-telemetry-k { color: rgba(255, 255, 255, 0.52); }
-.rds-telemetry-v { font-weight: 600; color: #fff; }
-.rds-telemetry-v.is-green { color: var(--rds-green); }
 
 /* ==========================================================================
-   SCENE 1 — Pixel-Faithful iOS 27 Home Screen (iPhone Duo Cover & iPhone 18 Pro)
+   iOS 27 Home Screen (Pixel-Faithful real-duo-cover-home.png & iPhone 18 Pro)
    ========================================================================== */
 
-.rds-home-layout {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  overflow: hidden;
-}
-
-/* Full-Bleed Sculpted iPhone Duo Satin Wave Wallpaper (Zero vertical divider!) */
 .rds-duo-home {
   position: relative;
   width: 100%;
@@ -863,32 +820,37 @@
 .rds-duo-grid-zone {
   position: relative;
   z-index: 6;
-  width: 314px;
+  width: 306px;
   height: 100%;
-  padding: 46px 0 22px 20px;
+  padding: 42px 0 22px 18px;
   display: flex;
   flex-direction: column;
+}
+.rds-duo-home.is-unfolded-home .rds-duo-grid-zone {
+  width: 610px;
+  margin: 0 auto;
+  padding: 52px 24px 28px;
 }
 
 .rds-duo-widgets {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 18px;
+  gap: 16px;
 }
 
 .rds-duo-widget-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .rds-duo-widget-card {
   position: relative;
-  width: 138px;
-  height: 138px;
-  border-radius: 26px;
-  padding: 13px 14px;
+  width: 134px;
+  height: 134px;
+  border-radius: 25px;
+  padding: 12px 13px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -920,7 +882,7 @@ button.rds-duo-widget-card:active {
 }
 
 .rds-cal-day {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.02em;
@@ -928,7 +890,7 @@ button.rds-duo-widget-card:active {
   color: #ff453a;
 }
 .rds-cal-num {
-  font-size: 31px;
+  font-size: 30px;
   font-weight: 400;
   line-height: 1.05;
   letter-spacing: -0.02em;
@@ -937,11 +899,11 @@ button.rds-duo-widget-card:active {
   font-variant-numeric: tabular-nums;
 }
 .rds-cal-empty {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
   color: rgba(255, 255, 255, 0.46);
   letter-spacing: -0.01em;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .rds-rw-top {
@@ -969,7 +931,7 @@ button.rds-duo-widget-card:active {
 }
 .rds-rw-count {
   font-family: var(--rds-round);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.02em;
@@ -977,7 +939,7 @@ button.rds-duo-widget-card:active {
   margin-top: 4px;
 }
 .rds-rw-sub {
-  font-size: 9.5px;
+  font-size: 9.2px;
   color: rgba(215, 224, 248, 0.58);
   margin-top: 1px;
 }
@@ -992,7 +954,7 @@ button.rds-duo-widget-card:active {
   align-items: center;
   gap: 5px;
   font-family: var(--rds-mono);
-  font-size: 8.8px;
+  font-size: 8.6px;
   line-height: 1;
   color: rgba(235, 240, 255, 0.84);
   white-space: nowrap;
@@ -1007,8 +969,8 @@ button.rds-duo-widget-card:active {
 .rds-duo-icon-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 17px 18px;
-  margin-top: 20px;
+  gap: 15px 15px;
+  margin-top: 18px;
   align-items: start;
 }
 
@@ -1018,11 +980,11 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
 }
 .rds-duo-page-dots i {
-  width: 6.5px;
-  height: 6.5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.38);
   display: block;
@@ -1031,22 +993,22 @@ button.rds-duo-widget-card:active {
   background: #ffffff;
 }
 
-/* Top-Right Floating Status Cluster (NO background rail, NO divider!) */
+/* Top-Right Floating Status Cluster (Matches real-duo-cover-home.png) */
 .rds-duo-status-float {
   position: absolute;
-  top: 70px;
-  right: 17px;
-  width: 62px;
+  top: 64px;
+  right: 15px;
+  width: 60px;
   z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   pointer-events: none;
 }
 .rds-duo-status-time {
   font-family: var(--rds-round);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.02em;
@@ -1055,25 +1017,25 @@ button.rds-duo-widget-card:active {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 .rds-duo-status-ring {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   display: block;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.42));
 }
 
-/* Vertical Liquid Glass Dock anchored to the RIGHT edge (Exact Apple iPhone Duo!) */
+/* Vertical Liquid Glass Dock anchored to RIGHT edge */
 .rds-duo-vdock {
   position: absolute;
-  top: 274px;
-  right: 13px;
+  top: 256px;
+  right: 12px;
   z-index: 12;
-  width: 66px;
-  padding: 9px 8px;
-  border-radius: 26px;
+  width: 64px;
+  padding: 8px 7px;
+  border-radius: 25px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   background: linear-gradient(
     180deg,
     rgba(68, 76, 120, 0.28) 0%,
@@ -1090,19 +1052,19 @@ button.rds-duo-widget-card:active {
     0 14px 32px rgba(0, 0, 0, 0.46);
 }
 .rds-duo-vdock .rds-app-icon {
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   border-radius: 13px;
 }
 
-/* Bottom-Right Circular Liquid Glass Search Button */
+/* Bottom-Right Circular Liquid Glass Search Orb */
 .rds-duo-search-orb {
   position: absolute;
-  bottom: 22px;
-  right: 22px;
+  bottom: 20px;
+  right: 20px;
   z-index: 12;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1121,114 +1083,28 @@ button.rds-duo-widget-card:active {
     inset 0 1px 0.8px rgba(255, 255, 255, 0.46),
     inset 0 -0.8px 0.8px rgba(255, 255, 255, 0.16),
     0 8px 20px rgba(0, 0, 0, 0.36);
-  transition: transform 0.16s var(--rds-ease), background-color 0.16s var(--rds-ease);
+  transition: transform 0.16s var(--rds-ease);
 }
-.rds-duo-search-orb:hover {
-  transform: scale(1.06);
-}
-.rds-duo-search-orb:active {
-  transform: scale(0.94);
-}
+.rds-duo-search-orb:hover { transform: scale(1.06); }
+.rds-duo-search-orb:active { transform: scale(0.94); }
 
-/* iPhone 18 Pro Portrait Home Layout */
-.rds-home-main {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 14px 16px 18px;
-  z-index: 5;
-}
-.rds-device[data-posture="pro-slab"] .rds-home-main {
-  padding: 0 18px 20px;
-}
-
-.rds-home-date {
-  text-align: center;
-  margin-top: 8px;
-  margin-bottom: 12px;
-}
-.rds-home-day {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.72);
-}
-.rds-home-widget-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.rds-glass-widget {
-  padding: 10px 12px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.13);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.36), 0 10px 24px rgba(0, 0, 0, 0.24);
-  text-align: left;
-}
-.rds-widget-kicker {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.65);
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.rds-widget-big {
-  font-family: var(--rds-round);
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1.15;
-  margin-top: 3px;
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-}
-.rds-widget-sub {
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.76);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rds-app-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px 10px;
-  align-items: start;
-}
-
+/* App Tile & Icons */
 .rds-app-tile {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  transition: transform 0.18s var(--rds-ease);
+  transition: transform 0.16s var(--rds-ease);
 }
-.rds-app-tile:hover {
-  transform: translateY(-2px);
-}
-.rds-app-tile:active {
-  transform: scale(0.92);
-}
+.rds-app-tile:hover { transform: translateY(-2px); }
+.rds-app-tile:active { transform: scale(0.92); }
 
 .rds-app-icon {
   position: relative;
-  width: 56px;
-  height: 56px;
-  border-radius: 15px;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1243,7 +1119,7 @@ button.rds-duo-widget-card:active {
 .rds-app-icon-clip {
   position: absolute;
   inset: 0;
-  border-radius: 14px;
+  border-radius: 13px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -1256,9 +1132,8 @@ button.rds-duo-widget-card:active {
   transform: scale(1.18);
   display: block;
 }
-
 .rds-app-label {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1.1;
   color: rgba(255, 255, 255, 0.94);
@@ -1266,12 +1141,11 @@ button.rds-duo-widget-card:active {
   white-space: nowrap;
 }
 
-/* Reflex Flagship Icon & Live Amber Notification Badge */
 .rds-app-icon.is-reflex {
   background: #14161a;
-  border: 1px solid rgba(112, 158, 255, 0.58);
+  border: 1px solid rgba(112, 158, 255, 0.62);
   box-shadow:
-    0 0 0 2.5px rgba(92, 140, 255, 0.26),
+    0 0 0 2.5px rgba(92, 140, 255, 0.28),
     0 10px 24px rgba(59, 130, 246, 0.44),
     inset 0 1px 0.8px rgba(255, 255, 255, 0.36);
 }
@@ -1279,9 +1153,9 @@ button.rds-duo-widget-card:active {
   content: "";
   position: absolute;
   top: -4px;
-  width: 64px;
-  height: 64px;
-  border-radius: 19px;
+  width: 62px;
+  height: 62px;
+  border-radius: 18px;
   border: 1.5px solid rgba(92, 140, 255, 0.65);
   pointer-events: none;
   animation: rds-ring-pulse 2.2s ease-out infinite;
@@ -1306,27 +1180,63 @@ button.rds-duo-widget-card:active {
   font-variant-numeric: tabular-nums;
   z-index: 4;
 }
-.rds-open-hint {
-  margin: 10px auto 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(20, 24, 36, 0.62);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(92, 140, 255, 0.34);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  color: #cfe0ff;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
-}
 
-/* iOS 27 Liquid Glass Dock */
+/* iPhone 18 Pro Home Screen */
+.rds-home-main {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0 16px 22px;
+  z-index: 5;
+}
+.rds-home-widget-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.rds-glass-widget {
+  padding: 10px 12px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.36), 0 10px 24px rgba(0, 0, 0, 0.24);
+  text-align: left;
+}
+.rds-widget-kicker {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.68);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.rds-widget-big {
+  font-family: var(--rds-round);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  margin-top: 3px;
+  color: #fff;
+}
+.rds-widget-sub {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.76);
+  margin-top: 2px;
+}
+.rds-app-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px 10px;
+  margin-top: 16px;
+}
 .rds-ios-dock {
   display: flex;
   align-items: center;
@@ -1338,110 +1248,226 @@ button.rds-duo-widget-card:active {
   -webkit-backdrop-filter: blur(28px) saturate(190%);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.38), 0 12px 30px rgba(0, 0, 0, 0.34);
-  margin-bottom: 4px;
 }
 .rds-ios-dock .rds-app-icon {
-  width: 48px;
-  height: 48px;
+  width: 46px;
+  height: 46px;
   border-radius: 13px;
 }
 
-/* Spring App Launch Morph */
-.rds-launch-flash {
-  position: absolute;
-  inset: 0;
-  z-index: 85;
-  background: radial-gradient(circle at 50% 56%, rgba(92, 140, 255, 0.35), rgba(9, 10, 15, 0.96) 70%);
-  animation: rds-app-open 240ms var(--rds-ease) forwards;
-  pointer-events: none;
-}
-@keyframes rds-app-open {
-  0% { opacity: 0; transform: scale(0.35); border-radius: 80px; }
-  100% { opacity: 1; transform: scale(1); border-radius: 0; }
-}
-
 /* ==========================================================================
-   SCENE 2 — Unfolded 7.6" Dual-Pane Workspace & Pro Portrait Agents
+   iOS Status Bar & Full Replicated Reflex App Shell
    ========================================================================== */
 
-.rds-workspace {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  background: #090a0f;
-}
-
-.rds-workspace-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.rds-rail {
-  width: 318px;
+.rds-ios-status {
+  height: 36px;
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: #0a0b10;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 6px 12px 12px;
-  overflow: hidden;
-}
-.rds-rail.is-full {
-  width: 100%;
-  border-right: 0;
-  padding: 6px 14px 12px;
-}
-
-/* Top 5-icon Meniscus Liquid Glass Tab Bar */
-.rds-mini-tabs {
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  margin-bottom: 10px;
+  font-family: var(--rds-round);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--rds-app-ink);
+  font-variant-numeric: tabular-nums;
+  z-index: 20;
 }
-.rds-mini-tab {
-  flex: 1;
-  height: 28px;
-  border-radius: 999px;
+.rds-ios-status.is-on-dark {
+  color: #ffffff;
+}
+.rds-ios-status-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.rds-app-shell {
+  width: 100%;
+  height: 100%;
   display: flex;
+  flex-direction: column;
+  background: var(--rds-app-bg);
+  color: var(--rds-app-ink);
+  position: relative;
+  overflow: hidden;
+}
+
+.rds-app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+.rds-dual-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Left Rail in Unfolded 7.6" Dual-Pane */
+.rds-dual-left {
+  width: 304px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rds-app-surface);
+  border-right: 1px solid var(--rds-app-border);
+  overflow: hidden;
+}
+.rds-dual-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rds-app-bg);
+  overflow: hidden;
+}
+
+/* 5-Tab Meniscus Liquid Glass Capsule Navigation Bar */
+.rds-tab-bar-wrap {
+  flex-shrink: 0;
+  padding: 5px 12px 20px;
+  background: linear-gradient(180deg, transparent, var(--rds-app-bg) 42%);
+  z-index: 30;
+}
+.rds-tab-capsule {
+  height: 48px;
+  padding: 4px;
+  border-radius: 999px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  background: var(--rds-app-tab-bg);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid var(--rds-app-border);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+}
+.rds-tab-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.56);
+  gap: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--rds-app-ink3);
   transition: background-color 0.18s var(--rds-ease), color 0.18s var(--rds-ease);
 }
-.rds-mini-tab:hover {
-  color: #fff;
+.rds-tab-btn:hover {
+  color: var(--rds-app-ink);
 }
-.rds-mini-tab.is-active {
+.rds-tab-btn.is-active {
+  background: rgba(92, 140, 255, 0.22);
+  color: var(--rds-blue);
+}
+.rds-tab-dot {
+  position: absolute;
+  top: 5px;
+  right: 13px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--rds-amber);
+  color: #161005;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.rds-tab-dot.is-blue {
   background: var(--rds-blue);
   color: #fff;
-  box-shadow: 0 2px 10px rgba(92, 140, 255, 0.5);
+}
+
+/* Compact Top 5-Tab Bar inside Dual-Pane Left Rail */
+.rds-mini-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  padding: 3px;
+  margin: 4px 10px 8px;
+  border-radius: 999px;
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  flex-shrink: 0;
+}
+.rds-mini-tab {
+  position: relative;
+  height: 29px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rds-app-ink3);
+  transition: background-color 0.18s var(--rds-ease), color 0.18s var(--rds-ease);
+}
+.rds-mini-tab:hover { color: var(--rds-app-ink); }
+.rds-mini-tab.is-active {
+  background: var(--rds-led);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(59, 130, 246, 0.45);
+}
+.rds-mini-tab-dot {
+  position: absolute;
+  top: 3px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rds-amber);
+}
+.rds-mini-tab-dot.is-blue { background: var(--rds-blue); }
+
+/* ==========================================================================
+   TAB 1: AGENTS SCREEN (Filter Chips + Live Peek Card + Ask Input Bar)
+   ========================================================================== */
+
+.rds-pane-col {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 10px;
+  overflow: hidden;
 }
 
 .rds-rail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 8px;
 }
 .rds-rail-title {
-  font-size: 21px;
+  font-family: var(--rds-round);
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.1;
+  color: var(--rds-app-ink);
 }
 .rds-rail-sub {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
-  color: rgba(237, 237, 239, 0.58);
+  font-size: 10.5px;
+  color: var(--rds-app-ink2);
   margin-top: 2px;
 }
 .rds-dot-live {
@@ -1450,6 +1476,7 @@ button.rds-duo-widget-card:active {
   border-radius: 50%;
   background: var(--rds-green);
   box-shadow: 0 0 7px rgba(64, 209, 135, 0.8);
+  flex-shrink: 0;
 }
 
 .rds-ask-pill {
@@ -1457,44 +1484,49 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 30px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
-  color: #e4dcff;
-  background: rgba(158, 122, 255, 0.15);
-  border: 1px solid rgba(158, 122, 255, 0.32);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+  color: #c8b6ff;
+  background: rgba(158, 122, 255, 0.16);
+  border: 1px solid rgba(158, 122, 255, 0.34);
+}
+.rds-app-theme-light .rds-ask-pill {
+  color: #5b38cc;
+  background: rgba(109, 72, 229, 0.1);
 }
 
 .rds-filters {
   display: flex;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 5px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
 }
 .rds-filter-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(237, 237, 239, 0.58);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--rds-app-ink2);
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .rds-filter-chip.is-active {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  background: var(--rds-led);
+  border-color: transparent;
 }
 
-.rds-rail-scroll {
+.rds-scroll-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1504,91 +1536,125 @@ button.rds-duo-widget-card:active {
   padding-right: 2px;
   scrollbar-width: none;
 }
-.rds-rail-scroll::-webkit-scrollbar { display: none; }
+.rds-scroll-list::-webkit-scrollbar { display: none; }
 
 .rds-sec-label {
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: rgba(237, 237, 239, 0.45);
+  color: var(--rds-app-ink3);
   margin-top: 2px;
 }
-.rds-sec-label.is-amber {
-  color: var(--rds-amber);
+.rds-sec-label.is-amber { color: var(--rds-amber); }
+
+/* Ask / New Prompt inline bar */
+.rds-ask-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 5px 4px 10px;
+  border-radius: 12px;
+  background: var(--rds-app-input-bg);
+  border: 1px solid var(--rds-app-border);
+  flex-shrink: 0;
+}
+.rds-ask-bar input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--rds-app-ink);
+  font-size: 11.5px;
+}
+.rds-ask-bar input::placeholder {
+  color: var(--rds-app-ink3);
+}
+.rds-ask-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--rds-led);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 /* Interactive Amber Peek Question Card */
 .rds-peek-card {
   padding: 10px 11px;
-  border-radius: 15px;
-  background: linear-gradient(180deg, rgba(255, 176, 33, 0.09), rgba(24, 21, 16, 0.85));
-  border: 1px solid rgba(255, 176, 33, 0.48);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38), inset 0 0.5px 0 rgba(255, 206, 110, 0.25);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 176, 33, 0.12), rgba(255, 176, 33, 0.04));
+  border: 1px solid rgba(255, 176, 33, 0.5);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   animation: rds-pop-in 200ms var(--rds-ease) both;
 }
 .rds-peek-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   font-family: var(--rds-mono);
-  color: #ffca63;
+  color: #ffb938;
 }
+.rds-app-theme-light .rds-peek-top { color: #b86c00; }
 .rds-peek-who {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 .rds-peek-q {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.28;
-  color: #fff;
+  color: var(--rds-app-ink);
 }
 .rds-peek-cmd {
-  padding: 6px 8px;
-  border-radius: 9px;
-  background: rgba(8, 9, 14, 0.72);
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(8, 9, 14, 0.65);
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-family: var(--rds-mono);
-  font-size: 10px;
+  font-size: 9.8px;
   line-height: 1.38;
-  color: rgba(226, 232, 245, 0.82);
+  color: #dbe4ff;
   word-break: break-word;
 }
 .rds-peek-actions {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .rds-peek-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  height: 29px;
+  height: 28px;
   padding: 0 9px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.075);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  font-size: 11.5px;
+  border-radius: 8px;
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  font-size: 11px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.92);
-  transition: background-color 0.15s var(--rds-ease), border-color 0.15s var(--rds-ease), transform 0.12s var(--rds-ease);
+  color: var(--rds-app-ink);
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 .rds-peek-btn:hover {
-  background: rgba(255, 176, 33, 0.18);
-  border-color: rgba(255, 176, 33, 0.5);
-  color: #fff;
+  background: rgba(255, 176, 33, 0.2);
+  border-color: rgba(255, 176, 33, 0.55);
 }
-.rds-peek-btn:active {
-  transform: scale(0.975);
-}
+.rds-peek-btn:active { transform: scale(0.98); }
 .rds-peek-btn-l {
   display: inline-flex;
   align-items: center;
@@ -1598,15 +1664,15 @@ button.rds-duo-widget-card:active {
   width: 16px;
   height: 16px;
   border-radius: 5px;
-  background: rgba(255, 176, 33, 0.22);
-  color: #ffcb6b;
+  background: rgba(255, 176, 33, 0.24);
+  color: #ffca63;
   font-size: 10px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-variant-numeric: tabular-nums;
 }
+.rds-app-theme-light .rds-peek-num { color: #9c5800; }
 
 .rds-peek-resolved {
   display: flex;
@@ -1615,12 +1681,13 @@ button.rds-duo-widget-card:active {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: rgba(64, 209, 135, 0.11);
-  border: 1px solid rgba(64, 209, 135, 0.34);
-  font-size: 11px;
-  color: #9bf0c2;
-  animation: rds-pop-in 220ms var(--rds-ease) both;
+  background: rgba(64, 209, 135, 0.12);
+  border: 1px solid rgba(64, 209, 135, 0.36);
+  font-size: 10.8px;
+  font-weight: 600;
+  color: #5ee29d;
 }
+.rds-app-theme-light .rds-peek-resolved { color: #127843; }
 
 /* Meniscus Beads */
 .rds-bead {
@@ -1632,17 +1699,17 @@ button.rds-duo-widget-card:active {
 }
 .rds-bead.is-working {
   background: var(--rds-blue);
-  box-shadow: 0 0 10px rgba(92, 140, 255, 0.9);
+  box-shadow: 0 0 9px rgba(92, 140, 255, 0.9);
   animation: rds-breathe 1.8s ease-in-out infinite;
 }
 .rds-bead.is-asking {
   background: var(--rds-amber);
-  box-shadow: 0 0 0 3px rgba(255, 176, 33, 0.25), 0 0 12px rgba(255, 176, 33, 0.95);
+  box-shadow: 0 0 0 3px rgba(255, 176, 33, 0.24), 0 0 11px rgba(255, 176, 33, 0.92);
   animation: rds-breathe-amber 1.4s ease-in-out infinite;
 }
 .rds-bead.is-done {
   background: var(--rds-green);
-  box-shadow: 0 0 8px rgba(64, 209, 135, 0.72);
+  box-shadow: 0 0 7px rgba(64, 209, 135, 0.72);
 }
 
 /* Agent Session Rows */
@@ -1653,81 +1720,95 @@ button.rds-duo-widget-card:active {
   align-items: center;
   gap: 9px;
   padding: 8px 10px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  transition: background-color 0.16s var(--rds-ease), border-color 0.16s var(--rds-ease);
+  border-radius: 12px;
+  background: var(--rds-app-card);
+  border: 1px solid var(--rds-app-border);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
-.rds-agent-card:hover {
-  background: rgba(255, 255, 255, 0.075);
-}
+.rds-agent-card:hover { background: var(--rds-app-card-hover); }
 .rds-agent-card.is-selected {
-  background: rgba(92, 140, 255, 0.11);
-  border-color: rgba(92, 140, 255, 0.45);
+  background: rgba(92, 140, 255, 0.13);
+  border-color: rgba(92, 140, 255, 0.48);
 }
-.rds-agent-info {
-  flex: 1;
-  min-width: 0;
-}
+.rds-agent-info { flex: 1; min-width: 0; }
 .rds-agent-name {
   font-size: 12px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--rds-app-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rds-agent-meta {
-  font-size: 10.5px;
+  font-size: 10.2px;
   font-family: var(--rds-mono);
-  color: rgba(140, 174, 255, 0.85);
+  color: var(--rds-blue);
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rds-agent-meta.is-amber { color: #ffca63; }
-.rds-agent-meta.is-green { color: #6ce3a6; }
+.rds-agent-meta.is-amber { color: var(--rds-amber); }
+.rds-agent-meta.is-green { color: var(--rds-green); }
 
-.rds-stream-cta {
-  margin-top: 8px;
-  width: 100%;
-  height: 36px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(180deg, rgba(92, 140, 255, 0.34), rgba(59, 130, 246, 0.24));
-  border: 1px solid rgba(92, 140, 255, 0.55);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.32), 0 6px 18px rgba(59, 130, 246, 0.26);
-  transition: transform 0.15s var(--rds-ease), background-color 0.18s var(--rds-ease);
-}
-.rds-stream-cta:hover {
-  background: linear-gradient(180deg, rgba(92, 140, 255, 0.46), rgba(59, 130, 246, 0.34));
-}
-.rds-stream-cta:active { transform: scale(0.98); }
+/* ==========================================================================
+   TAB 2: NATIVE TERMINAL SCREEN + KEYDECK + LIVE DICTATION
+   ========================================================================== */
 
-/* Right Pane — Tokyo Night Native Terminal */
 .rds-term-pane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #0d0f17;
+  color: #cdd8f6;
 }
 .rds-term-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(16, 18, 27, 0.85);
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(16, 18, 27, 0.92);
+  flex-shrink: 0;
 }
+.rds-term-switcher {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(13, 15, 23, 0.96);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.rds-term-switcher::-webkit-scrollbar { display: none; }
+.rds-term-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: rgba(210, 222, 248, 0.65);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.rds-term-pill.is-active {
+  color: #ffffff;
+  background: rgba(59, 130, 246, 0.25);
+  border-color: rgba(92, 140, 255, 0.55);
+}
+
 .rds-term-title-wrap {
   display: flex;
   align-items: center;
@@ -1735,7 +1816,7 @@ button.rds-duo-widget-card:active {
   min-width: 0;
 }
 .rds-term-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #fff;
   white-space: nowrap;
@@ -1744,7 +1825,7 @@ button.rds-duo-widget-card:active {
 }
 .rds-term-sub {
   font-family: var(--rds-mono);
-  font-size: 10px;
+  font-size: 9.8px;
   color: rgba(237, 237, 239, 0.5);
   white-space: nowrap;
   overflow: hidden;
@@ -1754,10 +1835,10 @@ button.rds-duo-widget-card:active {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: 10px 12px;
   font-family: var(--rds-mono);
-  font-size: 11.5px;
-  line-height: 1.56;
+  font-size: 11px;
+  line-height: 1.54;
   color: #c9d4f2;
   scrollbar-width: none;
 }
@@ -1767,12 +1848,12 @@ button.rds-duo-widget-card:active {
 .rds-tl-green { color: #73daca; }
 .rds-tl-blue { color: #7dcfff; }
 .rds-tl-dim { color: rgba(192, 202, 245, 0.52); }
-.rds-tl-line { margin-bottom: 4px; word-break: break-word; }
+.rds-tl-line { margin-bottom: 3.5px; word-break: break-word; }
 
 .rds-cursor {
   display: inline-block;
-  width: 7px;
-  height: 13px;
+  width: 6.5px;
+  height: 12.5px;
   vertical-align: -2px;
   background: #7aa2f7;
   margin-left: 2px;
@@ -1782,36 +1863,543 @@ button.rds-duo-widget-card:active {
 .rds-term-quickbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(13, 15, 23, 0.96);
+  gap: 5px;
+  padding: 6px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(13, 15, 23, 0.98);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .rds-term-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 26px;
+  height: 25px;
   padding: 0 9px;
   border-radius: 8px;
   font-family: var(--rds-mono);
-  font-size: 10.5px;
+  font-size: 10px;
+  font-weight: 600;
   line-height: 1;
-  color: rgba(220, 230, 255, 0.82);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(220, 230, 255, 0.85);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   white-space: nowrap;
 }
 .rds-term-chip:hover {
-  background: rgba(92, 140, 255, 0.22);
-  border-color: rgba(92, 140, 255, 0.45);
+  background: rgba(92, 140, 255, 0.24);
+  border-color: rgba(92, 140, 255, 0.5);
+  color: #fff;
+}
+.rds-term-chip.is-active {
+  background: var(--rds-led);
+  border-color: transparent;
   color: #fff;
 }
 
 /* ==========================================================================
-   SCENE 3 — Unfolded Remote Mac Desktop + Ultra-Slim 3-Capsule Hotbar
+   TAB 3: FEED REELS SCREEN (Stories + Milestone Cards + Mid-Turn Replies)
    ========================================================================== */
+
+.rds-feed-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px 10px;
+  gap: 8px;
+  overflow: hidden;
+  background: var(--rds-app-bg);
+}
+
+.rds-feed-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.rds-feed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  font-family: var(--rds-round);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--rds-app-ink);
+}
+.rds-feed-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rds-feed-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  color: var(--rds-app-ink);
+  font-size: 11px;
+}
+.rds-feed-step:disabled { opacity: 0.35; cursor: not-allowed; }
+.rds-feed-count {
+  font-family: var(--rds-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--rds-app-ink2);
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stories Progress Strip */
+.rds-stories-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex-shrink: 0;
+}
+.rds-stories-seg {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--rds-app-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+.rds-stories-seg i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--rds-blue);
+  border-radius: 999px;
+}
+.rds-stories-seg.is-seen i { width: 100%; opacity: 0.48; }
+.rds-stories-seg.is-active i { width: 100%; }
+
+.rds-reel-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border-radius: 18px;
+  background: var(--rds-app-surface);
+  border: 1px solid var(--rds-app-border);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rds-reel-card::-webkit-scrollbar { display: none; }
+
+.rds-reel-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rds-reel-author img {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 3px;
+}
+.rds-reel-author-name {
+  font-family: var(--rds-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--rds-app-ink);
+}
+.rds-reel-author-meta {
+  font-size: 10px;
+  color: var(--rds-app-ink3);
+}
+.rds-reel-term-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--rds-app-pill);
+  border: 1px solid var(--rds-app-border);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--rds-app-ink);
+}
+
+.rds-reel-hero {
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, rgba(92, 140, 255, 0.14), rgba(158, 122, 255, 0.08));
+  border: 1px solid rgba(92, 140, 255, 0.28);
+}
+.rds-reel-kicker {
+  font-family: var(--rds-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rds-blue);
+}
+.rds-reel-title {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.22;
+  color: var(--rds-app-ink);
+}
+.rds-reel-body {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--rds-app-ink2);
+}
+.rds-reel-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.rds-reel-stat {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: var(--rds-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  background: rgba(64, 209, 135, 0.14);
+  color: #5ee29d;
+}
+.rds-app-theme-light .rds-reel-stat { color: #127843; }
+
+.rds-reel-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rds-app-border);
+}
+.rds-reel-comment {
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--rds-app-card);
+  border: 1px solid var(--rds-app-border);
+  font-size: 11px;
+  line-height: 1.38;
+}
+.rds-reel-comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--rds-app-ink);
+  margin-bottom: 2px;
+}
+.rds-author-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  background: rgba(92, 140, 255, 0.2);
+  color: var(--rds-blue);
+}
+.rds-pushed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(64, 209, 135, 0.14);
+  border: 1px solid rgba(64, 209, 135, 0.34);
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #5ee29d;
+  animation: rds-pop-in 180ms var(--rds-ease) both;
+}
+.rds-app-theme-light .rds-pushed-badge { color: #127843; }
+
+/* ==========================================================================
+   TAB 4: DESKTOPS PICKER SCREEN (voxl Machines)
+   ========================================================================== */
+
+.rds-desktop-card {
+  padding: 11px 12px;
+  border-radius: 15px;
+  background: var(--rds-app-surface);
+  border: 1px solid var(--rds-app-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rds-desktop-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rds-desktop-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(64, 209, 135, 0.14);
+  color: var(--rds-green);
+  flex-shrink: 0;
+}
+.rds-desktop-icon.is-linux {
+  background: rgba(92, 140, 255, 0.14);
+  color: var(--rds-blue);
+}
+.rds-desktop-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--rds-app-ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rds-live-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  background: rgba(64, 209, 135, 0.16);
+  color: var(--rds-green);
+}
+.rds-desktop-sub {
+  font-size: 10.5px;
+  color: var(--rds-app-ink2);
+  margin-top: 1px;
+}
+.rds-connect-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--rds-led);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+}
+.rds-connect-btn:hover { background: #2563eb; }
+.rds-desktop-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--rds-mono);
+  font-size: 9.5px;
+  color: var(--rds-app-ink3);
+}
+
+/* ==========================================================================
+   TAB 5: SETTINGS & PROFILES SCREEN + QR PAIRING MODAL SHEET
+   ========================================================================== */
+
+.rds-rust-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(64, 209, 135, 0.12), rgba(59, 130, 246, 0.08));
+  border: 1px solid rgba(64, 209, 135, 0.35);
+}
+.rds-rust-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--rds-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rds-app-ink);
+}
+.rds-rust-meta {
+  margin-top: 4px;
+  font-family: var(--rds-mono);
+  font-size: 9.8px;
+  color: var(--rds-app-ink2);
+  line-height: 1.45;
+}
+
+.rds-setting-group {
+  border-radius: 14px;
+  background: var(--rds-app-surface);
+  border: 1px solid var(--rds-app-border);
+  overflow: hidden;
+}
+.rds-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rds-app-border);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--rds-app-ink);
+}
+.rds-setting-row:last-child { border-bottom: 0; }
+.rds-setting-sub {
+  font-size: 10px;
+  color: var(--rds-app-ink3);
+  margin-top: 1px;
+}
+
+/* Native iOS Toggle Switch */
+.rds-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(140, 148, 168, 0.34);
+  transition: background-color 0.2s ease;
+  flex-shrink: 0;
+}
+.rds-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
+  transition: transform 0.2s var(--rds-ease);
+}
+.rds-switch.is-on {
+  background: #34c759;
+}
+.rds-switch.is-on::after {
+  transform: translateX(16px);
+}
+
+.rds-prof-row {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rds-app-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rds-prof-row:last-child { border-bottom: 0; }
+.rds-prof-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--rds-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rds-app-ink);
+}
+.rds-prof-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--rds-app-pill);
+  overflow: hidden;
+}
+.rds-prof-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rds-blue);
+}
+
+/* Pair a Mac (QR) Modal Sheet */
+.rds-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  background: rgba(5, 7, 12, 0.68);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  animation: rds-fade-in 180ms ease both;
+}
+.rds-qr-sheet {
+  width: 100%;
+  max-width: 310px;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--rds-app-surface);
+  border: 1px solid var(--rds-app-border);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--rds-app-ink);
+}
+.rds-qr-box {
+  width: 148px;
+  height: 148px;
+  padding: 10px;
+  border-radius: 16px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==========================================================================
+   REMOTE MAC WORKSPACE (Unfolded 7.6" + 90° 3D Clamshell + Cover + Pro)
+   NO FAKE MINI-PHONE SIMULATOR ANYWHERE!
+   ========================================================================== */
+
+.rds-wallpaper-sequoia {
+  background:
+    radial-gradient(120% 70% at 22% 18%, rgba(255, 166, 118, 0.34), transparent 58%),
+    radial-gradient(100% 75% at 84% 24%, rgba(114, 134, 255, 0.34), transparent 60%),
+    linear-gradient(180deg, #27224b 0%, #3a3261 36%, #242646 72%, #131628 100%);
+}
+.rds-wallpaper-mountains {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.85;
+}
+.rds-wallpaper-mountains svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 
 .rds-remote-stage {
   position: relative;
@@ -1821,49 +2409,41 @@ button.rds-duo-widget-card:active {
   background: #0d1224;
   cursor: none;
 }
-.rds-remote-stage.is-touch-mode {
-  cursor: pointer;
-}
+.rds-remote-stage.is-touch-mode { cursor: pointer; }
 
 .rds-mac-canvas {
   position: absolute;
   inset: 0;
   transform-origin: 46% 48%;
-  transition: transform 0.28s var(--rds-ease);
+  transition: transform 0.25s var(--rds-ease);
   will-change: transform;
 }
 
-/* Real macOS Sequoia Menu Bar — Authentic & Zero-Collision */
 .rds-mac-menubar {
   position: relative;
   z-index: 30;
-  height: 24px;
-  padding: 0 16px;
+  height: 23px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(14, 17, 28, 0.54);
+  background: rgba(14, 17, 28, 0.56);
   backdrop-filter: blur(20px) saturate(170%);
   -webkit-backdrop-filter: blur(20px) saturate(170%);
   border-bottom: 0.5px solid rgba(255, 255, 255, 0.1);
-  font-size: 10.5px;
+  font-size: 10px;
   line-height: 1;
   color: rgba(255, 255, 255, 0.92);
+  flex-shrink: 0;
 }
-.rds-mac-menu-left {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
+.rds-mac-menu-left { display: flex; align-items: center; gap: 10px; }
 .rds-mac-menu-app { font-weight: 700; color: #fff; }
-.rds-mac-menu-item { color: rgba(255, 255, 255, 0.78); font-weight: 400; }
+.rds-mac-menu-item { color: rgba(255, 255, 255, 0.78); }
 .rds-mac-menu-right {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 10.5px;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.9);
+  gap: 8px;
+  font-size: 10px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -1872,32 +2452,21 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 18px;
+  height: 17px;
   padding: 0 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 0.5px solid rgba(255, 255, 255, 0.16);
-  font-size: 9.5px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  font-size: 9px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(230, 238, 255, 0.94);
-  cursor: pointer;
-  transition: background-color 0.15s var(--rds-ease);
+  color: #eaf0ff;
 }
-.rds-mac-menu-status-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-.rds-mac-menu-status-btn img {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  display: block;
-}
+.rds-mac-menu-status-btn img { width: 10px; height: 10px; border-radius: 2.5px; }
 
-/* Floating Back-to-Agents Pill (< Mac Studio) */
 .rds-back-pill {
   position: absolute;
-  top: 30px;
+  top: 29px;
   left: 10px;
   z-index: 42;
   display: inline-flex;
@@ -1910,66 +2479,49 @@ button.rds-duo-widget-card:active {
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.94);
-  background: rgba(34, 44, 70, 0.64);
+  color: #ffffff;
+  background: rgba(34, 44, 70, 0.72);
   backdrop-filter: blur(20px) saturate(170%);
   -webkit-backdrop-filter: blur(20px) saturate(170%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.3), 0 6px 16px rgba(0, 0, 0, 0.3);
-  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.22);
 }
-.rds-back-pill:hover {
-  background: rgba(54, 72, 112, 0.78);
-}
+.rds-back-pill:hover { background: rgba(54, 72, 112, 0.86); }
 
-/* Authentic Reflex Floating Meniscus Edge Rail on Mac Desktop Left Edge */
+/* Floating Reflex Meniscus Edge Rail on Mac Desktop Left Edge */
 .rds-meniscus-rail {
   position: absolute;
-  top: 66px;
+  top: 64px;
   left: 10px;
   z-index: 36;
-  width: 40px;
-  padding: 7px 5px;
-  border-radius: 20px;
+  width: 38px;
+  padding: 6px 4px;
+  border-radius: 19px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
-  background: rgba(22, 26, 38, 0.68);
+  gap: 6px;
+  background: rgba(22, 26, 38, 0.72);
   backdrop-filter: blur(22px) saturate(185%);
   -webkit-backdrop-filter: blur(22px) saturate(185%);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.3), 0 12px 28px rgba(0, 0, 0, 0.44);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.44);
 }
 .rds-meniscus-item {
   position: relative;
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: transform 0.15s var(--rds-ease), background-color 0.15s var(--rds-ease), border-color 0.15s var(--rds-ease);
-  cursor: pointer;
-}
-.rds-meniscus-item:hover {
-  transform: scale(1.06);
-  background: rgba(255, 255, 255, 0.16);
 }
 .rds-meniscus-item.is-active {
   background: rgba(92, 140, 255, 0.28);
   border-color: rgba(116, 165, 255, 0.72);
-  box-shadow: 0 0 12px rgba(92, 140, 255, 0.38);
 }
-.rds-meniscus-item img {
-  width: 17px;
-  height: 17px;
-  object-fit: contain;
-  display: block;
-  border-radius: 3px;
-}
+.rds-meniscus-item img { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; }
 .rds-meniscus-dot {
   position: absolute;
   top: -2px;
@@ -1979,115 +2531,110 @@ button.rds-duo-widget-card:active {
   border-radius: 50%;
   border: 1.5px solid #151926;
 }
-.rds-meniscus-dot.is-asking {
-  background: var(--rds-amber);
-  box-shadow: 0 0 8px rgba(255, 176, 33, 0.95);
-}
-.rds-meniscus-dot.is-working {
-  background: var(--rds-blue);
-  box-shadow: 0 0 7px rgba(92, 140, 255, 0.85);
-}
-.rds-meniscus-dot.is-done {
-  background: var(--rds-green);
-}
+.rds-meniscus-dot.is-asking { background: var(--rds-amber); }
+.rds-meniscus-dot.is-working { background: var(--rds-blue); }
+.rds-meniscus-dot.is-done { background: var(--rds-green); }
 
-/* Simulated macOS Windows + Authentic Reflex Popout Terminal Chrome */
+/* macOS Windows + Faithful Reflex Antigravity CLI Light Window */
 .rds-mac-win {
   position: absolute;
-  border-radius: 12px;
+  border-radius: 11px;
   overflow: hidden;
   background: rgba(18, 20, 29, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.54), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.54);
   display: flex;
   flex-direction: column;
-  transition: box-shadow 0.2s var(--rds-ease), transform 0.2s var(--rds-ease), border-color 0.2s var(--rds-ease), opacity 0.2s var(--rds-ease);
   cursor: pointer;
+  transition: transform 0.2s var(--rds-ease), border-color 0.2s var(--rds-ease);
 }
 .rds-mac-win.is-focused {
   z-index: 22;
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.7), inset 0 0.5px 0 rgba(255, 255, 255, 0.26);
-  opacity: 1;
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.68);
 }
-.rds-mac-win:not(.is-focused) {
-  z-index: 12;
-  opacity: 0.92;
-}
-.rds-mac-win.is-expose {
-  transform: scale(0.86) !important;
-}
+.rds-mac-win:not(.is-focused) { z-index: 12; opacity: 0.92; }
+.rds-mac-win.is-expose { transform: scale(0.86) !important; }
 
-/* Faithful Reflex Light-Frosted Meniscus Window (modeled directly on agy screenshot!) */
-.rds-mac-win.is-reflex-light {
-  background: rgba(235, 237, 243, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.82);
+.rds-mac-win.is-reflex-light,
+.rds-clam-rfx-win.is-reflex-light {
+  background: #eceef4;
+  border: 1px solid rgba(255, 255, 255, 0.85);
   color: #1c202a;
-  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
-.rds-mac-win.is-reflex-light .rds-mac-titlebar {
-  background: rgba(226, 229, 237, 0.96);
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+.rds-mac-win.is-reflex-light .rds-mac-titlebar,
+.rds-clam-rfx-win.is-reflex-light .rds-mac-titlebar {
+  background: #e2e5ee;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.09);
   color: #4b5563;
-  height: 28px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
 }
-.rds-mac-win.is-reflex-light .rds-mac-win-body {
-  background: rgba(235, 237, 243, 0.98);
+.rds-mac-win.is-reflex-light .rds-mac-win-body,
+.rds-clam-rfx-win.is-reflex-light .rds-mac-win-body {
+  background: #eceef4;
   color: #1c202a;
-  padding: 9px 13px 8px;
-  font-size: 9.6px;
+  padding: 8px 11px 7px;
+  font-size: 9.2px;
   line-height: 1.44;
 }
+
+.rds-mac-titlebar {
+  height: 25px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: rgba(28, 31, 44, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  color: rgba(237, 237, 239, 0.82);
+  flex-shrink: 0;
+}
+.rds-traffic { display: inline-flex; gap: 4.5px; flex-shrink: 0; }
+.rds-traffic i { width: 8.5px; height: 8.5px; border-radius: 50%; display: block; }
+.rds-traffic i:nth-child(1) { background: #ff5f57; }
+.rds-traffic i:nth-child(2) { background: #febc2e; }
+.rds-traffic i:nth-child(3) { background: #28c840; }
 
 .rds-rfx-tb-left {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   overflow: hidden;
 }
-.rds-rfx-tb-logo {
-  width: 13px;
-  height: 13px;
-  object-fit: contain;
-  display: block;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
+.rds-rfx-tb-logo { width: 12px; height: 12px; object-fit: contain; border-radius: 2.5px; flex-shrink: 0; }
 .rds-rfx-spinner {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  border: 1.75px solid rgba(59, 130, 246, 0.25);
+  border: 1.6px solid rgba(59, 130, 246, 0.26);
   border-top-color: #2563eb;
   flex-shrink: 0;
   animation: rds-spin 1.1s linear infinite;
 }
-@keyframes rds-spin {
-  to { transform: rotate(360deg); }
-}
 .rds-rfx-name {
   font-family: var(--rds-sans);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
   color: #2563eb;
   white-space: nowrap;
 }
-.rds-mac-win:not(.is-reflex-light) .rds-rfx-name {
-  color: #e8eefc;
-}
+.rds-mac-win:not(.is-reflex-light) .rds-rfx-name,
+.rds-clam-rfx-win:not(.is-reflex-light) .rds-rfx-name { color: #e8eefc; }
 .rds-rfx-profile {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 16px;
-  padding: 0 6px;
+  height: 15px;
+  padding: 0 5px;
   border-radius: 999px;
   font-family: var(--rds-sans);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 600;
   line-height: 1;
   background: rgba(59, 130, 246, 0.14);
@@ -2095,42 +2642,37 @@ button.rds-duo-widget-card:active {
   white-space: nowrap;
   flex-shrink: 0;
 }
-.rds-rfx-profile.is-claude {
-  background: rgba(217, 119, 87, 0.2);
-  color: #f3a283;
-}
-.rds-rfx-profile.is-codex {
-  background: rgba(129, 140, 248, 0.2);
-  color: #a5b4fc;
-}
+.rds-rfx-profile.is-claude { background: rgba(217, 119, 87, 0.22); color: #f3a283; }
+.rds-rfx-profile.is-codex { background: rgba(129, 140, 248, 0.22); color: #a5b4fc; }
 .rds-rfx-tb-meta {
   font-family: var(--rds-sans);
-  font-size: 9.5px;
-  font-weight: 500;
+  font-size: 9px;
   color: #5b6b88;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rds-mac-win:not(.is-reflex-light) .rds-rfx-tb-meta {
-  color: rgba(200, 212, 240, 0.58);
-}
 .rds-rfx-tb-right {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   color: #6b7280;
-  font-size: 10px;
   flex-shrink: 0;
 }
 
-/* Antigravity CLI Light Terminal Content Fidelity */
-.rds-agy-para {
-  color: #1f2430;
-  margin-bottom: 7px;
-  font-size: 9.4px;
-  line-height: 1.44;
+.rds-mac-win-body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 10px;
+  font-family: var(--rds-mono);
+  font-size: 9.8px;
+  line-height: 1.46;
+  color: #cdd8f6;
+  overflow: hidden;
 }
+
+/* Antigravity CLI Light Terminal Content Fidelity (Matches uploaded_media_1797923393736.png!) */
+.rds-agy-para { color: #1f2430; margin-bottom: 6px; font-size: 9px; line-height: 1.42; }
 .rds-agy-code {
   display: inline-block;
   padding: 0 3px;
@@ -2143,60 +2685,36 @@ button.rds-duo-widget-card:active {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 9px;
-  line-height: 1.45;
+  font-size: 8.6px;
+  line-height: 1.42;
   color: #272c38;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rds-agy-step .rds-dot-sm {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: inline-block;
-  transform: translateY(-0.5px);
-}
-.rds-agy-step .rds-dot-ring {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1.25px solid #6b7280;
-  flex-shrink: 0;
-  display: inline-block;
-}
+.rds-agy-step .rds-dot-sm { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.rds-agy-step .rds-dot-ring { width: 5.5px; height: 5.5px; border-radius: 50%; border: 1.2px solid #6b7280; flex-shrink: 0; display: inline-block; }
 .rds-agy-step .rds-dot-ring.is-amber { border-color: #d97706; }
 .rds-agy-act { color: #c26a0a; font-weight: 700; }
 
 .rds-agy-perm {
-  margin-top: 7px;
-  padding-top: 6px;
+  margin-top: 6px;
+  padding-top: 5px;
   border-top: 1px solid rgba(15, 23, 42, 0.1);
 }
-.rds-agy-perm-head {
-  font-size: 9.5px;
-  font-weight: 700;
-  color: #c26a0a;
-  margin-bottom: 4px;
-}
+.rds-agy-perm-head { font-size: 9px; font-weight: 700; color: #c26a0a; margin-bottom: 3px; }
 .rds-agy-perm-cmd {
   padding: 3px 6px;
-  margin: 3px 0 5px;
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.05);
+  margin: 2px 0 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.055);
   color: #111827;
-  font-size: 9px;
+  font-size: 8.6px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rds-agy-perm-q {
-  font-size: 9.4px;
-  font-weight: 700;
-  color: #1d4ed8;
-  margin-bottom: 3px;
-}
+.rds-agy-perm-q { font-size: 9px; font-weight: 700; color: #1d4ed8; margin-bottom: 2px; }
 .rds-agy-opt {
   display: block;
   width: 100%;
@@ -2204,111 +2722,42 @@ button.rds-duo-widget-card:active {
   padding: 2px 5px;
   border-radius: 4px;
   font-family: var(--rds-mono);
-  font-size: 9px;
-  line-height: 1.4;
+  font-size: 8.6px;
+  line-height: 1.38;
   color: #2563eb;
-  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color 0.14s var(--rds-ease);
 }
-.rds-agy-opt:hover {
-  background: rgba(37, 99, 235, 0.12);
-}
-.rds-agy-opt.is-primary {
-  font-weight: 700;
-  background: rgba(37, 99, 235, 0.09);
-}
+.rds-agy-opt:hover { background: rgba(37, 99, 235, 0.12); }
+.rds-agy-opt.is-primary { font-weight: 700; background: rgba(37, 99, 235, 0.09); }
 
 .rds-agy-footer {
-  height: 22px;
-  padding: 0 11px;
+  height: 20px;
+  padding: 0 9px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-top: 1px solid rgba(15, 23, 42, 0.07);
-  background: rgba(226, 229, 237, 0.72);
+  background: #e2e5ee;
   font-family: var(--rds-mono);
-  font-size: 8.4px;
+  font-size: 7.8px;
   color: #4b5563;
-}
-.rds-agy-footer-flag {
-  color: #d97706;
-  font-weight: 700;
-}
-.rds-agy-footer-flag.is-ok {
-  color: #15803d;
-}
-
-/* Diff line tints for Claude & Codex dark terminals */
-.rds-diff-del {
-  background: rgba(248, 113, 113, 0.14);
-  color: #fca5a5;
-  padding: 0 4px;
-  border-radius: 3px;
-}
-.rds-diff-add {
-  background: rgba(74, 222, 128, 0.14);
-  color: #86efac;
-  padding: 0 4px;
-  border-radius: 3px;
-}
-
-.rds-mac-titlebar {
-  height: 26px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  background: rgba(28, 31, 44, 0.96);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  font-family: var(--rds-mono);
-  font-size: 10.5px;
-  color: rgba(237, 237, 239, 0.78);
-}
-.rds-traffic {
-  display: inline-flex;
-  gap: 5px;
   flex-shrink: 0;
 }
-.rds-traffic i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  display: block;
-}
-.rds-traffic i:nth-child(1) { background: #ff5f57; }
-.rds-traffic i:nth-child(2) { background: #febc2e; }
-.rds-traffic i:nth-child(3) { background: #28c840; }
+.rds-agy-footer-flag { color: #d97706; font-weight: 700; }
+.rds-agy-footer-flag.is-ok { color: #15803d; }
 
-.rds-mac-win-body {
-  flex: 1;
-  min-height: 0;
-  padding: 9px 11px;
-  font-family: var(--rds-mono);
-  font-size: 10px;
-  line-height: 1.48;
-  color: #cdd8f6;
-  overflow: hidden;
-}
-
-/* Code Syntax Colors */
+.rds-diff-del { background: rgba(248, 113, 113, 0.14); color: #fca5a5; padding: 0 4px; border-radius: 3px; }
+.rds-diff-add { background: rgba(74, 222, 128, 0.14); color: #86efac; padding: 0 4px; border-radius: 3px; }
 .rds-kw { color: #bb9af7; }
 .rds-fn { color: #7aa2f7; }
 .rds-str { color: #9ece6a; }
 .rds-typ { color: #2ac3de; }
 .rds-num { color: #ff9e64; }
-.rds-com { color: rgba(169, 177, 214, 0.5); }
-.rds-ln {
-  display: inline-block;
-  width: 18px;
-  color: rgba(169, 177, 214, 0.34);
-  user-select: none;
-}
+.rds-com { color: rgba(169, 177, 214, 0.52); }
+.rds-ln { display: inline-block; width: 17px; color: rgba(169, 177, 214, 0.34); user-select: none; }
 
-/* Interactive macOS Arrow Pointer */
 .rds-mac-cursor {
   position: absolute;
   top: 0;
@@ -2317,11 +2766,121 @@ button.rds-duo-widget-card:active {
   height: 24px;
   pointer-events: none;
   z-index: 48;
-  will-change: transform;
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
 }
 
-/* Top Orange Mac Mic Live Banner */
+/* 90° Clamshell Split Top Workspace (VS Code + Authentic Reflex Terminal Popout!) */
+.rds-clam-top-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #141722;
+  position: relative;
+  overflow: hidden;
+}
+.rds-clam-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 8px;
+  padding: 7px 8px 8px;
+}
+.rds-clam-editor {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #171a26;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+}
+.rds-clam-editor.is-focused,
+.rds-clam-rfx-win.is-focused {
+  border-color: rgba(92, 140, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(92, 140, 255, 0.32), 0 14px 32px rgba(0, 0, 0, 0.52);
+}
+.rds-clam-tabs {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  background: #12151f;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 9.8px;
+  flex-shrink: 0;
+}
+.rds-clam-tab-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #dbe4ff;
+  font-family: var(--rds-mono);
+  font-weight: 600;
+  line-height: 1;
+}
+.rds-clam-crumb {
+  padding: 3px 10px 2px;
+  font-family: var(--rds-mono);
+  font-size: 9px;
+  color: rgba(203, 213, 240, 0.52);
+}
+.rds-clam-code {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 10px 6px;
+  font-family: var(--rds-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: #dce5ff;
+  overflow: hidden;
+}
+.rds-clam-status {
+  height: 20px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #12151f;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: var(--rds-mono);
+  font-size: 8.8px;
+  color: rgba(200, 212, 240, 0.62);
+  flex-shrink: 0;
+}
+.rds-clam-rfx-win {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(18, 20, 29, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.46);
+  cursor: pointer;
+}
+
+.rds-clam-bottom-shell {
+  width: 100%;
+  height: 100%;
+  padding: 7px 8px 10px;
+  background:
+    radial-gradient(110% 80% at 50% 0%, rgba(44, 52, 74, 0.36), transparent 65%),
+    linear-gradient(180deg, #161822 0%, #10121a 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ==========================================================================
+   Flat 38px 3-Capsule Liquid Glass Bottom Hotbar + Zoom Bar + Mic Banner
+   ========================================================================== */
+
 .rds-mic-banner {
   position: absolute;
   top: 28px;
@@ -2332,41 +2891,35 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 32px;
+  height: 30px;
   padding: 0 7px 0 11px;
   border-radius: 999px;
-  background: rgba(34, 22, 14, 0.82);
+  background: rgba(34, 22, 14, 0.86);
   backdrop-filter: blur(22px) saturate(180%);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   border: 1px solid rgba(255, 138, 43, 0.65);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 20px rgba(255, 138, 43, 0.25);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
   color: #ffe3cc;
   white-space: nowrap;
-  animation: rds-drop-in 200ms var(--rds-ease) both;
-  cursor: default;
 }
 .rds-mic-banner-off {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  padding: 0 9px;
+  height: 20px;
+  padding: 0 8px;
   border-radius: 999px;
-  background: rgba(255, 138, 43, 0.24);
-  border: 1px solid rgba(255, 138, 43, 0.45);
+  background: rgba(255, 138, 43, 0.28);
+  border: 1px solid rgba(255, 138, 43, 0.48);
   color: #fff;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
 }
-.rds-mic-banner-off:hover {
-  background: rgba(255, 138, 43, 0.42);
-}
 
-/* Live Audio Waveform Bars */
 .rds-wave {
   display: inline-flex;
   align-items: center;
@@ -2385,15 +2938,10 @@ button.rds-duo-widget-card:active {
 .rds-wave i:nth-child(3) { height: 8px; animation-delay: 280ms; }
 .rds-wave i:nth-child(4) { height: 13px; animation-delay: 90ms; }
 .rds-wave i:nth-child(5) { height: 6px; animation-delay: 210ms; }
-@keyframes rds-wave-bar {
-  0% { transform: scaleY(0.38); }
-  100% { transform: scaleY(1); }
-}
 
-/* Floating Camera-Style 2.5x Zoom Scrubber Bar */
 .rds-zoom-bar {
   position: absolute;
-  bottom: 62px;
+  bottom: 60px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 46;
@@ -2403,13 +2951,11 @@ button.rds-duo-widget-card:active {
   height: 36px;
   padding: 0 7px 0 13px;
   border-radius: 999px;
-  background: rgba(22, 25, 34, 0.76);
+  background: rgba(22, 25, 34, 0.8);
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 12px 30px rgba(0, 0, 0, 0.45);
-  animation: rds-pop-in 180ms var(--rds-ease) both;
-  cursor: default;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
 .rds-zoom-val {
   font-family: var(--rds-round);
@@ -2421,7 +2967,7 @@ button.rds-duo-widget-card:active {
 }
 .rds-zoom-track {
   position: relative;
-  width: 174px;
+  width: 170px;
   height: 24px;
   display: flex;
   align-items: center;
@@ -2429,17 +2975,8 @@ button.rds-duo-widget-card:active {
   cursor: ew-resize;
   padding: 0 4px;
 }
-.rds-zoom-tick {
-  width: 1.5px;
-  height: 8px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.34);
-  pointer-events: none;
-}
-.rds-zoom-tick.is-major {
-  height: 13px;
-  background: rgba(255, 255, 255, 0.66);
-}
+.rds-zoom-tick { width: 1.5px; height: 8px; border-radius: 1px; background: rgba(255, 255, 255, 0.34); pointer-events: none; }
+.rds-zoom-tick.is-major { height: 13px; background: rgba(255, 255, 255, 0.68); }
 .rds-zoom-thumb {
   position: absolute;
   top: 50%;
@@ -2458,21 +2995,14 @@ button.rds-duo-widget-card:active {
   height: 24px;
   padding: 0 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
   color: #fff;
   white-space: nowrap;
 }
-.rds-fit-btn:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-/* ==========================================================================
-   Ultra-Slim Flat 38px 3-Capsule Liquid Glass Bottom Hotbar (Exact Nimvo)
-   ========================================================================== */
 
 .rds-hotbar-wrap {
   position: absolute;
@@ -2483,11 +3013,11 @@ button.rds-duo-widget-card:active {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 9px;
-  padding: 0 16px;
+  gap: 8px;
+  padding: 0 14px;
   pointer-events: none;
-  cursor: default;
 }
+.rds-hotbar-wrap.is-left-handed { flex-direction: row-reverse; }
 
 .rds-capsule {
   pointer-events: auto;
@@ -2495,35 +3025,19 @@ button.rds-duo-widget-card:active {
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
-  background: rgba(24, 27, 36, 0.62);
+  background: rgba(24, 27, 36, 0.68);
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow:
-    inset 0 0.6px 0 rgba(255, 255, 255, 0.28),
-    0 10px 28px rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 0.6px 0 rgba(255, 255, 255, 0.28), 0 10px 28px rgba(0, 0, 0, 0.42);
 }
+.rds-cap-1 { padding: 0 6px; gap: 3px; }
+.rds-cap-2 { padding: 0 7px; gap: 2px; }
+.rds-cap-3-stack { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.rds-cap-grabber { width: 24px; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.28); }
+.rds-cap-3 { padding: 0 6px; gap: 3px; }
 
-.rds-cap-1 { padding: 0 7px; gap: 3px; }
-.rds-cap-2 { padding: 0 8px; gap: 2px; }
-.rds-cap-3-stack {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-.rds-cap-grabber {
-  width: 26px;
-  height: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.28);
-}
-.rds-cap-3 { padding: 0 7px; gap: 3px; }
-
-/* Flat Nimvo Icon Buttons — ZERO nested ovals inside Capsule 2! */
 .rds-hb-btn {
-  position: relative;
   min-width: 28px;
   height: 28px;
   padding: 0 5px;
@@ -2531,37 +3045,19 @@ button.rds-duo-widget-card:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 11px;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 10.5px;
   font-weight: 600;
-  transition: background-color 0.15s var(--rds-ease), color 0.15s var(--rds-ease), transform 0.12s var(--rds-ease);
+  line-height: 1;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
-.rds-hb-btn:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
-}
-.rds-hb-btn:active {
-  transform: scale(0.92);
-}
-.rds-hb-btn.is-blue {
-  background: var(--rds-led);
-  color: #fff;
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.65);
-}
-.rds-hb-btn.is-blue-tint {
-  color: #7ca8ff;
-}
-.rds-hb-btn.is-orange {
-  background: var(--rds-orange);
-  color: #140b03;
-  box-shadow: 0 0 16px rgba(255, 138, 43, 0.8);
-}
-.rds-hb-btn.is-lit {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
-}
+.rds-hb-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+.rds-hb-btn:active { transform: scale(0.92); }
+.rds-hb-btn.is-blue { background: var(--rds-led); color: #fff; box-shadow: 0 0 14px rgba(59, 130, 246, 0.65); }
+.rds-hb-btn.is-blue-tint { color: #7ca8ff; }
+.rds-hb-btn.is-orange { background: var(--rds-orange); color: #140b03; box-shadow: 0 0 16px rgba(255, 138, 43, 0.8); }
+.rds-hb-btn.is-lit { background: rgba(255, 255, 255, 0.22); color: #fff; }
 
-/* Compact Amber Meniscus Agent Bead inside Capsule 1 */
 .rds-agent-bead-btn {
   display: inline-flex;
   align-items: center;
@@ -2570,471 +3066,79 @@ button.rds-duo-widget-card:active {
   height: 24px;
   padding: 0 7px 0 5px;
   border-radius: 999px;
-  background: rgba(255, 176, 33, 0.18);
-  border: 1px solid rgba(255, 176, 33, 0.45);
-  font-size: 11px;
+  background: rgba(255, 176, 33, 0.2);
+  border: 1px solid rgba(255, 176, 33, 0.48);
+  font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
   color: #ffd073;
   font-variant-numeric: tabular-nums;
 }
 .rds-agent-bead-btn.is-clear {
-  background: rgba(92, 140, 255, 0.18);
-  border-color: rgba(92, 140, 255, 0.42);
+  background: rgba(92, 140, 255, 0.2);
+  border-color: rgba(92, 140, 255, 0.44);
   color: #b7ceff;
 }
 
-/* Floating Peek Popover over Remote Mac */
 .rds-remote-peek-pop {
   position: absolute;
-  bottom: 62px;
-  left: 22px;
+  bottom: 60px;
+  left: 18px;
   z-index: 54;
-  width: 288px;
-  cursor: default;
+  width: 282px;
 }
-
-/* Spotlight Popover on Remote Mac */
-.rds-spotlight-pop {
-  position: absolute;
-  top: 76px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 54;
-  width: 340px;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: rgba(26, 28, 38, 0.86);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  color: #fff;
-  animation: rds-pop-in 160ms var(--rds-ease) both;
-}
-
-/* Translucent 6-Row Overlay KeyDeck over Remote Mac */
 .rds-remote-kbd-overlay {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 14px;
+  right: 14px;
   bottom: 58px;
-  z-index: 44;
-  animation: rds-sheet-up 220ms var(--rds-ease) both;
-  cursor: default;
+  height: 256px;
+  z-index: 53;
 }
-
-/* ==========================================================================
-   SCENE 4 — 90° Clamshell Mini-MacBook Mode (Exact uploaded_media_0 + 06)
-   ========================================================================== */
-
-.rds-clamshell {
-  position: relative;
-  width: 100%;
-  height: 100%;
+.rds-telemetry-pop {
+  position: absolute;
+  top: 28px;
+  right: 14px;
+  z-index: 54;
+  width: 214px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: rgba(18, 21, 32, 0.9);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
-  background: #06070a;
-  perspective: 1350px;
-}
-
-.rds-clam-top {
-  position: relative;
-  height: 304px;
-  flex-shrink: 0;
-  overflow: hidden;
-  border-radius: 20px 20px 4px 4px;
-  background: #141722;
-  transform: rotateX(-2.4deg);
-  transform-origin: bottom center;
-  display: flex;
-  flex-direction: column;
-}
-
-.rds-clam-top-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  width: 100%;
-}
-
-.rds-clam-editor {
-  width: 65%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #1a1d29;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-}
-.rds-clam-tabs {
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  background: #151721;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  gap: 5px;
   font-size: 10.5px;
 }
-.rds-clam-tab-active {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.075);
-  color: #dbe4ff;
-  font-family: var(--rds-mono);
-  font-weight: 600;
-  line-height: 1;
-}
-.rds-clam-crumb {
-  padding: 4px 12px 2px;
-  font-family: var(--rds-mono);
-  font-size: 9.8px;
-  color: rgba(203, 213, 240, 0.56);
-}
-.rds-clam-code {
-  flex: 1;
-  padding: 3px 12px 8px;
-  font-family: var(--rds-mono);
-  font-size: 11px;
-  line-height: 1.54;
-  color: #dce5ff;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 86%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 0%, #000 86%, transparent 100%);
-}
-.rds-clam-status {
-  height: 21px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #141721;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  font-family: var(--rds-mono);
-  font-size: 9.5px;
-  color: rgba(200, 212, 240, 0.62);
-}
+.rds-telemetry-row { display: flex; justify-content: space-between; gap: 8px; }
+.rds-telemetry-k { color: rgba(237, 237, 239, 0.56); }
+.rds-telemetry-v { color: #fff; font-family: var(--rds-mono); font-weight: 600; }
+.rds-telemetry-v.is-green { color: var(--rds-green); }
 
-/* Faithful macOS Xcode Simulator Window inside right 35% of Clamshell Top */
-.rds-clam-sim {
-  position: relative;
-  flex: 1;
-  height: 100%;
-  background:
-    radial-gradient(90% 80% at 75% 20%, rgba(92, 136, 240, 0.16), transparent 65%),
-    linear-gradient(165deg, #212536 0%, #151825 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 8px;
-}
-
-.rds-xcode-win {
-  width: 204px;
-  height: 270px;
-  border-radius: 10px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: rgba(22, 25, 34, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.56), inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
-}
-
-.rds-xcode-bar {
-  height: 20px;
-  flex-shrink: 0;
-  padding: 0 7px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  background: rgba(34, 37, 50, 0.96);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-.rds-xcode-traffic {
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  flex-shrink: 0;
-}
-.rds-xcode-traffic i {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-  display: block;
-}
-.rds-xcode-traffic i:nth-child(1) { background: #ff5f57; }
-.rds-xcode-traffic i:nth-child(2) { background: #febc2e; }
-.rds-xcode-traffic i:nth-child(3) { background: #28c840; }
-
-.rds-xcode-title {
-  font-family: var(--rds-sans);
-  font-size: 7.8px;
-  font-weight: 600;
-  line-height: 1;
-  color: rgba(237, 237, 239, 0.84);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rds-xcode-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: rgba(237, 237, 239, 0.55);
-  flex-shrink: 0;
-}
-
-.rds-xcode-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-  background: radial-gradient(circle at 50% 42%, rgba(44, 52, 76, 0.34), rgba(16, 18, 26, 0.92));
-}
-
-/* Genuinely Slim Titanium iPhone 18 Pro Frame (112x234 -> 2.09:1 exact 9:19.5 ratio!) */
-.rds-mini-sim-phone {
-  position: relative;
-  width: 112px;
-  height: 234px;
-  border-radius: 21px;
-  padding: 3px;
-  background: linear-gradient(155deg, #546078 0%, #262c3b 35%, #171b25 65%, #414c63 100%);
-  box-shadow:
-    0 10px 26px rgba(0, 0, 0, 0.6),
-    inset 0 0.6px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -0.6px 0 rgba(0, 0, 0, 0.6);
-  display: flex;
-}
-.rds-mini-sim-phone::before {
-  content: "";
+.rds-spotlight-pop {
   position: absolute;
-  right: -2px;
-  top: 52px;
-  width: 2px;
-  height: 22px;
-  border-radius: 0 2px 2px 0;
-  background: #485269;
-}
-.rds-mini-sim-phone::after {
-  content: "";
-  position: absolute;
-  left: -2px;
-  top: 44px;
-  width: 2px;
-  height: 16px;
-  border-radius: 2px 0 0 2px;
-  background: #485269;
-  box-shadow: 0 22px 0 #485269;
-}
-
-.rds-mini-sim-screen {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 18px;
-  background:
-    radial-gradient(110% 55% at 50% 0%, rgba(92, 140, 255, 0.18), transparent 65%),
-    #090b12;
-  border: 1px solid #040507;
-  display: flex;
-  flex-direction: column;
-  padding: 5px 6px 5px;
-  overflow: hidden;
-  text-align: left;
-}
-.rds-mini-sim-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 10px;
-  padding: 0 2px;
-  font-size: 6.2px;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.88);
-  font-variant-numeric: tabular-nums;
-  position: relative;
-}
-.rds-mini-sim-notch {
-  position: absolute;
-  top: 1px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
-  width: 28px;
-  height: 7.5px;
-  border-radius: 999px;
-  background: #020305;
-}
-.rds-mini-sim-hdr {
+  z-index: 54;
+  width: 330px;
+  padding: 10px 14px;
+  border-radius: 15px;
+  background: rgba(26, 28, 38, 0.9);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-top: 7px;
-  padding: 0 2px;
-}
-.rds-mini-sim-brand {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  gap: 8px;
+  font-size: 11.5px;
   color: #fff;
-  line-height: 1;
-}
-.rds-mini-sim-live {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--rds-green);
-  box-shadow: 0 0 5px rgba(64, 209, 135, 0.8);
-}
-.rds-mini-sim-card {
-  margin-top: 6px;
-  padding: 7px 6px;
-  border-radius: 9px;
-  background: linear-gradient(155deg, rgba(92, 140, 255, 0.2), rgba(20, 24, 38, 0.92));
-  border: 0.75px solid rgba(92, 140, 255, 0.42);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
-}
-.rds-mini-sim-kicker {
-  font-size: 5.8px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #93b4ff;
-  line-height: 1;
-}
-.rds-mini-sim-title {
-  margin-top: 3px;
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 1.15;
-  color: #ffffff;
-  letter-spacing: -0.02em;
-  word-break: break-word;
-  max-width: 100%;
-}
-.rds-mini-sim-sub {
-  font-size: 6.4px;
-  color: rgba(210, 222, 250, 0.64);
-  margin-top: 2px;
-}
-.rds-mini-sim-list {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.rds-mini-sim-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 5px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 0.5px solid rgba(255, 255, 255, 0.08);
-  font-family: var(--rds-mono);
-  font-size: 6.4px;
-  color: rgba(235, 240, 255, 0.86);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rds-mini-sim-row i {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: block;
-}
-.rds-mini-sim-dock {
-  margin-top: auto;
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-  border: 0.5px solid rgba(255, 255, 255, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 0 8px;
-}
-.rds-mini-sim-dock i {
-  width: 5px;
-  height: 5px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.42);
-  display: block;
-}
-.rds-mini-sim-dock i:first-child {
-  background: var(--rds-blue);
-}
-.rds-mini-sim-home {
-  width: 34px;
-  height: 2px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.34);
-  margin: 4px auto 0;
-}
-
-/* Physical 14px Dark Metallic Hinge Crease */
-.rds-clam-hinge {
-  position: relative;
-  height: 14px;
-  flex-shrink: 0;
-  background: linear-gradient(
-    180deg,
-    #030406 0%,
-    #141822 28%,
-    #07090d 55%,
-    #1b202d 82%,
-    #050609 100%
-  );
-  border-top: 0.5px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 0.5px solid rgba(255, 255, 255, 0.12);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 22px;
-  z-index: 20;
-}
-.rds-clam-hinge::before,
-.rds-clam-hinge::after {
-  content: "";
-  width: 52px;
-  height: 5px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #323a4c, #12151e);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
-}
-
-.rds-clam-bottom {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 6px 8px 14px;
-  background:
-    radial-gradient(110% 80% at 50% 0%, rgba(44, 52, 74, 0.34), transparent 65%),
-    linear-gradient(180deg, #161822 0%, #10121a 100%);
-  border-radius: 4px 4px 20px 20px;
-  transform: rotateX(3.2deg);
-  transform-origin: top center;
 }
 
 /* ==========================================================================
-   Etched-Glass Reflex KeyDeck (6-Row Clamshell & 5-Row Compact Portrait)
-   Flush 2px hairline grid, muted modifiers 50%, secondary 35%, primary 88%
+   Etched-Glass Reflex KeyDeck (6-Row Clamshell/Overlay & 5-Row Portrait)
    ========================================================================== */
 
 .rds-deck-shell {
@@ -3042,27 +3146,24 @@ button.rds-duo-widget-card:active {
   height: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 6px 7px 7px;
-  background: rgba(25, 28, 36, 0.86);
-  backdrop-filter: blur(28px) saturate(165%);
-  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  background: rgba(25, 28, 36, 0.9);
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 0.75px 0 rgba(255, 255, 255, 0.22),
-    0 -6px 24px rgba(0, 0, 0, 0.38);
+  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.22);
 }
 
 .rds-deck-strip {
-  height: 36px;
+  height: 34px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 3px 6px;
+  padding: 0 3px 5px;
 }
-
 .rds-deck-strip-left,
 .rds-deck-strip-right {
   display: inline-flex;
@@ -3079,7 +3180,7 @@ button.rds-duo-widget-card:active {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.84);
+  color: rgba(255, 255, 255, 0.86);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3088,53 +3189,40 @@ button.rds-duo-widget-card:active {
 
 .rds-pinned-app {
   position: relative;
-  width: 26px;
   height: 26px;
+  padding: 0 8px;
   border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: rgba(235, 240, 255, 0.8);
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: transform 0.14s var(--rds-ease), background-color 0.16s var(--rds-ease);
 }
-.rds-pinned-app:hover { transform: translateY(-1px); }
+.rds-pinned-app img { width: 13px; height: 13px; object-fit: contain; border-radius: 2.5px; }
 .rds-pinned-app.is-active {
   background: rgba(59, 130, 246, 0.28);
   border-color: rgba(92, 140, 255, 0.65);
-}
-.rds-pinned-app.is-active::after {
-  content: "";
-  position: absolute;
-  bottom: -4px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--rds-blue);
+  color: #ffffff;
 }
 
-.rds-strip-grabber {
-  width: 30px;
-  height: 3.5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-}
+.rds-strip-grabber { width: 28px; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); }
 
 .rds-strip-mic {
-  width: 29px;
-  height: 29px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: #ffffff;
   color: #111318;
-  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.28);
-  transition: transform 0.14s var(--rds-ease), background-color 0.16s var(--rds-ease);
+  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.26);
 }
-.rds-strip-mic:active { transform: scale(0.92); }
 .rds-strip-mic.is-orange {
   background: var(--rds-orange);
   color: #140b03;
@@ -3142,7 +3230,7 @@ button.rds-duo-widget-card:active {
 }
 
 .rds-strip-icon-btn {
-  width: 28px;
+  width: 27px;
   height: 26px;
   border-radius: 8px;
   display: inline-flex;
@@ -3150,15 +3238,11 @@ button.rds-duo-widget-card:active {
   justify-content: center;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  color: rgba(255, 255, 255, 0.8);
-}
-.rds-strip-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  color: #fff;
+  color: rgba(255, 255, 255, 0.82);
 }
 .rds-strip-icon-btn.is-active {
-  background: rgba(92, 140, 255, 0.26);
-  border-color: rgba(92, 140, 255, 0.55);
+  background: rgba(92, 140, 255, 0.28);
+  border-color: rgba(92, 140, 255, 0.56);
   color: #fff;
 }
 
@@ -3173,60 +3257,13 @@ button.rds-duo-widget-card:active {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.92);
-  background: rgba(92, 140, 255, 0.2);
-  border: 1px solid rgba(92, 140, 255, 0.48);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24);
-  transition: background-color 0.16s var(--rds-ease), transform 0.12s var(--rds-ease);
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(92, 140, 255, 0.22);
+  border: 1px solid rgba(92, 140, 255, 0.5);
   white-space: nowrap;
 }
-.rds-deck-mode-pill span,
-.rds-lang-pill span {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-}
-.rds-deck-mode-pill:hover {
-  background: rgba(92, 140, 255, 0.34);
-  color: #fff;
-}
-.rds-deck-mode-pill:active {
-  transform: scale(0.95);
-}
+.rds-deck-mode-pill:hover { background: rgba(92, 140, 255, 0.36); color: #fff; }
 
-/* Exact CSS Grid 1fr auto 1fr Horizontal Centering for Clamshell Trackpad Dock */
-.rds-clam-pad-dock {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 0 2px;
-  flex-shrink: 0;
-}
-.rds-clam-pad-dock > :first-child {
-  justify-self: start;
-}
-.rds-clam-pad-dock > .rds-big-mic {
-  justify-self: center;
-}
-.rds-clam-pad-dock > :last-child {
-  justify-self: end;
-}
-.rds-clam-pad-dock .rds-cover-cap {
-  height: 34px;
-  padding: 0 8px;
-}
-.rds-clam-pad-dock .rds-big-mic {
-  width: 38px;
-  height: 38px;
-}
-
-.rds-clam-code-scroll {
-  will-change: transform;
-  transition: transform 80ms ease-out;
-}
-
-/* Recessed Double-Bordered Keywell (Exact Nimvo Etched Glass) */
 .rds-keywell {
   flex: 1;
   min-height: 0;
@@ -3234,32 +3271,21 @@ button.rds-duo-widget-card:active {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border-radius: 14px;
-  background: rgba(11, 13, 18, 0.52);
+  border-radius: 13px;
+  background: rgba(11, 13, 18, 0.54);
   border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
-    inset 0 2px 5px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45), inset 0 2px 5px rgba(0, 0, 0, 0.35);
 }
+.rds-key-row { display: flex; gap: 2px; flex: 1; min-height: 0; }
+.rds-key-row.is-fn-row { flex: 0.72; }
 
-.rds-key-row {
-  display: flex;
-  gap: 2px;
-  flex: 1;
-  min-height: 0;
-}
-.rds-key-row.is-fn-row {
-  flex: 0.72;
-}
-
-/* Etched-Glass Keycap */
 .rds-key {
   position: relative;
   flex: var(--u, 1);
   min-width: 0;
   height: 100%;
   border-radius: 6px;
-  background: rgba(58, 62, 76, 0.46);
+  background: rgba(58, 62, 76, 0.48);
   border: 0.75px solid rgba(255, 255, 255, 0.085);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.11);
   display: flex;
@@ -3267,145 +3293,108 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   font-family: var(--rds-round);
-  color: rgba(244, 246, 250, 0.88);
-  transition: background-color 95ms ease-out, box-shadow 110ms ease-out, transform 60ms ease-out, color 95ms ease-out;
+  color: rgba(244, 246, 250, 0.9);
+  transition: background-color 90ms ease-out, box-shadow 110ms ease-out, transform 60ms ease-out;
   overflow: hidden;
   padding: 1px;
 }
-
-.rds-key.is-mod {
-  background: rgba(42, 46, 58, 0.52);
-  color: rgba(244, 246, 250, 0.52);
-}
-
-.rds-key.is-fn {
-  border-radius: 5px;
-  background: rgba(44, 48, 60, 0.48);
-  color: rgba(244, 246, 250, 0.72);
-}
-
-.rds-key:hover {
-  background: rgba(74, 80, 98, 0.62);
-}
-
-/* Electric-Blue #3B82F6 Backlit LED Press Bloom */
+.rds-key.is-mod { background: rgba(42, 46, 58, 0.54); color: rgba(244, 246, 250, 0.54); }
+.rds-key.is-fn { border-radius: 5px; background: rgba(44, 48, 60, 0.5); color: rgba(244, 246, 250, 0.74); }
+.rds-key:hover { background: rgba(74, 80, 98, 0.64); }
 .rds-key.is-pressed,
 .rds-key:active {
   background: var(--rds-led) !important;
   color: #ffffff !important;
-  border-color: rgba(180, 212, 255, 0.78) !important;
-  box-shadow:
-    0 0 18px rgba(59, 130, 246, 0.76),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+  border-color: rgba(180, 212, 255, 0.8) !important;
+  box-shadow: 0 0 18px rgba(59, 130, 246, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
   transform: scale(0.955);
   z-index: 4;
 }
-.rds-key.is-pressed .rds-k-sub,
-.rds-key.is-pressed .rds-k-word {
-  color: rgba(255, 255, 255, 0.92) !important;
-}
+.rds-key.is-latched { background: rgba(59, 130, 246, 0.68) !important; color: #fff !important; }
+.rds-key.is-locked { background: var(--rds-led) !important; color: #fff !important; box-shadow: inset 0 -2.5px 0 #fff; }
 
-/* Latched / Locked Modifier */
-.rds-key.is-latched {
-  background: rgba(59, 130, 246, 0.66) !important;
-  color: #fff !important;
-  border-color: rgba(147, 197, 253, 0.65);
-}
-.rds-key.is-locked {
-  background: var(--rds-led) !important;
-  color: #fff !important;
-  box-shadow: inset 0 -2.5px 0 #fff, 0 0 14px rgba(59, 130, 246, 0.6);
-}
+.rds-k-alpha { font-size: 13px; font-weight: 500; line-height: 1; }
+.rds-k-pri { font-size: 11px; font-weight: 600; line-height: 1.05; color: rgba(244, 246, 250, 0.88); }
+.rds-k-sub { font-size: 8px; font-weight: 500; line-height: 1; color: rgba(244, 246, 250, 0.36); margin-top: 2px; }
+.rds-keywell.is-shifted .rds-k-pri { color: rgba(244, 246, 250, 0.38); }
+.rds-keywell.is-shifted .rds-k-sub { color: rgba(244, 246, 250, 0.94); font-weight: 700; }
+.rds-k-word { font-size: 9px; font-weight: 500; color: rgba(244, 246, 250, 0.54); white-space: nowrap; }
+.rds-k-sym { font-size: 11.5px; font-weight: 500; color: rgba(244, 246, 250, 0.6); }
 
-.rds-k-alpha {
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1;
+.rds-arrow-cluster { flex: 3.05; display: flex; gap: 2px; height: 100%; min-width: 0; }
+.rds-arrow-side { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
+.rds-arrow-mid { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rds-arrow-half { height: calc(50% - 1px); border-radius: 4.5px; font-size: 9px; }
+
+/* Live Dictation Glass Pill + Commit Capsule */
+.rds-dictation-area { padding: 6px 8px 4px; flex-shrink: 0; background: #0d0f17; }
+.rds-dict-pill {
+  height: 36px;
+  padding: 0 7px 0 11px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(34, 42, 54, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
-.rds-k-pri {
+.rds-dict-text {
+  flex: 1;
+  min-width: 0;
   font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.05;
-  color: rgba(244, 246, 250, 0.88);
-}
-.rds-k-sub {
-  font-size: 8.5px;
-  font-weight: 500;
-  line-height: 1;
-  color: rgba(244, 246, 250, 0.35);
-  margin-top: 2px;
-}
-.rds-keywell.is-shifted .rds-k-pri {
-  color: rgba(244, 246, 250, 0.38);
-}
-.rds-keywell.is-shifted .rds-k-sub {
-  color: rgba(244, 246, 250, 0.94);
-  font-weight: 700;
-}
-.rds-k-word {
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: rgba(244, 246, 250, 0.52);
+  color: rgba(255, 255, 255, 0.94);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
 }
-.rds-k-sym {
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(244, 246, 250, 0.58);
-}
-
-/* Half-Height Inverted-T Arrow Cluster */
-.rds-arrow-cluster {
-  flex: 3.05;
-  display: flex;
-  gap: 2px;
-  height: 100%;
-  min-width: 0;
-}
-.rds-arrow-side {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-width: 0;
-}
-.rds-arrow-mid {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.rds-arrow-half {
-  height: calc(50% - 1px);
-  border-radius: 4.5px;
-  font-size: 9px;
-}
-
-/* Portrait Compact 5-Row Sizing Tweaks */
-.rds-keywell.is-portrait {
-  gap: 2.5px;
-  padding: 4px;
-}
-.rds-keywell.is-portrait .rds-key-row {
-  gap: 2.5px;
-}
-.rds-keywell.is-portrait .rds-k-alpha {
-  font-size: 15.5px;
-}
-.rds-keywell.is-portrait .rds-k-pri {
-  font-size: 12.5px;
-}
-.rds-keywell.is-portrait .rds-k-sub {
-  font-size: 8.5px;
-}
-.rds-keywell.is-portrait .rds-k-word {
+.rds-dict-lang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
   font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  flex-shrink: 0;
+}
+.rds-commit-capsule {
+  height: 30px;
+  padding: 0 3px 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(36, 40, 52, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.rds-commit-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.88);
+}
+.rds-commit-check {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #111318;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* ==========================================================================
-   SCENE 5 — Folded Cover Trackpad + Machined Right-Edge Vertical Scroll Wheel
+   Trackpad + Machined Right-Edge Scroll Wheel + 0.000px Centered Mic Dock
    ========================================================================== */
 
 .rds-cover-pad-view {
@@ -3415,15 +3404,13 @@ button.rds-duo-widget-card:active {
   flex-direction: column;
   background: #0a0c12;
 }
-
 .rds-cover-mac-top {
   position: relative;
-  height: 256px;
+  height: 232px;
   flex-shrink: 0;
   overflow: hidden;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
-
 .rds-cover-code-scroll {
   position: absolute;
   inset: 22px 10px 8px 10px;
@@ -3435,64 +3422,57 @@ button.rds-duo-widget-card:active {
   flex-direction: column;
 }
 .rds-cover-code-inner {
-  padding: 8px 10px;
+  padding: 7px 9px;
   font-family: var(--rds-mono);
-  font-size: 10.2px;
-  line-height: 1.54;
+  font-size: 9.8px;
+  line-height: 1.5;
   color: #cdd8f6;
-  will-change: transform;
   transition: transform 80ms ease-out;
 }
-
 .rds-cover-pad-bottom {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 10px 10px 20px;
-  gap: 10px;
+  padding: 9px 10px 18px;
+  gap: 9px;
   background: linear-gradient(180deg, #131620 0%, #0c0e14 100%);
 }
-
 .rds-pad-row {
   flex: 1;
   min-height: 0;
   display: flex;
   gap: 8px;
 }
+.rds-pad-row.is-left-handed { flex-direction: row-reverse; }
 
 .rds-trackpad {
   position: relative;
   flex: 1;
-  border-radius: 18px;
-  background: rgba(34, 37, 48, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: rgba(34, 37, 48, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.36);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   touch-action: none;
   cursor: crosshair;
-  transition: border-color 0.2s var(--rds-ease), box-shadow 0.2s var(--rds-ease);
 }
 .rds-trackpad.is-drag-lock {
-  border-color: rgba(92, 160, 255, 0.82);
-  box-shadow:
-    inset 0 0 22px rgba(59, 130, 246, 0.24),
-    0 0 18px rgba(59, 130, 246, 0.35);
+  border-color: rgba(92, 160, 255, 0.85);
+  box-shadow: inset 0 0 22px rgba(59, 130, 246, 0.26), 0 0 18px rgba(59, 130, 246, 0.34);
 }
-
 .rds-pad-hint {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(255, 255, 255, 0.38);
   text-align: center;
   line-height: 1.45;
   pointer-events: none;
+  padding: 0 12px;
 }
-
-/* 44px Translucent Blue Finger Contact Halo */
 .rds-pad-halo {
   position: absolute;
   width: 44px;
@@ -3503,17 +3483,16 @@ button.rds-duo-widget-card:active {
   transform: translate(-50%, -50%) scale(0.6);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.16s ease-out, transform 0.14s ease-out;
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out;
 }
 .rds-pad-halo.is-visible {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
 }
 
-/* Drag-Lock Pill ([ 🔒 Tap to let go ]) */
 .rds-drag-pill {
   position: absolute;
-  top: 8px;
+  top: 26px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 45;
@@ -3521,106 +3500,91 @@ button.rds-duo-widget-card:active {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 26px;
+  height: 25px;
   padding: 0 11px;
   border-radius: 999px;
-  background: rgba(30, 56, 108, 0.86);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(30, 56, 108, 0.88);
   border: 1px solid rgba(112, 168, 255, 0.65);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   color: #e4f0ff;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
   white-space: nowrap;
-  animation: rds-pop-in 180ms var(--rds-ease) both;
 }
 
-/* Machined Right-Edge Vertical Scroll Wheel */
 .rds-scroll-wheel {
   position: relative;
-  width: 44px;
+  width: 42px;
   flex-shrink: 0;
-  border-radius: 16px;
+  border-radius: 15px;
   background: linear-gradient(90deg, #1b1e28 0%, #2b303f 48%, #191c26 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 6px;
+  justify-content: center;
   cursor: ns-resize;
   touch-action: none;
-  transition: border-color 0.18s var(--rds-ease), box-shadow 0.18s var(--rds-ease);
 }
 .rds-scroll-wheel.is-active {
-  border-color: rgba(92, 140, 255, 0.72);
-  box-shadow: inset 0 0 16px rgba(59, 130, 246, 0.34), 0 0 16px rgba(59, 130, 246, 0.32);
+  border-color: rgba(92, 140, 255, 0.75);
+  box-shadow: inset 0 0 16px rgba(59, 130, 246, 0.34);
 }
 .rds-wheel-ticks {
   position: absolute;
-  inset: 8px 9px;
-  background: repeating-linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.2) 0px,
-    rgba(255, 255, 255, 0.2) 1.5px,
-    transparent 1.5px,
-    transparent 9px
-  );
+  inset: 8px 8px;
+  background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0px, rgba(255, 255, 255, 0.22) 1.5px, transparent 1.5px, transparent 9px);
   opacity: 0.7;
   pointer-events: none;
 }
 .rds-wheel-cue {
   position: relative;
   z-index: 2;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
-  background: rgba(14, 16, 24, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(14, 16, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 11px;
-  margin: auto 0;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 10.5px;
   pointer-events: none;
 }
 
-/* Folded Cover Bottom 3-Part Dock — Exact CSS Grid 1fr auto 1fr Mic Centering */
-.rds-cover-dock {
+/* Exact CSS Grid 1fr auto 1fr — Guarantees 0.000px Dead-Center Mic Dock */
+.rds-cover-dock,
+.rds-clam-pad-dock {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  padding: 0 2px;
+  padding: 6px 2px 0;
+  flex-shrink: 0;
 }
-.rds-cover-dock > :first-child {
-  justify-self: start;
-}
-.rds-cover-dock > .rds-big-mic {
-  justify-self: center;
-}
-.rds-cover-dock > :last-child {
-  justify-self: end;
-}
+.rds-cover-dock > :first-child,
+.rds-clam-pad-dock > :first-child { justify-self: start; }
+.rds-cover-dock > .rds-big-mic,
+.rds-clam-pad-dock > .rds-big-mic { justify-self: center; }
+.rds-cover-dock > :last-child,
+.rds-clam-pad-dock > :last-child { justify-self: end; }
+
 .rds-cover-cap {
-  height: 40px;
-  padding: 0 9px;
+  height: 36px;
+  padding: 0 8px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  background: rgba(28, 31, 42, 0.82);
+  gap: 5px;
+  background: rgba(28, 31, 42, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
 }
 .rds-big-mic {
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -3628,305 +3592,86 @@ button.rds-duo-widget-card:active {
   background: linear-gradient(180deg, #5c9dff 0%, #2563eb 100%);
   color: #fff;
   border: 1px solid rgba(190, 218, 255, 0.55);
-  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transition: transform 0.14s var(--rds-ease), background 0.18s var(--rds-ease);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
-.rds-big-mic:active { transform: scale(0.92); }
 .rds-big-mic.is-orange {
   background: linear-gradient(180deg, #ffa048 0%, #ea6d0c 100%);
-  box-shadow: 0 8px 24px rgba(255, 138, 43, 0.65);
+  box-shadow: 0 8px 22px rgba(255, 138, 43, 0.65);
 }
 
-/* ==========================================================================
-   iPhone 18 Pro Portrait Scenes — Terminal + Compact KeyDeck + Live Dictation
-   ========================================================================== */
-
-.rds-pro-shell {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #0a0b10;
-}
-
-.rds-pro-tabbar {
-  margin: 6px 14px 16px;
-  height: 46px;
-  padding: 4px;
-  border-radius: 999px;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  background: rgba(26, 28, 38, 0.78);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 8px 24px rgba(0, 0, 0, 0.4);
-}
-.rds-pro-tab {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  width: 56px;
-  height: 36px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.52);
-}
-.rds-pro-tab.is-active {
-  background: rgba(92, 140, 255, 0.22);
-  color: #8cb2ff;
-}
-
-/* Floating Live Dictation Liquid Glass Pill (Exact uploaded_media_2!) */
-.rds-dictation-area {
-  position: relative;
-  padding: 0 10px 8px;
-}
-
-.rds-dict-pill {
-  height: 40px;
-  padding: 0 8px 0 12px;
-  border-radius: 999px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(34, 42, 54, 0.74);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.34), 0 10px 26px rgba(0, 0, 0, 0.42);
-  animation: rds-pop-in 200ms var(--rds-ease) both;
-}
-
-.rds-dict-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.94);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rds-dict-lang {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.9);
-  flex-shrink: 0;
-}
-
-/* Portrait Accessory Strip + Dictation Commit Capsule [ × | ↵ | (✓) ] */
-.rds-app-ctx-pill {
-  height: 32px;
-  padding: 0 8px 0 6px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(36, 40, 52, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
-}
-.rds-app-ctx-badge {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: #101218;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--rds-mono);
-  font-size: 9px;
-  font-weight: 700;
-  color: #fff;
-}
-.rds-ctx-sc {
-  font-size: 11px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.88);
-  padding: 2px 4px;
-  border-radius: 6px;
-}
-.rds-ctx-sc:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.rds-commit-capsule {
-  height: 34px;
-  padding: 0 3px 0 6px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: rgba(36, 40, 52, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), 0 6px 16px rgba(0, 0, 0, 0.32);
-}
-.rds-commit-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255, 255, 255, 0.88);
-}
-.rds-commit-icon:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-.rds-commit-check {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: #ffffff;
-  color: #111318;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.35);
-  transition: transform 0.12s var(--rds-ease);
-}
-.rds-commit-check:active { transform: scale(0.9); }
-
-/* Portrait KeyDeck Wrap */
-.rds-pro-deck-wrap {
-  height: 274px;
-  flex-shrink: 0;
-  padding: 0 6px 14px;
-}
-.rds-pro-deck-wrap .rds-deck-shell {
-  border-radius: 22px;
-}
-
-/* Portrait Remote Mac Corner Thumb Buttons */
-.rds-pro-pad-corners {
+/* Toast Notification inside Phone */
+.rds-toast {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-  pointer-events: none;
-}
-.rds-corner-fab {
-  pointer-events: auto;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(34, 38, 50, 0.84);
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 98;
+  max-width: 88%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(18, 22, 32, 0.9);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 8px 20px rgba(0, 0, 0, 0.42);
-  color: #fff;
-}
-.rds-corner-fab.is-orange {
-  background: var(--rds-orange);
-  color: #150b03;
-}
-
-/* Toast Notification inside Screen */
-.rds-toast {
-  position: absolute;
-  top: 34px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 65;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(20, 23, 32, 0.88);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f2f3f6;
   font-size: 11px;
   font-weight: 600;
-  color: #fff;
+  line-height: 1.2;
   white-space: nowrap;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  animation: rds-drop-in 180ms var(--rds-ease) both;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
   pointer-events: none;
+  animation: rds-drop-in 180ms var(--rds-ease) both;
 }
 
 /* ==========================================================================
-   Keyframes & Reduced Motion
+   Keyframe Animations
    ========================================================================== */
 
 @keyframes rds-breathe {
   0%, 100% { opacity: 0.72; transform: scale(0.92); }
-  50% { opacity: 1; transform: scale(1.12); }
+  50% { opacity: 1; transform: scale(1.1); }
 }
-
 @keyframes rds-breathe-amber {
-  0%, 100% { opacity: 0.85; box-shadow: 0 0 0 2px rgba(255, 176, 33, 0.24), 0 0 10px rgba(255, 176, 33, 0.85); }
-  50% { opacity: 1; box-shadow: 0 0 0 4.5px rgba(255, 176, 33, 0.34), 0 0 16px rgba(255, 176, 33, 1); }
+  0%, 100% { opacity: 0.85; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.16); }
 }
-
 @keyframes rds-ring-pulse {
-  0% { opacity: 0.7; transform: scale(0.96); }
+  0% { opacity: 0.78; transform: scale(0.96); }
   70% { opacity: 0; transform: scale(1.18); }
   100% { opacity: 0; transform: scale(1.18); }
 }
-
 @keyframes rds-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
 }
-
+@keyframes rds-spin {
+  to { transform: rotate(360deg); }
+}
 @keyframes rds-pop-in {
-  0% { opacity: 0; transform: scale(0.95) translateY(5px); }
+  0% { opacity: 0; transform: scale(0.95) translateY(4px); }
   100% { opacity: 1; transform: scale(1) translateY(0); }
 }
-
 @keyframes rds-drop-in {
-  0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
-  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  0% { opacity: 0; transform: translate(-50%, -8px); }
+  100% { opacity: 1; transform: translate(-50%, 0); }
 }
-
-@keyframes rds-sheet-up {
-  0% { opacity: 0; transform: translateY(18px); }
-  100% { opacity: 1; transform: translateY(0); }
+@keyframes rds-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
 }
-
-@media (max-width: 640px) {
-  .rds-controls { margin-bottom: 14px; }
-  .rds-stages { gap: 4px; padding: 4px; border-radius: 14px; }
-  .rds-stage-pill { height: 30px; padding: 0 9px; font-size: 11.5px; }
-  .rds-posture-pill { display: none; }
+@keyframes rds-wave-bar {
+  0% { transform: scaleY(0.36); }
+  100% { transform: scaleY(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rds-device,
-  .rds-bezel,
-  .rds-screen,
-  .rds-scaler,
-  .rds-scale-inner,
-  .rds-mac-canvas {
-    transition-duration: 0.12s !important;
-  }
-  .rds-device.is-unfolding .rds-screen-viewport,
-  .rds-device.is-unfolding .rds-refract-sheen,
-  .rds-bead,
-  .rds-wave i,
-  .rds-app-tile.is-reflex-tile::after {
-    animation: none !important;
+  .rds-root *,
+  .rds-root *::before,
+  .rds-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
