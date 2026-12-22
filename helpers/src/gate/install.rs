@@ -35,15 +35,23 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
     ensure!(root.is_object(), "invalid settings in {}", p.display());
     let original = root.clone();
     let install = sub == "install";
-    let entry = |matcher: &str, pre: bool| json!({"matcher":matcher,"hooks":[{"type":"command","command":format!("{cmd} {kind}{}",if pre{" --pre"}else{""}),"timeout":20}]});
+    let handler = |pre: bool| json!({"type":"command","command":format!("{cmd} {kind}{}",if pre{" --pre"}else{""}),"timeout":20});
+    let entry = |matcher: &str, pre: bool| json!({"matcher":matcher,"hooks":[handler(pre)]});
     let mut present = false;
     if kind == "agy" {
+        // Antigravity only uses matcher groups for tool events. A nested
+        // Stop handler invalidates the entire named hook, including PreToolUse.
+        let expected = json!({
+            "enabled": true,
+            "PreToolUse": [entry("run_command|read_file|write_file|edit_file|view_file", false)],
+            "Stop": [handler(false)]
+        });
         if install {
-            root["reflex-gate"] = json!({"enabled":true,"PreToolUse":[entry("run_command|read_file|write_file|edit_file|view_file",false)],"Stop":[entry("",false)]});
+            root["reflex-gate"] = expected.clone();
         } else if sub == "uninstall" {
             root.as_object_mut().unwrap().remove("reflex-gate");
         }
-        present = root.get("reflex-gate").is_some();
+        present = root["reflex-gate"] == expected;
     } else {
         if root.get("hooks").is_none() && install {
             root["hooks"] = json!({})

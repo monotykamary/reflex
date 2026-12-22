@@ -73,6 +73,18 @@ st0=$(sh scripts/reflex-gate.sh status --json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"amp":False,"codex":"tui"}, d' "$st0"
 
 sh scripts/reflex-gate.sh install >/dev/null
+# Simulate the old broken Stop group while keeping a valid PreToolUse.
+python3 - "$HOME/.gemini/config/hooks.json" <<'PYTHON'
+import json, sys
+path = sys.argv[1]
+config = json.load(open(path))
+gate = config["reflex-gate"]
+gate["Stop"] = [{"matcher": "", "hooks": gate["PreToolUse"][0]["hooks"]}]
+with open(path, "w") as f:
+    json.dump(config, f)
+PYTHON
+sh scripts/reflex-gate.sh status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["agy"] is False'
+sh scripts/reflex-gate.sh install agy >/dev/null
 sh scripts/reflex-gate.sh install >/dev/null # idempotent
 sh scripts/reflex-gate.sh install amp >/dev/null
 [ -x "$HOME/.local/lib/reflex/amp/reflex-gate.sh" ]
@@ -92,7 +104,10 @@ agy = json.load(open(os.path.join(home, ".gemini/config/hooks.json")))
 assert "user-linter" in agy and "reflex-gate" in agy, agy
 assert os.path.islink(os.path.join(home, ".reflex/profiles/agy/work/home/.gemini/config")), "agy profile config symlink should stay intact"
 agy_custom = json.load(open(os.path.join(home, ".reflex/profiles/agy/custom/home/.gemini/config/hooks.json")))
-assert "reflex-gate" in agy_custom, agy_custom
+for config in (agy, agy_custom):
+    gate = config["reflex-gate"]
+    assert gate["Stop"] == gate["PreToolUse"][0]["hooks"], gate
+    assert gate["Stop"][0]["command"].endswith("reflex-gate agy"), gate
 cmd_p = agy_custom["reflex-gate"]["PreToolUse"][0]["hooks"][0]["command"]
 assert os.path.join(home, ".local/bin/reflex-gate") in cmd_p and "~" not in cmd_p, cmd_p
 assert not os.path.exists(os.path.join(home, ".gemini/antigravity-cli/hooks.json")), "legacy empty antigravity-cli/hooks.json should be cleaned up"
