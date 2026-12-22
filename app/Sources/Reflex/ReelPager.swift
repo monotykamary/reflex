@@ -14,6 +14,29 @@ func stableReels<Item: Identifiable>(_ unseen: [Item], history: [Item] = [], ord
         + history.compactMap { pending.removeValue(forKey: $0.id) }
 }
 
+/// Only the end of an uninterrupted user gesture can publish a selection.
+/// Reopening, jumping or changing the target slot cancels the old gesture.
+struct ReelGesture {
+    private var interacting = false
+
+    mutating func cancel() { interacting = false }
+
+    mutating func finished(_ phase: ScrollPhase) -> Bool {
+        switch phase {
+        case .interacting:
+            interacting = true
+        case .animating:
+            cancel()
+        case .idle:
+            defer { cancel() }
+            return interacting
+        default:
+            break
+        }
+        return false
+    }
+}
+
 /// Keep every scroll target in a permanent slot. A lazy stack can animate a
 /// reused page through other pages when a fast swipe reverses during settling.
 struct ReelPager<Item: Identifiable, Page: View>: View {
@@ -29,6 +52,20 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
     @State private var settledPage = 0
     @State private var visiblePages = 0...0
     @State private var scrolling = false
+    @State private var gesture = ReelGesture()
+
+    // Include the slot so a prepend realigns a surviving ID. Hidden panels
+    // have no target, even though the cards (and reply drafts) stay alive.
+    private struct Target: Equatable {
+        let id: Item.ID
+        let index: Int
+    }
+
+    private var target: Target? {
+        guard shown, !items.isEmpty else { return nil }
+        let index = items.firstIndex { $0.id == position } ?? 0
+        return Target(id: items[index].id, index: index)
+    }
 
     var body: some View {
         ScrollView(.vertical) {
@@ -53,29 +90,33 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
         }
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.paging)
-        // The panel stays mounted while ordered out. Ignore scroll callbacks
-        // from hidden layout changes and release the old physical offset.
-        .scrollPosition(id: Binding(
-            get: { shown ? position : nil },
-            set: { if shown { position = $0 } }
-        ))
-        .onChange(of: items.map(\.id)) { old, ids in
-            guard shown, let position, ids.contains(position),
-                  old.firstIndex(of: position) != ids.firstIndex(of: position) else { return }
-            proxy?.scrollTo(position, anchor: .top)
-        }
-        .onChange(of: shown, initial: true) { _, visible in
-            guard visible else { return }
-            let target = position.flatMap { id in items.contains { $0.id == id } ? id : nil } ?? items.first?.id
-            position = target
-            // A surviving ID can move without changing the binding's value.
-            if let target { proxy?.scrollTo(target, anchor: .top) }
+        // One path from selection to offset. A two-way scrollPosition
+        // binding can echo the old offset into the selection during restore
+        // and fight scrollTo repeatedly within the same SwiftUI frame.
+        .scrollPosition(id: .constant(target?.id), anchor: .top)
+        .onChange(of: target, initial: true) { old, next in
+            gesture.cancel()
+            guard let next else {
+                scrolling = false
+                return
+            }
+            if position != next.id { position = next.id }
+            // SwiftUI follows a new ID (including keyboard animations).
+            // Only realign explicitly when the same ID changes slots.
+            if old?.id == next.id {
+                proxy?.scrollTo(next.id, anchor: .top)
+            }
         }
         .frame(width: width, height: height)
         .onScrollPhaseChange { _, phase, context in
+            guard shown else { return }
             scrolling = phase != .idle
-            if phase == .idle {
-                settledPage = max(0, Int(context.geometry.visibleRect.midY / height))
+            let finished = gesture.finished(phase)
+            guard phase == .idle else { return }
+            let index = max(0, Int(context.geometry.visibleRect.midY / height))
+            settledPage = index
+            if finished, items.indices.contains(index), position != items[index].id {
+                position = items[index].id
             }
         }
         .onScrollGeometryChange(for: ClosedRange<Int>.self) { geometry in
@@ -85,6 +126,7 @@ struct ReelPager<Item: Identifiable, Page: View>: View {
         } action: { _, range in
             // Fast flings can cross the preloaded window. Always mount the
             // visible pages, including both sides of a fractional offset.
+            guard shown else { return }
             visiblePages = range
             if !scrolling && range.lowerBound == range.upperBound {
                 settledPage = range.lowerBound

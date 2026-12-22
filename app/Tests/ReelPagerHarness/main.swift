@@ -121,6 +121,18 @@ func exercise() {
         }
     }
     check(0)
+    var gesture = ReelGesture()
+    precondition(!gesture.finished(.interacting))
+    precondition(!gesture.finished(.decelerating))
+    precondition(gesture.finished(.idle))
+    precondition(!gesture.finished(.idle))
+    precondition(!gesture.finished(.interacting))
+    gesture.cancel() // panel closed before the scroll settled
+    precondition(!gesture.finished(.decelerating))
+    precondition(!gesture.finished(.idle))
+    precondition(!gesture.finished(.interacting))
+    precondition(!gesture.finished(.animating))
+    precondition(!gesture.finished(.idle))
     probe.position = 2
     check(2)
     var movingSamples = 0
@@ -175,6 +187,24 @@ func exercise() {
     pump(0.5)
     precondition(abs(probe.frames[51]?.minY ?? .infinity) < 1)
     print("Reopened after reordering and removing the active reel")
+    // Interrupt a moving pager before the panel's delayed orderOut. Reuse
+    // the same cards, then prepend a post while the new selection settles.
+    for n in 0..<12 {
+        withAnimation(.spring(duration: 0.25)) { probe.position = 52 }
+        pump(0.035)
+        probe.shown = false
+        probe.position = nil
+        pump(0.025)
+        probe.entries = [Entry(id: 52), Entry(id: 51)]
+        probe.position = 51
+        probe.shown = true
+        pump(0.025)
+        probe.entries.insert(Entry(id: 100 + n), at: 0)
+        pump(0.18)
+        precondition(probe.position == 51 && abs(probe.frames[51]?.minY ?? .infinity) < 1,
+                     "Stale scroll after reopen #\(n): \(probe.frames)")
+    }
+    print("Rapid toggles during animated paging and incoming posts retained the requested page")
     let nav = Probe()
     nav.shown = false
     window.contentView = NSHostingView(rootView: ZStack(alignment: .top) {
