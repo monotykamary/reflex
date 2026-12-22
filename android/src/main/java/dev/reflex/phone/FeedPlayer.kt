@@ -35,6 +35,51 @@ internal class FeedPlayer(private val fullscreen: DesktopFullscreen) {
 
     fun pause() { player?.pause() }
 
+    /** Native Compose hook into the exact same Media3 HDR SurfaceView fullscreen player. */
+    fun playNative(
+        context: android.content.Context,
+        origin: String,
+        path: String,
+        machine: String,
+        onDismiss: () -> Unit = {},
+    ): Boolean {
+        if (player != null) return false
+        val uri = Uri.parse("$origin/api/media").buildUpon()
+            .appendQueryParameter("path", path)
+            .appendQueryParameter("machine", machine).build()
+        val cookie = CookieManager.getInstance().getCookie(uri.toString()) ?: return false
+        val data = OkHttpDataSource.Factory(client).setDefaultRequestProperties(mapOf("Cookie" to cookie))
+        val source = ProgressiveMediaSource.Factory(data).createMediaSource(MediaItem.fromUri(uri))
+        val view = PlayerView(context)
+        val active = ExoPlayer.Builder(context).build()
+        player = active
+        view.player = active
+        active.volume = 1f
+        val sound = ToggleButton(context).apply {
+            textOn = "Mute"
+            textOff = "Unmute"
+            isChecked = true
+            setOnCheckedChangeListener { _, on -> active.volume = if (on) 1f else 0f }
+        }
+        view.addView(sound, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        active.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (player === active) fullscreen.exit()
+            }
+        })
+        fullscreen.enter(view) {
+            view.player = null
+            active.release()
+            player = null
+            onDismiss()
+        }
+        if (player !== active) return false
+        active.setMediaSource(source)
+        active.playWhenReady = true
+        active.prepare()
+        return true
+    }
+
     fun connect(web: WebView, origin: String) {
         disconnect()
         val ports = web.createWebMessageChannel()
