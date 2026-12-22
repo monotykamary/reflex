@@ -24,8 +24,20 @@
     ]
   };
 
+  const SCRIPT_BASE = (function () {
+    try {
+      const s = document.currentScript;
+      if (s && s.src) return s.src.replace(/[^/]*$/, '');
+    } catch (_) {}
+    return '';
+  })();
+
+  function assetUrl(rel) {
+    return SCRIPT_BASE ? (SCRIPT_BASE + rel) : rel;
+  }
+
   const POSTURE_DIMS = {
-    'duo-cover': { w: 396, h: 616 },
+    'duo-cover': { w: 440, h: 628 },
     'duo-unfolded': { w: 812, h: 588 },
     'duo-clamshell': { w: 664, h: 660 },
     'pro-slab': { w: 368, h: 668 }
@@ -69,8 +81,15 @@
     cam: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="M16.5 10.2 21.5 7v10l-5-3.2"/></svg>',
     spark: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9L12 3z"/></svg>',
     mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0"/><line x1="12" y1="17.5" x2="12" y2="21.5"/><line x1="8.5" y1="21.5" x2="15.5" y2="21.5"/></svg>',
-    kbd: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M7.5 13h9"/></svg>',
-    pad: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="15.5" x2="21" y2="15.5"/><line x1="12" y1="15.5" x2="12" y2="20"/></svg>',
+    kbd: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M7.5 13h9"/></svg>',
+    pad: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="15.5" x2="21" y2="15.5"/><line x1="12" y1="15.5" x2="12" y2="20"/></svg>',
+    searchOrb: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.8" cy="10.8" r="6.8"/><line x1="20.5" y1="20.5" x2="15.7" y2="15.7"/></svg>',
+    wifiMenu: '<svg width="13" height="11" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M1.8 4.8a10.4 10.4 0 0 1 14.4 0"/><path d="M4.6 7.7a6.4 6.4 0 0 1 8.8 0"/><path d="M7.3 10.5a2.6 2.6 0 0 1 3.4 0"/><circle cx="9" cy="12.5" r="1.1" fill="currentColor" stroke="none"/></svg>',
+    ctrlCenter: '<svg width="12" height="11" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="1" y="1" width="14" height="5" rx="2.5"/><circle cx="11.5" cy="3.5" r="1.6" fill="currentColor" stroke="none"/><rect x="1" y="8" width="14" height="5" rx="2.5"/><circle cx="4.5" cy="10.5" r="1.6" fill="currentColor" stroke="none"/></svg>',
+    simHome: '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><circle cx="8" cy="8" r="2.2"/></svg>',
+    simCam: '<svg width="10" height="9" viewBox="0 0 18 15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5a2 2 0 0 1 2-2h1.6L7 1.5h4L12.4 3H14a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5z"/><circle cx="9" cy="8.2" r="2.3"/></svg>',
+    winCube: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M8 1.6 13.5 4.8v6.4L8 14.4 2.5 11.2V4.8L8 1.6z"/><path d="M2.5 4.8 8 8l5.5-3.2M8 8v6.4"/></svg>',
+    winDock: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="2" y1="10.2" x2="14" y2="10.2"/></svg>',
     lock: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
     check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
     close: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -92,25 +111,108 @@
     chevLeft: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>',
     macCursor: '<svg viewBox="0 0 20 24" width="20" height="24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.8 21.8 L13.4 20.5 L10.3 14.1 L16.5 14.1 Z" fill="#101218" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>',
     reflexLogo: '<svg width="32" height="32" viewBox="0 0 40 40" fill="none"><rect x="4" y="6" width="32" height="28" rx="9" fill="url(#rdsG)" stroke="rgba(255,255,255,0.34)" stroke-width="1.2"/><circle cx="15" cy="19.5" r="3.4" fill="#7FB1FF"/><circle cx="25" cy="19.5" r="3.4" fill="#7FB1FF"/><path d="M15 26.5c2.2 1.8 7.8 1.8 10 0" stroke="#DCE8FF" stroke-width="2" stroke-linecap="round"/><defs><linearGradient id="rdsG" x1="4" y1="6" x2="36" y2="34" gradientUnits="userSpaceOnUse"><stop stop-color="#27365B"/><stop offset="1" stop-color="#111624"/></linearGradient></defs></svg>',
-    mountains: '<svg viewBox="0 0 800 560" preserveAspectRatio="none"><defs><linearGradient id="rdsM1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3158" stop-opacity="0.55"/><stop offset="100%" stop-color="#0f1426" stop-opacity="0.92"/></linearGradient><linearGradient id="rdsM2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2444" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b0e1c" stop-opacity="0.96"/></linearGradient></defs><path d="M0 320 Q120 250 240 285 T510 235 T800 275 L800 560 L0 560 Z" fill="url(#rdsM1)"/><path d="M0 385 Q170 315 330 355 T640 310 T800 345 L800 560 L0 560 Z" fill="url(#rdsM2)"/><ellipse cx="220" cy="245" rx="220" ry="38" fill="rgba(255,190,145,0.14)"/><ellipse cx="590" cy="275" rx="260" ry="32" fill="rgba(145,168,255,0.12)"/></svg>'
+    mountains: '<svg viewBox="0 0 800 560" preserveAspectRatio="none"><defs><linearGradient id="rdsM1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3158" stop-opacity="0.55"/><stop offset="100%" stop-color="#0f1426" stop-opacity="0.92"/></linearGradient><linearGradient id="rdsM2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2444" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b0e1c" stop-opacity="0.96"/></linearGradient></defs><path d="M0 320 Q120 250 240 285 T510 235 T800 275 L800 560 L0 560 Z" fill="url(#rdsM1)"/><path d="M0 385 Q170 315 330 355 T640 310 T800 345 L800 560 L0 560 Z" fill="url(#rdsM2)"/><ellipse cx="220" cy="245" rx="220" ry="38" fill="rgba(255,190,145,0.14)"/><ellipse cx="590" cy="275" rx="260" ry="32" fill="rgba(145,168,255,0.12)"/></svg>',
+    /* Sculpted Dark Indigo/Titanium Satin Ribbon Wave Wallpaper (Official Apple iPhone Duo Aesthetic) */
+    duoWallpaper:
+      '<svg viewBox="0 0 412 600" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+        '<defs>' +
+          '<linearGradient id="dwBase" x1="0" y1="0" x2="1" y2="1">' +
+            '<stop offset="0%" stop-color="#070913"/>' +
+            '<stop offset="44%" stop-color="#111428"/>' +
+            '<stop offset="100%" stop-color="#191d3a"/>' +
+          '</linearGradient>' +
+          '<radialGradient id="dwTopRight" cx="78%" cy="15%" r="62%">' +
+            '<stop offset="0%" stop-color="#525a92" stop-opacity="0.82"/>' +
+            '<stop offset="48%" stop-color="#25294c" stop-opacity="0.68"/>' +
+            '<stop offset="100%" stop-color="#080a16" stop-opacity="0"/>' +
+          '</radialGradient>' +
+          '<linearGradient id="dwLobeTop" x1="0" y1="0" x2="1" y2="0.85">' +
+            '<stop offset="0%" stop-color="#14172d"/>' +
+            '<stop offset="60%" stop-color="#2a2f57"/>' +
+            '<stop offset="100%" stop-color="#0a0c19"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="dwMidFold" x1="0.1" y1="0.15" x2="0.95" y2="0.85">' +
+            '<stop offset="0%" stop-color="#070912"/>' +
+            '<stop offset="34%" stop-color="#1b1f3d"/>' +
+            '<stop offset="70%" stop-color="#3a4170"/>' +
+            '<stop offset="100%" stop-color="#111429"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="dwLowWave" x1="0.15" y1="0.2" x2="0.88" y2="0.95">' +
+            '<stop offset="0%" stop-color="#080a15"/>' +
+            '<stop offset="44%" stop-color="#1e2345"/>' +
+            '<stop offset="76%" stop-color="#485086"/>' +
+            '<stop offset="100%" stop-color="#191e3c"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="dwBottomLobe" x1="0" y1="0.1" x2="0.95" y2="0.9">' +
+            '<stop offset="0%" stop-color="#111428"/>' +
+            '<stop offset="45%" stop-color="#353d6c"/>' +
+            '<stop offset="85%" stop-color="#576098"/>' +
+            '<stop offset="100%" stop-color="#24294c"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="dwRimBright" x1="0" y1="0" x2="1" y2="0.3">' +
+            '<stop offset="0%" stop-color="rgba(160,172,235,0.04)"/>' +
+            '<stop offset="38%" stop-color="rgba(216,225,255,0.44)"/>' +
+            '<stop offset="72%" stop-color="rgba(188,198,255,0.36)"/>' +
+            '<stop offset="100%" stop-color="rgba(140,152,216,0.08)"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="dwRimSoft" x1="0" y1="0" x2="1" y2="1">' +
+            '<stop offset="0%" stop-color="rgba(182,194,252,0.08)"/>' +
+            '<stop offset="50%" stop-color="rgba(210,220,255,0.34)"/>' +
+            '<stop offset="100%" stop-color="rgba(125,136,204,0.05)"/>' +
+          '</linearGradient>' +
+          '<filter id="dwBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="16"/></filter>' +
+          '<filter id="dwSoftStroke" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.4"/></filter>' +
+        '</defs>' +
+        '<rect width="412" height="600" fill="url(#dwBase)"/>' +
+        '<rect width="412" height="600" fill="url(#dwTopRight)"/>' +
+        /* Upper-left sculpted satin fold arching behind left widget */
+        '<path d="M-12 -10 L178 -10 C222 18 228 92 178 138 C126 184 48 186 -12 224 Z" fill="url(#dwLobeTop)" opacity="0.92"/>' +
+        '<path d="M168 -8 C218 24 226 94 176 140 C124 186 46 188 -12 224" fill="none" stroke="url(#dwRimSoft)" stroke-width="2.6" filter="url(#dwSoftStroke)"/>' +
+        /* Upper-right luminous sweeping swell curving behind 09:41 & Calendar */
+        '<path d="M424 148 C355 186 245 202 128 242 C48 269 10 294 -12 316 L-12 228 C64 190 156 176 232 132 C310 88 378 44 424 12 Z" fill="url(#dwMidFold)" opacity="0.94"/>' +
+        '<path d="M424 108 C354 168 238 194 116 236 C46 260 8 286 -12 310" fill="none" stroke="url(#dwRimBright)" stroke-width="2.4" filter="url(#dwSoftStroke)"/>' +
+        '<path d="M424 108 C354 168 238 194 116 236 C46 260 8 286 -12 310" fill="none" stroke="url(#dwRimBright)" stroke-width="1"/>' +
+        /* Deep sculpted diagonal valley & bright ribbon fold slicing through row 2 + right dock */
+        '<path d="M-14 294 C70 250 185 268 292 298 C354 316 392 318 426 278 L426 392 C348 424 248 446 146 492 C66 528 18 564 -14 612 Z" fill="url(#dwLowWave)"/>' +
+        '<path d="M-12 294 C72 252 188 270 294 298 C354 314 394 314 424 274" fill="none" stroke="url(#dwRimBright)" stroke-width="2.2" filter="url(#dwSoftStroke)"/>' +
+        /* Crisp sweeping specular crest rising from bottom-left to mid-right */
+        '<path d="M-12 536 C46 446 146 404 252 372 C328 349 382 320 424 256 L424 612 L-12 612 Z" fill="url(#dwBase)" opacity="0.9"/>' +
+        '<path d="M-10 538 C48 448 148 406 254 374 C330 351 384 320 424 254" fill="none" stroke="url(#dwRimBright)" stroke-width="2.8" filter="url(#dwSoftStroke)"/>' +
+        '<path d="M-10 538 C48 448 148 406 254 374 C330 351 384 320 424 254" fill="none" stroke="url(#dwRimBright)" stroke-width="1.1"/>' +
+        /* Iconic bottom-right sculpted curved titanium-indigo swirl behind Search orb */
+        '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318 L424 612 Z" fill="url(#dwBottomLobe)" opacity="0.92"/>' +
+        '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318" fill="none" stroke="url(#dwRimBright)" stroke-width="2.4" filter="url(#dwSoftStroke)"/>' +
+        '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318" fill="none" stroke="url(#dwRimBright)" stroke-width="0.95"/>' +
+        /* Soft satin studio sheen highlights */
+        '<ellipse cx="355" cy="84" rx="110" ry="74" fill="#6b74b8" opacity="0.18" filter="url(#dwBlur)"/>' +
+        '<ellipse cx="348" cy="496" rx="120" ry="96" fill="#6b74b8" opacity="0.2" filter="url(#dwBlur)"/>' +
+        '<ellipse cx="96" cy="410" rx="135" ry="52" fill="#4e5690" opacity="0.14" filter="url(#dwBlur)"/>' +
+      '</svg>'
   };
 
-  /* iPhone Duo Circular Battery + Wi-Fi + 5 Signal Dots Ring (exact 06 & 07) */
+  /* iPhone Duo Circular Battery + Lightning Bolt + Wi-Fi + Signal Dots Ring (Pixel-faithful to real-duo-cover-home.png) */
   function statusRingSvg(cls, greenCharge) {
-    const stroke = greenCharge ? '#40d187' : 'rgba(255,255,255,0.86)';
+    const stroke = greenCharge ? '#32d74b' : 'rgba(255,255,255,0.88)';
     return (
-      '<svg class="' + cls + '" viewBox="0 0 40 40" fill="none" aria-hidden="true">' +
-      '<path d="M 9.4 29.8 A 15 15 0 1 1 30.6 29.8" stroke="rgba(255,255,255,0.2)" stroke-width="2.6" stroke-linecap="round"/>' +
-      '<path d="M 9.4 29.8 A 15 15 0 1 1 31.8 26.5" stroke="' + stroke + '" stroke-width="2.6" stroke-linecap="round"/>' +
-      (greenCharge ? '<path d="M21 4.2 L17.6 9.8 H20.2 L19.1 13.8 L22.8 8.2 H20.2 Z" fill="#40d187"/>' : '') +
-      '<path d="M14.2 19.6a8.2 8.2 0 0 1 11.6 0" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>' +
-      '<path d="M16.7 22.3a4.6 4.6 0 0 1 6.6 0" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>' +
-      '<circle cx="20" cy="25" r="1.4" fill="#fff"/>' +
-      '<circle cx="13.2" cy="33.5" r="1.45" fill="#fff"/>' +
-      '<circle cx="16.5" cy="35.1" r="1.45" fill="#fff"/>' +
-      '<circle cx="20" cy="35.6" r="1.45" fill="#fff"/>' +
-      '<circle cx="23.5" cy="35.1" r="1.45" fill="#fff"/>' +
-      '<circle cx="26.8" cy="33.5" r="1.45" fill="rgba(255,255,255,0.45)"/>' +
+      '<svg class="' + cls + '" viewBox="0 0 44 44" fill="none" aria-hidden="true">' +
+      /* Subtle full-ring track */
+      '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="rgba(255,255,255,0.18)" stroke-width="2.9" stroke-linecap="round"/>' +
+      /* Left & right bright green arcs breaking cleanly around 12-o-clock lightning bolt */
+      (greenCharge
+        ? '<path d="M 10.6 32.8 A 16 16 0 0 1 17.6 6.6" stroke="' + stroke + '" stroke-width="2.9" stroke-linecap="round"/>' +
+          '<path d="M 26.4 6.6 A 16 16 0 0 1 33.4 32.8" stroke="' + stroke + '" stroke-width="2.9" stroke-linecap="round"/>' +
+          '<path d="M 23.0 3.0 L 18.8 9.0 H 21.8 L 20.6 13.6 L 25.2 7.5 H 22.1 Z" fill="#32d74b"/>'
+        : '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="' + stroke + '" stroke-width="2.9" stroke-linecap="round"/>') +
+      /* Centered crisp white Wi-Fi arcs */
+      '<path d="M 15.0 21.2 A 9.6 9.6 0 0 1 29.0 21.2" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>' +
+      '<path d="M 17.7 24.1 A 5.8 5.8 0 0 1 26.3 24.1" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>' +
+      '<circle cx="22.0" cy="27.2" r="1.6" fill="#ffffff"/>' +
+      /* 4 crisp white + 1 subtle signal dots curving seamlessly along the bottom arc */
+      '<circle cx="14.7" cy="36.2" r="1.55" fill="#ffffff"/>' +
+      '<circle cx="18.3" cy="37.7" r="1.55" fill="#ffffff"/>' +
+      '<circle cx="22.0" cy="38.2" r="1.55" fill="#ffffff"/>' +
+      '<circle cx="25.7" cy="37.7" r="1.55" fill="#ffffff"/>' +
+      '<circle cx="29.3" cy="36.2" r="1.55" fill="rgba(255,255,255,0.42)"/>' +
       '</svg>'
     );
   }
@@ -263,7 +365,7 @@
       terminalDraft: '',
 
       // Remote Mac state
-      activeMacWin: 'ghostty', // 'ghostty' | 'vscode'
+      activeMacWin: 'agy', // 'agy' | 'claude' | 'codex'
       remoteZoom: 1.0,
       zoomBarOpen: false,
       micLive: false,
@@ -469,34 +571,212 @@
         (compactRight || 'Wi-Fi · 94%') + '</span></div>';
     }
 
+    function renderIosIconArt(kind) {
+      switch (kind) {
+        case 'calendar':
+          return '<div style="text-align:center;line-height:1"><div style="font-size:10px;font-weight:700;color:#ff3b30;letter-spacing:-0.01em">Tue</div><div style="font-size:27px;font-weight:400;color:#111318;letter-spacing:-0.03em;margin-top:1px">22</div></div>';
+        case 'photos':
+          return '<svg width="42" height="42" viewBox="0 0 44 44">' +
+            '<g style="mix-blend-mode:multiply">' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#ff9500" opacity=".9"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#ffcc00" opacity=".9" transform="rotate(45 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#34c759" opacity=".9" transform="rotate(90 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#30b0c7" opacity=".9" transform="rotate(135 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#007aff" opacity=".9" transform="rotate(180 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#5856d6" opacity=".88" transform="rotate(225 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#af52de" opacity=".88" transform="rotate(270 22 22)"/>' +
+              '<rect x="18" y="3.5" width="8" height="15" rx="4" fill="#ff2d55" opacity=".9" transform="rotate(315 22 22)"/>' +
+            '</g></svg>';
+        case 'maps':
+          return '<svg width="56" height="56" viewBox="0 0 56 56" style="border-radius:14px;overflow:hidden">' +
+            '<rect width="56" height="56" fill="#edf2eb"/>' +
+            '<path d="M0 0 H56 V26 C42 28 32 16 24 0 Z" fill="#63d668"/>' +
+            '<path d="M22 0 H33 V56 H22 Z" fill="#1e88ff"/>' +
+            '<path d="M0 16 L56 44" stroke="#ffffff" stroke-width="9"/>' +
+            '<path d="M0 40 L24 28 L56 44" stroke="#f7cb45" stroke-width="5.5" fill="none"/>' +
+            '<path d="M4 56 L18 32" stroke="#d5dce5" stroke-width="5"/>' +
+            '<circle cx="24" cy="34" r="11.5" fill="#1e88ff" stroke="#ffffff" stroke-width="2.6"/>' +
+            '<path d="M24 27.5 L28.5 39 L24 36.2 L19.5 39 Z" fill="#ffffff"/>' +
+          '</svg>';
+        case 'health':
+          return '<svg width="56" height="56" viewBox="0 0 56 56">' +
+            '<defs><linearGradient id="hG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff6688"/><stop offset="100%" stop-color="#ff2550"/></linearGradient></defs>' +
+            '<path d="M36 28.5c-1.4-1.4-11.5-8.2-11.5-14.2 0-3.5 2.7-6.3 6.2-6.3 2.1 0 4.1 1.1 5.3 2.8 1.2-1.7 3.2-2.8 5.3-2.8 3.5 0 6.2 2.8 6.2 6.3 0 6-10.1 12.8-11.5 14.2z" fill="url(#hG)"/>' +
+          '</svg>';
+        case 'wallet':
+          return '<svg width="42" height="42" viewBox="0 0 44 44">' +
+            '<rect x="5" y="9" width="34" height="26" rx="5.5" fill="#2c2e34" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>' +
+            '<rect x="7" y="11" width="30" height="8" rx="2.5" fill="#32ade6"/>' +
+            '<rect x="7" y="14.5" width="30" height="8" rx="2.5" fill="#ffd60a"/>' +
+            '<rect x="7" y="18" width="30" height="8" rx="2.5" fill="#ff453a"/>' +
+            '<path d="M7 22 H16.5 C17.5 24.4 19.6 25.8 22 25.8 C24.4 25.8 26.5 24.4 27.5 22 H37 V31 C37 32.7 35.7 34 34 34 H10 C8.3 34 7 32.7 7 31 Z" fill="#e8d8c8"/>' +
+          '</svg>';
+        case 'siri':
+          return '<svg width="44" height="44" viewBox="0 0 44 44">' +
+            '<defs>' +
+              '<radialGradient id="siriBall" cx="44%" cy="32%" r="62%">' +
+                '<stop offset="0%" stop-color="#3c4252"/>' +
+                '<stop offset="38%" stop-color="#141822"/>' +
+                '<stop offset="68%" stop-color="#8b95ab"/>' +
+                '<stop offset="88%" stop-color="#dce2ee"/>' +
+                '<stop offset="100%" stop-color="#9ca4b8"/>' +
+              '</radialGradient>' +
+              '<linearGradient id="siriGlow" x1="0" y1="0.4" x2="1" y2="0.6">' +
+                '<stop offset="0%" stop-color="#58b8ff" stop-opacity="0.85"/>' +
+                '<stop offset="48%" stop-color="#ffffff" stop-opacity="0.95"/>' +
+                '<stop offset="100%" stop-color="#ff8c42" stop-opacity="0.82"/>' +
+              '</linearGradient>' +
+            '</defs>' +
+            '<circle cx="22" cy="22" r="18.5" fill="url(#siriBall)" stroke="rgba(0,0,0,0.16)" stroke-width="0.8"/>' +
+            '<path d="M5.5 21 C12 18.5 18 25.5 26 23 C31.5 21.3 35.5 18 39 20.5" fill="none" stroke="url(#siriGlow)" stroke-width="3" stroke-linecap="round" opacity="0.86"/>' +
+            '<ellipse cx="21" cy="31" rx="10" ry="4.8" fill="#ffffff" opacity="0.24"/>' +
+          '</svg>';
+        case 'settings':
+          return '<svg width="42" height="42" viewBox="0 0 44 44" fill="none">' +
+            '<circle cx="22" cy="22" r="15.5" stroke="#e5e7eb" stroke-width="3.2" stroke-dasharray="2.4 2.45"/>' +
+            '<circle cx="22" cy="22" r="11.5" stroke="#d1d5db" stroke-width="2"/>' +
+            '<circle cx="22" cy="22" r="4" fill="#6b7280" stroke="#e5e7eb" stroke-width="2"/>' +
+            '<line x1="22" y1="10.5" x2="22" y2="17.5" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/>' +
+            '<line x1="12" y1="27.8" x2="18.2" y2="24.2" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/>' +
+            '<line x1="32" y1="27.8" x2="25.8" y2="24.2" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/>' +
+          '</svg>';
+        case 'safari':
+          return '<svg width="42" height="42" viewBox="0 0 44 44">' +
+            '<defs><linearGradient id="safB" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38b6ff"/><stop offset="100%" stop-color="#0b66f5"/></linearGradient></defs>' +
+            '<circle cx="22" cy="22" r="18.5" fill="url(#safB)"/>' +
+            '<circle cx="22" cy="22" r="16" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.3" stroke-dasharray="1.1 2.25"/>' +
+            '<polygon points="31.5,12.5 24.4,24.4 19.6,19.6" fill="#ff3b30"/>' +
+            '<polygon points="12.5,31.5 19.6,19.6 24.4,24.4" fill="#ffffff"/>' +
+          '</svg>';
+        case 'messages':
+          return '<svg width="32" height="32" viewBox="0 0 28 28" fill="#ffffff"><path d="M14 3.5C7.8 3.5 2.8 7.7 2.8 12.9c0 2.9 1.5 5.4 3.9 7.1-.3 1.5-1.1 3-2.1 4 2.1-.1 4.2-.8 5.6-1.8 1.2.3 2.5.5 3.8.5 6.2 0 11.2-4.2 11.2-9.8S20.2 3.5 14 3.5z"/></svg>';
+        default:
+          return '';
+      }
+    }
+
     function renderHomeScene(isPro) {
       const badgeHtml = state.peekStatus === 'pending'
         ? '<span class="rds-app-badge" aria-label="1 agent waiting">1</span>'
         : '';
-      const apps = [
-        { name: 'Messages', bg: 'linear-gradient(155deg,#55e57e,#1ca648)', glyph: '<svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.5 1.3 4.8 3.4 6.3L4 21l4.1-1.3c1.2.4 2.5.6 3.9.6 5.5 0 10-3.8 10-8.8S17.5 3 12 3z"/></svg>' },
-        { name: 'Calendar', bg: 'linear-gradient(155deg,#ffffff,#e6eaf2)', glyph: '<div style="text-align:center;line-height:1"><div style="font-size:8px;font-weight:800;color:#e53935">TUE</div><div style="font-size:21px;font-weight:700;color:#141720">22</div></div>' },
-        { name: 'Photos', bg: 'linear-gradient(155deg,#fff,#eef2fb)', glyph: '<svg width="26" height="26" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.6" fill="#ff7043" opacity=".85"/><circle cx="16.5" cy="12" r="3.6" fill="#ffd54f" opacity=".85"/><circle cx="12" cy="16.5" r="3.6" fill="#42a5f5" opacity=".85"/><circle cx="7.5" cy="12" r="3.6" fill="#66bb6a" opacity=".85"/></svg>' },
-        { name: 'Weather', bg: 'linear-gradient(160deg,#5299f7,#1f4ea8)', glyph: '<svg width="25" height="25" viewBox="0 0 24 24" fill="none"><circle cx="15" cy="9" r="3.8" fill="#ffd447"/><path d="M6.5 18h10a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6-1A3.6 3.6 0 0 0 6.5 18z" fill="#fff"/></svg>' },
-        { name: 'Notes', bg: 'linear-gradient(180deg,#ffd54f 0%,#ffd54f 28%,#ffffff 28%,#f1f3f8 100%)', glyph: '<div style="margin-top:11px;width:28px;height:14px;border-top:1.5px solid #cbd2e2;border-bottom:1.5px solid #cbd2e2"></div>' },
-        { name: 'Safari', bg: 'linear-gradient(155deg,#4db5ff,#1d6ef2)', glyph: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.6 13.6 8.2 15.8 10.4 10.4" fill="#ff5252" stroke="none"/></svg>' },
-        { name: 'Mail', bg: 'linear-gradient(155deg,#55b7ff,#2474f0)', glyph: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9"><rect x="3" y="5" width="18" height="14" rx="2.5"/><polyline points="3 7 12 13 21 7"/></svg>' },
-        { name: 'Settings', bg: 'linear-gradient(155deg,#949eb3,#545c6e)', glyph: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>' },
-        { name: 'Ghostty', bg: 'linear-gradient(155deg,#252b3d,#11141e)', glyph: '<span style="font-family:var(--rds-mono);font-size:16px;font-weight:700;color:#7aa2f7">&gt;_</span>' },
-        { name: 'Reflex', isReflex: true },
-        { name: 'Music', bg: 'linear-gradient(155deg,#ff5e7a,#e11d48)', glyph: '<svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>' },
-        { name: 'Files', bg: 'linear-gradient(155deg,#5bc2ff,#1a7ff0)', glyph: '<svg width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>' }
+      const reflexIconImg = '<span class="rds-app-icon-clip"><img class="rds-app-icon-img" src="' + assetUrl('assets/icon-512.png') + '" alt="Reflex"></span>';
+
+      /* Pixel-Faithful Apple iPhone Duo Cover Home Screen (Matches real-duo-cover-home.png!) */
+      if (!isPro) {
+        const duoApps = [
+          { name: 'Calendar', bg: 'linear-gradient(180deg,#ffffff,#f0f2f7)', glyph: renderIosIconArt('calendar') },
+          { name: 'Photos', bg: 'linear-gradient(180deg,#ffffff,#f3f5fa)', glyph: renderIosIconArt('photos') },
+          { name: 'Maps', bg: '#edf2eb', glyph: renderIosIconArt('maps'), flush: true },
+          { name: 'Reflex', isReflex: true },
+          { name: 'Health', bg: 'linear-gradient(180deg,#ffffff,#f2f3f7)', glyph: renderIosIconArt('health'), flush: true },
+          { name: 'Wallet', bg: 'linear-gradient(160deg,#24262c,#111216)', glyph: renderIosIconArt('wallet') },
+          { name: 'Siri', bg: 'linear-gradient(180deg,#ffffff,#eef0f6)', glyph: renderIosIconArt('siri') },
+          { name: 'Settings', bg: 'linear-gradient(160deg,#8d929c,#5d626d)', glyph: renderIosIconArt('settings') }
+        ];
+
+        const gridHtml = duoApps.map(function (a) {
+          if (a.isReflex) {
+            return '<button type="button" class="rds-app-tile is-reflex-tile" data-action="launch-reflex" aria-label="Open Reflex">' +
+              '<span class="rds-app-icon is-reflex">' + reflexIconImg + badgeHtml + '</span>' +
+              '<span class="rds-app-label" style="font-weight:600">Reflex</span>' +
+            '</button>';
+          }
+          return '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="' + a.name + '">' +
+            '<span class="rds-app-icon" style="background:' + a.bg + (a.flush ? ';overflow:hidden' : '') + '">' + a.glyph + '</span>' +
+            '<span class="rds-app-label">' + a.name + '</span>' +
+          '</button>';
+        }).join('');
+
+        return (
+          '<div class="rds-duo-home">' +
+            '<div class="rds-duo-wallpaper" aria-hidden="true">' + IC.duoWallpaper + '</div>' +
+
+            /* Left 78% Home Grid */
+            '<div class="rds-duo-grid-zone">' +
+              '<div class="rds-duo-widgets">' +
+                '<div class="rds-duo-widget-col">' +
+                  '<button type="button" class="rds-duo-widget-card is-reflex-widget" data-action="launch-reflex" aria-label="Reflex live widget">' +
+                    '<div>' +
+                      '<div class="rds-rw-top">' +
+                        '<span class="rds-rw-brand"><img src="' + assetUrl('assets/icon-512.png') + '" alt="">Reflex</span>' +
+                        '<span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '" style="width:7px;height:7px"></span>' +
+                      '</div>' +
+                      '<div class="rds-rw-count">' + (state.peekStatus === 'pending' ? '1 Asking' : '3 Live') + '</div>' +
+                      '<div class="rds-rw-sub">Mac Studio · 8 ms</div>' +
+                    '</div>' +
+                    '<div class="rds-rw-rows">' +
+                      '<div class="rds-rw-row"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-done') + '"></span>agy · ' + (state.peekStatus === 'pending' ? 'needs you' : 'ready') + '</div>' +
+                      '<div class="rds-rw-row"><span class="rds-bead is-working"></span>claude · working</div>' +
+                    '</div>' +
+                  '</button>' +
+                  '<span class="rds-app-label">Reflex</span>' +
+                '</div>' +
+                '<div class="rds-duo-widget-col">' +
+                  '<div class="rds-duo-widget-card" role="group" aria-label="Calendar widget">' +
+                    '<div>' +
+                      '<div class="rds-cal-day">TUESDAY</div>' +
+                      '<div class="rds-cal-num">22</div>' +
+                    '</div>' +
+                    '<div class="rds-cal-empty">No Events Today</div>' +
+                  '</div>' +
+                  '<span class="rds-app-label">Calendar</span>' +
+                '</div>' +
+              '</div>' +
+
+              '<div class="rds-duo-icon-grid">' + gridHtml + '</div>' +
+
+              '<div class="rds-duo-page-dots" aria-hidden="true">' +
+                '<i class="is-active"></i><i></i>' +
+              '</div>' +
+            '</div>' +
+
+            /* Top-Right Floating Status Cluster (NO vertical rail or divider!) */
+            '<div class="rds-duo-status-float" aria-label="iPhone Duo status indicator">' +
+              '<div class="rds-duo-status-time">09:41</div>' +
+              statusRingSvg('rds-duo-status-ring', true) +
+            '</div>' +
+
+            /* Vertical Liquid Glass Dock anchored to RIGHT edge (Safari & Messages) */
+            '<aside class="rds-duo-vdock" aria-label="iPhone Duo vertical Liquid Glass dock">' +
+              '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Safari" aria-label="Safari">' +
+                '<span class="rds-app-icon" style="background:#ffffff">' + renderIosIconArt('safari') + '</span>' +
+              '</button>' +
+              '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Messages" aria-label="Messages">' +
+                '<span class="rds-app-icon" style="background:linear-gradient(160deg,#5df074,#22c55e)">' + renderIosIconArt('messages') + '</span>' +
+              '</button>' +
+            '</aside>' +
+
+            /* Circular Frosted Liquid Glass Search Button in Bottom-Right Corner */
+            '<button type="button" class="rds-duo-search-orb" data-action="toast" data-msg="Spotlight · Type Reflex or tap icon to unfold" aria-label="Search">' +
+              IC.searchOrb +
+            '</button>' +
+
+            (state.launching ? '<div class="rds-launch-flash"></div>' : '') +
+          '</div>'
+        );
+      }
+
+      /* iPhone 18 Pro Portrait Home Screen */
+      const proApps = [
+        { name: 'Calendar', bg: 'linear-gradient(180deg,#ffffff,#f0f2f7)', glyph: renderIosIconArt('calendar') },
+        { name: 'Photos', bg: 'linear-gradient(180deg,#ffffff,#f3f5fa)', glyph: renderIosIconArt('photos') },
+        { name: 'Maps', bg: '#edf2eb', glyph: renderIosIconArt('maps'), flush: true },
+        { name: 'Health', bg: 'linear-gradient(180deg,#ffffff,#f2f3f7)', glyph: renderIosIconArt('health'), flush: true },
+        { name: 'Wallet', bg: 'linear-gradient(160deg,#24262c,#111216)', glyph: renderIosIconArt('wallet') },
+        { name: 'Siri', bg: 'linear-gradient(180deg,#ffffff,#eef0f6)', glyph: renderIosIconArt('siri') },
+        { name: 'Settings', bg: 'linear-gradient(160deg,#8d929c,#5d626d)', glyph: renderIosIconArt('settings') },
+        { name: 'Reflex', isReflex: true }
       ];
 
-      const gridHtml = apps.map(function (a) {
+      const proGridHtml = proApps.map(function (a) {
         if (a.isReflex) {
           return '<button type="button" class="rds-app-tile is-reflex-tile" data-action="launch-reflex" aria-label="Open Reflex">' +
-            '<span class="rds-app-icon is-reflex">' + IC.reflexLogo + badgeHtml + '</span>' +
+            '<span class="rds-app-icon is-reflex">' + reflexIconImg + badgeHtml + '</span>' +
             '<span class="rds-app-label" style="font-weight:700">Reflex</span>' +
           '</button>';
         }
         return '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="' + a.name + '">' +
-          '<span class="rds-app-icon" style="background:' + a.bg + '">' + a.glyph + '</span>' +
+          '<span class="rds-app-icon" style="background:' + a.bg + (a.flush ? ';overflow:hidden' : '') + '">' + a.glyph + '</span>' +
           '<span class="rds-app-label">' + a.name + '</span>' +
         '</button>';
       }).join('');
@@ -504,48 +784,36 @@
       const dockHtml =
         '<div class="rds-ios-dock">' +
           '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Phone"><span class="rds-app-icon" style="background:linear-gradient(155deg,#52e078,#1da447)"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M6.6 10.8a15.2 15.2 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25c1.1.36 2.3.55 3.6.55a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.6 21 3 13.4 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.3.2 2.5.55 3.6a1 1 0 0 1-.25 1l-2.2 2.2z"/></svg></span></button>' +
-          '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Safari"><span class="rds-app-icon" style="background:linear-gradient(155deg,#4db5ff,#1d6ef2)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.6 13.6 8.2 15.8 10.4 10.4" fill="#ff5252" stroke="none"/></svg></span></button>' +
-          '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Messages"><span class="rds-app-icon" style="background:linear-gradient(155deg,#55e57e,#1ca648)"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.5 1.3 4.8 3.4 6.3L4 21l4.1-1.3c1.2.4 2.5.6 3.9.6 5.5 0 10-3.8 10-8.8S17.5 3 12 3z"/></svg></span></button>' +
-          '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Music"><span class="rds-app-icon" style="background:linear-gradient(155deg,#ff5e7a,#e11d48)"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></span></button>' +
+          '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Safari"><span class="rds-app-icon" style="background:#ffffff">' + renderIosIconArt('safari') + '</span></button>' +
+          '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Messages"><span class="rds-app-icon" style="background:linear-gradient(160deg,#5df074,#22c55e)">' + renderIosIconArt('messages') + '</span></button>' +
+          '<button type="button" class="rds-app-tile" data-action="launch-reflex"><span class="rds-app-icon is-reflex">' + reflexIconImg + '</span></button>' +
         '</div>';
 
-      const edgeBarHtml = isPro ? '' : (
-        '<aside class="rds-duo-edge-bar" aria-label="iPhone Duo verticalBarEdge status indicator">' +
-          '<div class="rds-edge-time">09:41</div>' +
-          statusRingSvg('rds-edge-ring', true) +
-        '</aside>'
-      );
-
       const widgetHtml =
-        '<div class="rds-home-widget-row">' +
+        '<div class="rds-home-widget-row" style="margin-top:8px">' +
           '<div class="rds-glass-widget">' +
             '<div class="rds-widget-kicker"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '"></span>Reflex</div>' +
-            '<div class="rds-widget-big">' + (state.peekStatus === 'pending' ? '1 Asking' : '4 Active') + '</div>' +
+            '<div class="rds-widget-big">' + (state.peekStatus === 'pending' ? '1 Asking' : '3 Live') + '</div>' +
             '<div class="rds-widget-sub">Mac Studio · 8 ms LAN</div>' +
           '</div>' +
-          '<div class="rds-glass-widget">' +
-            '<div class="rds-widget-kicker">Cupertino</div>' +
-            '<div class="rds-widget-big">64°</div>' +
-            '<div class="rds-widget-sub">Clear · H:68° L:52°</div>' +
+          '<div class="rds-glass-widget" style="background:rgba(16,17,22,0.86)">' +
+            '<div class="rds-cal-day">TUESDAY</div>' +
+            '<div class="rds-cal-num" style="font-size:24px">22</div>' +
+            '<div class="rds-widget-sub" style="color:rgba(255,255,255,0.48)">No Events Today</div>' +
           '</div>' +
         '</div>';
 
       return (
-        '<div class="rds-home-layout rds-wallpaper-sequoia">' +
-          '<div class="rds-wallpaper-mountains">' + IC.mountains + '</div>' +
+        '<div class="rds-home-layout rds-duo-home">' +
+          '<div class="rds-duo-wallpaper" aria-hidden="true">' + IC.duoWallpaper + '</div>' +
           '<div class="rds-home-main">' +
             '<div>' +
-              (isPro ? renderIosStatusBar() : '<div class="rds-home-date"><div class="rds-home-day">Tuesday, December 22</div></div>') +
+              renderIosStatusBar() +
               widgetHtml +
-              '<div class="rds-app-grid">' + gridHtml + '</div>' +
-              '<div style="text-align:center"><button type="button" class="rds-open-hint" data-action="launch-reflex">' +
-                '<span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '"></span>' +
-                '<span>' + (isPro ? 'Tap Reflex to open' : 'Tap Reflex to open &amp; unfold 7.6″') + '</span>' +
-              '</button></div>' +
+              '<div class="rds-app-grid" style="margin-top:16px">' + proGridHtml + '</div>' +
             '</div>' +
             dockHtml +
           '</div>' +
-          edgeBarHtml +
           (state.launching ? '<div class="rds-launch-flash"></div>' : '') +
         '</div>'
       );
@@ -857,7 +1125,6 @@
     }
 
     function renderRemoteMacScene() {
-      const appTitle = state.activeMacWin === 'vscode' ? 'Code' : 'Ghostty';
       const zoomScale = state.remoteZoom.toFixed(2);
       const zoomPct = Math.max(0, Math.min(100, ((state.remoteZoom - 1.0) / 2.0) * 100));
       const ticks = [];
@@ -865,9 +1132,7 @@
         ticks.push('<i class="rds-zoom-tick' + (i % 5 === 0 ? ' is-major' : '') + '"></i>');
       }
 
-      const ghosttyLines = (state.terminalLog.claude || []).slice(-4).map(function (l) {
-        return '<div class="rds-tl-line ' + l.cls + '">' + escapeHtml(l.text) + '</div>';
-      }).join('');
+      const beadPending = state.peekStatus === 'pending';
 
       const micBanner = state.micLive
         ? '<div class="rds-mic-banner">' +
@@ -888,7 +1153,6 @@
           '</div>'
         : '';
 
-      const beadPending = state.peekStatus === 'pending';
       const hotbarHtml =
         '<div class="rds-hotbar-wrap">' +
           '<div class="rds-capsule rds-cap-1">' +
@@ -897,11 +1161,11 @@
             '<button type="button" class="rds-hb-btn' + (state.zoomBarOpen || state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" title="Zoom Scrubber (2.5×)">' + IC.split + '</button>' +
             '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="toggle-remote-peek" title="Meniscus Agent Peek">' +
               '<span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span>' +
-              '<span>' + (beadPending ? '1' : '4') + '</span>' +
+              '<span>' + (beadPending ? '1' : '3') + '</span>' +
             '</button>' +
           '</div>' +
           '<div class="rds-capsule rds-cap-2">' +
-            '<button type="button" class="rds-hb-btn" data-action="focus-win" data-win="ghostty" title="Ghostty Terminal">' + IC.term + '</button>' +
+            '<button type="button" class="rds-hb-btn" data-action="focus-win" data-win="agy" title="Focus agy · reflex">' + IC.term + '</button>' +
             '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Mac Audio · Streaming 48kHz stereo" title="Mac Audio">' + IC.audio + '</button>' +
             '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Send photo/file → ~/Downloads/Reflex/" title="Send to Mac">' + IC.clip + '</button>' +
             '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Mac Studio awake · Tap &amp; hold to sleep" title="Sleep Mac">' + IC.moon + '</button>' +
@@ -924,51 +1188,146 @@
           '</div>' +
         '</div>';
 
+      /* Faithful Reflex Antigravity CLI (agy · reflex) Permission Block */
+      const agyPermBlock = beadPending
+        ? (
+          '<div class="rds-agy-perm">' +
+            '<div class="rds-agy-perm-head">Command</div>' +
+            '<div style="font-weight:700;color:#111827;font-size:9.2px">Requesting permission for:</div>' +
+            '<div class="rds-agy-perm-cmd">ovnfs land wave3-duo-sim-polish &amp;&amp; git log -n 2 --oneline</div>' +
+            '<div class="rds-agy-perm-q">Run this command?</div>' +
+            '<button type="button" class="rds-agy-opt is-primary" data-action="peek-decision" data-decision="once">&gt; 1. Yes, run command</button>' +
+            '<button type="button" class="rds-agy-opt" data-action="peek-decision" data-decision="session">&nbsp;&nbsp;2. Yes, and always allow for commands that start with \'ovnfs\'</button>' +
+            '<button type="button" class="rds-agy-opt" data-action="peek-decision" data-decision="reject">&nbsp;&nbsp;3. No, cancel</button>' +
+          '</div>'
+        )
+        : (
+          '<div class="rds-agy-perm">' +
+            '<div class="rds-agy-perm-head" style="color:' + (state.peekStatus === 'rejected' ? '#c26a0a' : '#15803d') + '">' +
+              (state.peekStatus === 'rejected' ? '✕ Command cancelled' : (state.peekStatus === 'done' ? '✓ Command completed (0.8s)' : '● Running approved command…')) +
+            '</div>' +
+            '<div class="rds-agy-perm-cmd">' +
+              (state.peekStatus === 'rejected'
+                ? 'Paused · waiting for steer instruction'
+                : '✓ Landed wave3-duo-sim-polish · 24/24 Duo assertions passed') +
+            '</div>' +
+            '<div style="color:#1e293b;margin-top:4px"><span style="color:#2563eb;font-weight:700">&gt; </span><span data-term-draft>' + escapeHtml(state.terminalDraft) + '</span><span class="rds-cursor" style="background:#2563eb"></span></div>' +
+          '</div>'
+        );
+
       return (
         '<div class="rds-remote-stage' + (state.touchMode ? ' is-touch-mode' : '') + '" data-remote-surface>' +
           '<div class="rds-mac-canvas rds-wallpaper-sequoia" data-mac-canvas style="transform:scale(' + zoomScale + ')">' +
             '<div class="rds-wallpaper-mountains">' + IC.mountains + '</div>' +
+
+            /* Authentic macOS Sequoia Menu Bar — Zero Collision on Top-Right! */
             '<div class="rds-mac-menubar">' +
               '<div class="rds-mac-menu-left">' +
                 '<span style="display:inline-flex;align-items:center">' + IC.apple + '</span>' +
-                '<span class="rds-mac-menu-app">' + appTitle + '</span>' +
+                '<span class="rds-mac-menu-app">Reflex</span>' +
                 '<span class="rds-mac-menu-item">File</span>' +
                 '<span class="rds-mac-menu-item">Edit</span>' +
                 '<span class="rds-mac-menu-item">View</span>' +
                 '<span class="rds-mac-menu-item">Window</span>' +
+                '<span class="rds-mac-menu-item">Help</span>' +
               '</div>' +
-              '<div class="rds-mac-menu-right"><span>Reflex Virtual Display</span><span>' + DISPLAY_PRESETS[state.displayPresetIdx].split(' ')[0] + '</span></div>' +
+              '<div class="rds-mac-menu-right">' +
+                '<button type="button" class="rds-mac-menu-status-btn" data-action="toggle-telemetry" title="Reflex Link Telemetry">' +
+                  '<img src="' + assetUrl('assets/icon-512.png') + '" alt="">' +
+                  '<i class="rds-dot-live" style="width:5px;height:5px"></i>' +
+                  '<span>8 ms</span>' +
+                '</button>' +
+                IC.wifiMenu +
+                IC.ctrlCenter +
+                '<span>Tue Dec 22 &nbsp;9:41 AM</span>' +
+              '</div>' +
             '</div>' +
 
-            /* Window 1: Ghostty running Claude Code */
-            '<div class="rds-mac-win' + (state.activeMacWin === 'ghostty' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" ' +
-              'data-action="focus-win" data-win="ghostty" style="left:46px;top:92px;width:430px;height:294px">' +
+            /* Authentic Reflex Floating Meniscus Edge Rail on Mac Desktop Left */
+            '<aside class="rds-meniscus-rail" aria-label="Reflex Meniscus desktop edge rail">' +
+              '<button type="button" class="rds-meniscus-item' + (state.activeMacWin === 'agy' ? ' is-active' : '') + '" data-action="focus-win" data-win="agy" title="agy · reflex">' +
+                '<img src="' + assetUrl('assets/logos/agy.png') + '" alt="agy">' +
+                '<i class="rds-meniscus-dot ' + (beadPending ? 'is-asking' : 'is-done') + '"></i>' +
+              '</button>' +
+              '<button type="button" class="rds-meniscus-item' + (state.activeMacWin === 'claude' ? ' is-active' : '') + '" data-action="focus-win" data-win="claude" title="claude · reflex">' +
+                '<img src="' + assetUrl('assets/logos/claude.png') + '" alt="claude">' +
+                '<i class="rds-meniscus-dot is-working"></i>' +
+              '</button>' +
+              '<button type="button" class="rds-meniscus-item' + (state.activeMacWin === 'codex' ? ' is-active' : '') + '" data-action="focus-win" data-win="codex" title="codex · api">' +
+                '<img src="' + assetUrl('assets/logos/codex.png') + '" alt="codex">' +
+                '<i class="rds-meniscus-dot is-done"></i>' +
+              '</button>' +
+            '</aside>' +
+
+            /* Window 2 (Top-Right): Faithful Reflex Claude Code Popout (claude · reflex) */
+            '<div class="rds-mac-win' + (state.activeMacWin === 'claude' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" ' +
+              'data-action="focus-win" data-win="claude" style="left:482px;top:36px;width:292px;height:226px">' +
               '<div class="rds-mac-titlebar">' +
-                '<span class="rds-traffic"><i></i><i></i><i></i></span>' +
-                '<span>ghostty — claude[tom] · reflex</span>' +
+                '<div class="rds-rfx-tb-left">' +
+                  '<span class="rds-traffic"><i></i><i></i><i></i></span>' +
+                  '<img class="rds-rfx-tb-logo" src="' + assetUrl('assets/logos/claude.png') + '" alt="">' +
+                  '<span class="rds-rfx-name">claude · reflex</span>' +
+                  '<span class="rds-rfx-profile is-claude">◉ tom</span>' +
+                '</div>' +
                 '<span class="rds-bead is-working" style="width:7px;height:7px"></span>' +
               '</div>' +
-              '<div class="rds-mac-win-body">' +
-                ghosttyLines +
-                '<div class="rds-tl-line"><span class="rds-tl-prompt">&gt; </span><span data-term-draft>' + escapeHtml(state.terminalDraft) + '</span><span class="rds-cursor"></span></div>' +
+              '<div class="rds-mac-win-body" style="font-size:9.1px">' +
+                '<div class="rds-tl-line" style="color:#f5c2a7">❯ Align KeyDeck pills &amp; Mic dock</div>' +
+                '<div class="rds-tl-line rds-tl-blue">● Read(site/duo-sim.css)</div>' +
+                '<div class="rds-tl-line rds-tl-blue">● Update(site/duo-sim.css)</div>' +
+                '<div class="rds-tl-line rds-diff-del">- justify-content: space-between;</div>' +
+                '<div class="rds-tl-line rds-diff-add">+ grid-template-columns: 1fr auto 1fr;</div>' +
+                '<div class="rds-tl-line rds-tl-green">✓ 12/12 checks passed (0.0px drift)</div>' +
+                '<div class="rds-tl-line"><span style="color:#f3a283">❯ </span><span data-term-draft>' + escapeHtml(state.activeMacWin === 'claude' ? state.terminalDraft : '') + '</span><span class="rds-cursor"></span></div>' +
               '</div>' +
             '</div>' +
 
-            /* Window 2: VS Code index.tsx */
-            '<div class="rds-mac-win' + (state.activeMacWin === 'vscode' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" ' +
-              'data-action="focus-win" data-win="vscode" style="left:354px;top:130px;width:398px;height:278px">' +
+            /* Window 3 (Bottom-Right): Faithful Reflex Codex Popout (codex · api) */
+            '<div class="rds-mac-win' + (state.activeMacWin === 'codex' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" ' +
+              'data-action="focus-win" data-win="codex" style="left:482px;top:272px;width:292px;height:202px">' +
               '<div class="rds-mac-titlebar">' +
-                '<span class="rds-traffic"><i></i><i></i><i></i></span>' +
-                '<span>index.tsx — reflex-duo</span>' +
-                '<span style="font-size:9px;color:#7aa2f7">TSX</span>' +
+                '<div class="rds-rfx-tb-left">' +
+                  '<span class="rds-traffic"><i></i><i></i><i></i></span>' +
+                  '<img class="rds-rfx-tb-logo" src="' + assetUrl('assets/logos/codex.png') + '" alt="">' +
+                  '<span class="rds-rfx-name">codex · api</span>' +
+                  '<span class="rds-rfx-profile is-codex">◉ work</span>' +
+                '</div>' +
+                '<span class="rds-bead is-done" style="width:7px;height:7px"></span>' +
+              '</div>' +
+              '<div class="rds-mac-win-body" style="font-size:9.1px">' +
+                '<div class="rds-tl-line rds-tl-prompt">› codex --profile work --sandbox</div>' +
+                '<div class="rds-tl-line rds-tl-dim">• Read DuoPostureEngine.swift</div>' +
+                '<div class="rds-tl-line rds-tl-blue">• Ran xcodebuild test ReflexiOS</div>' +
+                '<div class="rds-tl-line rds-tl-green">✓ 24/24 Duo Sim tests passed</div>' +
+                '<div class="rds-tl-line"><span class="rds-tl-prompt">› </span><span data-term-draft>' + escapeHtml(state.activeMacWin === 'codex' ? state.terminalDraft : '') + '</span><span class="rds-cursor"></span></div>' +
+              '</div>' +
+            '</div>' +
+
+            /* Window 1 (Front Primary): Pixel-Faithful Reflex Antigravity CLI (agy · reflex) */
+            '<div class="rds-mac-win is-reflex-light' + (state.activeMacWin === 'agy' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" ' +
+              'data-action="focus-win" data-win="agy" style="left:58px;top:58px;width:416px;height:416px">' +
+              '<div class="rds-mac-titlebar">' +
+                '<div class="rds-rfx-tb-left">' +
+                  '<span class="rds-traffic"><i></i><i></i><i></i></span>' +
+                  '<span class="rds-rfx-spinner" aria-hidden="true"></span>' +
+                  '<img class="rds-rfx-tb-logo" src="' + assetUrl('assets/logos/agy.png') + '" alt="">' +
+                  '<span class="rds-rfx-name">agy · reflex</span>' +
+                  '<span class="rds-rfx-profile">◉ tom</span>' +
+                  '<span class="rds-rfx-tb-meta">' + (beadPending ? 'working · ⚑ 1 needs you · Antigravity CLI' : 'working · all clear · Antigravity CLI') + '</span>' +
+                '</div>' +
+                '<div class="rds-rfx-tb-right">' + IC.winCube + IC.winDock + IC.chevDown + '</div>' +
               '</div>' +
               '<div class="rds-mac-win-body">' +
-                '<div><span class="rds-ln">1</span><span class="rds-kw">import</span> { <span class="rds-typ">PlaceholderScreen</span> } <span class="rds-kw">from</span> <span class="rds-str">\'@/components\'</span></div>' +
-                '<div><span class="rds-ln">2</span></div>' +
-                '<div><span class="rds-ln">3</span><span class="rds-kw">export default function</span> <span class="rds-fn">HomeScreen</span>() {</div>' +
-                '<div><span class="rds-ln">4</span>  <span class="rds-kw">return</span> &lt;<span class="rds-typ">PlaceholderScreen</span> title=<span class="rds-str">"<span data-live-title>' + escapeHtml(state.editorTitle) + '</span>"</span> /&gt;</div>' +
-                '<div><span class="rds-ln">5</span>}</div>' +
-                '<div><span class="rds-ln">6</span><span class="rds-com">// Meniscus Liquid Glass + 3-Capsule Hotbar</span></div>' +
+                '<div class="rds-agy-para"><strong>Xcode 27.3</strong> (Swift 6.4 + iOS 27.3 / iPhone Duo SDK) is live on <span class="rds-agy-code">mini</span> via <span class="rds-agy-code">reflex cua</span>; <span class="rds-agy-code">caffeinate</span> is active while all 3 agents verify the Duo build.</div>' +
+                '<div class="rds-agy-step"><i class="rds-dot-ring"></i><span>Thought for 1m 5s (Verified cover aspect ratio &amp; KeyDeck optics)</span></div>' +
+                '<div class="rds-agy-step"><i class="rds-dot-sm" style="background:#ef4444"></i><span><span class="rds-agy-act">Ran</span> (ssh mini \'ls -ld /Applications/Xcode.app\') · retried</span></div>' +
+                '<div class="rds-agy-step"><i class="rds-dot-sm" style="background:#16a34a"></i><span><span class="rds-agy-act">Messaged</span> 1 subagent · 10 more actions (2 reads, 8 cmds)</span></div>' +
+                '<div class="rds-agy-step"><i class="rds-dot-ring is-amber"></i><span><span class="rds-agy-act">Running</span> (reflex cua --on mini snapshot --pid 85242)</span></div>' +
+                agyPermBlock +
+              '</div>' +
+              '<div class="rds-agy-footer">' +
+                '<span>↑/↓ Navigate · tab Amend · esc cancel</span>' +
+                '<span>Gemini Neon · high · <span class="rds-agy-footer-flag' + (beadPending ? '' : ' is-ok') + '">' + (beadPending ? '⚑ 1 needs you' : '✓ 0 pending') + '</span></span>' +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -978,15 +1337,10 @@
 
           '<button type="button" class="rds-back-pill" data-action="goto-stage" data-target="duo-workspace">' + IC.chevLeft + '<span>Mac Studio</span></button>' +
 
-          '<button type="button" class="rds-hud-topright" data-action="toggle-telemetry" title="Stream &amp; Link Telemetry">' +
-            IC.lock +
-            '<span class="rds-hud-clock">09:41</span>' +
-            statusRingSvg('rds-hud-ring', true) +
-          '</button>' +
-
           (state.telemetryOpen ? (
             '<div class="rds-telemetry-pop">' +
               '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Host</span><span class="rds-telemetry-v">Mac Studio M3 Ultra</span></div>' +
+              '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Display</span><span class="rds-telemetry-v">' + DISPLAY_PRESETS[state.displayPresetIdx].split(' ')[0] + ' 1280×800</span></div>' +
               '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Route</span><span class="rds-telemetry-v is-green">Same Wi-Fi · 8 ms</span></div>' +
               '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Video</span><span class="rds-telemetry-v">60 fps · 4.2 Mbps</span></div>' +
               '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Pointer</span><span class="rds-telemetry-v">' + (state.touchMode ? 'Direct Touch' : 'Trackpad') + '</span></div>' +
@@ -996,7 +1350,7 @@
           micBanner +
 
           (state.spotlightOpen ? (
-            '<div class="rds-spotlight-pop">' + IC.search + '<span style="flex:1">Spotlight Search · <span style="opacity:.6">Xcode, Ghostty…</span></span><button type="button" data-action="toggle-spotlight" style="opacity:.6">esc</button></div>'
+            '<div class="rds-spotlight-pop">' + IC.search + '<span style="flex:1">Spotlight Search · <span style="opacity:.6">agy, claude, codex…</span></span><button type="button" data-action="toggle-spotlight" style="opacity:.6">esc</button></div>'
           ) : '') +
 
           (state.remotePeekOpen ? '<div class="rds-remote-peek-pop">' + renderPeekCardHtml(true) + '</div>' : '') +
@@ -1009,7 +1363,65 @@
       );
     }
 
+    function renderXcodeSimWindowHtml() {
+      const beadPending = state.peekStatus === 'pending';
+      return (
+        '<div class="rds-xcode-win">' +
+          '<div class="rds-xcode-bar">' +
+            '<span class="rds-xcode-traffic"><i></i><i></i><i></i></span>' +
+            '<span class="rds-xcode-title">iPhone 18 Pro — iOS 27.3</span>' +
+            '<span class="rds-xcode-tools">' + IC.simHome + IC.simCam + '</span>' +
+          '</div>' +
+          '<div class="rds-xcode-body">' +
+            '<div class="rds-mini-sim-phone" data-xcode-sim-phone>' +
+              '<div class="rds-mini-sim-screen">' +
+                '<div class="rds-mini-sim-status">' +
+                  '<span>9:41</span>' +
+                  '<div class="rds-mini-sim-notch"></div>' +
+                  '<span>5G</span>' +
+                '</div>' +
+                '<div class="rds-mini-sim-hdr">' +
+                  '<span class="rds-mini-sim-brand">Reflex</span>' +
+                  '<i class="rds-mini-sim-live"></i>' +
+                '</div>' +
+                '<div class="rds-mini-sim-card">' +
+                  '<div class="rds-mini-sim-kicker">LIVE PREVIEW</div>' +
+                  '<div class="rds-mini-sim-title" data-sim-title>' + escapeHtml(state.editorTitle || 'Duo Remote') + '</div>' +
+                  '<div class="rds-mini-sim-sub">clamshell-90 · 60fps</div>' +
+                '</div>' +
+                '<div class="rds-mini-sim-list">' +
+                  '<div class="rds-mini-sim-row"><i style="background:' + (beadPending ? '#ffb021' : '#40d187') + '"></i><span>agy · reflex</span></div>' +
+                  '<div class="rds-mini-sim-row"><i style="background:#5c8cff"></i><span>claude · reflex</span></div>' +
+                  '<div class="rds-mini-sim-row"><i style="background:#40d187"></i><span>codex · api</span></div>' +
+                '</div>' +
+                '<div class="rds-mini-sim-dock"><i></i><i></i><i></i><i></i></div>' +
+                '<div class="rds-mini-sim-home"></div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
     function renderClamshellScene() {
+      const clamMenuApp = state.clamApp === 'xcode' ? 'Xcode' : (state.clamApp === 'claude' ? 'Reflex' : (state.clamApp === 'ghostty' ? 'Ghostty' : (state.clamApp === 'safari' ? 'Safari' : 'Code')));
+      const clamMenuBar =
+        '<div class="rds-mac-menubar" style="height:20px;font-size:9.8px;padding:0 18px">' +
+          '<div class="rds-mac-menu-left" style="gap:9px">' +
+            '<span style="display:inline-flex;align-items:center">' + IC.apple + '</span>' +
+            '<span class="rds-mac-menu-app">' + clamMenuApp + '</span>' +
+            '<span class="rds-mac-menu-item">File</span>' +
+            '<span class="rds-mac-menu-item">Edit</span>' +
+            '<span class="rds-mac-menu-item">View</span>' +
+          '</div>' +
+          '<div class="rds-mac-menu-right" style="gap:7px;font-size:9.5px">' +
+            '<i class="rds-dot-live" style="width:5px;height:5px"></i>' +
+            '<span>90° Clamshell</span>' +
+            IC.wifiMenu +
+            '<span>12:09</span>' +
+          '</div>' +
+        '</div>';
+
       let topContent = '';
       if (state.clamApp === 'ghostty' || state.clamApp === 'claude') {
         const lines = (state.terminalLog.claude || []).map(function (l) {
@@ -1017,7 +1429,6 @@
         }).join('');
         topContent =
           '<div style="width:100%;height:100%;display:flex;flex-direction:column;background:#10121b">' +
-            '<div class="rds-mac-menubar"><div class="rds-mac-menu-left"><span style="display:inline-flex;align-items:center">' + IC.apple + '</span><span class="rds-mac-menu-app">' + (state.clamApp === 'claude' ? 'Claude Code' : 'Ghostty') + '</span><span class="rds-mac-menu-item">File</span><span class="rds-mac-menu-item">Edit</span><span class="rds-mac-menu-item">View</span></div><div class="rds-mac-menu-right"><span>Mac Studio · Clamshell</span></div></div>' +
             '<div style="flex:1;padding:12px 16px;font-family:var(--rds-mono);font-size:11.5px;line-height:1.58;overflow:hidden">' +
               lines +
               '<div class="rds-tl-line"><span class="rds-tl-prompt">&gt; </span><span data-term-draft>' + escapeHtml(state.terminalDraft) + '</span><span class="rds-cursor"></span></div>' +
@@ -1025,8 +1436,8 @@
           '</div>';
       } else if (state.clamApp === 'xcode') {
         topContent =
-          '<div class="rds-clam-editor" style="width:64%">' +
-            '<div class="rds-clam-tabs"><span class="rds-clam-tab-active">KeyDeckView.swift</span><span style="opacity:.5;font-size:10px">ReflexiOS · iOS 26</span></div>' +
+          '<div class="rds-clam-editor">' +
+            '<div class="rds-clam-tabs"><span class="rds-clam-tab-active">KeyDeckView.swift</span><span style="opacity:.5;font-size:10px">ReflexiOS · iOS 27</span></div>' +
             '<div class="rds-clam-crumb">ios &gt; ReflexiOS &gt; KeyDeckView.swift</div>' +
             '<div class="rds-clam-code">' +
               '<div><span class="rds-ln">1</span><span class="rds-kw">struct</span> <span class="rds-typ">KeyDeckView</span>: <span class="rds-typ">View</span> {</div>' +
@@ -1037,11 +1448,9 @@
               '<div><span class="rds-ln">6</span>  }</div>' +
               '<div><span class="rds-ln">7</span>}</div>' +
             '</div>' +
-            '<div class="rds-clam-status"><span>⎇ main* · Build Succeeded</span><span>Swift 6.1</span></div>' +
+            '<div class="rds-clam-status"><span>⎇ main* · Build Succeeded</span><span>Swift 6.4</span></div>' +
           '</div>' +
-          '<div class="rds-clam-sim">' +
-            '<div class="rds-mini-sim-phone"><div class="rds-mini-sim-notch"></div><div class="rds-mini-sim-title" data-sim-title>' + escapeHtml(state.editorTitle) + '</div><div class="rds-mini-sim-sub">iPhone Duo Simulator</div><div class="rds-mini-sim-dots"><i></i><i></i><i></i></div></div>' +
-          '</div>';
+          '<div class="rds-clam-sim">' + renderXcodeSimWindowHtml() + '</div>';
       } else if (state.clamApp === 'safari') {
         topContent =
           '<div style="width:100%;height:100%;display:flex;flex-direction:column;background:#131622">' +
@@ -1053,7 +1462,7 @@
             '</div>' +
           '</div>';
       } else {
-        // Default: Exact uploaded_media_0 (VS Code index.tsx + Live iOS Simulator Preview!)
+        // Default: VS Code index.tsx + Faithful Slim macOS Xcode Simulator Window!
         topContent =
           '<div class="rds-clam-editor">' +
             '<div class="rds-clam-tabs"><span class="rds-clam-tab-active"><span style="color:#60a5fa">⚛</span> index.tsx</span><span style="opacity:.5;font-size:10px">Prettier · TSX</span></div>' +
@@ -1077,14 +1486,7 @@
             '</div>' +
             '<div class="rds-clam-status"><span>⎇ main* &nbsp;0 ⚠ 0 ✕ &nbsp;-- INSERT --</span><span data-scroll-readout>' + (state.clamPadMode ? (Math.round((state.clamScroll / 110) * 100) + '% · Pad') : 'Prettier') + '</span></div>' +
           '</div>' +
-          '<div class="rds-clam-sim">' +
-            '<div class="rds-mini-sim-phone">' +
-              '<div class="rds-mini-sim-notch"></div>' +
-              '<div class="rds-mini-sim-title" data-sim-title>' + escapeHtml(state.editorTitle) + '</div>' +
-              '<div class="rds-mini-sim-sub">Live Simulator</div>' +
-              '<div class="rds-mini-sim-dots"><i></i><i></i><i></i></div>' +
-            '</div>' +
-          '</div>';
+          '<div class="rds-clam-sim">' + renderXcodeSimWindowHtml() + '</div>';
       }
 
       const pinnedAppsClam = [
@@ -1100,7 +1502,7 @@
           '<div class="rds-deck-shell">' +
             '<div class="rds-deck-strip">' +
               '<div class="rds-deck-strip-left">' +
-                '<span class="rds-lang-pill" style="color:#93b4ff;border-color:rgba(92,140,255,0.4)">Trackpad</span>' +
+                '<span class="rds-lang-pill" style="color:#93b4ff;border-color:rgba(92,140,255,0.4)"><span>Trackpad</span></span>' +
                 pinnedAppsClam.map(function (p) {
                   const act = state.clamApp === p.id ? ' is-active' : '';
                   return '<button type="button" class="rds-pinned-app' + act + '" data-action="switch-clam-app" data-app="' + p.id + '" title="' + p.title + '">' + p.icon + '</button>';
@@ -1141,16 +1543,12 @@
       return (
         '<div class="rds-clamshell">' +
           '<div class="rds-clam-top">' +
-            topContent +
+            clamMenuBar +
+            '<div class="rds-clam-top-body">' + topContent + '</div>' +
             (state.clamPadMode ? '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' : '') +
-            (state.dragLock ? '<button type="button" class="rds-drag-pill" style="top:34px" data-action="release-drag">' + IC.lock + '<span>Tap to let go</span></button>' : '') +
-            '<button type="button" class="rds-hud-topright" style="top:8px;right:10px" data-action="toast" data-msg="90° Clamshell · 14pt hinge dead zone">' +
-              IC.lock +
-              '<span class="rds-hud-clock">12:09</span>' +
-              statusRingSvg('rds-hud-ring', false) +
-            '</button>' +
+            (state.dragLock ? '<button type="button" class="rds-drag-pill" style="top:28px" data-action="release-drag">' + IC.lock + '<span>Tap to let go</span></button>' : '') +
             (state.micLive ? (
-              '<div class="rds-mic-banner" style="top:10px">' +
+              '<div class="rds-mic-banner" style="top:24px">' +
                 '<span style="color:var(--rds-orange);display:inline-flex">' + IC.mic + '</span>' +
                 '<span>Reflex Microphone live</span>' +
                 '<span class="rds-wave" style="color:var(--rds-orange)"><i></i><i></i><i></i><i></i><i></i></span>' +
@@ -1189,21 +1587,17 @@
       return (
         '<div class="rds-cover-pad-view">' +
           '<div class="rds-cover-mac-top rds-wallpaper-sequoia">' +
-            '<div class="rds-mac-menubar" style="height:20px;font-size:9.5px">' +
+            '<div class="rds-mac-menubar" style="height:20px;font-size:9.5px;padding:0 18px">' +
               '<div class="rds-mac-menu-left"><span style="display:inline-flex;align-items:center">' + IC.apple + '</span><span class="rds-mac-menu-app">Xcode</span><span class="rds-mac-menu-item">Mac Studio</span></div>' +
-              '<div class="rds-mac-menu-right"><span>Cover 5.4″</span></div>' +
+              '<div class="rds-mac-menu-right" style="gap:6px;font-size:9.5px"><span>Cover 5.4″</span>' + IC.wifiMenu + '<span>09:41</span></div>' +
             '</div>' +
             '<div class="rds-cover-code-scroll">' +
-              '<div class="rds-mac-titlebar" style="height:22px;font-size:9.5px;padding-right:48px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span style="opacity:.55" data-scroll-readout>' + Math.round((state.coverScroll / 150) * 100) + '%</span></div>' +
+              '<div class="rds-mac-titlebar" style="height:22px;font-size:9.5px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span style="opacity:.55" data-scroll-readout>' + Math.round((state.coverScroll / 150) * 100) + '%</span></div>' +
               '<div style="flex:1;overflow:hidden;position:relative">' +
                 '<div class="rds-cover-code-inner" data-cover-code style="transform:translateY(-' + state.coverScroll + 'px)">' + codeLines + '</div>' +
               '</div>' +
             '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
-            '<button type="button" class="rds-hud-topright" style="top:22px;right:8px" data-action="toast" data-msg="Cover 5.4″ · 8 ms LAN">' +
-              '<span class="rds-hud-clock">09:41</span>' +
-              statusRingSvg('rds-hud-ring', true) +
-            '</button>' +
             (state.dragLock ? '<button type="button" class="rds-drag-pill" data-action="release-drag">' + IC.lock + '<span>Tap to let go</span></button>' : '') +
           '</div>' +
 
@@ -1340,6 +1734,7 @@
       }
       state.lastPosture = meta.posture;
       elDevice.setAttribute('data-posture', meta.posture);
+      elDevice.classList.toggle('is-home-screen', state.stage === 'duo-home' || state.stage === 'pro-home');
 
       let html = '';
       switch (state.stage) {
@@ -1869,7 +2264,8 @@
           break;
         case 'switch-clam-app':
           state.clamApp = actEl.getAttribute('data-app');
-          state.activeMacWin = state.clamApp === 'vscode' ? 'vscode' : 'ghostty';
+          if (state.clamApp === 'claude') state.activeMacWin = 'claude';
+          else if (state.clamApp === 'ghostty') state.activeMacWin = 'agy';
           renderScene();
           break;
         case 'toggle-fn':
