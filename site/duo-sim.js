@@ -1572,12 +1572,12 @@
       plateauGroup.rotation.y = Math.PI; // Local +Z faces outward from back; -X = viewer LEFT, +X = viewer RIGHT!
 
       const isProWide = cfg.variant === 'pro-wide';
-      const pw = cfg.pw || (isProWide ? 304 : 274);
-      const ph = cfg.ph || (isProWide ? 128 : 106);
-      const pr = cfg.pr || (isProWide ? 35 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
-      const pd = isProWide ? 8.4 : 7.8;
-      const pBev = isProWide ? 4.0 : 3.8;
-      const s = isProWide ? (pw / 304) : (pw / 274);
+      const pw = cfg.pw || (isProWide ? 308 : 310);
+      const ph = cfg.ph || (isProWide ? 186 : 132);
+      const pr = cfg.pr || (isProWide ? 42 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
+      const pd = isProWide ? 9.6 : 9.0;
+      const pBev = isProWide ? 6.0 : 5.8;
+      const s = isProWide ? (pw / 308) : (pw / 310);
 
       // Compute exact lens & sensor hole specs so ExtrudeGeometry mills REAL physical optical pits!
       let lensSpecs;
@@ -1586,23 +1586,25 @@
       let micSpec;
 
       if (isProWide) {
-        // iPhone 18 Pro (304 × 128): 3 triangular Pro lenses LEFT (-X), Flash / Mic / LiDAR RIGHT (+X)
+        // 1:1 Apple iPhone 18 Pro (308 × 186): 3 bold large Pro lenses tightly hugging top/left/bottom edges,
+        // balanced with larger Flash / Mic / LiDAR on the right!
         lensSpecs = [
-          { x: -102 * s, y: 29 * s, outerR: 24.5 * s, arTint: [0.18, 0.34, 0.78], tag: 'pro-uw' },
-          { x: -102 * s, y: -29 * s, outerR: 24.5 * s, arTint: [0.34, 0.22, 0.68], tag: 'pro-main' },
-          { x: -48 * s, y: 0, outerR: 24.5 * s, arTint: [0.10, 0.50, 0.56], tag: 'pro-tele' }
+          { x: -101 * s, y: 43 * s, outerR: 40.5 * s, arTint: [0.18, 0.34, 0.78], tag: 'pro-uw' },
+          { x: -101 * s, y: -43 * s, outerR: 40.5 * s, arTint: [0.34, 0.22, 0.68], tag: 'pro-main' },
+          { x: -21 * s, y: 0, outerR: 40.5 * s, arTint: [0.10, 0.50, 0.56], tag: 'pro-tele' }
         ];
-        flashSpec = { x: 106 * s, y: 31 * s, r: 9.8 * s };
-        micSpec = { x: 106 * s, y: 0, r: 2.5 * s, isPill: false };
-        lidarSpec = { x: 106 * s, y: -31 * s, r: 9.8 * s };
+        flashSpec = { x: 106 * s, y: 50 * s, r: 15.2 * s };
+        micSpec = { x: 106 * s, y: 0, r: 3.0 * s, isPill: false };
+        lidarSpec = { x: 106 * s, y: -50 * s, r: 15.6 * s };
       } else {
-        // iPhone Duo (274 × 106): 2 large horizontal lenses LEFT, refined Mic + True Tone Flash RIGHT!
+        // 1:1 Apple iPhone Duo (310 × 132): 2 bold large horizontal lenses hugging outer edge,
+        // refined Mic pill + True Tone Flash on the right!
         lensSpecs = [
-          { x: -78 * s, y: 0, outerR: 35.5 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
-          { x: 8 * s, y: 0, outerR: 35.5 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
+          { x: -91 * s, y: 0, outerR: 48.0 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
+          { x: 14 * s, y: 0, outerR: 48.0 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
         ];
-        micSpec = { x: 86 * s, y: 15.5 * s, r: 3.1 * s, isPill: true };
-        flashSpec = { x: 86 * s, y: -14.5 * s, r: 9.8 * s };
+        micSpec = { x: 104 * s, y: 19 * s, r: 3.4 * s, isPill: true };
+        flashSpec = { x: 104 * s, y: -18 * s, r: 12.2 * s };
       }
 
       const holes = [];
@@ -1613,9 +1615,9 @@
       holes.push({ x: flashSpec.x, y: flashSpec.y, r: flashSpec.r * 0.84 });
       if (lidarSpec) holes.push({ x: lidarSpec.x, y: lidarSpec.y, r: lidarSpec.r * 0.84 });
 
-      // 1. Soft Procedural Rounded-Rect Ambient Occlusion Contact Shadow sitting directly under plateau skirt!
-      const aoPad = 26;
-      const plateauAoTex = createPlateauAoTexture(THREE, pw, ph, pr, aoPad);
+      // 1. Soft Procedural Rounded-Rect Ambient Occlusion Contact Shadow sitting strictly inside backplate margin!
+      const aoPad = 10;
+      const plateauAoTex = createPlateauAoTexture(THREE, pw + 4, ph + 4, pr + 2, aoPad);
       const plateauAoMat = new THREE.MeshBasicMaterial({
         map: plateauAoTex,
         transparent: true,
@@ -1623,15 +1625,22 @@
         depthTest: true
       });
       const plateauAoMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(pw + aoPad * 2, ph + aoPad * 2),
+        new THREE.PlaneGeometry(pw + 4 + aoPad * 2, ph + 4 + aoPad * 2),
         plateauAoMat
       );
-      plateauAoMesh.position.set(0, -1.2, 0.08);
+      plateauAoMesh.position.set(0, -1.0, 0.08);
       plateauAoMesh.renderOrder = 1;
       plateauGroup.add(plateauAoMesh);
 
-      // 2. Sculpted Multi-Segment Chamfered Camera Plateau (6 smooth bevel segments + pierced optical pits!)
-      const plateauGeo = makeRoundedSlabGeo(THREE, pw, ph, pd, pr, pBev, holes, 6);
+      // 2a. Gradual Translucent Molded-Acrylic / Sculpted Glass Transition Skirt (stays strictly within frame margin!)
+      const skirtGeo = makeRoundedSlabGeo(THREE, pw + 12, ph + 12, pd * 0.52, pr + 6, pd * 0.44, null, 8);
+      const skirtMesh = new THREE.Mesh(skirtGeo, mats.plateauAcrylicSkirt);
+      skirtMesh.position.z = pd * 0.22;
+      skirtMesh.renderOrder = 2;
+      plateauGroup.add(skirtMesh);
+
+      // 2b. Sculpted Glossy Color-Infused Glass Camera Plateau (10 smooth bevel segments + pierced optical pits!)
+      const plateauGeo = makeRoundedSlabGeo(THREE, pw, ph, pd, pr, pBev, holes, 10);
       const base = new THREE.Mesh(
         plateauGeo,
         isProWide ? mats.proPlateauTitanium : mats.duoPlateauTitanium
@@ -1664,23 +1673,27 @@
         aoPlane.renderOrder = 1;
         lensGroup.add(aoPlane);
 
-        // (b) Sculpted Dark Anodized Titanium Protruding Camera Ring (hollow, smooth 8-pt chamfer profile!)
-        // Profile walks: inner barrel seat UP -> narrow rounded front lip OUT -> outer wall DOWN -> curved plateau fillet!
+        // (b) CNC Precision-Cut Dark Anodized Titanium Protruding Camera Ring
+        // Flat precision-milled top face + crisp narrow 45° diamond-cut micro-chamfers + straight vertical CNC wall!
+        const rInnerFlat = glassR + 0.55;
+        const rOuterFlat = outerR - 0.48;
         const ringProfile = [
           [boreR, pd - 0.6],
-          [boreR, zTop - 1.35],
-          [glassR + 0.25, zTop - 0.85],       // Recessed shelf where sapphire cover glass seats flush
-          [glassR + 0.65, zTop - 0.18],       // Inner lip chamfer
-          [(glassR + outerR) * 0.50, zTop + 0.16], // Crown of narrow machined titanium bezel lip
-          [outerR - 0.65, zTop - 0.08],       // Outer lip chamfer (catches crisp studio glint!)
-          [outerR + 0.05, zTop - 0.95],
-          [outerR + 0.22, pd + 1.85],         // Sleek dark titanium outer barrel wall
-          [outerR + 0.75, pd + 0.80],         // Smooth curved fillet blending into plateau
-          [outerR + 1.85, pd - 0.10],
-          [outerR + 2.55, pd - 0.35]
+          [boreR, zTop - 1.15],
+          [glassR + 0.22, zTop - 0.72],        // Recessed shelf where sapphire cover glass seats flush
+          [glassR + 0.25, zTop - 0.36],        // Crisp inner glass lip wall
+          [rInnerFlat, zTop],                  // Sharp 45° inner diamond-cut micro-chamfer
+          [rInnerFlat + 0.14, zTop],           // Planar normal anchor (keeps top face dead-flat!)
+          [rOuterFlat - 0.14, zTop],           // Planar normal anchor
+          [rOuterFlat, zTop],                  // Outer flat edge before 45° diamond-cut bevel
+          [outerR, zTop - 0.46],               // Razor-crisp 45° outer diamond-cut micro-chamfer
+          [outerR, zTop - 0.62],               // Vertical cylinder normal anchor
+          [outerR, pd + 0.55],                 // Straight precision-cut cylindrical outer wall
+          [outerR + 0.16, pd + 0.18],          // Tight machined micro-fillet into plateau
+          [outerR + 0.58, pd - 0.18]
         ];
         const ringMesh = new THREE.Mesh(
-          makeLatheProfileGeo(THREE, ringProfile, 40),
+          makeLatheProfileGeo(THREE, ringProfile, 64),
           mats.darkLensTitanium
         );
         lensGroup.add(ringMesh);
@@ -2681,24 +2694,40 @@
         });
 
         const detailMats = {
+          // Glossy sculpted color-infused acrylic/glass plateau (contrasts with satin matte Ceramic Shield back!)
           duoPlateauTitanium: new THREE.MeshPhysicalMaterial({
-            color: 0x152236,
-            metalness: 0.42,
-            roughness: 0.24,
-            clearcoat: 0.56,
-            clearcoatRoughness: 0.18,
-            envMapIntensity: 1.42
+            color: 0x16243b,
+            metalness: 0.16,
+            roughness: 0.15,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.06,
+            ior: 1.54,
+            reflectivity: 1.0,
+            envMapIntensity: 1.72
           }),
           proPlateauTitanium: new THREE.MeshPhysicalMaterial({
-            color: 0x17253a,
-            metalness: 0.54,
-            roughness: 0.25,
-            roughnessMap: frostedMaps.roughnessMap,
-            bumpMap: frostedMaps.bumpMap,
-            bumpScale: 0.16,
-            clearcoat: 0.44,
-            clearcoatRoughness: 0.20,
-            envMapIntensity: 1.44
+            color: 0x17263d,
+            metalness: 0.22,
+            roughness: 0.16,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.07,
+            ior: 1.54,
+            reflectivity: 1.0,
+            envMapIntensity: 1.72
+          }),
+          // Gradual translucent molded-acrylic transition collar around plateau base!
+          plateauAcrylicSkirt: new THREE.MeshPhysicalMaterial({
+            color: 0x203556,
+            metalness: 0.05,
+            roughness: 0.10,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.05,
+            ior: 1.52,
+            reflectivity: 1.0,
+            transparent: true,
+            opacity: 0.36,
+            depthWrite: false,
+            envMapIntensity: 1.85
           }),
           // Dark Machined Anodized Titanium Lens Ring (NEVER bright chalky white!)
           darkLensTitanium: new THREE.MeshPhysicalMaterial({
@@ -2888,9 +2917,9 @@
         bookRightPivot.add(duoRearEmblem);
 
         // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Camera Half Rear!
-        // Viewed from behind (-Z): outer-left edge is world x=412 -> exact 25px concentric top & outer-left margin!
+        // Tight outer-left & top edge proximity (~12px) matching Apple's real iPhone Duo hardware!
         addCameraPlateau(THREE, bookRightPivot, {
-          variant: 'duo-pill', x: 250, y: 224, zBack: -DUO_HALF_T - 0.12
+          variant: 'duo-pill', x: 245, y: 222, zBack: -DUO_HALF_T - 0.12, pw: 310, ph: 132, pr: 66
         }, detailMats);
 
         // Side Volume + Flush Touch ID Power Buttons on Right Titanium Rail
@@ -3213,7 +3242,7 @@
 
         // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Rear of Top Lid!
         addCameraPlateau(THREE, clamTopPivot, {
-          variant: 'duo-pill', x: 152, y: 320, zBack: -DUO_HALF_T - 0.12, pw: 252, ph: 100, pr: 50
+          variant: 'duo-pill', x: 144, y: 320, zBack: -DUO_HALF_T - 0.12, pw: 286, ph: 122, pr: 61
         }, detailMats);
 
         const clamTopObj = new THREE.CSS3DObject(screens.clamTop);
@@ -3297,35 +3326,35 @@
           envMapIntensity: 1.15
         });
         const proInsetLip = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 304.8, 521.8, 0.45, 36.2, 0.18),
+          makeRoundedSlabGeo(THREE, 305.6, 459.6, 0.45, 37.6, 0.18),
           proInsetBevelLipMat
         );
-        proInsetLip.position.set(0, -74.5, -PRO_HALF_T + 0.14);
+        proInsetLip.position.set(0, -106.0, -PRO_HALF_T + 0.14);
         proGroup.add(proInsetLip);
 
         const proInsetSeam = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 303.6, 520.6, 0.6, 35.6, 0.18),
+          makeRoundedSlabGeo(THREE, 304.2, 458.2, 0.6, 37.0, 0.18),
           proInsetGrooveMat
         );
-        proInsetSeam.position.set(0, -74.5, -PRO_HALF_T + 0.04);
+        proInsetSeam.position.set(0, -106.0, -PRO_HALF_T + 0.04);
         proGroup.add(proInsetSeam);
 
         const proInsetGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 301.2, 518.2, 1.05, 34.6, 0.42, null, 6),
+          makeRoundedSlabGeo(THREE, 302.0, 456.0, 1.05, 36.0, 0.42, null, 6),
           proInsetGlassMat
         );
-        proInsetGlass.position.set(0, -74.5, -PRO_HALF_T - 0.12);
+        proInsetGlass.position.set(0, -106.0, -PRO_HALF_T - 0.12);
         proGroup.add(proInsetGlass);
 
         // Centered Glossy Dark Rear Emblem on Ceramic Shield 2 Inset Panel
         const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(134, 134), rearEmblemMat);
         proRearEmblem.rotation.y = Math.PI;
-        proRearEmblem.position.set(0, -72, -PRO_HALF_T - 0.72);
+        proRearEmblem.position.set(0, -102, -PRO_HALF_T - 0.72);
         proGroup.add(proRearEmblem);
 
-        // 1:1 iPhone 18 Pro Full-Width Sculpted Camera Plateau (3 optical lenses LEFT, Flash + Mic + LiDAR RIGHT!)
+        // 1:1 iPhone 18 Pro Full-Width Sculpted Camera Plateau (3 bold Pro lenses LEFT, Flash + Mic + LiDAR RIGHT!)
         addCameraPlateau(THREE, proGroup, {
-          variant: 'pro-wide', x: 0, y: 267, zBack: -PRO_HALF_T - 0.12, pw: 304, ph: 128, pr: 35
+          variant: 'pro-wide', x: 0, y: 244, zBack: -PRO_HALF_T - 0.12, pw: 308, ph: 186, pr: 42
         }, detailMats);
 
         // Left edge: Action Button + Volume Up + Volume Down
