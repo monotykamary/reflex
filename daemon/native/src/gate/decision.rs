@@ -142,19 +142,34 @@ async fn context(
             break;
         }
     }
-    let session = s(b, "session");
+    let is_agy_subagent = kind == "agy" && !s(b, "parentSession").is_empty();
+    let root_session = s(b, "rootSession");
+    let raw_session = s(b, "session");
+    let session = if is_agy_subagent
+        && !root_session.is_empty()
+        && root_session != raw_session
+    {
+        root_session
+    } else {
+        raw_session
+    };
     if session.is_empty()
         || !session
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
         || !s(b, "agentId").is_empty()
-        || !s(b, "parentSession").is_empty()
+        || (!is_agy_subagent && !s(b, "parentSession").is_empty())
+        || (is_agy_subagent && session == raw_session)
         || !s(b, "machine").is_empty()
         || s(b, "pane").contains('/')
     {
         return (messages, global, images);
     }
-    let mut path = PathBuf::from(s(b, "transcriptPath"));
+    let mut path = if is_agy_subagent {
+        PathBuf::new()
+    } else {
+        PathBuf::from(s(b, "transcriptPath"))
+    };
     if kind == "amp" {
         let Some(thread) = super::transcript::amp_path(&home, b) else {
             return (messages, global, images);
@@ -191,14 +206,18 @@ async fn context(
     };
     let matching = roots.iter().any(|root| {
         let base = root.join(folder);
+        let canonical_base = std::fs::canonicalize(&base).unwrap_or(base);
         if kind == "amp" {
-            super::transcript::amp_path(&home, b).as_ref() == Some(&path)
+            super::transcript::amp_path(&home, b)
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                .as_ref()
+                == Some(&path)
         } else if kind == "agy" {
-            path == base
+            path == canonical_base
                 .join(session)
                 .join(".system_generated/logs/transcript.jsonl")
         } else {
-            path.starts_with(base)
+            path.starts_with(canonical_base)
                 && path.extension().is_some_and(|e| e == "jsonl")
                 && path.file_stem().and_then(|p| p.to_str()).is_some_and(|n| {
                     n == session

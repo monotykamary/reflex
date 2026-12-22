@@ -151,7 +151,7 @@ mod tests {
         assert!(
             s(&f.api("", &json!({"op":"hint","pane":"t3"})).await?, "hint").contains("Parallel")
         );
-        let (mut server, mut client) = UnixStream::pair()?;
+        let (mut server, client) = UnixStream::pair()?;
         f.turn_end(&mut server, &json!({"pane":"t3","session":"other"}))
             .await?;
         drop(client);

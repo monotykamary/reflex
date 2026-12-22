@@ -123,7 +123,10 @@ impl Model {
                     && p["seq"] == a["seq"]
                     && p["session"] == a["session"]
                     && (p["screen"] == a["screen"]
-                        || (a["kind"] != "claude" && menu(text(p, "screen"), pane) == options))
+                        || (a["kind"] == "agy"
+                            && crate::gate::same_prompt(text(p, "screen"), screen, pane))
+                        || (!matches!(text(a, "kind"), "claude" | "agy")
+                            && menu(text(p, "screen"), pane) == options))
             });
             let change = Transition::run(&TransitionInput {
                 blocked: a["status"] == "blocked",
@@ -320,11 +323,12 @@ async fn execute(app: &App, d: &Value) -> Result<String> {
                 &json!({"id":a["pane"],"lines":120}),
             )
             .await?;
+            let expected = text(a, "expectedQuestion");
+            let live = text(&raw, "text");
             ensure!(
-                !text(a, "expectedQuestion").is_empty()
-                    && text(&raw, "text")
-                        .trim_end()
-                        .ends_with(text(a, "expectedQuestion").trim_end()),
+                !expected.is_empty()
+                    && (live.trim_end().ends_with(expected.trim_end())
+                        || crate::gate::same_prompt(expected, live, text(a, "pane"))),
                 "question changed; open the terminal"
             );
             "/api/keys"
@@ -386,10 +390,10 @@ pub fn start(app: Shared) {
             let fast;
             match terminal::agents_with_children(&a.cfg.core).await {
                 Ok((mut agents, terminals)) => {
+                    a.gate.poll(&mut agents).await;
                     fast = agents
                         .iter()
                         .any(|a| a["status"] == "blocked" || !terminal::is_core(text(a, "pane")));
-                    a.gate.poll(&mut agents).await;
                     a.gate.children(&a.feed, &terminals, &agents).await;
                     a.state.lock().await.polled(agents.clone());
                     a.feed.observe(&agents).await;

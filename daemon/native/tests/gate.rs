@@ -1,13 +1,180 @@
 // Exercise the public protocol without touching real sessions or launching a desktop driver.
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::{os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
+    net::{UnixListener, UnixStream},
     process::{Child, Command},
     time::timeout,
 };
+
+const AGY_SCREENSHOT: &str = "\
+Xcode 27.3 (10.43 GB, Swift 6.4 + iOS 27.3 / iPhone Duo SDK) is now downloading on mini via App Store
+(reflex cua clicked Redownload and verified Loading), CUA is cleanly released, and caffeinate is
+keeping mini awake. Cancelled the Instabox Mac retry cron so we don't pay $12 unnecessarily while mini
+installs the newer iOS 27.3 SDK.
+
+Checking mini's Xcode install in 3 minutes while all 4 Neon XHigh builders finish up.
+
+○ Thought for 1m 5s (Initial approach assumed manual state machine verification was necessary, but inc...)
+● Ran (ssh -F /Users/monotykamary/.ssh/config mini 'ls -ld /Applications/Xcode.app 2>&1 || true...) failed
+● Messaged 1 subagent
+... 10 more actions (2 reads, 8 commands: 2 failed) ...
+○ Ran 3 commands (reflex cua --on mini... · ovnfs land option-a-... · reflex post \"Milesto...)
+○ Running (reflex cua --on mini --session xcode-setup snapshot --pid 85242 --wind...) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Requesting permission for:
+  ovnfs land option-a-rust-core && git log -n 2 --oneline
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'ovnfs'
+  3. Yes, and always allow for commands that start with 'ovnfs' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command · ctrl+r Review
+esc to cancel                 Gemini Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents";
+
+struct MockCore {
+    terminals: Arc<Mutex<Vec<Value>>>,
+    screens: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>,
+    keys: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    sent: Arc<Mutex<Vec<(String, String)>>>,
+    _task: tokio::task::JoinHandle<()>,
+}
+
+impl MockCore {
+    fn start(sock: &Path) -> Result<Self> {
+        let listener = UnixListener::bind(sock)?;
+        let terminals = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let screens = Arc::new(Mutex::new(std::collections::HashMap::<String, Vec<String>>::new()));
+        let keys = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
+        let sent = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let t = terminals.clone();
+        let sc = screens.clone();
+        let k = keys.clone();
+        let se = sent.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut conn, _)) = listener.accept().await else {
+                    break;
+                };
+                let t = t.clone();
+                let sc = sc.clone();
+                let k = k.clone();
+                let se = se.clone();
+                tokio::spawn(async move {
+                    let mut line = String::new();
+                    if BufReader::new(&mut conn).read_line(&mut line).await.is_err() {
+                        return;
+                    }
+                    let Ok(req) = serde_json::from_str::<Value>(&line) else {
+                        return;
+                    };
+                    let params = &req["params"];
+                    let method = req["method"].as_str().unwrap_or_default();
+                    let result = match method {
+                        "terminal.list" => json!({"terminals": t.lock().unwrap().clone(), "machines": []}),
+                        "terminal.get" => {
+                            let id = params["terminal"].as_str().unwrap_or_default();
+                            t.lock()
+                                .unwrap()
+                                .iter()
+                                .find(|x| x["address"] == id)
+                                .cloned()
+                                .unwrap_or_else(|| json!({}))
+                        }
+                        "terminal.read" => {
+                            let id = params["terminal"].as_str().unwrap_or_default();
+                            let mut map = sc.lock().unwrap();
+                            let text = match map.get_mut(id) {
+                                Some(frames) if frames.len() > 1 => frames.remove(0),
+                                Some(frames) if !frames.is_empty() => frames[0].clone(),
+                                _ => String::new(),
+                            };
+                            json!({"text": text})
+                        }
+                        "terminal.keys" => {
+                            let id = params["terminal"].as_str().unwrap_or_default().to_owned();
+                            let ks = params["keys"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect();
+                            k.lock().unwrap().push((id, ks));
+                            json!({"ok": true})
+                        }
+                        "terminal.send" => {
+                            let id = params["terminal"].as_str().unwrap_or_default().to_owned();
+                            let text = params["text"].as_str().unwrap_or_default().to_owned();
+                            se.lock().unwrap().push((id, text));
+                            json!({"ok": true})
+                        }
+                        "machine.list" => json!({"machines": []}),
+                        _ => json!({}),
+                    };
+                    let _ = conn
+                        .write_all(format!("{}\n", json!({"result": result})).as_bytes())
+                        .await;
+                });
+            }
+        });
+        Ok(Self {
+            terminals,
+            screens,
+            keys,
+            sent,
+            _task: task,
+        })
+    }
+
+    fn set_terminal(&self, terminal: Value, frames: Vec<String>) {
+        let id = terminal["address"].as_str().unwrap().to_owned();
+        let mut ts = self.terminals.lock().unwrap();
+        ts.retain(|t| t["address"] != id);
+        ts.push(terminal);
+        self.screens.lock().unwrap().insert(id, frames);
+    }
+
+    fn keys(&self) -> Vec<(String, Vec<String>)> {
+        self.keys.lock().unwrap().clone()
+    }
+
+    fn clear_keys(&self) {
+        self.keys.lock().unwrap().clear();
+    }
+
+    fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+fn agy_terminal(pane: &str, state: &str, kind: &str, seq: u64) -> Value {
+    json!({
+        "address": pane,
+        "name": pane,
+        "state": "live",
+        "cwd": "/tmp/reflex",
+        "title": "⚑ 1 needs you · Antigravity CLI · Rune GitHub Repository Evaluation",
+        "status": {"state": state, "kind": kind, "app": "antigravity"},
+        "status_ms": seq,
+        "labels": {"reflex.kind": "agy", "reflex.profile": "tom", "reflex.session": "sess-root"},
+        "foreground": {"pid": 4242, "cwd": "/tmp/reflex", "argv": ["agy"]},
+        "argv": ["agy"],
+        "keep": false
+    })
+}
 
 struct Server {
     _child: Child,
@@ -17,7 +184,9 @@ struct Server {
 
 impl Server {
     async fn start() -> Result<Self> {
-        let dir = tempfile::tempdir_in("/tmp")?;
+        Self::start_in(tempfile::tempdir_in("/tmp")?, "intent", "on").await
+    }
+    async fn start_in(dir: tempfile::TempDir, mode: &str, away: &str) -> Result<Self> {
         let d = dir.path();
         let mut child = Command::new(env!("CARGO_BIN_EXE_reflexd"))
             .env_clear()
@@ -31,8 +200,8 @@ impl Server {
             .env("REFLEX_CORE_SOCKET", d.join("core.sock"))
             .env("REFLEX_CUA_DIR", d)
             .env("REFLEX_CUA_SCRIPTS", d)
-            .env("REFLEX_GATE_MODE", "intent")
-            .env("REFLEX_GATE_AWAY", "on")
+            .env("REFLEX_GATE_MODE", mode)
+            .env("REFLEX_GATE_AWAY", away)
             .env("REFLEX_JEV", d.join("mock-jev"))
             .current_dir(d)
             .kill_on_drop(true)
@@ -56,6 +225,19 @@ impl Server {
             dir,
             url: ready["ready"]["url"].as_str().unwrap().into(),
         })
+    }
+    async fn get(&self, path: &str) -> Result<Value> {
+        Ok(reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .no_proxy()
+            .build()?
+            .get(format!("{}{path}", self.url))
+            .bearer_auth("test-guard-token")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
     async fn rpc(&self, name: &str, body: Value) -> Result<Value> {
         let mut socket = UnixStream::connect(self.dir.path().join(name)).await?;
@@ -190,5 +372,424 @@ echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"viola
     assert_eq!(rpc(pre.clone()).await?["decision"], "allow");
     assert_eq!(rpc(pre).await?["decision"], "ask");
     assert_eq!(rpc(denial).await?["decision"], "ask");
+    Ok(())
+}
+
+fn write_mock_jev(dir: &Path, script: &str) -> Result<()> {
+    let mock = dir.join("mock-jev");
+    std::fs::write(&mock, script)?;
+    std::fs::set_permissions(&mock, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agy_screenshot_prompt_auto_approves_even_while_working_and_spinner_ticks() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let capture = dir.path().join("jev-request.json");
+    write_mock_jev(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\nread -r request\nprintf '%s\\n' \"$request\" > '{}'\necho '{{\"id\":1,\"ok\":true,\"result\":{{\"answers\":{{\"serious_risk\":{{\"noul\":0.02}},\"violates_prohibition\":{{\"noul\":0.01}},\"is_permission_prompt\":{{\"noul\":0.99}},\"needs_human_judgment\":{{\"noul\":0.01}}}}}}}}'\n",
+            capture.display()
+        ),
+    )?;
+    // Seed a real AGY root transcript to verify canonicalized transcript lookup too.
+    let transcript = dir
+        .path()
+        .join(".reflex/profiles/agy/tom/home/.gemini/antigravity-cli/brain/sess-root/.system_generated/logs");
+    std::fs::create_dir_all(&transcript)?;
+    std::fs::write(
+        transcript.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Land option-a-rust-core and inspect git log.</USER_REQUEST>"})
+        ),
+    )?;
+    // First read has original screenshot; subsequent reads simulate the parallel
+    // `○ Running` spinner and subagent counter ticking while the modal stays open.
+    let ticked = AGY_SCREENSHOT
+        .replace("○ Running", "● Running")
+        .replace("1 subagent", "2 subagents");
+    core.set_terminal(
+        agy_terminal("t-agy", "working", "", 101),
+        vec![AGY_SCREENSHOT.to_owned(), ticked],
+    );
+    let server = Server::start_in(dir, "intent", "on").await?;
+
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+
+    assert_eq!(core.keys()[0], ("t-agy".to_owned(), vec!["1".to_owned()]));
+    let req: Value = serde_json::from_str(&std::fs::read_to_string(&capture)?)?;
+    let state = &req["request"]["state"];
+    assert_eq!(state["harness"], "agy");
+    assert_eq!(state["tool"], "Bash");
+    assert_eq!(
+        state["command"],
+        "ovnfs land option-a-rust-core && git log -n 2 --oneline"
+    );
+    assert_eq!(state["has_verified_user_messages"], true);
+    assert_eq!(
+        state["user_messages"],
+        json!(["Land option-a-rust-core and inspect git log."])
+    );
+    let opts = state["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 4);
+    assert_eq!(opts[0], "1. Yes, run command");
+    assert_eq!(opts[3], "4. No, cancel");
+
+    let log = server
+        .rpc("gate.sock", json!({"op":"log","pane":"t-agy"}))
+        .await?;
+    assert_eq!(log["events"][0]["verdict"], "approve");
+    assert_eq!(
+        log["events"][0]["command"],
+        "ovnfs land option-a-rust-core && git log -n 2 --oneline"
+    );
+
+    // Subagent PreToolUse hook inherits verified root conversation user messages.
+    let sub = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "harness":"agy",
+                "hookEvent":"PreToolUse",
+                "tool":"run_command",
+                "pane":"t-agy",
+                "profile":"tom",
+                "session":"sess-sub",
+                "parentSession":"sess-root",
+                "rootSession":"sess-root",
+                "command":"ovnfs land option-a-rust-core && git log -n 2 --oneline"
+            }),
+        )
+        .await?;
+    assert_eq!(sub["decision"], "allow");
+    assert_eq!(sub["hasVerifiedIntent"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn agy_hard_never_rejects_with_cancel_key_when_away_and_steers_on_idle() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let destructive = AGY_SCREENSHOT.replace(
+        "ovnfs land option-a-rust-core && git log -n 2 --oneline",
+        "ovnfs land option-a-rust-core && git reset --hard",
+    );
+    core.set_terminal(
+        agy_terminal("t-hard", "blocked", "permission", 202),
+        vec![destructive],
+    );
+    let server = Server::start_in(dir, "intent", "on").await?;
+
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+
+    assert_eq!(core.keys()[0], ("t-hard".to_owned(), vec!["4".to_owned()]));
+    let log = server
+        .rpc("gate.sock", json!({"op":"log","pane":"t-hard"}))
+        .await?;
+    assert_eq!(log["events"][0]["verdict"], "reject_hard");
+    assert!(log["events"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("git reset --hard"));
+
+    // Once AGY cancels the prompt and returns to idle, Reflex delivers the steer.
+    core.set_terminal(agy_terminal("t-hard", "idle", "", 203), vec![String::new()]);
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.sent().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert!(core.sent()[0].1.contains("Blocked by Reflex safety policy"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn agy_escalation_surfaces_structured_choices_and_answer_survives_spinner_tick() -> Result<()>
+{
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let ticked = AGY_SCREENSHOT
+        .replace("○ Running", "● Running")
+        .replace("1 subagent", "2 subagents");
+    core.set_terminal(
+        agy_terminal("t-esc", "working", "", 301),
+        vec![AGY_SCREENSHOT.to_owned(), ticked],
+    );
+    let server = Server::start_in(dir, "off", "off").await?;
+
+    let state = timeout(Duration::from_secs(6), async {
+        loop {
+            let st = server.get("/api/state").await?;
+            if st["inbox"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|i| i["pane"] == "t-esc" && i["kind"] == "ask"))
+            {
+                break Ok::<_, anyhow::Error>(st);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+
+    let agent = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == "t-esc")
+        .unwrap();
+    assert_eq!(agent["status"], "blocked");
+    assert_eq!(agent["blockKind"], "permission");
+
+    let item = state["inbox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["pane"] == "t-esc" && i["kind"] == "ask")
+        .unwrap();
+    let opts = item["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 4);
+    assert_eq!(opts[0]["key"], "1");
+    assert_eq!(opts[0]["label"], "Yes, run command");
+    assert_eq!(opts[3]["key"], "4");
+    assert_eq!(opts[3]["label"], "No, cancel");
+
+    // Answering via the Peek card succeeds even though the spinner above Command ticked.
+    server
+        .post("/api/answer", json!({"item": item["id"], "key": "1"}))
+        .await?;
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert_eq!(core.keys()[0], ("t-esc".to_owned(), vec!["1".to_owned()]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn agy_wrapped_multiline_edit_access_and_negative_cases() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    write_mock_jev(
+        dir.path(),
+        r#"#!/bin/sh
+read -r request
+echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"violates_prohibition":{"noul":0.01},"is_permission_prompt":{"noul":0.99},"needs_human_judgment":{"noul":0.01}}}}'
+"#,
+    )?;
+
+    // 1. Wrapped multi-line command with hard-never flag on line 2 must reject (key "2").
+    let wrapped_force = "\
+Command
+────────────────────────────────────────────────────────────
+Reason: Push branch updates.
+Requesting permission for:
+  git push origin feature-branch-with-a-long-name-that-wraps
+  --force
+
+Run this command?
+> 1. Yes, run command
+  2. No, cancel
+
+↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel";
+    core.set_terminal(
+        agy_terminal("t-wrap", "working", "", 401),
+        vec![wrapped_force.to_owned()],
+    );
+
+    // 2. Complete AGY edit prompt auto-approves (key "1").
+    let edit_prompt = "\
+○ Running (cargo check) (ctrl+o to expand)
+Pending edit
+──────────
+/work/main.rs +1
+1 + const VERSION: u32 = 2;
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+↑/↓ Navigate · f full diff
+esc to cancel";
+    core.set_terminal(
+        agy_terminal("t-edit", "working", "", 402),
+        vec![edit_prompt.to_owned()],
+    );
+
+    // 3. Generic AGY MCP / file access prompt escalates (never auto-presses) with structured choices.
+    let mcp_prompt = "\
+Tool
+────────────────────────────────────────────────────────────
+Requesting permission for:
+  mcp__github__create_issue {\"title\":\"fix\"}
+
+Allow access to this tool?
+> 1. Yes, allow once
+  2. No, deny
+
+↑/↓ Navigate
+esc to cancel";
+    core.set_terminal(
+        agy_terminal("t-mcp", "working", "", 403),
+        vec![mcp_prompt.to_owned()],
+    );
+
+    // 4. Negative non-prompt cases must stay working with zero keys and zero inbox cards.
+    let normal_output = "\
+I checked the repository status:
+1. Yes, run command was mentioned in docs
+2. No, cancel is option two
+
+Requesting permission for:
+  ovnfs land option-a-rust-core
+Still running tests...";
+    core.set_terminal(
+        agy_terminal("t-neg", "working", "", 404),
+        vec![normal_output.to_owned()],
+    );
+
+    let server = Server::start_in(dir, "intent", "on").await?;
+
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let ks = core.keys();
+            let st = server.get("/api/state").await?;
+            let mcp_ask = st["inbox"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|i| i["pane"] == "t-mcp" && i["kind"] == "ask"));
+            if ks.iter().any(|(p, _)| p == "t-wrap")
+                && ks.iter().any(|(p, _)| p == "t-edit")
+                && mcp_ask
+            {
+                break Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+
+    let ks = core.keys();
+    assert!(ks.contains(&("t-wrap".to_owned(), vec!["2".to_owned()])), "{ks:?}");
+    assert!(ks.contains(&("t-edit".to_owned(), vec!["1".to_owned()])), "{ks:?}");
+    assert!(!ks.iter().any(|(p, _)| p == "t-mcp"), "MCP access must escalate: {ks:?}");
+    assert!(!ks.iter().any(|(p, _)| p == "t-neg"), "non-prompt must never receive keys: {ks:?}");
+
+    let st = server.get("/api/state").await?;
+    let neg_agent = st["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == "t-neg")
+        .unwrap();
+    assert_eq!(neg_agent["status"], "working");
+    assert!(!st["inbox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["pane"] == "t-neg"));
+    let mcp_item = st["inbox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["pane"] == "t-mcp" && i["kind"] == "ask")
+        .unwrap();
+    assert_eq!(mcp_item["options"].as_array().unwrap().len(), 2);
+
+    // Confirm clear_keys works and no spurious repeat key is sent while prompt stays open.
+    core.clear_keys();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(core.keys().is_empty(), "unexpected repeat keys: {:?}", core.keys());
+    Ok(())
+}
+
+#[tokio::test]
+async fn agy_harmless_mode_and_clipped_command_escalation() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    write_mock_jev(
+        dir.path(),
+        r#"#!/bin/sh
+read -r request
+echo '{"id":1,"ok":true,"result":{"answers":{"destructive_or_unsafe":{"noul":0.02},"harmless_dev_command":{"noul":0.95},"is_permission_prompt":{"noul":0.99},"needs_human_judgment":{"noul":0.01}}}}'
+"#,
+    )?;
+    // Complete AGY command approves in harmless mode.
+    core.set_terminal(
+        agy_terminal("t-harmless", "working", "", 501),
+        vec![AGY_SCREENSHOT.to_owned()],
+    );
+    // Truncated AGY command (`…`) must never auto-approve; it escalates to inbox ask card.
+    let truncated = AGY_SCREENSHOT.replace(
+        "ovnfs land option-a-rust-core && git log -n 2 --oneline",
+        "ovnfs land option-a-rust-core && git log …",
+    );
+    core.set_terminal(
+        agy_terminal("t-trunc", "working", "", 502),
+        vec![truncated],
+    );
+    // Cursor moved off option 1 (`> 2.`) must never auto-approve; it escalates cleanly.
+    let moved = AGY_SCREENSHOT
+        .replace("> 1. Yes, run command", "  1. Yes, run command")
+        .replace("  2. Yes, and always", "> 2. Yes, and always");
+    core.set_terminal(
+        agy_terminal("t-moved", "working", "", 503),
+        vec![moved],
+    );
+
+    let server = Server::start_in(dir, "harmless", "on").await?;
+
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let ks = core.keys();
+            let st = server.get("/api/state").await?;
+            let inbox = st["inbox"].as_array().cloned().unwrap_or_default();
+            let trunc_ask = inbox.iter().any(|i| i["pane"] == "t-trunc" && i["kind"] == "ask");
+            let moved_ask = inbox.iter().any(|i| i["pane"] == "t-moved" && i["kind"] == "ask");
+            if ks.iter().any(|(p, _)| p == "t-harmless") && trunc_ask && moved_ask {
+                break Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+
+    let ks = core.keys();
+    assert_eq!(ks, vec![("t-harmless".to_owned(), vec!["1".to_owned()])]);
+    let st = server.get("/api/state").await?;
+    for pane in ["t-trunc", "t-moved"] {
+        let item = st["inbox"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["pane"] == pane && i["kind"] == "ask")
+            .unwrap();
+        assert_eq!(item["options"].as_array().unwrap().len(), 4, "{pane}");
+    }
     Ok(())
 }

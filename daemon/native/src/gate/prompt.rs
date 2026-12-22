@@ -13,6 +13,7 @@ pub(super) struct Prompt {
     once: bool,
     clipped: bool,
     create: Option<String>,
+    active_prompt: Option<String>,
 }
 // Resolve only an explicitly named, absent workspace file. Reject symlink
 // parents and dangling links, and repeat the check after the model call.
@@ -97,7 +98,8 @@ impl Prompt {
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .collect();
-        let tail = &lines[lines.len().saturating_sub(10)..];
+        let tail = &lines[lines.len().saturating_sub(14)..];
+        let active_start = lines.len().saturating_sub(16);
         let question = lines.iter().rposition(|line| {
             edit_heading(line).is_some()
                 || matches!(
@@ -106,7 +108,10 @@ impl Prompt {
                         | "Would you like to run the following command?"
                         | "Would you like to make the following edits?"
                         | "Run this command?"
+                        | "Accept this file edit?"
+                        | "Allow creation of this file?"
                 )
+                || (line.starts_with("Allow access to this ") && line.ends_with('?'))
         });
         if tail
             .iter()
@@ -114,10 +119,19 @@ impl Prompt {
         {
             return None;
         }
+        if s(agent, "kind") == "agy"
+            && s(agent, "blockKind") == "question"
+            && agy::subagent_alert_kind(screen) == Some("question")
+        {
+            return None;
+        }
+        let active_question = question.filter(|&q| q >= active_start);
         if s(agent, "blockKind") != "permission"
-            && question.is_none()
+            && active_question.is_none()
             && !tail.iter().any(|l| {
-                l.starts_with("Requesting permission for:") || l.contains("needs permission for")
+                l.starts_with("Requesting permission for:")
+                    || l.contains("needs permission for")
+                    || l.contains("needs approval for")
             })
         {
             return None;
@@ -201,17 +215,27 @@ impl Prompt {
             || command.contains('…')
             || command.contains("...")
             || command.chars().any(|c| c != '\n' && c.is_control());
+        let mut active_prompt = None;
         if s(agent, "kind") == "agy" {
             if let Some(a) = agy::parse(screen, s(agent, "pane")) {
-                if a.edit {
-                    tool = "edit"
-                }
+                tool = a.tool;
                 command = a.command;
+                reason = a.reason;
+                reject = a.reject;
                 create = a.create;
+                let agy_decision = agy::AgyMenu::run(&agy::AgyMenuInput {
+                    focused: a.focused,
+                    once: a.choices,
+                    cancel: !reject.is_empty(),
+                    complete: !a.clipped,
+                    draft: false,
+                    run: a.run,
+                    edit: a.edit,
+                });
                 once = Review::run(&ReviewInput {
-                    focused: true,
-                    choices: true,
-                    run: !a.edit,
+                    focused: agy_decision.concrete,
+                    choices: a.choices,
+                    run: a.run,
                     edit: a.edit,
                     intent: false,
                     clipped: a.clipped,
@@ -220,6 +244,7 @@ impl Prompt {
                 })
                 .concrete;
                 clipped = a.clipped;
+                active_prompt = Some(a.active_prompt);
             }
         }
         if s(agent, "kind") == "codex" {
@@ -236,7 +261,10 @@ impl Prompt {
         }
         let bare = s(agent, "pane").rsplit('/').next().unwrap_or_default();
         let seq = agent.get("sourceSeq").unwrap_or(&agent["seq"]);
-        let payload = json!([bare, seq, agent["kind"], screen]);
+        let payload = match active_prompt.as_deref() {
+            Some(modal) => json!([bare, seq, agent["kind"], modal]),
+            None => json!([bare, seq, agent["kind"], screen]),
+        };
         let id = format!("{:x}", Sha256::digest(payload.to_string()));
         Some(Self {
             id,
@@ -247,6 +275,7 @@ impl Prompt {
             once,
             clipped,
             create,
+            active_prompt,
         })
     }
 }
@@ -281,7 +310,54 @@ impl Pane {
     }
 }
 impl Gate {
+    // Antigravity (and Claude/Codex) can keep reporting state=working while a
+    // parallel tool runs alongside a live, focused permission modal. Probe the
+    // visible screen without holding the state lock and promote only live menus.
+    async fn probe_working(&self, agents: &mut [Value]) {
+        use futures_util::{stream, StreamExt};
+        let core = self.core.clone();
+        stream::iter(agents.iter_mut().filter(|a| {
+            (a["status"] == "working" && matches!(s(a, "kind"), "agy" | "claude" | "codex"))
+                || (a["status"] == "unknown"
+                    && s(a, "kind") == "agy"
+                    && s(a, "title").contains("needs you"))
+        }))
+        .for_each_concurrent(8, |a| {
+            let core = core.clone();
+            async move {
+                let mut screen = s(a, "screen").to_owned();
+                if screen.is_empty() && !core.is_empty() {
+                    if let Ok(r) = crate::terminal::api(
+                        &core,
+                        "/api/pane",
+                        &json!({"pane":a["pane"],"source":"visible"}),
+                    )
+                    .await
+                    {
+                        screen = s(&r, "text").to_owned();
+                    }
+                }
+                if screen.is_empty() {
+                    return;
+                }
+                let kind = s(a, "kind");
+                let pane = s(a, "pane");
+                if focused_permission(kind, &screen, pane) {
+                    a["status"] = json!("blocked");
+                    a["blockKind"] = json!("permission");
+                    a["screen"] = json!(screen);
+                } else if kind == "agy" && focused_question(&screen, pane) {
+                    a["status"] = json!("blocked");
+                    a["blockKind"] = json!("question");
+                    a["screen"] = json!(screen);
+                }
+            }
+        })
+        .await;
+    }
+
     pub async fn poll(&self, agents: &mut Vec<Value>) {
+        self.probe_working(agents).await;
         let mut state = self.state.lock().await;
         let at = now();
         let active: HashMap<_, _> = agents
@@ -361,7 +437,8 @@ impl Gate {
                 })
                 || screen.contains("Do you want to proceed?")
                     && screen.contains("1. Yes")
-                    && screen.contains(". No");
+                    && screen.contains(". No")
+                || (s(agent, "kind") == "agy" && agy::looks_like_prompt(screen));
             let owned = self.owns(&pane);
             if !owned || !recognized || queued {
                 let handed = !owned
@@ -447,7 +524,16 @@ impl Gate {
             prompt.clipped = false;
         }
         let pane = s(&frame, "pane");
-        let req = json!({"pane":pane,"session":frame["session"],"profile":frame["profile"],"harness":frame["kind"],"tool":prompt.tool,"reason":prompt.reason,"cwd":frame["cwd"],"command":prompt.command,"hasOneTimeYes":prompt.once,"truncated":prompt.clipped,"options":["Yes","No"]});
+        let parsed_opts = menu_options(s(&frame, "screen"), pane);
+        let options: Vec<String> = if parsed_opts.is_empty() {
+            vec!["Yes".into(), "No".into()]
+        } else {
+            parsed_opts
+                .iter()
+                .map(|o| format!("{}. {}", s(o, "key"), s(o, "label")))
+                .collect()
+        };
+        let req = json!({"pane":pane,"session":frame["session"],"profile":frame["profile"],"harness":frame["kind"],"tool":prompt.tool,"reason":prompt.reason,"cwd":frame["cwd"],"command":prompt.command,"hasOneTimeYes":prompt.once,"truncated":prompt.clipped,"options":options});
         let result = self
             .evaluate(&req, false, true)
             .await
@@ -469,11 +555,36 @@ impl Gate {
                 json!({"terminal":pane,"lines":0}),
             )
             .await;
-            live.is_ok_and(|v| {
-                v["status"]["state"] == "blocked"
+            let live_screen = screen.as_ref().ok().map(|v| s(v, "text"));
+            let live_ok = live.is_ok_and(|v| {
+                if v["state"] == "finished" {
+                    return false;
+                }
+                if v["status"]["state"] == "blocked"
                     && v["status"]["kind"] == "permission"
                     && number(&v["status_ms"]).map(|n| n % 1_000_000_000) == number(&frame["seq"])
-            }) && screen.is_ok_and(|v| v["text"] == frame["screen"])
+                {
+                    return true;
+                }
+                s(&frame, "kind") == "agy"
+                    && (matches!(s(&v["status"], "state"), "" | "working")
+                        || (v["status"]["state"] == "blocked"
+                            && v["status"]["kind"] == "permission"))
+                    && live_screen.is_some_and(|text| agy::focused_permission(text, pane))
+            });
+            let screen_ok = live_screen.is_some_and(|text| {
+                text == s(&frame, "screen")
+                    || (s(&frame, "kind") == "agy"
+                        && prompt.active_prompt.as_deref().is_some_and(|expected| {
+                            agy::parse(text, pane).is_some_and(|live_menu| {
+                                live_menu.active_prompt == expected
+                                    && live_menu.focused
+                                    && !live_menu.clipped
+                            })
+                        }))
+            });
+            live_ok
+                && screen_ok
                 && match recovered.as_ref() {
                     Some(path) => {
                         new_file(
@@ -661,6 +772,113 @@ mod tests {
     }
 }
 
+fn hotkey_options(rows: &[&str], pane: &str) -> Vec<Value> {
+    let Some((idx, line)) = rows.iter().enumerate().rev().take(16).find(|(_, l)| {
+        let lower = l.to_ascii_lowercase();
+        lower.contains("ctrl+k") && lower.contains("alt+j")
+    }) else {
+        return vec![];
+    };
+    let lo = idx.saturating_sub(24);
+    let has_alert = rows[lo..idx].iter().rev().any(|l| {
+        let trimmed = l.trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '));
+        let lower = trimmed.to_ascii_lowercase();
+        lower.contains(" needs approval for ") || lower.contains(" has a question")
+    });
+    if !has_alert {
+        return vec![];
+    }
+    let cleaned = line
+        .trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '))
+        .trim();
+    let mut out = Vec::new();
+    for seg in cleaned.split(['·', '•', '|']) {
+        let seg = seg.trim();
+        let Some((key, verb)) = seg.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let key_lower = key.trim().to_ascii_lowercase();
+        let verb = verb.trim();
+        if verb.is_empty() || !matches!(key_lower.as_str(), "ctrl+k" | "alt+j") {
+            continue;
+        }
+        let mut chars = verb.chars();
+        let cap = match chars.next() {
+            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+            None => continue,
+        };
+        let num = (out.len() + 1).to_string();
+        out.push(json!({
+            "key": num,
+            "label": format!("{cap} ({key_lower})"),
+            "action": {"type": "press", "key": key_lower, "pane": pane}
+        }));
+    }
+    if out.len() >= 2 {
+        out
+    } else {
+        vec![]
+    }
+}
+
+pub fn focused_permission(kind: &str, screen: &str, pane: &str) -> bool {
+    if screen
+        .lines()
+        .rev()
+        .take(4)
+        .any(|l| l.contains("Queued") && l.contains("ctrl+enter to send now"))
+    {
+        return false;
+    }
+    match kind {
+        "agy" => agy::focused_permission(screen, pane),
+        "codex" => codex::parse(screen, pane).is_some_and(|m| m.actionable),
+        "claude" => {
+            let lines: Vec<_> = screen
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            let tail = &lines[lines.len().saturating_sub(14)..];
+            let has_esc = tail
+                .last()
+                .is_some_and(|l| l.to_ascii_lowercase().contains("esc to cancel"));
+            if !has_esc {
+                return false;
+            }
+            let Some(first) = tail
+                .iter()
+                .rposition(|l| l.trim_start_matches('❯').trim_start().starts_with("1. Yes"))
+            else {
+                return false;
+            };
+            let Some(head) = first.checked_sub(1).and_then(|i| tail.get(i)) else {
+                return false;
+            };
+            (*head == "Do you want to proceed?" || edit_heading(head).is_some())
+                && tail[first..].iter().any(|l| l.starts_with("❯ "))
+                && tail[first..].iter().any(|l| {
+                    matches!(
+                        l.trim_start_matches('❯').trim_start(),
+                        "2. No"
+                            | "3. No"
+                            | "2. No, and tell Claude what to do differently"
+                            | "3. No, and tell Claude what to do differently"
+                    )
+                })
+        }
+        _ => false,
+    }
+}
+
+pub fn focused_question(screen: &str, pane: &str) -> bool {
+    agy::focused_question(screen, pane)
+}
+
+pub fn same_prompt(expected: &str, live: &str, pane: &str) -> bool {
+    agy::same_active_prompt(expected, live, pane)
+}
+
 // Use only the focused group at the bottom of the active screen. A menu that
 // could capture keystrokes in a draft or an open editor is terminal-only.
 pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
@@ -679,33 +897,6 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
         lines.drain(..=at);
     }
     let rows = &lines[lines.len().saturating_sub(24)..];
-    let tail = rows.join("\n").to_ascii_lowercase();
-    // Omission markers in an edit preview do not hide the menu itself.
-    let menu_start = rows
-        .iter()
-        .rposition(|l| {
-            edit_heading(l).is_some()
-                || matches!(
-                    *l,
-                    "Allow creation of this file?" | "Accept this file edit?"
-                )
-        })
-        .unwrap_or_default();
-    let menu_text = rows[menu_start..].join("\n").to_ascii_lowercase();
-    if menu_text.contains("more lines")
-        || menu_text.contains("ctrl+o to expand")
-        || [
-            "send or clear your message",
-            "ctrl+s to stash",
-            "allow all for every session",
-            "always allow  reject",
-            "approval required:",
-        ]
-        .iter()
-        .any(|k| tail.contains(k))
-    {
-        return vec![];
-    }
     let choice = |key: &str, label: &str, action: &str| json!({"key":key,"label":label,"action":{"type":"press","key":action,"pane":pane}});
     if let Some(at) = rows.iter().rposition(|l| *l == "• Queued follow-up inputs") {
         if rows.get(at + 2) == Some(&"⇧← to answer")
@@ -744,6 +935,32 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
             .iter()
             .any(|l| l.starts_with(['❯', '›', '>', '▶']))
     {
+        return hotkey_options(rows, pane);
+    }
+    // Scope overflow and draft markers to the active menu (not collapsed
+    // tool output like `(ctrl+o to expand)` in scrollback above the prompt).
+    let menu_text = rows[first..].join("\n").to_ascii_lowercase();
+    let block_start = rows[..first]
+        .iter()
+        .rposition(|l| l.chars().count() >= 4 && l.chars().all(|c| matches!(c, '─' | '━' | '═')))
+        .unwrap_or(0);
+    let block_text = rows[block_start..].join("\n").to_ascii_lowercase();
+    if [
+        "more lines",
+        "ctrl+o to expand",
+        "send or clear your message",
+        "ctrl+s to stash",
+    ]
+    .iter()
+    .any(|k| menu_text.contains(k))
+        || [
+            "allow all for every session",
+            "always allow  reject",
+            "approval required:",
+        ]
+        .iter()
+        .any(|k| block_text.contains(k))
+    {
         return vec![];
     }
     if let Some(q) = rows[..first]
@@ -770,5 +987,41 @@ mod menu_tests {
  for suffix in ["\n↑ 12 more lines","\n❯ editor","\nSend or clear your message to answer","\n└ Queued · ctrl+enter to send now"]{assert!(menu_options(&format!("{prompt}{suffix}"),"t1").is_empty());}
  }
         assert!(menu_options("Do you want to proceed?\n❯ 1. Yes\n 2. No", "x").is_empty());
+        // Collapsed scrollback above an AGY command prompt must not hide its menu.
+        let agy_with_scrollback = "\
+○ Running (reflex cua --on mini ...) (ctrl+o to expand)
+... 10 more lines
+Command
+────────────────────────────────────────────────────────────
+Requesting permission for:
+  ovnfs land option-a-rust-core && git log -n 2 --oneline
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'ovnfs'
+  3. Yes, and always allow for commands that start with 'ovnfs' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command · ctrl+r Review
+esc to cancel           Gemini Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents";
+        let agy_opts = menu_options(agy_with_scrollback, "p1");
+        assert_eq!(agy_opts.len(), 4);
+        assert_eq!(agy_opts[0]["key"], "1");
+        assert_eq!(agy_opts[0]["label"], "Yes, run command");
+        assert_eq!(agy_opts[3]["key"], "4");
+        assert_eq!(agy_opts[3]["label"], "No, cancel");
+        // Bordered AGY subagent alert card yields ctrl+k / alt+j actions.
+        let subagent_alert = "\
+│ self needs approval for Bash
+│ ──────────────────────────────────────────────────────────
+│ ● Bash(gh pr edit 2455)
+│ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────
+>
+  ? for shortcuts";
+        let alert_opts = menu_options(subagent_alert, "p1");
+        assert_eq!(alert_opts.len(), 2);
+        assert_eq!(alert_opts[0]["action"]["key"], "ctrl+k");
+        assert_eq!(alert_opts[1]["action"]["key"], "alt+j");
     }
 }

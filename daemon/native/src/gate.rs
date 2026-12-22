@@ -384,7 +384,7 @@ impl Gate {
 }
 
 pub use decision::{decide, decision_wire, supports_images};
-pub use prompt::menu_options;
+pub use prompt::{menu_options, same_prompt};
 
 impl Gate {
     pub async fn desktop_allowed(&self, pane: &str) -> bool {
