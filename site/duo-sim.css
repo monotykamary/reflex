@@ -336,7 +336,19 @@
   overflow: clip;
 }
 
-/* Screen Surface mounted inside Three.js CSS3DObject */
+.rds-webgl-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  z-index: 3;
+  background: transparent !important;
+  pointer-events: none !important;
+}
+
+/* Screen Surface mounted inside Three.js CSS3DObject — tucked 1px under opaque GLSL SDF bezel lip
+   so visible OLED opening is 100% carved by per-pixel anti-aliased SDF with 0.00px corner drift! */
 .rds-css3d-screen {
   pointer-events: auto;
   overflow: hidden;
@@ -349,44 +361,44 @@
 }
 
 .rds-css3d-screen.is-cover {
-  width: 396px;
-  height: 586px;
-  border-radius: 10px 33px 33px 10px;
+  width: 398px;
+  height: 590px;
+  border-radius: 7px 33px 33px 7px;
 }
 .rds-css3d-screen.is-flat {
-  width: 806px;
-  height: 586px;
+  width: 810px;
+  height: 590px;
   border-radius: 33px;
 }
 .rds-css3d-screen.is-fold-half {
-  width: 403px;
-  height: 586px;
+  width: 405px;
+  height: 590px;
 }
 .rds-css3d-screen.is-fold-left {
-  border-radius: 33px 2px 2px 33px;
+  border-radius: 33px 0 0 33px;
 }
 .rds-css3d-screen.is-fold-right {
-  border-radius: 2px 33px 33px 2px;
+  border-radius: 0 33px 33px 0;
 }
 .rds-css3d-screen.is-clam-top {
-  width: 586px;
-  height: 378px;
-  border-radius: 28px 28px 6px 6px;
+  width: 590px;
+  height: 384px;
+  border-radius: 29px 29px 5px 5px;
 }
 .rds-css3d-screen.is-clam-bottom {
-  width: 586px;
-  height: 378px;
-  border-radius: 6px 6px 28px 28px;
+  width: 590px;
+  height: 384px;
+  border-radius: 5px 5px 29px 29px;
 }
 .rds-css3d-screen.is-pro-portrait {
-  width: 356px;
-  height: 650px;
-  border-radius: 44px;
+  width: 358px;
+  height: 652px;
+  border-radius: 45px;
 }
 .rds-css3d-screen.is-pro-landscape {
-  width: 650px;
-  height: 356px;
-  border-radius: 44px;
+  width: 652px;
+  height: 358px;
+  border-radius: 45px;
 }
 
 /* Fold-Half Clipped Viewport for Real Bent 3D Book-Unfold Optics */
@@ -394,36 +406,37 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 806px;
-  height: 586px;
+  width: 810px;
+  height: 590px;
   pointer-events: none;
 }
 .rds-css3d-screen.is-fold-right .rds-fold-clip-inner {
-  transform: translateX(-403px);
+  transform: translateX(-405px);
 }
 
-/* Subtle Realistic Flexible-OLED Central Micro-Crease (Unfolded & Clamshell) */
+/* Whisper-Subtle Realistic Flexible-OLED Central Micro-Crease (Matches Apple duo-highlights-disp.jpg!)
+   Barely perceptible straight-on; delicately catches studio light only when tilted/orbited in 3D. */
 .rds-oled-crease {
   position: absolute;
   pointer-events: none;
   z-index: 99;
-  opacity: 0.92;
+  opacity: 0.9;
   transition: opacity 0.2s ease;
 }
 .rds-oled-crease.is-vertical {
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 16px;
+  width: 10px;
   transform: translateX(-50%);
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, calc(0.045 + var(--crease-glint, 0.02))) calc(24% + var(--crease-shift, 0) * 8%),
-    rgba(0, 0, 0, 0.09) 42%,
-    rgba(0, 0, 0, 0.20) 50%,
-    rgba(0, 0, 0, 0.09) 58%,
-    rgba(215, 228, 255, calc(0.05 + var(--crease-glint, 0.02))) calc(76% + var(--crease-shift, 0) * 8%),
+    rgba(255, 255, 255, calc(0.012 + var(--crease-glint, 0.008))) calc(28% + var(--crease-shift, 0) * 10%),
+    rgba(0, 0, 0, 0.032) 44%,
+    rgba(0, 0, 0, 0.058) 50%,
+    rgba(0, 0, 0, 0.032) 56%,
+    rgba(215, 228, 255, calc(0.014 + var(--crease-glint, 0.008))) calc(72% + var(--crease-shift, 0) * 10%),
     transparent 100%
   );
   mix-blend-mode: normal;
@@ -438,11 +451,11 @@
   transform: translateX(-50%);
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.11) 0%,
-    rgba(0, 0, 0, 0.18) 12%,
-    rgba(0, 0, 0, 0.14) 50%,
-    rgba(0, 0, 0, 0.18) 88%,
-    rgba(255, 255, 255, 0.11) 100%
+    rgba(255, 255, 255, 0.03) 0%,
+    rgba(0, 0, 0, 0.045) 14%,
+    rgba(0, 0, 0, 0.035) 50%,
+    rgba(0, 0, 0, 0.045) 86%,
+    rgba(255, 255, 255, 0.03) 100%
   );
 }
 .rds-oled-crease.is-vertical::after {
@@ -451,103 +464,43 @@
   inset: 0;
   background: linear-gradient(
     90deg,
-    transparent 12%,
-    rgba(255, 255, 255, calc(0.06 + var(--crease-glint, 0.03))) calc(48% + var(--crease-shift, 0) * 18%),
-    transparent 88%
+    transparent 20%,
+    rgba(255, 255, 255, calc(var(--crease-glint, 0.008) * 0.55)) calc(50% + var(--crease-shift, 0) * 18%),
+    transparent 80%
   );
-  opacity: 0.72;
+  opacity: 0.65;
 }
 .rds-oled-crease.is-horizontal-bottom {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 12px;
+  height: 8px;
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.06) 36%,
-    rgba(0, 0, 0, 0.28) 90%,
-    rgba(0, 0, 0, 0.38) 100%
+    rgba(255, 255, 255, 0.022) 38%,
+    rgba(0, 0, 0, 0.09) 90%,
+    rgba(0, 0, 0, 0.14) 100%
   );
 }
 .rds-oled-crease.is-horizontal-top {
   left: 0;
   right: 0;
   top: 0;
-  height: 12px;
+  height: 8px;
   background: linear-gradient(
     0deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.065) 36%,
-    rgba(0, 0, 0, 0.26) 90%,
-    rgba(0, 0, 0, 0.36) 100%
+    rgba(255, 255, 255, 0.022) 38%,
+    rgba(0, 0, 0, 0.09) 90%,
+    rgba(0, 0, 0, 0.14) 100%
   );
 }
 
-/* Spatial / Positional Optical Fold Blur & Directional Liquid-Glass Refraction Wave */
+/* Spatial Hinge Optical Veil is now rendered in High-DPI WebGL GLSL (Layer 3) —
+   NO CSS filter:blur / backdrop-filter on CSS3DObject (eliminates 240p Chromium layer artifacts!) */
 .rds-fold-optics {
-  position: absolute;
-  inset: 0;
-  z-index: 98;
-  pointer-events: none;
-  opacity: 0;
-  backdrop-filter: blur(var(--fold-spatial-blur, 0px)) saturate(1.18);
-  -webkit-backdrop-filter: blur(var(--fold-spatial-blur, 0px)) saturate(1.18);
-  will-change: opacity, backdrop-filter;
-}
-.rds-fold-optics.is-from-left {
-  background: linear-gradient(
-    90deg,
-    rgba(180, 206, 255, 0.16) 0%,
-    rgba(130, 168, 255, 0.09) 26%,
-    rgba(10, 14, 24, 0.08) 65%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.88) 46%, rgba(0, 0, 0, 0.28) 84%, transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.88) 46%, rgba(0, 0, 0, 0.28) 84%, transparent 100%);
-}
-.rds-fold-optics.is-from-right {
-  background: linear-gradient(
-    270deg,
-    rgba(180, 206, 255, 0.16) 0%,
-    rgba(130, 168, 255, 0.09) 26%,
-    rgba(10, 14, 24, 0.08) 65%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(270deg, #000 0%, rgba(0, 0, 0, 0.88) 46%, rgba(0, 0, 0, 0.28) 84%, transparent 100%);
-  mask-image: linear-gradient(270deg, #000 0%, rgba(0, 0, 0, 0.88) 46%, rgba(0, 0, 0, 0.28) 84%, transparent 100%);
-}
-.rds-fold-optics.is-from-center {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(145, 178, 255, 0.08) 28%,
-    rgba(210, 226, 255, 0.19) 50%,
-    rgba(145, 178, 255, 0.08) 72%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, #000 38%, #000 62%, rgba(0, 0, 0, 0.2) 100%);
-  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, #000 38%, #000 62%, rgba(0, 0, 0, 0.2) 100%);
-}
-.rds-fold-optics.is-from-bottom {
-  background: linear-gradient(
-    0deg,
-    rgba(185, 210, 255, 0.15) 0%,
-    rgba(130, 168, 255, 0.07) 36%,
-    transparent 88%
-  );
-  -webkit-mask-image: linear-gradient(0deg, #000 0%, rgba(0, 0, 0, 0.72) 48%, transparent 94%);
-  mask-image: linear-gradient(0deg, #000 0%, rgba(0, 0, 0, 0.72) 48%, transparent 94%);
-}
-.rds-fold-optics.is-from-top {
-  background: linear-gradient(
-    180deg,
-    rgba(185, 210, 255, 0.15) 0%,
-    rgba(130, 168, 255, 0.07) 36%,
-    transparent 88%
-  );
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.72) 48%, transparent 94%);
-  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.72) 48%, transparent 94%);
+  display: none;
 }
 
 /* Fallback 2D hardware frame (only shown if WebGL fails completely) */
@@ -2293,6 +2246,7 @@ button.rds-duo-widget-card:active {
 .rds-slide-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 20px;
   padding: 0 8px;
@@ -2302,8 +2256,11 @@ button.rds-duo-widget-card:active {
   font-family: var(--rds-mono);
   font-size: 9px;
   font-weight: 700;
+  line-height: 1;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   color: rgba(255, 255, 255, 0.9);
 }
 .rds-slide-headline {
@@ -2386,7 +2343,7 @@ button.rds-duo-widget-card:active {
 .rds-story-seg.is-active i { width: 64%; }
 .rds-story-seg.is-active.is-paused i { width: 42%; opacity: 0.78; }
 
-/* Floating Minimal Top Header over Full-Bleed Canvas */
+/* Floating Minimal Top Header over Full-Bleed Canvas (no For You pill!) */
 .rds-reels-header {
   position: absolute;
   top: 18px;
@@ -2395,7 +2352,7 @@ button.rds-duo-widget-card:active {
   z-index: 26;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 6px;
   pointer-events: none;
   transition: opacity 200ms ease;
@@ -4203,7 +4160,13 @@ button.rds-duo-widget-card:active {
   color: rgba(244, 246, 250, 0.9);
   transition: background-color 90ms ease-out, box-shadow 110ms ease-out, transform 60ms ease-out;
   overflow: hidden;
-  padding: 1px;
+  padding: 3px 1px;
+}
+/* Comfortable Nimvo iOS Dual-Legend Keycap Spacing (generous top/bottom rim breathing room!) */
+.rds-key.is-dual {
+  justify-content: center;
+  gap: 2.5px;
+  padding: 4px 0;
 }
 .rds-key.is-mod { background: rgba(42, 46, 58, 0.54); color: rgba(244, 246, 250, 0.54); }
 .rds-key.is-fn { border-radius: 5px; background: rgba(44, 48, 60, 0.5); color: rgba(244, 246, 250, 0.74); }
@@ -4220,13 +4183,13 @@ button.rds-duo-widget-card:active {
 .rds-key.is-latched { background: rgba(59, 130, 246, 0.68) !important; color: #fff !important; }
 .rds-key.is-locked { background: var(--rds-led) !important; color: #fff !important; box-shadow: inset 0 -2.5px 0 #fff; }
 
-.rds-k-alpha { font-size: 13px; font-weight: 500; line-height: 1; }
-.rds-k-pri { font-size: 11px; font-weight: 600; line-height: 1.05; color: rgba(244, 246, 250, 0.88); }
-.rds-k-sub { font-size: 8px; font-weight: 500; line-height: 1; color: rgba(244, 246, 250, 0.36); margin-top: 2px; }
+.rds-k-alpha { font-size: 13px; font-weight: 500; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
+.rds-k-pri { font-size: 11.5px; font-weight: 600; line-height: 1; color: rgba(244, 246, 250, 0.9); text-box-trim: trim-both; text-box-edge: cap alphabetic; }
+.rds-k-sub { font-size: 8.5px; font-weight: 500; line-height: 1; color: rgba(244, 246, 250, 0.42); margin-top: 0; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
 .rds-keywell.is-shifted .rds-k-pri { color: rgba(244, 246, 250, 0.38); }
 .rds-keywell.is-shifted .rds-k-sub { color: rgba(244, 246, 250, 0.94); font-weight: 700; }
-.rds-k-word { font-size: 9px; font-weight: 500; color: rgba(244, 246, 250, 0.54); white-space: nowrap; }
-.rds-k-sym { font-size: 11.5px; font-weight: 500; color: rgba(244, 246, 250, 0.6); }
+.rds-k-word { font-size: 9px; font-weight: 500; line-height: 1; color: rgba(244, 246, 250, 0.54); white-space: nowrap; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
+.rds-k-sym { font-size: 11.5px; font-weight: 500; line-height: 1; color: rgba(244, 246, 250, 0.6); text-box-trim: trim-both; text-box-edge: cap alphabetic; }
 
 .rds-arrow-cluster { flex: 3.05; display: flex; gap: 2px; height: 100%; min-width: 0; }
 .rds-arrow-side { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
@@ -4581,4 +4544,110 @@ button.rds-duo-widget-card:active {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ==========================================================================
+   Universal Optical Vertical Text Alignment Audit (Cap-Height Centering!)
+   Guarantees dead-center vertical optical weight in EVERY pill, badge, chip,
+   tag, counter & button — eliminates high-riding ALL-CAPS / monospace labels!
+   ========================================================================== */
+
+.rds-root :is(
+  .rds-seg-btn,
+  .rds-seg-badge,
+  .rds-tour-btn,
+  .rds-posture-pill,
+  .rds-hw-btn,
+  .rds-hw-angle,
+  .rds-hw-sub,
+  .rds-reset-pill,
+  .rds-app-badge,
+  .rds-ask-pill,
+  .rds-filter-chip,
+  .rds-ask-send,
+  .rds-peek-num,
+  .rds-term-pill,
+  .rds-term-chip,
+  .rds-slide-pill,
+  .rds-reels-pill,
+  .rds-reels-counter,
+  .rds-reels-kind-pill,
+  .rds-reels-pushed-pill,
+  .rds-rail-count-badge,
+  .rds-rail-avatar-badge,
+  .rds-ig-author-tag,
+  .rds-live-tag,
+  .rds-connect-btn,
+  .rds-back-pill,
+  .rds-mic-banner,
+  .rds-mic-banner-off,
+  .rds-fit-btn,
+  .rds-lang-pill,
+  .rds-pinned-app,
+  .rds-deck-mode-pill,
+  .rds-dict-lang,
+  .rds-drag-pill,
+  .rds-clam-tab-active,
+  .rds-sb-5g
+) {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
+}
+
+.rds-root :is(
+  .rds-seg-badge,
+  .rds-posture-pill,
+  .rds-reset-pill,
+  .rds-app-badge,
+  .rds-ask-pill,
+  .rds-filter-chip,
+  .rds-ask-send,
+  .rds-peek-num,
+  .rds-term-pill,
+  .rds-term-chip,
+  .rds-slide-pill,
+  .rds-reels-pill,
+  .rds-reels-counter,
+  .rds-reels-kind-pill,
+  .rds-reels-pushed-pill,
+  .rds-rail-count-badge,
+  .rds-rail-avatar-badge,
+  .rds-ig-author-tag,
+  .rds-live-tag,
+  .rds-connect-btn,
+  .rds-back-pill,
+  .rds-mic-banner,
+  .rds-mic-banner-off,
+  .rds-fit-btn,
+  .rds-lang-pill,
+  .rds-deck-mode-pill,
+  .rds-dict-lang,
+  .rds-drag-pill
+) {
+  justify-content: center;
+}
+
+.rds-root :is(
+  .rds-seg-btn,
+  .rds-tour-btn,
+  .rds-hw-btn,
+  .rds-ask-pill,
+  .rds-reels-pill,
+  .rds-reels-pushed-pill,
+  .rds-back-pill,
+  .rds-mic-banner,
+  .rds-lang-pill,
+  .rds-pinned-app,
+  .rds-deck-mode-pill,
+  .rds-drag-pill,
+  .rds-peek-btn
+) > span:not(.rds-bead):not(.rds-wave):not(.rds-seg-badge) {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
 }
