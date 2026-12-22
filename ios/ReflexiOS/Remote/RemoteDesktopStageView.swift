@@ -128,7 +128,7 @@ public struct RemoteDesktopStageView: View {
     // MARK: - Posture 1: Folded Cover (5.4" — Top 48% Mac + Bottom 52% Trackpad/ScrollWheel or KeyDeck)
 
     private func foldedCoverLayout(size: CGSize) -> some View {
-        let topH = max(180, size.height * 0.46)
+        let topH = remote.showKeyboard ? max(196, size.height * 0.50) : max(180, size.height * 0.46)
         let bottomH = max(210, size.height - topH)
         return VStack(spacing: 0) {
             desktopCanvasSurface(canvasSize: CGSize(width: size.width, height: topH), screenAsTrackpad: false)
@@ -143,7 +143,10 @@ public struct RemoteDesktopStageView: View {
                     availableHeight: bottomH,
                     onOutput: remote.handleKeyDeckOutput,
                     onOpenMenu: onOpenSettings,
-                    onToggleTrackpad: { remote.showKeyboard = false }
+                    onToggleTrackpad: { remote.showKeyboard = false },
+                    onExitRemote: onExit,
+                    blockedAgentCount: store.blockedCount,
+                    onOpenPeekAgent: { showPeekSheet = true }
                 )
                 .frame(height: bottomH, alignment: .bottom)
             } else {
@@ -288,7 +291,7 @@ public struct RemoteDesktopStageView: View {
     // MARK: - Posture 4: Regular Portrait Phone (Top 56% Mac + Compact Pill + Bottom 44% Trackpad/5-Row KeyDeck)
 
     private func regularPortraitLayout(size: CGSize) -> some View {
-        let bottomH = remote.showKeyboard ? max(310, size.height * 0.45) : max(280, size.height * 0.43)
+        let bottomH = remote.showKeyboard ? max(288, size.height * 0.41) : max(280, size.height * 0.43)
         let topH = max(220, size.height - bottomH)
         return VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
@@ -349,7 +352,10 @@ public struct RemoteDesktopStageView: View {
                     availableHeight: bottomH,
                     onOutput: remote.handleKeyDeckOutput,
                     onOpenMenu: onOpenSettings,
-                    onToggleTrackpad: { remote.showKeyboard = false }
+                    onToggleTrackpad: { remote.showKeyboard = false },
+                    onExitRemote: onExit,
+                    blockedAgentCount: store.blockedCount,
+                    onOpenPeekAgent: { showPeekSheet = true }
                 )
                 .frame(height: bottomH, alignment: .bottom)
             } else {

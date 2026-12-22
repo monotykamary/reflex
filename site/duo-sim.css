@@ -365,12 +365,14 @@
   width: 398px;
   height: 590px;
   border-radius: 7px 33px 33px 7px;
+  -webkit-clip-path: inset(0 round 7px 33px 33px 7px);
   clip-path: inset(0 round 7px 33px 33px 7px);
 }
 .rds-css3d-screen.is-flat {
   width: 810px;
   height: 590px;
   border-radius: 33px;
+  -webkit-clip-path: inset(0 round 33px);
   clip-path: inset(0 round 33px);
 }
 .rds-css3d-screen.is-fold-half {
@@ -379,34 +381,40 @@
 }
 .rds-css3d-screen.is-fold-left {
   border-radius: 33px 0 0 33px;
+  -webkit-clip-path: inset(0 round 33px 0 0 33px);
   clip-path: inset(0 round 33px 0 0 33px);
 }
 .rds-css3d-screen.is-fold-right {
   border-radius: 0 33px 33px 0;
+  -webkit-clip-path: inset(0 round 0 33px 33px 0);
   clip-path: inset(0 round 0 33px 33px 0);
 }
 .rds-css3d-screen.is-clam-top {
   width: 590px;
   height: 384px;
   border-radius: 29px 29px 5px 5px;
+  -webkit-clip-path: inset(0 round 29px 29px 5px 5px);
   clip-path: inset(0 round 29px 29px 5px 5px);
 }
 .rds-css3d-screen.is-clam-bottom {
   width: 590px;
   height: 384px;
   border-radius: 5px 5px 29px 29px;
+  -webkit-clip-path: inset(0 round 5px 5px 29px 29px);
   clip-path: inset(0 round 5px 5px 29px 29px);
 }
 .rds-css3d-screen.is-pro-portrait {
   width: 341px;
   height: 727px;
   border-radius: 48.5px;
+  -webkit-clip-path: inset(0 round 48.5px);
   clip-path: inset(0 round 48.5px);
 }
 .rds-css3d-screen.is-pro-landscape {
   width: 727px;
   height: 341px;
   border-radius: 48.5px;
+  -webkit-clip-path: inset(0 round 48.5px);
   clip-path: inset(0 round 48.5px);
 }
 
@@ -519,14 +527,9 @@
   );
 }
 
-/* Authentic Apple iPhone Duo Spatial/Positional Frosted-Window Blur (100% ZERO-FLICKER!)
-   - ZERO backdrop-filter during 3D folding (eliminates Chromium macOS Metal Skia compositor
-     tile-eviction black-frame flicker completely!).
-   - Uses 2 static pre-blurred masked UI clones (fixed 7px soft + 18px deep) rasterized ONCE
-     at fold start and driven purely by opacity -> 0 GPU kernel reallocation, 0 banding!
-   - Smooth mask-image gradients keep 0%..24% next to the hinge crease 100% UNBLURRED and
-     blend continuously outward toward the free edge!
-   - Tapered top/bottom OLED black space wedges pair with pure-2D hinge-anchored scaleX! */
+/* Keep the folding surfaces free of live backdrop sampling on Metal. */
+.rds-css3d-screen.is-cover *,
+.rds-css3d-screen.is-flat *,
 .rds-css3d-screen.is-fold-half *,
 .rds-css3d-screen.is-folding * {
   backdrop-filter: none !important;
@@ -612,6 +615,46 @@
   transform: translateZ(0);
 }
 
+/* Measure distance from the hinge in the projected aperture. Opaque
+   backing prevents sharp details leaking through the Gaussian tails. */
+.rds-css3d-screen.is-cover { --outward: to right; }
+.rds-css3d-screen.is-fold-left { --outward: to left; }
+.rds-css3d-screen:is(.is-cover, .is-fold-left) {
+  --edge-depth: 0px;
+  --window-span: 100%;
+  /* Fade the top and bottom into the physical glass away from the hinge. */
+  -webkit-mask-image:
+    linear-gradient(var(--outward), #000, transparent calc(var(--window-span) * .35)),
+    linear-gradient(transparent, #000 var(--edge-depth),
+      #000 calc(100% - var(--edge-depth)), transparent);
+  mask-image:
+    linear-gradient(var(--outward), #000, transparent calc(var(--window-span) * .35)),
+    linear-gradient(transparent, #000 var(--edge-depth),
+      #000 calc(100% - var(--edge-depth)), transparent);
+}
+:is(.is-cover, .is-fold-left) .rds-fb-clone-mask {
+  background: #030408;
+  -webkit-mask-image: linear-gradient(var(--outward), transparent 2%,
+    #000 calc(var(--window-span) * .42));
+  mask-image: linear-gradient(var(--outward), transparent 2%,
+    #000 calc(var(--window-span) * .42));
+}
+:is(.is-cover, .is-fold-left) .rds-fb-m1 .rds-fb-clone-blur {
+  filter: blur(9px);
+}
+:is(.is-cover, .is-fold-left) .rds-fb-m2 {
+  opacity: var(--fold-b2);
+  -webkit-mask-image: linear-gradient(var(--outward), transparent calc(var(--window-span) * .22),
+    #000 calc(var(--window-span) * .8));
+  mask-image: linear-gradient(var(--outward), transparent calc(var(--window-span) * .22),
+    #000 calc(var(--window-span) * .8));
+}
+.rds-fb-m2 .rds-fb-clone-blur {
+  width: 100%;
+  height: 100%;
+  filter: blur(42px) saturate(1.2);
+}
+
 /* Subtle physical depth shading toward the outer edge — keeps both Light & Dark UI vibrant and luminous! */
 .rds-fb-dark {
   opacity: var(--fold-dark, 0);
@@ -624,19 +667,11 @@
   );
 }
 
-/* Tapered top & bottom OLED "black space" wedges growing cleanly toward the outer free edge (0px at hinge!) */
+/* Feather the recessed UI into the dark glass before the physical rim. */
 .rds-fb-wedge {
-  opacity: var(--fold-dark, 0);
-}
-.rds-fold-optics.is-from-outer-left .rds-fb-wedge {
-  background:
-    linear-gradient(166deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%),
-    linear-gradient(14deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%);
-}
-.rds-fold-optics.is-from-outer-right .rds-fb-wedge {
-  background:
-    linear-gradient(194deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%),
-    linear-gradient(346deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%);
+  opacity: min(1, calc(var(--fold-dark) * 3));
+  background: linear-gradient(var(--outward), transparent calc(var(--window-span) * .63),
+    #030408 calc(var(--window-span) * .98));
 }
 
 /* Plane-locked right half: zero blur clones or wedges, only smooth hardware blackout handoff! */
@@ -652,13 +687,33 @@
   opacity: var(--fold-blackout, 0);
 }
 
-/* Fallback 2D hardware frame (only shown if WebGL fails completely) */
+/* Fallback 2D hardware frame (only shown if WebGL fails completely; concentric per posture!) */
 .rds-fallback-frame {
   position: relative;
   padding: 8px;
-  border-radius: 50px;
+  border-radius: 41px;
   background: #020305;
+  overflow: hidden;
   box-shadow: 0 0 0 2.2px #4c566d, 0 32px 72px rgba(0, 0, 0, 0.42);
+}
+.rds-fallback-frame[data-mode="duo-cover"] {
+  border-radius: 15px 41px 41px 15px;
+}
+.rds-fallback-frame[data-mode="duo-unfolded"] {
+  border-radius: 41px;
+}
+.rds-fallback-frame[data-mode="duo-clamshell"] {
+  border-radius: 37px;
+}
+.rds-fallback-frame[data-mode="pro-portrait"],
+.rds-fallback-frame[data-mode="pro-landscape"] {
+  border-radius: 56.5px;
+}
+.rds-fallback-frame .rds-css3d-screen {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  -webkit-clip-path: none !important;
+  clip-path: none !important;
 }
 
 /* Authentic iPhone 18 Pro Max Refined Dynamic Island (Sleeker Pill on 6.9" Display) */
@@ -3922,8 +3977,8 @@ button.rds-duo-widget-card:active {
   left: 10px;
   z-index: 36;
   width: 38px;
-  padding: 6px 4px;
-  border-radius: 19px;
+  padding: 5px;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4707,6 +4762,42 @@ button.rds-duo-widget-card:active {
   justify-content: space-between;
   gap: 6px;
   padding: 0 3px 5px;
+}
+.rds-deck-strip.is-remote-dock {
+  height: 36px;
+  padding: 0 1px 5px;
+  gap: 5px;
+}
+.rds-deck-cap {
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.rds-deck-cap .rds-hb-btn {
+  min-width: 24px;
+  height: 24px;
+}
+.rds-deck-strip.is-remote-dock .rds-term-chip.is-compact {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+.rds-deck-strip.is-remote-dock .rds-agent-bead-btn {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.rds-strip-mic.is-orange {
+  background: var(--rds-orange);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 138, 43, 0.55);
 }
 .rds-deck-strip-left,
 .rds-deck-strip-right {

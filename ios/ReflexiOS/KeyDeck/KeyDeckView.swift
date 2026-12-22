@@ -20,6 +20,9 @@ public struct KeyDeckView: View {
     public var onOpenMenu: (() -> Void)?
     public var onToggleTrackpad: (() -> Void)?
     public var onSwitchApp: ((FrontmostAppContext) -> Void)?
+    public var onExitRemote: (() -> Void)?
+    public var blockedAgentCount: Int
+    public var onOpenPeekAgent: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -33,7 +36,10 @@ public struct KeyDeckView: View {
         onOutput: @escaping (KeyDeckOutputEvent) -> Void,
         onOpenMenu: (() -> Void)? = nil,
         onToggleTrackpad: (() -> Void)? = nil,
-        onSwitchApp: ((FrontmostAppContext) -> Void)? = nil
+        onSwitchApp: ((FrontmostAppContext) -> Void)? = nil,
+        onExitRemote: (() -> Void)? = nil,
+        blockedAgentCount: Int = 0,
+        onOpenPeekAgent: (() -> Void)? = nil
     ) {
         self.layoutStyle = layoutStyle
         self.mode = mode
@@ -44,6 +50,9 @@ public struct KeyDeckView: View {
         self.onOpenMenu = onOpenMenu
         self.onToggleTrackpad = onToggleTrackpad
         self.onSwitchApp = onSwitchApp
+        self.onExitRemote = onExitRemote
+        self.blockedAgentCount = blockedAgentCount
+        self.onOpenPeekAgent = onOpenPeekAgent
     }
 
     private var isClamshell: Bool { layoutStyle == .fullClamshell }
@@ -164,7 +173,23 @@ public struct KeyDeckView: View {
     // MARK: - Portrait 44pt Accessory Strip (Normal vs Active Dictation)
 
     private var portraitAccessoryStrip: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
+            // Remote Desktop back/disconnect action lives right above the keyboard (no extra bottom dock!)
+            if mode == .desktop, let onExitRemote {
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    onExitRemote()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .frame(width: 32, height: 32)
+                        .meniscusGlass(Circle(), interactive: true)
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Disconnect Remote Mac")
+            }
+
             // Left overflow menu
             Menu {
                 Button {
@@ -208,10 +233,31 @@ public struct KeyDeckView: View {
                     .contentShape(Circle())
             }
 
-            // Frontmost App Context Capsule (compresses from 3 shortcuts -> 1 during dictation)
-            appContextCapsule(maxVisibleShortcuts: speech.isDictating ? 1 : 3)
+            // Frontmost App Context Capsule (compresses cleanly when remote actions or dictation are shown)
+            appContextCapsule(maxVisibleShortcuts: speech.isDictating ? 1 : (mode == .desktop && onExitRemote != nil ? 2 : 3))
 
             Spacer(minLength: 2)
+
+            if mode == .desktop, !speech.isDictating, let onOpenPeekAgent {
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    onOpenPeekAgent()
+                } label: {
+                    HStack(spacing: 4) {
+                        AgentBead(status: blockedAgentCount > 0 ? "blocked" : "working", size: 7.5)
+                        if blockedAgentCount > 0 {
+                            Text("\(blockedAgentCount)")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Tone.blocked)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .meniscusGlassCapsule(interactive: true)
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel(blockedAgentCount > 0 ? "\(blockedAgentCount) agents waiting" : "Peek agents")
+            }
 
             if speech.isDictating {
                 // Dictation Commit Capsule: [ × | ↵ | (✓) ]

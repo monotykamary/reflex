@@ -708,6 +708,7 @@
           '}\n';
 
         shader.fragmentShader =
+          'uniform float opacity;\n' +
           'uniform vec2 uOuterHalf;\n' +
           'uniform vec2 uOuterRRight;\n' +
           'uniform vec2 uOuterRLeft;\n' +
@@ -776,7 +777,7 @@
           '  // Precision hairline CNC seam where titanium meets Ceramic Shield glass\n' +
           '  float seam = exp(-pow((dOuter + uRimT) / 0.52, 2.0)) * (1.0 - suppressRim);\n' +
           '  vec3 col = mix(bezelCol, rimCol, rimBand) * (1.0 - 0.45 * seam);\n' +
-          '  gl_FragColor = vec4(col, alpha);\n' +
+          '  gl_FragColor = vec4(col, alpha * opacity);\n' +
           '}\n';
       };
       return mat;
@@ -2363,48 +2364,20 @@
       const blur = Math.max(0, Math.min(1, Number(o.blur) || 0));
       const dark = Math.max(0, Math.min(1, Number(o.dark) || 0));
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
-      const portalScaleX = typeof o.portalScaleX === 'number' ? o.portalScaleX : 1.0;
-
-      const counterDeg = typeof o.counterRotYDeg === 'number' ? o.counterRotYDeg : 0;
-
-      // TRUE STATIONARY SOFTWARE PLANE:
-      // Counter-rotates the UI viewport + its pre-blurred clone in true 3D perspective around the hinge edge
-      // so the software stays FLAT facing the viewer while the physical leaf swings like a frosted window,
-      // naturally revealing trapezoidal OLED black space around the lifted outer edge (ZERO backdrop-filter -> 0 flicker!)
-      const hasPlaneWarp = Math.abs(counterDeg) > 0.15 || Math.abs(portalScaleX - 1.0) > 0.002;
       const optics = screenEl.querySelector('[data-fold-optics]');
+      if (screenEl === ctx.screenEls.cover || screenEl === ctx.screenEls.foldLeft) {
+        screenEl.style.setProperty('--edge-depth', (blur * 68).toFixed(1) + 'px');
+      }
       const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
       // Disable ALL inner backdrop-filter while 3D folding so macOS Chromium Metal NEVER evicts/flickers tiles!
-      screenEl.classList.toggle('is-folding', active || hasPlaneWarp);
-
-      const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
-      const planeTransform = hasPlaneWarp
-        ? ('perspective(980px) rotateY(' + counterDeg.toFixed(2) + 'deg) scaleX(' + portalScaleX.toFixed(4) + ')')
-        : '';
-      const syncScale = function (node) {
-        if (!node) return;
-        if (node.style.filter) node.style.filter = '';
-        if (hasPlaneWarp) {
-          node.style.transformOrigin = o.originX || '0% 50%';
-          node.style.transform = planeTransform;
-        } else if (node.style.transform && !node.classList.contains('rds-fold-clip-inner')) {
-          node.style.transform = '';
-          node.style.transformOrigin = '';
-        } else if (node.classList.contains('rds-fold-clip-inner') && !screenEl.classList.contains('is-fold-right')) {
-          node.style.transform = '';
-          node.style.transformOrigin = '';
-        }
-      };
-      syncScale(viewport);
-      if (optics) {
-        optics.querySelectorAll('[data-fold-blur-host]').forEach(syncScale);
-      }
+      screenEl.classList.toggle('is-folding', active);
 
       if (!optics) return;
       if (!active) {
         if (optics.classList.contains('is-active')) {
           optics.classList.remove('is-active');
           optics.style.setProperty('--fold-b1', '0');
+          optics.style.setProperty('--fold-b2', '0');
           optics.style.setProperty('--fold-dark', '0');
           optics.style.setProperty('--fold-blackout', '0');
         }
@@ -2413,8 +2386,10 @@
       if (!optics.classList.contains('is-active')) {
         optics.classList.add('is-active');
       }
-      // Single static pre-blurred masked clone driven purely by opacity (ZERO backdrop-filter, ZERO flicker, 2x faster!):
-      const b1 = Math.min(1, Math.pow(blur, 0.92) * 1.08);
+      const b1 = optics.classList.contains('is-from-outer-top')
+        ? Math.min(1, Math.pow(blur, 0.92) * 1.08)
+        : Math.min(1, blur * 3);
+      optics.style.setProperty('--fold-b2', Math.min(1, blur * 2).toFixed(3));
       optics.style.setProperty('--fold-b1', b1.toFixed(3));
       optics.style.setProperty('--fold-dark', dark.toFixed(3));
       optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
@@ -2470,14 +2445,9 @@
       const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
       const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.90) : 0;
       const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.30) * 0.85 : 0;
-      const coverBlackout = isBook ? smoothstepRange(deg, 24, 58) : 0;
-      const coverCounterRotY = (isBook && deg > 1.0 && deg < 76) ? Math.min(34, deg * 0.72) : 0;
-      const coverScaleX = (isBook && deg > 1.0 && deg < 76) ? (1.0 - coverSin * 0.04) : 1.0;
+      const coverBlackout = isBook ? smoothstepRange(deg, 40, 72) : 0;
 
-      // 2. Inner Unfolded Displays (waking up early 14°->42°, converging onto stationary flat software plane at 180°):
-      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO TILT!
-      //    - Left Wing (foldLeft): Counter-rotates negatively around right hinge edge so software stays FLAT
-      //      and coplanar with Right Half while the left physical screen swings toward it like a frosted window!
+      // The two snapshots share a single plane and overlap by two CSS pixels.
       const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
       const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
       const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
@@ -2485,30 +2455,27 @@
       const leftDark = inMidFold ? Math.pow(innerSin, 1.28) * 0.82 : 0;
       // Inner displays wake up EARLY (14° -> 42°) so the software-plane blur feels alive right as you open the Duo!
       const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 14, 42)) : 0;
-      const leftCounterRotY = (inMidFold && alphaDeg > 1.0 && alphaDeg < 95) ? -Math.min(34, alphaDeg * 0.64) : 0;
-      const leftScaleX = (inMidFold && alphaDeg > 1.0 && alphaDeg < 95) ? (1.0 - innerSin * 0.04) : 1.0;
-
-      const activeMetric = deg < 90 ? coverBlur : leftBlur;
+      const coverFade = 1 - smoothstepRange(deg, 52, 72);
+      ctx.ovBezels.cover.material.opacity = coverFade;
+      const activeMetric = deg < 90 ? coverBlur * coverFade : leftBlur;
       ctx.hingeOpticsFactor = activeMetric > 0.012 ? Number(activeMetric.toFixed(3)) : 0;
       ctx.foldBlurPx = activeMetric > 0.012 ? Number((activeMetric * 5.0).toFixed(2)) : 0;
-      ctx.spatialBlurPx = activeMetric > 0.012 ? Number((activeMetric * 24.0).toFixed(2)) : 0;
+      ctx.spatialBlurPx = activeMetric > 0.012 ? Number((Math.min(1, activeMetric * 2) * 42).toFixed(2)) : 0;
 
       driveFrostedWindow(ctx.screenEls.cover, {
-        blur: coverBlur, dark: coverDark, blackout: coverBlackout,
-        counterRotYDeg: coverCounterRotY, portalScaleX: coverScaleX, originX: '0% 50%'
+        blur: coverBlur, dark: coverDark, blackout: coverBlackout
       });
-      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, counterRotYDeg: 0, portalScaleX: 1.0 });
+      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0 });
       driveFrostedWindow(ctx.screenEls.foldLeft, {
-        blur: leftBlur, dark: leftDark, blackout: innerBlackout,
-        counterRotYDeg: leftCounterRotY, portalScaleX: leftScaleX, originX: '406px 50%'
+        blur: leftBlur, dark: leftDark, blackout: innerBlackout
       });
       // Plane-locked Right Half: NEVER blurs, NEVER shifts! Only wakes smoothly from black on hardware handoff!
       driveFrostedWindow(ctx.screenEls.foldRight, {
-        blur: 0, dark: 0, blackout: innerBlackout, counterRotYDeg: 0, portalScaleX: 1.0
+        blur: 0, dark: 0, blackout: innerBlackout
       });
 
       // Layer 3 subtle frosted-glass scattering overlay (ZERO on plane-locked foldRight & flat!)
-      updateHingeOpticsMesh('cover', coverBlur * (1 - coverBlackout * 0.85), t, nowSec);
+      updateHingeOpticsMesh('cover', coverBlur * coverFade * (1 - coverBlackout * 0.85), t, nowSec);
       updateHingeOpticsMesh('flat', 0, t, nowSec);
       updateHingeOpticsMesh('foldLeft', leftBlur * (1 - innerBlackout * 0.85), t, nowSec);
       updateHingeOpticsMesh('foldRight', 0, t, nowSec);
@@ -2757,7 +2724,46 @@
       if (el._lastClip !== next) {
         el._lastClip = next;
         el.style.clipPath = next;
+        el.style.webkitClipPath = next;
       }
+    }
+
+    // Intersect eye rays through the rounded glass rim with the fixed CSS plane.
+    // In the front hemisphere the right slab lies entirely behind both planes.
+    // The moving slab can still occlude the right display (handled separately).
+    function projectBookWindow(key) {
+      const cover = key === 'cover';
+      const obj = ctx.cssObjs[key];
+      const glass = ctx.ovBezels[key];
+      if (!isCssObjFacingCamera(obj) || !isCssObjFacingCamera(glass)) return false;
+      const inverse = obj.matrixWorld.clone().invert();
+      const eye = ctx.camera.position.clone().applyMatrix4(inverse);
+      const relative = inverse.multiply(glass.matrixWorld);
+      const point = new ctx.THREE.Vector3();
+      const width = cover ? 398 : 406;
+      const points = [];
+      let span = 0;
+      for (let corner = 0; corner < 4; corner++) {
+        const right = corner === 1 || corner === 2;
+        const bottom = corner >= 2;
+        const radius = right ? (cover ? 33 : 0) : (cover ? 7 : 33);
+        const x = right ? (cover ? 199 : 207) - radius : -199 + radius;
+        const y = (bottom ? -1 : 1) * (295 - radius);
+        for (let step = 0; step <= 8; step++) {
+          const angle = (corner + step / 8) * Math.PI / 2;
+          point.set(x - radius * Math.cos(angle), y + radius * Math.sin(angle), 0)
+            .applyMatrix4(relative);
+          // At grazing views the free edge can pass the eye plane.
+          point.lerpVectors(eye, point, eye.z / Math.max(0.5, eye.z - point.z));
+          const u = point.x + width / 2;
+          span = Math.max(span, cover ? u : width - u);
+          points.push(u.toFixed(2) + 'px ' + (295 - point.y).toFixed(2) + 'px');
+        }
+      }
+      const el = obj.element;
+      applyStableClip(el, { hasHole: true, clipPath: 'polygon(evenodd, ' + points.join(',') + ')' });
+      el.style.setProperty('--window-span', Math.min(width, span).toFixed(1) + 'px');
+      return span > 0;
     }
 
     function updateCssVisibilityAndCrease() {
@@ -2784,26 +2790,22 @@
       const foldRightOcc = (inMidFold && ctx.bookLeftMesh)
         ? computeSlabOcclusionOnScreen([-413.5, -2.5, -303.5, 303.5, -10.5, 10.5], ctx.bookLeftMesh.matrixWorld, ctx.cssObjs.foldRight, 406, 590)
         : null;
-      const foldLeftOcc = (inMidFold && ctx.bookRightPivot)
-        ? computeSlabOcclusionOnScreen([2.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.foldLeft, 406, 590)
-        : null;
-      const coverOcc = (isBook && deg < 74 && ctx.bookRightPivot)
-        ? computeSlabOcclusionOnScreen([2.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.cover, 398, 590)
-        : null;
+      const leftVisible = inMidFold && deg >= 20 && projectBookWindow('foldLeft');
+      const coverVisible = isBook && deg < 72 && projectBookWindow('cover');
 
       // Apply exact silhouette polygon clips (constant polygon(evenodd) on book halves -> ZERO clip-layer flicker!)
       applyStableClip(ctx.screenEls.clamBottom, clamBottomOcc, true);
       applyStableClip(ctx.screenEls.clamTop, clamTopOcc, true);
-      applyStableClip(ctx.screenEls.foldRight, foldRightOcc, false);
-      applyStableClip(ctx.screenEls.foldLeft, foldLeftOcc, false);
-      applyStableClip(ctx.screenEls.cover, coverOcc, true);
+      if (isBook) applyStableClip(ctx.screenEls.foldRight, foldRightOcc || {
+        clipPath: 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0)'
+      }, false);
 
       const want = {
-        cover: isBook && deg < 74 && !(coverOcc && coverOcc.fullyBlocked),
+        cover: coverVisible,
         // Pre-composite flat 2° early (z = +0.50 behind foldLeft/Right z = +0.55) for ZERO 1-frame settle blink!
         flat: isBook && deg >= 176.5,
         // Inner screens wake up EARLY (20° / 12°) so the frosted software plane is alive right away!
-        foldLeft: inMidFold && deg >= 20 && !(foldLeftOcc && foldLeftOcc.fullyBlocked),
+        foldLeft: leftVisible,
         foldRight: inMidFold && deg >= 12 && !(foldRightOcc && foldRightOcc.fullyBlocked),
         // NEVER prematurely shut off Clamshell Top Screen at low front angles — clip ONLY what's behind base!
         clamTop: isClam && !(clamTopOcc && clamTopOcc.fullyBlocked),
@@ -2828,7 +2830,7 @@
         if (bookKeys[k] && isBook) {
           obj.visible = true;
           if (k === 'cover') {
-            const coverFade = show ? (1 - smoothstepRange(deg, 52, 72)) : 0;
+            const coverFade = show ? ctx.ovBezels.cover.material.opacity : 0;
             const vis = coverFade > 0.01;
             el.style.visibility = vis ? 'visible' : 'hidden';
             el.style.opacity = vis ? coverFade.toFixed(3) : '0';
@@ -3082,8 +3084,14 @@
 
     function updateFallbackLayout() {
       if (!ctx.fallback || !fallbackWrap) return;
+      fallbackWrap.setAttribute('data-mode', ctx.mode);
       Object.keys(screens).forEach(function (k) {
-        screens[k].style.display = 'none';
+        const el = screens[k];
+        el.style.display = 'none';
+        el.style.visibility = 'visible';
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        el.style.marginTop = '';
       });
       if (ctx.mode === 'duo-cover') screens.cover.style.display = 'block';
       else if (ctx.mode === 'duo-unfolded') screens.flat.style.display = 'block';
@@ -3095,7 +3103,10 @@
       else if (ctx.mode === 'pro-landscape') screens.proLandscape.style.display = 'block';
 
       const w = viewportEl.clientWidth || 840;
-      const targetW = ctx.mode === 'duo-unfolded' ? 824 : (ctx.mode === 'duo-clamshell' ? 604 : (ctx.mode === 'pro-landscape' ? 710 : 370));
+      const targetW = ctx.mode === 'duo-unfolded' ? 826
+        : (ctx.mode === 'duo-clamshell' ? 606
+          : (ctx.mode === 'pro-landscape' ? 743
+            : (ctx.mode === 'pro-portrait' ? 357 : 414)));
       const scale = Math.min(1, (w - 24) / targetW);
       fallbackWrap.style.transform = 'scale(' + scale.toFixed(4) + ')';
     }
@@ -3113,11 +3124,16 @@
         const w = Math.max(300, viewportEl.clientWidth || 860);
         const h = Math.max(360, viewportEl.clientHeight || 672);
 
-        const webgl = new THREE.WebGLRenderer({
-          alpha: true,
-          antialias: true,
-          powerPreference: 'high-performance'
-        });
+        let webgl = null;
+        try {
+          webgl = new THREE.WebGLRenderer({
+            alpha: true,
+            antialias: true,
+            powerPreference: 'high-performance'
+          });
+        } catch (_) {
+          webgl = new THREE.WebGLRenderer({ alpha: true, antialias: false });
+        }
         webgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.75));
         webgl.setSize(w, h, false);
         webgl.setClearColor(0x000000, 0);
@@ -3131,20 +3147,27 @@
 
         // Layer 3: High-DPI Synced WebGL Optical Overlay (Per-Pixel GLSL SDF Concentric Bezels
         // + Zero-Artifact GLSL Spatial Hinge Optical Veil; pointer-events: none!)
-        const overlayWebgl = new THREE.WebGLRenderer({
-          alpha: true,
-          antialias: true,
-          powerPreference: 'high-performance'
-        });
-        overlayWebgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.75));
-        overlayWebgl.setSize(w, h, false);
-        overlayWebgl.setClearColor(0x000000, 0);
-        overlayWebgl.domElement.className = 'rds-webgl-overlay';
+        // Degrades independently if Safari hits a per-browser WebGL context cap.
+        let overlayWebgl = null;
+        try {
+          overlayWebgl = new THREE.WebGLRenderer({
+            alpha: true,
+            antialias: true,
+            powerPreference: 'high-performance'
+          });
+          overlayWebgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.75));
+          overlayWebgl.setSize(w, h, false);
+          overlayWebgl.setClearColor(0x000000, 0);
+          overlayWebgl.domElement.className = 'rds-webgl-overlay';
+        } catch (ovErr) {
+          console.warn('[ReflexDuoSim] Overlay WebGL unavailable, continuing with primary 3D stage:', ovErr);
+          overlayWebgl = null;
+        }
 
         viewportEl.innerHTML = '';
         viewportEl.appendChild(webgl.domElement);
         viewportEl.appendChild(css3d.domElement);
-        viewportEl.appendChild(overlayWebgl.domElement);
+        if (overlayWebgl) viewportEl.appendChild(overlayWebgl.domElement);
 
         const scene = new THREE.Scene();
         const overlayScene = new THREE.Scene();
@@ -3562,21 +3585,14 @@
         leftMic.position.set(-180, -302.3, 0);
         bookLeftMesh.add(leftMic);
 
-        // CSS3D Cover Screen (mounted directly on Left Leaf outer face)
-        const cssLeftPivot = new THREE.Group();
-        cssBookGroup.add(cssLeftPivot);
-        const cssLeftInner = new THREE.Group();
-        cssLeftPivot.add(cssLeftInner);
-
+        // Fixed at the closed cover depth. Only the physical aperture moves.
         const coverObj = new THREE.CSS3DObject(screens.cover);
-        coverObj.position.set(-206, 0, -(DUO_HALF_T + 0.55));
-        coverObj.rotation.y = Math.PI;
-        cssLeftInner.add(coverObj);
+        coverObj.position.set(206, 0, 3 * DUO_HALF_T + 0.25 + 0.55);
+        cssBookGroup.add(coverObj);
 
-        // Hinged Bent-Half CSS3D Panels for Real 3D Mid-Fold Optics (406px wide at ±202.0 -> 1px seamless crease overlap!)
         const foldLeftObj = new THREE.CSS3DObject(screens.foldLeft);
         foldLeftObj.position.set(-202.0, 0, DUO_HALF_T + 0.55);
-        cssLeftInner.add(foldLeftObj);
+        cssBookGroup.add(foldLeftObj);
 
         const foldRightObj = new THREE.CSS3DObject(screens.foldRight);
         foldRightObj.position.set(202.0, 0, DUO_HALF_T + 0.55);
@@ -3990,9 +4006,6 @@
         ctx._syncCssMirrors = function () {
           cssBookGroup.position.copy(duoBookGroup.position);
           cssBookGroup.rotation.copy(duoBookGroup.rotation);
-          cssLeftPivot.position.copy(bookLeftPivot.position);
-          cssLeftPivot.rotation.copy(bookLeftPivot.rotation);
-          cssLeftInner.position.copy(bookLeftMesh.position);
           cssClamGroup.position.copy(duoClamGroup.position);
           cssClamTopPivot.rotation.copy(clamTopPivot.rotation);
           cssProGroup.rotation.copy(proGroup.rotation);
@@ -4150,20 +4163,22 @@
 
           ctx.webgl.render(ctx.scene, ctx.camera);
           ctx.css3d.render(ctx.cssScene, ctx.camera);
-          let hasOverlayContent = false;
-          const ovKeys = Object.keys(ctx.ovBezels);
-          for (let oi = 0; oi < ovKeys.length; oi++) {
-            if (ctx.ovBezels[ovKeys[oi]] && ctx.ovBezels[ovKeys[oi]].visible) {
-              hasOverlayContent = true;
-              break;
+          if (ctx.overlayWebgl) {
+            let hasOverlayContent = false;
+            const ovKeys = Object.keys(ctx.ovBezels);
+            for (let oi = 0; oi < ovKeys.length; oi++) {
+              if (ctx.ovBezels[ovKeys[oi]] && ctx.ovBezels[ovKeys[oi]].visible) {
+                hasOverlayContent = true;
+                break;
+              }
             }
-          }
-          if (hasOverlayContent) {
-            ctx.overlayWebgl.render(ctx.overlayScene, ctx.camera);
-            ctx._overlayCleared = false;
-          } else if (!ctx._overlayCleared) {
-            ctx.overlayWebgl.clear();
-            ctx._overlayCleared = true;
+            if (hasOverlayContent) {
+              ctx.overlayWebgl.render(ctx.overlayScene, ctx.camera);
+              ctx._overlayCleared = false;
+            } else if (!ctx._overlayCleared) {
+              ctx.overlayWebgl.clear();
+              ctx._overlayCleared = true;
+            }
           }
 
           const anyActive = bookMoving || clamMoving || proMoving || ctx.camTweening || ctx._orbitDragging || camDelta > 0.04;
@@ -4689,6 +4704,11 @@
     const elMicroHint = root.querySelector('[data-micro-hint]');
 
     // Create the dedicated interactive CSS3D screen surfaces (with wide soft OLED crease & zero-flicker static blur clones!)
+    function blurLayer(level, strength) {
+      return '<div class="rds-fb-clone-mask rds-fb-' + level + '"><div class="rds-fb-clone-host">' +
+        '<div class="rds-fb-clone-blur" data-fold-blur-' + strength + '></div></div></div>';
+    }
+
     function makeScreenSurface(cls, optsSurface) {
       const o = optsSurface || {};
       const el = document.createElement('div');
@@ -4700,9 +4720,8 @@
           : '<div class="rds-screen-viewport" data-screen-content></div>') +
         (o.opticsCls
           ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
-              (hasBlurClones
-                ? '<div class="rds-fb-clone-mask rds-fb-m1"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-soft></div></div></div>'
-                : '') +
+              (hasBlurClones ? blurLayer('m1', 'soft') : '') +
+              (o.clipInner || cls === 'is-cover' ? blurLayer('m2', 'deep') : '') +
               '<i class="rds-fb-dark"></i>' +
               '<i class="rds-fb-wedge"></i>' +
               '<i class="rds-fb-blackout"></i>' +
@@ -4769,11 +4788,8 @@
         if (leftClip) leftClip.innerHTML = renderUnfolded();
         if (rightClip) rightClip.innerHTML = renderUnfolded();
 
-        const leftBlurSoft = screenEls.foldLeft.querySelector('[data-fold-blur-soft]');
-        if (leftBlurSoft) leftBlurSoft.innerHTML = renderUnfolded();
-
-        const coverBlurSoft = screenEls.cover.querySelector('[data-fold-blur-soft]');
-        if (coverBlurSoft) coverBlurSoft.innerHTML = renderCover();
+        screenEls.foldLeft.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = leftClip.innerHTML; });
+        screenEls.cover.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = renderCover(); });
 
         lastFoldSyncRev = state.renderRev;
       }
@@ -5254,7 +5270,8 @@
     /* ----------------------------------------------------------------------
        TAB 2: TERMINAL + KEYDECK + LIVE DICTATION
        ---------------------------------------------------------------------- */
-    function renderKeyDeckHtml(mode) {
+    function renderKeyDeckHtml(mode, opts) {
+      const o = opts || {};
       const isPortrait = mode === 'portrait' || mode === 'dictation';
       const isDict = mode === 'dictation';
       const shifted = state.shiftActive || state.capsActive;
@@ -5277,8 +5294,25 @@
           }).join('') + '</div>';
         }).join('');
 
-        return (
-          '<div class="rds-deck-shell">' +
+        const rd = o.remoteDock;
+        const stripHtml = rd
+          ? (
+            '<div class="rds-deck-strip is-remote-dock">' +
+              '<div class="rds-deck-strip-left">' +
+                '<div class="rds-deck-cap">' +
+                  '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(rd.desktopName || 'Mac') + '">' + IC.chevLeft + '</button>' +
+                  '<button type="button" class="rds-hb-btn is-blue" data-action="' + rd.toggleAction + '" title="Switch to Trackpad">' + IC.pad + '</button>' +
+                  (rd.secondaryHtml || '') +
+                '</div>' +
+                '<button type="button" class="rds-term-chip is-compact" data-action="quick-cmd" data-cmd="git status">git status</button>' +
+              '</div>' +
+              '<div class="rds-deck-strip-right">' +
+                (rd.beadHtml || '') +
+                '<button type="button" class="rds-strip-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic" title="Reflex Mac Mic">' + IC.mic + '</button>' +
+              '</div>' +
+            '</div>'
+          )
+          : (
             '<div class="rds-deck-strip">' +
               '<div class="rds-deck-strip-left">' +
                 '<button type="button" class="rds-term-chip" data-action="quick-cmd" data-cmd="git status">git status</button>' +
@@ -5295,7 +5329,12 @@
                   '<button type="button" class="rds-strip-mic" data-action="toggle-dictation" title="Live Dictation">' + IC.mic + '</button>'
                 )) +
               '</div>' +
-            '</div>' +
+            '</div>'
+          );
+
+        return (
+          '<div class="rds-deck-shell">' +
+            stripHtml +
             '<div class="rds-keywell' + (shifted ? ' is-shifted' : '') + '">' + rowsHtml + '</div>' +
           '</div>'
         );
@@ -6027,7 +6066,7 @@
 
       return (
         '<div class="rds-cover-pad-view">' +
-          '<div class="rds-cover-mac-top rds-wallpaper-sequoia">' +
+          '<div class="rds-cover-mac-top rds-wallpaper-sequoia"' + (state.coverRemoteKbd ? ' style="height:288px"' : '') + '>' +
             '<div class="rds-mac-menubar" style="height:20px;font-size:9px;padding:0 12px">' +
               '<div class="rds-mac-menu-left"><span style="display:inline-flex;align-items:center">' + IC.apple + '</span><span class="rds-mac-menu-app">Code</span><span class="rds-mac-menu-item">File</span><span class="rds-mac-menu-item">Edit</span></div>' +
               '<div class="rds-mac-menu-right" style="font-size:9px"><i class="rds-dot-live" style="width:5px;height:5px"></i>' + IC.wifiMenu + '<span>09:41</span></div>' +
@@ -6041,20 +6080,15 @@
             (state.micLive ? '<div class="rds-mic-banner" style="top:24px;font-size:9.5px"><span style="color:var(--rds-orange);display:inline-flex">' + IC.mic + '</span><span>Reflex Mic live</span></div>' : '') +
           '</div>' +
           (state.coverRemoteKbd
-            ? '<div class="rds-cover-pad-bottom" style="padding:6px 6px 14px;gap:6px">' +
-                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait') + '</div>' +
-                '<div class="rds-cover-dock">' +
-                  '<div class="rds-cover-cap">' +
-                    '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button>' +
-                    '<button type="button" class="rds-hb-btn is-blue" data-action="toggle-cover-remote-kbd" title="Switch to Trackpad">' + IC.pad + '</button>' +
-                    '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-unfolded" title="Unfold 7.6″">' + IC.display + '</button>' +
-                  '</div>' +
-                  '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic" title="Reflex Mac Mic">' + IC.mic + '</button>' +
-                  '<div class="rds-cover-cap">' +
-                    '<button type="button" class="rds-hb-btn" data-key="Enter" title="Return">' + IC.ret + '</button>' +
-                    '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="exit-desktop"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>' +
-                  '</div>' +
-                '</div>' +
+            ? '<div class="rds-cover-pad-bottom" style="padding:6px 6px 10px;gap:0">' +
+                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait', {
+                  remoteDock: {
+                    desktopName: desktopObj.name,
+                    toggleAction: 'toggle-cover-remote-kbd',
+                    secondaryHtml: '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-unfolded" title="Unfold 7.6″">' + IC.display + '</button>',
+                    beadHtml: '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="exit-desktop" title="Agents"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>'
+                  }
+                }) + '</div>' +
               '</div>'
             : '<div class="rds-cover-pad-bottom">' +
                 '<div class="rds-pad-row' + (state.leftHanded ? ' is-left-handed' : '') + '">' +
@@ -6086,23 +6120,27 @@
     function renderProPortraitRemoteMacHtml() {
       const desktopObj = DESKTOPS.find(function (d) { return d.id === state.activeDesktop; }) || DESKTOPS[0];
       const beadPending = state.peekStatus === 'pending';
+      const topH = state.hudHidden ? '100%' : (state.proRemoteKbd ? '380px' : '306px');
+      const winH = state.hudHidden ? '568px' : (state.proRemoteKbd ? '304px' : '220px');
       return (
         '<div class="rds-cover-pad-view" style="position:relative">' +
-          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + (state.hudHidden ? '100%' : '306px') + ';transition:height 320ms var(--rds-spring)">' +
+          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + topH + ';transition:height 320ms var(--rds-spring)">' +
             '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
             '<div class="rds-ios-status is-pro-bar is-on-dark"><span>9:41</span>' + renderIosStatusIcons({ fiveG: true }) + '</div>' +
-            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + (state.hudHidden ? '568px' : '220px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
+            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + winH + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
           '</div>' +
           (state.hudHidden ? '' : (state.proRemoteKbd
-            ? '<div style="flex:1;padding:6px 8px 16px;background:#0d0f17;display:flex;flex-direction:column;gap:6px">' +
-                '<div style="display:flex;justify-content:center;margin-bottom:2px"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
-                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait') + '</div>' +
-                '<div class="rds-cover-dock">' +
-                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button><button type="button" class="rds-hb-btn is-blue" data-action="toggle-pro-remote-kbd" title="Trackpad">' + IC.pad + '</button></div>' +
-                  '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic">' + IC.mic + '</button>' +
-                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-key="Enter">' + IC.ret + '</button><button type="button" class="rds-hb-btn" data-action="toggle-rotate">' + IC.rotate + '</button></div>' +
-                '</div>' +
+            ? '<div style="flex:1;padding:6px 8px 14px;background:#0d0f17;display:flex;flex-direction:column;gap:4px">' +
+                '<div style="display:flex;justify-content:center;margin-bottom:1px"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
+                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait', {
+                  remoteDock: {
+                    desktopName: desktopObj.name,
+                    toggleAction: 'toggle-pro-remote-kbd',
+                    secondaryHtml: '<button type="button" class="rds-hb-btn" data-action="toggle-rotate" title="Rotate">' + IC.rotate + '</button>',
+                    beadHtml: '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="exit-desktop" title="Agents"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>'
+                  }
+                }) + '</div>' +
               '</div>'
             : '<div class="rds-cover-pad-bottom" style="padding-top:4px">' +
                 '<div style="display:flex;justify-content:center"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
