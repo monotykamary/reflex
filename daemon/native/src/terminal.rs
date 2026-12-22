@@ -833,13 +833,18 @@ mod tests {
     }
 }
 
-/// Recheck the live process before sending an unsolicited feed notification.
-pub(crate) fn ready_for_feed(t: &Value, session: &str) -> bool {
+/// Recheck the live process before sending an unsolicited feed notification,
+/// allowing a verified foreground-idle AGY pane whose terminal status stays
+/// "working" only because background tasks are running.
+pub(crate) fn ready_for_feed(t: &Value, session: &str, foreground_idle: bool) -> bool {
     let live = agent(t);
     let current = text(&live, "session");
+    let state = text(&t["status"], "state");
+    let state_ok = matches!(state, "idle" | "finished" | "done")
+        || (foreground_idle && kind(t) == "agy" && state == "working");
     !shell(t)
         && !kind(t).is_empty()
         && text(t, "state") != "finished"
-        && matches!(text(&t["status"], "state"), "idle" | "finished" | "done")
+        && state_ok
         && (session.is_empty() || current.is_empty() || current == session)
 }

@@ -108,27 +108,35 @@ impl Feed {
         t: &Value,
         prompt: &str,
     ) -> Result<(String, bool, bool)> {
-        let st = self.state.lock().await;
+        let mut st = self.state.lock().await;
         let pane = st.target(t);
-        let agent = st.agent(&pane);
+        let agent = st.agent(&pane).clone();
         let cancelled = list(&st.data, "contacts").iter().any(|c| {
             c["cancelled"] == true
                 && (c["pane"] == t["authorPane"] || c["resumedPane"] == t["authorPane"])
         });
         let user = r["author"] == "user";
+        let core_idle = matches!(s(&agent, "status"), "idle" | "finished" | "done");
+        let ready =
+            !pane.is_empty() && st.ready_to_prompt(&pane, &agent) && !st.has_inflight_outbox(&pane);
         let allowed = Direct::run(&DirectInput {
             sender: is_self(t, r) || r["author"] == pane,
             sent: list(r, "deliveredTo")
                 .iter()
                 .any(|x| x == &pane || x == &t["authorPane"]),
             live: !pane.is_empty(),
-            ready: matches!(s(agent, "status"), "idle" | "finished" | "done"),
+            ready,
             resumable: !s(t, "authorSession").is_empty()
                 && !s(t, "cwd").is_empty()
                 && (user || !cancelled),
             user,
             budget: st.resume_budget(id),
         });
+        if allowed.prompt && !core_idle {
+            if let Some(sub) = st.subscribers.get_mut(&pane) {
+                sub.fg_idle.clear(turn::TurnEvent::Dispatched);
+            }
+        }
         drop(st);
         if !allowed.resume && !allowed.prompt && !allowed.queue {
             return Ok(Default::default());

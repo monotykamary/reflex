@@ -75,7 +75,7 @@ fn options(q: &Value) -> Vec<Value> {
     }
     opts
 }
-fn broadcast_alias(name: &str) -> bool {
+pub(super) fn broadcast_alias(name: &str) -> bool {
     matches!(name, "all" | "everyone" | "team" | "swarm" | "agents" | "*")
 }
 fn user_alias(name: &str) -> bool {
@@ -148,7 +148,11 @@ impl State {
                 machine(s(a, "pane")) == s(p, "machine")
                     && if session.is_empty() {
                         a["pane"] == p["authorPane"]
-                            && (s(p, "cwd").is_empty() || p["cwd"] == a["cwd"])
+                            && Self::compatible(a, p)
+                            && (s(p, "cwd").is_empty()
+                                || p["cwd"] == a["cwd"]
+                                || (!s(p, "authorPaneCwd").is_empty()
+                                    && p["authorPaneCwd"] == a["cwd"]))
                     } else {
                         crate::identity::same(s(a, "session"), session) && Self::compatible(a, p)
                     }
@@ -216,6 +220,14 @@ impl State {
                 or(s(q, "authorSession"), field(q, agent, "session", "session")),
             ),
             ("authorProfile", field(q, agent, "authorProfile", "profile")),
+            (
+                "authorPaneCwd",
+                if !s(agent, "cwd").is_empty() && s(agent, "cwd") != cwd {
+                    s(agent, "cwd")
+                } else {
+                    ""
+                },
+            ),
             ("threadId", s(q, "threadId")),
             ("supersedes", s(q, "supersedes")),
             ("parentPane", parent),
@@ -274,7 +286,8 @@ impl State {
                 old["updatedAt"] = json!(t)
             }
         }
-        if mentions.is_empty() {
+        let has_broadcast = mentions.iter().any(|m| broadcast_alias(m));
+        if mentions.is_empty() || has_broadcast {
             self.to_score.push_back(id);
             if self.to_score.len() > 500 {
                 self.to_score.pop_front();
@@ -516,6 +529,13 @@ impl Feed {
                             || crate::identity::same(s(owner, "session"), s(a, "session")))
                 })
         });
+        let live_panes: HashSet<&str> = agents.iter().map(|a| s(a, "pane")).collect();
+        st.seeded.retain(|pane| live_panes.contains(pane.as_str()));
+        for (pane, sub) in &mut st.subscribers {
+            if !live_panes.contains(pane.as_str()) {
+                sub.fg_idle.clear(turn::TurnEvent::SessionChanged);
+            }
+        }
         for a in agents {
             let pane = s(a, "pane");
             let old = st.agent(pane);
@@ -524,9 +544,42 @@ impl Feed {
                 && old["session"] != a["session"]
             {
                 st.subscribers.remove(pane);
+                st.seeded.remove(pane);
+            } else if let Some(sub) = st.subscribers.get_mut(pane) {
+                match s(a, "status") {
+                    "blocked" => sub.fg_idle.clear(turn::TurnEvent::Blocked),
+                    "idle" | "finished" | "done" => sub.fg_idle.clear(turn::TurnEvent::CoreIdle),
+                    _ => {}
+                }
             }
         }
         st.agents = agents.to_vec();
+        let seed_window = now().saturating_sub(86_400_000);
+        for a in agents {
+            let pane = s(a, "pane");
+            if pane.is_empty() || !machine(pane).is_empty() || st.seeded.contains(pane) {
+                continue;
+            }
+            let has_candidates = st.posts().iter().any(|p| {
+                p["status"] == "open"
+                    && p["source"] == "explicit"
+                    && p["authorPane"] != pane
+                    && number(p, "at") >= seed_window
+                    && (list(p, "mentions").is_empty()
+                        || list(p, "mentions")
+                            .iter()
+                            .any(|m| m.as_str().is_some_and(broadcast_alias)))
+                    && st.data["feedDelivery"][s(p, "id")][pane]["score"].is_null()
+                    && st.delivery(s(p, "id"), pane).is_empty()
+            });
+            st.seeded.insert(pane.to_owned());
+            if has_candidates && !st.to_seed.iter().any(|x| x == pane) {
+                st.to_seed.push_back(pane.to_owned());
+                if st.to_seed.len() > 32 {
+                    st.to_seed.pop_front();
+                }
+            }
+        }
         for a in agents.iter().filter(|a| {
             matches!(s(a, "kind"), "codex" | "agy")
                 && machine(s(a, "pane")).is_empty()
@@ -593,17 +646,19 @@ impl Feed {
                 let _ = feed.rank(id).await;
             });
         }
+        if let Some(pane) = st.to_seed.pop_front() {
+            let feed = self.clone();
+            tokio::spawn(async move {
+                let _ = feed.seed_agent(pane).await;
+            });
+        }
         let pending = self.collect_pending(&mut st);
         let mut nudges = vec![];
         for a in agents {
-            if !matches!(s(a, "status"), "idle" | "finished" | "done")
-                || pending
-                    .iter()
-                    .any(|(_, _, pane, _, _)| pane == s(a, "pane"))
-            {
+            let pane = s(a, "pane");
+            if !st.ready_to_prompt(pane, a) || pending.iter().any(|batch| batch.pane == pane) {
                 continue;
             }
-            let pane = s(a, "pane");
             if let Some(batch) = st.reserve_push(pane) {
                 nudges.push(batch);
             }
@@ -615,10 +670,10 @@ impl Feed {
                 let _ = feed.discover(a).await;
             });
         }
-        for (id, rid, pane, text, target) in pending {
+        for batch in pending {
             let feed = self.clone();
             tokio::spawn(async move {
-                let _ = feed.dispatch(&id, &rid, &pane, &text, &target).await;
+                let _ = feed.dispatch_batch(batch).await;
             });
         }
         for batch in nudges {
@@ -648,11 +703,9 @@ impl Feed {
             return;
         }
         let mut st = self.state.lock().await;
-        st.subscribers
-            .entry(pane.into())
-            .or_default()
-            .push
-            .reset_budget();
+        let sub = st.subscribers.entry(pane.into()).or_default();
+        sub.push.reset_budget();
+        sub.fg_idle.clear(turn::TurnEvent::UserInput);
         let text = text.trim();
         if text.is_empty()
             || text.starts_with('/')

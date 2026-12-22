@@ -124,14 +124,19 @@ const MINUTE: u64 = 60_000;
 // writes a local receipt. Neither action changes the human's timeline.
 #[derive(Default)]
 pub(super) struct Delivery {
-    hinted: HashSet<String>,
+    pub(super) hinted: HashSet<String>,
+    pub(super) hinted_outbox: HashSet<String>,
     sent: VecDeque<u64>,
     inflight: Option<u64>,
     retry_at: u64,
 }
 impl Delivery {
-    pub(super) fn prune(&mut self, ids: &HashSet<String>) {
+    pub(super) fn prune(&mut self, ids: &HashSet<String>, outbox_keys: &HashSet<String>) {
         self.hinted.retain(|id| ids.contains(id));
+        self.hinted_outbox.retain(|key| outbox_keys.contains(key));
+    }
+    pub(super) fn prune_outbox(&mut self, outbox_keys: &HashSet<String>) {
+        self.hinted_outbox.retain(|key| outbox_keys.contains(key));
     }
     pub(super) fn reset_budget(&mut self) {
         self.sent.clear();
@@ -141,6 +146,7 @@ pub(super) struct Batch {
     token: u64,
     pane: String,
     session: String,
+    foreground_idle: bool,
     pub(super) ids: Vec<String>,
     pub(super) text: String,
 }
@@ -187,8 +193,11 @@ impl State {
             }
         }
     }
-    pub(super) fn stop_batch(&self, pane: &str) -> Option<Batch> {
-        self.select_batch(pane, true, false).0
+    pub(super) fn stop_batch_info(&self, pane: &str) -> (Option<Batch>, usize, usize) {
+        self.select_batch(pane, true, false)
+    }
+    pub(super) fn mid_turn_batch(&self, pane: &str) -> (Option<Batch>, usize, usize) {
+        self.select_batch(pane, true, true)
     }
     fn batch(&self, pane: &str, hook: bool) -> (Option<Batch>, usize, usize) {
         self.select_batch(pane, hook, hook)
@@ -238,11 +247,12 @@ impl State {
         pending.sort_by_key(|&(scored, at, p)| (scored, at, number(p, "seq")));
         let unread = window.state().unread as usize;
         let urgent = window.state().urgent as usize;
+        let fg_idle = !hook && !idle(a) && self.is_fg_idle(pane, a);
         let can = Nudge::run(&NudgeInput {
             pending: window.state().pending > 0,
             urgent: urgent > 0,
             hook,
-            idle: idle(a),
+            idle: idle(a) || fg_idle,
             owned: !pane.is_empty() && machine(pane).is_empty(),
             inflight: delivery.is_some_and(|d| d.inflight.is_some()),
             budget: hook || (window.budget() && delivery.is_none_or(|d| t >= d.retry_at)),
@@ -265,6 +275,7 @@ impl State {
                 token: rand::random(),
                 pane: pane.into(),
                 session: s(a, "session").into(),
+                foreground_idle: fg_idle,
                 ids,
                 text,
             }),
@@ -273,18 +284,26 @@ impl State {
         )
     }
     pub(super) fn hint(&mut self, pane: &str) -> Value {
+        let (mut reply_text, reply_keys) = self.outbox_for_pane(pane, true);
         let (batch, urgent, unread) = self.batch(pane, true);
-        let hint = batch
-            .map(|b| {
-                self.subscribers
-                    .entry(pane.into())
-                    .or_default()
-                    .push
-                    .hinted
-                    .extend(b.ids);
-                b.text
-            })
-            .unwrap_or_default();
+        if !reply_keys.is_empty() {
+            self.subscribers
+                .entry(pane.into())
+                .or_default()
+                .push
+                .hinted_outbox
+                .extend(reply_keys);
+        }
+        if let Some(b) = batch {
+            self.subscribers
+                .entry(pane.into())
+                .or_default()
+                .push
+                .hinted
+                .extend(b.ids);
+            reply_text.push_str(&b.text);
+        }
+        let hint = reply_text.trim_end_matches('\n').to_owned();
         json!({"ok":true,"hint":hint,"urgent":urgent,"unread":unread})
     }
     pub(super) fn reserve_push(&mut self, pane: &str) -> Option<Batch> {
@@ -303,14 +322,15 @@ impl Feed {
         if terminal::is_core(pane) {
             let t = rpc(&self.core, "terminal.get", json!({"terminal":pane})).await?;
             ensure!(
-                terminal::ready_for_feed(&t, &b.session),
+                terminal::ready_for_feed(&t, &b.session, b.foreground_idle),
                 "agent unavailable"
             );
         }
         {
-            let st = self.state.lock().await;
-            let a = st.agent(pane);
-            ensure!(idle(a) && s(a, "session") == b.session, "agent changed");
+            let mut st = self.state.lock().await;
+            let a = st.agent(pane).clone();
+            let ready = idle(&a) || (b.foreground_idle && st.is_fg_idle(pane, &a));
+            ensure!(ready && s(&a, "session") == b.session, "agent changed");
             for id in &b.ids {
                 ensure!(
                     st.delivery(id, pane).is_empty()
@@ -320,6 +340,11 @@ impl Feed {
                         )),
                     "post changed"
                 );
+            }
+            if !idle(&a) {
+                if let Some(sub) = st.subscribers.get_mut(pane) {
+                    sub.fg_idle.clear(turn::TurnEvent::Dispatched);
+                }
             }
         }
         let result = if terminal::is_core(pane) {

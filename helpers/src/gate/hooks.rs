@@ -275,23 +275,67 @@ fn output(h: &str, event: &str, reply: &Value, hint: &str) -> Option<Value> {
     }
     Some(json!({"hookSpecificOutput":out}))
 }
+fn feed_exchange(q: &Value, timeout_ms: u64) -> Option<(UnixStream, String)> {
+    let mut socket =
+        UnixStream::connect(path("REFLEX_FEED_SOCKET", data().ok()?.join("feed.sock"))).ok()?;
+    let limit = Some(Duration::from_millis(timeout_ms));
+    socket.set_read_timeout(limit).ok()?;
+    socket.set_write_timeout(limit).ok()?;
+    writeln!(socket, "{q}").ok()?;
+    let mut line = String::new();
+    BufReader::new((&socket).take(512 * 1024))
+        .read_line(&mut line)
+        .ok()?;
+    if line.is_empty() {
+        return None;
+    }
+    let response: Value = serde_json::from_str(&line).ok()?;
+    let reason = s(&response, "reason").to_owned();
+    (!reason.is_empty()).then_some((socket, reason))
+}
+
+fn emit_and_ack(mut socket: UnixStream, payload: &Value) -> Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{payload}")?;
+    stdout.flush()?;
+    let _ = socket.write_all(b"+");
+    Ok(())
+}
+
 pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
     let pre = args
         .iter()
         .any(|a| matches!(a.as_str(), "--pre" | "--away-only"));
     let body: Value = serde_json::from_reader(std::io::stdin().take(4 << 20))?;
-    if matches!(h, "claude" | "codex" | "agy")
-        && field(&body, &["hook_event_name", "hookEventName"]) == "Stop"
-    {
-        let session = field(&body, &["session_id", "conversationId"]);
+    let raw_event = field(&body, &["hook_event_name", "hookEventName"]);
+    if h == "agy" && raw_event == "PreInvocation" {
+        let session = field(&body, &["conversationId", "conversation_id"]);
+        let root = field(&body, &["rootConversationId", "root_conversation_id"]);
+        let parent = field(&body, &["parentConversationId", "parent_conversation_id"]);
+        if session.is_empty() || !parent.is_empty() || (!root.is_empty() && root != session) {
+            return Ok(None);
+        }
+        let q = json!({"op":"mid_turn","pane":pane(),"harness":"agy","session":session});
+        if let Some((socket, reason)) = feed_exchange(&q, 200) {
+            emit_and_ack(
+                socket,
+                &json!({"injectSteps":[{"systemMessage":{"systemMessage":reason}}]}),
+            )?;
+        }
+        return Ok(None);
+    }
+    if matches!(h, "claude" | "codex" | "agy") && raw_event == "Stop" {
+        let session = field(&body, &["session_id", "conversationId", "conversation_id"]);
+        let root = field(&body, &["rootConversationId", "root_conversation_id"]);
+        let parent = field(&body, &["parentConversationId", "parent_conversation_id"]);
         if h == "agy"
             && (body["continuationActive"] == true
                 || !matches!(
                     s(&body, "terminationReason"),
                     "NO_TOOL_CALL" | "TERMINAL_STEP_TYPE"
                 )
-                || !s(&body, "rootConversationId").is_empty()
-                    && s(&body, "rootConversationId") != session)
+                || !parent.is_empty()
+                || (!root.is_empty() && root != session))
         {
             return Ok(None);
         }
@@ -302,26 +346,18 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         {
             return Ok(None);
         }
-        let mut socket =
-            UnixStream::connect(path("REFLEX_FEED_SOCKET", data()?.join("feed.sock")))?;
-        let limit = Some(Duration::from_millis(750));
-        socket.set_read_timeout(limit)?;
-        socket.set_write_timeout(limit)?;
-        let q = json!({"op":"turn_end","pane":pane(),"harness":h,"session":session});
-        writeln!(socket, "{q}")?;
-        let mut line = String::new();
-        BufReader::new((&socket).take(512 * 1024)).read_line(&mut line)?;
-        let response: Value = serde_json::from_str(&line)?;
-        let reason = s(&response, "reason");
-        if !reason.is_empty() {
-            let mut stdout = std::io::stdout().lock();
-            writeln!(
-                stdout,
-                "{}",
-                json!({"decision":if h=="agy"{"continue"}else{"block"},"reason":reason})
+        let mut q = json!({"op":"turn_end","pane":pane(),"harness":h,"session":session});
+        if h == "agy" {
+            q["canPreInvoke"] = json!(true);
+            if body["fullyIdle"].is_boolean() {
+                q["fullyIdle"] = body["fullyIdle"].clone();
+            }
+        }
+        if let Some((socket, reason)) = feed_exchange(&q, 750) {
+            emit_and_ack(
+                socket,
+                &json!({"decision":if h=="agy"{"continue"}else{"block"},"reason":reason}),
             )?;
-            stdout.flush()?;
-            socket.write_all(b"+")?;
         }
         return Ok(None);
     }
@@ -334,16 +370,20 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         query(&req, pre).unwrap_or_default()
     };
     let event = s(&req, "hookEvent");
-    let hint = if h == "claude" && event == "PreToolUse" {
-        request(
-            &path("REFLEX_FEED_SOCKET", data()?.join("feed.sock")),
-            &json!({"op":"hint","pane":pane()}),
-            Duration::from_millis(150),
-            65536,
-        )
-        .unwrap_or_default()
-    } else {
-        Value::Null
-    };
-    Ok(output(h, event, &reply, s(&hint, "hint")))
+    let session = s(&req, "session");
+    if h == "claude"
+        && event == "PreToolUse"
+        && s(&body, "agent_id").is_empty()
+        && s(&reply, "decision") != "deny"
+        && !session.is_empty()
+    {
+        let q = json!({"op":"mid_turn","pane":pane(),"harness":"claude","session":session});
+        if let Some((socket, reason)) = feed_exchange(&q, 200) {
+            if let Some(payload) = output(h, event, &reply, &reason) {
+                emit_and_ack(socket, &payload)?;
+                return Ok(None);
+            }
+        }
+    }
+    Ok(output(h, event, &reply, ""))
 }

@@ -123,12 +123,15 @@ struct Subscriber {
     resolving: bool,
     last_passive: u64,
     push: push::Delivery,
+    fg_idle: turn::ForegroundIdle,
     brief: String,
 }
 struct State {
     aliases: peers::Aliases,
     repair_due: HashMap<String, u64>,
     to_score: std::collections::VecDeque<String>,
+    to_seed: std::collections::VecDeque<String>,
+    seeded: HashSet<String>,
     data: Value,
     rev: u64,
     agents: Vec<Value>,
@@ -214,6 +217,8 @@ impl Feed {
                 aliases: Default::default(),
                 repair_due: Default::default(),
                 to_score: Default::default(),
+                to_seed: Default::default(),
+                seeded: Default::default(),
                 data: store,
                 rev: now(),
                 host,
@@ -241,6 +246,7 @@ impl Feed {
         .await??;
         let result = match serde_json::from_str::<Value>(&line) {
             Ok(v) if v["op"] == "turn_end" => return self.turn_end(&mut stream, &v).await,
+            Ok(v) if v["op"] == "mid_turn" => return self.mid_turn(&mut stream, &v).await,
             Ok(v) => self
                 .api("", &v)
                 .await
@@ -251,6 +257,18 @@ impl Feed {
         Ok(())
     }
     async fn save(&self, st: &mut State) -> Result<()> {
+        let all_ids: HashSet<String> = st
+            .posts()
+            .iter()
+            .map(|p| s(p, "id").to_owned())
+            .collect();
+        if let Some(map) = st.data["outbox"].as_object_mut() {
+            map.retain(|_, entry| all_ids.contains(s(entry, "id")));
+        }
+        let outbox_keys: HashSet<String> = st.data["outbox"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
         if st.data["feedDelivery"].is_object() {
             let ids: HashSet<_> = st
                 .posts()
@@ -259,12 +277,16 @@ impl Feed {
                 .map(|p| s(p, "id").to_owned())
                 .collect();
             for sub in st.subscribers.values_mut() {
-                sub.push.prune(&ids);
+                sub.push.prune(&ids, &outbox_keys);
             }
             st.data["feedDelivery"]
                 .as_object_mut()
                 .unwrap()
                 .retain(|id, _| ids.contains(id));
+        } else {
+            for sub in st.subscribers.values_mut() {
+                sub.push.prune_outbox(&outbox_keys);
+            }
         }
         let tmp = self
             .path
@@ -324,7 +346,13 @@ impl Feed {
                     return Ok(fail("pane required"));
                 }
                 let brief = s(q, "brief").chars().take(600).collect::<String>();
-                st.subscribers.entry(pane.into()).or_default().brief = brief.clone();
+                let sub = st.subscribers.entry(pane.into()).or_default();
+                let changed = sub.brief != brief;
+                sub.brief = brief.clone();
+                if changed {
+                    st.seeded.remove(pane);
+                    self.changed.notify_one();
+                }
                 return Ok(json!({"ok":true,"pane":pane,"brief":brief}));
             }
             "prefs" => {
@@ -369,7 +397,11 @@ impl Feed {
             }
             "reply" => {
                 drop(st);
-                return self.reply(q, !path.is_empty()).await;
+                let out = self.reply(q, !path.is_empty()).await?;
+                if out["ok"] == true {
+                    self.changed.notify_one();
+                }
+                return Ok(out);
             }
             _ => {
                 let Some(idx) = st.find(s(q, "id")) else {

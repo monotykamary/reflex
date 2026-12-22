@@ -73,13 +73,25 @@ st0=$(sh scripts/reflex-gate.sh status --json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d=={"agy":False,"claude":False,"pi":False,"opencode":False,"amp":False,"codex":"tui"}, d' "$st0"
 
 sh scripts/reflex-gate.sh install >/dev/null
-# Simulate the old broken Stop group while keeping a valid PreToolUse.
+# Simulate the old broken Stop group and missing PreInvocation while keeping a valid PreToolUse.
 python3 - "$HOME/.gemini/config/hooks.json" <<'PYTHON'
 import json, sys
 path = sys.argv[1]
 config = json.load(open(path))
 gate = config["reflex-gate"]
 gate["Stop"] = [{"matcher": "", "hooks": gate["PreToolUse"][0]["hooks"]}]
+gate.pop("PreInvocation", None)
+with open(path, "w") as f:
+    json.dump(config, f)
+PYTHON
+sh scripts/reflex-gate.sh status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["agy"] is False'
+sh scripts/reflex-gate.sh install agy >/dev/null
+# Also verify a config with valid Stop but missing PreInvocation is flagged and repaired.
+python3 - "$HOME/.gemini/config/hooks.json" <<'PYTHON'
+import json, sys
+path = sys.argv[1]
+config = json.load(open(path))
+config["reflex-gate"].pop("PreInvocation", None)
 with open(path, "w") as f:
     json.dump(config, f)
 PYTHON
@@ -106,7 +118,9 @@ assert os.path.islink(os.path.join(home, ".reflex/profiles/agy/work/home/.gemini
 agy_custom = json.load(open(os.path.join(home, ".reflex/profiles/agy/custom/home/.gemini/config/hooks.json")))
 for config in (agy, agy_custom):
     gate = config["reflex-gate"]
+    assert gate["PreInvocation"] == gate["PreToolUse"][0]["hooks"], gate
     assert gate["Stop"] == gate["PreToolUse"][0]["hooks"], gate
+    assert gate["PreInvocation"][0]["command"].endswith("reflex-gate agy"), gate
     assert gate["Stop"][0]["command"].endswith("reflex-gate agy"), gate
 cmd_p = agy_custom["reflex-gate"]["PreToolUse"][0]["hooks"][0]["command"]
 assert os.path.join(home, ".local/bin/reflex-gate") in cmd_p and "~" not in cmd_p, cmd_p
@@ -423,23 +437,55 @@ sock=socket.socket(socket.AF_UNIX)
 sock.bind(sys.argv[1]+"/feed.sock")
 sock.listen()
 sock.settimeout(2)
-env=dict(os.environ,HC_TERMINAL_ID="t9",REFLEX_FEED_SOCKET=sock.getsockname())
-def hook(kind, data):
-    return subprocess.Popen(["sh","scripts/reflex-gate.sh",kind],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+env=dict(os.environ,HC_TERMINAL_ID="t9",REFLEX_FEED_SOCKET=sock.getsockname(),REFLEX_GATE_SOCKET=sys.argv[1]+"/absent.sock")
+def hook(kind, *extra):
+    return subprocess.Popen(["sh","scripts/reflex-gate.sh",kind,*extra],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 for kind in ["claude","codex","agy"]:
     body=({"hookEventName":"Stop","conversationId":"abc","fullyIdle":False,"terminationReason":"NO_TOOL_CALL"}
            if kind=="agy" else {"hook_event_name":"Stop","session_id":"abc"})
-    for skip in ([{"continuationActive":True},{"terminationReason":"USER_CANCELED"},{"rootConversationId":"other"}] if kind=="agy" else [{"stop_hook_active":True},{"agent_id":"child"}]):
-        assert hook(kind,body).communicate(json.dumps({**body,**skip}),timeout=2)[0]==""
-    with hook(kind,body) as proc:
+    for skip in ([{"continuationActive":True},{"terminationReason":"USER_CANCELED"},{"rootConversationId":"other"},{"parentConversationId":"root"}] if kind=="agy" else [{"stop_hook_active":True},{"agent_id":"child"}]):
+        assert hook(kind).communicate(json.dumps({**body,**skip}),timeout=2)[0]==""
+    with hook(kind) as proc:
         proc.stdin.write(json.dumps(body))
         proc.stdin.close()
         with sock.accept()[0] as conn:
             conn.settimeout(2)
-            assert json.loads(conn.makefile().readline())==dict(op="turn_end",pane="t9",session="abc",harness=kind)
+            want=dict(op="turn_end",pane="t9",session="abc",harness=kind)
+            if kind=="agy":
+                want.update(canPreInvoke=True,fullyIdle=False)
+            assert json.loads(conn.makefile().readline())==want
             conn.sendall(b'{"reason":"new message"}\n')
             assert conn.recv(1)==b"+"
         assert json.loads(proc.stdout.read())==dict(decision="continue" if kind=="agy" else "block",reason="new message")
+
+# Mid-turn push: AGY PreInvocation injects strict protojson systemMessage and filters subagents.
+pre_body={"hookEventName":"PreInvocation","conversationId":"abc","invocationNum":2}
+for skip in [{"rootConversationId":"other"},{"parentConversationId":"root"}]:
+    assert hook("agy").communicate(json.dumps({**pre_body,**skip}),timeout=2)[0]==""
+with hook("agy") as proc:
+    proc.stdin.write(json.dumps(pre_body))
+    proc.stdin.close()
+    with sock.accept()[0] as conn:
+        conn.settimeout(2)
+        assert json.loads(conn.makefile().readline())==dict(op="mid_turn",pane="t9",session="abc",harness="agy")
+        conn.sendall(b'{"reason":"<reflex-feed reply to=\\"f_1\\">Fix hero</reflex-feed>"}\n')
+        assert conn.recv(1)==b"+"
+    assert json.loads(proc.stdout.read())=={"injectSteps":[{"systemMessage":{"systemMessage":"<reflex-feed reply to=\"f_1\">Fix hero</reflex-feed>"}}]}
+
+# Mid-turn push: Claude PreToolUse delivers mid_turn via additionalContext and ignores subagents.
+cl_pre={"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"abc","cwd":sys.argv[1]}
+assert hook("claude","--pre").communicate(json.dumps({**cl_pre,"agent_id":"child"}),timeout=2)[0]==""
+with hook("claude","--pre") as proc:
+    proc.stdin.write(json.dumps(cl_pre))
+    proc.stdin.close()
+    with sock.accept()[0] as conn:
+        conn.settimeout(2)
+        assert json.loads(conn.makefile().readline())==dict(op="mid_turn",pane="t9",session="abc",harness="claude")
+        conn.sendall(b'{"reason":"<reflex-feed reply to=\\"f_2\\">Go ahead</reflex-feed>"}\n')
+        assert conn.recv(1)==b"+"
+    out=json.loads(proc.stdout.read())
+    assert out["hookSpecificOutput"]["hookEventName"]=="PreToolUse"
+    assert "Go ahead" in out["hookSpecificOutput"]["additionalContext"]
 PYHOOK
 bun scripts/test-turn-plugins.ts
 # Only a standalone literal feed write is eligible for permission-free execution.

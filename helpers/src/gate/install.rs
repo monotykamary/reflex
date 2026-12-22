@@ -39,10 +39,12 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
     let entry = |matcher: &str, pre: bool| json!({"matcher":matcher,"hooks":[handler(pre)]});
     let mut present = false;
     if kind == "agy" {
-        // Antigravity only uses matcher groups for tool events. A nested
-        // Stop handler invalidates the entire named hook, including PreToolUse.
+        // Antigravity only uses matcher groups for tool events. Flat handler
+        // arrays are required for PreInvocation and Stop; nested groups
+        // invalidate the entire named hook, including PreToolUse.
         let expected = json!({
             "enabled": true,
+            "PreInvocation": [handler(false)],
             "PreToolUse": [entry("run_command|read_file|write_file|edit_file|view_file", false)],
             "Stop": [handler(false)]
         });

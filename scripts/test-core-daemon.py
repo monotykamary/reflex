@@ -301,10 +301,23 @@ def main():
                         [os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper")), "gate", kind],
                         env=cli_env, timeout=3, text=True, input=json.dumps(dict(body, **extra)))
                 assert not stop(stop_hook_active=True) and not stop(session_id="other") and not stop(agent_id="child")
-                result = json.loads(stop())
-                assert result["decision"] == ("continue" if kind == "agy" else "block")
-                assert all(x in result["reason"] for x in ("Retake", "Parallel recording"))
-                assert not stop()
+                if kind == "agy":
+                    pre = json.loads(subprocess.check_output(
+                        [os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper")), "gate", "agy"],
+                        env=cli_env, timeout=3, text=True,
+                        input=json.dumps({"hookEventName": "PreInvocation", "conversationId": session, "invocationNum": 1})))
+                    msg = pre["injectSteps"][0]["systemMessage"]["systemMessage"]
+                    assert "Retake" in msg and "Parallel recording" in msg, pre
+                    # Urgent post was only hinted mid-turn, so Stop delivers it once without duplicating Retake.
+                    result = json.loads(stop())
+                    assert result["decision"] == "continue"
+                    assert "Parallel recording" in result["reason"] and "Retake" not in result["reason"], result
+                    assert not stop()
+                else:
+                    result = json.loads(stop())
+                    assert result["decision"] == "block"
+                    assert all(x in result["reason"] for x in ("Retake", "Parallel recording"))
+                    assert not stop()
             else:
                 subprocess.run(["bun", str(ROOT / "scripts/test-core-turn.ts"), kind, session],
                     env=dict(cli_env, HOME=str(home), XDG_DATA_HOME=str(home)), check=True, timeout=8)
