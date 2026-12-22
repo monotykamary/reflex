@@ -346,8 +346,8 @@ public struct KeyDeckView: View {
     // MARK: - Clamshell 44pt Top Accessory Strip (Section 3.5 State 3)
 
     private var clamshellAccessoryStrip: some View {
-        HStack(spacing: 8) {
-            // Language chip
+        HStack(spacing: 6) {
+            // Language chip (fixedSize so "US ⌄" never compresses)
             Button {
                 speech.cycleLanguage()
             } label: {
@@ -357,6 +357,7 @@ public struct KeyDeckView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8.5, weight: .bold))
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .padding(.horizontal, 8)
                 .frame(height: 28)
@@ -365,7 +366,7 @@ public struct KeyDeckView: View {
             .buttonStyle(Pressable())
 
             // Pinned Mac App / Reflex Session switcher icons
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 ForEach(FrontmostAppContext.pinnedMacApps) { app in
                     let active = state.frontmostApp.id == app.id
                     Button {
@@ -375,16 +376,16 @@ public struct KeyDeckView: View {
                     } label: {
                         VStack(spacing: 2) {
                             Image(systemName: app.symbol)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(active ? Color(hex: app.accentHex) : Color.primary.opacity(0.74))
-                                .frame(width: 26, height: 26)
+                                .frame(width: 24, height: 24)
                                 .background(
                                     Color(hex: app.accentHex).opacity(active ? 0.22 : 0.08),
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                                 )
                             Circle()
                                 .fill(active ? Tone.working : .clear)
-                                .frame(width: 3.5, height: 3.5)
+                                .frame(width: 3, height: 3)
                         }
                     }
                     .buttonStyle(Pressable())
@@ -392,14 +393,14 @@ public struct KeyDeckView: View {
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            MeniscusGrabber(width: 34, height: 4)
+            MeniscusGrabber(width: 26, height: 3.5)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             // Right Clamshell Controls: Dictation commit OR Mic + Grid + Return + Trackpad + Overflow
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if speech.isDictating {
                     HStack(spacing: 4) {
                         Button { speech.cancelDictation() } label: {
@@ -430,7 +431,7 @@ public struct KeyDeckView: View {
                     .frame(height: 34)
                     .meniscusGlassCapsule()
                 } else {
-                    micControlButton(size: 32, clamshellStyle: true)
+                    micControlButton(size: 30, clamshellStyle: true)
                 }
 
                 clamshellMiniButton("square.grid.2x2", label: "Shortcuts") {
@@ -456,10 +457,10 @@ public struct KeyDeckView: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.86))
-                .frame(width: 32, height: 32)
-                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 28, height: 28)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(Pressable())
         .accessibilityLabel(label)
@@ -684,8 +685,12 @@ private struct KeyCapTileView: View {
         return .off
     }
 
+    private var isKeyLit: Bool {
+        isPressed || state.activeKeyID == spec.id
+    }
+
     private var fillColor: Color {
-        if isPressed {
+        if isKeyLit {
             return MeniscusPalette.keyPressedGlow(scheme)
         }
         switch modifierState {
@@ -699,17 +704,17 @@ private struct KeyCapTileView: View {
     }
 
     private var inkPrimary: Color {
-        if isPressed || modifierState.isActive { return .white }
+        if isKeyLit || modifierState.isActive { return .white }
         return MeniscusPalette.keyLegendPrimary(scheme)
     }
 
     private var inkModifier: Color {
-        if isPressed || modifierState.isActive { return .white }
+        if isKeyLit || modifierState.isActive { return .white }
         return MeniscusPalette.keyLegendModifier(scheme)
     }
 
     private var inkSecondary: Color {
-        if isPressed || modifierState.isActive { return .white.opacity(0.75) }
+        if isKeyLit || modifierState.isActive { return .white.opacity(0.75) }
         return MeniscusPalette.keyLegendSecondary(scheme)
     }
 
@@ -722,7 +727,7 @@ private struct KeyCapTileView: View {
                 .overlay {
                     shape
                         .strokeBorder(
-                            isPressed ? Color.white.opacity(0.32) : MeniscusPalette.keyRim(scheme),
+                            isKeyLit ? Color.white.opacity(0.32) : MeniscusPalette.keyRim(scheme),
                             lineWidth: 0.5
                         )
                 }
@@ -736,10 +741,10 @@ private struct KeyCapTileView: View {
                     }
                 }
                 .shadow(
-                    color: isPressed
+                    color: isKeyLit
                         ? MeniscusPalette.keyPressedGlow(scheme).opacity(isClamshell ? 0.72 : 0.48)
                         : .clear,
-                    radius: isPressed ? (isClamshell ? 14 : 8) : 0,
+                    radius: isKeyLit ? (isClamshell ? 14 : 8) : 0,
                     y: 0
                 )
 
@@ -752,8 +757,8 @@ private struct KeyCapTileView: View {
             }
         }
         .frame(width: width, height: height)
-        .scaleEffect(isPressed ? 0.96 : 1.0)
-        .animation(.easeOut(duration: isPressed ? 0.01 : 0.11), value: isPressed)
+        .scaleEffect(isKeyLit ? 0.96 : 1.0)
+        .animation(.easeOut(duration: isKeyLit ? 0.01 : 0.11), value: isKeyLit)
         .overlay(alignment: .top) {
             if !isClamshell && (showHoldPreview || activeFlick != nil) {
                 let preview = activeFlick ?? primaryPreviewLabel
@@ -844,7 +849,8 @@ private struct KeyCapTileView: View {
                 .font(text.count > 2 ? (isClamshell ? Type.keyWordClamshell : Type.keyWordPortrait) : .system(size: isClamshell ? 14 : 15, weight: .medium, design: .rounded))
                 .foregroundStyle(inkModifier)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.62)
+                .padding(.horizontal, text.count > 2 ? 3 : 0)
 
         case .space(let label):
             if !label.isEmpty {

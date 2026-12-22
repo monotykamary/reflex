@@ -142,7 +142,7 @@ public struct QRPairingSheet: View {
 
     private func connectManual() {
         let trimmed = manualURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parsed = ReflexCoreBridge.parsePairingQR(trimmed) {
+        if ReflexCoreBridge.parsePairingQR(trimmed) != nil {
             handleScannedCode(trimmed)
             return
         }

@@ -87,6 +87,7 @@ public struct MeniscusDeckShellModifier: ViewModifier {
                     MeniscusPalette.deckShell(scheme)
                 }
                 .clipShape(shape)
+                .ignoresSafeArea(edges: .bottom)
             }
             .glassEffect(.regular.tint(MeniscusPalette.deckShell(scheme)), in: shape)
             .overlay(alignment: .top) {

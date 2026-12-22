@@ -39,7 +39,7 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
         }
         wv.load(req)
 
-        Task { @MainActor in
+        Task { @MainActor [weak wv] in
             remote.jsEvaluator = { [weak wv] js in
                 wv?.evaluateJavaScript(js, completionHandler: nil)
             }
@@ -109,7 +109,7 @@ public struct DemoMacDesktopCanvas: View {
 
                 VStack(spacing: 0) {
                     // macOS Top Menu Bar
-                    macMenuBar
+                    macMenuBar(compact: geo.size.width < 560)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(Color.black.opacity(0.38))
@@ -179,7 +179,7 @@ public struct DemoMacDesktopCanvas: View {
         }
     }
 
-    private var macMenuBar: some View {
+    private func macMenuBar(compact: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "apple.logo")
                 .font(.system(size: 11))
@@ -188,11 +188,15 @@ public struct DemoMacDesktopCanvas: View {
             Text("File").font(.system(size: 11)).opacity(0.78)
             Text("Edit").font(.system(size: 11)).opacity(0.78)
             Text("View").font(.system(size: 11)).opacity(0.78)
-            Text("Window").font(.system(size: 11)).opacity(0.78)
+            if !compact {
+                Text("Window").font(.system(size: 11)).opacity(0.78)
+            }
             Spacer()
-            Text(remote.activeDisplayName)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(Tone.working)
+            if !compact {
+                Text(remote.activeDisplayName)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Tone.working.opacity(0.9))
+            }
         }
         .foregroundStyle(.white)
     }

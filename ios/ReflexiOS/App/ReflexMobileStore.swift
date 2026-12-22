@@ -328,7 +328,7 @@ public final class ReflexMobileStore: ObservableObject {
             return
         }
         Task {
-            if let launch = await transport?.desktopLaunch(desktop.id),
+            if let launch = await transport?.desktopLaunch(machine: desktop.id),
                let raw = launch.url ?? launch.cleanUrl,
                let url = URL(string: raw) {
                 activeDesktopURL = url

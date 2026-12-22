@@ -72,7 +72,7 @@ public struct RemoteDesktopStageView: View {
                     regularPortraitLayout(size: size)
                 }
 
-                // Top-left Exit pill (subtle glass, always reachable)
+                // Top-left Exit pill (tucked cleanly below macOS 24pt menu bar — zero overlap!)
                 VStack {
                     HStack {
                         Button(action: onExit) {
@@ -93,24 +93,26 @@ public struct RemoteDesktopStageView: View {
                     }
                     Spacer()
                 }
-                .padding(.top, max(8, proxy.safeAreaInsets.top > 0 ? 4 : 8))
+                .padding(.top, 30)
                 .padding(.leading, 10)
 
-                // Top-Right Minimal Status HUD (clock + circular battery & 5-dot quality gauge)
-                VStack {
-                    HStack {
+                // Top-Right Borderless Status HUD (auto-yields on iPhone Duo where iOS 27.3 renders its native verticalBarEdge status pill!)
+                if geo.verticalBarEdge == nil {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            TopRightStatusHUD(remote: remote)
+                        }
                         Spacer()
-                        TopRightStatusHUD(remote: remote)
                     }
-                    Spacer()
+                    .padding(.top, 28)
+                    .padding(.trailing, 10)
                 }
-                .padding(.top, max(8, proxy.safeAreaInsets.top > 0 ? 4 : 8))
-                .padding(.trailing, 10)
 
                 // Top-Center Floating Notification Banners (Drag-Lock / Mac Mic / Toast)
                 VStack {
                     RemoteTopBannerOverlay(remote: remote, speech: speech)
-                        .padding(.top, 10)
+                        .padding(.top, 30)
                     Spacer()
                 }
 

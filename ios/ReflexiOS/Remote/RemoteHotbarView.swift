@@ -193,7 +193,7 @@ public struct RemoteHotbarView: View {
                     }
                 }
                 .padding(.horizontal, 5)
-                .frame(minWidth: 30, height: barHeight)
+                .frame(minWidth: 30, minHeight: barHeight, maxHeight: barHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(Pressable())

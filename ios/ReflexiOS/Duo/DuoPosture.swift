@@ -339,11 +339,12 @@ public final class DuoPostureEngine: ObservableObject {
     }
 }
 
-// MARK: - Runtime iOS 27.1+ UIHingeInteraction & Reserved-Region Probe
+// MARK: - Native iOS 27.1+ iPhone Duo UIHingeInteraction & Reserved-Region Probe
 
-/// Transparent UIView probe that observes native iPhone Duo hinge state on iOS 27.1+
-/// via dynamic runtime lookup (`UIHingeInteraction`, `reservedRegions`, `verticalBarEdge`)
-/// while compiling with zero warnings on Xcode 26 SDKs.
+/// Transparent UIView probe that observes native iPhone Duo hinge state, division
+/// reserved regions, and vertical bar edge on iOS 27.1+ using UIKit's first-party
+/// `UIHingeInteraction`, `view.reservedRegions(kind: .division)`, and
+/// `traitCollection.verticalBarEdge`.
 public struct DuoHardwareProbeView: UIViewRepresentable {
     @ObservedObject public var engine: DuoPostureEngine
 
@@ -372,8 +373,8 @@ public struct DuoHardwareProbeView: UIViewRepresentable {
 
     public final class ProbeUIView: UIView {
         var onUpdate: ((CGSize, Double?, CGRect, DuoVerticalBarEdge?) -> Void)?
-        private var hingeInteractionObject: AnyObject?
         private var installedHinge = false
+        private var latestAngleDegrees: Double?
 
         public override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -386,17 +387,35 @@ public struct DuoHardwareProbeView: UIViewRepresentable {
             probeNow()
         }
 
-        /// Dynamically attaches `UIHingeInteraction` when running on iOS 27.1+ iPhone Duo.
         private func installDuoHingeIfAvailable() {
             guard !installedHinge else { return }
+            installedHinge = true
             if #available(iOS 27.1, *) {
-                if let cls = NSClassFromString("UIHingeInteraction") as? NSObject.Type {
-                    let obj = cls.init()
-                    if let interaction = obj as? UIInteraction {
-                        addInteraction(interaction)
-                        hingeInteractionObject = obj
-                        installedHinge = true
+                let interaction = UIHingeInteraction { [weak self] _, update in
+                    guard let self else { return }
+                    if let hinge = update.hinge {
+                        // UIHinge.angle is reported in radians; convert to degrees for classifier.
+                        let deg = Double(hinge.angle) * 180.0 / .pi
+                        switch hinge.status {
+                        case .closed:
+                            self.latestAngleDegrees = min(deg, 15.0)
+                        case .partiallyOpen:
+                            self.latestAngleDegrees = deg > 0 ? deg : 95.0
+                        case .fullyOpen:
+                            self.latestAngleDegrees = max(deg, 175.0)
+                        case .unknown:
+                            self.latestAngleDegrees = deg > 0 ? deg : nil
+                        @unknown default:
+                            self.latestAngleDegrees = deg > 0 ? deg : nil
+                        }
+                    } else {
+                        self.latestAngleDegrees = nil
                     }
+                    self.probeNow()
+                }
+                addInteraction(interaction)
+                registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (self: ProbeUIView, _) in
+                    self.probeNow()
                 }
             }
         }
@@ -404,33 +423,23 @@ public struct DuoHardwareProbeView: UIViewRepresentable {
         func probeNow() {
             let size = bounds.size
             guard size.width > 0, size.height > 0 else { return }
-            var angle: Double? = nil
             var division: CGRect = .zero
             var barEdge: DuoVerticalBarEdge? = nil
 
             if #available(iOS 27.1, *) {
-                // Probe hingeAngle via KVC/selector when UIHingeInteraction is present.
-                if let obj = hingeInteractionObject {
-                    let angleSel = NSSelectorFromString("hingeAngle")
-                    if obj.responds(to: angleSel), let num = obj.value(forKey: "hingeAngle") as? NSNumber {
-                        angle = num.doubleValue
-                    }
-                    let edgeSel = NSSelectorFromString("verticalBarEdge")
-                    if obj.responds(to: edgeSel), let raw = obj.value(forKey: "verticalBarEdge") as? NSNumber {
-                        barEdge = raw.intValue == 0 ? .leading : .trailing
-                    }
+                let regions = reservedRegions(kind: .division)
+                if let active = regions.first(where: { $0.isActive }) ?? regions.first {
+                    division = active.frame
                 }
-                // Probe view.reservedRegions(kind: .division) via selector if implemented by UIKit 27.1.
-                let regionsSel = NSSelectorFromString("reservedRegionsForKind:")
-                if responds(to: regionsSel),
-                   let unmanaged = perform(regionsSel, with: NSNumber(value: 1)),
-                   let rects = unmanaged.takeUnretainedValue() as? [NSValue],
-                   let first = rects.first?.cgRectValue, !first.isEmpty {
-                    division = first
+                switch traitCollection.verticalBarEdge {
+                case .leading: barEdge = .leading
+                case .trailing: barEdge = .trailing
+                case .unspecified: barEdge = nil
+                @unknown default: barEdge = nil
                 }
             }
 
-            onUpdate?(size, angle, division, barEdge)
+            onUpdate?(size, latestAngleDegrees, division, barEdge)
         }
     }
 }
