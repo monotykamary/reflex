@@ -128,7 +128,15 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
     @Published public var selectedTheme: TermTheme = .tokyoNight
+    @Published public var followSystemTerminalTheme: Bool = true
     @Published public var terminalFontSize: Double = 12.5
+
+    /// Resolves the active Terminal palette: follows system Light/Dark (Tokyo Night Day / Tokyo Night)
+    /// when `followSystemTerminalTheme` is enabled, or uses the user's explicit custom selection.
+    public func resolvedTerminalTheme(for colorScheme: ColorScheme) -> TermTheme {
+        guard followSystemTerminalTheme else { return selectedTheme }
+        return colorScheme == .light ? .tokyoNightDay : .tokyoNight
+    }
     @Published public var gateMode: String = "harmless"
     @Published public var optimisticEchoEnabled: Bool = true
     @Published public var statusMessage: String? = nil

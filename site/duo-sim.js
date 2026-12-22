@@ -764,7 +764,7 @@
           '  float cornerAngle = atan(n2.y, n2.x);\n' +
           '  float sheenBand = 0.58 + 0.42 * cos(cornerAngle * 2.0 - 0.95) + 0.24 * cos(cornerAngle * 4.0 + 1.4);\n' +
           '  vec3 tiStudio = evalAppleStudioEnv(Rrim) * clamp(sheenBand, 0.35, 1.45);\n' +
-          '  vec3 rimCol = vec3(0.08, 0.11, 0.18) + fresnelTi * tiStudio * 0.92;\n' +
+          '  vec3 rimCol = vec3(0.045, 0.068, 0.115) + fresnelTi * tiStudio * vec3(0.22, 0.30, 0.44);\n' +
           '  // Crisp 2.5D curved glass bezel (pure jet-black OLED obsidian + delicate grazing Fresnel)\n' +
           '  float glassEdge = smoothstep(-uRimT - 2.4, -uRimT - 0.15, dOuter) * (1.0 - suppressRim);\n' +
           '  vec3 Nglass = normalize(Nface + (vWTanX * n2.x + vWTanY * n2.y) * (glassEdge * 0.32));\n' +
@@ -1162,7 +1162,7 @@
           '    sdRoundedBox4(p - vec2(0.0, eps), uOuterHalf, uOuterRRight, uOuterRLeft)\n' +
           '  ) + vec2(1e-5));\n' +
           '  vec3 Nrim = normalize(N * 0.72 + (vWTanX * n2.x + vWTanY * n2.y) * 0.69);\n' +
-          '  vec3 rimCol = vec3(0.06, 0.09, 0.15) + evalAppleStudioEnv(reflect(-V, Nrim)) * 0.52;\n' +
+          '  vec3 rimCol = vec3(0.032, 0.052, 0.092) + evalAppleStudioEnv(reflect(-V, Nrim)) * vec3(0.085, 0.118, 0.175);\n' +
           '  vec3 finalCol = mix(glassCol, rimCol, rimBand);\n' +
           '  gl_FragColor = vec4(finalCol, alpha);\n' +
           '  #include <tonemapping_fragment>\n' +
@@ -2473,9 +2473,10 @@
       const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
       const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
       const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
-      const leftBlur = inMidFold ? Math.pow(innerSin, 1.0) : 0;
-      const leftDark = inMidFold ? Math.pow(innerSin, 1.40) * 0.86 : 0;
-      const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 54, 104)) : 0;
+      const leftBlur = inMidFold ? Math.pow(innerSin, 0.88) : 0;
+      const leftDark = inMidFold ? Math.pow(innerSin, 1.30) * 0.85 : 0;
+      // Inner displays wake up EARLY (14° -> 42°) so the software-plane blur feels alive right as you open the Duo!
+      const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 14, 42)) : 0;
       const leftScaleX = (inMidFold && alphaDeg > 1.5 && alphaDeg < 88) ? (1.0 - innerSin * 0.125) : 1.0;
 
       const activeMetric = deg < 90 ? coverBlur : leftBlur;
@@ -2593,83 +2594,92 @@
       return _tmpNorm.v.dot(_tmpToCam.v) > (typeof minDot === 'number' ? minDot : 0.005);
     }
 
-    /* Exact 3D Ray-Plane Silhouette Occlusion of Clamshell Bottom KeyDeck by Top Lid!
-       Projects the 3D Top Lid slab (+ spine edge) from camera onto KeyDeck plane y = 19.55,
-       computes exact 2D convex hull clipped to KeyDeck rect [0..590] x [0..384], and returns:
-       { fullyBlocked: bool, clipPath: '' | 'polygon(evenodd, ...)' } -> 0.0px bleed from ANY 360° angle! */
-    function computeClamBottomLidOcclusion() {
-      if (!ctx.clamTopPivot || !ctx.camera || !ctx.THREE) return { fullyBlocked: false, clipPath: '' };
+    /* Universal Zero-Alloc 3D Ray-Plane Slab Occlusion for ANY Screen vs ANY Titanium Leaf!
+       Transforms camera & the 8 corners of `localBox` (in `occluderMat` space) into `screenCssObj`'s
+       local 2D plane (z = 0, front normal +Z), clips all 12 box edges to z in [0.1, camL.z - 2.0],
+       projects onto z = 0, computes 2D convex hull clipped to [0..cssW] x [0..cssH], and returns
+       a constant-syntax `polygon(evenodd, ...)` so 0.0px EVER bleeds from ANY 360° angle with ZERO flicker! */
+    const OCC_EDGES = [
+      [0, 1], [1, 2], [2, 3], [3, 0],
+      [4, 5], [5, 6], [6, 7], [7, 4],
+      [0, 4], [1, 5], [2, 6], [3, 7]
+    ];
+
+    function computeSlabOcclusionOnScreen(localBox, occluderMat, screenCssObj, cssW, cssH, cornerRadiusOpts) {
+      const noOccClip = 'polygon(evenodd, 0px 0px, ' + cssW + 'px 0px, ' + cssW + 'px ' + cssH + 'px, 0px ' + cssH + 'px, 0px 0px)';
+      if (!occluderMat || !screenCssObj || !ctx.camera || !ctx.THREE) {
+        return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
+      }
       const THREE = ctx.THREE;
-      const cam = ctx.camera.position;
-      const planeY = 19.55;
-      if (cam.y <= planeY + 1.5) return { fullyBlocked: false, clipPath: '' };
-
-      ctx.clamTopPivot.updateWorldMatrix(true, false);
-      const mat = ctx.clamTopPivot.matrixWorld;
-
-      // 8 corners of Top Lid titanium slab (pre-allocated scratch vectors -> zero per-frame GC!)
-      const localCorners = [
-        [-303.5, -2.0, -10.5], [303.5, -2.0, -10.5], [303.5, 397.5, -10.5], [-303.5, 397.5, -10.5],
-        [-303.5, -2.0,  10.5], [303.5, -2.0,  10.5], [303.5, 397.5,  10.5], [-303.5, 397.5,  10.5]
-      ];
-      if (!ctx._clamCorners) {
-        ctx._clamCorners = localCorners.map(function () { return new THREE.Vector3(); });
+      if (!ctx._occInvMat) {
+        ctx._occInvMat = screenCssObj.matrixWorld.clone();
+        ctx._occRelMat = screenCssObj.matrixWorld.clone();
+        ctx._occCamL = new THREE.Vector3();
+        ctx._occPts = [];
+        for (let k = 0; k < 8; k++) ctx._occPts.push(new THREE.Vector3());
       }
-      const worldCorners = ctx._clamCorners;
-      for (let ci = 0; ci < 8; ci++) {
-        const lc = localCorners[ci];
-        worldCorners[ci].set(lc[0], lc[1], lc[2]).applyMatrix4(mat);
-      }
-      const edges = [
-        [0, 1], [1, 2], [2, 3], [3, 0],
-        [4, 5], [5, 6], [6, 7], [7, 4],
-        [0, 4], [1, 5], [2, 6], [3, 7]
-      ];
 
-      const minY = planeY + 0.05;
-      const maxY = cam.y - 2.0;
+      screenCssObj.updateWorldMatrix(true, false);
+      ctx._occInvMat.copy(screenCssObj.matrixWorld).invert();
+      ctx._occCamL.copy(ctx.camera.position).applyMatrix4(ctx._occInvMat);
+      const camX = ctx._occCamL.x, camY = ctx._occCamL.y, camZ = ctx._occCamL.z;
+      if (camZ <= 1.5) return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
+
+      ctx._occRelMat.multiplyMatrices(ctx._occInvMat, occluderMat);
+      const x0 = localBox[0], x1 = localBox[1], y0 = localBox[2], y1 = localBox[3], z0 = localBox[4], z1 = localBox[5];
+      const pts = ctx._occPts;
+      pts[0].set(x0, y0, z0).applyMatrix4(ctx._occRelMat);
+      pts[1].set(x1, y0, z0).applyMatrix4(ctx._occRelMat);
+      pts[2].set(x1, y1, z0).applyMatrix4(ctx._occRelMat);
+      pts[3].set(x0, y1, z0).applyMatrix4(ctx._occRelMat);
+      pts[4].set(x0, y0, z1).applyMatrix4(ctx._occRelMat);
+      pts[5].set(x1, y0, z1).applyMatrix4(ctx._occRelMat);
+      pts[6].set(x1, y1, z1).applyMatrix4(ctx._occRelMat);
+      pts[7].set(x0, y1, z1).applyMatrix4(ctx._occRelMat);
+
+      const minZ = 0.15;
+      const maxZ = camZ - 2.0;
+      const halfW = cssW * 0.5;
+      const halfH = cssH * 0.5;
       const proj = [];
       const pushPoint = function (px, py, pz) {
-        const dy = py - cam.y;
-        if (Math.abs(dy) < 1e-4) return;
-        const t = (planeY - cam.y) / dy;
+        const dz = pz - camZ;
+        if (Math.abs(dz) < 1e-4) return;
+        const t = -camZ / dz;
         if (t <= 0) return;
-        const hitX = cam.x + t * (px - cam.x);
-        const hitZ = cam.z + t * (pz - cam.z);
-        // Convert world (hitX, hitZ) into screens.clamBottom CSS pixel coords (590 x 384 centered at x=0, z=197)
-        proj.push([hitX + 295, hitZ - 5]);
+        const hx = camX + t * (px - camX);
+        const hy = camY + t * (py - camY);
+        proj.push([hx + halfW, halfH - hy]);
       };
 
-      for (let i = 0; i < edges.length; i++) {
-        let a = worldCorners[edges[i][0]];
-        let b = worldCorners[edges[i][1]];
+      for (let i = 0; i < 12; i++) {
+        const a = pts[OCC_EDGES[i][0]];
+        const b = pts[OCC_EDGES[i][1]];
         let ax = a.x, ay = a.y, az = a.z;
         let bx = b.x, by = b.y, bz = b.z;
-        // Clip segment against [minY, maxY]
-        if (ay < minY && by < minY) continue;
-        if (ay > maxY && by > maxY) continue;
-        if (ay < minY) {
-          const f = (minY - ay) / (by - ay);
-          ax += f * (bx - ax); az += f * (bz - az); ay = minY;
-        } else if (by < minY) {
-          const f = (minY - by) / (ay - by);
-          bx += f * (ax - bx); bz += f * (az - bz); by = minY;
+        if (az < minZ && bz < minZ) continue;
+        if (az > maxZ && bz > maxZ) continue;
+        if (az < minZ) {
+          const f = (minZ - az) / (bz - az);
+          ax += f * (bx - ax); ay += f * (by - ay); az = minZ;
+        } else if (bz < minZ) {
+          const f = (minZ - bz) / (az - bz);
+          bx += f * (ax - bx); by += f * (ay - by); bz = minZ;
         }
-        if (ay > maxY && by > maxY) continue;
-        if (ay > maxY) {
-          const f = (maxY - ay) / (by - ay);
-          ax += f * (bx - ax); az += f * (bz - az); ay = maxY;
-        } else if (by > maxY) {
-          const f = (maxY - by) / (ay - by);
-          bx += f * (ax - bx); bz += f * (az - bz); by = maxY;
+        if (az > maxZ && bz > maxZ) continue;
+        if (az > maxZ) {
+          const f = (maxZ - az) / (bz - az);
+          ax += f * (bx - ax); ay += f * (by - ay); az = maxZ;
+        } else if (bz > maxZ) {
+          const f = (maxZ - bz) / (az - bz);
+          bx += f * (ax - bx); by += f * (ay - by); bz = maxZ;
         }
         pushPoint(ax, ay, az);
         pushPoint(bx, by, bz);
       }
 
-      if (proj.length < 3) return { fullyBlocked: false, clipPath: '' };
+      if (proj.length < 3) return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
 
-      // 2D Convex Hull (Andrew's monotone chain)
       proj.sort(function (p, q) { return p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1]; });
       const cross = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); };
       const lower = [];
@@ -2685,16 +2695,15 @@
       lower.pop();
       upper.pop();
       let poly = lower.concat(upper);
-      if (poly.length < 3) return { fullyBlocked: false, clipPath: '' };
+      if (poly.length < 3) return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
 
-      // Sutherland-Hodgman clip against KeyDeck CSS rect [0..590] x [0..384]
-      const clipEdge = function (pts, insideFn, intersectFn) {
-        if (!pts.length) return [];
+      const clipEdge = function (arr, insideFn, intersectFn) {
+        if (!arr.length) return [];
         const out = [];
-        let s = pts[pts.length - 1];
+        let s = arr[arr.length - 1];
         let sIn = insideFn(s);
-        for (let i = 0; i < pts.length; i++) {
-          const e = pts[i];
+        for (let i = 0; i < arr.length; i++) {
+          const e = arr[i];
           const eIn = insideFn(e);
           if (eIn) {
             if (!sIn) out.push(intersectFn(s, e));
@@ -2707,13 +2716,12 @@
         }
         return out;
       };
-      const W = 590, H = 384;
       poly = clipEdge(poly, function (p) { return p[0] >= 0; }, function (a, b) { const t = (0 - a[0]) / (b[0] - a[0]); return [0, a[1] + t * (b[1] - a[1])]; });
-      poly = clipEdge(poly, function (p) { return p[0] <= W; }, function (a, b) { const t = (W - a[0]) / (b[0] - a[0]); return [W, a[1] + t * (b[1] - a[1])]; });
+      poly = clipEdge(poly, function (p) { return p[0] <= cssW; }, function (a, b) { const t = (cssW - a[0]) / (b[0] - a[0]); return [cssW, a[1] + t * (b[1] - a[1])]; });
       poly = clipEdge(poly, function (p) { return p[1] >= 0; }, function (a, b) { const t = (0 - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), 0]; });
-      poly = clipEdge(poly, function (p) { return p[1] <= H; }, function (a, b) { const t = (H - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), H]; });
+      poly = clipEdge(poly, function (p) { return p[1] <= cssH; }, function (a, b) { const t = (cssH - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), cssH]; });
 
-      if (poly.length < 3) return { fullyBlocked: false, clipPath: '' };
+      if (poly.length < 3) return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
 
       let area2 = 0;
       for (let i = 0; i < poly.length; i++) {
@@ -2722,15 +2730,25 @@
         area2 += p[0] * q[1] - q[0] * p[1];
       }
       const area = Math.abs(area2) * 0.5;
-      if (area < 4.0) return { fullyBlocked: false, clipPath: '' };
-      if (area >= W * H * 0.985) return { fullyBlocked: true, clipPath: '' };
+      if (area < 4.0) return { fullyBlocked: false, hasHole: false, clipPath: noOccClip };
+      if (area >= cssW * cssH * 0.985) return { fullyBlocked: true, hasHole: true, clipPath: noOccClip };
 
       const holePts = poly.map(function (p) { return p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px'; });
       holePts.push(holePts[0]);
       return {
         fullyBlocked: false,
-        clipPath: 'polygon(evenodd, 0px 0px, ' + W + 'px 0px, ' + W + 'px ' + H + 'px, 0px ' + H + 'px, 0px 0px, ' + holePts.join(', ') + ')'
+        hasHole: true,
+        clipPath: 'polygon(evenodd, 0px 0px, ' + cssW + 'px 0px, ' + cssW + 'px ' + cssH + 'px, 0px ' + cssH + 'px, 0px 0px, ' + holePts.join(', ') + ')'
       };
+    }
+
+    function applyStableClip(el, occ, fallbackEmpty) {
+      if (!el) return;
+      const next = (occ && occ.hasHole) ? occ.clipPath : (fallbackEmpty ? '' : (occ ? occ.clipPath : ''));
+      if (el._lastClip !== next) {
+        el._lastClip = next;
+        el.style.clipPath = next;
+      }
     }
 
     function updateCssVisibilityAndCrease() {
@@ -2742,26 +2760,44 @@
       const deg = ctx.currentHingeDeg;
       const inMidFold = isBook && deg > 2 && deg < 178.5;
 
-      // Exact geometric per-leaf occlusion for 90° Clamshell:
-      // - Top screen: visible all the way to grazing side profile (dot > 0.005) & above desk plane
-      // - Bottom KeyDeck: exact 3D Top-Lid silhouette polygon clip so 0.0px EVER bleeds over the Top Lid!
-      const clamOcc = isClam ? computeClamBottomLidOcclusion() : { fullyBlocked: false, clipPath: '' };
-      const clamBottomBlocked = clamOcc.fullyBlocked;
-      const clamUnderDesk = isClam && ctx.camera && ctx.camera.position.y < -2;
-      if (ctx.screenEls.clamBottom) {
-        ctx.screenEls.clamBottom.style.clipPath = clamOcc.clipPath;
-      }
+      // Exact 360° Ray-Plane Occlusion for BOTH Clamshell leaves & ALL mid-fold Book leaves!
+      if (isBook && ctx.duoBookGroup) ctx.duoBookGroup.updateWorldMatrix(true, true);
+      if (isClam && ctx.duoClamGroup) ctx.duoClamGroup.updateWorldMatrix(true, true);
+
+      const clamBottomOcc = isClam && ctx.clamTopPivot
+        ? computeSlabOcclusionOnScreen([-303.5, 303.5, -2.0, 397.5, -10.5, 10.5], ctx.clamTopPivot.matrixWorld, ctx.cssObjs.clamBottom, 590, 384)
+        : null;
+      const clamTopOcc = isClam && ctx.duoClamGroup
+        ? computeSlabOcclusionOnScreen([-303.5, 303.5, -1.5, 20.5, -2.0, 397.5], ctx.duoClamGroup.matrixWorld, ctx.cssObjs.clamTop, 590, 384)
+        : null;
+
+      const foldRightOcc = (inMidFold && ctx.bookLeftMesh)
+        ? computeSlabOcclusionOnScreen([-413.5, 1.5, -303.5, 303.5, -10.5, 10.5], ctx.bookLeftMesh.matrixWorld, ctx.cssObjs.foldRight, 405, 590)
+        : null;
+      const foldLeftOcc = (inMidFold && ctx.bookRightPivot)
+        ? computeSlabOcclusionOnScreen([-1.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.foldLeft, 405, 590)
+        : null;
+      const coverOcc = (isBook && deg < 74 && ctx.bookRightPivot)
+        ? computeSlabOcclusionOnScreen([-1.5, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.cover, 398, 590)
+        : null;
+
+      // Apply exact silhouette polygon clips (constant polygon(evenodd) on book halves -> ZERO clip-layer flicker!)
+      applyStableClip(ctx.screenEls.clamBottom, clamBottomOcc, true);
+      applyStableClip(ctx.screenEls.clamTop, clamTopOcc, true);
+      applyStableClip(ctx.screenEls.foldRight, foldRightOcc, false);
+      applyStableClip(ctx.screenEls.foldLeft, foldLeftOcc, false);
+      applyStableClip(ctx.screenEls.cover, coverOcc, true);
 
       const want = {
-        // Hide cover cleanly once powered off (~72°) so WebGL glossy rounded cover glass shows with zero edge bleed!
-        cover: isBook && deg < 74,
+        cover: isBook && deg < 74 && !(coverOcc && coverOcc.fullyBlocked),
         // Pre-composite flat 2° early (z = +0.50 behind foldLeft/Right z = +0.55) for ZERO 1-frame settle blink!
         flat: isBook && deg >= 176.5,
-        // Hide left inner wing while powered off / edge-on (< 56° or steep grazing) so it NEVER paints over titanium edge!
-        foldLeft: inMidFold && deg >= 56,
-        foldRight: inMidFold && deg >= 24,
-        clamTop: isClam && !clamUnderDesk,
-        clamBottom: isClam && !clamBottomBlocked,
+        // Inner screens wake up EARLY (20° / 12°) so the frosted software plane is alive right away!
+        foldLeft: inMidFold && deg >= 20 && !(foldLeftOcc && foldLeftOcc.fullyBlocked),
+        foldRight: inMidFold && deg >= 12 && !(foldRightOcc && foldRightOcc.fullyBlocked),
+        // NEVER prematurely shut off Clamshell Top Screen at low front angles — clip ONLY what's behind base!
+        clamTop: isClam && !(clamTopOcc && clamTopOcc.fullyBlocked),
+        clamBottom: isClam && !(clamBottomOcc && clamBottomOcc.fullyBlocked),
         proPortrait: isPort,
         proLandscape: isLand
       };
@@ -2772,9 +2808,7 @@
         const obj = ctx.cssObjs[k];
         const el = ctx.screenEls[k];
         if (!obj || !el) return;
-        // Require a healthy viewing angle (dot > 0.09) on swinging book leaves so an edge-on CSS3D sliver
-        // NEVER paints on top of the Layer 1 rounded titanium frame! (Keep Clamshell crisp at 0.005!)
-        const minDot = (k === 'foldLeft' || (k === 'cover' && deg > 4)) ? 0.09 : 0.005;
+        const minDot = (k === 'foldLeft' || (k === 'cover' && deg > 4)) ? 0.06 : 0.005;
         const show = want[k] && isCssObjFacingCamera(obj, minDot);
         facingMap[k] = show;
 
@@ -2784,7 +2818,6 @@
         if (bookKeys[k] && isBook) {
           obj.visible = true;
           if (k === 'cover') {
-            // Smooth opacity dissolve 52° -> 72° into WebGL reflective cover glass (eliminates 71°–74° pop!)
             const coverFade = show ? (1 - smoothstepRange(deg, 52, 72)) : 0;
             const vis = coverFade > 0.01;
             el.style.visibility = vis ? 'visible' : 'hidden';
@@ -2801,43 +2834,6 @@
         const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
         el.style.pointerEvents = interactive ? 'auto' : 'none';
       });
-
-      // Exact 3D Ray-Plane Occlusion Clip for foldRight when the swinging Left Leaf passes in front of it!
-      // ALWAYS keeps the exact same inset(...) syntax (never toggles to ''!) so Chromium NEVER tears down
-      // & drops a 1-frame black tile on foldRight around 104°–115°!
-      const foldRightEl = ctx.screenEls.foldRight;
-      if (foldRightEl) {
-        let clipLeftPx = 0;
-        if (facingMap.foldRight && isBook && deg < 104 && ctx.bookLeftMesh && ctx.camera && ctx.THREE) {
-          const THREE = ctx.THREE;
-          if (!ctx._occPt) ctx._occPt = new THREE.Vector3();
-          ctx.duoBookGroup.updateWorldMatrix(true, true);
-          const cam = ctx.camera.position;
-          const planeZ = ctx.duoBookGroup.position.z + 10.05;
-          const groupX = ctx.duoBookGroup.position.x;
-          const corners = [
-            [-412, 302, 9.5], [-412, -302, 9.5],
-            [-412, 302, -9.5], [-412, -302, -9.5],
-            [-2, 302, -9.5], [-2, -302, -9.5]
-          ];
-          for (let ci = 0; ci < corners.length; ci++) {
-            const c = corners[ci];
-            ctx._occPt.set(c[0], c[1], c[2]).applyMatrix4(ctx.bookLeftMesh.matrixWorld);
-            if (ctx._occPt.z > planeZ + 1.0 && cam.z > ctx._occPt.z + 1.0) {
-              const tHit = (planeZ - cam.z) / (ctx._occPt.z - cam.z);
-              const hitWorldX = cam.x + tHit * (ctx._occPt.x - cam.x);
-              const localX = hitWorldX - groupX;
-              if (localX > clipLeftPx) clipLeftPx = localX;
-            }
-          }
-          clipLeftPx = Math.max(0, Math.min(405, clipLeftPx));
-        }
-        const nextClip = 'inset(0 0 0 ' + clipLeftPx.toFixed(1) + 'px round 0 33px 33px 0)';
-        if (foldRightEl._lastClip !== nextClip) {
-          foldRightEl._lastClip = nextClip;
-          foldRightEl.style.clipPath = nextClip;
-        }
-      }
 
       // Sync Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils!
       if (ctx.ovBookGroup) ctx.ovBookGroup.visible = isBook;
@@ -5429,7 +5425,7 @@
           '</div>' +
           dictHtml +
           (state.termKbdOpen
-            ? '<div style="height:' + (compactMode ? '228px' : '256px') + ';flex-shrink:0;padding:4px 6px 6px;background:#0d0f17">' + renderKeyDeckHtml(state.dictOpen ? 'dictation' : (compactMode ? 'portrait' : 'term-overlay')) + '</div>'
+            ? '<div class="rds-term-kbd-wrap" style="height:' + (compactMode ? '228px' : '256px') + '">' + renderKeyDeckHtml(state.dictOpen ? 'dictation' : (compactMode ? 'portrait' : 'term-overlay')) + '</div>'
             : '<div class="rds-term-quickbar">' +
                 '<button type="button" class="rds-term-chip" data-action="quick-cmd" data-cmd="help">help</button>' +
                 '<button type="button" class="rds-term-chip" data-action="quick-cmd" data-cmd="git status">git status</button>' +
@@ -5549,37 +5545,29 @@
           /* Layer 2: Instagram Stories Segmented Top Progress Bar */
           '<div class="rds-stories-top" data-stories-bar>' + segsHtml + '</div>' +
 
-          /* Layer 3: Floating Minimal Top Chrome (matches macOS/iOS Reflex Feed — no For You pill!) */
+          /* Layer 3: Floating Top-Right Chrome (1:1 with real Reflex Mac Feed: [1/N ^ v] + Pause + Hide HUD) */
           '<div class="rds-reels-header">' +
             '<div class="rds-reels-header-right">' +
+              '<div class="rds-reels-nav-pill">' +
+                '<span class="rds-reels-counter">' + (idx + 1) + '/' + state.feedPosts.length + '</span>' +
+                '<button type="button" class="rds-reels-nav-btn" data-action="feed-step" data-delta="-1"' + (idx === 0 ? ' disabled' : '') + ' aria-label="Previous post">' + IC.chevUp + '</button>' +
+                '<button type="button" class="rds-reels-nav-btn" data-action="feed-step" data-delta="1"' + (idx === state.feedPosts.length - 1 ? ' disabled' : '') + ' aria-label="Next post">' + IC.chevDown + '</button>' +
+              '</div>' +
               '<button type="button" class="rds-reels-icon-btn" data-action="feed-toggle-pause" aria-label="' + (state.feedPaused ? 'Play' : 'Pause') + '">' + (state.feedPaused ? IC.play : IC.pause) + '</button>' +
-              '<span class="rds-reels-pill rds-reels-counter">' + (idx + 1) + ' / ' + state.feedPosts.length + '</span>' +
-              '<button type="button" class="rds-reels-icon-btn' + (state.feedHudHidden ? ' is-hud-restore' : '') + '" data-action="feed-toggle-hud" aria-label="' + (state.feedHudHidden ? 'Show HUD' : 'Clean View') + '" title="' + (state.feedHudHidden ? 'Show HUD' : 'Clean View (Hide HUD)') + '">' + (state.feedHudHidden ? IC.eye : IC.eyeSlash) + '</button>' +
+              '<button type="button" class="rds-reels-icon-btn' + (state.feedHudHidden ? ' is-hud-restore' : '') + '" data-action="feed-toggle-hud" aria-label="' + (state.feedHudHidden ? 'Show HUD' : 'Hide HUD') + '" title="' + (state.feedHudHidden ? 'Show HUD' : 'Hide HUD') + '">' + (state.feedHudHidden ? IC.eye : IC.eyeSlash) + '</button>' +
             '</div>' +
           '</div>' +
 
-          /* Layer 4: Right-Side Overlaid Vertical Instagram / TikTok Action Rail */
+          /* Layer 4: Minimal Bottom-Right Action Stack (1:1 with real Reflex Feed: Open + Reply only!) */
           '<div class="rds-reels-rail" data-reels-action-rail>' +
             '<button type="button" class="rds-rail-action" data-action="select-agent" data-agent="' + post.authorId + '" title="Open Terminal">' +
-              '<span class="rds-rail-circle rds-rail-avatar-circle"><img src="' + assetUrl(post.logo) + '" alt=""><span class="rds-rail-avatar-badge">&gt;_</span></span>' +
+              '<span class="rds-rail-circle rds-rail-avatar-circle"><img src="' + assetUrl(post.logo) + '" alt=""><span class="rds-rail-avatar-badge">↗</span></span>' +
               '<span class="rds-rail-lbl">Open</span>' +
             '</button>' +
-            '<button type="button" class="rds-rail-action" data-action="feed-toggle-comments" title="Comments">' +
+            '<button type="button" class="rds-rail-action" data-action="feed-toggle-comments" title="Reply">' +
               '<span class="rds-rail-circle' + (state.feedCommentsOpen ? ' is-active' : '') + '">' + IC.bubble + (post.comments.length ? '<span class="rds-rail-count-badge">' + post.comments.length + '</span>' : '') + '</span>' +
-              '<span class="rds-rail-lbl">' + (post.comments.length || 'Reply') + '</span>' +
+              '<span class="rds-rail-lbl">Reply</span>' +
             '</button>' +
-            '<button type="button" class="rds-rail-action" data-action="feed-toggle-like" title="Approve / Like">' +
-              '<span class="rds-rail-circle' + (post.liked ? ' is-liked' : '') + '">' + (post.liked ? IC.heartFill : IC.heart) + '</span>' +
-              '<span class="rds-rail-lbl">' + post.likes + '</span>' +
-            '</button>' +
-            '<button type="button" class="rds-rail-action" data-action="feed-toggle-hud" title="Clean View">' +
-              '<span class="rds-rail-circle">' + IC.eyeSlash + '</span>' +
-              '<span class="rds-rail-lbl">Clean</span>' +
-            '</button>' +
-            '<div class="rds-rail-step-pill">' +
-              '<button type="button" class="rds-rail-step-btn" data-action="feed-step" data-delta="-1"' + (idx === 0 ? ' disabled' : '') + ' aria-label="Previous reel">' + IC.chevUp + '</button>' +
-              '<button type="button" class="rds-rail-step-btn" data-action="feed-step" data-delta="1"' + (idx === state.feedPosts.length - 1 ? ' disabled' : '') + ' aria-label="Next reel">' + IC.chevDown + '</button>' +
-            '</div>' +
           '</div>' +
 
           /* Layer 5: Bottom Cinema Gradient Scrim + Caption + Inline Reply Pill */

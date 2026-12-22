@@ -153,6 +153,7 @@ public struct NativeTerminalScreen: View {
 
     @StateObject private var controller = MobileTerminalController()
     @State private var showKeyDeck = true
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     public init(
@@ -173,6 +174,8 @@ public struct NativeTerminalScreen: View {
 
     private var geo: PostureGeometry { postureEngine.geometry }
     private var isClamshell: Bool { geo.posture == .clamshell }
+    private var activeTheme: TermTheme { store.resolvedTerminalTheme(for: scheme) }
+    private var isLightTheme: Bool { !activeTheme.isDark }
 
     public var body: some View {
         GeometryReader { proxy in
@@ -238,7 +241,7 @@ public struct NativeTerminalScreen: View {
                     }
                 }
             }
-            .background(Color(hex: store.selectedTheme.background).ignoresSafeArea())
+            .background(Color(hex: activeTheme.background).ignoresSafeArea())
         }
         .onAppear {
             keyDeck.frontmostApp = .claudeTerminal
@@ -253,33 +256,36 @@ public struct NativeTerminalScreen: View {
     }
 
     private var terminalHeader: some View {
-        HStack(spacing: 10) {
+        let fg: SwiftUI.Color = isLightTheme ? SwiftUI.Color(hex: 0x1E2333) : .white
+        let fgMuted: SwiftUI.Color = isLightTheme ? SwiftUI.Color(hex: 0x1E2333).opacity(0.62) : .white.opacity(0.62)
+        let headerBg: SwiftUI.Color = isLightTheme ? SwiftUI.Color.black.opacity(0.05) : SwiftUI.Color.black.opacity(0.32)
+        return HStack(spacing: 10) {
             if let onBack {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 14, weight: .semibold))
                         .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                        .background(fg.opacity(0.08), in: Circle())
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(fg)
             }
 
             AgentBead(status: agent.status, size: 8)
             VStack(alignment: .leading, spacing: 1) {
                 Text(agent.title.isEmpty ? agent.name : agent.title)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(fg)
                     .lineLimit(1)
                 Text("\(agent.spec) · \(agent.place)")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(fgMuted)
                     .lineLimit(1)
             }
 
             Spacer()
 
             // Shared Move Button from ReflexShared
-            SharedMoveButton(tint: .white.opacity(0.85)) {
+            SharedMoveButton(tint: fg.opacity(0.85)) {
                 Button("Move to reflex-mac-build (Instabox)") {
                     store.statusMessage = "Queued move of \(agent.spec) to reflex-mac-build"
                 }
@@ -289,29 +295,36 @@ public struct NativeTerminalScreen: View {
             }
 
             Menu {
+                Button {
+                    store.followSystemTerminalTheme = true
+                } label: {
+                    Label("Follow System", systemImage: store.followSystemTerminalTheme ? "checkmark" : "circle.lefthalf.filled")
+                }
+                Divider()
                 ForEach(TermTheme.builtIn) { theme in
                     Button {
+                        store.followSystemTerminalTheme = false
                         store.selectedTheme = theme
                     } label: {
-                        Label(theme.name, systemImage: store.selectedTheme.name == theme.name ? "checkmark" : "paintpalette")
+                        Label(theme.name, systemImage: (!store.followSystemTerminalTheme && store.selectedTheme.name == theme.name) ? "checkmark" : "paintpalette")
                     }
                 }
             } label: {
                 Image(systemName: "paintpalette")
                     .font(.system(size: 13.5))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(fg.opacity(0.85))
                     .frame(width: 30, height: 30)
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 44)
-        .background(Color.black.opacity(0.32))
+        .background(headerBg)
     }
 
     private var terminalCanvas: some View {
         ZStack(alignment: .bottomLeading) {
             SwiftTermUIViewRepresentable(
-                theme: store.selectedTheme,
+                theme: activeTheme,
                 fontSize: store.terminalFontSize,
                 controller: controller,
                 optimisticEcho: store.optimisticEchoEnabled
