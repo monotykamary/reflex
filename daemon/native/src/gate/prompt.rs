@@ -1,3 +1,4 @@
+use super::delivery::{Claim, RemoteAnswer, RemoteAnswerInput, RemoteAnswerParams};
 use super::*;
 use crate::terminal::rpc;
 use reflex_policies::{Review, ReviewInput, Visibility, VisibilityInput};
@@ -538,16 +539,33 @@ impl Gate {
             .evaluate(&req, false, true)
             .await
             .unwrap_or_else(|_| ask("evaluation failed"));
+        self.deliver(frame, prompt, epoch, recovered, result).await;
+    }
+
+    async fn deliver(
+        &self,
+        frame: Value,
+        prompt: Prompt,
+        epoch: u64,
+        recovered: Option<PathBuf>,
+        result: Value,
+    ) {
+        let pane = s(&frame, "pane");
+        let remote = pane.contains('/');
+        let mut claim = Claim::Unavailable;
         let reject = result["decision"] == "deny" && !prompt.reject.is_empty();
         let key = if reject { prompt.reject.as_str() } else { "1" };
         let action = if prompt.once
             && !prompt.clipped
             && (s(&result, "decision") == "allow" || reject)
             && s(&frame, "blockKind") == "permission"
-            && !pane.contains('/')
+            && self.owns(pane)
         {
             let delay = number(&self.state.lock().await.config["undoMs"]).unwrap_or_default();
             tokio::time::sleep(Duration::from_millis(delay)).await;
+            if remote {
+                claim = self.claim_answer(pane, &prompt.id).await;
+            }
             let live = rpc(&self.core, "terminal.get", json!({"terminal":pane})).await;
             let screen = rpc(
                 &self.core,
@@ -557,12 +575,24 @@ impl Gate {
             .await;
             let live_screen = screen.as_ref().ok().map(|v| s(v, "text"));
             let live_ok = live.is_ok_and(|v| {
+                if remote
+                    && (v["state"] != "live"
+                        || v["address"] != pane
+                        || crate::terminal::kind(&v) != s(&frame, "kind")
+                        || s(&v["labels"], "reflex.session") != s(&frame, "session")
+                        || number(&v["status_ms"]).map(|ms| ms % 1_000_000_000)
+                            != number(frame.get("sourceSeq").unwrap_or(&frame["seq"]))
+                        || number(&v["status_ms"]).is_none())
+                {
+                    return false;
+                }
                 if v["state"] == "finished" {
                     return false;
                 }
                 if v["status"]["state"] == "blocked"
                     && v["status"]["kind"] == "permission"
-                    && number(&v["status_ms"]).map(|n| n % 1_000_000_000) == number(&frame["seq"])
+                    && number(&v["status_ms"]).map(|n| n % 1_000_000_000)
+                        == number(frame.get("sourceSeq").unwrap_or(&frame["seq"]))
                 {
                     return true;
                 }
@@ -621,11 +651,26 @@ impl Gate {
             first: true,
             sent: p.sent.as_ref().is_some_and(|(id, _)| *id == prompt.id),
         });
-        if !delivery.press
-            || p.guard.vetoed()
-            || !enabled
-            || (reject && !p.guard.reject(&prompt.command, true))
-        {
+        let eligible = delivery.press && !p.guard.vetoed() && enabled;
+        let press = if remote {
+            if matches!(claim, Claim::Taken) && eligible {
+                // Let the winner clear the menu. Surface it if it stays stuck.
+                p.sent = Some((prompt.id, now()));
+                return;
+            }
+            let mut rule = RemoteAnswer::new(RemoteAnswerParams {}).expect("initial reservation");
+            rule.step(RemoteAnswerInput {
+                fresh: matches!(claim, Claim::Won),
+                owned: self.owns(pane),
+                live: action,
+                eligible,
+            })
+            .expect("bounded answer");
+            rule.state().presses == 1
+        } else {
+            eligible
+        };
+        if !press || (reject && !p.guard.reject(&prompt.command, true)) {
             if enabled && result["verdict"] == "ask" && result["jevMs"].is_number() {
                 p.audited = Some(prompt.id.clone());
             }
@@ -677,6 +722,103 @@ mod tests {
         p.decisions
             .push_front(("session".into(), "next".into(), 200, "approve".into()));
         assert!(!p.needs_review("session", &prompt, 81000, true));
+    }
+    #[tokio::test]
+    async fn remote_delivery_checks_the_live_terminal() -> Result<()> {
+        let screen = "Command\n───────────────────────────\nRequesting permission for:\n  git status\n\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n↑/↓ Navigate · tab Amend\nesc to cancel";
+        let pane = "workbench/t2n";
+        let frame = json!({"pane":pane,"session":"","kind":"agy","seq":7,
+            "status":"blocked","blockKind":"permission","screen":screen});
+        let prompt = Prompt::parse(&frame).unwrap();
+        assert!(prompt.once && !prompt.clipped);
+        let mut alias = frame.clone();
+        alias["pane"] = json!("another-name/t2n");
+        assert_eq!(prompt.id, Prompt::parse(&alias).unwrap().id);
+        for case in [
+            "ok", "lost", "offline", "changed", "stale", "wrong", "unowned", "veto",
+        ] {
+            let tmp = tempfile::tempdir_in("/tmp")?;
+            let path = tmp.path().join("core.sock");
+            let server = UnixListener::bind(&path)?;
+            let gate = Gate::new(tmp.path(), path.to_str().unwrap()).await?;
+            if case != "unowned" {
+                fs::create_dir_all(tmp.path().join("boat/machines/workbench")).await?;
+            }
+            let epoch = {
+                let mut st = gate.state.lock().await;
+                st.config = json!({"mode":"intent"});
+                let p = st.pane(pane);
+                p.evaluating = Some(prompt.id.clone());
+                if case == "veto" {
+                    p.guard.change(super::super::turn::Operation::Veto);
+                }
+                p.epoch
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let worker = tokio::spawn(async move {
+                loop {
+                    let (mut sock, _) = server.accept().await.unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&mut sock)
+                        .read_line(&mut line)
+                        .await
+                        .unwrap();
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    let args = &req["params"];
+                    if req["method"] != "machine.list" {
+                        tx.send(req.clone()).unwrap();
+                    }
+                    let result = match s(&req, "method") {
+                        "machine.list" => json!({"machines":[]}),
+                        "machine.exec" => json!({"code":if case=="lost"{3}else{0}}),
+                        "terminal.get" if case == "offline" => continue,
+                        "terminal.get" => json!({"address":if case=="wrong"{"other/t2n"}else{pane},
+                            "state":"live","status_ms":if case=="stale"{8}else{7},
+                            "status":{"app":"antigravity","state":"working"}}),
+                        "terminal.read" => {
+                            json!({"text":if case=="changed"{screen.replace("git status","git diff")}else{screen.to_owned()}})
+                        }
+                        "terminal.keys" => json!({"ok":true}),
+                        _ => panic!("unexpected request {args}"),
+                    };
+                    sock.write_all(format!("{}\n", json!({"result":result})).as_bytes())
+                        .await
+                        .unwrap();
+                }
+            });
+            gate.deliver(
+                frame.clone(),
+                prompt.clone(),
+                epoch,
+                None,
+                json!({"decision":"allow"}),
+            )
+            .await;
+            worker.abort();
+            let mut keys = vec![];
+            while let Ok(req) = rx.try_recv() {
+                assert_ne!(case, "unowned");
+                if req["method"] == "machine.exec" {
+                    assert_eq!(req["params"]["on"], "workbench");
+                    assert_eq!(req["params"]["argv"][4], prompt.id);
+                } else {
+                    assert_eq!(req["params"]["terminal"], pane);
+                    if req["method"] == "terminal.keys" {
+                        keys.push(req["params"]["keys"].clone());
+                    }
+                }
+            }
+            assert_eq!(
+                keys,
+                if case == "ok" {
+                    vec![json!(["1"])]
+                } else {
+                    vec![]
+                },
+                "{case}"
+            );
+        }
+        Ok(())
     }
     fn menu() -> Value {
         json!({"pane":"t1","kind":"claude","session":"session","status":"blocked","blockKind":"permission","seq":1,"screen":"… 30 more lines\n Do you want to proceed?\n ❯ 1. Yes\n   2. No"})

@@ -219,7 +219,7 @@ fn shell(t: &Value) -> bool {
         "bash" | "zsh" | "sh" | "fish" | "dash" | "ksh" | "tcsh" | "nu" | "login"
     ) && text(&t["status"], "app").is_empty()
 }
-fn kind(t: &Value) -> &str {
+pub(crate) fn kind(t: &Value) -> &str {
     let app = match text(&t["status"], "app") {
         "claude-code" => "claude",
         "codex-cli" => "codex",
