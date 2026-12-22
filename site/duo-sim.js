@@ -781,14 +781,15 @@
       return mat;
     }
 
-    /* SHADER 2: High-DPI WebGL GLSL Spatial/Positional Hinge Optical Veil (ZERO 240p CSS Blur!)
-       Smooth Liquid-Glass optical dispersion + directional specular wave + IGN blue-noise dithering. */
+    /* SHADER 2: Authentic Apple iPhone Duo "Frosted Window / Tracing Paper" Distance-From-Plane Optical Shader
+       - ZERO frost/darkening at the hinge edge (dist == 0 -> touching the stationary software plane!)
+       - Smooth exponential frosted-glass diffusion & light attenuation growing AWAY from hinge toward outer free edge! */
     function createHingeOpticsMaterial(THREE, cfg) {
       const uniforms = {
         uFactor: { value: 0.0 },
         uFoldAngle: { value: 0.0 },
         uTime: { value: 0.0 },
-        uHingeMode: { value: cfg.hingeMode || 0.0 }, // -1=left, +1=right, 0=center, -2=bottom, +2=top
+        uHingeMode: { value: cfg.hingeMode || 0.0 }, // -1=hinge-left, +1=hinge-right, 0=center, -2=hinge-bottom, +2=hinge-top
         uHalfSize: { value: new THREE.Vector2(cfg.w / 2, cfg.h / 2) },
         uRRight: { value: new THREE.Vector2(cfg.r[1], cfg.r[2]) },
         uRLeft: { value: new THREE.Vector2(cfg.r[0], cfg.r[3]) }
@@ -802,7 +803,7 @@
       });
       mat.userData.uniforms = uniforms;
       mat.userData.isHingeOptics = true;
-      mat.customProgramCacheKey = function () { return 'rds-hinge-optics-v6'; };
+      mat.customProgramCacheKey = function () { return 'rds-hinge-optics-v10'; };
       mat.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader =
@@ -829,41 +830,27 @@
           '  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));\n' +
           '}\n' +
           'void main() {\n' +
-          '  if (uFactor <= 0.004) discard;\n' +
+          '  if (uFactor <= 0.008) discard;\n' +
           '  float dScreen = sdRoundedBox4(vLocalPos, uHalfSize, uRRight, uRLeft);\n' +
           '  float aa = max(fwidth(dScreen), 0.5);\n' +
           '  float mask = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, dScreen);\n' +
           '  if (mask < 0.004) discard;\n' +
-          '  // Normalized distance from flexing hinge axis (0 at hinge -> 1 at outer edge)\n' +
+          '  // Normalized distance FROM the sharp hinge axis (0.0 at hinge -> 1.0 at outer free edge!)\n' +
           '  float dist = 0.0;\n' +
-          '  float along = 0.0;\n' +
-          '  if (uHingeMode < -1.5) { dist = vUv.y; along = vUv.x; }\n' +
-          '  else if (uHingeMode > 1.5) { dist = 1.0 - vUv.y; along = vUv.x; }\n' +
-          '  else if (uHingeMode < -0.5) { dist = vUv.x; along = vUv.y; }\n' +
-          '  else if (uHingeMode > 0.5) { dist = 1.0 - vUv.x; along = vUv.y; }\n' +
-          '  else { dist = abs(vUv.x - 0.5) * 2.0; along = vUv.y; }\n' +
-          '  // Spatial hinge attenuation: densest Liquid Glass frost right along the flexing spine\n' +
-          '  float spatial = pow(clamp(1.0 - dist, 0.0, 1.0), 1.45);\n' +
-          '  float broadVeil = mix(0.20, 1.0, spatial);\n' +
-          '  // Silky optical refraction wave sweeping smoothly outward with hinge angle\n' +
-          '  float wavePos = 0.14 + 0.44 * sin(uFoldAngle * 3.1415926);\n' +
-          '  float wave = exp(-pow((dist - wavePos) * 4.4, 2.0));\n' +
-          '  float caustic = 0.5 + 0.5 * sin(dist * 14.0 - uFoldAngle * 8.0 + sin(along * 4.2 + uTime * 1.4) * 0.65);\n' +
-          '  // Subtle multi-coated optical glass dispersion along flexing hinge zone (silky, zero neon seam!)\n' +
-          '  float rimZone = exp(-dist * 3.6);\n' +
-          '  vec3 prism = vec3(\n' +
-          '    0.66 + 0.14 * sin(dist * 12.0 + 0.4),\n' +
-          '    0.76 + 0.12 * sin(dist * 12.0 + 1.5),\n' +
-          '    0.92 + 0.06 * sin(dist * 12.0 + 2.6)\n' +
-          '  );\n' +
-          '  // Subtle translucent specular glass refraction wave (lets real CSS progressive perspective blur shine through!)\n' +
-          '  vec3 baseGlass = mix(vec3(0.08, 0.12, 0.20), vec3(0.22, 0.28, 0.42), spatial * 0.72 + caustic * 0.28);\n' +
-          '  vec3 sheen = prism * (wave * 0.42 + rimZone * 0.22 + caustic * spatial * 0.14);\n' +
-          '  vec3 col = baseGlass + sheen;\n' +
-          '  // Interleaved Gradient Noise micro-dithering -> 0 banding, 0 240p artifacts!\n' +
-          '  col += (ign(gl_FragCoord.xy) - 0.5) * (1.8 / 255.0);\n' +
-          '  float alpha = mask * uFactor * clamp(broadVeil * 0.16 + wave * 0.22 + rimZone * 0.14, 0.0, 0.36);\n' +
-          '  gl_FragColor = vec4(col, alpha);\n' +
+          '  if (uHingeMode < -1.5) { dist = vUv.y; }\n' +
+          '  else if (uHingeMode > 1.5) { dist = 1.0 - vUv.y; }\n' +
+          '  else if (uHingeMode < -0.5) { dist = vUv.x; }\n' +
+          '  else if (uHingeMode > 0.5) { dist = 1.0 - vUv.x; }\n' +
+          '  else { dist = abs(vUv.x - 0.5) * 2.0; }\n' +
+          '  // Physical distance off the stationary software plane: 0 at hinge, maximal at outer free edge!\n' +
+          '  float planeDist = clamp(dist, 0.0, 1.0) * uFactor;\n' +
+          '  float frost = 1.0 - exp(-pow(planeDist * 1.45, 1.35));\n' +
+          '  float outerGlassSheen = smoothstep(0.18, 0.96, dist) * uFactor;\n' +
+          '  // Subtle neutral-slate frosted tracing-paper tone (never bright blue/gray wash!)\n' +
+          '  vec3 frostTint = mix(vec3(0.07, 0.09, 0.14), vec3(0.16, 0.19, 0.26), outerGlassSheen * 0.55);\n' +
+          '  frostTint += (ign(gl_FragCoord.xy) - 0.5) * (1.6 / 255.0);\n' +
+          '  float alpha = mask * clamp(frost * 0.24, 0.0, 0.26);\n' +
+          '  gl_FragColor = vec4(frostTint, alpha);\n' +
           '}\n';
       };
       return mat;
@@ -2176,71 +2163,89 @@
       u.uTime.value = nowSec || 0;
     }
 
-    function driveCssPerspectiveBlur(screenEl, factor, angleNorm) {
+    function smoothstepRange(x, edge0, edge1) {
+      const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function driveFrostedWindow(screenEl, opts) {
       if (!screenEl) return;
+      const o = opts || {};
+      const blur = Math.max(0, Math.min(1, Number(o.blur) || 0));
+      const dark = Math.max(0, Math.min(1, Number(o.dark) || 0));
+      const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
+      const stretchX = typeof o.stretchX === 'number' ? o.stretchX : 1.0;
+
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
-      if (viewport && viewport.style.filter) viewport.style.filter = '';
+      if (viewport) {
+        if (viewport.style.filter) viewport.style.filter = '';
+        if (Math.abs(stretchX - 1.0) > 0.004) {
+          viewport.style.transformOrigin = o.originX || '0% 50%';
+          viewport.style.transform = 'scaleX(' + stretchX.toFixed(4) + ')';
+        } else if (viewport.style.transform && !viewport.classList.contains('rds-fold-clip-inner')) {
+          viewport.style.transform = '';
+          viewport.style.transformOrigin = '';
+        } else if (viewport.classList.contains('rds-fold-clip-inner') && !screenEl.classList.contains('is-fold-right')) {
+          viewport.style.transform = '';
+          viewport.style.transformOrigin = '';
+        }
+      }
+
       const optics = screenEl.querySelector('[data-fold-optics]');
       if (!optics) return;
-      const active = factor > 0.014;
+      const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
       if (!active) {
         if (optics.classList.contains('is-active')) {
           optics.classList.remove('is-active');
           optics.style.setProperty('--fold-p', '0');
-          optics.style.setProperty('--fold-wave', '25%');
+          optics.style.setProperty('--fold-dark', '0');
+          optics.style.setProperty('--fold-blackout', '0');
         }
         return;
       }
       if (!optics.classList.contains('is-active')) {
         optics.classList.add('is-active');
       }
-      const p = Math.max(0, Math.min(1, factor));
-      const wavePct = (14 + 48 * Math.sin((angleNorm || 0.5) * Math.PI)).toFixed(1) + '%';
-      optics.style.setProperty('--fold-p', p.toFixed(3));
-      optics.style.setProperty('--fold-wave', wavePct);
+      optics.style.setProperty('--fold-p', blur.toFixed(3));
+      optics.style.setProperty('--fold-dark', dark.toFixed(3));
+      optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
     }
 
     function updateBookRig(nowSec) {
       if (!ctx.duoBookGroup) return;
       const THREE = ctx.THREE;
-      const deg = Math.max(0, Math.min(180, ctx.currentHingeDeg)); // 0 (folded) -> 180 (unfolded flat)
+      const deg = Math.max(0, Math.min(180, ctx.currentHingeDeg)); // 0 (closed cover) -> 180 (unfolded flat)
       const t = deg / 180;
       const foldRad = THREE.MathUtils.degToRad(180 - deg); // PI at 0deg -> 0 at 180deg
-
-      // Center folded stack at (0,0,0), unfolded duo at (0,0,0), and gently shift mid-fold so opening wing stays framed!
       const midSin = Math.sin(t * Math.PI);
-      ctx.duoBookGroup.position.x = -206 * (1 - t) + midSin * 62;
-      ctx.duoBookGroup.position.z = -9.75 * (1 - t) - midSin * 110;
 
-      // Physical thickness clearance (each leaf is 19px thick -> 19.5px center-to-center when folded)
-      const zSep = 19.5 * Math.pow(1 - t, 1.32);
-      ctx.bookLeftPivot.position.z = zSep;
-      ctx.bookLeftMesh.position.z = 0;
+      // STATIONARY SOFTWARE PLANE: Right half stays rock-steady parallel to viewer (rotation.y = 0!)
+      // Only the Left Cover Leaf swings out of the software plane and converges back onto it!
+      ctx.duoBookGroup.position.x = -206 * (1 - t);
+      ctx.duoBookGroup.position.z = -9.75 * (1 - t) - midSin * 68;
+      ctx.duoBookGroup.rotation.y = 0;
+
+      // Front-surface hinge pivot (exact teardrop kinematics: 0.00px overlap at every fold angle 0°..180°!)
+      // Right leaf spans z = -9.5..+9.5; Left leaf hangs at local z = -9.5 from pivot at z = +9.5 (+0.25px closed gap)!
+      const zClosedGap = 0.25 * Math.pow(1 - t, 1.2);
+      ctx.bookLeftPivot.position.z = 9.5 + zClosedGap;
+      ctx.bookLeftMesh.position.z = -9.5;
       ctx.bookLeftPivot.rotation.y = foldRad;
 
       // Articulated spine barrel smoothly bridges both leaves when folded & sits flush when unfolded
       if (ctx.bookSpineMesh) {
-        ctx.bookSpineMesh.position.z = 9.75 * (1 - t);
+        ctx.bookSpineMesh.position.z = 9.625 * (1 - t);
         ctx.bookSpineMesh.scale.set(1 + 0.18 * (1 - t), 1, 1 + 0.96 * (1 - t));
       }
       ctx.bookKnuckles.forEach(function (kn) {
-        kn.position.z = 9.75 * (1 - t);
+        kn.position.z = 9.625 * (1 - t);
         kn.scale.set(1 + 0.14 * (1 - t), 1, 1 + 0.96 * (1 - t));
       });
 
-      // Subtle dynamic yaw during mid-unfold so BOTH hinged leaves catch light and face viewer cleanly
-      ctx.duoBookGroup.rotation.y = midSin * -0.26;
-
-      // Live hinge-coupled Progressive Perspective / Positional Blur + GLSL Glass Refraction Wave!
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
-      // Broad smooth bell curve peaking across 35°..145° so the Duo's signature positional blur is unmistakably visible!
-      const foldFactor = isBook ? Math.pow(midSin, 0.72) : 0;
-      ctx.hingeOpticsFactor = foldFactor > 0.014 ? Number(foldFactor.toFixed(3)) : 0;
-      ctx.foldBlurPx = foldFactor > 0.014 ? Number((foldFactor * 6.5).toFixed(2)) : 0;
-      ctx.spatialBlurPx = foldFactor > 0.014 ? Number((foldFactor * 24.0).toFixed(2)) : 0;
+      const inMidFold = isBook && deg > 2 && deg < 177;
 
       // Sync bent-half snapshot when actively mid-fold (2° .. 177°)
-      const inMidFold = isBook && deg > 2 && deg < 177;
       if (inMidFold && !ctx.foldSnapshotActive) {
         ctx.foldSnapshotActive = true;
         ctx.onFoldNeedSnapshot && ctx.onFoldNeedSnapshot();
@@ -2248,16 +2253,56 @@
         ctx.foldSnapshotActive = false;
       }
 
-      // Drive progressive masked backdrop-filter perspective blur on folding wings (0.0px crystal sharp at rest!)
-      driveCssPerspectiveBlur(ctx.screenEls.cover, foldFactor * 0.85, t);
-      driveCssPerspectiveBlur(ctx.screenEls.flat, deg >= 177 ? 0 : foldFactor, t);
-      driveCssPerspectiveBlur(ctx.screenEls.foldLeft, foldFactor, t);
-      driveCssPerspectiveBlur(ctx.screenEls.foldRight, foldFactor * 0.92, t);
+      // ---- APPLE iPHONE DUO "FROSTED WINDOW / SOFTWARE PLANE" PHYSICS ----
+      // 1. Front Cover Display (peeling AWAY from software plane as deg goes 0° -> 78°):
+      //    Hinge edge (LEFT) stays sharp on the plane; outer RIGHT edge blurs & darkens outward!
+      const coverAngleRad = THREE.MathUtils.degToRad(Math.min(90, deg));
+      const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
+      const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.85) : 0;
+      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.35) * 0.86 : 0;
+      const coverBlackout = isBook ? smoothstepRange(deg, 22, 76) : 0;
+      const coverStretch = (isBook && deg > 1.5 && deg < 82)
+        ? 1 + (1 / Math.max(0.54, Math.cos(THREE.MathUtils.degToRad(Math.min(58, deg)))) - 1) * 0.44
+        : 1.0;
 
-      updateHingeOpticsMesh('cover', foldFactor, t, nowSec);
-      updateHingeOpticsMesh('flat', deg >= 177 ? 0 : foldFactor, t, nowSec);
-      updateHingeOpticsMesh('foldLeft', foldFactor, t, nowSec);
-      updateHingeOpticsMesh('foldRight', foldFactor, t, nowSec);
+      // 2. Inner Unfolded Displays (waking up ~46°->104°, converging onto software plane at 180°):
+      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO DARKENING!
+      //    - Left Wing (foldLeft): Hinge edge (RIGHT) is 100% SHARP on plane; outer LEFT edge
+      //      blurs & darkens proportional to sin(180° - deg), smoothly retracting to 0px at 180°!
+      const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
+      const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
+      const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
+      const leftBlur = inMidFold ? Math.pow(innerSin, 0.88) : 0;
+      const leftDark = inMidFold ? Math.pow(innerSin, 1.42) * 0.78 : 0;
+      const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 44, 102)) : 0;
+      const leftStretch = (inMidFold && alphaDeg > 1.5 && alphaDeg < 82)
+        ? 1 + (1 / Math.max(0.56, Math.cos(THREE.MathUtils.degToRad(Math.min(56, alphaDeg)))) - 1) * 0.42
+        : 1.0;
+
+      const activeMetric = deg < 90 ? coverBlur : leftBlur;
+      ctx.hingeOpticsFactor = activeMetric > 0.012 ? Number(activeMetric.toFixed(3)) : 0;
+      ctx.foldBlurPx = activeMetric > 0.012 ? Number((activeMetric * 7.0).toFixed(2)) : 0;
+      ctx.spatialBlurPx = activeMetric > 0.012 ? Number((activeMetric * 28.0).toFixed(2)) : 0;
+
+      driveFrostedWindow(ctx.screenEls.cover, {
+        blur: coverBlur, dark: coverDark, blackout: coverBlackout,
+        stretchX: coverStretch, originX: '0% 50%'
+      });
+      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0 });
+      driveFrostedWindow(ctx.screenEls.foldLeft, {
+        blur: leftBlur, dark: leftDark, blackout: innerBlackout,
+        stretchX: leftStretch, originX: '405px 50%'
+      });
+      // Plane-locked Right Half: NEVER blurs! Only wakes smoothly from black on hardware handoff!
+      driveFrostedWindow(ctx.screenEls.foldRight, {
+        blur: 0, dark: 0, blackout: innerBlackout
+      });
+
+      // Layer 3 subtle frosted-glass scattering overlay (ZERO on plane-locked foldRight & flat!)
+      updateHingeOpticsMesh('cover', coverBlur * (1 - coverBlackout * 0.85), t, nowSec);
+      updateHingeOpticsMesh('flat', 0, t, nowSec);
+      updateHingeOpticsMesh('foldLeft', leftBlur * (1 - innerBlackout * 0.85), t, nowSec);
+      updateHingeOpticsMesh('foldRight', 0, t, nowSec);
 
       if (ctx.shadowMesh && isBook) {
         const sw = 490 + 440 * t;
@@ -2273,20 +2318,20 @@
       const tiltBackDeg = ctx.currentClamAngleDeg - 90;
       ctx.clamTopPivot.rotation.x = -THREE.MathUtils.degToRad(tiltBackDeg);
 
-      // Progressive Perspective Blur engages smoothly during Clamshell opening motion & settles to 0 at rest!
+      // Bottom KeyDeck stays flat on desk (0 blur!). Top Lid free top edge softly converges on 106°!
       if (ctx.mode === 'duo-clamshell') {
         const motionDelta = Math.abs(ctx.targetClamAngleDeg - ctx.currentClamAngleDeg);
-        const clamFactor = motionDelta > 0.45 ? Math.min(1, motionDelta / 34) : 0;
-        ctx.hingeOpticsFactor = clamFactor > 0.014 ? Number(clamFactor.toFixed(3)) : 0;
-        ctx.foldBlurPx = clamFactor > 0.014 ? Number((clamFactor * 7.5).toFixed(2)) : 0;
-        ctx.spatialBlurPx = clamFactor > 0.014 ? Number((clamFactor * 22.0).toFixed(2)) : 0;
-        driveCssPerspectiveBlur(ctx.screenEls.clamTop, clamFactor, ctx.currentClamAngleDeg / 180);
-        driveCssPerspectiveBlur(ctx.screenEls.clamBottom, clamFactor * 0.85, ctx.currentClamAngleDeg / 180);
-        updateHingeOpticsMesh('clamTop', clamFactor, ctx.currentClamAngleDeg / 180, nowSec);
-        updateHingeOpticsMesh('clamBottom', clamFactor, ctx.currentClamAngleDeg / 180, nowSec);
+        const clamFactor = motionDelta > 0.45 ? Math.min(1, motionDelta / 38) : 0;
+        ctx.hingeOpticsFactor = clamFactor > 0.012 ? Number(clamFactor.toFixed(3)) : 0;
+        ctx.foldBlurPx = clamFactor > 0.012 ? Number((clamFactor * 6.0).toFixed(2)) : 0;
+        ctx.spatialBlurPx = clamFactor > 0.012 ? Number((clamFactor * 20.0).toFixed(2)) : 0;
+        driveFrostedWindow(ctx.screenEls.clamTop, { blur: clamFactor * 0.85, dark: clamFactor * 0.35, blackout: 0 });
+        driveFrostedWindow(ctx.screenEls.clamBottom, { blur: 0, dark: 0, blackout: 0 });
+        updateHingeOpticsMesh('clamTop', clamFactor * 0.8, ctx.currentClamAngleDeg / 180, nowSec);
+        updateHingeOpticsMesh('clamBottom', 0, ctx.currentClamAngleDeg / 180, nowSec);
       } else {
-        driveCssPerspectiveBlur(ctx.screenEls.clamTop, 0, 0.5);
-        driveCssPerspectiveBlur(ctx.screenEls.clamBottom, 0, 0.5);
+        driveFrostedWindow(ctx.screenEls.clamTop, { blur: 0, dark: 0, blackout: 0 });
+        driveFrostedWindow(ctx.screenEls.clamBottom, { blur: 0, dark: 0, blackout: 0 });
         updateHingeOpticsMesh('clamTop', 0, 0.5, nowSec);
         updateHingeOpticsMesh('clamBottom', 0, 0.5, nowSec);
       }
@@ -2400,10 +2445,10 @@
       const clamUnderDesk = isClam && ctx.camera && ctx.camera.position.y < -2;
 
       const want = {
-        cover: isBook && deg < 168,
+        cover: isBook && deg < 86,
         flat: isBook && deg >= 177,
-        foldLeft: inMidFold && deg >= 10,
-        foldRight: inMidFold && deg >= 6,
+        foldLeft: inMidFold && deg >= 14,
+        foldRight: inMidFold && deg >= 10,
         clamTop: isClam && !clamUnderDesk,
         clamBottom: isClam && !clamBottomBlocked,
         proPortrait: isPort,
@@ -4202,7 +4247,7 @@
     const elTourLabel = root.querySelector('[data-tour-label]');
     const elMicroHint = root.querySelector('[data-micro-hint]');
 
-    // Create the dedicated interactive CSS3D screen surfaces (with persistent OLED crease & progressive perspective blur!)
+    // Create the dedicated interactive CSS3D screen surfaces (with wide soft OLED crease & frosted-window optics!)
     function makeScreenSurface(cls, optsSurface) {
       const o = optsSurface || {};
       const el = document.createElement('div');
@@ -4216,7 +4261,8 @@
               '<i class="rds-fb-band rds-fb-b1"></i>' +
               '<i class="rds-fb-band rds-fb-b2"></i>' +
               '<i class="rds-fb-band rds-fb-b3"></i>' +
-              '<i class="rds-fb-sheen"></i>' +
+              '<i class="rds-fb-dark"></i>' +
+              '<i class="rds-fb-blackout"></i>' +
             '</div>'
           : '') +
         (o.creaseCls ? '<div class="rds-oled-crease ' + o.creaseCls + '" data-oled-crease aria-hidden="true"></div>' : '');
@@ -4224,12 +4270,12 @@
     }
 
     const screenEls = {
-      cover: makeScreenSurface('is-cover', { opticsCls: 'is-from-left' }),
-      flat: makeScreenSurface('is-flat', { opticsCls: 'is-from-center', creaseCls: 'is-vertical' }),
-      foldLeft: makeScreenSurface('is-fold-half is-fold-left', { clipInner: true, opticsCls: 'is-from-right' }),
-      foldRight: makeScreenSurface('is-fold-half is-fold-right', { clipInner: true, opticsCls: 'is-from-left' }),
-      clamTop: makeScreenSurface('is-clam-top', { opticsCls: 'is-from-bottom', creaseCls: 'is-horizontal-bottom' }),
-      clamBottom: makeScreenSurface('is-clam-bottom', { opticsCls: 'is-from-top', creaseCls: 'is-horizontal-top' }),
+      cover: makeScreenSurface('is-cover', { opticsCls: 'is-from-outer-right' }),
+      flat: makeScreenSurface('is-flat', { creaseCls: 'is-vertical' }),
+      foldLeft: makeScreenSurface('is-fold-half is-fold-left', { clipInner: true, opticsCls: 'is-from-outer-left', creaseCls: 'is-fold-bend-right' }),
+      foldRight: makeScreenSurface('is-fold-half is-fold-right', { clipInner: true, opticsCls: 'is-plane-locked', creaseCls: 'is-fold-bend-left' }),
+      clamTop: makeScreenSurface('is-clam-top', { opticsCls: 'is-from-outer-top', creaseCls: 'is-horizontal-bottom' }),
+      clamBottom: makeScreenSurface('is-clam-bottom', { creaseCls: 'is-horizontal-top' }),
       proPortrait: makeScreenSurface('is-pro-portrait'),
       proLandscape: makeScreenSurface('is-pro-landscape')
     };
