@@ -497,10 +497,86 @@
   );
 }
 
-/* Spatial Hinge Optical Veil is now rendered in High-DPI WebGL GLSL (Layer 3) —
-   NO CSS filter:blur / backdrop-filter on CSS3DObject (eliminates 240p Chromium layer artifacts!) */
+/* Distinctive Apple iPhone Duo Progressive Perspective / Positional Blur Layer!
+   Uses layered masked backdrop-filter bands INSIDE the screen DOM (never filter:blur on CSS3DObject root!)
+   so resting screens stay 100% razor-sharp while folding/unfolding produces an unmistakable silky blur wave
+   radiating outward from the flexing hinge spine! */
 .rds-fold-optics {
   display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 82;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  --fold-p: 0;
+  --fold-wave: 28%;
+  --fold-dir: 90deg;
+}
+.rds-fold-optics.is-active {
+  display: block;
+}
+.rds-fold-optics.is-from-left { --fold-dir: 90deg; }
+.rds-fold-optics.is-from-right { --fold-dir: 270deg; }
+.rds-fold-optics.is-from-bottom { --fold-dir: 0deg; }
+.rds-fold-optics.is-from-top { --fold-dir: 180deg; }
+
+.rds-fb-band,
+.rds-fb-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: block;
+}
+
+/* Band 1: Broad soft perspective atmospheric blur across the angling wing */
+.rds-fb-b1 {
+  backdrop-filter: blur(calc(var(--fold-p, 0) * 6px)) saturate(122%);
+  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 6px)) saturate(122%);
+  mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 55%, rgba(0, 0, 0, 0.14) 88%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.72) 55%, rgba(0, 0, 0, 0.14) 88%, rgba(0, 0, 0, 0) 100%);
+}
+
+/* Band 2: Mid-zone progressive positional blur ramping smoothly toward the hinge */
+.rds-fb-b2 {
+  backdrop-filter: blur(calc(var(--fold-p, 0) * 14px)) saturate(138%);
+  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 14px)) saturate(138%);
+  mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.85) 28%, rgba(0, 0, 0, 0.22) 56%, rgba(0, 0, 0, 0) 74%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.85) 28%, rgba(0, 0, 0, 0.22) 56%, rgba(0, 0, 0, 0) 74%);
+}
+
+/* Band 3: Deep Liquid-Glass positional frost right along the flexing spine */
+.rds-fb-b3 {
+  backdrop-filter: blur(calc(var(--fold-p, 0) * 26px)) saturate(155%) brightness(1.06);
+  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 26px)) saturate(155%) brightness(1.06);
+  mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.78) 18%, rgba(0, 0, 0, 0.18) 36%, rgba(0, 0, 0, 0) 48%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.78) 18%, rgba(0, 0, 0, 0.18) 36%, rgba(0, 0, 0, 0) 48%);
+}
+
+/* Center-outward symmetric positional blur for full unfolded canvas during transition */
+.rds-fold-optics.is-from-center .rds-fb-b1 {
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.9) 38%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.9) 62%, rgba(0, 0, 0, 0.1) 100%);
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.9) 38%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.9) 62%, rgba(0, 0, 0, 0.1) 100%);
+}
+.rds-fold-optics.is-from-center .rds-fb-b2 {
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0.86) 40%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.86) 60%, rgba(0, 0, 0, 0) 86%);
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0.86) 40%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.86) 60%, rgba(0, 0, 0, 0) 86%);
+}
+.rds-fold-optics.is-from-center .rds-fb-b3 {
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.9) 45%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.9) 55%, rgba(0, 0, 0, 0) 72%);
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.9) 45%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0.9) 55%, rgba(0, 0, 0, 0) 72%);
+}
+
+/* Delicate sweeping light-refraction sheen coupled to hinge angle */
+.rds-fb-sheen {
+  opacity: calc(var(--fold-p, 0) * 0.85);
+  background: linear-gradient(
+    var(--fold-dir),
+    rgba(186, 206, 255, 0.16) 0%,
+    rgba(220, 232, 255, 0.11) var(--fold-wave),
+    rgba(130, 160, 235, 0.04) calc(var(--fold-wave) + 22%),
+    transparent 85%
+  );
 }
 
 /* Fallback 2D hardware frame (only shown if WebGL fails completely) */
@@ -2106,6 +2182,20 @@ button.rds-duo-widget-card:active {
   background: #7aa2f7;
   margin-left: 2px;
   animation: rds-blink 1.05s steps(1) infinite;
+}
+.rds-clam-code .rds-cursor {
+  width: 2px;
+  height: 11.5px;
+  vertical-align: -1.5px;
+  margin-left: 0.5px;
+  margin-right: 0.5px;
+  background: #89b4fa;
+  box-shadow: 0 0 6px rgba(137, 180, 250, 0.78);
+  animation: rds-caret-blink 1.05s infinite;
+}
+@keyframes rds-caret-blink {
+  0%, 64% { opacity: 1; }
+  65%, 100% { opacity: 0.08; }
 }
 
 .rds-term-quickbar {

@@ -118,34 +118,80 @@
     cellBars: '<svg width="15" height="10" viewBox="0 0 16 11" fill="currentColor" aria-hidden="true"><rect x="0.5" y="6.8" width="2.6" height="3.7" rx="0.9"/><rect x="4.5" y="4.9" width="2.6" height="5.6" rx="0.9"/><rect x="8.5" y="2.7" width="2.6" height="7.8" rx="0.9"/><rect x="12.5" y="0.6" width="2.6" height="9.9" rx="0.9"/></svg>',
     wifiBar: '<svg width="14" height="10" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M1.4 4.2a9.8 9.8 0 0 1 13.2 0"/><path d="M4.0 6.9a6.0 6.0 0 0 1 8.0 0"/><path d="M6.5 9.4a2.4 2.4 0 0 1 3.0 0"/><circle cx="8" cy="10.9" r="1.05" fill="currentColor" stroke="none"/></svg>',
     battery94: '<svg width="24" height="11" viewBox="0 0 26 12" fill="none" aria-hidden="true"><rect x="0.75" y="0.9" width="21.5" height="10.2" rx="2.9" stroke="currentColor" stroke-opacity="0.48" stroke-width="1.2"/><rect x="2.4" y="2.55" width="17.1" height="6.9" rx="1.5" fill="currentColor"/><path d="M23.5 4.2v3.6c.8-.3 1.3-.95 1.3-1.8s-.5-1.5-1.3-1.8z" fill="currentColor" fill-opacity="0.52"/></svg>',
-    macCursor: '<svg viewBox="0 0 20 24" width="20" height="24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.8 21.8 L13.4 20.5 L10.3 14.1 L16.5 14.1 Z" fill="#101218" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>',
-    mountains: '<svg viewBox="0 0 800 560" preserveAspectRatio="none"><defs><linearGradient id="rdsM1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3158" stop-opacity="0.55"/><stop offset="100%" stop-color="#0f1426" stop-opacity="0.92"/></linearGradient><linearGradient id="rdsM2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2444" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b0e1c" stop-opacity="0.96"/></linearGradient></defs><path d="M0 320 Q120 250 240 285 T510 235 T800 275 L800 560 L0 560 Z" fill="url(#rdsM1)"/><path d="M0 385 Q170 315 330 355 T640 310 T800 345 L800 560 L0 560 Z" fill="url(#rdsM2)"/><ellipse cx="220" cy="245" rx="220" ry="38" fill="rgba(255,190,145,0.14)"/><ellipse cx="590" cy="275" rx="260" ry="32" fill="rgba(145,168,255,0.12)"/></svg>',
-    duoWallpaper:
-      '<svg viewBox="0 0 412 600" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
-        '<defs>' +
-          '<linearGradient id="dwBase" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#070913"/><stop offset="44%" stop-color="#111428"/><stop offset="100%" stop-color="#191d3a"/></linearGradient>' +
-          '<radialGradient id="dwTopRight" cx="78%" cy="15%" r="62%"><stop offset="0%" stop-color="#525a92" stop-opacity="0.82"/><stop offset="48%" stop-color="#25294c" stop-opacity="0.68"/><stop offset="100%" stop-color="#080a16" stop-opacity="0"/></radialGradient>' +
-          '<linearGradient id="dwLobeTop" x1="0" y1="0" x2="1" y2="0.85"><stop offset="0%" stop-color="#14172d"/><stop offset="60%" stop-color="#2a2f57"/><stop offset="100%" stop-color="#0a0c19"/></linearGradient>' +
-          '<linearGradient id="dwMidFold" x1="0.1" y1="0.15" x2="0.95" y2="0.85"><stop offset="0%" stop-color="#070912"/><stop offset="34%" stop-color="#1b1f3d"/><stop offset="70%" stop-color="#3a4170"/><stop offset="100%" stop-color="#111429"/></linearGradient>' +
-          '<linearGradient id="dwLowWave" x1="0.15" y1="0.2" x2="0.88" y2="0.95"><stop offset="0%" stop-color="#080a15"/><stop offset="44%" stop-color="#1e2345"/><stop offset="76%" stop-color="#485086"/><stop offset="100%" stop-color="#191e3c"/></linearGradient>' +
-          '<linearGradient id="dwBottomLobe" x1="0" y1="0.1" x2="0.95" y2="0.9"><stop offset="0%" stop-color="#111428"/><stop offset="45%" stop-color="#353d6c"/><stop offset="85%" stop-color="#576098"/><stop offset="100%" stop-color="#24294c"/></linearGradient>' +
-          '<linearGradient id="dwRimBright" x1="0" y1="0" x2="1" y2="0.3"><stop offset="0%" stop-color="rgba(160,172,235,0.04)"/><stop offset="38%" stop-color="rgba(216,225,255,0.44)"/><stop offset="72%" stop-color="rgba(188,198,255,0.36)"/><stop offset="100%" stop-color="rgba(140,152,216,0.08)"/></linearGradient>' +
-          '<linearGradient id="dwRimSoft" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="rgba(182,194,252,0.08)"/><stop offset="50%" stop-color="rgba(210,220,255,0.34)"/><stop offset="100%" stop-color="rgba(125,136,204,0.05)"/></linearGradient>' +
-        '</defs>' +
-        '<rect width="412" height="600" fill="url(#dwBase)"/>' +
-        '<rect width="412" height="600" fill="url(#dwTopRight)"/>' +
-        '<path d="M-12 -10 L178 -10 C222 18 228 92 178 138 C126 184 48 186 -12 224 Z" fill="url(#dwLobeTop)" opacity="0.92"/>' +
-        '<path d="M168 -8 C218 24 226 94 176 140 C124 186 46 188 -12 224" fill="none" stroke="url(#dwRimSoft)" stroke-width="2.2"/>' +
-        '<path d="M424 148 C355 186 245 202 128 242 C48 269 10 294 -12 316 L-12 228 C64 190 156 176 232 132 C310 88 378 44 424 12 Z" fill="url(#dwMidFold)" opacity="0.94"/>' +
-        '<path d="M424 108 C354 168 238 194 116 236 C46 260 8 286 -12 310" fill="none" stroke="url(#dwRimBright)" stroke-width="1.8"/>' +
-        '<path d="M-14 294 C70 250 185 268 292 298 C354 316 392 318 426 278 L426 392 C348 424 248 446 146 492 C66 528 18 564 -14 612 Z" fill="url(#dwLowWave)"/>' +
-        '<path d="M-12 294 C72 252 188 270 294 298 C354 314 394 314 424 274" fill="none" stroke="url(#dwRimBright)" stroke-width="1.8"/>' +
-        '<path d="M-12 536 C46 446 146 404 252 372 C328 349 382 320 424 256 L424 612 L-12 612 Z" fill="url(#dwBase)" opacity="0.9"/>' +
-        '<path d="M-10 538 C48 448 148 406 254 374 C330 351 384 320 424 254" fill="none" stroke="url(#dwRimBright)" stroke-width="2"/>' +
-        '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318 L424 612 Z" fill="url(#dwBottomLobe)" opacity="0.92"/>' +
-        '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318" fill="none" stroke="url(#dwRimBright)" stroke-width="1.7"/>' +
-      '</svg>'
+    macCursor: '<svg viewBox="0 0 20 24" width="20" height="24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.8 21.8 L13.4 20.5 L10.3 14.1 L16.5 14.1 Z" fill="#101218" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>'
   };
+
+  let _svgUid = 0;
+
+  function renderMountainsSvg() {
+    const u = ++_svgUid;
+    return '<svg viewBox="0 0 800 560" preserveAspectRatio="none"><defs>' +
+      '<linearGradient id="rdsM1_' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3158" stop-opacity="0.55"/><stop offset="100%" stop-color="#0f1426" stop-opacity="0.92"/></linearGradient>' +
+      '<linearGradient id="rdsM2_' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2444" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b0e1c" stop-opacity="0.96"/></linearGradient>' +
+      '</defs>' +
+      '<path d="M0 320 Q120 250 240 285 T510 235 T800 275 L800 560 L0 560 Z" fill="url(#rdsM1_' + u + ')"/>' +
+      '<path d="M0 385 Q170 315 330 355 T640 310 T800 345 L800 560 L0 560 Z" fill="url(#rdsM2_' + u + ')"/>' +
+      '<ellipse cx="220" cy="245" rx="220" ry="38" fill="rgba(255,190,145,0.14)"/>' +
+      '<ellipse cx="590" cy="275" rx="260" ry="32" fill="rgba(145,168,255,0.12)"/></svg>';
+  }
+
+  /* Unique-ID Scoped Sculpted iOS 27 Indigo Wave Wallpaper (Cover/Pro + Wide 7.6" Unfolded)
+     Every instance receives unique gradient IDs so hidden CSS3D screens never break url(#id) paint servers! */
+  function renderDuoWallpaperSvg(isWide) {
+    const u = ++_svgUid;
+    if (isWide) {
+      return '<svg viewBox="0 0 808 588" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+        '<defs>' +
+          '<linearGradient id="dwb_' + u + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#060812"/><stop offset="42%" stop-color="#10142a"/><stop offset="100%" stop-color="#1a1f40"/></linearGradient>' +
+          '<radialGradient id="dwtr_' + u + '" cx="76%" cy="16%" r="58%"><stop offset="0%" stop-color="#5863a4" stop-opacity="0.86"/><stop offset="46%" stop-color="#272c54" stop-opacity="0.68"/><stop offset="100%" stop-color="#080a16" stop-opacity="0"/></radialGradient>' +
+          '<radialGradient id="dwtl_' + u + '" cx="22%" cy="84%" r="54%"><stop offset="0%" stop-color="#485392" stop-opacity="0.62"/><stop offset="52%" stop-color="#1d2244" stop-opacity="0.42"/><stop offset="100%" stop-color="#070913" stop-opacity="0"/></radialGradient>' +
+          '<linearGradient id="dwlt_' + u + '" x1="0" y1="0" x2="1" y2="0.82"><stop offset="0%" stop-color="#13172e"/><stop offset="56%" stop-color="#2e3564"/><stop offset="100%" stop-color="#0b0d1c"/></linearGradient>' +
+          '<linearGradient id="dwmf_' + u + '" x1="0.06" y1="0.18" x2="0.94" y2="0.82"><stop offset="0%" stop-color="#080a14"/><stop offset="32%" stop-color="#1d2246"/><stop offset="68%" stop-color="#424a82"/><stop offset="100%" stop-color="#12162e"/></linearGradient>' +
+          '<linearGradient id="dwlw_' + u + '" x1="0.12" y1="0.18" x2="0.90" y2="0.94"><stop offset="0%" stop-color="#090b17"/><stop offset="40%" stop-color="#222850"/><stop offset="74%" stop-color="#4f5996"/><stop offset="100%" stop-color="#1a2042"/></linearGradient>' +
+          '<linearGradient id="dwbl_' + u + '" x1="0" y1="0.1" x2="0.95" y2="0.9"><stop offset="0%" stop-color="#12162d"/><stop offset="44%" stop-color="#384178"/><stop offset="84%" stop-color="#5d68a8"/><stop offset="100%" stop-color="#242a52"/></linearGradient>' +
+          '<linearGradient id="dwrb_' + u + '" x1="0" y1="0" x2="1" y2="0.28"><stop offset="0%" stop-color="rgba(165,178,242,0.06)"/><stop offset="34%" stop-color="rgba(220,230,255,0.48)"/><stop offset="68%" stop-color="rgba(192,204,255,0.40)"/><stop offset="100%" stop-color="rgba(145,158,225,0.08)"/></linearGradient>' +
+          '<linearGradient id="dwrs_' + u + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="rgba(186,198,255,0.10)"/><stop offset="50%" stop-color="rgba(216,226,255,0.36)"/><stop offset="100%" stop-color="rgba(130,142,212,0.06)"/></linearGradient>' +
+        '</defs>' +
+        '<rect width="808" height="588" fill="url(#dwb_' + u + ')"/>' +
+        '<rect width="808" height="588" fill="url(#dwtr_' + u + ')"/>' +
+        '<rect width="808" height="588" fill="url(#dwtl_' + u + ')"/>' +
+        '<path d="M-20 -14 L320 -14 C394 26 402 108 322 158 C234 214 96 218 -20 264 Z" fill="url(#dwlt_' + u + ')" opacity="0.93"/>' +
+        '<path d="M308 -10 C388 30 398 110 318 160 C230 216 92 220 -20 264" fill="none" stroke="url(#dwrs_' + u + ')" stroke-width="2.4"/>' +
+        '<path d="M828 112 C692 162 492 184 266 232 C112 264 24 294 -20 322 L-20 232 C126 188 306 168 456 118 C606 68 738 22 828 -10 Z" fill="url(#dwmf_' + u + ')" opacity="0.94"/>' +
+        '<path d="M828 84 C692 146 482 178 250 226 C106 256 22 286 -20 314" fill="none" stroke="url(#dwrb_' + u + ')" stroke-width="2.0"/>' +
+        '<path d="M-20 302 C142 246 364 266 568 298 C686 318 756 318 828 268 L828 394 C676 430 486 456 286 504 C132 542 36 574 -20 612 Z" fill="url(#dwlw_' + u + ')"/>' +
+        '<path d="M-18 302 C144 248 368 268 570 298 C688 316 758 314 826 264" fill="none" stroke="url(#dwrb_' + u + ')" stroke-width="2.0"/>' +
+        '<path d="M-20 536 C96 442 292 396 498 362 C644 338 746 308 828 240 L828 604 L-20 604 Z" fill="url(#dwb_' + u + ')" opacity="0.88"/>' +
+        '<path d="M-18 538 C98 444 294 398 500 364 C646 340 748 308 828 238" fill="none" stroke="url(#dwrb_' + u + ')" stroke-width="2.1"/>' +
+        '<path d="M446 604 C382 540 424 470 562 414 C666 372 752 338 828 296 L828 604 Z" fill="url(#dwbl_' + u + ')" opacity="0.92"/>' +
+        '<path d="M446 604 C382 540 424 470 562 414 C666 372 752 338 828 296" fill="none" stroke="url(#dwrb_' + u + ')" stroke-width="1.9"/>' +
+      '</svg>';
+    }
+    return '<svg viewBox="0 0 412 600" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs>' +
+        '<linearGradient id="dwBase_' + u + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#070913"/><stop offset="44%" stop-color="#111428"/><stop offset="100%" stop-color="#191d3a"/></linearGradient>' +
+        '<radialGradient id="dwTopRight_' + u + '" cx="78%" cy="15%" r="62%"><stop offset="0%" stop-color="#525a92" stop-opacity="0.82"/><stop offset="48%" stop-color="#25294c" stop-opacity="0.68"/><stop offset="100%" stop-color="#080a16" stop-opacity="0"/></radialGradient>' +
+        '<linearGradient id="dwLobeTop_' + u + '" x1="0" y1="0" x2="1" y2="0.85"><stop offset="0%" stop-color="#14172d"/><stop offset="60%" stop-color="#2a2f57"/><stop offset="100%" stop-color="#0a0c19"/></linearGradient>' +
+        '<linearGradient id="dwMidFold_' + u + '" x1="0.1" y1="0.15" x2="0.95" y2="0.85"><stop offset="0%" stop-color="#070912"/><stop offset="34%" stop-color="#1b1f3d"/><stop offset="70%" stop-color="#3a4170"/><stop offset="100%" stop-color="#111429"/></linearGradient>' +
+        '<linearGradient id="dwLowWave_' + u + '" x1="0.15" y1="0.2" x2="0.88" y2="0.95"><stop offset="0%" stop-color="#080a15"/><stop offset="44%" stop-color="#1e2345"/><stop offset="76%" stop-color="#485086"/><stop offset="100%" stop-color="#191e3c"/></linearGradient>' +
+        '<linearGradient id="dwBottomLobe_' + u + '" x1="0" y1="0.1" x2="0.95" y2="0.9"><stop offset="0%" stop-color="#111428"/><stop offset="45%" stop-color="#353d6c"/><stop offset="85%" stop-color="#576098"/><stop offset="100%" stop-color="#24294c"/></linearGradient>' +
+        '<linearGradient id="dwRimBright_' + u + '" x1="0" y1="0" x2="1" y2="0.3"><stop offset="0%" stop-color="rgba(160,172,235,0.04)"/><stop offset="38%" stop-color="rgba(216,225,255,0.44)"/><stop offset="72%" stop-color="rgba(188,198,255,0.36)"/><stop offset="100%" stop-color="rgba(140,152,216,0.08)"/></linearGradient>' +
+        '<linearGradient id="dwRimSoft_' + u + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="rgba(182,194,252,0.08)"/><stop offset="50%" stop-color="rgba(210,220,255,0.34)"/><stop offset="100%" stop-color="rgba(125,136,204,0.05)"/></linearGradient>' +
+      '</defs>' +
+      '<rect width="412" height="600" fill="url(#dwBase_' + u + ')"/>' +
+      '<rect width="412" height="600" fill="url(#dwTopRight_' + u + ')"/>' +
+      '<path d="M-12 -10 L178 -10 C222 18 228 92 178 138 C126 184 48 186 -12 224 Z" fill="url(#dwLobeTop_' + u + ')" opacity="0.92"/>' +
+      '<path d="M168 -8 C218 24 226 94 176 140 C124 186 46 188 -12 224" fill="none" stroke="url(#dwRimSoft_' + u + ')" stroke-width="2.2"/>' +
+      '<path d="M424 148 C355 186 245 202 128 242 C48 269 10 294 -12 316 L-12 228 C64 190 156 176 232 132 C310 88 378 44 424 12 Z" fill="url(#dwMidFold_' + u + ')" opacity="0.94"/>' +
+      '<path d="M424 108 C354 168 238 194 116 236 C46 260 8 286 -12 310" fill="none" stroke="url(#dwRimBright_' + u + ')" stroke-width="1.8"/>' +
+      '<path d="M-14 294 C70 250 185 268 292 298 C354 316 392 318 426 278 L426 392 C348 424 248 446 146 492 C66 528 18 564 -14 612 Z" fill="url(#dwLowWave_' + u + ')"/>' +
+      '<path d="M-12 294 C72 252 188 270 294 298 C354 314 394 314 424 274" fill="none" stroke="url(#dwRimBright_' + u + ')" stroke-width="1.8"/>' +
+      '<path d="M-12 536 C46 446 146 404 252 372 C328 349 382 320 424 256 L424 612 L-12 612 Z" fill="url(#dwBase_' + u + ')" opacity="0.9"/>' +
+      '<path d="M-10 538 C48 448 148 406 254 374 C330 351 384 320 424 254" fill="none" stroke="url(#dwRimBright_' + u + ')" stroke-width="2"/>' +
+      '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318 L424 612 Z" fill="url(#dwBottomLobe_' + u + ')" opacity="0.92"/>' +
+      '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318" fill="none" stroke="url(#dwRimBright_' + u + ')" stroke-width="1.7"/>' +
+    '</svg>';
+  }
 
   function renderIosStatusIcons(opts) {
     const o = opts || {};
@@ -194,16 +240,22 @@
         '</g></svg>';
       case 'maps':
         return '<svg width="54" height="54" viewBox="0 0 56 56" style="border-radius:13px;overflow:hidden"><rect width="56" height="56" fill="#edf2eb"/><path d="M0 0 H56 V26 C42 28 32 16 24 0 Z" fill="#63d668"/><path d="M22 0 H33 V56 H22 Z" fill="#1e88ff"/><path d="M0 16 L56 44" stroke="#ffffff" stroke-width="9"/><path d="M0 40 L24 28 L56 44" stroke="#f7cb45" stroke-width="5.5" fill="none"/><circle cx="24" cy="34" r="11.5" fill="#1e88ff" stroke="#ffffff" stroke-width="2.6"/><path d="M24 27.5 L28.5 39 L24 36.2 L19.5 39 Z" fill="#ffffff"/></svg>';
-      case 'health':
-        return '<svg width="54" height="54" viewBox="0 0 56 56"><defs><linearGradient id="hG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff6688"/><stop offset="100%" stop-color="#ff2550"/></linearGradient></defs><path d="M36 28.5c-1.4-1.4-11.5-8.2-11.5-14.2 0-3.5 2.7-6.3 6.2-6.3 2.1 0 4.1 1.1 5.3 2.8 1.2-1.7 3.2-2.8 5.3-2.8 3.5 0 6.2 2.8 6.2 6.3 0 6-10.1 12.8-11.5 14.2z" fill="url(#hG)"/></svg>';
+      case 'health': {
+        const u = ++_svgUid;
+        return '<svg width="54" height="54" viewBox="0 0 56 56"><defs><linearGradient id="hG_' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff6688"/><stop offset="100%" stop-color="#ff2550"/></linearGradient></defs><path d="M36 28.5c-1.4-1.4-11.5-8.2-11.5-14.2 0-3.5 2.7-6.3 6.2-6.3 2.1 0 4.1 1.1 5.3 2.8 1.2-1.7 3.2-2.8 5.3-2.8 3.5 0 6.2 2.8 6.2 6.3 0 6-10.1 12.8-11.5 14.2z" fill="url(#hG_' + u + ')"/></svg>';
+      }
       case 'wallet':
         return '<svg width="40" height="40" viewBox="0 0 44 44"><rect x="5" y="9" width="34" height="26" rx="5.5" fill="#2c2e34" stroke="rgba(255,255,255,0.14)"/><rect x="7" y="11" width="30" height="8" rx="2.5" fill="#32ade6"/><rect x="7" y="14.5" width="30" height="8" rx="2.5" fill="#ffd60a"/><rect x="7" y="18" width="30" height="8" rx="2.5" fill="#ff453a"/><path d="M7 22 H16.5 C17.5 24.4 19.6 25.8 22 25.8 C24.4 25.8 26.5 24.4 27.5 22 H37 V31 C37 32.7 35.7 34 34 34 H10 C8.3 34 7 32.7 7 31 Z" fill="#e8d8c8"/></svg>';
-      case 'siri':
-        return '<svg width="42" height="42" viewBox="0 0 44 44"><defs><radialGradient id="siriB" cx="44%" cy="32%" r="62%"><stop offset="0%" stop-color="#3c4252"/><stop offset="38%" stop-color="#141822"/><stop offset="68%" stop-color="#8b95ab"/><stop offset="100%" stop-color="#dce2ee"/></radialGradient></defs><circle cx="22" cy="22" r="18.5" fill="url(#siriB)"/><path d="M5.5 21 C12 18.5 18 25.5 26 23 C31.5 21.3 35.5 18 39 20.5" fill="none" stroke="#8fd3ff" stroke-width="2.8" stroke-linecap="round"/></svg>';
+      case 'siri': {
+        const u = ++_svgUid;
+        return '<svg width="42" height="42" viewBox="0 0 44 44"><defs><radialGradient id="siriB_' + u + '" cx="44%" cy="32%" r="62%"><stop offset="0%" stop-color="#3c4252"/><stop offset="38%" stop-color="#141822"/><stop offset="68%" stop-color="#8b95ab"/><stop offset="100%" stop-color="#dce2ee"/></radialGradient></defs><circle cx="22" cy="22" r="18.5" fill="url(#siriB_' + u + ')"/><path d="M5.5 21 C12 18.5 18 25.5 26 23 C31.5 21.3 35.5 18 39 20.5" fill="none" stroke="#8fd3ff" stroke-width="2.8" stroke-linecap="round"/></svg>';
+      }
       case 'settings':
         return '<svg width="40" height="40" viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="15.5" stroke="#e5e7eb" stroke-width="3.2" stroke-dasharray="2.4 2.45"/><circle cx="22" cy="22" r="11.5" stroke="#d1d5db" stroke-width="2"/><circle cx="22" cy="22" r="4" fill="#6b7280" stroke="#e5e7eb" stroke-width="2"/></svg>';
-      case 'safari':
-        return '<svg width="40" height="40" viewBox="0 0 44 44"><defs><linearGradient id="safB" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38b6ff"/><stop offset="100%" stop-color="#0b66f5"/></linearGradient></defs><circle cx="22" cy="22" r="18.5" fill="url(#safB)"/><circle cx="22" cy="22" r="16" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.3" stroke-dasharray="1.1 2.25"/><polygon points="31.5,12.5 24.4,24.4 19.6,19.6" fill="#ff3b30"/><polygon points="12.5,31.5 19.6,19.6 24.4,24.4" fill="#ffffff"/></svg>';
+      case 'safari': {
+        const u = ++_svgUid;
+        return '<svg width="40" height="40" viewBox="0 0 44 44"><defs><linearGradient id="safB_' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38b6ff"/><stop offset="100%" stop-color="#0b66f5"/></linearGradient></defs><circle cx="22" cy="22" r="18.5" fill="url(#safB_' + u + ')"/><circle cx="22" cy="22" r="16" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.3" stroke-dasharray="1.1 2.25"/><polygon points="31.5,12.5 24.4,24.4 19.6,19.6" fill="#ff3b30"/><polygon points="12.5,31.5 19.6,19.6 24.4,24.4" fill="#ffffff"/></svg>';
+      }
       case 'messages':
         return '<svg width="30" height="30" viewBox="0 0 28 28" fill="#ffffff"><path d="M14 3.5C7.8 3.5 2.8 7.7 2.8 12.9c0 2.9 1.5 5.4 3.9 7.1-.3 1.5-1.1 3-2.1 4 2.1-.1 4.2-.8 5.6-1.8 1.2.3 2.5.5 3.8.5 6.2 0 11.2-4.2 11.2-9.8S20.2 3.5 14 3.5z"/></svg>';
       default:
@@ -804,13 +856,13 @@
           '    0.76 + 0.12 * sin(dist * 12.0 + 1.5),\n' +
           '    0.92 + 0.06 * sin(dist * 12.0 + 2.6)\n' +
           '  );\n' +
-          '  // Deep translucent frosted neutral-sapphire Liquid Glass optical veil\n' +
-          '  vec3 baseGlass = mix(vec3(0.06, 0.08, 0.13), vec3(0.15, 0.19, 0.28), spatial * 0.80 + caustic * 0.20);\n' +
-          '  vec3 sheen = prism * (wave * 0.28 + rimZone * 0.13 + caustic * spatial * 0.10);\n' +
+          '  // Subtle translucent specular glass refraction wave (lets real CSS progressive perspective blur shine through!)\n' +
+          '  vec3 baseGlass = mix(vec3(0.08, 0.12, 0.20), vec3(0.22, 0.28, 0.42), spatial * 0.72 + caustic * 0.28);\n' +
+          '  vec3 sheen = prism * (wave * 0.42 + rimZone * 0.22 + caustic * spatial * 0.14);\n' +
           '  vec3 col = baseGlass + sheen;\n' +
           '  // Interleaved Gradient Noise micro-dithering -> 0 banding, 0 240p artifacts!\n' +
           '  col += (ign(gl_FragCoord.xy) - 0.5) * (1.8 / 255.0);\n' +
-          '  float alpha = mask * uFactor * clamp(broadVeil * 0.62 + wave * 0.16 + rimZone * 0.11, 0.0, 0.80);\n' +
+          '  float alpha = mask * uFactor * clamp(broadVeil * 0.16 + wave * 0.22 + rimZone * 0.14, 0.0, 0.36);\n' +
           '  gl_FragColor = vec4(col, alpha);\n' +
           '}\n';
       };
@@ -962,7 +1014,8 @@
       return tex;
     }
 
-    /* Authentic Apple-Style Subtle Glossy Dark Rear Emblem on Matte Night Sky Ceramic Shield 2 */
+    /* Subtle Glossy-on-Matte Embossed Reflex Mascot Rear Emblem (matches site/assets/icon-512.png!)
+       Rendered like Apple's tone-on-tone polished obsidian glass inlay on matte Night Sky Ceramic Shield 2 */
     function createRearEmblemTexture(THREE) {
       const c = document.createElement('canvas');
       c.width = 512;
@@ -970,35 +1023,96 @@
       const g = c.getContext('2d');
       g.clearRect(0, 0, 512, 512);
 
-      // Subtle glossy obsidian-navy tone-on-tone emblem matching duo-design-end.jpg & pro-contrast.jpg!
+      // Organic softly-tilted cushion/pebble head silhouette matching Reflex mascot (icon-512.png)
+      const traceMascotHead = function (ctx2d) {
+        ctx2d.beginPath();
+        ctx2d.moveTo(-4, -92);
+        ctx2d.bezierCurveTo(64, -95, 102, -58, 108, 4);
+        ctx2d.bezierCurveTo(114, 62, 82, 97, 8, 104);
+        ctx2d.bezierCurveTo(-68, 111, -108, 72, -112, 8);
+        ctx2d.bezierCurveTo(-116, -54, -74, -89, -4, -92);
+        ctx2d.closePath();
+      };
+
+      const tracePillEye = function (ctx2d, cx, cy, w, h, angleRad) {
+        ctx2d.save();
+        ctx2d.translate(cx, cy);
+        ctx2d.rotate(angleRad);
+        const r = h / 2;
+        const hw = w / 2;
+        ctx2d.beginPath();
+        ctx2d.moveTo(-hw + r, -r);
+        ctx2d.lineTo(hw - r, -r);
+        ctx2d.arc(hw - r, 0, r, -Math.PI / 2, Math.PI / 2, false);
+        ctx2d.lineTo(-hw + r, r);
+        ctx2d.arc(-hw + r, 0, r, Math.PI / 2, Math.PI * 1.5, false);
+        ctx2d.closePath();
+        ctx2d.restore();
+      };
+
       g.save();
       g.translate(256, 256);
-      const grad = g.createLinearGradient(-76, -88, 76, 88);
-      grad.addColorStop(0, 'rgba(9, 15, 27, 0.54)');
-      grad.addColorStop(0.40, 'rgba(3, 7, 15, 0.72)');
-      grad.addColorStop(0.75, 'rgba(13, 22, 37, 0.44)');
-      grad.addColorStop(1, 'rgba(5, 9, 18, 0.68)');
 
+      // 1. Subtle recessed micro-shadow rim around mascot inlay
+      g.save();
+      g.translate(0, 2);
+      traceMascotHead(g);
+      g.fillStyle = 'rgba(2, 5, 11, 0.24)';
+      g.fill();
+      g.restore();
+
+      // 2. Tone-on-tone polished obsidian-navy glass body (glossy contrast on matte Ceramic Shield 2!)
+      const grad = g.createLinearGradient(-96, -96, 102, 108);
+      grad.addColorStop(0.0, 'rgba(34, 52, 84, 0.50)');
+      grad.addColorStop(0.28, 'rgba(13, 21, 36, 0.72)');
+      grad.addColorStop(0.62, 'rgba(6, 11, 22, 0.80)');
+      grad.addColorStop(0.86, 'rgba(18, 30, 50, 0.64)');
+      grad.addColorStop(1.0, 'rgba(8, 14, 26, 0.76)');
+
+      traceMascotHead(g);
       g.fillStyle = grad;
-      g.beginPath();
-      g.arc(0, 0, 78, 0, Math.PI * 2);
       g.fill();
 
-      // Subtle tone-on-tone glossy obsidian emblem (no pale rim!) matching duo-design-end.jpg
-      g.strokeStyle = 'rgba(20, 32, 52, 0.14)';
-      g.lineWidth = 1.5;
+      // 3. Delicate glossy top-left specular sheen sweep across curved emblem surface
+      g.save();
+      traceMascotHead(g);
+      g.clip();
+      const spec = g.createRadialGradient(-26, -54, 6, -16, -42, 128);
+      spec.addColorStop(0.0, 'rgba(128, 162, 218, 0.16)');
+      spec.addColorStop(0.45, 'rgba(80, 112, 168, 0.06)');
+      spec.addColorStop(1.0, 'rgba(80, 112, 168, 0.0)');
+      g.fillStyle = spec;
+      g.fillRect(-130, -130, 260, 260);
+      g.restore();
+
+      // 4. Directional physically-beveled hairline rim (subtle studio highlight top-left, shadow bottom-right)
+      const rimGrad = g.createLinearGradient(-100, -96, 100, 104);
+      rimGrad.addColorStop(0.0, 'rgba(118, 152, 210, 0.22)');
+      rimGrad.addColorStop(0.5, 'rgba(54, 78, 118, 0.10)');
+      rimGrad.addColorStop(1.0, 'rgba(4, 8, 16, 0.28)');
+      traceMascotHead(g);
+      g.strokeStyle = rimGrad;
+      g.lineWidth = 1.8;
       g.stroke();
 
-      // Tone-on-tone interior Reflex spark cut
-      g.fillStyle = 'rgba(21, 34, 54, 0.44)';
-      g.beginPath();
-      g.moveTo(0, -40);
-      g.quadraticCurveTo(8, -8, 40, 0);
-      g.quadraticCurveTo(8, 8, 0, 40);
-      g.quadraticCurveTo(-8, 8, -40, 0);
-      g.quadraticCurveTo(-8, -8, 0, -40);
-      g.closePath();
+      // 5. Cut out the two signature Reflex mascot horizontal pill eyes (matching icon-512.png look-right angle!)
+      g.save();
+      g.globalCompositeOperation = 'destination-out';
+      tracePillEye(g, 11, -13, 52, 19, -0.21);
+      g.fillStyle = '#000000';
       g.fill();
+      tracePillEye(g, 76, -27, 42, 17, -0.21);
+      g.fill();
+      g.restore();
+
+      // 6. Subtle tone-on-tone inner bevel around eye cutouts so they catch studio light cleanly
+      g.strokeStyle = 'rgba(104, 136, 192, 0.18)';
+      g.lineWidth = 1.4;
+      tracePillEye(g, 11, -13, 52, 19, -0.21);
+      g.stroke();
+      tracePillEye(g, 76, -27, 42, 17, -0.21);
+      g.stroke();
+
       g.restore();
 
       const tex = new THREE.CanvasTexture(c);
@@ -2062,15 +2176,28 @@
       u.uTime.value = nowSec || 0;
     }
 
-    function clearCssScreenBlur(screenEl) {
+    function driveCssPerspectiveBlur(screenEl, factor, angleNorm) {
       if (!screenEl) return;
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
       if (viewport && viewport.style.filter) viewport.style.filter = '';
       const optics = screenEl.querySelector('[data-fold-optics]');
-      if (optics) {
-        optics.style.opacity = '0';
-        optics.style.setProperty('--fold-spatial-blur', '0px');
+      if (!optics) return;
+      const active = factor > 0.014;
+      if (!active) {
+        if (optics.classList.contains('is-active')) {
+          optics.classList.remove('is-active');
+          optics.style.setProperty('--fold-p', '0');
+          optics.style.setProperty('--fold-wave', '25%');
+        }
+        return;
       }
+      if (!optics.classList.contains('is-active')) {
+        optics.classList.add('is-active');
+      }
+      const p = Math.max(0, Math.min(1, factor));
+      const wavePct = (14 + 48 * Math.sin((angleNorm || 0.5) * Math.PI)).toFixed(1) + '%';
+      optics.style.setProperty('--fold-p', p.toFixed(3));
+      optics.style.setProperty('--fold-wave', wavePct);
     }
 
     function updateBookRig(nowSec) {
@@ -2104,14 +2231,15 @@
       // Subtle dynamic yaw during mid-unfold so BOTH hinged leaves catch light and face viewer cleanly
       ctx.duoBookGroup.rotation.y = midSin * -0.26;
 
-      // Live hinge-coupled High-DPI WebGL GLSL Spatial Optical Veil (ZERO 240p CSS blur!)
+      // Live hinge-coupled Progressive Perspective / Positional Blur + GLSL Glass Refraction Wave!
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
-      const foldFactor = isBook ? midSin : 0;
-      ctx.hingeOpticsFactor = foldFactor > 0.008 ? Number(foldFactor.toFixed(3)) : 0;
-      ctx.foldBlurPx = foldFactor > 0.008 ? Number((foldFactor * 4.6).toFixed(2)) : 0;
-      ctx.spatialBlurPx = foldFactor > 0.008 ? Number((foldFactor * 11.5).toFixed(2)) : 0;
+      // Broad smooth bell curve peaking across 35°..145° so the Duo's signature positional blur is unmistakably visible!
+      const foldFactor = isBook ? Math.pow(midSin, 0.72) : 0;
+      ctx.hingeOpticsFactor = foldFactor > 0.014 ? Number(foldFactor.toFixed(3)) : 0;
+      ctx.foldBlurPx = foldFactor > 0.014 ? Number((foldFactor * 6.5).toFixed(2)) : 0;
+      ctx.spatialBlurPx = foldFactor > 0.014 ? Number((foldFactor * 24.0).toFixed(2)) : 0;
 
-      // Sync bent-half snapshot when actively mid-fold (2° .. 176°)
+      // Sync bent-half snapshot when actively mid-fold (2° .. 177°)
       const inMidFold = isBook && deg > 2 && deg < 177;
       if (inMidFold && !ctx.foldSnapshotActive) {
         ctx.foldSnapshotActive = true;
@@ -2120,11 +2248,11 @@
         ctx.foldSnapshotActive = false;
       }
 
-      // Guarantee zero CSS filter:blur on CSS3D layers
-      clearCssScreenBlur(ctx.screenEls.cover);
-      clearCssScreenBlur(ctx.screenEls.flat);
-      clearCssScreenBlur(ctx.screenEls.foldLeft);
-      clearCssScreenBlur(ctx.screenEls.foldRight);
+      // Drive progressive masked backdrop-filter perspective blur on folding wings (0.0px crystal sharp at rest!)
+      driveCssPerspectiveBlur(ctx.screenEls.cover, foldFactor * 0.85, t);
+      driveCssPerspectiveBlur(ctx.screenEls.flat, deg >= 177 ? 0 : foldFactor, t);
+      driveCssPerspectiveBlur(ctx.screenEls.foldLeft, foldFactor, t);
+      driveCssPerspectiveBlur(ctx.screenEls.foldRight, foldFactor * 0.92, t);
 
       updateHingeOpticsMesh('cover', foldFactor, t, nowSec);
       updateHingeOpticsMesh('flat', deg >= 177 ? 0 : foldFactor, t, nowSec);
@@ -2145,19 +2273,20 @@
       const tiltBackDeg = ctx.currentClamAngleDeg - 90;
       ctx.clamTopPivot.rotation.x = -THREE.MathUtils.degToRad(tiltBackDeg);
 
-      clearCssScreenBlur(ctx.screenEls.clamTop);
-      clearCssScreenBlur(ctx.screenEls.clamBottom);
-
-      // High-DPI GLSL Spatial Optical Veil smoothly engages during Clamshell opening motion & settles to 0 at rest!
+      // Progressive Perspective Blur engages smoothly during Clamshell opening motion & settles to 0 at rest!
       if (ctx.mode === 'duo-clamshell') {
         const motionDelta = Math.abs(ctx.targetClamAngleDeg - ctx.currentClamAngleDeg);
-        const clamFactor = motionDelta > 0.4 ? Math.min(1, motionDelta / 42) : 0;
-        ctx.hingeOpticsFactor = clamFactor > 0.008 ? Number(clamFactor.toFixed(3)) : 0;
-        ctx.foldBlurPx = clamFactor > 0.008 ? Number((clamFactor * 7.8).toFixed(2)) : 0;
-        ctx.spatialBlurPx = clamFactor > 0.008 ? Number((clamFactor * 14.5).toFixed(2)) : 0;
+        const clamFactor = motionDelta > 0.45 ? Math.min(1, motionDelta / 34) : 0;
+        ctx.hingeOpticsFactor = clamFactor > 0.014 ? Number(clamFactor.toFixed(3)) : 0;
+        ctx.foldBlurPx = clamFactor > 0.014 ? Number((clamFactor * 7.5).toFixed(2)) : 0;
+        ctx.spatialBlurPx = clamFactor > 0.014 ? Number((clamFactor * 22.0).toFixed(2)) : 0;
+        driveCssPerspectiveBlur(ctx.screenEls.clamTop, clamFactor, ctx.currentClamAngleDeg / 180);
+        driveCssPerspectiveBlur(ctx.screenEls.clamBottom, clamFactor * 0.85, ctx.currentClamAngleDeg / 180);
         updateHingeOpticsMesh('clamTop', clamFactor, ctx.currentClamAngleDeg / 180, nowSec);
         updateHingeOpticsMesh('clamBottom', clamFactor, ctx.currentClamAngleDeg / 180, nowSec);
       } else {
+        driveCssPerspectiveBlur(ctx.screenEls.clamTop, 0, 0.5);
+        driveCssPerspectiveBlur(ctx.screenEls.clamBottom, 0, 0.5);
         updateHingeOpticsMesh('clamTop', 0, 0.5, nowSec);
         updateHingeOpticsMesh('clamBottom', 0, 0.5, nowSec);
       }
@@ -3494,14 +3623,16 @@
           const ts = now || performance.now();
           const dt = Math.min(0.1, Math.max(0.004, (ts - lastTs) / 1000));
           lastTs = ts;
-          const k = 1 - Math.exp(-10.5 * dt);
+          // Silky ~750ms Apple hinge sweep so the 3D fold + progressive perspective blur is tactile & unmistakable!
+          const kFold = 1 - Math.exp(-4.4 * dt);
+          const kPro = 1 - Math.exp(-10.5 * dt);
 
           const bookDiff = ctx.targetHingeDeg - ctx.currentHingeDeg;
-          ctx.currentHingeDeg = Math.abs(bookDiff) > 0.25 ? ctx.currentHingeDeg + bookDiff * k : ctx.targetHingeDeg;
+          ctx.currentHingeDeg = Math.abs(bookDiff) > 0.25 ? ctx.currentHingeDeg + bookDiff * kFold : ctx.targetHingeDeg;
           const clamDiff = ctx.targetClamAngleDeg - ctx.currentClamAngleDeg;
-          ctx.currentClamAngleDeg = Math.abs(clamDiff) > 0.25 ? ctx.currentClamAngleDeg + clamDiff * k : ctx.targetClamAngleDeg;
+          ctx.currentClamAngleDeg = Math.abs(clamDiff) > 0.25 ? ctx.currentClamAngleDeg + clamDiff * kFold : ctx.targetClamAngleDeg;
           const proDiff = ctx.targetProRotZ - ctx.currentProRotZ;
-          ctx.currentProRotZ = Math.abs(proDiff) > 0.005 ? ctx.currentProRotZ + proDiff * k : ctx.targetProRotZ;
+          ctx.currentProRotZ = Math.abs(proDiff) > 0.005 ? ctx.currentProRotZ + proDiff * kPro : ctx.targetProRotZ;
 
           const nowSec = ts * 0.001;
           origBookUpdate(nowSec);
@@ -3518,7 +3649,7 @@
           }
 
           if (ctx.camTweening && ctx.camGoalPos && ctx.camGoalTarget) {
-            const camK = 1 - Math.exp(-10.0 * dt);
+            const camK = 1 - Math.exp(-6.2 * dt);
             ctx.camera.position.lerp(ctx.camGoalPos, camK);
             ctx.controls.target.lerp(ctx.camGoalTarget, camK);
             if (ctx.camera.position.distanceTo(ctx.camGoalPos) < 1.8 &&
@@ -4071,7 +4202,7 @@
     const elTourLabel = root.querySelector('[data-tour-label]');
     const elMicroHint = root.querySelector('[data-micro-hint]');
 
-    // Create the dedicated interactive CSS3D screen surfaces (with persistent OLED crease & fold optics!)
+    // Create the dedicated interactive CSS3D screen surfaces (with persistent OLED crease & progressive perspective blur!)
     function makeScreenSurface(cls, optsSurface) {
       const o = optsSurface || {};
       const el = document.createElement('div');
@@ -4080,7 +4211,14 @@
         (o.clipInner
           ? '<div class="rds-fold-clip-inner" data-fold-clip></div>'
           : '<div class="rds-screen-viewport" data-screen-content></div>') +
-        (o.opticsCls ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true"></div>' : '') +
+        (o.opticsCls
+          ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
+              '<i class="rds-fb-band rds-fb-b1"></i>' +
+              '<i class="rds-fb-band rds-fb-b2"></i>' +
+              '<i class="rds-fb-band rds-fb-b3"></i>' +
+              '<i class="rds-fb-sheen"></i>' +
+            '</div>'
+          : '') +
         (o.creaseCls ? '<div class="rds-oled-crease ' + o.creaseCls + '" data-oled-crease aria-hidden="true"></div>' : '');
       return el;
     }
@@ -4109,11 +4247,13 @@
     });
 
     function syncFoldHalfSnapshots() {
-      const html = state.appOpen ? renderReflexAppHtml('duo-unfolded') : renderHomeHtml('duo-unfolded');
+      const renderUnfolded = function () {
+        return state.appOpen ? renderReflexAppHtml('duo-unfolded') : renderHomeHtml('duo-unfolded');
+      };
       const leftClip = screenEls.foldLeft.querySelector('[data-fold-clip]');
       const rightClip = screenEls.foldRight.querySelector('[data-fold-clip]');
-      if (leftClip) leftClip.innerHTML = html;
-      if (rightClip) rightClip.innerHTML = html;
+      if (leftClip) leftClip.innerHTML = renderUnfolded();
+      if (rightClip) rightClip.innerHTML = renderUnfolded();
       // Also keep cover screen populated when scrubbing from unfolded toward 0°!
       const coverHost = screenEls.cover.querySelector('[data-screen-content]');
       if (coverHost && !coverHost.innerHTML) {
@@ -4357,7 +4497,7 @@
 
         return (
           '<div class="rds-duo-home' + (variant === 'duo-unfolded' ? ' is-unfolded-home' : '') + '">' +
-            '<div class="rds-duo-wallpaper" aria-hidden="true">' + IC.duoWallpaper + '</div>' +
+            '<div class="rds-duo-wallpaper" aria-hidden="true">' + renderDuoWallpaperSvg(variant === 'duo-unfolded') + '</div>' +
             '<div class="rds-duo-grid-zone">' +
               '<div class="rds-duo-widgets">' +
                 '<div class="rds-duo-widget-col">' +
@@ -4427,7 +4567,7 @@
 
       return (
         '<div class="rds-duo-home">' +
-          '<div class="rds-duo-wallpaper" aria-hidden="true">' + IC.duoWallpaper + '</div>' +
+          '<div class="rds-duo-wallpaper" aria-hidden="true">' + renderDuoWallpaperSvg(false) + '</div>' +
           '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
           '<div class="rds-home-main">' +
             '<div>' +
@@ -5144,7 +5284,7 @@
       return (
         '<div class="rds-remote-stage' + (state.touchMode ? ' is-touch-mode' : '') + '" data-remote-surface>' +
           '<div class="rds-mac-canvas rds-wallpaper-sequoia" data-mac-canvas style="transform:scale(' + zoomScale + ')">' +
-            '<div class="rds-wallpaper-mountains">' + IC.mountains + '</div>' +
+            '<div class="rds-wallpaper-mountains">' + renderMountainsSvg() + '</div>' +
             '<div class="rds-mac-menubar">' +
               '<div class="rds-mac-menu-left">' +
                 '<span style="display:inline-flex;align-items:center">' + IC.apple + '</span>' +
@@ -5252,7 +5392,7 @@
                 '<div data-cover-code style="transform:translateY(-' + state.clamScroll + 'px);transition:transform 80ms ease-out">' +
                   '<div><span class="rds-ln">1</span><span class="rds-kw">import</span> SwiftUI</div>' +
                   '<div><span class="rds-ln">2</span><span class="rds-kw">struct</span> <span class="rds-typ">ClamshellStage</span>: <span class="rds-typ">View</span> {</div>' +
-                  '<div><span class="rds-ln">3</span>  <span class="rds-kw">var</span> title = <span class="rds-str">"<span data-live-title>' + escapeHtml(state.editorTitle) + '</span>"</span>' + (state.clamFocus === 'editor' ? '<span class="rds-cursor"></span>' : '') + '</div>' +
+                  '<div><span class="rds-ln">3</span>  <span class="rds-kw">var</span> title = <span class="rds-str">"<span data-live-title>' + escapeHtml(state.editorTitle) + '</span>' + (state.clamFocus === 'editor' ? '<span class="rds-cursor"></span>' : '') + '"</span></div>' +
                   '<div><span class="rds-ln">4</span>  <span class="rds-kw">let</span> hingeDeg = <span class="rds-num">106</span></div>' +
                   '<div><span class="rds-ln">5</span>  <span class="rds-kw">let</span> creaseDeadZone = <span class="rds-num">14</span></div>' +
                   '<div><span class="rds-ln">6</span>  <span class="rds-kw">let</span> dragLockMs = <span class="rds-num">350</span></div>' +
