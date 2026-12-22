@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "reflex-wire",
+    "reflex-client",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = "0.28"
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+
+[profile.dev.package.gdp-wired-ir]
+opt-level = 3
+
+[profile.dev.package.gdp-wired-kernel]
+opt-level = 3
+
+[profile.dev.package.gdp-wired-solver]
+opt-level = 3
+
+[profile.dev.package.gdp-wired-discover]
+opt-level = 3
+
+[profile.dev.package.gdp-wired-workflows]
+opt-level = 3

@@ -11,6 +11,7 @@ vendored-openssl = ["dep:openssl"]
 [dependencies]
 openssl = { version = "0.10", optional = true, features = ["vendored"] }
 reflex-policies = { path = "../policies" }
+reflex-wire = { path = "../../core/reflex-wire", default-features = false }
 tokio = {version = "1", features = ["full"]}
 tokio-util = {version = "0.7", features = ["io"]}
 axum = {version = "0.8", features = ["ws","query"]}

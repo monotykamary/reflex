@@ -1,0 +1,16 @@
+[package]
+name = "reflex-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zero-server-dependency shared wire contracts and cross-platform DTOs for Reflex."
+
+[features]
+default = []
+uniffi = ["dep:uniffi"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uniffi = { workspace = true, optional = true }
