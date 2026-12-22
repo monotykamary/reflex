@@ -70,23 +70,37 @@ public struct TrackpadDeckView: View {
             .meniscusKeywell(radius: 16)
             .padding(.horizontal, 8)
 
-            // 3-part bottom dock: Left [⌨️ ⚙️ Agent] | Center Big Blue Circular Mic (44pt) | Right [↩ ⌘]
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    dockCircle("keyboard", action: onShowKeyboard)
-                    dockCircle("gearshape", action: onOpenSettings)
-                    Button(action: onOpenPeekAgent) {
-                        AgentBead(status: blockedAgentCount > 0 ? "blocked" : "working", size: 9)
-                            .frame(width: 32, height: 32)
+            // 3-part bottom dock: true ZStack centering keeps the 44pt Mic dead-center over the home indicator
+            ZStack {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        dockCircle("keyboard", action: onShowKeyboard)
+                        dockCircle("gearshape", action: onOpenSettings)
+                        Button(action: onOpenPeekAgent) {
+                            AgentBead(status: blockedAgentCount > 0 ? "blocked" : "working", size: 9)
+                                .frame(width: 32, height: 32)
+                        }
                     }
+                    .padding(.horizontal, 6)
+                    .frame(height: 42)
+                    .meniscusGlassCapsule()
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        dockCircle("return") {
+                            remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
+                        }
+                        dockCircle("command") {
+                            remote.triggerSpotlight()
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 42)
+                    .meniscusGlassCapsule()
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 42)
-                .meniscusGlassCapsule()
 
-                Spacer()
-
-                // Big 44pt Blue Circular Mic CTA
+                // Big 44pt Blue Circular Mic CTA — geometrically dead-center
                 Button {
                     if speech.isDictating {
                         let t = speech.commitDictation()
@@ -107,20 +121,6 @@ public struct TrackpadDeckView: View {
                 }
                 .buttonStyle(Pressable())
                 .accessibilityLabel("Dictate to Mac")
-
-                Spacer()
-
-                HStack(spacing: 4) {
-                    dockCircle("return") {
-                        remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
-                    }
-                    dockCircle("command") {
-                        remote.triggerSpotlight()
-                    }
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 42)
-                .meniscusGlassCapsule()
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
@@ -139,18 +139,36 @@ public struct TrackpadDeckView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
 
-            HStack {
-                HStack(spacing: 6) {
-                    dockCircle("keyboard", action: onShowKeyboard)
-                    dockCircle("terminal", action: onOpenPeekAgent)
-                    dockCircle("sparkles", action: onOpenSettings)
+            ZStack {
+                HStack {
+                    HStack(spacing: 6) {
+                        dockCircle("keyboard", action: onShowKeyboard)
+                        dockCircle("terminal", action: onOpenPeekAgent)
+                        dockCircle("sparkles", action: onOpenSettings)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 40)
+                    .meniscusGlassCapsule()
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Button("return") {
+                            remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
+                        }
+                        .font(Type.keyWordClamshell)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+
+                        dockCircle("command") { remote.triggerSpotlight() }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 40)
+                    .meniscusGlassCapsule()
                 }
-                .padding(.horizontal, 8)
-                .frame(height: 40)
-                .meniscusGlassCapsule()
 
-                Spacer()
-
+                // Geometrically dead-center circular Mic button over home indicator
                 Button {
                     if speech.isDictating {
                         let t = speech.commitDictation()
@@ -167,23 +185,6 @@ public struct TrackpadDeckView: View {
                         .shadow(color: Tone.keyPressedGlow.opacity(0.45), radius: 8)
                 }
                 .buttonStyle(Pressable())
-
-                Spacer()
-
-                HStack(spacing: 6) {
-                    Button("return") {
-                        remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
-                    }
-                    .font(Type.keyWordClamshell)
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
-
-                    dockCircle("command") { remote.triggerSpotlight() }
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 40)
-                .meniscusGlassCapsule()
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)

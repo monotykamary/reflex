@@ -1120,15 +1120,14 @@ fun NimvoTrackpadDeck(
             }
         }
 
-        // Cover Posture 3-Part Bottom Dock: [⌨️ ⚙️ Agent] | (Big Blue 44dp Mic) | [↩ ⌘]
+        // Cover Posture 3-Part Bottom Dock: Box centering keeps the 44dp Mic dead-center over the gesture bar
         if (showCoverScrollWheel) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier.fillMaxWidth().height(44.dp),
             ) {
                 Row(
                     modifier = Modifier
+                        .align(Alignment.CenterStart)
                         .height(40.dp)
                         .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
                         .padding(horizontal = 6.dp),
@@ -1142,9 +1141,10 @@ fun NimvoTrackpadDeck(
                     }
                 }
 
-                // Center Big Blue (or Orange Mac Mic) Circular Mic (44dp)
+                // Center Big Blue (or Orange Mac Mic) Circular Mic (44dp) — geometrically dead-center
                 Box(
                     modifier = Modifier
+                        .align(Alignment.Center)
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(if (micPassthroughLive) p.toneMicLive else p.keyPressedGlow)
@@ -1157,6 +1157,7 @@ fun NimvoTrackpadDeck(
 
                 Row(
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
                         .height(40.dp)
                         .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
                         .padding(horizontal = 8.dp),
