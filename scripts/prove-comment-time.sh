@@ -15,7 +15,7 @@ JS
 # executable target, so check its exact source as a standalone file.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-source_file=app/Sources/Reflex/CommentTime.swift
+source_file=app/Sources/ReflexShared/CommentTime.swift
 check_time() {
   frontend/node_modules/.bin/gdp-wired check "$work/CommentTime.swift" --entry CommentTime --from any --no-propose
 }
