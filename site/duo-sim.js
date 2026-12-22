@@ -1,6 +1,6 @@
 /* ==========================================================================
    Reflex Interactive 3D Three.js Free-Roam Full-App Simulator
-   iPhone Duo (5.4" Cover · 7.6" Unfolded · 90° 3D Clamshell) & iPhone 18 Pro
+   iPhone Duo (5.4" Cover · 7.6" Unfolded · 90° 3D Clamshell) & iPhone 18 Pro Max
    - Transparent floating Three.js WebGL + CSS3DRenderer hardware stage
    - Physical Grade-5 Night Sky Titanium articulated hinge & orbitable Clamshell
    - Faithful iOS matched-geometry spring open/close (stays on Cover!)
@@ -102,6 +102,7 @@
     volHi: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5.5a9.5 9.5 0 0 1 0 13"/></svg>',
     feed: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="4" width="16" height="16" rx="3"/><polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none"/></svg>',
     agents: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h4M7 13h10M7 16.5h6"/></svg>',
+    profiles: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.5-3.4 4.2-5 7-5s5.5 1.6 7 5"/></svg>',
     server: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>',
     more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     chevDown: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>',
@@ -207,18 +208,18 @@
   function statusRingSvg(cls) {
     return (
       '<svg class="' + cls + '" viewBox="0 0 44 44" fill="none" aria-hidden="true">' +
-        '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="rgba(255,255,255,0.18)" stroke-width="2.9" stroke-linecap="round"/>' +
+        '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="currentColor" stroke-opacity="0.18" stroke-width="2.9" stroke-linecap="round"/>' +
         '<path d="M 10.6 32.8 A 16 16 0 0 1 17.6 6.6" stroke="#32d74b" stroke-width="2.9" stroke-linecap="round"/>' +
         '<path d="M 26.4 6.6 A 16 16 0 0 1 33.4 32.8" stroke="#32d74b" stroke-width="2.9" stroke-linecap="round"/>' +
         '<path d="M 23.0 3.0 L 18.8 9.0 H 21.8 L 20.6 13.6 L 25.2 7.5 H 22.1 Z" fill="#32d74b"/>' +
-        '<path d="M 15.0 21.2 A 9.6 9.6 0 0 1 29.0 21.2" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>' +
-        '<path d="M 17.7 24.1 A 5.8 5.8 0 0 1 26.3 24.1" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>' +
-        '<circle cx="22.0" cy="27.2" r="1.6" fill="#ffffff"/>' +
-        '<circle cx="14.7" cy="36.2" r="1.55" fill="#ffffff"/>' +
-        '<circle cx="18.3" cy="37.7" r="1.55" fill="#ffffff"/>' +
-        '<circle cx="22.0" cy="38.2" r="1.55" fill="#ffffff"/>' +
-        '<circle cx="25.7" cy="37.7" r="1.55" fill="#ffffff"/>' +
-        '<circle cx="29.3" cy="36.2" r="1.55" fill="rgba(255,255,255,0.42)"/>' +
+        '<path d="M 15.0 21.2 A 9.6 9.6 0 0 1 29.0 21.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
+        '<path d="M 17.7 24.1 A 5.8 5.8 0 0 1 26.3 24.1" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
+        '<circle cx="22.0" cy="27.2" r="1.6" fill="currentColor"/>' +
+        '<circle cx="14.7" cy="36.2" r="1.55" fill="currentColor"/>' +
+        '<circle cx="18.3" cy="37.7" r="1.55" fill="currentColor"/>' +
+        '<circle cx="22.0" cy="38.2" r="1.55" fill="currentColor"/>' +
+        '<circle cx="25.7" cy="37.7" r="1.55" fill="currentColor"/>' +
+        '<circle cx="29.3" cy="36.2" r="1.55" fill="currentColor" fill-opacity="0.42"/>' +
       '</svg>'
     );
   }
@@ -856,10 +857,183 @@
       return mat;
     }
 
-    /* SHADER 3: 1:1 Glossy Obsidian 5.4" Outer Cover Display Glass (Ceramic Shield 2)
-       Visible on the right half of the unfolded iPhone Duo back — matches Apple's duo-highlights-cam.jpg!
-       Includes concentric SDF titanium rim + jet-black glossy Fresnel glass + upper-right vertical pill selfie camera! */
+    /* High-DPI Procedural Canvas Texture of our Sculpted iOS 27 Indigo Wave Wallpaper
+       Displayed inside the active OLED area of the 5.4" rear Cover Display (matching Apple's iPhone Duo promos!) */
+    function createCoverWallpaperTexture(THREE) {
+      const w = 824;
+      const h = 1200;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d');
+      g.scale(2, 2); // Draw in exact 412x600 coordinate space at 2x HiDPI!
+
+      // Base deep midnight-indigo vertical-diagonal gradient
+      const base = g.createLinearGradient(0, 0, 412, 600);
+      base.addColorStop(0.0, '#070913');
+      base.addColorStop(0.44, '#111428');
+      base.addColorStop(1.0, '#191d3a');
+      g.fillStyle = base;
+      g.fillRect(0, 0, 412, 600);
+
+      // Luminous top-right indigo-lavender glow (contrasts cleanly behind the upper-right vertical selfie pill!)
+      const topRight = g.createRadialGradient(322, 90, 12, 322, 90, 310);
+      topRight.addColorStop(0.0, 'rgba(94, 106, 172, 0.90)');
+      topRight.addColorStop(0.48, 'rgba(42, 48, 88, 0.72)');
+      topRight.addColorStop(1.0, 'rgba(8, 10, 22, 0)');
+      g.fillStyle = topRight;
+      g.fillRect(0, 0, 412, 600);
+
+      // Helper for bright specular silk-wave rim stroke
+      const rimBright = g.createLinearGradient(0, 0, 412, 180);
+      rimBright.addColorStop(0.0, 'rgba(165, 178, 240, 0.08)');
+      rimBright.addColorStop(0.38, 'rgba(224, 232, 255, 0.52)');
+      rimBright.addColorStop(0.72, 'rgba(196, 206, 255, 0.42)');
+      rimBright.addColorStop(1.0, 'rgba(148, 160, 224, 0.12)');
+
+      const rimSoft = g.createLinearGradient(0, 0, 412, 600);
+      rimSoft.addColorStop(0.0, 'rgba(186, 198, 255, 0.12)');
+      rimSoft.addColorStop(0.50, 'rgba(216, 226, 255, 0.40)');
+      rimSoft.addColorStop(1.0, 'rgba(128, 140, 210, 0.08)');
+
+      // Wave 1: Top-left sculpted silk lobe
+      const lobeTop = g.createLinearGradient(0, 0, 412, 510);
+      lobeTop.addColorStop(0.0, '#14172d');
+      lobeTop.addColorStop(0.60, '#2f3564');
+      lobeTop.addColorStop(1.0, '#0a0c19');
+      g.save();
+      g.globalAlpha = 0.92;
+      g.fillStyle = lobeTop;
+      g.beginPath();
+      g.moveTo(-12, -10);
+      g.lineTo(178, -10);
+      g.bezierCurveTo(222, 18, 228, 92, 178, 138);
+      g.bezierCurveTo(126, 184, 48, 186, -12, 224);
+      g.closePath();
+      g.fill();
+      g.restore();
+
+      g.strokeStyle = rimSoft;
+      g.lineWidth = 2.2;
+      g.beginPath();
+      g.moveTo(168, -8);
+      g.bezierCurveTo(218, 24, 226, 94, 176, 140);
+      g.bezierCurveTo(124, 186, 46, 188, -12, 224);
+      g.stroke();
+
+      // Wave 2: Sweeping diagonal mid-fold ribbon
+      const midFold = g.createLinearGradient(41, 90, 391, 510);
+      midFold.addColorStop(0.0, '#070912');
+      midFold.addColorStop(0.34, '#1e2348');
+      midFold.addColorStop(0.70, '#444d86');
+      midFold.addColorStop(1.0, '#12162e');
+      g.save();
+      g.globalAlpha = 0.94;
+      g.fillStyle = midFold;
+      g.beginPath();
+      g.moveTo(424, 148);
+      g.bezierCurveTo(355, 186, 245, 202, 128, 242);
+      g.bezierCurveTo(48, 269, 10, 294, -12, 316);
+      g.lineTo(-12, 228);
+      g.bezierCurveTo(64, 190, 156, 176, 232, 132);
+      g.bezierCurveTo(310, 88, 378, 44, 424, 12);
+      g.closePath();
+      g.fill();
+      g.restore();
+
+      g.strokeStyle = rimBright;
+      g.lineWidth = 1.9;
+      g.beginPath();
+      g.moveTo(424, 108);
+      g.bezierCurveTo(354, 168, 238, 194, 116, 236);
+      g.bezierCurveTo(46, 260, 8, 286, -12, 310);
+      g.stroke();
+
+      // Wave 3: Lower luminous wave fold
+      const lowWave = g.createLinearGradient(62, 120, 362, 570);
+      lowWave.addColorStop(0.0, '#080a15');
+      lowWave.addColorStop(0.42, '#222852');
+      lowWave.addColorStop(0.76, '#545ea0');
+      lowWave.addColorStop(1.0, '#1c2246');
+      g.fillStyle = lowWave;
+      g.beginPath();
+      g.moveTo(-14, 294);
+      g.bezierCurveTo(70, 250, 185, 268, 292, 298);
+      g.bezierCurveTo(354, 316, 392, 318, 426, 278);
+      g.lineTo(426, 392);
+      g.bezierCurveTo(348, 424, 248, 446, 146, 492);
+      g.bezierCurveTo(66, 528, 18, 564, -14, 612);
+      g.closePath();
+      g.fill();
+
+      g.strokeStyle = rimBright;
+      g.lineWidth = 1.9;
+      g.beginPath();
+      g.moveTo(-12, 294);
+      g.bezierCurveTo(72, 252, 188, 270, 294, 298);
+      g.bezierCurveTo(354, 314, 394, 314, 424, 274);
+      g.stroke();
+
+      // Wave 4: Deep foreground fold
+      g.save();
+      g.globalAlpha = 0.90;
+      g.fillStyle = base;
+      g.beginPath();
+      g.moveTo(-12, 536);
+      g.bezierCurveTo(46, 446, 146, 404, 252, 372);
+      g.bezierCurveTo(328, 349, 382, 320, 424, 256);
+      g.lineTo(424, 612);
+      g.lineTo(-12, 612);
+      g.closePath();
+      g.fill();
+      g.restore();
+
+      g.strokeStyle = rimBright;
+      g.lineWidth = 2.0;
+      g.beginPath();
+      g.moveTo(-10, 538);
+      g.bezierCurveTo(48, 448, 148, 406, 254, 374);
+      g.bezierCurveTo(330, 351, 384, 320, 424, 254);
+      g.stroke();
+
+      // Wave 5: Bottom-right bright silk lobe
+      const botLobe = g.createLinearGradient(0, 60, 391, 540);
+      botLobe.addColorStop(0.0, '#12162d');
+      botLobe.addColorStop(0.45, '#3b447a');
+      botLobe.addColorStop(0.85, '#646eb0');
+      botLobe.addColorStop(1.0, '#272e58');
+      g.save();
+      g.globalAlpha = 0.92;
+      g.fillStyle = botLobe;
+      g.beginPath();
+      g.moveTo(226, 612);
+      g.bezierCurveTo(188, 552, 212, 486, 286, 432);
+      g.bezierCurveTo(340, 392, 384, 358, 424, 318);
+      g.lineTo(424, 612);
+      g.closePath();
+      g.fill();
+      g.restore();
+
+      g.strokeStyle = rimBright;
+      g.lineWidth = 1.8;
+      g.beginPath();
+      g.moveTo(226, 612);
+      g.bezierCurveTo(188, 552, 212, 486, 286, 432);
+      g.bezierCurveTo(340, 392, 384, 358, 424, 318);
+      g.stroke();
+
+      const tex = new THREE.CanvasTexture(c);
+      if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* SHADER 3: 1:1 5.4" Outer Cover Display Glass (Ceramic Shield 2 + Illuminated Promo Wallpaper!)
+       Visible on the right half of the unfolded iPhone Duo back — matches Apple's iPhone Duo promos!
+       Includes concentric SDF titanium rim + pure jet-black OLED bezel + illuminated sculpted iOS 27
+       wallpaper + glossy Fresnel Ceramic Shield reflections + upper-right vertical pill selfie camera! */
     function createCoverGlassMaterial(THREE, cfg) {
+      const wpTex = cfg.wallpaperTex || null;
       const uniforms = {
         uOuterHalf: { value: new THREE.Vector2(cfg.outerW / 2, cfg.outerH / 2) },
         uOuterRRight: { value: new THREE.Vector2(cfg.outerR[1], cfg.outerR[2]) },
@@ -867,7 +1041,10 @@
         uInnerHalf: { value: new THREE.Vector2(cfg.innerW / 2, cfg.innerH / 2) },
         uInnerRRight: { value: new THREE.Vector2(cfg.innerR[1], cfg.innerR[2]) },
         uInnerRLeft: { value: new THREE.Vector2(cfg.innerR[0], cfg.innerR[3]) },
-        uRimT: { value: 2.0 }
+        uRimT: { value: 2.0 },
+        uWallpaper: { value: wpTex },
+        uHasWallpaper: { value: wpTex ? 1.0 : 0.0 },
+        uWallpaperLit: { value: cfg.initialLit ? 1.0 : 0.0 }
       };
 
       const mat = new THREE.MeshBasicMaterial({
@@ -878,7 +1055,7 @@
       });
       mat.userData.uniforms = uniforms;
       mat.userData.isCoverGlass = true;
-      mat.customProgramCacheKey = function () { return 'rds-cover-glass-v6'; };
+      mat.customProgramCacheKey = function () { return wpTex ? 'rds-cover-glass-v13-wp' : 'rds-cover-glass-v13-dark'; };
       mat.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader =
@@ -906,6 +1083,9 @@
           'uniform vec2 uInnerRRight;\n' +
           'uniform vec2 uInnerRLeft;\n' +
           'uniform float uRimT;\n' +
+          'uniform sampler2D uWallpaper;\n' +
+          'uniform float uHasWallpaper;\n' +
+          'uniform float uWallpaperLit;\n' +
           'varying vec2 vLocalPos;\n' +
           'varying vec3 vWorldPos;\n' +
           'varying vec3 vWNormal;\n' +
@@ -917,53 +1097,61 @@
           '  float dOuter = sdRoundedBox4(p, uOuterHalf, uOuterRRight, uOuterRLeft);\n' +
           '  float dInner = sdRoundedBox4(p, uInnerHalf, uInnerRRight, uInnerRLeft);\n' +
           '  float aa = max(fwidth(dOuter), 0.5);\n' +
+          '  float aaIn = max(fwidth(dInner), 0.45);\n' +
           '  float alpha = 1.0 - smoothstep(-aa * 0.35, aa * 0.65, dOuter);\n' +
           '  if (alpha < 0.004) discard;\n' +
           '  vec3 V = normalize(cameraPosition - vWorldPos);\n' +
           '  vec3 N = normalize(vWNormal);\n' +
           '  vec3 R = reflect(-V, N);\n' +
           '  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);\n' +
-          '  // Edge-to-edge ultra-glossy Ceramic Shield 2 obsidian OLED display\n' +
-          '  vec3 oledBase = vec3(0.008, 0.011, 0.018);\n' +
-          '  // Broad studio softbox Fresnel reflection sweeping across glossy dark glass\n' +
           '  vec2 uvNorm = p / uOuterHalf;\n' +
           '  float diagBand = exp(-pow((uvNorm.x * 0.68 - uvNorm.y * 0.56 - 0.12) * 3.1, 2.0));\n' +
           '  float secondarySheen = exp(-pow((uvNorm.x * 0.55 - uvNorm.y * 0.72 + 0.58) * 5.0, 2.0));\n' +
           '  vec3 studioRefl = evalAppleStudioEnv(R);\n' +
-          '  vec3 screenCol = oledBase + studioRefl * (0.045 + 0.22 * fresnel) + vec3(0.42, 0.50, 0.68) * (diagBand * 0.062 + secondarySheen * 0.025);\n' +
-          '  // Hairline bezel transition between active glossy OLED glass and pure-black bezel\n' +
-          '  float inBezel = smoothstep(-0.7, 0.7, dInner);\n' +
-          '  vec3 bezelCol = vec3(0.003, 0.004, 0.007) + studioRefl * (0.015 + 0.09 * fresnel);\n' +
+          '  // Active 5.4" OLED display content: illuminated sculpted iOS 27 wallpaper when unfolded/open!\n' +
+          '  vec3 oledOff = vec3(0.008, 0.011, 0.018);\n' +
+          '  vec3 oledContent = oledOff;\n' +
+          '  if (uHasWallpaper > 0.5 && uWallpaperLit > 0.01) {\n' +
+          '    vec2 wpUv = clamp((p / (uInnerHalf * 2.0)) + 0.5, 0.0, 1.0);\n' +
+          '    vec3 wpSample = texture2D(uWallpaper, wpUv).rgb * 1.12;\n' +
+          '    oledContent = mix(oledOff, wpSample, uWallpaperLit);\n' +
+          '  }\n' +
+          '  // Glossy Ceramic Shield 2 Fresnel glass reflection subtly layered over the active OLED display\n' +
+          '  float reflGain = mix(1.0, 0.42, uWallpaperLit * uHasWallpaper);\n' +
+          '  vec3 screenCol = oledContent + studioRefl * (0.032 + 0.18 * fresnel) * reflGain + vec3(0.42, 0.50, 0.68) * (diagBand * 0.052 + secondarySheen * 0.022) * reflGain;\n' +
+          '  // Crisp 1:1 pure jet-black OLED bezel framing the active cover display cleanly on all 4 edges!\n' +
+          '  float inBezel = smoothstep(-aaIn * 0.5, aaIn * 0.5, dInner);\n' +
+          '  vec3 bezelCol = vec3(0.002, 0.003, 0.005) + studioRefl * (0.012 + 0.08 * fresnel);\n' +
           '  vec3 glassCol = mix(screenCol, bezelCol, inBezel);\n' +
-          '  // Subtle hairline inner OLED boundary reflection\n' +
-          '  float oledSeam = exp(-pow(dInner / 0.7, 2.0));\n' +
-          '  glassCol += vec3(0.10, 0.13, 0.20) * oledSeam * 0.35;\n' +
-          '  // 1:1 Vertical Pill Selfie Camera Cutout in upper-right corner (recessed dark glossy optics!)\n' +
-          '  vec2 camCenter = vec2(uInnerHalf.x - 32.0, uInnerHalf.y - 40.0);\n' +
+          '  // Whisper-subtle inner OLED seam catchlight (never milky!)\n' +
+          '  float oledSeam = exp(-pow(dInner / 0.65, 2.0));\n' +
+          '  glassCol += vec3(0.08, 0.11, 0.16) * oledSeam * 0.08;\n' +
+          '  // 1:1 Vertical Pill Selfie Camera Cutout in upper-right corner (matches Apple iPhone Duo promos!)\n' +
+          '  vec2 camCenter = vec2(uInnerHalf.x - 28.0, uInnerHalf.y - 42.0);\n' +
           '  vec2 cp = p - camCenter;\n' +
-          '  float dPill = sdRoundedBox4(cp, vec2(9.2, 18.2), vec2(9.2), vec2(9.2));\n' +
-          '  float pillMask = 1.0 - smoothstep(-0.6, 0.6, dPill);\n' +
+          '  float dPill = sdRoundedBox4(cp, vec2(10.2, 20.5), vec2(10.2), vec2(10.2));\n' +
+          '  float pillMask = 1.0 - smoothstep(-0.55, 0.55, dPill);\n' +
           '  float pillRecess = smoothstep(-2.4, 0.0, dPill) * pillMask;\n' +
-          '  float pillRim = exp(-pow((dPill - 0.35) / 0.75, 2.0));\n' +
-          '  // Deep recessed sapphire selfie camera lens (subtle AR sheen + crisp dark pupil)\n' +
-          '  vec2 lp = cp - vec2(0.0, 6.8);\n' +
-          '  float dLens = length(lp) - 5.1;\n' +
+          '  float pillRim = exp(-pow((dPill - 0.35) / 0.70, 2.0));\n' +
+          '  // Deep recessed sapphire selfie camera lens (upper circle inside vertical pill)\n' +
+          '  vec2 lp = cp - vec2(0.0, 7.6);\n' +
+          '  float dLens = length(lp) - 5.2;\n' +
           '  float lensRing = exp(-pow((dLens + 0.35) / 0.65, 2.0));\n' +
           '  float lensGlassMask = 1.0 - smoothstep(-0.4, 0.4, dLens + 0.8);\n' +
           '  float lensPupil = 1.0 - smoothstep(-0.4, 0.5, length(lp) - 2.1);\n' +
           '  float lensAr = lensGlassMask * (1.0 - lensPupil) * smoothstep(-3.0, 4.0, lp.y - lp.x * 0.5);\n' +
           '  float lensGlint = exp(-pow(length(lp - vec2(-1.7, 1.8)) / 1.15, 2.0));\n' +
-          '  // Lower recessed IR/proximity dark glass optical dot (subdued dark sapphire-obsidian)\n' +
-          '  vec2 sp = cp - vec2(0.0, -7.6);\n' +
-          '  float dSens = length(sp) - 2.7;\n' +
+          '  // Lower tiny optical sensor / camera indicator dot inside vertical pill (matches Apple promo!)\n' +
+          '  vec2 sp = cp - vec2(0.0, -7.8);\n' +
+          '  float dSens = length(sp) - 2.2;\n' +
           '  float sensDot = 1.0 - smoothstep(-0.4, 0.45, dSens);\n' +
-          '  float sensGlint = exp(-pow(length(sp - vec2(-0.8, 0.9)) / 0.85, 2.0));\n' +
-          '  vec3 pillCol = vec3(0.001, 0.002, 0.004) + vec3(0.02, 0.03, 0.05) * pillRecess;\n' +
-          '  pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.72;\n' +
-          '  pillCol += vec3(0.16, 0.22, 0.34) * lensRing * 0.52;\n' +
-          '  pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.52;\n' +
-          '  pillCol += vec3(0.04, 0.14, 0.16) * sensDot * 0.65 + vec3(0.32, 0.48, 0.54) * sensGlint * 0.32;\n' +
-          '  glassCol = mix(glassCol, pillCol, pillMask) + vec3(0.10, 0.14, 0.22) * pillRim * 0.38;\n' +
+          '  float sensGlint = exp(-pow(length(sp - vec2(-0.5, 0.6)) / 0.90, 2.0));\n' +
+          '  vec3 pillCol = vec3(0.0005, 0.001, 0.002) + vec3(0.015, 0.022, 0.036) * pillRecess;\n' +
+          '  pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.68;\n' +
+          '  pillCol += vec3(0.14, 0.20, 0.32) * lensRing * 0.46;\n' +
+          '  pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.48;\n' +
+          '  pillCol += vec3(0.06, 0.28, 0.18) * sensDot * 0.72 + vec3(0.32, 0.72, 0.48) * sensGlint * 0.35;\n' +
+          '  glassCol = mix(glassCol, pillCol, pillMask) + vec3(0.06, 0.09, 0.14) * pillRim * 0.20;\n' +
           '  // Mirror-polished Grade-5 Titanium outer rim matching chassis frame\n' +
           '  float rimBand = smoothstep(-uRimT - 0.45, -uRimT + 0.45, dOuter);\n' +
           '  float eps = 0.25;\n' +
@@ -1678,7 +1866,7 @@
       const pr = cfg.pr || (isProWide ? 42 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
       const pd = isProWide ? 9.6 : 8.2;
       const pBev = isProWide ? 6.0 : 5.2;
-      const s = isProWide ? (pw / 308) : (pw / 276);
+      const s = isProWide ? (pw / 322) : (pw / 276);
 
       // Compute exact lens & sensor hole specs so ExtrudeGeometry mills REAL physical optical pits!
       let lensSpecs;
@@ -1687,16 +1875,17 @@
       let micSpec;
 
       if (isProWide) {
-        // 1:1 Apple iPhone 18 Pro (308 × 186): 3 bold large Pro lenses tightly hugging top/left/bottom edges,
-        // balanced with larger Flash / Mic / LiDAR on the right!
+        // 1:1 Apple iPhone 18 Pro Max (322 × 178 = 24.1% of 738 body height):
+        // Same real-world mm 48MP triple lenses on the wider 78.0mm Pro Max body -> cleaner breathing space
+        // and sleeker proportions than 6.3" Pro, balanced with Flash / Mic / LiDAR on the right!
         lensSpecs = [
-          { x: -101 * s, y: 43 * s, outerR: 40.5 * s, arTint: [0.18, 0.34, 0.78], tag: 'pro-uw' },
-          { x: -101 * s, y: -43 * s, outerR: 40.5 * s, arTint: [0.34, 0.22, 0.68], tag: 'pro-main' },
-          { x: -21 * s, y: 0, outerR: 40.5 * s, arTint: [0.10, 0.50, 0.56], tag: 'pro-tele' }
+          { x: -105 * s, y: 41 * s, outerR: 38.2 * s, arTint: [0.18, 0.34, 0.78], tag: 'pro-uw' },
+          { x: -105 * s, y: -41 * s, outerR: 38.2 * s, arTint: [0.34, 0.22, 0.68], tag: 'pro-main' },
+          { x: -29 * s, y: 0, outerR: 38.2 * s, arTint: [0.10, 0.50, 0.56], tag: 'pro-tele' }
         ];
-        flashSpec = { x: 106 * s, y: 50 * s, r: 15.2 * s };
-        micSpec = { x: 106 * s, y: 0, r: 3.0 * s, isPill: false };
-        lidarSpec = { x: 106 * s, y: -50 * s, r: 15.6 * s };
+        flashSpec = { x: 109 * s, y: 48 * s, r: 14.5 * s };
+        micSpec = { x: 109 * s, y: 0, r: 2.9 * s, isPill: false };
+        lidarSpec = { x: 109 * s, y: -48 * s, r: 15.0 * s };
       } else {
         // 1:1 Apple iPhone Duo (276 × 106 = 67% width × 17.6% height of 412×604 leaf!):
         // Matches real Apple product photo proportions (outerR 39.5 = 74.5% of pill height, sleek right flash + mic)
@@ -2090,12 +2279,12 @@
       }
 
       if (mode === 'pro-portrait') {
-        const d = fitDist(378, 738, 1.07);
+        const d = fitDist(396, 776, 1.07);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
       if (mode === 'pro-landscape') {
-        const d = fitDist(742, 384, 1.09);
+        const d = fitDist(780, 402, 1.09);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
@@ -2176,32 +2365,39 @@
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
       const portalScaleX = typeof o.portalScaleX === 'number' ? o.portalScaleX : 1.0;
 
-      // Pure-2D hinge-anchored horizontal contraction (ZERO nested 3D perspective() -> ZERO GPU tile-drop flicker!)
+      const optics = screenEl.querySelector('[data-fold-optics]');
+      const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
+      // Disable ALL inner backdrop-filter while 3D folding so macOS Chromium Metal NEVER evicts/flickers tiles!
+      screenEl.classList.toggle('is-folding', active || Math.abs(portalScaleX - 1.0) > 0.002);
+
+      // Pure-2D hinge-anchored horizontal contraction applied identically to sharp base UI + pre-blurred clones!
       // Keeps hinge edge 100% flush & full-height while pulling outer edge inward to reveal authentic OLED black space!
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
-      if (viewport) {
-        if (viewport.style.filter) viewport.style.filter = '';
+      const syncScale = function (node) {
+        if (!node) return;
+        if (node.style.filter) node.style.filter = '';
         if (Math.abs(portalScaleX - 1.0) > 0.002) {
-          viewport.style.transformOrigin = o.originX || '0% 50%';
-          viewport.style.transform = 'scaleX(' + portalScaleX.toFixed(4) + ')';
-        } else if (viewport.style.transform && !viewport.classList.contains('rds-fold-clip-inner')) {
-          viewport.style.transform = '';
-          viewport.style.transformOrigin = '';
-        } else if (viewport.classList.contains('rds-fold-clip-inner') && !screenEl.classList.contains('is-fold-right')) {
-          viewport.style.transform = '';
-          viewport.style.transformOrigin = '';
+          node.style.transformOrigin = o.originX || '0% 50%';
+          node.style.transform = 'scaleX(' + portalScaleX.toFixed(4) + ')';
+        } else if (node.style.transform && !node.classList.contains('rds-fold-clip-inner')) {
+          node.style.transform = '';
+          node.style.transformOrigin = '';
+        } else if (node.classList.contains('rds-fold-clip-inner') && !screenEl.classList.contains('is-fold-right')) {
+          node.style.transform = '';
+          node.style.transformOrigin = '';
         }
+      };
+      syncScale(viewport);
+      if (optics) {
+        optics.querySelectorAll('[data-fold-blur-host]').forEach(syncScale);
       }
 
-      const optics = screenEl.querySelector('[data-fold-optics]');
       if (!optics) return;
-      const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
       if (!active) {
         if (optics.classList.contains('is-active')) {
           optics.classList.remove('is-active');
           optics.style.setProperty('--fold-b1', '0');
           optics.style.setProperty('--fold-b2', '0');
-          optics.style.setProperty('--fold-b3', '0');
           optics.style.setProperty('--fold-dark', '0');
           optics.style.setProperty('--fold-blackout', '0');
         }
@@ -2210,14 +2406,11 @@
       if (!optics.classList.contains('is-active')) {
         optics.classList.add('is-active');
       }
-      // Progressive staggered opacity curve across the 3 GPU-cached fixed-radius blur layers:
-      // gentle angles only engage outer soft blur; deeper angles smoothly stack mid & deep outer blur!
-      const b1 = Math.min(1, blur * 1.15);
-      const b2 = Math.pow(blur, 1.35);
-      const b3 = Math.pow(blur, 1.85);
+      // Progressive opacity blend across the 2 static pre-blurred masked clones (ZERO backdrop-filter, ZERO flicker!):
+      const b1 = Math.min(1, blur * 1.18);
+      const b2 = Math.pow(blur, 1.42);
       optics.style.setProperty('--fold-b1', b1.toFixed(3));
       optics.style.setProperty('--fold-b2', b2.toFixed(3));
-      optics.style.setProperty('--fold-b3', b3.toFixed(3));
       optics.style.setProperty('--fold-dark', dark.toFixed(3));
       optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
     }
@@ -2254,9 +2447,9 @@
       });
 
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
-      const inMidFold = isBook && deg > 2 && deg < 177;
+      const inMidFold = isBook && deg > 2 && deg < 178.5;
 
-      // Sync bent-half snapshot when actively mid-fold (2° .. 177°)
+      // Sync bent-half snapshot when actively mid-fold (2° .. 178.5°)
       if (inMidFold && !ctx.foldSnapshotActive) {
         ctx.foldSnapshotActive = true;
         ctx.onFoldNeedSnapshot && ctx.onFoldNeedSnapshot();
@@ -2313,6 +2506,11 @@
       updateHingeOpticsMesh('foldLeft', leftBlur * (1 - innerBlackout * 0.85), t, nowSec);
       updateHingeOpticsMesh('foldRight', 0, t, nowSec);
 
+      // Illuminate rear 5.4" Cover Display with sculpted iOS 27 wallpaper when unfolded / tent-open (>82°)!
+      if (ctx.coverGlassMat && ctx.coverGlassMat.userData && ctx.coverGlassMat.userData.uniforms) {
+        ctx.coverGlassMat.userData.uniforms.uWallpaperLit.value = isBook ? smoothstepRange(deg, 82, 108) : 0.0;
+      }
+
       if (ctx.shadowMesh && isBook) {
         const sw = 490 + 440 * t;
         ctx.shadowMesh.scale.set(sw, 195, 1);
@@ -2364,8 +2562,8 @@
       }
 
       if (ctx.shadowMesh && (isPort || isLand)) {
-        ctx.shadowMesh.scale.set(isLand ? 740 : 390, 175, 1);
-        ctx.shadowMesh.position.set(0, isLand ? -198 : -384, -10);
+        ctx.shadowMesh.scale.set(isLand ? 780 : 408, 180, 1);
+        ctx.shadowMesh.position.set(0, isLand ? -206 : -402, -10);
         ctx.shadowMesh.rotation.set(-Math.PI / 2, 0, 0);
       }
     }
@@ -2398,44 +2596,139 @@
       return _tmpNorm.v.dot(_tmpToCam.v) > (typeof minDot === 'number' ? minDot : 0.005);
     }
 
-    /* Exact 3D Ray-vs-Top-Lid-Rectangle Occlusion Test for Clamshell Bottom KeyDeck.
-       Returns true ONLY when camera sits behind the Top Lid AND rays from camera to the
-       KeyDeck physically pass through the opaque Top Lid panel rectangle ([-308..308] × [-6..404]). */
-    function isClamBottomOccludedByTopLid() {
-      if (!ctx.clamTopPivot || !ctx.camera || !ctx.THREE) return false;
+    /* Exact 3D Ray-Plane Silhouette Occlusion of Clamshell Bottom KeyDeck by Top Lid!
+       Projects the 3D Top Lid slab (+ spine edge) from camera onto KeyDeck plane y = 19.55,
+       computes exact 2D convex hull clipped to KeyDeck rect [0..590] x [0..384], and returns:
+       { fullyBlocked: bool, clipPath: '' | 'polygon(evenodd, ...)' } -> 0.0px bleed from ANY 360° angle! */
+    function computeClamBottomLidOcclusion() {
+      if (!ctx.clamTopPivot || !ctx.camera || !ctx.THREE) return { fullyBlocked: false, clipPath: '' };
       const THREE = ctx.THREE;
-      if (!_tmpLidCam.v) {
-        _tmpLidCam.v = new THREE.Vector3();
-        _tmpLidPt.v = new THREE.Vector3();
-      }
+      const cam = ctx.camera.position;
+      const planeY = 19.55;
+      if (cam.y <= planeY + 1.5) return { fullyBlocked: false, clipPath: '' };
+
       ctx.clamTopPivot.updateWorldMatrix(true, false);
-      // Transform camera position into clamTopPivot's local frame (where top lid lies in z = 0, x in [-302..302], y in [0..396])
-      _tmpLidCam.v.copy(ctx.camera.position);
-      ctx.clamTopPivot.worldToLocal(_tmpLidCam.v);
+      const mat = ctx.clamTopPivot.matrixWorld;
 
-      // If camera is in front of (or coplanar with) the Top Lid screen plane, the lid CANNOT occlude the KeyDeck!
-      if (_tmpLidCam.v.z >= -4.0) return false;
-
-      // Test rays from camera to key sample points on the horizontal KeyDeck (center & rear-center)
-      const samples = [
-        [0, 19.5, 198],
-        [0, 19.5, 72]
+      // 8 corners of Top Lid titanium slab (slightly padded 1.5px to cover rounded bevel & spine lip!)
+      const localCorners = [
+        [-303.5, -2.0, -10.5], [303.5, -2.0, -10.5], [303.5, 397.5, -10.5], [-303.5, 397.5, -10.5],
+        [-303.5, -2.0,  10.5], [303.5, -2.0,  10.5], [303.5, 397.5,  10.5], [-303.5, 397.5,  10.5]
       ];
-      for (let i = 0; i < samples.length; i++) {
-        _tmpLidPt.v.set(samples[i][0], samples[i][1], samples[i][2]);
-        ctx.clamTopPivot.worldToLocal(_tmpLidPt.v);
-        const dz = _tmpLidPt.v.z - _tmpLidCam.v.z;
-        if (Math.abs(dz) < 1e-4) continue;
-        const t = (0 - _tmpLidCam.v.z) / dz;
-        if (t > 0.001 && t < 0.999) {
-          const hitX = _tmpLidCam.v.x + t * (_tmpLidPt.v.x - _tmpLidCam.v.x);
-          const hitY = _tmpLidCam.v.y + t * (_tmpLidPt.v.y - _tmpLidCam.v.y);
-          if (Math.abs(hitX) <= 308 && hitY >= -6 && hitY <= 404) {
-            return true;
-          }
+      const worldCorners = localCorners.map(function (c) {
+        return new THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(mat);
+      });
+      const edges = [
+        [0, 1], [1, 2], [2, 3], [3, 0],
+        [4, 5], [5, 6], [6, 7], [7, 4],
+        [0, 4], [1, 5], [2, 6], [3, 7]
+      ];
+
+      const minY = planeY + 0.05;
+      const maxY = cam.y - 2.0;
+      const proj = [];
+      const pushPoint = function (px, py, pz) {
+        const dy = py - cam.y;
+        if (Math.abs(dy) < 1e-4) return;
+        const t = (planeY - cam.y) / dy;
+        if (t <= 0) return;
+        const hitX = cam.x + t * (px - cam.x);
+        const hitZ = cam.z + t * (pz - cam.z);
+        // Convert world (hitX, hitZ) into screens.clamBottom CSS pixel coords (590 x 384 centered at x=0, z=197)
+        proj.push([hitX + 295, hitZ - 5]);
+      };
+
+      for (let i = 0; i < edges.length; i++) {
+        let a = worldCorners[edges[i][0]];
+        let b = worldCorners[edges[i][1]];
+        let ax = a.x, ay = a.y, az = a.z;
+        let bx = b.x, by = b.y, bz = b.z;
+        // Clip segment against [minY, maxY]
+        if (ay < minY && by < minY) continue;
+        if (ay > maxY && by > maxY) continue;
+        if (ay < minY) {
+          const f = (minY - ay) / (by - ay);
+          ax += f * (bx - ax); az += f * (bz - az); ay = minY;
+        } else if (by < minY) {
+          const f = (minY - by) / (ay - by);
+          bx += f * (ax - bx); bz += f * (az - bz); by = minY;
         }
+        if (ay > maxY && by > maxY) continue;
+        if (ay > maxY) {
+          const f = (maxY - ay) / (by - ay);
+          ax += f * (bx - ax); az += f * (bz - az); ay = maxY;
+        } else if (by > maxY) {
+          const f = (maxY - by) / (ay - by);
+          bx += f * (ax - bx); bz += f * (az - bz); by = maxY;
+        }
+        pushPoint(ax, ay, az);
+        pushPoint(bx, by, bz);
       }
-      return false;
+
+      if (proj.length < 3) return { fullyBlocked: false, clipPath: '' };
+
+      // 2D Convex Hull (Andrew's monotone chain)
+      proj.sort(function (p, q) { return p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1]; });
+      const cross = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); };
+      const lower = [];
+      for (let i = 0; i < proj.length; i++) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], proj[i]) <= 0) lower.pop();
+        lower.push(proj[i]);
+      }
+      const upper = [];
+      for (let i = proj.length - 1; i >= 0; i--) {
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], proj[i]) <= 0) upper.pop();
+        upper.push(proj[i]);
+      }
+      lower.pop();
+      upper.pop();
+      let poly = lower.concat(upper);
+      if (poly.length < 3) return { fullyBlocked: false, clipPath: '' };
+
+      // Sutherland-Hodgman clip against KeyDeck CSS rect [0..590] x [0..384]
+      const clipEdge = function (pts, insideFn, intersectFn) {
+        if (!pts.length) return [];
+        const out = [];
+        let s = pts[pts.length - 1];
+        let sIn = insideFn(s);
+        for (let i = 0; i < pts.length; i++) {
+          const e = pts[i];
+          const eIn = insideFn(e);
+          if (eIn) {
+            if (!sIn) out.push(intersectFn(s, e));
+            out.push(e);
+          } else if (sIn) {
+            out.push(intersectFn(s, e));
+          }
+          s = e;
+          sIn = eIn;
+        }
+        return out;
+      };
+      const W = 590, H = 384;
+      poly = clipEdge(poly, function (p) { return p[0] >= 0; }, function (a, b) { const t = (0 - a[0]) / (b[0] - a[0]); return [0, a[1] + t * (b[1] - a[1])]; });
+      poly = clipEdge(poly, function (p) { return p[0] <= W; }, function (a, b) { const t = (W - a[0]) / (b[0] - a[0]); return [W, a[1] + t * (b[1] - a[1])]; });
+      poly = clipEdge(poly, function (p) { return p[1] >= 0; }, function (a, b) { const t = (0 - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), 0]; });
+      poly = clipEdge(poly, function (p) { return p[1] <= H; }, function (a, b) { const t = (H - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), H]; });
+
+      if (poly.length < 3) return { fullyBlocked: false, clipPath: '' };
+
+      let area2 = 0;
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i];
+        const q = poly[(i + 1) % poly.length];
+        area2 += p[0] * q[1] - q[0] * p[1];
+      }
+      const area = Math.abs(area2) * 0.5;
+      if (area < 4.0) return { fullyBlocked: false, clipPath: '' };
+      if (area >= W * H * 0.985) return { fullyBlocked: true, clipPath: '' };
+
+      const holePts = poly.map(function (p) { return p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px'; });
+      holePts.push(holePts[0]);
+      return {
+        fullyBlocked: false,
+        clipPath: 'polygon(evenodd, 0px 0px, ' + W + 'px 0px, ' + W + 'px ' + H + 'px, 0px ' + H + 'px, 0px 0px, ' + holePts.join(', ') + ')'
+      };
     }
 
     function updateCssVisibilityAndCrease() {
@@ -2445,18 +2738,23 @@
       const isPort = ctx.mode === 'pro-portrait';
       const isLand = ctx.mode === 'pro-landscape';
       const deg = ctx.currentHingeDeg;
-      const inMidFold = isBook && deg > 2 && deg < 177;
+      const inMidFold = isBook && deg > 2 && deg < 178.5;
 
       // Exact geometric per-leaf occlusion for 90° Clamshell:
       // - Top screen: visible all the way to grazing side profile (dot > 0.005) & above desk plane
-      // - Bottom KeyDeck: visible whenever facing camera (cam.y > deck) AND not blocked by Top Lid ray test!
-      const clamBottomBlocked = isClam && isClamBottomOccludedByTopLid();
+      // - Bottom KeyDeck: exact 3D Top-Lid silhouette polygon clip so 0.0px EVER bleeds over the Top Lid!
+      const clamOcc = isClam ? computeClamBottomLidOcclusion() : { fullyBlocked: false, clipPath: '' };
+      const clamBottomBlocked = clamOcc.fullyBlocked;
       const clamUnderDesk = isClam && ctx.camera && ctx.camera.position.y < -2;
+      if (ctx.screenEls.clamBottom) {
+        ctx.screenEls.clamBottom.style.clipPath = clamOcc.clipPath;
+      }
 
       const want = {
         // Hide cover cleanly once powered off (~72°) so WebGL glossy rounded cover glass shows with zero edge bleed!
         cover: isBook && deg < 74,
-        flat: isBook && deg >= 177,
+        // Pre-composite flat 2° early (z = +0.50 behind foldLeft/Right z = +0.55) for ZERO 1-frame settle blink!
+        flat: isBook && deg >= 176.5,
         // Hide left inner wing while powered off / edge-on (< 56° or steep grazing) so it NEVER paints over titanium edge!
         foldLeft: inMidFold && deg >= 56,
         foldRight: inMidFold && deg >= 24,
@@ -2597,6 +2895,11 @@
       if (!ctx.ready) {
         updateFallbackLayout();
         return;
+      }
+
+      // Pre-populate all book surfaces & static pre-blurred clones BEFORE animation frame 0 (zero mid-fold hitch!)
+      if ((nextMode === 'duo-cover' || nextMode === 'duo-unfolded') && prevMode !== nextMode) {
+        ctx.onFoldNeedSnapshot && ctx.onFoldNeedSnapshot();
       }
 
       applyOrbitLimits();
@@ -3192,14 +3495,18 @@
         leftInnerBezel.position.set(-205.5, 0, DUO_HALF_T - 0.35);
         bookLeftMesh.add(leftInnerBezel);
 
-        // 1:1 GLOSSY JET-BLACK 5.4" OUTER COVER DISPLAY GLASS (with Upper-Right Vertical Pill Selfie Camera!)
-        // Exposed automatically when Unfolded 180° & orbited to the back — 1:1 with Apple's duo-highlights-cam.jpg!
+        // 1:1 5.4" OUTER COVER DISPLAY GLASS (Illuminated with sculpted iOS 27 wallpaper when unfolded/open!)
+        // Exact concentric bezels: outerW=412, innerW=394 (2px Ti rim + 7px pure jet-black OLED bezel!), outerR=40 -> innerR=31!
+        const coverWallpaperTex = createCoverWallpaperTexture(THREE);
         const coverGlassMat = createCoverGlassMaterial(THREE, {
           outerW: 412, outerH: 604,
           outerR: [4, 40, 40, 4],   // Local +X = outer-right corners (40), local -X = hinge-left (4)
-          innerW: 396, innerH: 588,
-          innerR: [6, 32, 32, 6]    // Exact concentric outer-right innerR = 40 - 8 = 32!
+          innerW: 394, innerH: 586,
+          innerR: [7, 31, 31, 7],   // Exact concentric outer-right innerR = 40 - 9 = 31, crisp 7px hinge corners!
+          wallpaperTex: coverWallpaperTex,
+          initialLit: false
         });
+        ctx.coverGlassMat = coverGlassMat;
         const leftCoverGlass = new THREE.Mesh(new THREE.PlaneGeometry(412, 604), coverGlassMat);
         leftCoverGlass.rotation.y = Math.PI;
         leftCoverGlass.position.set(-206, 0, -(DUO_HALF_T + 0.14));
@@ -3231,9 +3538,9 @@
         foldRightObj.position.set(202.5, 0, DUO_HALF_T + 0.55);
         cssBookGroup.add(foldRightObj);
 
-        // CSS3D Seamless Unfolded 7.6" Inner Screen (at resting 180°)
+        // CSS3D Seamless Unfolded 7.6" Inner Screen (at resting 180°; z=+0.50 behind fold halves +0.55 for 0-blink overlap!)
         const flatObj = new THREE.CSS3DObject(screens.flat);
-        flatObj.position.set(0, 0, DUO_HALF_T + 0.55);
+        flatObj.position.set(0, 0, DUO_HALF_T + 0.50);
         cssBookGroup.add(flatObj);
 
         // Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils for RIG A!
@@ -3493,17 +3800,17 @@
         ovClamTopPivot.add(ovOpticsClamTop);
 
         /* ------------------------------------------------------------------
-           RIG C: iPhone 18 Pro Grade-5 Titanium Slab (Portrait ↔ Landscape)
-           EXACT REAL-LIFE PROPORTION: 71.5 × 149.6 mm (H / W = 2.092!)
-           Chassis: 336 × 702 (H / W = 2.089), outerR=52, rimT=2.0, bezelT=5.5
-           -> innerW=321, innerH=687, innerR=44.5 (0.00px concentric drift!)
-           1:1 REAR: Full-width Pro 3-lens sculpted plateau (left) + Flash/LiDAR
-           (right) + recessed Ceramic Shield 2 inset panel across lower ~72%!
+           RIG C: iPhone 18 Pro Max 6.9" Grade-5 Titanium Slab (Portrait ↔ Landscape)
+           EXACT REAL-LIFE PROPORTION: 78.0 × 163.4 × 8.75 mm (H / W = 2.095!)
+           Chassis: 352 × 738 (H / W = 2.097), outerR=54, rimT=1.9, bezelT=4.6
+           -> ultra-slim 6.9" innerW=339, innerH=725, innerR=47.5 (0.00px drift!)
+           1:1 PRO MAX REAR: Proportionally sleeker 322×178 triple-48MP plateau (24.1% H)
+           + grander taller 318×496 frosted Ceramic Shield 2 lower inset panel (67.2% H)!
            ------------------------------------------------------------------ */
-        const PRO_W = 336;
-        const PRO_H = 702;
-        const PRO_THICK = 34;
-        const PRO_HALF_T = PRO_THICK / 2; // 17
+        const PRO_W = 352;
+        const PRO_H = 738;
+        const PRO_THICK = 33;
+        const PRO_HALF_T = PRO_THICK / 2; // 16.5
 
         const proGroup = new THREE.Group();
         scene.add(proGroup);
@@ -3512,7 +3819,7 @@
         const ovProGroup = new THREE.Group();
         overlayScene.add(ovProGroup);
 
-        const proFrameGeo = makeRoundedSlabGeo(THREE, PRO_W, PRO_H, PRO_THICK, 52, 1.8, null, 6);
+        const proFrameGeo = makeRoundedSlabGeo(THREE, PRO_W, PRO_H, PRO_THICK, 54, 1.8, null, 6);
         const proFrame = new THREE.Mesh(proFrameGeo, titaniumMat);
         proGroup.add(proFrame);
 
@@ -3521,22 +3828,22 @@
 
         // Pure Jet-Black OLED Bezel backing on front face
         const proBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, PRO_W - 4, PRO_H - 4, 1.0, 50, 0.2),
+          makeRoundedSlabGeo(THREE, PRO_W - 4, PRO_H - 4, 1.0, 52, 0.2),
           obsidianGlassMat
         );
         proBezel.position.z = PRO_HALF_T - 0.35;
         proGroup.add(proBezel);
 
-        // Full rear satin-anodized Grade-5 Titanium unibody backplate (matches pro-contrast.jpg!)
+        // Full rear satin-anodized Grade-5 Titanium unibody backplate
         const proBack = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, PRO_W - 8, PRO_H - 8, 1.0, 48, 0.2),
+          makeRoundedSlabGeo(THREE, PRO_W - 8, PRO_H - 8, 1.0, 50, 0.2),
           proUnibodyBackMat
         );
         proBack.position.z = -PRO_HALF_T + 0.35;
         proGroup.add(proBack);
 
-        // 1:1 iPhone 18 Pro Rectangular Frosted Ceramic Shield 2 Lower Inset Panel (pro-contrast.jpg!)
-        // Exact concentric corner radius: outerR 52 - 17px side margin = 35px!
+        // 1:1 iPhone 18 Pro Max Tall Frosted Ceramic Shield 2 Lower Inset Panel (318 × 496)
+        // Exact concentric corner radius: outerR 54 - 17px side margin = 37px!
         const proInsetGrooveMat = new THREE.MeshStandardMaterial({
           color: 0x09101c,
           metalness: 0.42,
@@ -3550,55 +3857,55 @@
           envMapIntensity: 1.15
         });
         const proInsetLip = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 305.6, 459.6, 0.45, 37.6, 0.18),
+          makeRoundedSlabGeo(THREE, 321.6, 499.6, 0.45, 38.6, 0.18),
           proInsetBevelLipMat
         );
-        proInsetLip.position.set(0, -106.0, -PRO_HALF_T + 0.14);
+        proInsetLip.position.set(0, -104.0, -PRO_HALF_T + 0.14);
         proGroup.add(proInsetLip);
 
         const proInsetSeam = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 304.2, 458.2, 0.6, 37.0, 0.18),
+          makeRoundedSlabGeo(THREE, 320.2, 498.2, 0.6, 38.0, 0.18),
           proInsetGrooveMat
         );
-        proInsetSeam.position.set(0, -106.0, -PRO_HALF_T + 0.04);
+        proInsetSeam.position.set(0, -104.0, -PRO_HALF_T + 0.04);
         proGroup.add(proInsetSeam);
 
         const proInsetGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 302.0, 456.0, 1.05, 36.0, 0.42, null, 6),
+          makeRoundedSlabGeo(THREE, 318.0, 496.0, 1.05, 37.0, 0.42, null, 6),
           proInsetGlassMat
         );
-        proInsetGlass.position.set(0, -106.0, -PRO_HALF_T - 0.12);
+        proInsetGlass.position.set(0, -104.0, -PRO_HALF_T - 0.12);
         proGroup.add(proInsetGlass);
 
         // Centered Glossy Dark Rear Emblem on Ceramic Shield 2 Inset Panel
-        const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(134, 134), rearEmblemMat);
+        const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), rearEmblemMat);
         proRearEmblem.rotation.y = Math.PI;
         proRearEmblem.position.set(0, -102, -PRO_HALF_T - 0.72);
         proGroup.add(proRearEmblem);
 
-        // 1:1 iPhone 18 Pro Full-Width Sculpted Camera Plateau (3 bold Pro lenses LEFT, Flash + Mic + LiDAR RIGHT!)
+        // 1:1 iPhone 18 Pro Max Full-Width Sculpted Camera Plateau (322 × 178 -> 24.1% of 738 height!)
         addCameraPlateau(THREE, proGroup, {
-          variant: 'pro-wide', x: 0, y: 244, zBack: -PRO_HALF_T - 0.12, pw: 308, ph: 186, pr: 42
+          variant: 'pro-wide', x: 0, y: 263, zBack: -PRO_HALF_T - 0.12, pw: 322, ph: 178, pr: 42
         }, detailMats);
 
         // Left edge: Action Button + Volume Up + Volume Down
         addSideButtons(THREE, proGroup, -(PRO_W / 2) - 0.6, hingeMat, [
-          { y: 168, h: 28, depth: 9.2 },
-          { y: 102, h: 52, depth: 9.2 },
-          { y: 34, h: 52, depth: 9.2 }
+          { y: 178, h: 28, depth: 9.0 },
+          { y: 110, h: 54, depth: 9.0 },
+          { y: 40, h: 54, depth: 9.0 }
         ]);
 
         // Right edge: Side Power Button + Recessed Camera Control Capacitive Button
-        const proPower = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 76, 9.2, 2, 1.5), hingeMat);
-        proPower.position.set((PRO_W / 2) + 0.6, 84, 0);
+        const proPower = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 78, 9.0, 2, 1.5), hingeMat);
+        proPower.position.set((PRO_W / 2) + 0.6, 88, 0);
         proGroup.add(proPower);
 
-        const proCamCtrl = new THREE.Mesh(new THREE.RoundedBoxGeometry(2.0, 56, 8.2, 2, 1.2), detailMats.portCollar);
-        proCamCtrl.position.set((PRO_W / 2) - 0.2, -126, 0);
+        const proCamCtrl = new THREE.Mesh(new THREE.RoundedBoxGeometry(2.0, 58, 8.0, 2, 1.2), detailMats.portCollar);
+        proCamCtrl.position.set((PRO_W / 2) - 0.2, -136, 0);
         proGroup.add(proCamCtrl);
 
         // Dielectric antenna bands on mirror-polished titanium rails
-        [-274, 274].forEach(function (ay) {
+        [-288, 288].forEach(function (ay) {
           [-(PRO_W / 2) + 0.8, (PRO_W / 2) - 0.8].forEach(function (ax) {
             const band = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, PRO_THICK - 4), antennaMat);
             band.position.set(ax, ay, 0);
@@ -3620,13 +3927,13 @@
         proLandObj.rotation.z = Math.PI / 2;
         cssProGroup.add(proLandObj);
 
-        // Layer 3 Per-Pixel GLSL SDF Concentric Bezel for iPhone 18 Pro (exact 336×702 -> 321×687, R 52 -> 44.5!)
+        // Layer 3 Per-Pixel GLSL SDF Ultra-Slim 6.9" Concentric Bezel (352×738 -> 339×725, R 54 -> 47.5!)
         const ovBezelPro = new THREE.Mesh(
           new THREE.PlaneGeometry(PRO_W, PRO_H),
           createSdfBezelMaterial(THREE, {
-            outerW: PRO_W, outerH: PRO_H, outerR: [52, 52, 52, 52],
-            innerW: 321, innerH: 687, innerR: [44.5, 44.5, 44.5, 44.5],
-            rimT: 2.0, hingeSide: 0.0
+            outerW: PRO_W, outerH: PRO_H, outerR: [54, 54, 54, 54],
+            innerW: 339, innerH: 725, innerR: [47.5, 47.5, 47.5, 47.5],
+            rimT: 1.9, hingeSide: 0.0
           })
         );
         ovBezelPro.position.set(0, 0, PRO_HALF_T + 0.85);
@@ -4245,7 +4552,8 @@
 
       // Transient feedback
       toast: '',
-      toastTimer: null
+      toastTimer: null,
+      renderRev: 0
     };
 
     const DISPLAY_PRESETS = [
@@ -4268,13 +4576,13 @@
     root.className = 'rds-root';
     root.tabIndex = 0;
     root.setAttribute('role', 'region');
-    root.setAttribute('aria-label', 'Interactive 3D Reflex iPhone Duo and iPhone 18 Pro simulator');
+    root.setAttribute('aria-label', 'Interactive 3D Reflex iPhone Duo and iPhone 18 Pro Max simulator');
 
     root.innerHTML =
       '<div class="rds-topbar">' +
         '<div class="rds-segmented" role="tablist" aria-label="Device model">' +
           '<button type="button" class="rds-seg-btn" data-device="duo" role="tab">' + IC.duo + '<span>iPhone Duo</span><span class="rds-seg-badge">3D</span></button>' +
-          '<button type="button" class="rds-seg-btn" data-device="pro" role="tab">' + IC.pro + '<span>iPhone 18 Pro</span></button>' +
+          '<button type="button" class="rds-seg-btn" data-device="pro" role="tab">' + IC.pro + '<span>iPhone 18 Pro Max</span></button>' +
         '</div>' +
         '<button type="button" class="rds-tour-btn" data-action="toggle-tour"><i class="rds-tour-dot" aria-hidden="true"></i><span data-tour-label>Auto-tour</span></button>' +
         '<div class="rds-posture-pill" data-posture-label></div>' +
@@ -4297,20 +4605,22 @@
     const elTourLabel = root.querySelector('[data-tour-label]');
     const elMicroHint = root.querySelector('[data-micro-hint]');
 
-    // Create the dedicated interactive CSS3D screen surfaces (with wide soft OLED crease & frosted-window optics!)
+    // Create the dedicated interactive CSS3D screen surfaces (with wide soft OLED crease & zero-flicker static blur clones!)
     function makeScreenSurface(cls, optsSurface) {
       const o = optsSurface || {};
       const el = document.createElement('div');
       el.className = 'rds-css3d-screen ' + cls;
+      const hasBlurClones = o.opticsCls && o.opticsCls !== 'is-plane-locked';
       el.innerHTML =
         (o.clipInner
           ? '<div class="rds-fold-clip-inner" data-fold-clip></div>'
           : '<div class="rds-screen-viewport" data-screen-content></div>') +
         (o.opticsCls
           ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
-              '<i class="rds-fb-band rds-fb-b1"></i>' +
-              '<i class="rds-fb-band rds-fb-b2"></i>' +
-              '<i class="rds-fb-band rds-fb-b3"></i>' +
+              (hasBlurClones
+                ? '<div class="rds-fb-clone-mask rds-fb-m1"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-soft></div></div></div>' +
+                  '<div class="rds-fb-clone-mask rds-fb-m2"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-deep></div></div></div>'
+                : '') +
               '<i class="rds-fb-dark"></i>' +
               '<i class="rds-fb-wedge"></i>' +
               '<i class="rds-fb-blackout"></i>' +
@@ -4343,18 +4653,55 @@
       renderHardwareRail();
     });
 
-    function syncFoldHalfSnapshots() {
+    let lastFoldSyncRev = -1;
+
+    function syncFoldHalfSnapshots(force) {
+      const rev = String(state.renderRev);
       const renderUnfolded = function () {
         return state.appOpen ? renderReflexAppHtml('duo-unfolded') : renderHomeHtml('duo-unfolded');
       };
-      const leftClip = screenEls.foldLeft.querySelector('[data-fold-clip]');
-      const rightClip = screenEls.foldRight.querySelector('[data-fold-clip]');
-      if (leftClip) leftClip.innerHTML = renderUnfolded();
-      if (rightClip) rightClip.innerHTML = renderUnfolded();
-      // Also keep cover screen populated when scrubbing from unfolded toward 0°!
+      const renderCover = function () {
+        return state.appOpen ? renderReflexAppHtml('duo-cover') : renderHomeHtml('duo-cover');
+      };
+
+      // ALWAYS keep both flat (180°) and cover (0°) populated & fresh so scrubbing the Hinge slider
+      // from 0° -> 180° (or 180° -> 0°) NEVER reveals a blank screen!
+      const flatHost = screenEls.flat.querySelector('[data-screen-content]');
+      let populatedInteractive = false;
+      if (flatHost && (!flatHost.innerHTML || flatHost.dataset.syncRev !== rev)) {
+        flatHost.innerHTML = renderUnfolded();
+        flatHost.dataset.syncRev = rev;
+        populatedInteractive = true;
+      }
       const coverHost = screenEls.cover.querySelector('[data-screen-content]');
-      if (coverHost && !coverHost.innerHTML) {
-        coverHost.innerHTML = state.appOpen ? renderReflexAppHtml('duo-cover') : renderHomeHtml('duo-cover');
+      if (coverHost && (!coverHost.innerHTML || coverHost.dataset.syncRev !== rev)) {
+        coverHost.innerHTML = renderCover();
+        coverHost.dataset.syncRev = rev;
+        populatedInteractive = true;
+      }
+
+      // Populate fold halves + static pre-blurred masked clones ONCE per state revision (0 DOM writes during drag!)
+      if (force || lastFoldSyncRev !== state.renderRev) {
+        const leftClip = screenEls.foldLeft.querySelector('[data-fold-clip]');
+        const rightClip = screenEls.foldRight.querySelector('[data-fold-clip]');
+        if (leftClip) leftClip.innerHTML = renderUnfolded();
+        if (rightClip) rightClip.innerHTML = renderUnfolded();
+
+        const leftBlurSoft = screenEls.foldLeft.querySelector('[data-fold-blur-soft]');
+        const leftBlurDeep = screenEls.foldLeft.querySelector('[data-fold-blur-deep]');
+        if (leftBlurSoft) leftBlurSoft.innerHTML = renderUnfolded();
+        if (leftBlurDeep) leftBlurDeep.innerHTML = renderUnfolded();
+
+        const coverBlurSoft = screenEls.cover.querySelector('[data-fold-blur-soft]');
+        const coverBlurDeep = screenEls.cover.querySelector('[data-fold-blur-deep]');
+        if (coverBlurSoft) coverBlurSoft.innerHTML = renderCover();
+        if (coverBlurDeep) coverBlurDeep.innerHTML = renderCover();
+
+        lastFoldSyncRev = state.renderRev;
+      }
+
+      if (populatedInteractive) {
+        bindDynamicSurfaceEvents();
       }
     }
 
@@ -4451,8 +4798,8 @@
         'duo-cover': '5.4″ Folded Cover · 0°',
         'duo-unfolded': '7.6″ Unfolded Flat · 180°',
         'duo-clamshell': '90° Clamshell · 3D Orbit',
-        'pro-portrait': '6.3″ iPhone 18 Pro · Portrait',
-        'pro-landscape': '6.3″ iPhone 18 Pro · Landscape'
+        'pro-portrait': '6.9″ iPhone 18 Pro Max · Portrait',
+        'pro-landscape': '6.9″ iPhone 18 Pro Max · Landscape'
       };
       elPostureLabel.textContent = labels[mode] || '';
 
@@ -4729,9 +5076,9 @@
       const unread = getUnreadFeedCount();
       const tabs = [
         { id: 'agents', label: 'Agents', icon: IC.agents, badge: asking, cls: '' },
-        { id: 'terminal', label: 'Term', icon: IC.term, badge: 0, cls: '' },
         { id: 'feed', label: 'Feed', icon: IC.feed, badge: unread, cls: 'is-blue' },
         { id: 'desktops', label: 'Macs', icon: IC.display, badge: 0, cls: '' },
+        { id: 'profiles', label: 'Profiles', icon: IC.profiles, badge: 0, cls: '' },
         { id: 'settings', label: 'Settings', icon: IC.gear, badge: 0, cls: '' }
       ];
       return (
@@ -5220,18 +5567,52 @@
     }
 
     /* ----------------------------------------------------------------------
-       TAB 5: SETTINGS & PROFILES SCREEN
+       TAB 4: HARNESS PROFILES & QUOTAS SCREEN (1:1 with ProfilesScreen.swift)
        ---------------------------------------------------------------------- */
-    function renderSettingsTabHtml() {
+    function renderProfilesTabHtml() {
       const profiles = [
-        { spec: 'claude[tom]', plan: 'Max 20×', pct: 34, label: '5h window · 34% used' },
-        { spec: 'codex[work]', plan: 'Pro', pct: 62, label: 'Weekly · 62% used' },
-        { spec: 'agy[tom]', plan: 'Ultra', pct: 19, label: '5h window · 19% used' }
+        { spec: 'claude[tom]', plan: 'Max 20×', isDefault: true, pct: 34, label: '5h window · 34% used', resets: 'Resets in 2h 14m', machines: ['Mac Studio', 'mini'] },
+        { spec: 'codex[work]', plan: 'Pro', isDefault: false, pct: 62, label: 'Weekly · 62% used', resets: 'Resets Thu', machines: ['Mac Studio'] },
+        { spec: 'agy[tom]', plan: 'Ultra', isDefault: true, pct: 19, label: '5h window · 19% used', resets: 'Resets in 4h 05m', machines: ['Mac Studio', 'mini', 'sandbox'] }
       ];
       return (
         '<div class="rds-pane-col">' +
           '<div class="rds-rail-head">' +
-            '<div><div class="rds-rail-title">Settings</div><div class="rds-rail-sub">Core · Theme · Profiles</div></div>' +
+            '<div><div class="rds-rail-title">Profiles</div><div class="rds-rail-sub">Signed-in harnesses · reflex-keys</div></div>' +
+            '<button type="button" class="rds-ask-pill" data-action="open-qr">' + IC.qr + '<span>Sync</span></button>' +
+          '</div>' +
+          '<div class="rds-scroll-list">' +
+            profiles.map(function (p) {
+              return '<div class="rds-setting-group" style="padding:10px 11px;display:flex;flex-direction:column;gap:7px">' +
+                '<div class="rds-prof-head">' +
+                  '<span style="display:inline-flex;align-items:center;gap:6px">' +
+                    '<span style="font-family:var(--rds-mono);font-weight:700">' + p.spec + '</span>' +
+                    (p.isDefault ? '<span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(92,140,255,0.18);color:var(--rds-blue)">Default</span>' : '') +
+                  '</span>' +
+                  '<span style="opacity:.65;font-weight:500;font-size:10.5px">' + p.plan + '</span>' +
+                '</div>' +
+                '<div style="display:flex;justify-content:space-between;font-size:9.5px;opacity:.72"><span>' + p.label + '</span><span>' + p.resets + '</span></div>' +
+                '<div class="rds-prof-bar"><i style="width:' + p.pct + '%"></i></div>' +
+                '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+                  p.machines.map(function (m) {
+                    return '<span style="display:inline-flex;align-items:center;gap:4px;font-size:9.5px;padding:2px 7px;border-radius:999px;background:var(--rds-app-pill);border:1px solid var(--rds-app-border)"><i class="rds-dot-live" style="width:5px;height:5px"></i>' + m + '</span>';
+                  }).join('') +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    /* ----------------------------------------------------------------------
+       TAB 5: SETTINGS SCREEN
+       ---------------------------------------------------------------------- */
+    function renderSettingsTabHtml() {
+      return (
+        '<div class="rds-pane-col">' +
+          '<div class="rds-rail-head">' +
+            '<div><div class="rds-rail-title">Settings</div><div class="rds-rail-sub">Core · Theme · Guard</div></div>' +
             '<button type="button" class="rds-ask-pill" data-action="open-qr">' + IC.qr + '<span>Pair QR</span></button>' +
           '</div>' +
           '<div class="rds-scroll-list">' +
@@ -5245,16 +5626,6 @@
               '<div class="rds-setting-row"><div><div>Left-Handed Controls</div><div class="rds-setting-sub">Mirror scroll wheel &amp; hotbar</div></div><button type="button" class="rds-switch' + (state.leftHanded ? ' is-on' : '') + '" data-action="toggle-left-handed" aria-label="Toggle Left-Handed Controls"></button></div>' +
               '<div class="rds-setting-row"><div><div>Haptic Detents</div><div class="rds-setting-sub">KeyDeck &amp; 0.1× zoom ticks</div></div><button type="button" class="rds-switch' + (state.hapticsEnabled ? ' is-on' : '') + '" data-action="toggle-haptics" aria-label="Toggle Haptics"></button></div>' +
               '<div class="rds-setting-row"><div><div>Permission Guard</div><div class="rds-setting-sub">Thin-Wall Intent Policy</div></div><button type="button" class="rds-filter-chip is-active" data-action="cycle-gate-mode">' + state.gateMode + '</button></div>' +
-            '</div>' +
-            '<div class="rds-sec-label">Connected Profiles (reflex-keys)</div>' +
-            '<div class="rds-setting-group">' +
-              profiles.map(function (p) {
-                return '<div class="rds-prof-row">' +
-                  '<div class="rds-prof-head"><span>' + p.spec + '</span><span style="opacity:.6;font-weight:500">' + p.plan + '</span></div>' +
-                  '<div style="font-size:9.5px;opacity:.65">' + p.label + '</div>' +
-                  '<div class="rds-prof-bar"><i style="width:' + p.pct + '%"></i></div>' +
-                '</div>';
-              }).join('') +
             '</div>' +
           '</div>' +
         '</div>'
@@ -5660,13 +6031,56 @@
     }
 
     /* ----------------------------------------------------------------------
+       Authentic iPhone Duo Persistent Right-Edge Vertical Rail (Cover & Unfolded!)
+       Matches real iOS 27 Duo apps (Claude unfolded & Apple News folded):
+       Top 09:41 + status ring -> vertical Liquid Glass action pill -> vertical 5-tab capsule
+       ---------------------------------------------------------------------- */
+    function renderDuoEdgeRailHtml(isUnfolded, isCinemaFeed) {
+      const asking = state.peekStatus === 'pending' ? 1 : 0;
+      const unread = getUnreadFeedCount();
+      // Exact 1:1 parity with native iOS MainShellView.swift (Agents · Feed · Macs · Profiles · Settings — zero duplicate tabs!)
+      const tabs = [
+        { id: 'agents', title: 'Agents & Terminal', icon: IC.agents, badge: asking, cls: '' },
+        { id: 'feed', title: 'Feed', icon: IC.feed, badge: unread, cls: 'is-blue' },
+        { id: 'desktops', title: 'Macs', icon: IC.display, badge: 0, cls: '' },
+        { id: 'profiles', title: 'Profiles', icon: IC.profiles, badge: 0, cls: '' },
+        { id: 'settings', title: 'Settings', icon: IC.gear, badge: 0, cls: '' }
+      ];
+      const backEnabled = canGoBack();
+      return (
+        '<aside class="rds-duo-edge-rail' + (isCinemaFeed ? ' is-on-dark' : '') + '" aria-label="iPhone Duo persistent vertical edge rail">' +
+          '<div class="rds-duo-edge-top">' +
+            '<div class="rds-duo-edge-status">' +
+              '<div class="rds-duo-edge-time">09:41</div>' +
+              statusRingSvg('rds-duo-edge-ring') +
+            '</div>' +
+            '<div class="rds-duo-edge-pill" role="group" aria-label="Contextual actions">' +
+              '<button type="button" class="rds-duo-edge-btn' + (backEnabled ? '' : ' is-disabled') + '" data-action="hw-back" title="Back" aria-label="Back">' + IC.chevLeft + '</button>' +
+              '<button type="button" class="rds-duo-edge-btn is-accent" data-action="focus-ask" title="Ask Agent" aria-label="Ask Agent">' + IC.spark + '</button>' +
+              '<button type="button" class="rds-duo-edge-btn" data-action="open-qr" title="Pair Mac QR" aria-label="Pair Mac">' + IC.more + '</button>' +
+            '</div>' +
+          '</div>' +
+          '<nav class="rds-duo-edge-tabs" role="tablist" aria-label="Reflex navigation">' +
+            tabs.map(function (t) {
+              const act = state.activeTab === t.id ? ' is-active' : '';
+              const badge = t.badge > 0 ? '<span class="rds-duo-edge-badge ' + t.cls + '">' + t.badge + '</span>' : '';
+              return '<button type="button" class="rds-duo-edge-btn' + act + '" data-action="select-tab" data-tab="' + t.id + '" title="' + t.title + '" aria-label="' + t.title + '">' +
+                t.icon + badge +
+              '</button>';
+            }).join('') +
+          '</nav>' +
+        '</aside>'
+      );
+    }
+
+    /* ----------------------------------------------------------------------
        Full App Shell Renderer (Adapts to Cover, Unfolded Dual-Pane, Pro)
        ---------------------------------------------------------------------- */
     function renderReflexAppHtml(mode) {
       const themeCls = state.appTheme === 'light' ? ' rds-app-theme-light' : '';
       const homeInd = '<button type="button" class="rds-home-indicator" data-action="hw-home" aria-label="Return to Home Screen"><i></i></button>';
 
-      // Live Remote Mac takes full screen cleanly across every posture
+      // Live Remote Mac takes full screen cleanly across every posture (Nimvo fullscreen look — no edge rail!)
       if (state.activeDesktop) {
         let remoteHtml = '';
         if (mode === 'duo-unfolded') remoteHtml = renderUnfoldedRemoteMacHtml(false);
@@ -5676,46 +6090,70 @@
         return '<div class="rds-app-shell' + themeCls + '">' + remoteHtml + homeInd + '</div>';
       }
 
-      // Unfolded 7.6" Authentic Dual-Pane Workspace (Left Meniscus Rail + Right Live Detail!)
+      // Unfolded 7.6" Authentic iPhone Duo Workspace: Left Agents Sidebar + Center Live Detail + Persistent Right Duo Edge Rail!
       if (mode === 'duo-unfolded') {
         let rightPane = '';
         if (state.activeTab === 'feed') rightPane = renderFeedTabHtml();
         else if (state.activeTab === 'desktops') rightPane = renderDesktopsTabHtml();
+        else if (state.activeTab === 'profiles') rightPane = renderProfilesTabHtml();
         else if (state.activeTab === 'settings') rightPane = renderSettingsTabHtml();
         else rightPane = renderTerminalTabHtml(false);
 
         return (
           '<div class="rds-app-shell' + themeCls + '">' +
-            '<div class="rds-ios-status"><span>9:41 &nbsp;Tue Dec 22</span>' + renderIosStatusIcons({ fiveG: false }) + '</div>' +
-            '<div class="rds-dual-body">' +
-              '<div class="rds-dual-left">' +
-                renderMiniTabBar() +
-                renderAgentsTabHtml(true) +
+            '<div class="rds-duo-app-frame">' +
+              '<div class="rds-duo-app-main">' +
+                '<div class="rds-dual-body">' +
+                  '<div class="rds-dual-left">' +
+                    renderAgentsTabHtml(true) +
+                  '</div>' +
+                  '<div class="rds-dual-right">' + rightPane + '</div>' +
+                '</div>' +
+                homeInd +
               '</div>' +
-              '<div class="rds-dual-right">' + rightPane + '</div>' +
+              renderDuoEdgeRailHtml(true, false) +
             '</div>' +
             renderQrModalHtml() +
-            homeInd +
           '</div>'
         );
       }
 
-      // Single-Pane Full App (5.4" Folded Cover & 6.3" iPhone 18 Pro)
+      // Single-Pane Full App (5.4" Folded Duo Cover uses Persistent Right-Edge Rail; 6.9" iPhone 18 Pro Max uses Classic Top Bar + Bottom Capsule)
       let tabContent = '';
-      if (state.terminalPushed || state.activeTab === 'terminal') {
+      if (state.terminalPushed) {
         tabContent = renderTerminalTabHtml(true);
       } else if (state.activeTab === 'feed') {
         tabContent = renderFeedTabHtml();
       } else if (state.activeTab === 'desktops') {
         tabContent = renderDesktopsTabHtml();
+      } else if (state.activeTab === 'profiles') {
+        tabContent = renderProfilesTabHtml();
       } else if (state.activeTab === 'settings') {
         tabContent = renderSettingsTabHtml();
       } else {
         tabContent = renderAgentsTabHtml(false);
       }
 
-      const isPro = mode === 'pro-portrait' || mode === 'pro-landscape';
       const isCinemaFeed = !state.terminalPushed && state.activeTab === 'feed';
+
+      // 5.4" Folded Duo Cover: Authentic iOS 27 Duo persistent right-edge rail (NO top status bar, NO bottom tab bar!)
+      if (mode === 'duo-cover') {
+        return (
+          '<div class="rds-app-shell' + themeCls + '"' + (isCinemaFeed ? ' style="background:#05060a"' : '') + '>' +
+            '<div class="rds-duo-app-frame">' +
+              '<div class="rds-duo-app-main is-cover-pane' + (isCinemaFeed ? ' is-cinema-pane' : '') + '">' +
+                '<div class="rds-app-body">' + tabContent + '</div>' +
+                homeInd +
+              '</div>' +
+              renderDuoEdgeRailHtml(false, isCinemaFeed) +
+            '</div>' +
+            renderQrModalHtml() +
+          '</div>'
+        );
+      }
+
+      // 6.3" iPhone 18 Pro (Portrait & Landscape): Dynamic Island + Top Status Bar + Bottom 5-Tab Liquid Glass Capsule
+      const isPro = mode === 'pro-portrait' || mode === 'pro-landscape';
       return (
         '<div class="rds-app-shell' + themeCls + '"' + (isCinemaFeed ? ' style="background:#05060a"' : '') + '>' +
           (isPro ? '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' : '') +
@@ -5732,6 +6170,7 @@
        Main Render Coordinator
        ---------------------------------------------------------------------- */
     function renderAll(skipThreeModeSync) {
+      state.renderRev = (state.renderRev || 0) + 1;
       const mode = getActiveMode();
       renderTopBar();
       renderHardwareRail();
@@ -5742,6 +6181,10 @@
       if (mode === 'duo-clamshell') {
         screenEls.clamTop.querySelector('[data-screen-content]').innerHTML = renderClamshellTopHtml();
         screenEls.clamBottom.querySelector('[data-screen-content]').innerHTML = renderClamshellBottomHtml();
+        const ctSoft = screenEls.clamTop.querySelector('[data-fold-blur-soft]');
+        const ctDeep = screenEls.clamTop.querySelector('[data-fold-blur-deep]');
+        if (ctSoft) ctSoft.innerHTML = renderClamshellTopHtml();
+        if (ctDeep) ctDeep.innerHTML = renderClamshellTopHtml();
       } else {
         const host = getActiveScreenEl().querySelector('[data-screen-content]');
         if (state.appOpen) {
@@ -5749,6 +6192,7 @@
         } else {
           host.innerHTML = renderHomeHtml(mode);
         }
+        host.dataset.syncRev = String(state.renderRev);
       }
 
       renderToastOnly();
@@ -6429,12 +6873,13 @@
       }
     });
 
-    // Live 0° — 180° Hinge Angle Scrubber in Side Hardware Rail
+    // Live 0° — 180° Hinge Angle Scrubber in Side Hardware Rail (updates flat & cover without dropping drag!)
     root.addEventListener('input', function (e) {
       const slider = e.target.closest('[data-action="scrub-hinge"]');
       if (!slider) return;
       yieldTour();
       const deg = Number(slider.value) || 0;
+      const prevPosture = state.duoPosture;
       state.device = 'duo';
       state.duoPosture = deg >= 90 ? 'duo-unfolded' : 'duo-cover';
       state.liveAngleDeg = deg;
@@ -6442,6 +6887,24 @@
       if (angleEl) angleEl.textContent = deg + '°';
       syncFoldHalfSnapshots();
       stage3d.setHingeAngle(deg, true);
+      if (prevPosture !== state.duoPosture || deg <= 2 || deg >= 177) {
+        renderTopBar();
+        if (elStageHost) elStageHost.setAttribute('data-mode', getActiveMode());
+        elHwRail.querySelectorAll('[data-action="set-posture"]').forEach(function (btn) {
+          const p = btn.getAttribute('data-posture');
+          if (!btn.classList.contains('is-primary')) {
+            btn.classList.toggle('is-active', p === state.duoPosture);
+          }
+        });
+      }
+    });
+
+    root.addEventListener('change', function (e) {
+      const slider = e.target.closest('[data-action="scrub-hinge"]');
+      if (!slider) return;
+      syncFoldHalfSnapshots();
+      renderTopBar();
+      renderHardwareRail();
     });
 
     root.addEventListener('click', function (e) {
@@ -6523,9 +6986,9 @@
           if (getActiveMode() !== 'duo-unfolded') {
             pushHistorySnapshot();
             state.terminalPushed = true;
-            state.activeTab = 'terminal';
+            state.activeTab = 'agents';
           } else {
-            state.activeTab = 'terminal';
+            state.activeTab = 'agents';
           }
           renderAll(true);
           break;
@@ -6539,6 +7002,12 @@
           renderAll(true);
           break;
         case 'focus-ask': {
+          if (getActiveMode() === 'duo-cover' && (state.activeTab !== 'agents' || state.terminalPushed)) {
+            pushHistorySnapshot();
+            state.activeTab = 'agents';
+            state.terminalPushed = false;
+            renderAll(true);
+          }
           const inp = getActiveScreenEl().querySelector('[data-input="ask"]');
           if (inp) inp.focus();
           break;
@@ -6825,7 +7294,7 @@
 
       const mode = getActiveMode();
       const canType = mode === 'duo-clamshell' ||
-        (state.appOpen && (state.activeTab === 'terminal' || state.terminalPushed || state.remoteKbdOpen || state.proRemoteKbd));
+        (state.appOpen && ((mode === 'duo-unfolded' && state.activeTab === 'agents') || state.terminalPushed || state.remoteKbdOpen || state.proRemoteKbd));
       if (!canType) return;
 
       if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape' || e.key === ' ' || e.key.length === 1) {
@@ -6948,10 +7417,15 @@
       selectTab: function (tab) {
         state.appOpen = true;
         state.activeDesktop = null;
-        state.terminalPushed = false;
         state.feedCommentsOpen = false;
         state.feedHudHidden = false;
-        state.activeTab = tab;
+        if (tab === 'terminal') {
+          state.activeTab = 'agents';
+          state.terminalPushed = getActiveMode() !== 'duo-unfolded';
+        } else {
+          state.terminalPushed = false;
+          state.activeTab = tab;
+        }
         renderAll(true);
       },
       toggleFeedComments: function (open) {

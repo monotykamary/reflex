@@ -66,8 +66,11 @@ public struct MainShellView: View {
                     }
                 )
                 .transition(.opacity)
-            } else if let agent = openTerminalAgent, !posture.usesDualPaneWorkspace {
-                // Fullscreen Native SwiftTerm Terminal + Reflex KeyDeck (with 90° Clamshell 14pt hinge split!)
+            } else if posture.usesDuoEdgeRail {
+                // Authentic iPhone Duo Right-Edge Reserved Rail Workspace (5.4" Folded Cover & 7.6" Unfolded Flat)
+                duoEdgeRailWorkspace
+            } else if let agent = openTerminalAgent {
+                // Fullscreen Native SwiftTerm Terminal + Reflex KeyDeck (Regular iPhone / 90° Clamshell 14pt hinge split)
                 NativeTerminalScreen(
                     agent: agent,
                     store: store,
@@ -81,11 +84,8 @@ public struct MainShellView: View {
                     }
                 )
                 .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else if posture.usesDualPaneWorkspace {
-                // 7.6" Unfolded Flat / iPad Dual-Pane Workspace (Left Meniscus Agent Rail + Right Detail Stage)
-                unfoldedDualPaneWorkspace
             } else {
-                // Compact / Portrait / Cover 5-Tab Workspace + Meniscus Liquid Glass Capsule Bottom Tabbar
+                // Regular Portrait / Landscape Slab 5-Tab Workspace + Bottom Liquid Glass Capsule Tabbar
                 compactTabbedWorkspace
             }
 
@@ -124,82 +124,232 @@ public struct MainShellView: View {
         }
     }
 
-    // MARK: - 7.6" Unfolded Dual-Pane Workspace
+    // MARK: - Authentic iPhone Duo Persistent Right-Edge Vertical Rail Workspace (5.4" Cover & 7.6" Unfolded)
 
-    private var unfoldedDualPaneWorkspace: some View {
-        HStack(spacing: 0) {
-            // Left 300pt Meniscus Agent Rail + Compact Tab Switcher
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
+    private var duoEdgeRailWorkspace: some View {
+        let isLeading = postureEngine.geometry.resolvedVerticalBarEdge == .leading
+        return HStack(spacing: 0) {
+            if isLeading {
+                duoEdgeRailColumn
+                Divider()
+            }
+
+            if posture.usesDualPaneWorkspace {
+                // 7.6" Unfolded Flat: Left Meniscus Agent Sidebar + Center Detail Stage (Claude Duo pattern)
+                HStack(spacing: 0) {
+                    AgentsScreen(store: store) { agent in
+                        store.selectedAgentPane = agent.pane
+                        store.selectedTab = .agents
+                    }
+                    .frame(width: 288)
+                    .background(MeniscusPalette.canvasBg(scheme))
+
+                    Divider()
+
+                    duoDetailPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if let agent = openTerminalAgent {
+                // 5.4" Folded Cover drilled into Terminal (right-edge Duo rail stays persistent!)
+                NativeTerminalScreen(
+                    agent: agent,
+                    store: store,
+                    postureEngine: postureEngine,
+                    keyDeck: keyDeck,
+                    speech: speech,
+                    onBack: {
+                        withAnimation(Motion.pick(Motion.exit, reduce: reduce)) {
+                            openTerminalAgent = nil
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // 5.4" Folded Cover single-pane content extending edge-to-edge top-to-bottom (Apple News Duo pattern)
+                duoCompactContentPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if !isLeading {
+                Divider()
+                duoEdgeRailColumn
+            }
+        }
+        .background(MeniscusPalette.canvasBg(scheme))
+    }
+
+    @ViewBuilder
+    private var duoDetailPane: some View {
+        switch store.selectedTab {
+        case .agents:
+            if let active = store.selectedAgent {
+                NativeTerminalScreen(
+                    agent: active,
+                    store: store,
+                    postureEngine: postureEngine,
+                    keyDeck: keyDeck,
+                    speech: speech
+                )
+            } else {
+                ContentUnavailableView("Select an Agent", systemImage: "terminal")
+            }
+        case .feed:
+            FeedReelsScreen(store: store) { pane in
+                store.selectedAgentPane = pane
+                store.selectedTab = .agents
+            }
+        case .desktops:
+            DesktopsScreen(store: store)
+        case .profiles:
+            ProfilesScreen(store: store)
+        case .settings:
+            SettingsScreen(
+                store: store,
+                postureEngine: postureEngine,
+                remote: remote,
+                keyDeck: keyDeck,
+                speech: speech,
+                onLaunchRemoteDemo: launchFirstDesktop
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var duoCompactContentPane: some View {
+        switch store.selectedTab {
+        case .agents:
+            AgentsScreen(store: store) { agent in
+                withAnimation(Motion.pick(Motion.enter, reduce: reduce)) {
+                    openTerminalAgent = agent
+                }
+            }
+        case .feed:
+            FeedReelsScreen(store: store) { pane in
+                if let found = store.state.railAgents.first(where: { $0.pane == pane }) {
+                    openTerminalAgent = found
+                }
+            }
+        case .desktops:
+            DesktopsScreen(store: store)
+        case .profiles:
+            ProfilesScreen(store: store)
+        case .settings:
+            SettingsScreen(
+                store: store,
+                postureEngine: postureEngine,
+                remote: remote,
+                keyDeck: keyDeck,
+                speech: speech,
+                onLaunchRemoteDemo: launchFirstDesktop
+            )
+        }
+    }
+
+    /// Persistent vertical Liquid Glass edge rail for iPhone Duo (reserves top space for Duo's
+    /// native system time & status ring, houses contextual back/ask/pair pills + vertical 5-tab capsule).
+    private var duoEdgeRailColumn: some View {
+        VStack(spacing: 12) {
+            // Reserve top zone for iOS 27 iPhone Duo's system time & circular status ring
+            Spacer()
+                .frame(height: 82)
+
+            // Contextual vertical Liquid Glass action pill (Back when pushed, Ask, Pair QR)
+            VStack(spacing: 4) {
+                if openTerminalAgent != nil && !posture.usesDualPaneWorkspace {
+                    Button {
+                        MeniscusHaptics.shared.keyTap()
+                        withAnimation(Motion.pick(Motion.exit, reduce: reduce)) {
+                            openTerminalAgent = nil
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: 40, height: 36)
+                    }
+                    .buttonStyle(Pressable())
+                }
+
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    store.showAskSheet = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Tone.route)
+                        .frame(width: 40, height: 36)
+                }
+                .buttonStyle(Pressable())
+
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    store.showPairingSheet = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 34)
+                }
+                .buttonStyle(Pressable())
+            }
+            .padding(4)
+            .meniscusGlassCapsule()
+
+            Spacer(minLength: 8)
+
+            // Vertical Liquid Glass 5-Tab Navigation Capsule (matches Apple News / iOS 27 Duo bar)
+            GlassEffectContainer(spacing: 6) {
+                VStack(spacing: 4) {
                     ForEach(MobileTab.allCases) { tab in
-                        let on = store.selectedTab == tab
+                        let on = store.selectedTab == tab && openTerminalAgent == nil
                         Button {
                             MeniscusHaptics.shared.keyTap()
-                            store.selectedTab = tab
+                            withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
+                                openTerminalAgent = nil
+                                store.selectedTab = tab
+                            }
                         } label: {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 14, weight: on ? .semibold : .medium))
-                                .foregroundStyle(on ? .white : .secondary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 34)
-                                .background(on ? Tone.working : .clear, in: Capsule())
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: tab.symbol)
+                                    .font(.system(size: 16, weight: on ? .semibold : .regular))
+                                    .foregroundStyle(on ? .white : Color.primary.opacity(0.68))
+                                    .frame(width: 40, height: 40)
+                                    .background {
+                                        if on {
+                                            Circle()
+                                                .fill(Tone.working)
+                                                .matchedGeometryEffect(id: "duo-rail-tab", in: tabGlassNS)
+                                        }
+                                    }
+
+                                if tab == .agents && store.blockedCount > 0 {
+                                    Text("\(store.blockedCount)")
+                                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 4)
+                                        .frame(minWidth: 15, minHeight: 15)
+                                        .background(Tone.blocked, in: Capsule())
+                                        .offset(x: 2, y: -1)
+                                } else if tab == .feed && store.feed.open > 0 {
+                                    Text("\(store.feed.open)")
+                                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .frame(minWidth: 15, minHeight: 15)
+                                        .background(Tone.working, in: Capsule())
+                                        .offset(x: 2, y: -1)
+                                }
+                            }
                         }
-                        .buttonStyle(Pressable())
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(4)
                 .meniscusGlassCapsule()
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
-                AgentsScreen(store: store) { agent in
-                    store.selectedAgentPane = agent.pane
-                    store.selectedTab = .agents
-                }
             }
-            .frame(width: 312)
-            .background(MeniscusPalette.canvasBg(scheme))
-
-            Divider()
-
-            // Right Detail Pane: Live Terminal / Reels Feed / Desktops / Profiles / Settings
-            Group {
-                switch store.selectedTab {
-                case .agents:
-                    if let active = store.selectedAgent {
-                        NativeTerminalScreen(
-                            agent: active,
-                            store: store,
-                            postureEngine: postureEngine,
-                            keyDeck: keyDeck,
-                            speech: speech
-                        )
-                    } else {
-                        ContentUnavailableView("Select an Agent", systemImage: "terminal")
-                    }
-                case .feed:
-                    FeedReelsScreen(store: store) { pane in
-                        store.selectedAgentPane = pane
-                        store.selectedTab = .agents
-                    }
-                case .desktops:
-                    DesktopsScreen(store: store)
-                case .profiles:
-                    ProfilesScreen(store: store)
-                case .settings:
-                    SettingsScreen(
-                        store: store,
-                        postureEngine: postureEngine,
-                        remote: remote,
-                        keyDeck: keyDeck,
-                        speech: speech,
-                        onLaunchRemoteDemo: launchFirstDesktop
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.bottom, 12)
         }
+        .frame(width: 62)
+        .background(MeniscusPalette.canvasBg(scheme).opacity(0.92))
     }
 
     // MARK: - Compact / Portrait / Cover 5-Tab Workspace

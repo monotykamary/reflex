@@ -82,6 +82,12 @@ public enum DevicePosture: String, CaseIterable, Identifiable, Codable, Sendable
     public var usesDualPaneWorkspace: Bool {
         self == .unfoldedFlat
     }
+
+    /// True on iPhone Duo folded (5.4" Cover) and unfolded (7.6" Flat) where iOS 27 reserves
+    /// the persistent trailing/leading edge vertical Duo rail (hidden during fullscreen Remote Mac).
+    public var usesDuoEdgeRail: Bool {
+        self == .foldedCover || self == .unfoldedFlat
+    }
 }
 
 public enum DuoVerticalBarEdge: String, Equatable, Sendable {
@@ -115,6 +121,12 @@ public struct PostureGeometry: Equatable, Sendable {
         self.hingeCreaseHeight = hingeCreaseHeight
         self.verticalBarEdge = verticalBarEdge
         self.isSimulatedOverride = isSimulatedOverride
+    }
+
+    /// Resolved vertical edge for iPhone Duo's persistent right-edge (or flipped leading-edge) rail.
+    public var resolvedVerticalBarEdge: DuoVerticalBarEdge? {
+        guard posture.usesDuoEdgeRail else { return nil }
+        return verticalBarEdge ?? .trailing
     }
 
     /// Top half display height in Clamshell mode (above hinge minus half dead-zone).
@@ -180,7 +192,7 @@ public enum DuoPostureClassifier {
                 hingeAngleDegrees: angle,
                 divisionRect: simulatedDivision,
                 hingeCreaseHeight: deadZone,
-                verticalBarEdge: forced == .foldedCover ? .trailing : verticalBarEdge,
+                verticalBarEdge: forced.usesDuoEdgeRail ? (verticalBarEdge ?? .trailing) : verticalBarEdge,
                 isSimulatedOverride: true
             )
         }
@@ -248,7 +260,7 @@ public enum DuoPostureClassifier {
             hingeAngleDegrees: hingeAngle,
             divisionRect: divisionRect,
             hingeCreaseHeight: detected == .clamshell ? max(MeniscusMetrics.hingeCreaseDeadZone, divisionRect.height) : 0,
-            verticalBarEdge: detected == .foldedCover ? (verticalBarEdge ?? .trailing) : verticalBarEdge,
+            verticalBarEdge: detected.usesDuoEdgeRail ? (verticalBarEdge ?? .trailing) : verticalBarEdge,
             isSimulatedOverride: false
         )
     }

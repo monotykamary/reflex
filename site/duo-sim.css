@@ -1,6 +1,6 @@
 /* ==========================================================================
    Reflex Interactive 3D Three.js Free-Roam Full-App Simulator
-   iPhone Duo (5.4" Cover · 7.6" Unfolded · 90° 3D Clamshell) & iPhone 18 Pro
+   iPhone Duo (5.4" Cover · 7.6" Unfolded · 90° 3D Clamshell) & iPhone 18 Pro Max
    Floats directly on the site's Light & Dark backgrounds (100% transparent).
    Scoped strictly under .rds-root / .rds-*.
    ========================================================================== */
@@ -398,16 +398,16 @@
   clip-path: inset(0 round 5px 5px 29px 29px);
 }
 .rds-css3d-screen.is-pro-portrait {
-  width: 323px;
-  height: 689px;
-  border-radius: 45.5px;
-  clip-path: inset(0 round 45.5px);
+  width: 341px;
+  height: 727px;
+  border-radius: 48.5px;
+  clip-path: inset(0 round 48.5px);
 }
 .rds-css3d-screen.is-pro-landscape {
-  width: 689px;
-  height: 323px;
-  border-radius: 45.5px;
-  clip-path: inset(0 round 45.5px);
+  width: 727px;
+  height: 341px;
+  border-radius: 48.5px;
+  clip-path: inset(0 round 48.5px);
 }
 
 /* Fold-Half Clipped Viewport + Pure 2D Stationary Software-Plane Scale (Zero nested 3D flicker!) */
@@ -519,13 +519,20 @@
   );
 }
 
-/* Authentic Apple iPhone Duo Spatial/Positional Frosted-Window Blur (Zero Flicker, Zero Banding!)
-   - Only 3 GPU-cached FIXED-RADIUS backdrop-filter layers (5px / 13px / 24px) animated purely via
-     opacity -> GPU never reallocates Gaussian blur kernels mid-fold (0 black-frame flicker!).
-   - Wide, silky mask-image gradients keep 0%..26% right next to the crease 100% UNBLURRED and
-     blend continuously outward with zero vertical stair-step banding!
-   - Tapered top/bottom/outer OLED black wedge gradients pair with pure-2D hinge-anchored scaleX
-     to reveal authentic "black space" as the physical screen lifts off the software plane! */
+/* Authentic Apple iPhone Duo Spatial/Positional Frosted-Window Blur (100% ZERO-FLICKER!)
+   - ZERO backdrop-filter during 3D folding (eliminates Chromium macOS Metal Skia compositor
+     tile-eviction black-frame flicker completely!).
+   - Uses 2 static pre-blurred masked UI clones (fixed 7px soft + 18px deep) rasterized ONCE
+     at fold start and driven purely by opacity -> 0 GPU kernel reallocation, 0 banding!
+   - Smooth mask-image gradients keep 0%..24% next to the hinge crease 100% UNBLURRED and
+     blend continuously outward toward the free edge!
+   - Tapered top/bottom OLED black space wedges pair with pure-2D hinge-anchored scaleX! */
+.rds-css3d-screen.is-fold-half *,
+.rds-css3d-screen.is-folding * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .rds-fold-optics {
   display: none;
   position: absolute;
@@ -536,7 +543,6 @@
   border-radius: inherit;
   --fold-b1: 0;
   --fold-b2: 0;
-  --fold-b3: 0;
   --fold-dark: 0;
   --fold-blackout: 0;
   --fold-dir: 270deg;
@@ -553,7 +559,7 @@
 /* Clamshell top lid: hinge BOTTOM (0px sharp), free edge TOP (max blur) */
 .rds-fold-optics.is-from-outer-top { --fold-dir: 180deg; }
 
-.rds-fb-band,
+.rds-fb-clone-mask,
 .rds-fb-dark,
 .rds-fb-wedge,
 .rds-fb-blackout {
@@ -561,33 +567,47 @@
   inset: 0;
   pointer-events: none;
   display: block;
+  overflow: hidden;
 }
 
-/* Layer 1 (fixed 5px): Wide whisper-soft onset — 0%..20% from crease stays 100% crystal sharp! */
-.rds-fb-b1 {
+.rds-fb-clone-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.rds-css3d-screen.is-fold-left .rds-fb-clone-host {
+  width: 810px;
+  height: 590px;
+  left: 0;
+}
+
+/* Clone 1 (static 7px): Whisper-soft frosted onset — 0%..22% next to crease stays 100% razor sharp! */
+.rds-fb-m1 {
   opacity: var(--fold-b1, 0);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 38%, rgba(0, 0, 0, 0.36) 62%, rgba(0, 0, 0, 0) 80%);
-  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 38%, rgba(0, 0, 0, 0.36) 62%, rgba(0, 0, 0, 0) 80%);
+  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0.40) 60%, rgba(0, 0, 0, 0) 78%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0.40) 60%, rgba(0, 0, 0, 0) 78%);
+}
+.rds-fb-m1 .rds-fb-clone-blur {
+  width: 100%;
+  height: 100%;
+  filter: blur(7px) saturate(1.06);
+  transform: translateZ(0);
 }
 
-/* Layer 2 (fixed 13px): Mid-to-outer frosted tracing-paper diffusion — 0%..34% from crease untouched! */
-.rds-fb-b2 {
+/* Clone 2 (static 19px): Deep outer free-edge optical defocus — 0%..42% from crease untouched! */
+.rds-fb-m2 {
   opacity: var(--fold-b2, 0);
-  backdrop-filter: blur(13px);
-  -webkit-backdrop-filter: blur(13px);
-  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.88) 28%, rgba(0, 0, 0, 0.32) 48%, rgba(0, 0, 0, 0) 66%);
-  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.88) 28%, rgba(0, 0, 0, 0.32) 48%, rgba(0, 0, 0, 0) 66%);
+  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 24%, rgba(0, 0, 0, 0.30) 44%, rgba(0, 0, 0, 0) 58%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 24%, rgba(0, 0, 0, 0.30) 44%, rgba(0, 0, 0, 0) 58%);
 }
-
-/* Layer 3 (fixed 24px): Deep outer free-edge defocus — 0%..50% from crease untouched! */
-.rds-fb-b3 {
-  opacity: var(--fold-b3, 0);
-  backdrop-filter: blur(24px) brightness(0.94);
-  -webkit-backdrop-filter: blur(24px) brightness(0.94);
-  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.84) 20%, rgba(0, 0, 0, 0.24) 36%, rgba(0, 0, 0, 0) 50%);
-  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.84) 20%, rgba(0, 0, 0, 0.24) 36%, rgba(0, 0, 0, 0) 50%);
+.rds-fb-m2 .rds-fb-clone-blur {
+  width: 100%;
+  height: 100%;
+  filter: blur(19px) brightness(0.95);
+  transform: translateZ(0);
 }
 
 /* Smooth exponential tracing-paper light-attenuation darkening growing ONLY away from the sharp hinge */
@@ -595,9 +615,9 @@
   opacity: var(--fold-dark, 0);
   background: linear-gradient(
     var(--fold-dir),
-    rgba(0, 0, 0, 0.86) 0%,
-    rgba(2, 3, 7, 0.56) 22%,
-    rgba(6, 8, 14, 0.20) 46%,
+    rgba(0, 0, 0, 0.84) 0%,
+    rgba(2, 3, 7, 0.54) 22%,
+    rgba(6, 8, 14, 0.19) 46%,
     rgba(8, 10, 18, 0.03) 64%,
     rgba(8, 10, 18, 0.0) 76%
   );
@@ -618,8 +638,8 @@
     linear-gradient(346deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%);
 }
 
-/* Plane-locked right half: zero blur bands or wedges, only smooth hardware blackout handoff! */
-.rds-fold-optics.is-plane-locked .rds-fb-band,
+/* Plane-locked right half: zero blur clones or wedges, only smooth hardware blackout handoff! */
+.rds-fold-optics.is-plane-locked .rds-fb-clone-mask,
 .rds-fold-optics.is-plane-locked .rds-fb-dark,
 .rds-fold-optics.is-plane-locked .rds-fb-wedge {
   display: none;
@@ -640,14 +660,14 @@
   box-shadow: 0 0 0 2.2px #4c566d, 0 32px 72px rgba(0, 0, 0, 0.42);
 }
 
-/* Authentic iPhone 18 Pro Dynamic Island (Pure Black Pill, Subtle Optical Lens) */
+/* Authentic iPhone 18 Pro Max Refined Dynamic Island (Sleeker Pill on 6.9" Display) */
 .rds-dynamic-island {
   position: absolute;
-  top: 10px;
+  top: 9px;
   left: 50%;
   transform: translateX(-50%);
-  width: 88px;
-  height: 24px;
+  width: 82px;
+  height: 22px;
   border-radius: 999px;
   background: #000000;
   z-index: 90;
@@ -1323,6 +1343,7 @@ button.rds-duo-widget-card:active {
   width: 42px;
   height: 42px;
   display: block;
+  color: #ffffff;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.42));
 }
 
@@ -1688,15 +1709,16 @@ button.rds-duo-widget-card:active {
   overflow: hidden;
 }
 
-/* Left Rail in Unfolded 7.6" Dual-Pane */
+/* Left Rail in Unfolded 7.6" Dual-Pane (Pairs with Persistent Right-Edge Duo Rail!) */
 .rds-dual-left {
-  width: 304px;
+  width: 274px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--rds-app-surface);
   border-right: 1px solid var(--rds-app-border);
   overflow: hidden;
+  padding-top: 8px;
 }
 .rds-dual-right {
   flex: 1;
@@ -1705,6 +1727,207 @@ button.rds-duo-widget-card:active {
   flex-direction: column;
   background: var(--rds-app-bg);
   overflow: hidden;
+  padding-top: 8px;
+}
+
+/* Authentic iPhone Duo Persistent Right-Edge Vertical Rail (Both 5.4" Folded Cover & 7.6" Unfolded Flat!) */
+.rds-duo-app-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+  position: relative;
+}
+.rds-duo-app-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.rds-duo-app-main.is-cover-pane {
+  padding-top: 10px;
+}
+.rds-duo-app-main.is-cinema-pane {
+  padding-top: 0;
+  background: #05060a;
+}
+
+.rds-duo-edge-rail {
+  width: 62px;
+  flex-shrink: 0;
+  height: 100%;
+  padding: 12px 5px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(180deg, rgba(10, 12, 18, 0.96) 0%, rgba(7, 9, 14, 0.98) 100%);
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+  z-index: 35;
+  position: relative;
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) {
+  background: linear-gradient(180deg, rgba(238, 241, 248, 0.96) 0%, rgba(231, 235, 244, 0.98) 100%);
+  border-left-color: rgba(16, 22, 36, 0.08);
+}
+.rds-duo-edge-rail.is-on-dark {
+  background: #05060a;
+  border-left-color: rgba(255, 255, 255, 0.06);
+}
+
+.rds-duo-edge-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.rds-duo-edge-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.rds-duo-edge-time {
+  font-family: var(--rds-round);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-time {
+  color: #111420;
+}
+.rds-duo-edge-ring {
+  width: 36px;
+  height: 36px;
+  display: block;
+  color: #ffffff;
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-ring {
+  color: #111420;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
+}
+
+/* Vertical Liquid Glass Capsules inside Duo Right-Edge Rail */
+.rds-duo-edge-pill,
+.rds-duo-edge-tabs {
+  width: 44px;
+  padding: 5px 4px;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: linear-gradient(180deg, rgba(44, 50, 68, 0.62) 0%, rgba(22, 26, 38, 0.78) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0.8px rgba(255, 255, 255, 0.24),
+    inset 0 -0.8px 0.8px rgba(255, 255, 255, 0.08),
+    0 10px 22px rgba(0, 0, 0, 0.42);
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-pill,
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-tabs {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(242, 245, 252, 0.92) 100%);
+  border-color: rgba(16, 22, 36, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 18px rgba(16, 22, 36, 0.1);
+}
+
+.rds-duo-edge-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.78);
+  transition: background-color 0.16s var(--rds-ease), color 0.16s var(--rds-ease), transform 0.12s ease;
+}
+.rds-duo-edge-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.10);
+}
+.rds-duo-edge-btn:active {
+  transform: scale(0.92);
+}
+.rds-duo-edge-btn.is-active {
+  background: rgba(92, 140, 255, 0.28);
+  color: #82aeff;
+  box-shadow: inset 0 0 0 1px rgba(130, 174, 255, 0.34);
+}
+.rds-duo-edge-btn.is-accent {
+  color: #c8b6ff;
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-btn {
+  color: rgba(17, 20, 32, 0.68);
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-btn:hover {
+  color: #111420;
+  background: rgba(17, 20, 32, 0.07);
+}
+.rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) .rds-duo-edge-btn.is-active {
+  background: rgba(59, 130, 246, 0.16);
+  color: #2563eb;
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.28);
+}
+.rds-duo-edge-btn.is-disabled {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.rds-duo-edge-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--rds-amber);
+  color: #161005;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+.rds-duo-edge-badge.is-blue {
+  background: var(--rds-blue);
+  color: #ffffff;
+}
+
+/* Tighter Agents & Filter Fit inside 5.4" Cover Left of 62px Duo Edge Rail */
+.rds-duo-app-main.is-cover-pane .rds-pane-col {
+  padding: 2px 10px 16px;
+}
+.rds-duo-app-main.is-cover-pane .rds-filters {
+  gap: 4px;
+}
+.rds-duo-app-main.is-cover-pane .rds-filter-chip {
+  padding: 0 7.5px;
+  font-size: 10px;
+}
+.rds-duo-app-main.is-cover-pane .rds-reel-canvas {
+  padding: 44px 48px 148px 10px;
+}
+.rds-duo-app-main.is-cover-pane .rds-slide-headline {
+  font-size: 15.5px;
+}
+.rds-duo-app-main.is-cover-pane .rds-slide-code {
+  font-size: 8.5px;
+  padding: 8px;
 }
 
 /* 5-Tab Meniscus Liquid Glass Capsule Navigation Bar */

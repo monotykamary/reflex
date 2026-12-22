@@ -105,6 +105,8 @@ final class ReflexiOSTests: XCTestCase {
             override: nil
         )
         XCTAssertEqual(cover.posture, .foldedCover)
+        XCTAssertTrue(cover.posture.usesDuoEdgeRail)
+        XCTAssertEqual(cover.resolvedVerticalBarEdge, .trailing)
 
         let flat = DuoPostureClassifier.classify(
             size: CGSize(width: 840, height: 760),
@@ -116,6 +118,27 @@ final class ReflexiOSTests: XCTestCase {
         XCTAssertEqual(flat.posture, .unfoldedFlat)
         XCTAssertTrue(flat.posture.showsThreeCapsuleHotbar)
         XCTAssertTrue(flat.posture.usesDualPaneWorkspace)
+        XCTAssertTrue(flat.posture.usesDuoEdgeRail)
+        XCTAssertEqual(flat.resolvedVerticalBarEdge, .trailing)
+
+        let regular = DuoPostureClassifier.classify(
+            size: CGSize(width: 393, height: 852),
+            hingeAngle: nil,
+            divisionRect: .zero,
+            previous: .regularPortrait,
+            override: nil
+        )
+        XCTAssertEqual(regular.posture, .regularPortrait)
+        XCTAssertFalse(regular.posture.usesDuoEdgeRail)
+        XCTAssertFalse(DevicePosture.clamshell.usesDuoEdgeRail)
+
+        let flippedGeo = PostureGeometry(
+            posture: .foldedCover,
+            containerSize: CGSize(width: 360, height: 740),
+            hingeAngleDegrees: 0,
+            verticalBarEdge: .leading
+        )
+        XCTAssertEqual(flippedGeo.resolvedVerticalBarEdge, .leading)
     }
 
     // MARK: - Pointer Acceleration S-Curve & QR Pairing Parser
