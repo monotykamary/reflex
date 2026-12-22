@@ -22,11 +22,11 @@ time = "0.3"
 tokio = { version = "1", features = ["full"] }
 vt100 = "0.16"
 x509-parser = "0.18"
-gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
-gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
 
 [dev-dependencies]
-gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.73.0" }
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
 
 [profile.release]
 strip = true
