@@ -69,10 +69,10 @@ ${rows.map(r => `  ${r.event}: ${JSON.stringify({pending:r.pending, confirmed:r.
 } as const
 `)
 const swift = (s: string | null) => s ? '.' + s : 'nil'
-emit('../../app/Sources/Reflex/SessionClose.generated.swift', `enum SessionClose {
+emit('../../app/Sources/ReflexShared/SessionClose.generated.swift', `public enum SessionClose: Equatable, Sendable {
     case pending, confirmed
-    enum Event { case ${events.join(', ')} }
-    func next(_ event: Event) -> SessionClose? {
+    public enum Event: Equatable, Sendable { case ${events.join(', ')} }
+    public func next(_ event: Event) -> SessionClose? {
         switch event {
 ${rows.map(r => `        case .${r.event}: return ${r.pending === r.confirmed ? swift(r.pending) : `self == .pending ? ${swift(r.pending)} : ${swift(r.confirmed)}`}`).join('\n')}
         }
