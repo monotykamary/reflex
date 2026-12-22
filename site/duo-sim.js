@@ -2174,14 +2174,17 @@
       const blur = Math.max(0, Math.min(1, Number(o.blur) || 0));
       const dark = Math.max(0, Math.min(1, Number(o.dark) || 0));
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
-      const stretchX = typeof o.stretchX === 'number' ? o.stretchX : 1.0;
+      const portalTiltDeg = typeof o.portalTiltDeg === 'number' ? o.portalTiltDeg : 0;
 
+      // Stationary software-plane perspective taper (anchored 100% flush at the hinge edge!):
+      // Pushing the outer free edge back in perspective reveals authentic OLED "black space"
+      // along the top, bottom & outer free edge as the physical screen lifts away from the plane!
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
       if (viewport) {
         if (viewport.style.filter) viewport.style.filter = '';
-        if (Math.abs(stretchX - 1.0) > 0.004) {
+        if (Math.abs(portalTiltDeg) > 0.25) {
           viewport.style.transformOrigin = o.originX || '0% 50%';
-          viewport.style.transform = 'scaleX(' + stretchX.toFixed(4) + ')';
+          viewport.style.transform = 'perspective(1150px) rotateY(' + portalTiltDeg.toFixed(2) + 'deg)';
         } else if (viewport.style.transform && !viewport.classList.contains('rds-fold-clip-inner')) {
           viewport.style.transform = '';
           viewport.style.transformOrigin = '';
@@ -2253,31 +2256,31 @@
         ctx.foldSnapshotActive = false;
       }
 
-      // ---- APPLE iPHONE DUO "FROSTED WINDOW / SOFTWARE PLANE" PHYSICS ----
-      // 1. Front Cover Display (peeling AWAY from software plane as deg goes 0° -> 78°):
-      //    Hinge edge (LEFT) stays sharp on the plane; outer RIGHT edge blurs & darkens outward!
+      // ---- APPLE iPHONE DUO "FROSTED WINDOW + BLACK SPACE" SOFTWARE-PLANE PHYSICS ----
+      // 1. Front Cover Display (peeling AWAY from software plane as deg goes 0° -> 72°):
+      //    Hinge edge (LEFT) stays 100% sharp & flush; outer RIGHT edge lifts off the software plane,
+      //    revealing tapered OLED black space + gradual spatial blur + darkening before powering off!
       const coverAngleRad = THREE.MathUtils.degToRad(Math.min(90, deg));
       const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
-      const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.85) : 0;
-      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.35) * 0.86 : 0;
-      const coverBlackout = isBook ? smoothstepRange(deg, 22, 76) : 0;
-      const coverStretch = (isBook && deg > 1.5 && deg < 82)
-        ? 1 + (1 / Math.max(0.54, Math.cos(THREE.MathUtils.degToRad(Math.min(58, deg)))) - 1) * 0.44
-        : 1.0;
+      const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.95) : 0;
+      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.38) * 0.86 : 0;
+      const coverBlackout = isBook ? smoothstepRange(deg, 24, 72) : 0;
+      // Positive rotateY around left hinge pushes right edge back -> tapered OLED black space top/bottom/right!
+      const coverPortalTilt = (isBook && deg > 1.5 && deg < 76) ? (coverSin * 26.0) : 0;
 
-      // 2. Inner Unfolded Displays (waking up ~46°->104°, converging onto software plane at 180°):
-      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO DARKENING!
-      //    - Left Wing (foldLeft): Hinge edge (RIGHT) is 100% SHARP on plane; outer LEFT edge
-      //      blurs & darkens proportional to sin(180° - deg), smoothly retracting to 0px at 180°!
+      // 2. Inner Unfolded Displays (waking up ~52°->104°, converging onto software plane at 180°):
+      //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO BLACK SPACE!
+      //    - Left Wing (foldLeft): Hinge edge (RIGHT) is 100% SHARP & FLUSH on the software plane;
+      //      outer LEFT edge tapers into authentic OLED black space + gradual spatial blur + darkening,
+      //      smoothly closing the black space and converging to 0px blur at 180°!
       const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
       const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
       const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
-      const leftBlur = inMidFold ? Math.pow(innerSin, 0.88) : 0;
-      const leftDark = inMidFold ? Math.pow(innerSin, 1.42) * 0.78 : 0;
-      const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 44, 102)) : 0;
-      const leftStretch = (inMidFold && alphaDeg > 1.5 && alphaDeg < 82)
-        ? 1 + (1 / Math.max(0.56, Math.cos(THREE.MathUtils.degToRad(Math.min(56, alphaDeg)))) - 1) * 0.42
-        : 1.0;
+      const leftBlur = inMidFold ? Math.pow(innerSin, 1.0) : 0;
+      const leftDark = inMidFold ? Math.pow(innerSin, 1.45) * 0.80 : 0;
+      const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 54, 104)) : 0;
+      // Negative rotateY around right hinge (405px) pushes left edge back -> tapered OLED black space top/bottom/left!
+      const leftPortalTilt = (inMidFold && alphaDeg > 1.5 && alphaDeg < 88) ? (-innerSin * 28.0) : 0;
 
       const activeMetric = deg < 90 ? coverBlur : leftBlur;
       ctx.hingeOpticsFactor = activeMetric > 0.012 ? Number(activeMetric.toFixed(3)) : 0;
@@ -2286,16 +2289,16 @@
 
       driveFrostedWindow(ctx.screenEls.cover, {
         blur: coverBlur, dark: coverDark, blackout: coverBlackout,
-        stretchX: coverStretch, originX: '0% 50%'
+        portalTiltDeg: coverPortalTilt, originX: '0% 50%'
       });
-      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0 });
+      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, portalTiltDeg: 0 });
       driveFrostedWindow(ctx.screenEls.foldLeft, {
         blur: leftBlur, dark: leftDark, blackout: innerBlackout,
-        stretchX: leftStretch, originX: '405px 50%'
+        portalTiltDeg: leftPortalTilt, originX: '405px 50%'
       });
-      // Plane-locked Right Half: NEVER blurs! Only wakes smoothly from black on hardware handoff!
+      // Plane-locked Right Half: NEVER blurs, NEVER shifts! Only wakes smoothly from black on hardware handoff!
       driveFrostedWindow(ctx.screenEls.foldRight, {
-        blur: 0, dark: 0, blackout: innerBlackout
+        blur: 0, dark: 0, blackout: innerBlackout, portalTiltDeg: 0
       });
 
       // Layer 3 subtle frosted-glass scattering overlay (ZERO on plane-locked foldRight & flat!)
@@ -2445,10 +2448,12 @@
       const clamUnderDesk = isClam && ctx.camera && ctx.camera.position.y < -2;
 
       const want = {
-        cover: isBook && deg < 86,
+        // Hide cover cleanly once powered off (~72°) so WebGL glossy rounded cover glass shows with zero edge bleed!
+        cover: isBook && deg < 74,
         flat: isBook && deg >= 177,
-        foldLeft: inMidFold && deg >= 14,
-        foldRight: inMidFold && deg >= 10,
+        // Hide left inner wing while powered off / edge-on (< 56° or steep grazing) so it NEVER paints over titanium edge!
+        foldLeft: inMidFold && deg >= 56,
+        foldRight: inMidFold && deg >= 24,
         clamTop: isClam && !clamUnderDesk,
         clamBottom: isClam && !clamBottomBlocked,
         proPortrait: isPort,
@@ -2460,7 +2465,10 @@
         const obj = ctx.cssObjs[k];
         const el = ctx.screenEls[k];
         if (!obj || !el) return;
-        const show = want[k] && isCssObjFacingCamera(obj, 0.005);
+        // Require a healthy viewing angle (dot > 0.09) on swinging book leaves so an edge-on CSS3D sliver
+        // NEVER paints on top of the Layer 1 rounded titanium frame! (Keep Clamshell crisp at 0.005!)
+        const minDot = (k === 'foldLeft' || (k === 'cover' && deg > 4)) ? 0.09 : 0.005;
+        const show = want[k] && isCssObjFacingCamera(obj, minDot);
         facingMap[k] = show;
         obj.visible = show;
         const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
@@ -4258,9 +4266,14 @@
           : '<div class="rds-screen-viewport" data-screen-content></div>') +
         (o.opticsCls
           ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
-              '<i class="rds-fb-band rds-fb-b1"></i>' +
-              '<i class="rds-fb-band rds-fb-b2"></i>' +
-              '<i class="rds-fb-band rds-fb-b3"></i>' +
+              '<i class="rds-fb-step rds-fb-s1"></i>' +
+              '<i class="rds-fb-step rds-fb-s2"></i>' +
+              '<i class="rds-fb-step rds-fb-s3"></i>' +
+              '<i class="rds-fb-step rds-fb-s4"></i>' +
+              '<i class="rds-fb-step rds-fb-s5"></i>' +
+              '<i class="rds-fb-step rds-fb-s6"></i>' +
+              '<i class="rds-fb-step rds-fb-s7"></i>' +
+              '<i class="rds-fb-step rds-fb-s8"></i>' +
               '<i class="rds-fb-dark"></i>' +
               '<i class="rds-fb-blackout"></i>' +
             '</div>'
