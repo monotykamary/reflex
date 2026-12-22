@@ -1552,6 +1552,7 @@
 
       remoteZoom: 1.0,
       zoomBarOpen: false,
+      hudHidden: false,
       micLive: false,
       touchMode: false,
       remoteKbdOpen: false,
@@ -1838,7 +1839,7 @@
       } else if (!state.appOpen) {
         hint = '<span>Tap <strong>Reflex</strong> to launch inside the screen · Use the controls to <strong>Unfold</strong> or open <strong>90° Clamshell</strong></span>';
       } else if (state.activeDesktop) {
-        hint = '<span>Streaming <strong>Mac Studio</strong> · Try <strong>2.5× Zoom</strong>, <strong>Mic</strong>, <strong>KeyDeck</strong>, or fold to <strong>90° Clamshell</strong></span>';
+        hint = '<span>Streaming <strong>Mac Studio</strong> · Try <strong>2.5× Zoom</strong>, <strong>Mic</strong>, <strong>KeyDeck</strong>, click/drag the <strong>grabber</strong> to hide HUD, or fold to <strong>90° Clamshell</strong></span>';
       } else {
         hint = '<span>Free-roam live app · Explore <strong>Agents</strong>, <strong>Terminal</strong>, <strong>Feed</strong>, <strong>Desktops</strong> &amp; <strong>Settings</strong> · Press <strong>Home</strong> anytime</span>';
       }
@@ -2600,12 +2601,12 @@
             '<div class="rds-mic-banner"><span style="color:var(--rds-orange);display:inline-flex">' + IC.mic + '</span><span>Your Mac hears this phone · Reflex Microphone</span><span class="rds-wave" style="color:var(--rds-orange)"><i></i><i></i><i></i><i></i><i></i></span><button type="button" class="rds-mic-banner-off" data-action="toggle-mic">Off</button></div>'
           ) : '') +
           (state.spotlightOpen ? '<div class="rds-spotlight-pop">' + IC.search + '<span style="flex:1">Spotlight · <span style="opacity:.6">agy, claude, codex…</span></span><button type="button" data-action="toggle-spotlight">esc</button></div>' : '') +
-          (state.remotePeekOpen ? '<div class="rds-remote-peek-pop">' + renderPeekCardHtml(true) + '</div>' : '') +
-          (state.remoteKbdOpen ? '<div class="rds-remote-kbd-overlay">' + renderKeyDeckHtml('overlay') + '</div>' : '') +
-          ((state.zoomBarOpen || state.remoteZoom > 1.02) ? (
+          (state.remotePeekOpen && !state.hudHidden ? '<div class="rds-remote-peek-pop">' + renderPeekCardHtml(true) + '</div>' : '') +
+          (state.remoteKbdOpen && !state.hudHidden ? '<div class="rds-remote-kbd-overlay">' + renderKeyDeckHtml('overlay') + '</div>' : '') +
+          ((state.zoomBarOpen || state.remoteZoom > 1.02) && !state.hudHidden ? (
             '<div class="rds-zoom-bar" data-zoom-bar><span class="rds-zoom-val" data-zoom-val>' + state.remoteZoom.toFixed(1) + '×</span><div class="rds-zoom-track" data-zoom-track>' + ticks.join('') + '<span class="rds-zoom-thumb" data-zoom-thumb style="left:' + zoomPct.toFixed(1) + '%"></span></div><button type="button" class="rds-fit-btn" data-action="zoom-fit">100% Fit</button></div>'
           ) : '') +
-          '<div class="rds-hotbar-wrap' + (state.leftHanded ? ' is-left-handed' : '') + '">' +
+          '<div class="rds-hotbar-wrap' + (state.leftHanded ? ' is-left-handed' : '') + (state.hudHidden ? ' is-hud-hidden' : '') + '" data-hud-hotbar>' +
             '<div class="rds-capsule rds-cap-1">' +
               '<button type="button" class="rds-hb-btn" data-action="toggle-telemetry" title="Display &amp; Stats">' + IC.gear + '</button>' +
               '<button type="button" class="rds-hb-btn is-blue-tint" data-action="cycle-display" title="Virtual Display">' + IC.display + '</button>' +
@@ -2625,7 +2626,7 @@
               '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Reflex Camera · CMIOExtension ready">' + IC.cam + '</button>' +
             '</div>' +
             '<div class="rds-cap-3-stack">' +
-              '<span class="rds-cap-grabber" aria-hidden="true"></span>' +
+              '<button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD (click or drag down)" aria-label="Hide remote HUD"><span class="rds-cap-grabber" aria-hidden="true"></span></button>' +
               '<div class="rds-capsule rds-cap-3">' +
                 '<button type="button" class="rds-hb-btn" data-action="toggle-remote-peek">' + IC.spark + '</button>' +
                 '<button type="button" class="rds-hb-btn' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic">' + IC.mic + '</button>' +
@@ -2633,6 +2634,10 @@
               '</div>' +
             '</div>' +
           '</div>' +
+          '<button type="button" class="rds-hud-reveal' + (state.leftHanded ? ' is-left-handed' : '') + (state.hudHidden ? ' is-visible' : '') + '" data-action="toggle-hud" data-hud-grabber="show" title="Show HUD (click or drag up)" aria-label="Show remote HUD">' +
+            '<span class="rds-hud-reveal-bar" aria-hidden="true"></span>' +
+            (beadPending ? '<i class="rds-hud-reveal-dot" aria-label="1 agent asking"></i>' : '') +
+          '</button>' +
         '</div>'
       );
     }
@@ -2800,18 +2805,23 @@
 
     function renderProPortraitRemoteMacHtml() {
       const desktopObj = DESKTOPS.find(function (d) { return d.id === state.activeDesktop; }) || DESKTOPS[0];
+      const beadPending = state.peekStatus === 'pending';
       return (
-        '<div class="rds-cover-pad-view">' +
-          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:290px">' +
+        '<div class="rds-cover-pad-view" style="position:relative">' +
+          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + (state.hudHidden ? '100%' : '290px') + ';transition:height 320ms var(--rds-spring)">' +
             '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
             '<div class="rds-ios-status is-on-dark"><span>09:41</span><span class="rds-ios-status-right">5G · 8 ms</span></div>' +
-            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:40px;height:212px">' + renderAgyWindowInnerHtml(true) + '</div>' +
+            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:40px;height:' + (state.hudHidden ? '540px' : '212px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
             '<button type="button" class="rds-back-pill" style="top:auto;bottom:8px;left:10px" data-action="exit-desktop">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button>' +
           '</div>' +
-          (state.proRemoteKbd
-            ? '<div style="flex:1;padding:8px 8px 16px;background:#0d0f17">' + renderKeyDeckHtml('portrait') + '</div>'
-            : '<div class="rds-cover-pad-bottom">' +
+          (state.hudHidden ? '' : (state.proRemoteKbd
+            ? '<div style="flex:1;padding:6px 8px 16px;background:#0d0f17;display:flex;flex-direction:column">' +
+                '<div style="display:flex;justify-content:center;margin-bottom:2px"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
+                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait') + '</div>' +
+              '</div>'
+            : '<div class="rds-cover-pad-bottom" style="padding-top:4px">' +
+                '<div style="display:flex;justify-content:center"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
                 '<div class="rds-pad-row">' +
                   '<div class="rds-trackpad' + (state.dragLock ? ' is-drag-lock' : '') + '" data-trackpad>' +
                     '<div class="rds-pad-hint">Portrait Remote Trackpad<br>Tap KeyDeck below or Rotate for full Mac hotbar</div>' +
@@ -2823,7 +2833,11 @@
                   '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic">' + IC.mic + '</button>' +
                   '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-key="Enter">' + IC.ret + '</button><button type="button" class="rds-hb-btn" data-action="toggle-drag-lock">' + IC.lock + '</button></div>' +
                 '</div>' +
-              '</div>') +
+              '</div>')) +
+          '<button type="button" class="rds-hud-reveal' + (state.hudHidden ? ' is-visible' : '') + '" data-action="toggle-hud" data-hud-grabber="show" title="Show HUD" aria-label="Show remote HUD">' +
+            '<span class="rds-hud-reveal-bar" aria-hidden="true"></span>' +
+            (beadPending ? '<i class="rds-hud-reveal-dot" aria-label="1 agent asking"></i>' : '') +
+          '</button>' +
         '</div>'
       );
     }
@@ -3214,12 +3228,22 @@
       }, 950);
     }
 
+    function queryAllScreens(sel) {
+      const out = [];
+      Object.values(screenEls).forEach(function (scr) {
+        scr.querySelectorAll(sel).forEach(function (el) { out.push(el); });
+      });
+      return out;
+    }
+
     /* ----------------------------------------------------------------------
        High-Frequency Surface Interactions (Cursor, Zoom Ruler, Trackpad, Wheel)
        ---------------------------------------------------------------------- */
     function bindDynamicSurfaceEvents() {
       // 1. Live macOS Pointer Tracking on Unfolded Remote Mac
-      root.querySelectorAll('[data-remote-surface]').forEach(function (remoteSurf) {
+      queryAllScreens('[data-remote-surface]').forEach(function (remoteSurf) {
+        if (remoteSurf.dataset.rdsBound === '1') return;
+        remoteSurf.dataset.rdsBound = '1';
         const macCursor = remoteSurf.querySelector('[data-mac-cursor]');
         if (!macCursor) return;
         remoteSurf.addEventListener('pointermove', function (e) {
@@ -3236,7 +3260,9 @@
       });
 
       // 2. Draggable Camera-Style 2.5x Zoom Scrubber
-      root.querySelectorAll('[data-zoom-track]').forEach(function (zoomTrack) {
+      queryAllScreens('[data-zoom-track]').forEach(function (zoomTrack) {
+        if (zoomTrack.dataset.rdsBound === '1') return;
+        zoomTrack.dataset.rdsBound = '1';
         const stage = zoomTrack.closest('[data-remote-surface]');
         const zoomThumb = stage && stage.querySelector('[data-zoom-thumb]');
         const zoomVal = stage && stage.querySelector('[data-zoom-val]');
@@ -3263,7 +3289,9 @@
       });
 
       // 3. Dedicated Trackpad + 44px Blue Halo + 350ms Drag-Lock (Cover, Clamshell, Pro)
-      root.querySelectorAll('[data-trackpad]').forEach(function (pad) {
+      queryAllScreens('[data-trackpad]').forEach(function (pad) {
+        if (pad.dataset.rdsBound === '1') return;
+        pad.dataset.rdsBound = '1';
         const halo = pad.querySelector('[data-pad-halo]');
         const isClam = getActiveMode() === 'duo-clamshell';
         const cursorHost = isClam ? screenEls.clamTop : getActiveScreenEl();
@@ -3335,7 +3363,9 @@
       });
 
       // 4. Machined Right-Edge Vertical Scroll Wheel
-      root.querySelectorAll('[data-scroll-wheel]').forEach(function (wheel) {
+      queryAllScreens('[data-scroll-wheel]').forEach(function (wheel) {
+        if (wheel.dataset.rdsBound === '1') return;
+        wheel.dataset.rdsBound = '1';
         const isClam = getActiveMode() === 'duo-clamshell';
         const codeHost = isClam ? screenEls.clamTop : getActiveScreenEl();
         const codeInner = codeHost.querySelector('[data-cover-code]');
@@ -3371,11 +3401,47 @@
         wheel.addEventListener('pointercancel', endW);
       });
 
-      // 5. Controlled Input Sync (Agents Ask bar + Feed Reply bar)
-      root.querySelectorAll('[data-input="ask"]').forEach(function (inp) {
+      // 5. Hideable HUD Grabber Drag-Down / Drag-Up Gesture (Remote Mac Hotbar)
+      queryAllScreens('[data-hud-grabber]').forEach(function (grab) {
+        if (grab.dataset.hudBound === '1') return;
+        grab.dataset.hudBound = '1';
+        const dir = grab.getAttribute('data-hud-grabber'); // 'hide' | 'show'
+        let startY = null;
+        let triggeredDrag = false;
+        const onMove = function (e) {
+          if (startY === null || triggeredDrag) return;
+          const dy = e.clientY - startY;
+          if (dir === 'hide' && dy > 14) {
+            triggeredDrag = true;
+            grab._dragHandledAt = performance.now();
+            setHudHidden(true);
+          } else if (dir === 'show' && dy < -12) {
+            triggeredDrag = true;
+            grab._dragHandledAt = performance.now();
+            setHudHidden(false);
+          }
+        };
+        const onUp = function () {
+          startY = null;
+          global.removeEventListener('pointermove', onMove);
+          global.removeEventListener('pointerup', onUp);
+          global.removeEventListener('pointercancel', onUp);
+        };
+        grab.addEventListener('pointerdown', function (e) {
+          yieldTour();
+          startY = e.clientY;
+          triggeredDrag = false;
+          global.addEventListener('pointermove', onMove);
+          global.addEventListener('pointerup', onUp);
+          global.addEventListener('pointercancel', onUp);
+        });
+      });
+
+      // 6. Controlled Input Sync (Agents Ask bar + Feed Reply bar)
+      queryAllScreens('[data-input="ask"]').forEach(function (inp) {
         inp.addEventListener('input', function () { state.askDraft = inp.value; });
       });
-      root.querySelectorAll('[data-input="feed-reply"]').forEach(function (inp) {
+      queryAllScreens('[data-input="feed-reply"]').forEach(function (inp) {
         inp.addEventListener('input', function () { state.feedReplyDraft = inp.value; });
       });
     }
@@ -3383,6 +3449,32 @@
     /* ----------------------------------------------------------------------
        Navigation & State Actions
        ---------------------------------------------------------------------- */
+    function setHudHidden(hidden) {
+      const next = Boolean(hidden);
+      if (state.hudHidden === next) return;
+      state.hudHidden = next;
+      if (next) {
+        state.remotePeekOpen = false;
+        state.remoteKbdOpen = false;
+        state.zoomBarOpen = false;
+      }
+      // Smooth spring slide in-place if 3-capsule hotbar is mounted (zero DOM flash!)
+      const screenEl = getActiveScreenEl();
+      const hotbar = screenEl && screenEl.querySelector('[data-hud-hotbar]');
+      const reveal = screenEl && screenEl.querySelector('[data-hud-grabber="show"]');
+      if (hotbar && reveal) {
+        hotbar.classList.toggle('is-hud-hidden', next);
+        reveal.classList.toggle('is-visible', next);
+        if (next) {
+          screenEl.querySelectorAll('.rds-remote-peek-pop, .rds-remote-kbd-overlay, .rds-zoom-bar').forEach(function (el) {
+            el.remove();
+          });
+        }
+      } else {
+        renderAll(true);
+      }
+    }
+
     function setDevice(dev) {
       const next = dev === 'pro' ? 'pro' : 'duo';
       if (state.device === next) return;
@@ -3632,10 +3724,12 @@
         case 'connect-desktop':
           pushHistorySnapshot();
           state.activeDesktop = actEl.getAttribute('data-desktop') || 'mac-studio';
+          state.hudHidden = false;
           renderAll(true);
           break;
         case 'exit-desktop':
           state.activeDesktop = null;
+          state.hudHidden = false;
           state.activeTab = 'desktops';
           renderAll(true);
           break;
@@ -3692,6 +3786,10 @@
           state.touchMode = !state.touchMode;
           showToast(state.touchMode ? 'Direct Touch Mode' : 'Trackpad Pointer Mode');
           renderAll(true);
+          break;
+        case 'toggle-hud':
+          if (actEl._dragHandledAt && (performance.now() - actEl._dragHandledAt) < 500) return;
+          setHudHidden(!state.hudHidden);
           break;
         case 'toggle-remote-kbd':
           state.remoteKbdOpen = !state.remoteKbdOpen;
@@ -3904,7 +4002,11 @@
       connectDesktop: function (id) {
         state.appOpen = true;
         state.activeDesktop = id || 'mac-studio';
+        state.hudHidden = false;
         renderAll(true);
+      },
+      toggleHud: function (v) {
+        setHudHidden(typeof v === 'boolean' ? v : !state.hudHidden);
       },
       setClamTrackpad: function (on) {
         state.clamPadMode = Boolean(on);
@@ -3923,6 +4025,7 @@
           appOpen: state.appOpen,
           activeTab: state.activeTab,
           activeDesktop: state.activeDesktop,
+          hudHidden: state.hudHidden,
           peekStatus: state.peekStatus,
           clamPadMode: state.clamPadMode,
           three: stage3d.getState()

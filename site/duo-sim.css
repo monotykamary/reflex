@@ -3016,8 +3016,18 @@ button.rds-duo-widget-card:active {
   gap: 8px;
   padding: 0 14px;
   pointer-events: none;
+  transition: transform 360ms var(--rds-spring), opacity 240ms ease;
+  will-change: transform, opacity;
 }
 .rds-hotbar-wrap.is-left-handed { flex-direction: row-reverse; }
+.rds-hotbar-wrap.is-hud-hidden {
+  transform: translateY(76px) scale(0.96);
+  opacity: 0;
+  pointer-events: none !important;
+}
+.rds-hotbar-wrap.is-hud-hidden * {
+  pointer-events: none !important;
+}
 
 .rds-capsule {
   pointer-events: auto;
@@ -3033,9 +3043,91 @@ button.rds-duo-widget-card:active {
 }
 .rds-cap-1 { padding: 0 6px; gap: 3px; }
 .rds-cap-2 { padding: 0 7px; gap: 2px; }
-.rds-cap-3-stack { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.rds-cap-grabber { width: 24px; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.28); }
+.rds-cap-3-stack { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+
+/* Interactive Grabber Pill above Capsule 3 (Click or Drag Down to Hide HUD) */
+.rds-cap-grabber-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  min-width: 52px;
+  padding: 0 10px;
+  border-radius: 999px;
+  cursor: ns-resize;
+  touch-action: none;
+  transition: background-color 0.16s ease;
+}
+.rds-cap-grabber-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.rds-cap-grabber {
+  display: block;
+  width: 28px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.36);
+  transition: width 0.18s var(--rds-ease), background-color 0.18s ease;
+}
+.rds-cap-grabber-btn:hover .rds-cap-grabber {
+  width: 34px;
+  background: rgba(255, 255, 255, 0.78);
+}
 .rds-cap-3 { padding: 0 6px; gap: 3px; }
+
+/* Minimal Bottom-Right Frosted Glass Reveal Grabber Pill (when HUD is hidden) */
+.rds-hud-reveal {
+  position: absolute;
+  bottom: 16px;
+  right: 18px;
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 22px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(24, 27, 36, 0.64);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.32), 0 8px 22px rgba(0, 0, 0, 0.42);
+  cursor: ns-resize;
+  touch-action: none;
+  opacity: 0;
+  transform: translateY(20px) scale(0.9);
+  pointer-events: none;
+  transition: transform 340ms var(--rds-spring), opacity 220ms ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+.rds-hud-reveal.is-left-handed {
+  right: auto;
+  left: 18px;
+}
+.rds-hud-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.rds-hud-reveal:hover {
+  background: rgba(34, 40, 56, 0.84);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.rds-hud-reveal-bar {
+  display: block;
+  width: 26px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+}
+.rds-hud-reveal-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--rds-amber);
+  box-shadow: 0 0 8px rgba(255, 176, 33, 0.95);
+  animation: rds-breathe-amber 1.5s ease-in-out infinite;
+}
 
 .rds-hb-btn {
   min-width: 28px;
@@ -3199,6 +3291,8 @@ button.rds-duo-widget-card:active {
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: rgba(235, 240, 255, 0.8);
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.1);
