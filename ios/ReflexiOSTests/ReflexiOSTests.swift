@@ -139,6 +139,11 @@ final class ReflexiOSTests: XCTestCase {
             verticalBarEdge: .leading
         )
         XCTAssertEqual(flippedGeo.resolvedVerticalBarEdge, .leading)
+
+        // System appearance mode defaults to following iOS system theme (preferredColorScheme == nil)
+        XCTAssertNil(AppAppearanceMode.system.preferredColorScheme)
+        XCTAssertEqual(AppAppearanceMode.light.preferredColorScheme, .light)
+        XCTAssertEqual(AppAppearanceMode.dark.preferredColorScheme, .dark)
     }
 
     // MARK: - Pointer Acceleration S-Curve & QR Pairing Parser

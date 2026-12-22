@@ -78,7 +78,7 @@
     expose: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>',
     search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
     cam: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="14" height="12" rx="2.5"/><path d="M16.5 10.2 21.5 7v10l-5-3.2"/></svg>',
-    spark: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9L12 3z"/></svg>',
+    spark: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5l1.9 5.6L19.5 12l-5.6 1.9L12 19.5l-1.9-5.6L4.5 12l5.6-1.9L12 4.5z"/></svg>',
     mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0"/><line x1="12" y1="17.5" x2="12" y2="21.5"/><line x1="8.5" y1="21.5" x2="15.5" y2="21.5"/></svg>',
     kbd: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M7.5 13h9"/></svg>',
     pad: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="15.5" x2="21" y2="15.5"/><line x1="12" y1="15.5" x2="12" y2="20"/></svg>',
@@ -2397,7 +2397,6 @@
         if (optics.classList.contains('is-active')) {
           optics.classList.remove('is-active');
           optics.style.setProperty('--fold-b1', '0');
-          optics.style.setProperty('--fold-b2', '0');
           optics.style.setProperty('--fold-dark', '0');
           optics.style.setProperty('--fold-blackout', '0');
         }
@@ -2406,11 +2405,9 @@
       if (!optics.classList.contains('is-active')) {
         optics.classList.add('is-active');
       }
-      // Progressive opacity blend across the 2 static pre-blurred masked clones (ZERO backdrop-filter, ZERO flicker!):
-      const b1 = Math.min(1, blur * 1.18);
-      const b2 = Math.pow(blur, 1.42);
+      // Single static pre-blurred masked clone driven purely by opacity (ZERO backdrop-filter, ZERO flicker, 2x faster!):
+      const b1 = Math.min(1, Math.pow(blur, 0.92) * 1.08);
       optics.style.setProperty('--fold-b1', b1.toFixed(3));
-      optics.style.setProperty('--fold-b2', b2.toFixed(3));
       optics.style.setProperty('--fold-dark', dark.toFixed(3));
       optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
     }
@@ -2465,7 +2462,7 @@
       const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
       const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.95) : 0;
       const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.35) * 0.90 : 0;
-      const coverBlackout = isBook ? smoothstepRange(deg, 24, 72) : 0;
+      const coverBlackout = isBook ? smoothstepRange(deg, 20, 56) : 0;
       const coverScaleX = (isBook && deg > 1.5 && deg < 76) ? (1.0 - coverSin * 0.115) : 1.0;
 
       // 2. Inner Unfolded Displays (waking up ~54°->104°, converging onto software plane at 180°):
@@ -2610,14 +2607,19 @@
       ctx.clamTopPivot.updateWorldMatrix(true, false);
       const mat = ctx.clamTopPivot.matrixWorld;
 
-      // 8 corners of Top Lid titanium slab (slightly padded 1.5px to cover rounded bevel & spine lip!)
+      // 8 corners of Top Lid titanium slab (pre-allocated scratch vectors -> zero per-frame GC!)
       const localCorners = [
         [-303.5, -2.0, -10.5], [303.5, -2.0, -10.5], [303.5, 397.5, -10.5], [-303.5, 397.5, -10.5],
         [-303.5, -2.0,  10.5], [303.5, -2.0,  10.5], [303.5, 397.5,  10.5], [-303.5, 397.5,  10.5]
       ];
-      const worldCorners = localCorners.map(function (c) {
-        return new THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(mat);
-      });
+      if (!ctx._clamCorners) {
+        ctx._clamCorners = localCorners.map(function () { return new THREE.Vector3(); });
+      }
+      const worldCorners = ctx._clamCorners;
+      for (let ci = 0; ci < 8; ci++) {
+        const lc = localCorners[ci];
+        worldCorners[ci].set(lc[0], lc[1], lc[2]).applyMatrix4(mat);
+      }
       const edges = [
         [0, 1], [1, 2], [2, 3], [3, 0],
         [4, 5], [5, 6], [6, 7], [7, 4],
@@ -2765,6 +2767,7 @@
       };
 
       const facingMap = {};
+      const bookKeys = { cover: true, flat: true, foldLeft: true, foldRight: true };
       Object.keys(want).forEach(function (k) {
         const obj = ctx.cssObjs[k];
         const el = ctx.screenEls[k];
@@ -2774,13 +2777,34 @@
         const minDot = (k === 'foldLeft' || (k === 'cover' && deg > 4)) ? 0.09 : 0.005;
         const show = want[k] && isCssObjFacingCamera(obj, minDot);
         facingMap[k] = show;
-        obj.visible = show;
+
+        // ZERO-FLICKER GPU TEXTURE RETENTION:
+        // In Book mode, keep all 4 book CSS3D layers HOT in VRAM (obj.visible = true -> NEVER display:none!)
+        // and switch via visibility/opacity so macOS Chromium Metal NEVER drops black frames mid-fold!
+        if (bookKeys[k] && isBook) {
+          obj.visible = true;
+          if (k === 'cover') {
+            // Smooth opacity dissolve 52° -> 72° into WebGL reflective cover glass (eliminates 71°–74° pop!)
+            const coverFade = show ? (1 - smoothstepRange(deg, 52, 72)) : 0;
+            const vis = coverFade > 0.01;
+            el.style.visibility = vis ? 'visible' : 'hidden';
+            el.style.opacity = vis ? coverFade.toFixed(3) : '0';
+          } else {
+            el.style.visibility = show ? 'visible' : 'hidden';
+            el.style.opacity = show ? '1' : '0';
+          }
+        } else {
+          obj.visible = show;
+          el.style.visibility = show ? 'visible' : 'hidden';
+          el.style.opacity = show ? '1' : '0';
+        }
         const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
         el.style.pointerEvents = interactive ? 'auto' : 'none';
       });
 
       // Exact 3D Ray-Plane Occlusion Clip for foldRight when the swinging Left Leaf passes in front of it!
-      // Prevents Layer 2 CSS3D foldRight from ever painting on top of Layer 1 leftFrame titanium body (deg ~35°..96°)!
+      // ALWAYS keeps the exact same inset(...) syntax (never toggles to ''!) so Chromium NEVER tears down
+      // & drops a 1-frame black tile on foldRight around 104°–115°!
       const foldRightEl = ctx.screenEls.foldRight;
       if (foldRightEl) {
         let clipLeftPx = 0;
@@ -2791,7 +2815,6 @@
           const cam = ctx.camera.position;
           const planeZ = ctx.duoBookGroup.position.z + 10.05;
           const groupX = ctx.duoBookGroup.position.x;
-          // Test outer corners of Left Leaf titanium slab (front + back thickness)
           const corners = [
             [-412, 302, 9.5], [-412, -302, 9.5],
             [-412, 302, -9.5], [-412, -302, -9.5],
@@ -2800,7 +2823,6 @@
           for (let ci = 0; ci < corners.length; ci++) {
             const c = corners[ci];
             ctx._occPt.set(c[0], c[1], c[2]).applyMatrix4(ctx.bookLeftMesh.matrixWorld);
-            // Only occludes if this vertex sits between camera and foldRight's plane!
             if (ctx._occPt.z > planeZ + 1.0 && cam.z > ctx._occPt.z + 1.0) {
               const tHit = (planeZ - cam.z) / (ctx._occPt.z - cam.z);
               const hitWorldX = cam.x + tHit * (ctx._occPt.x - cam.x);
@@ -2810,9 +2832,11 @@
           }
           clipLeftPx = Math.max(0, Math.min(405, clipLeftPx));
         }
-        foldRightEl.style.clipPath = clipLeftPx > 0.5
-          ? ('inset(0 0 0 ' + clipLeftPx.toFixed(1) + 'px round 0 33px 33px 0)')
-          : '';
+        const nextClip = 'inset(0 0 0 ' + clipLeftPx.toFixed(1) + 'px round 0 33px 33px 0)';
+        if (foldRightEl._lastClip !== nextClip) {
+          foldRightEl._lastClip = nextClip;
+          foldRightEl.style.clipPath = nextClip;
+        }
       }
 
       // Sync Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils!
@@ -2821,7 +2845,7 @@
       if (ctx.ovProGroup) ctx.ovProGroup.visible = isPort || isLand;
 
       const bezelVis = {
-        cover: !!facingMap.cover,
+        cover: !!facingMap.cover && deg < 72,
         flat: !!facingMap.flat,
         foldLeft: !!facingMap.foldLeft,
         foldRight: !!facingMap.foldRight,
@@ -2914,6 +2938,7 @@
       const pose = computeCameraPose(nextMode, w, h);
       if (instant || prevMode === nextMode) setCameraImmediate(pose);
       else tweenCameraTo(pose);
+      ctx._wakeLoop && ctx._wakeLoop();
     }
 
     /* Direct live scrubbing of the 3D Duo Book Hinge (0° — 180°) */
@@ -2949,6 +2974,7 @@
         if (instant !== false) setCameraImmediate(pose);
         else tweenCameraTo(pose);
       }
+      ctx._wakeLoop && ctx._wakeLoop();
     }
 
     function resize() {
@@ -2974,6 +3000,7 @@
         ctx.defaultCamPos = pose.pos.clone();
         ctx.defaultCamTarget = pose.target.clone();
       }
+      ctx._wakeLoop && ctx._wakeLoop();
     }
 
     function resetOrbit() {
@@ -2984,6 +3011,7 @@
       ctx.isOrbited = false;
       ctx.lastReportedOrbited = false;
       onOrbitChange && onOrbitChange(false);
+      ctx._wakeLoop && ctx._wakeLoop();
     }
 
     function orbitTo(azimuthDeg, polarDeg, smooth, opts) {
@@ -3026,6 +3054,7 @@
       ctx.isOrbited = drifted;
       ctx.lastReportedOrbited = drifted;
       onOrbitChange && onOrbitChange(drifted);
+      ctx._wakeLoop && ctx._wakeLoop();
     }
 
     // Graceful 2D fallback (only used if WebGL fails to initialize)
@@ -3083,7 +3112,7 @@
           antialias: true,
           powerPreference: 'high-performance'
         });
-        webgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+        webgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.75));
         webgl.setSize(w, h, false);
         webgl.setClearColor(0x000000, 0);
         webgl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -3101,7 +3130,7 @@
           antialias: true,
           powerPreference: 'high-performance'
         });
-        overlayWebgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
+        overlayWebgl.setPixelRatio(Math.min(global.devicePixelRatio || 1, 1.75));
         overlayWebgl.setSize(w, h, false);
         overlayWebgl.setClearColor(0x000000, 0);
         overlayWebgl.domElement.className = 'rds-webgl-overlay';
@@ -3143,6 +3172,15 @@
         controls.rotateSpeed = 0.78;
         controls.addEventListener('start', function () {
           ctx.camTweening = false;
+          ctx._orbitDragging = true;
+          ctx._wakeLoop && ctx._wakeLoop();
+        });
+        controls.addEventListener('end', function () {
+          ctx._orbitDragging = false;
+          ctx._wakeLoop && ctx._wakeLoop();
+        });
+        controls.addEventListener('change', function () {
+          ctx._wakeLoop && ctx._wakeLoop();
         });
 
         // Procedural Micro-Sandblasted Frosted Ceramic Shield 2 Maps (Tactile Satin Depth!)
@@ -4016,11 +4054,24 @@
         };
         ctx.ready = true;
 
-        // Wall-clock delta-time (dt) animation loop
+        // On-Demand Wall-Clock Animation Loop: 120Hz silky smooth when active, 0.0% CPU/GPU when settled idle!
         let lastTs = performance.now();
+        let idleFrames = 0;
+        let prevCamX = NaN, prevCamY = NaN, prevCamZ = NaN;
+        ctx._loopActive = false;
+
+        ctx._wakeLoop = function wakeLoop() {
+          if (ctx.destroyed) return;
+          idleFrames = 0;
+          if (!ctx._loopActive) {
+            ctx._loopActive = true;
+            lastTs = performance.now();
+            ctx.rafId = requestAnimationFrame(ctx._runLoop);
+          }
+        };
+
         ctx._runLoop = function loop(now) {
           if (ctx.destroyed) return;
-          ctx.rafId = requestAnimationFrame(loop);
 
           const ts = now || performance.now();
           const dt = Math.min(0.1, Math.max(0.004, (ts - lastTs) / 1000));
@@ -4030,11 +4081,14 @@
           const kPro = 1 - Math.exp(-10.5 * dt);
 
           const bookDiff = ctx.targetHingeDeg - ctx.currentHingeDeg;
-          ctx.currentHingeDeg = Math.abs(bookDiff) > 0.25 ? ctx.currentHingeDeg + bookDiff * kFold : ctx.targetHingeDeg;
+          const bookMoving = Math.abs(bookDiff) > 0.25;
+          ctx.currentHingeDeg = bookMoving ? ctx.currentHingeDeg + bookDiff * kFold : ctx.targetHingeDeg;
           const clamDiff = ctx.targetClamAngleDeg - ctx.currentClamAngleDeg;
-          ctx.currentClamAngleDeg = Math.abs(clamDiff) > 0.25 ? ctx.currentClamAngleDeg + clamDiff * kFold : ctx.targetClamAngleDeg;
+          const clamMoving = Math.abs(clamDiff) > 0.25;
+          ctx.currentClamAngleDeg = clamMoving ? ctx.currentClamAngleDeg + clamDiff * kFold : ctx.targetClamAngleDeg;
           const proDiff = ctx.targetProRotZ - ctx.currentProRotZ;
-          ctx.currentProRotZ = Math.abs(proDiff) > 0.005 ? ctx.currentProRotZ + proDiff * kPro : ctx.targetProRotZ;
+          const proMoving = Math.abs(proDiff) > 0.005;
+          ctx.currentProRotZ = proMoving ? ctx.currentProRotZ + proDiff * kPro : ctx.targetProRotZ;
 
           const nowSec = ts * 0.001;
           origBookUpdate(nowSec);
@@ -4064,6 +4118,13 @@
 
           ctx.controls.update();
           updateCssVisibilityAndCrease();
+
+          const camDelta = Math.abs(ctx.camera.position.x - prevCamX) +
+            Math.abs(ctx.camera.position.y - prevCamY) +
+            Math.abs(ctx.camera.position.z - prevCamZ);
+          prevCamX = ctx.camera.position.x;
+          prevCamY = ctx.camera.position.y;
+          prevCamZ = ctx.camera.position.z;
 
           if (!ctx.camTweening && ctx.defaultCamPos) {
             const drifted = ctx.camera.position.distanceTo(ctx.defaultCamPos) > 26;
@@ -4096,11 +4157,23 @@
             ctx.overlayWebgl.clear();
             ctx._overlayCleared = true;
           }
+
+          const anyActive = bookMoving || clamMoving || proMoving || ctx.camTweening || ctx._orbitDragging || camDelta > 0.04;
+          if (anyActive) {
+            idleFrames = 0;
+            ctx.rafId = requestAnimationFrame(loop);
+          } else if (idleFrames < 18) {
+            idleFrames++;
+            ctx.rafId = requestAnimationFrame(loop);
+          } else {
+            ctx._loopActive = false;
+            ctx.rafId = null;
+          }
         };
 
         setMode(ctx.mode, true);
         ctx._syncCssMirrors();
-        ctx._runLoop();
+        ctx._wakeLoop();
       } catch (err) {
         console.warn('[ReflexDuoSim] WebGL init failed, activating fallback:', err);
         activateFallback();
@@ -4113,6 +4186,7 @@
       resize: resize,
       resetOrbit: resetOrbit,
       orbitTo: orbitTo,
+      wake: function () { ctx._wakeLoop && ctx._wakeLoop(); },
       getState: function () {
         return {
           ready: ctx.ready,
@@ -4535,6 +4609,7 @@
       coverScroll: 0,
       dragLock: false,
       coverCursor: { x: 52, y: 50 },
+      coverRemoteKbd: false,
       proRemoteKbd: false,
 
       // KeyDeck modifiers
@@ -4544,8 +4619,8 @@
       modActive: { Control: false, Alt: false, Meta: false },
       lastLitKey: null,
 
-      // Settings & Profiles state
-      appTheme: 'dark', // 'dark' | 'light'
+      // Settings & Profiles state (follows OS/browser system theme by default!)
+      appTheme: 'system', // 'system' | 'dark' | 'light'
       leftHanded: false,
       hapticsEnabled: true,
       gateMode: 'intent', // 'off' | 'harmless' | 'intent'
@@ -4618,8 +4693,7 @@
         (o.opticsCls
           ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
               (hasBlurClones
-                ? '<div class="rds-fb-clone-mask rds-fb-m1"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-soft></div></div></div>' +
-                  '<div class="rds-fb-clone-mask rds-fb-m2"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-deep></div></div></div>'
+                ? '<div class="rds-fb-clone-mask rds-fb-m1"><div class="rds-fb-clone-host" data-fold-blur-host><div class="rds-fb-clone-blur" data-fold-blur-soft></div></div></div>'
                 : '') +
               '<i class="rds-fb-dark"></i>' +
               '<i class="rds-fb-wedge"></i>' +
@@ -4688,14 +4762,10 @@
         if (rightClip) rightClip.innerHTML = renderUnfolded();
 
         const leftBlurSoft = screenEls.foldLeft.querySelector('[data-fold-blur-soft]');
-        const leftBlurDeep = screenEls.foldLeft.querySelector('[data-fold-blur-deep]');
         if (leftBlurSoft) leftBlurSoft.innerHTML = renderUnfolded();
-        if (leftBlurDeep) leftBlurDeep.innerHTML = renderUnfolded();
 
         const coverBlurSoft = screenEls.cover.querySelector('[data-fold-blur-soft]');
-        const coverBlurDeep = screenEls.cover.querySelector('[data-fold-blur-deep]');
         if (coverBlurSoft) coverBlurSoft.innerHTML = renderCover();
-        if (coverBlurDeep) coverBlurDeep.innerHTML = renderCover();
 
         lastFoldSyncRev = state.renderRev;
       }
@@ -4716,6 +4786,11 @@
         sliderEl.value = String(deg);
       }
     });
+
+    function getEffectiveAppTheme() {
+      if (state.appTheme === 'light' || state.appTheme === 'dark') return state.appTheme;
+      return (global.matchMedia && global.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+    }
 
     function getActiveMode() {
       if (state.device === 'pro') {
@@ -5622,7 +5697,7 @@
             '</div>' +
             '<div class="rds-sec-label">Appearance &amp; Ergonomics</div>' +
             '<div class="rds-setting-group">' +
-              '<div class="rds-setting-row"><div><div>App Theme</div><div class="rds-setting-sub">' + (state.appTheme === 'dark' ? 'Meniscus Dark' : 'Meniscus Light') + '</div></div><button type="button" class="rds-switch' + (state.appTheme === 'light' ? ' is-on' : '') + '" data-action="toggle-app-theme" aria-label="Toggle Light Theme"></button></div>' +
+              '<div class="rds-setting-row"><div><div>App Theme</div><div class="rds-setting-sub">' + (state.appTheme === 'system' ? ('System (' + (getEffectiveAppTheme() === 'light' ? 'Light' : 'Dark') + ')') : (state.appTheme === 'light' ? 'Meniscus Light' : 'Meniscus Dark')) + '</div></div><button type="button" class="rds-filter-chip is-active" data-action="toggle-app-theme" aria-label="Cycle App Theme">' + (state.appTheme === 'system' ? 'System' : (state.appTheme === 'light' ? 'Light' : 'Dark')) + '</button></div>' +
               '<div class="rds-setting-row"><div><div>Left-Handed Controls</div><div class="rds-setting-sub">Mirror scroll wheel &amp; hotbar</div></div><button type="button" class="rds-switch' + (state.leftHanded ? ' is-on' : '') + '" data-action="toggle-left-handed" aria-label="Toggle Left-Handed Controls"></button></div>' +
               '<div class="rds-setting-row"><div><div>Haptic Detents</div><div class="rds-setting-sub">KeyDeck &amp; 0.1× zoom ticks</div></div><button type="button" class="rds-switch' + (state.hapticsEnabled ? ' is-on' : '') + '" data-action="toggle-haptics" aria-label="Toggle Haptics"></button></div>' +
               '<div class="rds-setting-row"><div><div>Permission Guard</div><div class="rds-setting-sub">Thin-Wall Intent Policy</div></div><button type="button" class="rds-filter-chip is-active" data-action="cycle-gate-mode">' + state.gateMode + '</button></div>' +
@@ -5635,8 +5710,8 @@
     function renderQrModalHtml() {
       if (!state.showQrModal) return '';
       return (
-        '<div class="rds-modal-backdrop" data-action="close-qr">' +
-          '<div class="rds-qr-sheet" onclick="event.stopPropagation()">' +
+        '<div class="rds-modal-backdrop" data-action="close-qr-backdrop">' +
+          '<div class="rds-qr-sheet">' +
             '<div style="font-size:15px;font-weight:700">Pair a Mac via Tailscale</div>' +
             '<div style="font-size:11px;opacity:.68">Scan from Reflex on macOS → Settings → Phone</div>' +
             '<div class="rds-qr-box">' + renderQrSvg() + '</div>' +
@@ -5776,7 +5851,6 @@
             '<div class="rds-mac-win is-reflex-light' + (state.activeMacWin === 'agy' ? ' is-focused' : '') + (state.exposeActive ? ' is-expose' : '') + '" data-action="focus-win" data-win="agy" style="' + w1 + '">' + renderAgyWindowInnerHtml(compactLandscape) + '</div>' +
           '</div>' +
           '<div class="rds-mac-cursor" data-mac-cursor style="left:' + state.macCursor.x + '%;top:' + state.macCursor.y + '%">' + IC.macCursor + '</div>' +
-          '<button type="button" class="rds-back-pill" data-action="exit-desktop">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button>' +
           (state.telemetryOpen ? (
             '<div class="rds-telemetry-pop">' +
               '<div class="rds-telemetry-row"><span class="rds-telemetry-k">Host</span><span class="rds-telemetry-v">' + escapeHtml(desktopObj.name) + '</span></div>' +
@@ -5796,6 +5870,7 @@
           ) : '') +
           '<div class="rds-hotbar-wrap' + (state.leftHanded ? ' is-left-handed' : '') + (state.hudHidden ? ' is-hud-hidden' : '') + '" data-hud-hotbar>' +
             '<div class="rds-capsule rds-cap-1">' +
+              '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button>' +
               '<button type="button" class="rds-hb-btn" data-action="toggle-telemetry" title="Display &amp; Stats">' + IC.gear + '</button>' +
               '<button type="button" class="rds-hb-btn is-blue-tint" data-action="cycle-display" title="Virtual Display">' + IC.display + '</button>' +
               '<button type="button" class="rds-hb-btn' + (state.zoomBarOpen || state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" title="Zoom 2.5×">' + IC.split + '</button>' +
@@ -5937,56 +6012,73 @@
       const codeLines = [
         '<span class="rds-ln">01</span><span class="rds-kw">import</span> SwiftUI',
         '<span class="rds-ln">02</span><span class="rds-kw">struct</span> <span class="rds-typ">DuoPostureEngine</span> {',
-        '<span class="rds-ln">03</span>  <span class="rds-kw">static let</span> creaseDeadZone = <span class="rds-num">14</span>',
-        '<span class="rds-ln">04</span>  <span class="rds-kw">static let</span> resizeDebounceMs = <span class="rds-num">250</span>',
-        '<span class="rds-ln">05</span>  <span class="rds-kw">func</span> <span class="rds-fn">applyHingeAngle</span>(_ deg: <span class="rds-typ">Double</span>) {',
-        '<span class="rds-ln">06</span>    <span class="rds-kw">case</span> <span class="rds-num">0</span>..&lt;<span class="rds-num">30</span>: setPosture(.coverPad)',
-        '<span class="rds-ln">07</span>    <span class="rds-kw">case</span> <span class="rds-num">65</span>...<span class="rds-num">135</span>: setPosture(.clamshell90)',
-        '<span class="rds-ln">08</span>    <span class="rds-kw">default</span>: setPosture(.unfoldedFlat)',
-        '<span class="rds-ln">09</span>  }',
-        '<span class="rds-ln">10</span>  <span class="rds-com">// Machined right-edge scroll wheel</span>',
-        '<span class="rds-ln">11</span>  <span class="rds-kw">func</span> <span class="rds-fn">emitWheel</span>(_ dy: <span class="rds-typ">CGFloat</span>) { voxl.scroll(dy) }',
-        '<span class="rds-ln">12</span>}'
+        '<span class="rds-ln">03</span>  <span class="rds-kw">var</span> title = <span class="rds-str">"<span data-live-title>' + escapeHtml(state.editorTitle) + '</span>' + (state.coverRemoteKbd ? '<span class="rds-cursor"></span>' : '') + '"</span>',
+        '<span class="rds-ln">04</span>  <span class="rds-kw">static let</span> creaseDeadZone = <span class="rds-num">14</span>',
+        '<span class="rds-ln">05</span>  <span class="rds-kw">static let</span> resizeDebounceMs = <span class="rds-num">250</span>',
+        '<span class="rds-ln">06</span>  <span class="rds-kw">func</span> <span class="rds-fn">applyHingeAngle</span>(_ deg: <span class="rds-typ">Double</span>) {',
+        '<span class="rds-ln">07</span>    <span class="rds-kw">case</span> <span class="rds-num">0</span>..&lt;<span class="rds-num">30</span>: setPosture(.coverPad)',
+        '<span class="rds-ln">08</span>    <span class="rds-kw">case</span> <span class="rds-num">65</span>...<span class="rds-num">135</span>: setPosture(.clamshell90)',
+        '<span class="rds-ln">09</span>    <span class="rds-kw">default</span>: setPosture(.unfoldedFlat)',
+        '<span class="rds-ln">10</span>  }',
+        '<span class="rds-ln">11</span>  <span class="rds-com">// Machined right-edge scroll wheel</span>',
+        '<span class="rds-ln">12</span>  <span class="rds-kw">func</span> <span class="rds-fn">emitWheel</span>(_ dy: <span class="rds-typ">CGFloat</span>) { voxl.scroll(dy) }',
+        '<span class="rds-ln">13</span>}'
       ].map(function (l) { return '<div>' + l + '</div>'; }).join('');
 
       return (
         '<div class="rds-cover-pad-view">' +
           '<div class="rds-cover-mac-top rds-wallpaper-sequoia">' +
             '<div class="rds-mac-menubar" style="height:20px;font-size:9px;padding:0 12px">' +
-              '<div class="rds-mac-menu-left"><button type="button" data-action="exit-desktop" style="display:inline-flex;align-items:center;gap:3px;color:#fff;font-weight:700">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button></div>' +
-              '<div class="rds-mac-menu-right" style="font-size:9px"><span>Cover 5.4″</span>' + IC.wifiMenu + '<span>09:41</span></div>' +
+              '<div class="rds-mac-menu-left"><span style="display:inline-flex;align-items:center">' + IC.apple + '</span><span class="rds-mac-menu-app">Code</span><span class="rds-mac-menu-item">File</span><span class="rds-mac-menu-item">Edit</span></div>' +
+              '<div class="rds-mac-menu-right" style="font-size:9px"><i class="rds-dot-live" style="width:5px;height:5px"></i>' + IC.wifiMenu + '<span>09:41</span></div>' +
             '</div>' +
             '<div class="rds-cover-code-scroll">' +
-              '<div class="rds-mac-titlebar" style="height:21px;font-size:9px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span data-scroll-readout>' + Math.round((state.coverScroll / 110) * 100) + '%</span></div>' +
+              '<div class="rds-mac-titlebar" style="height:21px;font-size:9px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span data-scroll-readout>' + (state.coverRemoteKbd ? 'KeyDeck' : (Math.round((state.coverScroll / 110) * 100) + '%')) + '</span></div>' +
               '<div style="flex:1;overflow:hidden"><div class="rds-cover-code-inner" data-cover-code style="transform:translateY(-' + state.coverScroll + 'px)">' + codeLines + '</div></div>' +
             '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
             (state.dragLock ? '<button type="button" class="rds-drag-pill" data-action="release-drag">' + IC.lock + '<span>Tap to let go</span></button>' : '') +
             (state.micLive ? '<div class="rds-mic-banner" style="top:24px;font-size:9.5px"><span style="color:var(--rds-orange);display:inline-flex">' + IC.mic + '</span><span>Reflex Mic live</span></div>' : '') +
           '</div>' +
-          '<div class="rds-cover-pad-bottom">' +
-            '<div class="rds-pad-row' + (state.leftHanded ? ' is-left-handed' : '') + '">' +
-              '<div class="rds-trackpad' + (state.dragLock ? ' is-drag-lock' : '') + '" data-trackpad>' +
-                '<div class="rds-pad-hint">One-Handed Cover Trackpad<br>Glide cursor · Hold 350ms to drag</div>' +
-                '<div class="rds-pad-halo" data-pad-halo></div>' +
-              '</div>' +
-              '<div class="rds-scroll-wheel" data-scroll-wheel data-scroll-max="110">' +
-                '<div class="rds-wheel-ticks"></div><div class="rds-wheel-cue">↕</div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="rds-cover-dock">' +
-              '<div class="rds-cover-cap">' +
-                '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-clamshell" title="90° Clamshell KeyDeck">' + IC.kbd + '</button>' +
-                '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-unfolded" title="Unfold 7.6″">' + IC.display + '</button>' +
-                '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="exit-desktop"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>' +
-              '</div>' +
-              '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic" title="Reflex Mac Mic">' + IC.mic + '</button>' +
-              '<div class="rds-cover-cap">' +
-                '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Sent Return (↩)">' + IC.ret + '</button>' +
-                '<button type="button" class="rds-hb-btn' + (state.dragLock ? ' is-blue' : '') + '" data-action="toggle-drag-lock" title="Drag-Lock">' + IC.lock + '</button>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
+          (state.coverRemoteKbd
+            ? '<div class="rds-cover-pad-bottom" style="padding:6px 6px 14px;gap:6px">' +
+                '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait') + '</div>' +
+                '<div class="rds-cover-dock">' +
+                  '<div class="rds-cover-cap">' +
+                    '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button>' +
+                    '<button type="button" class="rds-hb-btn is-blue" data-action="toggle-cover-remote-kbd" title="Switch to Trackpad">' + IC.pad + '</button>' +
+                    '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-unfolded" title="Unfold 7.6″">' + IC.display + '</button>' +
+                  '</div>' +
+                  '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic" title="Reflex Mac Mic">' + IC.mic + '</button>' +
+                  '<div class="rds-cover-cap">' +
+                    '<button type="button" class="rds-hb-btn" data-key="Enter" title="Return">' + IC.ret + '</button>' +
+                    '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="exit-desktop"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>'
+            : '<div class="rds-cover-pad-bottom">' +
+                '<div class="rds-pad-row' + (state.leftHanded ? ' is-left-handed' : '') + '">' +
+                  '<div class="rds-trackpad' + (state.dragLock ? ' is-drag-lock' : '') + '" data-trackpad>' +
+                    '<div class="rds-pad-hint">One-Handed Cover Trackpad<br>Glide cursor · Hold 350ms to drag</div>' +
+                    '<div class="rds-pad-halo" data-pad-halo></div>' +
+                  '</div>' +
+                  '<div class="rds-scroll-wheel" data-scroll-wheel data-scroll-max="110">' +
+                    '<div class="rds-wheel-ticks"></div><div class="rds-wheel-cue">↕</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="rds-cover-dock">' +
+                  '<div class="rds-cover-cap">' +
+                    '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button>' +
+                    '<button type="button" class="rds-hb-btn" data-action="toggle-cover-remote-kbd" title="Folded Cover KeyDeck">' + IC.kbd + '</button>' +
+                    '<button type="button" class="rds-hb-btn" data-action="set-posture" data-posture="duo-unfolded" title="Unfold 7.6″">' + IC.display + '</button>' +
+                  '</div>' +
+                  '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic" title="Reflex Mac Mic">' + IC.mic + '</button>' +
+                  '<div class="rds-cover-cap">' +
+                    '<button type="button" class="rds-hb-btn" data-key="Enter" title="Return">' + IC.ret + '</button>' +
+                    '<button type="button" class="rds-hb-btn' + (state.dragLock ? ' is-blue' : '') + '" data-action="toggle-drag-lock" title="Drag-Lock">' + IC.lock + '</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>') +
         '</div>'
       );
     }
@@ -6001,12 +6093,16 @@
             '<div class="rds-ios-status is-pro-bar is-on-dark"><span>9:41</span>' + renderIosStatusIcons({ fiveG: true }) + '</div>' +
             '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + (state.hudHidden ? '568px' : '220px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
-            '<button type="button" class="rds-back-pill" style="top:auto;bottom:8px;left:10px" data-action="exit-desktop">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button>' +
           '</div>' +
           (state.hudHidden ? '' : (state.proRemoteKbd
-            ? '<div style="flex:1;padding:6px 8px 16px;background:#0d0f17;display:flex;flex-direction:column">' +
+            ? '<div style="flex:1;padding:6px 8px 16px;background:#0d0f17;display:flex;flex-direction:column;gap:6px">' +
                 '<div style="display:flex;justify-content:center;margin-bottom:2px"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
                 '<div style="flex:1;min-height:0">' + renderKeyDeckHtml('portrait') + '</div>' +
+                '<div class="rds-cover-dock">' +
+                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button><button type="button" class="rds-hb-btn is-blue" data-action="toggle-pro-remote-kbd" title="Trackpad">' + IC.pad + '</button></div>' +
+                  '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic">' + IC.mic + '</button>' +
+                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-key="Enter">' + IC.ret + '</button><button type="button" class="rds-hb-btn" data-action="toggle-rotate">' + IC.rotate + '</button></div>' +
+                '</div>' +
               '</div>'
             : '<div class="rds-cover-pad-bottom" style="padding-top:4px">' +
                 '<div style="display:flex;justify-content:center"><button type="button" class="rds-cap-grabber-btn" data-action="toggle-hud" data-hud-grabber="hide" title="Hide HUD"><span class="rds-cap-grabber"></span></button></div>' +
@@ -6017,7 +6113,7 @@
                   '</div>' +
                 '</div>' +
                 '<div class="rds-cover-dock">' +
-                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-action="toggle-pro-remote-kbd">' + IC.kbd + '</button><button type="button" class="rds-hb-btn" data-action="toggle-rotate">' + IC.rotate + '</button></div>' +
+                  '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button><button type="button" class="rds-hb-btn" data-action="toggle-pro-remote-kbd" title="KeyDeck">' + IC.kbd + '</button><button type="button" class="rds-hb-btn" data-action="toggle-rotate" title="Rotate">' + IC.rotate + '</button></div>' +
                   '<button type="button" class="rds-big-mic' + (state.micLive ? ' is-orange' : '') + '" data-action="toggle-mic">' + IC.mic + '</button>' +
                   '<div class="rds-cover-cap"><button type="button" class="rds-hb-btn" data-key="Enter">' + IC.ret + '</button><button type="button" class="rds-hb-btn" data-action="toggle-drag-lock">' + IC.lock + '</button></div>' +
                 '</div>' +
@@ -6077,7 +6173,7 @@
        Full App Shell Renderer (Adapts to Cover, Unfolded Dual-Pane, Pro)
        ---------------------------------------------------------------------- */
     function renderReflexAppHtml(mode) {
-      const themeCls = state.appTheme === 'light' ? ' rds-app-theme-light' : '';
+      const themeCls = getEffectiveAppTheme() === 'light' ? ' rds-app-theme-light' : '';
       const homeInd = '<button type="button" class="rds-home-indicator" data-action="hw-home" aria-label="Return to Home Screen"><i></i></button>';
 
       // Live Remote Mac takes full screen cleanly across every posture (Nimvo fullscreen look — no edge rail!)
@@ -6182,9 +6278,7 @@
         screenEls.clamTop.querySelector('[data-screen-content]').innerHTML = renderClamshellTopHtml();
         screenEls.clamBottom.querySelector('[data-screen-content]').innerHTML = renderClamshellBottomHtml();
         const ctSoft = screenEls.clamTop.querySelector('[data-fold-blur-soft]');
-        const ctDeep = screenEls.clamTop.querySelector('[data-fold-blur-deep]');
         if (ctSoft) ctSoft.innerHTML = renderClamshellTopHtml();
-        if (ctDeep) ctDeep.innerHTML = renderClamshellTopHtml();
       } else {
         const host = getActiveScreenEl().querySelector('[data-screen-content]');
         if (state.appOpen) {
@@ -6197,6 +6291,7 @@
 
       renderToastOnly();
       bindDynamicSurfaceEvents();
+      stage3d.wake && stage3d.wake();
     }
 
     /* ----------------------------------------------------------------------
@@ -6463,7 +6558,8 @@
         return;
       }
 
-      const editingCode = getActiveMode() === 'duo-clamshell' && state.clamFocus === 'editor';
+      const editingCode = (getActiveMode() === 'duo-clamshell' && state.clamFocus === 'editor') ||
+        (getActiveMode() === 'duo-cover' && Boolean(state.activeDesktop) && state.coverRemoteKbd);
 
       if (keyId === 'Backspace') {
         if (editingCode) state.editorTitle = state.editorTitle.slice(0, -1);
@@ -7236,14 +7332,21 @@
           state.dragLock = !state.dragLock;
           renderAll(true);
           break;
+        case 'toggle-cover-remote-kbd':
+          state.coverRemoteKbd = !state.coverRemoteKbd;
+          renderAll(true);
+          break;
         case 'toggle-pro-remote-kbd':
           state.proRemoteKbd = !state.proRemoteKbd;
           renderAll(true);
           break;
-        case 'toggle-app-theme':
-          state.appTheme = state.appTheme === 'dark' ? 'light' : 'dark';
+        case 'toggle-app-theme': {
+          const order = ['system', 'light', 'dark'];
+          state.appTheme = order[(order.indexOf(state.appTheme) + 1) % order.length];
+          showToast('App Theme: ' + (state.appTheme === 'system' ? 'System' : (state.appTheme === 'light' ? 'Light' : 'Dark')));
           renderAll(true);
           break;
+        }
         case 'toggle-left-handed':
           state.leftHanded = !state.leftHanded;
           showToast(state.leftHanded ? 'Left-Handed Controls ON' : 'Right-Handed Controls ON');
@@ -7264,6 +7367,12 @@
         case 'open-qr':
           state.showQrModal = true;
           renderAll(true);
+          break;
+        case 'close-qr-backdrop':
+          if (e.target === actEl) {
+            state.showQrModal = false;
+            renderAll(true);
+          }
           break;
         case 'close-qr':
           state.showQrModal = false;
@@ -7294,7 +7403,7 @@
 
       const mode = getActiveMode();
       const canType = mode === 'duo-clamshell' ||
-        (state.appOpen && ((mode === 'duo-unfolded' && state.activeTab === 'agents') || state.terminalPushed || state.remoteKbdOpen || state.proRemoteKbd));
+        (state.appOpen && ((mode === 'duo-unfolded' && state.activeTab === 'agents') || state.terminalPushed || state.remoteKbdOpen || state.coverRemoteKbd || state.proRemoteKbd));
       if (!canType) return;
 
       if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape' || e.key === ' ' || e.key.length === 1) {
@@ -7393,6 +7502,15 @@
     };
     global.addEventListener('resize', onResize);
 
+    // Live OS/browser system theme sync when App Theme is set to 'system'
+    const themeMql = global.matchMedia ? global.matchMedia('(prefers-color-scheme: light)') : null;
+    const onSystemThemeChange = function () {
+      if (state.appTheme === 'system') renderAll(true);
+    };
+    if (themeMql && themeMql.addEventListener) {
+      themeMql.addEventListener('change', onSystemThemeChange);
+    }
+
     // Initial render
     renderAll(false);
     if (opts.autoTour && !prefersReduced) {
@@ -7486,6 +7604,9 @@
         clearTourTimers();
         if (ro) ro.disconnect();
         global.removeEventListener('resize', onResize);
+        if (themeMql && themeMql.removeEventListener) {
+          themeMql.removeEventListener('change', onSystemThemeChange);
+        }
         global.removeEventListener('keydown', onKeyDown);
         stage3d.destroy();
       }

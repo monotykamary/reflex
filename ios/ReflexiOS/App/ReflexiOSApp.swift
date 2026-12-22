@@ -127,7 +127,7 @@ public struct ReflexiOSApp: App {
                 showPostureDebugPill: showDebugPill,
                 initialOpenTerminal: initialOpenTerminal
             )
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(store.appearanceMode.preferredColorScheme)
             .task {
                 if preferLandscape {
                     for scene in UIApplication.shared.connectedScenes {

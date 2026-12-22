@@ -70,6 +70,30 @@ public enum DeviceKeychain {
     }
 }
 
+public enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    public var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 @MainActor
 public final class ReflexMobileStore: ObservableObject {
     @Published public var selectedTab: MobileTab = .agents
@@ -95,6 +119,14 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var showAskSheet: Bool = false
     @Published public var showPairingSheet: Bool = false
 
+    @Published public var appearanceMode: AppAppearanceMode = {
+        let raw = UserDefaults.standard.string(forKey: "reflex.appearance") ?? AppAppearanceMode.system.rawValue
+        return AppAppearanceMode(rawValue: raw) ?? .system
+    }() {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "reflex.appearance")
+        }
+    }
     @Published public var selectedTheme: TermTheme = .tokyoNight
     @Published public var terminalFontSize: Double = 12.5
     @Published public var gateMode: String = "harmless"

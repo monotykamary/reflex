@@ -72,31 +72,8 @@ public struct RemoteDesktopStageView: View {
                     regularPortraitLayout(size: size)
                 }
 
-                // Top-left Exit pill (tucked cleanly below macOS 24pt menu bar — zero overlap!)
-                VStack {
-                    HStack {
-                        Button(action: onExit) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                Text(remote.desktop.name)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .meniscusGlassCapsule(interactive: true)
-                        }
-                        .buttonStyle(Pressable())
-                        Spacer()
-                    }
-                    Spacer()
-                }
-                .padding(.top, 30)
-                .padding(.leading, 10)
-
                 // Top-Right Borderless Status HUD (auto-yields on iPhone Duo where iOS 27.3 renders its native verticalBarEdge status pill!)
+                // No persistent top-left exit pill over macOS — Disconnect lives cleanly inside the hideable HUD!
                 if geo.verticalBarEdge == nil {
                     VStack {
                         HStack {
@@ -298,7 +275,8 @@ public struct RemoteDesktopStageView: View {
                         isCompactWidth: size.width < 660,
                         onOpenSettings: onOpenSettings,
                         onOpenAskOverlay: { showAskSheet = true },
-                        onOpenPeekAgent: { showPeekSheet = true }
+                        onOpenPeekAgent: { showPeekSheet = true },
+                        onExit: onExit
                     )
                     .padding(.horizontal, 10)
                     .padding(.bottom, 4)

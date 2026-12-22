@@ -163,8 +163,13 @@ public struct SettingsScreen: View {
                     Toggle("Solo Virtual Display (Darken Mac Screens)", isOn: $remote.soloVirtualDisplay)
                 }
 
-                // Terminal & Permission Guard
-                Section("Terminal & Permission Guard") {
+                // Appearance, Terminal & Permission Guard
+                Section("Appearance, Terminal & Permission Guard") {
+                    Picker("App Theme", selection: $store.appearanceMode) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
                     Picker("Terminal Theme", selection: $store.selectedTheme) {
                         ForEach(TermTheme.builtIn) { theme in
                             Text(theme.name).tag(theme)

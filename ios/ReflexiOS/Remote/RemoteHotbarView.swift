@@ -18,6 +18,7 @@ public struct RemoteHotbarView: View {
     public var onOpenSettings: () -> Void
     public var onOpenAskOverlay: () -> Void
     public var onOpenPeekAgent: () -> Void
+    public var onExit: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -32,7 +33,8 @@ public struct RemoteHotbarView: View {
         isCompactWidth: Bool = false,
         onOpenSettings: @escaping () -> Void,
         onOpenAskOverlay: @escaping () -> Void,
-        onOpenPeekAgent: @escaping () -> Void
+        onOpenPeekAgent: @escaping () -> Void,
+        onExit: (() -> Void)? = nil
     ) {
         self.remote = remote
         self.keyDeck = keyDeck
@@ -43,6 +45,7 @@ public struct RemoteHotbarView: View {
         self.onOpenSettings = onOpenSettings
         self.onOpenAskOverlay = onOpenAskOverlay
         self.onOpenPeekAgent = onOpenPeekAgent
+        self.onExit = onExit
     }
 
     private var barHeight: CGFloat {
@@ -118,6 +121,9 @@ public struct RemoteHotbarView: View {
 
     private var capsuleOneSystemDisplay: some View {
         HStack(spacing: 2) {
+            if let onExit {
+                hotbarIconButton("chevron.left", label: "Disconnect Remote Mac", action: onExit)
+            }
             hotbarIconButton("gearshape", label: "Reflex Settings", action: onOpenSettings)
 
             // Display / Virtual Display Solo Switcher (lit blue when solo virtual display active)

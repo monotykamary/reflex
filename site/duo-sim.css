@@ -584,29 +584,31 @@
   left: 0;
 }
 
-/* Clone 1 (static 7px): Whisper-soft frosted onset — 0%..22% next to crease stays 100% razor sharp! */
+/* Single static pre-blurred masked clone (13px): 0%..22% right beside the hinge stays 100% razor sharp,
+   melting smoothly outward into frosted glass (ZERO backdrop-filter, ZERO flicker, 50% lighter DOM!) */
 .rds-fb-m1 {
   opacity: var(--fold-b1, 0);
-  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0.40) 60%, rgba(0, 0, 0, 0) 78%);
-  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.94) 38%, rgba(0, 0, 0, 0.40) 60%, rgba(0, 0, 0, 0) 78%);
+  mask-image: linear-gradient(
+    var(--fold-dir),
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.72) 48%,
+    rgba(0, 0, 0, 0.24) 66%,
+    rgba(0, 0, 0, 0) 79%
+  );
+  -webkit-mask-image: linear-gradient(
+    var(--fold-dir),
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.72) 48%,
+    rgba(0, 0, 0, 0.24) 66%,
+    rgba(0, 0, 0, 0) 79%
+  );
 }
 .rds-fb-m1 .rds-fb-clone-blur {
   width: 100%;
   height: 100%;
-  filter: blur(7px) saturate(1.06);
-  transform: translateZ(0);
-}
-
-/* Clone 2 (static 19px): Deep outer free-edge optical defocus — 0%..42% from crease untouched! */
-.rds-fb-m2 {
-  opacity: var(--fold-b2, 0);
-  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 24%, rgba(0, 0, 0, 0.30) 44%, rgba(0, 0, 0, 0) 58%);
-  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 24%, rgba(0, 0, 0, 0.30) 44%, rgba(0, 0, 0, 0) 58%);
-}
-.rds-fb-m2 .rds-fb-clone-blur {
-  width: 100%;
-  height: 100%;
-  filter: blur(19px) brightness(0.95);
+  filter: blur(13px) saturate(1.06);
   transform: translateZ(0);
 }
 
@@ -4369,7 +4371,31 @@ button.rds-duo-widget-card:active {
   bottom: 60px;
   left: 18px;
   z-index: 54;
-  width: 282px;
+  width: 288px;
+}
+/* Opaque high-contrast dark Meniscus sheet so Permission Guard popover NEVER turns transparent over bright macOS windows! */
+.rds-remote-peek-pop .rds-peek-card {
+  background: linear-gradient(180deg, rgba(22, 24, 34, 0.97) 0%, rgba(14, 16, 24, 0.98) 100%);
+  border: 1px solid rgba(255, 176, 33, 0.48);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.66), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #f3f6ff;
+}
+.rds-remote-peek-pop .rds-peek-q {
+  color: #f4f6fb;
+}
+.rds-remote-peek-pop .rds-peek-cmd {
+  background: rgba(6, 8, 14, 0.88);
+  color: #dbe4ff;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.rds-remote-peek-pop .rds-peek-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f4f6fb;
+}
+.rds-remote-peek-pop .rds-peek-btn:hover {
+  background: rgba(255, 176, 33, 0.22);
+  border-color: rgba(255, 176, 33, 0.46);
 }
 .rds-remote-kbd-overlay {
   position: absolute;
