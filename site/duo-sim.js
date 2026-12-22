@@ -676,7 +676,8 @@
         uInnerRRight: { value: new THREE.Vector2(cfg.innerR[1], cfg.innerR[2]) },
         uInnerRLeft: { value: new THREE.Vector2(cfg.innerR[0], cfg.innerR[3]) },
         uRimT: { value: typeof cfg.rimT === 'number' ? cfg.rimT : 2.0 },
-        uHingeSide: { value: cfg.hingeSide || 0.0 } // 0=none, -1=left, +1=right, -2=bottom, +2=top
+        uHingeSide: { value: cfg.hingeSide || 0.0 }, // 0=none, -1=left, +1=right, -2=bottom, +2=top
+        uHasSelfiePill: { value: cfg.hasSelfiePill ? 1.0 : 0.0 }
       };
 
       const mat = new THREE.MeshBasicMaterial({
@@ -687,7 +688,7 @@
       });
       mat.userData.uniforms = uniforms;
       mat.userData.isSdfBezel = true;
-      mat.customProgramCacheKey = function () { return 'rds-sdf-bezel-v6'; };
+      mat.customProgramCacheKey = function () { return cfg.hasSelfiePill ? 'rds-sdf-bezel-v18-pill' : 'rds-sdf-bezel-v6'; };
       mat.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader =
@@ -718,6 +719,7 @@
           'uniform vec2 uInnerRLeft;\n' +
           'uniform float uRimT;\n' +
           'uniform float uHingeSide;\n' +
+          'uniform float uHasSelfiePill;\n' +
           'varying vec2 vLocalPos;\n' +
           'varying vec3 vWorldPos;\n' +
           'varying vec3 vWNormal;\n' +
@@ -733,6 +735,36 @@
           '  float outerMask = 1.0 - smoothstep(-aaOut * 0.35, aaOut * 0.65, dOuter);\n' +
           '  float innerMask = smoothstep(-aaIn * 0.55, aaIn * 0.45, dInner);\n' +
           '  float alpha = outerMask * innerMask;\n' +
+          '  // 1:1 Vertical Pill Selfie Camera Cutout on Cover Display (always visible at 0° closed & opening!)\n' +
+          '  if (uHasSelfiePill > 0.5 && alpha < 0.99) {\n' +
+          '    vec2 camCenter = vec2(uInnerHalf.x - 29.0, uInnerHalf.y - 43.0);\n' +
+          '    vec2 cp = p - camCenter;\n' +
+          '    float dPill = sdRoundedBox4(cp, vec2(10.2, 20.5), vec2(10.2), vec2(10.2));\n' +
+          '    float pillMask = 1.0 - smoothstep(-0.55, 0.55, dPill);\n' +
+          '    if (pillMask > 0.004) {\n' +
+          '      float pillRecess = smoothstep(-2.4, 0.0, dPill) * pillMask;\n' +
+          '      float pillRim = exp(-pow((dPill - 0.35) / 0.70, 2.0));\n' +
+          '      vec2 lp = cp - vec2(0.0, 7.6);\n' +
+          '      float dLens = length(lp) - 5.2;\n' +
+          '      float lensRing = exp(-pow((dLens + 0.35) / 0.65, 2.0));\n' +
+          '      float lensGlassMask = 1.0 - smoothstep(-0.4, 0.4, dLens + 0.8);\n' +
+          '      float lensPupil = 1.0 - smoothstep(-0.4, 0.5, length(lp) - 2.1);\n' +
+          '      float lensAr = lensGlassMask * (1.0 - lensPupil) * smoothstep(-3.0, 4.0, lp.y - lp.x * 0.5);\n' +
+          '      float lensGlint = exp(-pow(length(lp - vec2(-1.7, 1.8)) / 1.15, 2.0));\n' +
+          '      vec2 sp = cp - vec2(0.0, -7.8);\n' +
+          '      float dSens = length(sp) - 2.2;\n' +
+          '      float sensDot = 1.0 - smoothstep(-0.4, 0.45, dSens);\n' +
+          '      float sensGlint = exp(-pow(length(sp - vec2(-0.5, 0.6)) / 0.90, 2.0));\n' +
+          '      vec3 pillCol = vec3(0.0005, 0.001, 0.002) + vec3(0.015, 0.022, 0.036) * pillRecess;\n' +
+          '      pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.68;\n' +
+          '      pillCol += vec3(0.14, 0.20, 0.32) * lensRing * 0.46;\n' +
+          '      pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.48;\n' +
+          '      pillCol += vec3(0.06, 0.28, 0.18) * sensDot * 0.72 + vec3(0.32, 0.72, 0.48) * sensGlint * 0.35;\n' +
+          '      pillCol += vec3(0.08, 0.12, 0.19) * pillRim * 0.22;\n' +
+          '      gl_FragColor = vec4(pillCol, pillMask * opacity);\n' +
+          '      return;\n' +
+          '    }\n' +
+          '  }\n' +
           '  if (alpha < 0.004) discard;\n' +
           '  // Suppress outer titanium rim along open inner hinge seam if applicable\n' +
           '  float suppressRim = 0.0;\n' +
@@ -2358,24 +2390,47 @@
       return t * t * (3 - 2 * t);
     }
 
+    function getScreenOpticsCache(screenEl) {
+      if (!screenEl._opticsCache) {
+        const optics = screenEl.querySelector('[data-fold-optics]');
+        screenEl._opticsCache = {
+          optics: optics,
+          m1: optics ? optics.querySelector('.rds-fb-m1') : null,
+          m2: optics ? optics.querySelector('.rds-fb-m2') : null,
+          wedge: optics ? optics.querySelector('.rds-fb-wedge') : null,
+          isFromOuterTop: optics ? optics.classList.contains('is-from-outer-top') : false
+        };
+      }
+      return screenEl._opticsCache;
+    }
+
     function driveFrostedWindow(screenEl, opts) {
       if (!screenEl) return;
       const o = opts || {};
       const blur = Math.max(0, Math.min(1, Number(o.blur) || 0));
       const dark = Math.max(0, Math.min(1, Number(o.dark) || 0));
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
-      const optics = screenEl.querySelector('[data-fold-optics]');
+      const cache = getScreenOpticsCache(screenEl);
+      const optics = cache.optics;
       if (screenEl === ctx.screenEls.cover || screenEl === ctx.screenEls.foldLeft) {
-        screenEl.style.setProperty('--edge-depth', (blur * 68).toFixed(1) + 'px');
+        const edgeStr = blur > 0.012 ? ((blur * 68).toFixed(1) + 'px') : '0px';
+        if (screenEl._lastEdgeDepth !== edgeStr) {
+          screenEl._lastEdgeDepth = edgeStr;
+          screenEl.style.setProperty('--edge-depth', edgeStr);
+        }
       }
       const active = blur > 0.012 || dark > 0.012 || blackout > 0.012;
-      // Disable ALL inner backdrop-filter while 3D folding so macOS Chromium Metal NEVER evicts/flickers tiles!
-      screenEl.classList.toggle('is-folding', active);
+      if (screenEl._lastFolding !== active) {
+        screenEl._lastFolding = active;
+        screenEl.classList.toggle('is-folding', active);
+      }
 
       if (!optics) return;
       if (!active) {
-        if (optics.classList.contains('is-active')) {
+        if (optics._lastActive) {
+          optics._lastActive = false;
           optics.classList.remove('is-active');
+          optics._b1 = '0'; optics._b2 = '0'; optics._dk = '0'; optics._bo = '0';
           optics.style.setProperty('--fold-b1', '0');
           optics.style.setProperty('--fold-b2', '0');
           optics.style.setProperty('--fold-dark', '0');
@@ -2383,16 +2438,18 @@
         }
         return;
       }
-      if (!optics.classList.contains('is-active')) {
+      if (!optics._lastActive) {
+        optics._lastActive = true;
         optics.classList.add('is-active');
       }
-      const b1 = optics.classList.contains('is-from-outer-top')
-        ? Math.min(1, Math.pow(blur, 0.92) * 1.08)
-        : Math.min(1, blur * 3);
-      optics.style.setProperty('--fold-b2', Math.min(1, blur * 2).toFixed(3));
-      optics.style.setProperty('--fold-b1', b1.toFixed(3));
-      optics.style.setProperty('--fold-dark', dark.toFixed(3));
-      optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
+      const b1Str = (cache.isFromOuterTop ? Math.min(1, Math.pow(blur, 0.92) * 1.08) : Math.min(1, blur * 3)).toFixed(3);
+      const b2Str = Math.min(1, blur * 2).toFixed(3);
+      const dkStr = dark.toFixed(3);
+      const boStr = blackout.toFixed(3);
+      if (optics._b1 !== b1Str) { optics._b1 = b1Str; optics.style.setProperty('--fold-b1', b1Str); }
+      if (optics._b2 !== b2Str) { optics._b2 = b2Str; optics.style.setProperty('--fold-b2', b2Str); }
+      if (optics._dk !== dkStr) { optics._dk = dkStr; optics.style.setProperty('--fold-dark', dkStr); }
+      if (optics._bo !== boStr) { optics._bo = boStr; optics.style.setProperty('--fold-blackout', boStr); }
     }
 
     function updateBookRig(nowSec) {
@@ -2728,7 +2785,28 @@
       }
     }
 
-    // Intersect eye rays through the rounded glass rim with the fixed CSS plane.
+    // Precomputed local rounded-rect vertex tables for zero-alloc, zero-trig per-frame book window projection!
+    const BOOK_WINDOW_TEMPLATES = (function () {
+      const build = function (cover) {
+        const coords = [];
+        const steps = 6;
+        for (let corner = 0; corner < 4; corner++) {
+          const right = corner === 1 || corner === 2;
+          const bottom = corner >= 2;
+          const radius = right ? (cover ? 33 : 0) : (cover ? 7 : 33);
+          const cx = right ? (cover ? 199 : 207) - radius : -199 + radius;
+          const cy = (bottom ? -1 : 1) * (295 - radius);
+          for (let step = 0; step <= steps; step++) {
+            const angle = (corner + step / steps) * Math.PI / 2;
+            coords.push(cx - radius * Math.cos(angle), cy + radius * Math.sin(angle));
+          }
+        }
+        return coords;
+      };
+      return { cover: build(true), foldLeft: build(false) };
+    })();
+
+    // Intersect eye rays through the rounded glass rim with the fixed CSS plane (zero per-frame allocations!).
     // In the front hemisphere the right slab lies entirely behind both planes.
     // The moving slab can still occlude the right display (handled separately).
     function projectBookWindow(key) {
@@ -2736,33 +2814,46 @@
       const obj = ctx.cssObjs[key];
       const glass = ctx.ovBezels[key];
       if (!isCssObjFacingCamera(obj) || !isCssObjFacingCamera(glass)) return false;
-      const inverse = obj.matrixWorld.clone().invert();
-      const eye = ctx.camera.position.clone().applyMatrix4(inverse);
-      const relative = inverse.multiply(glass.matrixWorld);
-      const point = new ctx.THREE.Vector3();
+      if (!ctx._projInv) {
+        ctx._projInv = obj.matrixWorld.clone();
+        ctx._projRel = obj.matrixWorld.clone();
+        ctx._projEye = new ctx.THREE.Vector3();
+        ctx._projPt = new ctx.THREE.Vector3();
+      }
+      ctx._projInv.copy(obj.matrixWorld).invert();
+      ctx._projEye.copy(ctx.camera.position).applyMatrix4(ctx._projInv);
+      ctx._projRel.multiplyMatrices(ctx._projInv, glass.matrixWorld);
+      const eye = ctx._projEye;
+      const point = ctx._projPt;
       const width = cover ? 398 : 406;
-      const points = [];
+      const halfW = width * 0.5;
+      const coords = cover ? BOOK_WINDOW_TEMPLATES.cover : BOOK_WINDOW_TEMPLATES.foldLeft;
+      const points = new Array(coords.length >> 1);
       let span = 0;
-      for (let corner = 0; corner < 4; corner++) {
-        const right = corner === 1 || corner === 2;
-        const bottom = corner >= 2;
-        const radius = right ? (cover ? 33 : 0) : (cover ? 7 : 33);
-        const x = right ? (cover ? 199 : 207) - radius : -199 + radius;
-        const y = (bottom ? -1 : 1) * (295 - radius);
-        for (let step = 0; step <= 8; step++) {
-          const angle = (corner + step / 8) * Math.PI / 2;
-          point.set(x - radius * Math.cos(angle), y + radius * Math.sin(angle), 0)
-            .applyMatrix4(relative);
-          // At grazing views the free edge can pass the eye plane.
-          point.lerpVectors(eye, point, eye.z / Math.max(0.5, eye.z - point.z));
-          const u = point.x + width / 2;
-          span = Math.max(span, cover ? u : width - u);
-          points.push(u.toFixed(2) + 'px ' + (295 - point.y).toFixed(2) + 'px');
-        }
+      for (let i = 0, pi = 0; i < coords.length; i += 2, pi++) {
+        point.set(coords[i], coords[i + 1], 0).applyMatrix4(ctx._projRel);
+        // At grazing views the free edge can pass the eye plane.
+        const t = eye.z / Math.max(0.5, eye.z - point.z);
+        const px = eye.x + (point.x - eye.x) * t;
+        const py = eye.y + (point.y - eye.y) * t;
+        const u = px + halfW;
+        const s = cover ? u : width - u;
+        if (s > span) span = s;
+        points[pi] = u.toFixed(1) + 'px ' + (295 - py).toFixed(1) + 'px';
       }
       const el = obj.element;
       applyStableClip(el, { hasHole: true, clipPath: 'polygon(evenodd, ' + points.join(',') + ')' });
-      el.style.setProperty('--window-span', Math.min(width, span).toFixed(1) + 'px');
+      const spanStr = Math.min(width, span).toFixed(1) + 'px';
+      if (el._lastWindowSpan !== spanStr) {
+        el._lastWindowSpan = spanStr;
+        // Because --window-span has inherits:false (@property), setting it directly on the 4 leaf
+        // elements avoids invalidating style on the 1,200+ DOM nodes inside the UI & blur clones!
+        el.style.setProperty('--window-span', spanStr);
+        const cache = getScreenOpticsCache(el);
+        if (cache.m1) cache.m1.style.setProperty('--window-span', spanStr);
+        if (cache.m2) cache.m2.style.setProperty('--window-span', spanStr);
+        if (cache.wedge) cache.wedge.style.setProperty('--window-span', spanStr);
+      }
       return span > 0;
     }
 
@@ -2824,27 +2915,30 @@
         const show = want[k] && isCssObjFacingCamera(obj, minDot);
         facingMap[k] = show;
 
-        // ZERO-FLICKER GPU TEXTURE RETENTION:
+        // ZERO-FLICKER GPU TEXTURE RETENTION + ZERO REDUNDANT STYLE WRITES:
         // In Book mode, keep all 4 book CSS3D layers HOT in VRAM (obj.visible = true -> NEVER display:none!)
         // and switch via visibility/opacity so macOS Chromium Metal NEVER drops black frames mid-fold!
+        let nextVis, nextOp;
         if (bookKeys[k] && isBook) {
           obj.visible = true;
           if (k === 'cover') {
             const coverFade = show ? ctx.ovBezels.cover.material.opacity : 0;
             const vis = coverFade > 0.01;
-            el.style.visibility = vis ? 'visible' : 'hidden';
-            el.style.opacity = vis ? coverFade.toFixed(3) : '0';
+            nextVis = vis ? 'visible' : 'hidden';
+            nextOp = vis ? coverFade.toFixed(3) : '0';
           } else {
-            el.style.visibility = show ? 'visible' : 'hidden';
-            el.style.opacity = show ? '1' : '0';
+            nextVis = show ? 'visible' : 'hidden';
+            nextOp = show ? '1' : '0';
           }
         } else {
           obj.visible = show;
-          el.style.visibility = show ? 'visible' : 'hidden';
-          el.style.opacity = show ? '1' : '0';
+          nextVis = show ? 'visible' : 'hidden';
+          nextOp = show ? '1' : '0';
         }
-        const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
-        el.style.pointerEvents = interactive ? 'auto' : 'none';
+        if (el._lastVis !== nextVis) { el._lastVis = nextVis; el.style.visibility = nextVis; }
+        if (el._lastOp !== nextOp) { el._lastOp = nextOp; el.style.opacity = nextOp; }
+        const nextPe = (show && k !== 'foldLeft' && k !== 'foldRight') ? 'auto' : 'none';
+        if (el._lastPe !== nextPe) { el._lastPe = nextPe; el.style.pointerEvents = nextPe; }
       });
 
       // Sync Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils!
@@ -2875,15 +2969,19 @@
 
       // Whisper-Subtle Dynamic OLED Micro-Crease reflection shift coupled to camera azimuth angle!
       // Barely visible straight-on (~0.008), delicately catches light only as you tilt/orbit in 3D!
-      const flatCrease = ctx.screenEls.flat && ctx.screenEls.flat.querySelector('[data-oled-crease]');
-      if (flatCrease && ctx.camera && ctx.controls) {
-        const dx = ctx.camera.position.x - ctx.controls.target.x;
-        const dz = ctx.camera.position.z - ctx.controls.target.z;
-        const azRad = Math.atan2(dx, Math.max(1, Math.abs(dz)));
-        const shift = Math.max(-1, Math.min(1, azRad / 0.72));
-        const glint = Math.min(0.055, 0.006 + Math.abs(shift) * 0.048);
-        flatCrease.style.setProperty('--crease-shift', shift.toFixed(3));
-        flatCrease.style.setProperty('--crease-glint', glint.toFixed(3));
+      if (ctx.screenEls.flat && ctx.camera && ctx.controls && facingMap.flat) {
+        const flatCrease = ctx._flatCreaseEl || (ctx._flatCreaseEl = ctx.screenEls.flat.querySelector('[data-oled-crease]'));
+        if (flatCrease) {
+          const dx = ctx.camera.position.x - ctx.controls.target.x;
+          const dz = ctx.camera.position.z - ctx.controls.target.z;
+          const azRad = Math.atan2(dx, Math.max(1, Math.abs(dz)));
+          const shift = Math.max(-1, Math.min(1, azRad / 0.72));
+          const glint = Math.min(0.055, 0.006 + Math.abs(shift) * 0.048);
+          const sStr = shift.toFixed(3);
+          const gStr = glint.toFixed(3);
+          if (flatCrease._lastShift !== sStr) { flatCrease._lastShift = sStr; flatCrease.style.setProperty('--crease-shift', sStr); }
+          if (flatCrease._lastGlint !== gStr) { flatCrease._lastGlint = gStr; flatCrease.style.setProperty('--crease-glint', gStr); }
+        }
       }
     }
 
@@ -3609,7 +3707,7 @@
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [4, 40, 40, 4],
             innerW: 396, innerH: 588, innerR: [6, 32, 32, 6],
-            rimT: 2.0, hingeSide: 0.0
+            rimT: 2.0, hingeSide: 0.0, hasSelfiePill: true
           })
         );
         ovBezelCover.rotation.y = Math.PI;
@@ -4112,9 +4210,13 @@
           ctx.currentProRotZ = proMoving ? ctx.currentProRotZ + proDiff * kPro : ctx.targetProRotZ;
 
           const nowSec = ts * 0.001;
-          origBookUpdate(nowSec);
-          updateClamRig(nowSec);
-          updateProRig();
+          if (ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded') {
+            origBookUpdate(nowSec);
+          } else if (ctx.mode === 'duo-clamshell') {
+            updateClamRig(nowSec);
+          } else {
+            updateProRig();
+          }
           ctx._syncCssMirrors();
 
           const shownAngle = ctx.mode === 'duo-clamshell'
@@ -4769,27 +4871,34 @@
       // from 0° -> 180° (or 180° -> 0°) NEVER reveals a blank screen!
       const flatHost = screenEls.flat.querySelector('[data-screen-content]');
       let populatedInteractive = false;
+      let unfoldedHtml = null;
+      let coverHtml = null;
+      const getUnfolded = function () { return unfoldedHtml !== null ? unfoldedHtml : (unfoldedHtml = renderUnfolded()); };
+      const getCover = function () { return coverHtml !== null ? coverHtml : (coverHtml = renderCover()); };
+
       if (flatHost && (!flatHost.innerHTML || flatHost.dataset.syncRev !== rev)) {
-        flatHost.innerHTML = renderUnfolded();
+        flatHost.innerHTML = getUnfolded();
         flatHost.dataset.syncRev = rev;
         populatedInteractive = true;
       }
       const coverHost = screenEls.cover.querySelector('[data-screen-content]');
       if (coverHost && (!coverHost.innerHTML || coverHost.dataset.syncRev !== rev)) {
-        coverHost.innerHTML = renderCover();
+        coverHost.innerHTML = getCover();
         coverHost.dataset.syncRev = rev;
         populatedInteractive = true;
       }
 
       // Populate fold halves + static pre-blurred masked clones ONCE per state revision (0 DOM writes during drag!)
       if (force || lastFoldSyncRev !== state.renderRev) {
+        const uHtml = getUnfolded();
+        const cHtml = getCover();
         const leftClip = screenEls.foldLeft.querySelector('[data-fold-clip]');
         const rightClip = screenEls.foldRight.querySelector('[data-fold-clip]');
-        if (leftClip) leftClip.innerHTML = renderUnfolded();
-        if (rightClip) rightClip.innerHTML = renderUnfolded();
+        if (leftClip) leftClip.innerHTML = uHtml;
+        if (rightClip) rightClip.innerHTML = uHtml;
 
-        screenEls.foldLeft.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = leftClip.innerHTML; });
-        screenEls.cover.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = renderCover(); });
+        screenEls.foldLeft.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = uHtml; });
+        screenEls.cover.querySelectorAll('.rds-fb-clone-blur').forEach(node => { node.innerHTML = cHtml; });
 
         lastFoldSyncRev = state.renderRev;
       }
@@ -4801,13 +4910,13 @@
 
     stage3d.setOnFoldNeedSnapshot(syncFoldHalfSnapshots);
 
+    let _hwAngleEl = null;
+    let _hwSliderEl = null;
     stage3d.setOnAngleTick(function (deg) {
       state.liveAngleDeg = deg;
-      const angleEl = elHwRail.querySelector('[data-hw-angle]');
-      if (angleEl) angleEl.textContent = deg + '°';
-      const sliderEl = elHwRail.querySelector('[data-action="scrub-hinge"]');
-      if (sliderEl && document.activeElement !== sliderEl) {
-        sliderEl.value = String(deg);
+      if (_hwAngleEl) _hwAngleEl.textContent = deg + '°';
+      if (_hwSliderEl && document.activeElement !== _hwSliderEl) {
+        _hwSliderEl.value = String(deg);
       }
     });
 
@@ -4959,7 +5068,11 @@
             '</button>' +
             thirdBtn +
           '</div>';
+        _hwAngleEl = elHwRail.querySelector('[data-hw-angle]');
+        _hwSliderEl = elHwRail.querySelector('[data-action="scrub-hinge"]');
       } else {
+        _hwAngleEl = null;
+        _hwSliderEl = null;
         const proOrbBtn = isNarrow
           ? '<button type="button" class="rds-hw-btn' + (state.isOrbited ? ' is-primary' : '') + '" data-action="cycle-3d-angle">' +
               IC.reset3d + '<span>' + (state.isOrbited ? 'Spin 360°' : 'Tilt 3D') + '</span>' +
@@ -6268,14 +6381,15 @@
         tabContent = renderAgentsTabHtml(false);
       }
 
-      const isCinemaFeed = !state.terminalPushed && state.activeTab === 'feed' && getEffectiveAppTheme() === 'dark';
+      const isFeedFullBleed = !state.terminalPushed && state.activeTab === 'feed';
+      const isCinemaFeed = isFeedFullBleed && getEffectiveAppTheme() === 'dark';
 
       // 5.4" Folded Duo Cover: Authentic iOS 27 Duo persistent right-edge rail (NO top status bar, NO bottom tab bar!)
       if (mode === 'duo-cover') {
         return (
           '<div class="rds-app-shell' + themeCls + '"' + (isCinemaFeed ? ' style="background:#05060a"' : '') + '>' +
             '<div class="rds-duo-app-frame">' +
-              '<div class="rds-duo-app-main is-cover-pane' + (isCinemaFeed ? ' is-cinema-pane' : '') + '">' +
+              '<div class="rds-duo-app-main is-cover-pane' + (isFeedFullBleed ? ' is-feed-pane' : '') + (isCinemaFeed ? ' is-cinema-pane' : '') + '">' +
                 '<div class="rds-app-body">' + tabContent + '</div>' +
                 homeInd +
               '</div>' +
@@ -6303,6 +6417,24 @@
     /* ----------------------------------------------------------------------
        Main Render Coordinator
        ---------------------------------------------------------------------- */
+    let prewarmTimer = null;
+    function scheduleFoldPrewarm() {
+      if (prewarmTimer) { clearTimeout(prewarmTimer); prewarmTimer = null; }
+      if (state.device !== 'duo') return;
+      prewarmTimer = setTimeout(function () {
+        prewarmTimer = null;
+        if (state.device !== 'duo') return;
+        const run = function () {
+          if (state.device === 'duo') syncFoldHalfSnapshots(false);
+        };
+        if (typeof global.requestIdleCallback === 'function') {
+          global.requestIdleCallback(run, { timeout: 600 });
+        } else {
+          run();
+        }
+      }, 180);
+    }
+
     function renderAll(skipThreeModeSync) {
       state.renderRev = (state.renderRev || 0) + 1;
       const mode = getActiveMode();
@@ -6330,6 +6462,7 @@
       renderToastOnly();
       bindDynamicSurfaceEvents();
       stage3d.wake && stage3d.wake();
+      scheduleFoldPrewarm();
     }
 
     /* ----------------------------------------------------------------------
