@@ -194,7 +194,7 @@ public enum DemoFixtures {
         let posts: [FeedPostInfo] = [
             FeedPostInfo(
                 id: "reel-keydeck-01",
-                seq: 104,
+                seq: 105,
                 at: nowMs - 90_000,
                 updatedAt: nowMs - 30_000,
                 source: "agent",
@@ -224,7 +224,10 @@ public enum DemoFixtures {
                 ```
                 """,
                 media: [
-                    FeedMediaInfo(path: "demo://keydeck-clamshell", displayPath: "clamshell-demo.mp4", kind: "video", machine: "Mac Studio", mime: "video/mp4")
+                    FeedMediaInfo(path: "demo://keydeck-clamshell", displayPath: "clamshell-demo.mp4", kind: "video", machine: "Mac Studio", mime: "video/mp4"),
+                    FeedMediaInfo(path: "demo://duo-unfolded-shot", displayPath: "duo-unfolded-hud.png", kind: "image", machine: "Mac Studio", mime: "image/png"),
+                    FeedMediaInfo(path: "demo://meniscus-tokens-shot", displayPath: "meniscus-tokens.png", kind: "image", machine: "Mac Studio", mime: "image/png"),
+                    FeedMediaInfo(path: "ios/ReflexiOS/KeyDeck/KeyDeckView.swift", displayPath: "KeyDeckView.swift", kind: "file", machine: "Mac Studio", mime: "text/x-swift"),
                 ],
                 options: [
                     FeedOptionInfo(key: "1", label: "Approve & Build", detail: "Push to reflex-mac-build and capture Simulator video"),
@@ -238,22 +241,37 @@ public enum DemoFixtures {
                 replies: [
                     FeedReplyInfo(
                         id: "rep-1",
-                        at: nowMs - 40_000,
+                        at: nowMs - 45_000,
                         author: "agent",
                         authorLabel: "agy[mono]",
-                        body: "Verified `UIHingeInteraction` runtime bridge compiles cleanly on Xcode 26 SDK and activates automatically on iOS 27.1 Duo.",
+                        body: "Verified `UIHingeInteraction` runtime bridge compiles cleanly on Xcode 27 SDK and activates automatically on iPhone Duo.",
                         choiceKey: nil,
                         images: nil,
-                        mediaPath: nil,
-                        mediaDisplayPath: nil,
-                        mediaIndex: nil,
-                        mediaCount: nil,
+                        mediaPath: "demo://keydeck-clamshell",
+                        mediaDisplayPath: "clamshell-demo.mp4",
+                        mediaIndex: 1,
+                        mediaCount: 3,
                         mediaTimeMs: 4200,
+                        via: "daemon"
+                    ),
+                    FeedReplyInfo(
+                        id: "rep-2",
+                        at: nowMs - 22_000,
+                        author: "core:pane-ios-duo",
+                        authorLabel: "claude[tom]",
+                        body: "Matched the 3-capsule Liquid Glass spacing (`8pt`) and verified `14pt` hinge crease dead-zone in Unfolded 7.6\" mode.",
+                        choiceKey: nil,
+                        images: nil,
+                        mediaPath: "demo://duo-unfolded-shot",
+                        mediaDisplayPath: "duo-unfolded-hud.png",
+                        mediaIndex: 2,
+                        mediaCount: 3,
+                        mediaTimeMs: nil,
                         via: "daemon"
                     ),
                 ],
                 userScore: 98,
-                userUrgency: "high",
+                userUrgency: "urgent",
                 userReason: "Ready for remote build verification",
                 read: false,
                 priority: true,
@@ -261,7 +279,7 @@ public enum DemoFixtures {
             ),
             FeedPostInfo(
                 id: "reel-build-02",
-                seq: 103,
+                seq: 104,
                 at: nowMs - 240_000,
                 updatedAt: nowMs - 180_000,
                 source: "agent",
@@ -299,8 +317,65 @@ public enum DemoFixtures {
                 userUrgency: "normal",
                 userReason: "Awaiting design preference",
                 read: false,
-                priority: false,
+                priority: true,
                 needsAnswer: true
+            ),
+            FeedPostInfo(
+                id: "reel-voxl-03",
+                seq: 103,
+                at: nowMs - 410_000,
+                updatedAt: nowMs - 360_000,
+                source: "agent",
+                kind: "review",
+                status: "open",
+                authorPane: "core:pane-voxl-hdr",
+                authorName: "agy[mono]",
+                authorKind: "agy",
+                authorProfile: "mono",
+                authorSession: "sess-agy-voxl-03",
+                cwd: "/Users/tom/VCS/reflex/streaming",
+                project: "reflex/streaming",
+                machine: "Mac Studio",
+                title: "Voxl P3 HDR 60fps Pipeline & 250ms Fold Debounce Curve",
+                body: """
+                Captured an end-to-end 60fps HDR stream over Tailscale while folding between Cover, 90° Clamshell, and Unfolded 7.6".
+
+                - Frame p95 latency stayed at **11.4 ms** across 120 hinge transitions
+                - Zero duplicate virtual display renegotiations thanks to the `250ms` settle timer
+                """,
+                media: [
+                    FeedMediaInfo(path: "demo://voxl-hdr-stream", displayPath: "voxl-hdr-60fps.mp4", kind: "video", machine: "Mac Studio", mime: "video/mp4"),
+                    FeedMediaInfo(path: "demo://hinge-telemetry", displayPath: "hinge-250ms-curve.png", kind: "image", machine: "Mac Studio", mime: "image/png"),
+                ],
+                options: [],
+                mentions: [],
+                tags: ["voxl", "hdr", "streaming"],
+                threadId: nil,
+                supersedes: nil,
+                supersededBy: nil,
+                replies: [
+                    FeedReplyInfo(
+                        id: "rep-3",
+                        at: nowMs - 320_000,
+                        author: "user",
+                        authorLabel: "You",
+                        body: "That hinge transition curve looks buttery smooth — ship the 250ms debounce as default.",
+                        choiceKey: nil,
+                        images: nil,
+                        mediaPath: "demo://voxl-hdr-stream",
+                        mediaDisplayPath: "voxl-hdr-60fps.mp4",
+                        mediaIndex: 1,
+                        mediaCount: 2,
+                        mediaTimeMs: 7800,
+                        via: "ios"
+                    ),
+                ],
+                userScore: 88,
+                userUrgency: "normal",
+                userReason: "Visual review ready",
+                read: false,
+                priority: false,
+                needsAnswer: false
             ),
             FeedPostInfo(
                 id: "reel-ffi-03",
@@ -308,7 +383,7 @@ public enum DemoFixtures {
                 at: nowMs - 600_000,
                 updatedAt: nowMs - 540_000,
                 source: "agent",
-                kind: "ready",
+                kind: "discovery",
                 status: "resolved",
                 authorPane: "core:pane-rust-core",
                 authorName: "pi",
@@ -318,14 +393,16 @@ public enum DemoFixtures {
                 cwd: "/Users/tom/VCS/reflex/core/reflex-client",
                 project: "reflex-client",
                 machine: "Mac Studio",
-                title: "ReflexShared SwiftPM extraction verified with zero macOS breakage",
+                title: "ReflexShared SwiftPM extraction & UniFFI voice brief",
                 body: """
                 Extracted cross-platform `ReflexShared` library supporting `.macOS(.v26)` and `.iOS(.v26)`:
                 1. `Contracts.generated.swift` & `HarnessCapabilities.generated.swift` regenerated with `public init` + `Sendable`
                 2. `Design.swift` unified Meniscus + Nimvo mobile palette tokens
-                3. `FeedMarkdownView`, `ReelPager`, `ReelNavigation`, `TermTheme`, and `ReflexAPIClient` shared seamlessly
+                3. `FeedMarkdownView`, `ReelPager`, `ReelNavigation`, `CommentTime`, and `ReflexAPIClient` shared seamlessly
                 """,
-                media: [],
+                media: [
+                    FeedMediaInfo(path: "demo://agent-voice-brief", displayPath: "uniffi-release-note.m4a", kind: "audio", machine: "Mac Studio", mime: "audio/mp4")
+                ],
                 options: [],
                 mentions: [],
                 tags: ["swiftpm", "shared"],
@@ -343,10 +420,10 @@ public enum DemoFixtures {
         ]
         return FeedSnapshotResponse(
             ok: true,
-            rev: 14,
-            open: 2,
+            rev: 15,
+            open: 3,
             urgent: 1,
-            projects: ["reflex", "reflex-client"],
+            projects: ["reflex", "reflex/streaming", "reflex-client"],
             prefs: nil,
             posts: posts,
             overflow: nil

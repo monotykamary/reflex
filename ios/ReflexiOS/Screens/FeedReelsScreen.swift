@@ -1,18 +1,77 @@
 import AVFoundation
+import Observation
 import ReflexShared
 import SwiftUI
+import UIKit
 
-// Inbox / Feed / Reels Screen — powered by ReflexShared's ReelPager, ReelNavigation,
-// FeedMarkdownView, FeedCaption, CommentTime, plus native AVPlayerLayer HDR video playback.
+// Native iOS & iPhone Duo Instagram/TikTok Reels Feed — faithfully adapted from macOS `InboxView.swift`
+// & `FeedMediaView.swift`:
+//   - Full-bleed edge-to-edge vertical snapping Reels via `ReflexShared.ReelPager`
+//   - Cinema bottom gradient scrim strictly over photo/video frames; native Light/Dark Meniscus glass
+//     & ambient `ReelBackdrop` for text/decision/audio reels
+//   - Instagram Stories segmented top progress bar across multi-slide media carousels (left/right edge
+//     tap to step slides, segment tap to jump, blue note indicator for slides with comments)
+//   - Right-side overlaid vertical Instagram/TikTok action rail (Comments, Open Terminal, Clean View
+//     HUD toggle, Mute/Sound, Resolve/Done) with zero boxed container
+//   - Expandable 2-line `FeedMarkdown` cinema caption, inline decision option pills, sleek translucent
+//     inline reply capsule with `CommentTime` timestamp anchoring, and 2pt bottom-edge hairline scrubber
+//   - Native Instagram-style Comments `.sheet` (`[.medium, .large]`) on Cover 5.4" & iPhone 18 Pro;
+//     centered 9:16 cinema canvas + optional side-by-side live Comments drawer on Unfolded 7.6" Duo.
+
+// MARK: - Shared Layout & Header Handoff
+
+private enum MobileReelLayout {
+    static let inset: CGFloat = 16
+    static let barHeight: CGFloat = 2.5
+    static let barTapPadding: CGFloat = 6
+    static let rightRailInset: CGFloat = 62
+    static let imageStorySeconds: Double = 5.5
+}
+
+private struct MobileHeaderPlayer: Equatable {
+    let postID: String
+    let controller: MobileReelMediaController
+    let imageStory: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.postID == rhs.postID && lhs.controller === rhs.controller && lhs.imageStory == rhs.imageStory
+    }
+}
+
+private struct MobileHeaderPlayerKey: PreferenceKey {
+    static let defaultValue: MobileHeaderPlayer? = nil
+    static func reduce(value: inout MobileHeaderPlayer?, nextValue: () -> MobileHeaderPlayer?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+private struct CommentJumpRequest: Equatable {
+    let id = UUID()
+    let postID: String
+    let slideIndex: Int
+    let timeMs: Int?
+}
+
+// MARK: - FeedReelsScreen
 
 public struct FeedReelsScreen: View {
     @ObservedObject public var store: ReflexMobileStore
     public var onOpenAgentPane: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
     @State private var currentID: String? = nil
-    @State private var replyDrafts: [String: String] = [:]
-    @State private var commentTimers: [String: CommentTime] = [:]
+    @State private var muted: Bool = true
+    @State private var hudHidden: Bool = false
+    @State private var commentsOpenPostId: String? = nil
+    @State private var headerPlayer: MobileHeaderPlayer? = nil
+    @State private var slideDrafts: [String: String] = [:]
+    @State private var slideIndices: [String: Int] = [:]
+    @State private var draftTimes = MobileDraftTimes()
+    @State private var commentJump: CommentJumpRequest? = nil
+    @FocusState private var inlineReplyFocusedPostId: String?
 
     public init(store: ReflexMobileStore, onOpenAgentPane: @escaping (String) -> Void) {
         self.store = store
@@ -26,348 +85,3019 @@ public struct FeedReelsScreen: View {
         return idx
     }
 
+    private var activePost: FeedPostInfo? {
+        if let currentID, let found = posts.first(where: { $0.id == currentID }) { return found }
+        return posts.first
+    }
+
+    private var activePostHasStoryBar: Bool {
+        (activePost?.visualMedia.count ?? 0) > 1
+    }
+
+    private var activeSlideIsCinema: Bool {
+        guard let post = activePost, !post.visualMedia.isEmpty else { return false }
+        let idx = slideIndices[post.id] ?? 0
+        let media = post.visualMedia[max(0, min(idx, post.visualMedia.count - 1))]
+        return media.kind == "image" || media.kind == "video"
+    }
+
+    private var nowMs: Int {
+        store.state.now > 0 ? store.state.now : Int(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private var commentsPost: FeedPostInfo? {
+        guard let id = commentsOpenPostId else { return nil }
+        return posts.first { $0.id == id }
+    }
+
     public var body: some View {
-        GeometryReader { geo in
-            let w = max(300, geo.size.width)
-            let h = max(460, (geo.size.height - 74).rounded())
+        GeometryReader { outer in
+            let safeTop = outer.safeAreaInsets.top
+            let safeBottom = outer.safeAreaInsets.bottom
+            let isWideDuo = horizontalSizeClass == .regular && outer.size.height >= 500 && outer.size.width >= 340
+            let showSideComments = isWideDuo && outer.size.width >= 500 && commentsPost != nil
 
-            ZStack(alignment: .top) {
-                MeniscusPalette.canvasBg(scheme).ignoresSafeArea()
+            let fullW = max(1, outer.size.width)
+            let fullH = max(460, (outer.size.height + safeTop + safeBottom).rounded())
 
-                if posts.isEmpty {
-                    ReelPlaceholder()
-                        .padding(20)
-                        .padding(.top, 56)
+            // On Unfolded 7.6" Duo / iPad, keep the reel in a sleek 9:16 cinema canvas instead of
+            // stretching into an awkward 4:3 letterbox, and dock Comments side-by-side (~62% / ~38%).
+            let duoAvailableW = max(1, outer.size.width - 28)
+            let duoStageH = max(480, (outer.size.height - 20).rounded())
+            let duoReelW: CGFloat = {
+                if showSideComments {
+                    let fraction: CGFloat = duoAvailableW >= 660 ? 0.62 : 0.56
+                    return min(460, max(260, ((duoAvailableW - 14) * fraction).rounded()))
+                }
+                return min(duoAvailableW, max(320, min(460, (duoStageH * 0.58).rounded())))
+            }()
+
+            let stageW = isWideDuo ? duoReelW : fullW
+            let stageH = isWideDuo ? duoStageH : fullH
+            let topInset: CGFloat = isWideDuo ? 0 : safeTop
+            // On compact phones / Cover 5.4", clear the floating 5-tab Liquid Glass bottom capsule bar.
+            let bottomClearance: CGFloat = isWideDuo ? 0 : (safeBottom + 66)
+
+            ZStack {
+                if isWideDuo {
+                    duoAmbientBackdrop
                 } else {
-                    ScrollViewReader { proxy in
-                        ReelPager(
-                            items: posts,
-                            width: w,
-                            height: h,
-                            position: $currentID,
-                            shown: true,
-                            proxy: proxy
-                        ) { post, nearby in
-                            if nearby {
-                                FeedReelCardView(
-                                    post: post,
-                                    store: store,
-                                    draft: Binding(
-                                        get: { replyDrafts[post.id] ?? "" },
-                                        set: { replyDrafts[post.id] = $0 }
-                                    ),
-                                    onOpenAuthor: {
-                                        if !post.authorPane.isEmpty {
-                                            onOpenAgentPane(post.authorPane)
-                                        }
-                                    },
-                                    onSendReply: { text, choice in
-                                        store.replyToFeed(post: post, body: text, choiceKey: choice, resolve: choice != nil)
-                                        replyDrafts[post.id] = ""
-                                    }
-                                )
-                                .frame(width: w, height: h)
-                            }
-                        }
-                    }
+                    (activeSlideIsCinema ? Color(red: 0.025, green: 0.025, blue: 0.038) : MeniscusPalette.canvasBg(scheme))
+                        .ignoresSafeArea()
                 }
 
-                // Floating Reel Header with ReflexShared.ReelNavigation
-                HStack {
-                    Text("For You")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .background(ReelHeaderStyle.background, in: Capsule())
+                if isWideDuo {
+                    HStack(alignment: .center, spacing: 14) {
+                        reelStageContainer(
+                            width: stageW,
+                            height: stageH,
+                            topInset: topInset,
+                            bottomClearance: bottomClearance,
+                            cornerRadius: 24,
+                            disableScrollInsets: false
+                        )
 
-                    Spacer()
+                        if showSideComments, let post = commentsPost {
+                            duoSideCommentsDrawer(post: post)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: stageH)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(Motion.pick(Motion.spring, reduce: reduce), value: showSideComments)
+                } else {
+                    reelStageContainer(
+                        width: stageW,
+                        height: stageH,
+                        topInset: topInset,
+                        bottomClearance: bottomClearance,
+                        cornerRadius: 0,
+                        disableScrollInsets: true
+                    )
+                    .ignoresSafeArea()
+                }
+            }
+            .onPreferenceChange(MobileHeaderPlayerKey.self) { headerPlayer = $0 }
+            .onAppear {
+                if currentID == nil { currentID = posts.first?.id }
+            }
+            .onChange(of: posts.map(\.id)) { _, ids in
+                if let currentID, !ids.contains(currentID) {
+                    self.currentID = ids.first
+                } else if currentID == nil {
+                    self.currentID = ids.first
+                }
+            }
+            .onChange(of: currentID) { _, _ in
+                if commentsOpenPostId != nil {
+                    withAnimation(Motion.micro) { commentsOpenPostId = nil }
+                }
+                inlineReplyFocusedPostId = nil
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { !showSideComments && commentsPost != nil },
+                    set: { open in
+                        if !open { commentsOpenPostId = nil }
+                    }
+                )
+            ) {
+                if let post = commentsPost {
+                    MobileInstagramCommentsSheet(
+                        post: post,
+                        nowMs: nowMs,
+                        activeSlideIndex: slideIndices[post.id] ?? 0,
+                        draft: draftBinding(for: post),
+                        draftTimes: draftTimes,
+                        activeSlideKey: slideKey(for: post),
+                        onJumpToReply: { rep in
+                            commentsOpenPostId = nil
+                            requestJump(for: post, reply: rep)
+                        },
+                        onSend: { text in
+                            submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true)
+                        },
+                        onClose: {
+                            commentsOpenPostId = nil
+                        }
+                    )
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(24)
+                    .presentationBackground(.ultraThinMaterial)
+                }
+            }
+        }
+    }
 
+    // MARK: - Main Vertical Paging Reels Stage
+
+    private func reelStageContainer(
+        width: CGFloat,
+        height: CGFloat,
+        topInset: CGFloat,
+        bottomClearance: CGFloat,
+        cornerRadius: CGFloat,
+        disableScrollInsets: Bool
+    ) -> some View {
+        ZStack(alignment: .top) {
+            if posts.isEmpty {
+                emptyStage(width: width, height: height)
+            } else {
+                ScrollViewReader { proxy in
+                    ReelPager(
+                        items: posts,
+                        width: width,
+                        height: height,
+                        position: $currentID,
+                        shown: true,
+                        proxy: proxy
+                    ) { post, nearby in
+                        let resolvedActiveID = currentID ?? posts.first?.id ?? ""
+                        let isActive = post.id == resolvedActiveID
+                        let slideBinding = Binding<Int>(
+                            get: { slideIndices[post.id] ?? 0 },
+                            set: { slideIndices[post.id] = $0 }
+                        )
+                        MobileFeedReelCard(
+                            post: post,
+                            store: store,
+                            nowMs: nowMs,
+                            nearby: nearby,
+                            isActive: isActive,
+                            topInset: topInset,
+                            bottomClearance: bottomClearance,
+                            disableScrollInsets: disableScrollInsets,
+                            muted: $muted,
+                            hudHidden: $hudHidden,
+                            commentsOpenPostId: $commentsOpenPostId,
+                            slideIndex: slideBinding,
+                            slideDrafts: $slideDrafts,
+                            draftTimes: draftTimes,
+                            replyFocus: $inlineReplyFocusedPostId,
+                            commentJump: $commentJump,
+                            onOpenAuthor: {
+                                guard !post.authorPane.isEmpty else { return }
+                                MeniscusHaptics.shared.keyTap()
+                                onOpenAgentPane(post.authorPane)
+                            },
+                            onReply: { text, choiceKey, resolve, attachMedia in
+                                submitReply(
+                                    post: post,
+                                    text: text,
+                                    choiceKey: choiceKey,
+                                    resolve: resolve,
+                                    attachActiveMedia: attachMedia
+                                )
+                            }
+                        )
+                        .frame(width: width, height: height)
+                    }
+                }
+            }
+
+            // Floating Minimal Top Chrome (sits below top safe area + Stories progress bar)
+            floatingTopChrome(topInset: topInset)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay {
+            if cornerRadius > 0 {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: cornerRadius > 0 ? Color.black.opacity(scheme == .dark ? 0.42 : 0.12) : .clear, radius: 20, y: 8)
+    }
+
+    // MARK: - Floating Minimal Top Chrome
+
+    private func floatingTopChrome(topInset: CGFloat) -> some View {
+        let onDark = activeSlideIsCinema
+        let storyOffset: CGFloat = activePostHasStoryBar ? 20 : 8
+        return HStack(spacing: 8) {
+            if !hudHidden {
+                Button {
+                    guard currentIndex > 0 else { return }
+                    MeniscusHaptics.shared.keyTap()
+                    withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+                        currentID = posts.first?.id
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("For You")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                        if store.feed.open > 0 {
+                            Text("\(store.feed.open)")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Tone.working, in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(onDark ? Color.white : Color.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background {
+                        if onDark {
+                            Capsule().fill(Color.black.opacity(0.42))
+                        } else {
+                            Capsule().fill(ReelHeaderStyle.background)
+                        }
+                    }
+                    .overlay(
+                        Capsule().strokeBorder(
+                            onDark ? Color.white.opacity(0.20) : Color.primary.opacity(0.12),
+                            lineWidth: 0.65
+                        )
+                    )
+                    .shadow(color: .black.opacity(onDark ? 0.28 : 0.10), radius: 8, y: 2)
+                }
+                .buttonStyle(Pressable())
+                .transition(.opacity)
+            }
+
+            Spacer(minLength: 6)
+
+            if !hudHidden {
+                if let player = headerPlayer, player.postID == (currentID ?? posts.first?.id) {
+                    MobilePlaybackHeaderButton(
+                        controller: player.controller,
+                        imageStory: player.imageStory,
+                        onDark: onDark
+                    )
+                    .transition(.scale.combined(with: .opacity))
+                }
+
+                if posts.count > 1 {
                     ReelNavigation(
                         index: currentIndex,
                         count: posts.count,
                         scrollToTop: {
-                            currentID = posts.first?.id
+                            MeniscusHaptics.shared.keyTap()
+                            withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+                                currentID = posts.first?.id
+                            }
                         },
                         step: { delta in
                             let target = max(0, min(posts.count - 1, currentIndex + delta))
-                            if posts.indices.contains(target) {
+                            guard posts.indices.contains(target) else { return }
+                            MeniscusHaptics.shared.keyTap()
+                            withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
                                 currentID = posts[target].id
                             }
                         }
                     )
+                    .transition(.opacity)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+            } else {
+                // Discreet corner restore button while in Clean Viewing mode
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    withAnimation(Motion.micro) { hudHidden = false }
+                } label: {
+                    Image(systemName: "eye")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Color.black.opacity(0.50), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.7))
+                        .shadow(color: .black.opacity(0.32), radius: 8, y: 2)
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Show HUD")
+                .transition(.opacity)
             }
-            .onAppear {
-                if currentID == nil { currentID = posts.first?.id }
+        }
+        .padding(.horizontal, MobileReelLayout.inset)
+        .padding(.top, topInset + storyOffset)
+        .animation(Motion.micro, value: hudHidden)
+        .animation(Motion.swap, value: activePostHasStoryBar)
+        .animation(Motion.swap, value: headerPlayer != nil)
+    }
+
+    // MARK: - Unfolded 7.6" Duo Side-by-Side Comments Drawer & Ambient Backdrop
+
+    private var duoAmbientBackdrop: some View {
+        ZStack {
+            MeniscusPalette.canvasBg(scheme).ignoresSafeArea()
+            RadialGradient(
+                colors: [Tone.working.opacity(scheme == .dark ? 0.14 : 0.06), .clear],
+                center: UnitPoint(x: 0.22, y: 0.20),
+                startRadius: 20,
+                endRadius: 360
+            )
+            .ignoresSafeArea()
+        }
+    }
+
+    private func duoSideCommentsDrawer(post: FeedPostInfo) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return MobileInstagramCommentsSheet(
+            post: post,
+            nowMs: nowMs,
+            activeSlideIndex: slideIndices[post.id] ?? 0,
+            draft: draftBinding(for: post),
+            draftTimes: draftTimes,
+            activeSlideKey: slideKey(for: post),
+            onJumpToReply: { rep in
+                requestJump(for: post, reply: rep)
+            },
+            onSend: { text in
+                submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true)
+            },
+            onClose: {
+                withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+                    commentsOpenPostId = nil
+                }
             }
+        )
+        .background {
+            shape.fill(.regularMaterial)
+                .overlay(
+                    shape.fill(
+                        scheme == .dark
+                            ? Color(red: 0.08, green: 0.085, blue: 0.105).opacity(0.76)
+                            : Color.white.opacity(0.74)
+                    )
+                )
+        }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09),
+                lineWidth: 0.75
+            )
+        )
+        .shadow(color: Color.black.opacity(scheme == .dark ? 0.34 : 0.10), radius: 18, y: 6)
+    }
+
+    private func emptyStage(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            MobileReelBackdrop(kind: "update")
+            VStack(spacing: 10) {
+                Image(systemName: "play.rectangle.on.rectangle")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("No posts yet")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text("Agent updates, recordings, and decisions will appear here.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 36)
+            }
+        }
+        .frame(width: width, height: height)
+    }
+
+    // MARK: - Helpers (Drafts, Replies & Slide Jumps)
+
+    private func activeMedia(for post: FeedPostInfo) -> FeedMediaInfo? {
+        guard !post.visualMedia.isEmpty else { return nil }
+        let idx = slideIndices[post.id] ?? 0
+        return post.visualMedia[max(0, min(idx, post.visualMedia.count - 1))]
+    }
+
+    private func slideKey(for post: FeedPostInfo) -> String {
+        "\(post.id)::\(activeMedia(for: post)?.id ?? "__post__")"
+    }
+
+    private func draftBinding(for post: FeedPostInfo) -> Binding<String> {
+        let key = slideKey(for: post)
+        return Binding(
+            get: { slideDrafts[key] ?? "" },
+            set: { slideDrafts[key] = $0 }
+        )
+    }
+
+    private func requestJump(for post: FeedPostInfo, reply: FeedReplyInfo) {
+        let slides = post.visualMedia
+        let idx = reply.mediaPath.flatMap { path in
+            slides.firstIndex { $0.path == path || $0.displayPath == path }
+        } ?? reply.mediaIndex.map { $0 - 1 }
+        guard let idx, slides.indices.contains(idx) else { return }
+        MeniscusHaptics.shared.keyTap()
+        slideIndices[post.id] = idx
+        commentJump = CommentJumpRequest(postID: post.id, slideIndex: idx, timeMs: reply.mediaTimeMs)
+    }
+
+    private func submitReply(
+        post: FeedPostInfo,
+        text: String,
+        choiceKey: String?,
+        resolve: Bool,
+        attachActiveMedia: Bool
+    ) {
+        let key = slideKey(for: post)
+        let media = attachActiveMedia ? activeMedia(for: post) : nil
+        let mediaIdx = media != nil ? ((slideIndices[post.id] ?? 0) + 1) : nil
+        let mediaTotal = media != nil ? post.visualMedia.count : nil
+        let pinnedTime = draftTimes.slides[key]
+        let timeMs = (attachActiveMedia && pinnedTime?.pinned == true) ? pinnedTime?.ms : nil
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || choiceKey != nil || resolve else { return }
+
+        // Clear draft & release CommentTime anchor on submit
+        slideDrafts[key] = nil
+        draftTimes.slides[key]?.complete(true)
+
+        // When no media slide/timestamp metadata is attached, delegate directly to store.replyToFeed.
+        guard media != nil || timeMs != nil else {
+            store.replyToFeed(post: post, body: trimmed, choiceKey: choiceKey, resolve: resolve)
+            return
+        }
+
+        MeniscusHaptics.shared.dictationCommit()
+        let optimistic = FeedReplyInfo(
+            id: "local-\(UUID().uuidString.prefix(8))",
+            at: Int(Date().timeIntervalSince1970 * 1000),
+            author: "user",
+            authorLabel: "You",
+            body: trimmed,
+            choiceKey: choiceKey,
+            images: nil,
+            mediaPath: media?.path,
+            mediaDisplayPath: media?.displayPath,
+            mediaIndex: mediaIdx,
+            mediaCount: mediaTotal,
+            mediaTimeMs: timeMs,
+            via: "ios"
+        )
+        if let idx = store.feed.posts.firstIndex(where: { $0.id == post.id }) {
+            store.feed.posts[idx].replies.append(optimistic)
+            store.feed.posts[idx].updatedAt = optimistic.at
+            if resolve || choiceKey != nil {
+                store.feed.posts[idx].status = "resolved"
+                store.feed.posts[idx].needsAnswer = false
+            }
+        }
+        guard !store.isDemoMode, let baseURL = URL(string: store.serverURLString), !store.serverURLString.isEmpty else {
+            return
+        }
+        let client = ReflexAPIClient(base: baseURL, token: store.serverToken)
+        Task {
+            if let res = await client.feedReply(
+                id: post.id,
+                body: trimmed,
+                choiceKey: choiceKey,
+                resolve: resolve,
+                mediaPath: media?.path,
+                mediaDisplayPath: media?.displayPath,
+                mediaTimeMs: timeMs,
+                mediaIndex: mediaIdx,
+                mediaCount: mediaTotal
+            ) {
+                store.feed.confirm(res, for: post.id)
+            }
+            await store.refreshAll()
         }
     }
 }
 
-// MARK: - Single Reel Card
+// MARK: - Playback Header Button (Isolated Observation)
 
-private struct FeedReelCardView: View {
+private struct MobilePlaybackHeaderButton: View {
+    @ObservedObject var controller: MobileReelMediaController
+    let imageStory: Bool
+    let onDark: Bool
+
+    var body: some View {
+        let playing = imageStory ? !controller.userPaused : controller.isPlaying
+        Button {
+            MeniscusHaptics.shared.keyTap()
+            controller.togglePlay(imageStory: imageStory)
+        } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(onDark ? Color.white : Color.primary)
+                .frame(width: 30, height: 30)
+                .background {
+                    if onDark {
+                        Circle().fill(Color.black.opacity(0.42))
+                    } else {
+                        Circle().fill(ReelHeaderStyle.background)
+                    }
+                }
+                .overlay(
+                    Circle().strokeBorder(
+                        onDark ? Color.white.opacity(0.20) : Color.primary.opacity(0.12),
+                        lineWidth: 0.65
+                    )
+                )
+                .shadow(color: .black.opacity(onDark ? 0.28 : 0.10), radius: 8, y: 2)
+        }
+        .buttonStyle(Pressable())
+        .accessibilityLabel(playing ? "Pause" : "Play")
+    }
+}
+
+// MARK: - Observable Draft Timestamp Holder (keeps scrub ticks off the whole card)
+
+@MainActor @Observable
+private final class MobileDraftTimes {
+    var slides: [String: CommentTime] = [:]
+}
+
+private struct MobileDraftStamp: View {
+    let times: MobileDraftTimes
+    let key: String
+    let onDark: Bool
+
+    var body: some View {
+        if let time = times.slides[key], time.pinned {
+            HStack(spacing: 3) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 8.5))
+                Text(MobileReelMediaController.format(Double(time.ms) / 1000))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(onDark ? Color.white : Tone.working)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                (onDark ? Tone.working.opacity(0.45) : Tone.working.opacity(0.14)),
+                in: Capsule()
+            )
+            .fixedSize()
+        }
+    }
+}
+
+// MARK: - Single Full-Bleed Instagram Reels Card
+
+private struct MobileFeedReelCard: View {
     let post: FeedPostInfo
     @ObservedObject var store: ReflexMobileStore
-    @Binding var draft: String
+    let nowMs: Int
+    let nearby: Bool
+    let isActive: Bool
+    let topInset: CGFloat
+    let bottomClearance: CGFloat
+    let disableScrollInsets: Bool
+
+    @Binding var muted: Bool
+    @Binding var hudHidden: Bool
+    @Binding var commentsOpenPostId: String?
+    @Binding var slideIndex: Int
+    @Binding var slideDrafts: [String: String]
+    let draftTimes: MobileDraftTimes
+    var replyFocus: FocusState<String?>.Binding
+    @Binding var commentJump: CommentJumpRequest?
+
     let onOpenAuthor: () -> Void
-    let onSendReply: (String, String?) -> Void
+    let onReply: (String, String?, Bool, Bool) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @StateObject private var mediaCtrl = MobileReelMediaController()
     @State private var expandedCaption = false
+    @State private var sentBanner: String? = nil
+    @State private var sentBannerTask: Task<Void, Never>? = nil
 
-    private var hasVideo: Bool {
-        post.visualMedia.contains { $0.kind == "video" }
+    private var hasMedia: Bool { !post.visualMedia.isEmpty }
+
+    private var activeMedia: FeedMediaInfo? {
+        guard !post.visualMedia.isEmpty else { return nil }
+        return post.visualMedia[max(0, min(slideIndex, post.visualMedia.count - 1))]
+    }
+
+    private var activeSlideKey: String {
+        "\(post.id)::\(activeMedia?.id ?? "__post__")"
+    }
+
+    private var isCinema: Bool {
+        activeMedia?.kind == "image" || activeMedia?.kind == "video"
+    }
+
+    private var activeIsPlayable: Bool {
+        activeMedia?.kind == "video" || activeMedia?.kind == "audio"
+    }
+
+    private var activeIsImageStory: Bool {
+        activeMedia?.kind == "image" && post.visualMedia.count > 1
+    }
+
+    private var showComments: Bool {
+        commentsOpenPostId == post.id
+    }
+
+    private var isReplyFocused: Bool {
+        replyFocus.wrappedValue == post.id
+    }
+
+    private var currentDraft: String {
+        slideDrafts[activeSlideKey] ?? ""
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(
+            get: { slideDrafts[activeSlideKey] ?? "" },
+            set: { slideDrafts[activeSlideKey] = $0 }
+        )
+    }
+
+    private var repliedSlides: Set<Int> {
+        guard !post.visualMedia.isEmpty else { return [] }
+        var set = Set<Int>()
+        for r in post.replies {
+            if let idx = r.mediaIndex, idx >= 1, idx <= post.visualMedia.count {
+                set.insert(idx - 1)
+            } else if let mp = r.mediaPath,
+                      let i = post.visualMedia.firstIndex(where: { $0.path == mp || $0.displayPath == mp }) {
+                set.insert(i)
+            } else if let md = r.mediaDisplayPath,
+                      let i = post.visualMedia.firstIndex(where: { $0.displayPath == md }) {
+                set.insert(i)
+            }
+        }
+        return set
+    }
+
+    private var currentSlideRepliesCount: Int {
+        guard let item = activeMedia else { return 0 }
+        let idx1 = slideIndex + 1
+        return post.replies.filter { r in
+            if let ri = r.mediaIndex, ri == idx1 { return true }
+            if let rp = r.mediaPath, rp == item.path { return true }
+            if let rd = r.mediaDisplayPath, rd == item.displayPath { return true }
+            return false
+        }.count
+    }
+
+    private var authorBeadStatus: String {
+        if post.status == "resolved" { return "done" }
+        if post.needsAnswer == true || post.userUrgency == "urgent" { return "blocked" }
+        return "working"
+    }
+
+    private var kindLabel: String {
+        switch post.kind {
+        case "decision": return "Decision"
+        case "review": return "Review"
+        case "blocker": return "Blocker"
+        case "discovery": return "Discovery"
+        case "question": return "Question"
+        case "ready": return "Ready"
+        default: return "Update"
+        }
+    }
+
+    private var kindColor: Color {
+        if isCinema {
+            switch post.kind {
+            case "decision", "question": return Color(red: 1.0, green: 0.79, blue: 0.34)
+            case "review": return Color(red: 0.80, green: 0.74, blue: 1.0)
+            case "blocker": return Color(red: 1.0, green: 0.56, blue: 0.58)
+            case "discovery", "ready": return Color(red: 0.49, green: 0.91, blue: 0.70)
+            default: return Color.white.opacity(0.92)
+            }
+        }
+        switch post.kind {
+        case "decision", "question": return Tone.blocked
+        case "review": return Tone.route
+        case "blocker": return Color.red
+        case "discovery", "ready": return Tone.done
+        default: return Tone.working
+        }
+    }
+
+    private var composerPlaceholder: String {
+        if let item = activeMedia {
+            let name = (item.displayPath as NSString).lastPathComponent
+            if post.visualMedia.count > 1 {
+                return "Reply on \(slideIndex + 1)/\(post.visualMedia.count) · \(name)…"
+            }
+            return "Reply to \(post.authorName)…"
+        }
+        return "Reply to \(post.authorName)…"
     }
 
     var body: some View {
-        let copy = FeedMarkdown.reelCopy(title: post.title, body: post.body, source: post.source)
-
-        VStack(alignment: .leading, spacing: 12) {
-            Spacer().frame(height: 40)
-
-            // Optional Native AVPlayerLayer HDR Video Cinema Card
-            if let media = post.visualMedia.first, media.kind == "video" {
-                ReelMediaCinemaCard(media: media, store: store)
-                    .frame(height: 205)
-            }
-
-            // Author header + Open Terminal action
-            HStack(spacing: 10) {
-                AgentBead(status: post.needsAnswer == true ? "blocked" : (post.status == "resolved" ? "done" : "working"), size: 9)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(post.authorName)
-                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                    Text("\(post.project) · \(post.machine)")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(action: onOpenAuthor) {
-                    Label("Terminal", systemImage: "terminal")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-                }
-                .buttonStyle(Pressable())
-            }
-
-            // Markdown Body inside ReflexShared.ReelPostContent
-            ReelPostContent {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !copy.title.isEmpty {
-                        Text(FeedMarkdown.inline(copy.title, fontSize: 15, baseBold: true, onDark: scheme == .dark))
-                            .font(.system(size: 15, weight: .semibold))
+        if nearby {
+            stage
+                .transition(.identity)
+                .background {
+                    if disableScrollInsets {
+                        PagingScrollInsetDisabler()
                     }
-                    if !copy.body.isEmpty {
-                        FeedMarkdownView(text: copy.body, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark)
-                    }
+                }
+        }
+    }
 
-                    // Interactive Decision Options
-                    if !post.options.isEmpty {
-                        VStack(spacing: 7) {
-                            ForEach(post.options) { opt in
-                                let picked = post.selectedOption?.key == opt.key
-                                Button {
-                                    onSendReply(opt.label, opt.key)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        KeyCap(key: opt.key, tint: picked ? Tone.done : Tone.working)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(opt.label)
-                                                .font(.system(size: 13.5, weight: .semibold))
-                                                .foregroundStyle(.primary)
-                                            if let detail = opt.detail, !detail.isEmpty {
-                                                Text(detail)
-                                                    .font(.system(size: 11.5))
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        Spacer()
-                                        if picked {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .foregroundStyle(Tone.done)
-                                        }
-                                    }
-                                    .padding(11)
-                                    .background(
-                                        (picked ? Tone.done.opacity(0.16) : Color.primary.opacity(0.06)),
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    )
-                                }
-                                .buttonStyle(Pressable())
-                            }
+    private var stage: some View {
+        ZStack {
+            // Layer 1: Full-Bleed Media Stage (or Adaptive Light/Dark Meniscus Backdrop)
+            if hasMedia {
+                MobileFeedMediaStage(
+                    media: post.visualMedia,
+                    store: store,
+                    slideIndex: $slideIndex,
+                    isActive: isActive,
+                    paused: isReplyFocused || expandedCaption || showComments,
+                    muted: muted,
+                    topInset: topInset,
+                    hudHidden: hudHidden,
+                    repliedSlides: repliedSlides,
+                    controller: mediaCtrl,
+                    onTapCenter: {
+                        if hudHidden {
+                            withAnimation(Motion.micro) { hudHidden = false }
+                        } else if isReplyFocused {
+                            replyFocus.wrappedValue = nil
+                        } else if activeIsPlayable || activeIsImageStory {
+                            MeniscusHaptics.shared.keyTap()
+                            mediaCtrl.togglePlay(imageStory: activeIsImageStory)
                         }
-                        .padding(.top, 4)
+                    },
+                    onStepSlide: { delta in
+                        guard post.visualMedia.count > 1 else { return }
+                        let count = post.visualMedia.count
+                        let next = (slideIndex + delta + count) % count
+                        MeniscusHaptics.shared.keyTap()
+                        mediaCtrl.clock.imageProgress = 0
+                        withAnimation(Motion.micro) { slideIndex = next }
                     }
-
-                    // Existing Replies
-                    if !post.replies.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(post.replies) { rep in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(rep.authorLabel)
-                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(rep.author == "user" ? Tone.done : Tone.working)
-                                    Text(rep.body)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                        }
-                        .padding(.top, 4)
+                )
+            } else {
+                ZStack {
+                    MeniscusPalette.canvasBg(scheme)
+                    MobileReelBackdrop(kind: post.kind)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if hudHidden {
+                        withAnimation(Motion.micro) { hudHidden = false }
+                    } else if isReplyFocused {
+                        replyFocus.wrappedValue = nil
                     }
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .top)
 
-            // Fixed Bottom Reply Composer
-            HStack(spacing: 8) {
-                TextField("Reply to \(post.authorName)…", text: $draft)
-                    .font(.system(size: 14))
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
+            // Layer 2: Bottom Cinema Gradient Scrim + Author / Caption / Options / Action Rail / Inline Composer
+            VStack(spacing: 0) {
+                Spacer(minLength: hasMedia ? (topInset + 74) : (topInset + 56))
+                bottomOverlay
+            }
+            .opacity(hudHidden ? 0 : 1)
+            .allowsHitTesting(!hudHidden)
 
-                Button {
-                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return }
-                    onSendReply(text, nil)
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Tone.working, in: Circle())
+            // Layer 3: Bottom-Edge Hairline Playback Scrubber (2pt -> 5pt on drag)
+            if activeIsPlayable && !hudHidden {
+                VStack(spacing: 0) {
+                    Spacer()
+                    MobileReelScrubBar(controller: mediaCtrl, onDark: isCinema) { milliseconds in
+                        let key = activeSlideKey
+                        guard draftTimes.slides[key]?.pinned == true else { return }
+                        mediaCtrl.scrubComment(&draftTimes.slides[key, default: CommentTime()], to: milliseconds)
+                    }
+                    .padding(.horizontal, MobileReelLayout.inset)
+                    .padding(.bottom, max(2, bottomClearance))
                 }
-                .buttonStyle(Pressable())
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
-        .meniscusContentCard(radius: 22)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .clipped()
+        .animation(Motion.micro, value: hudHidden)
+        .preference(
+            key: MobileHeaderPlayerKey.self,
+            value: isActive && (activeIsPlayable || activeIsImageStory)
+                ? MobileHeaderPlayer(postID: post.id, controller: mediaCtrl, imageStory: activeIsImageStory)
+                : nil
+        )
+        .onChange(of: isReplyFocused && isActive ? activeSlideKey : nil) { oldKey, newKey in
+            if let oldKey {
+                let keep = !(slideDrafts[oldKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                draftTimes.slides[oldKey]?.blur(keep)
+            }
+            if newKey != nil {
+                beginCommentAnchor()
+            }
+        }
+        .onChange(of: commentJump) { _, req in
+            guard let req, req.postID == post.id else { return }
+            if post.visualMedia.indices.contains(req.slideIndex) {
+                withAnimation(Motion.micro) { slideIndex = req.slideIndex }
+                let item = post.visualMedia[req.slideIndex]
+                if let ms = req.timeMs, item.kind == "video" || item.kind == "audio" {
+                    mediaCtrl.requestCommentSeek(mediaID: item.id, milliseconds: ms)
+                }
+            }
+            commentJump = nil
+        }
+        .onDisappear {
+            sentBannerTask?.cancel()
+        }
+    }
+
+    // MARK: - Bottom Cinema Scrim & Content Overlay
+
+    private var bottomOverlay: some View {
+        let copy = FeedMarkdown.reelCopy(title: post.title, body: post.body, source: post.source)
+        let composerBottomPad: CGFloat = bottomClearance + (activeIsPlayable ? 20 : 12)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            ReelPostContent {
+                VStack(alignment: .leading, spacing: 9) {
+                    authorAndCaptionBlock(displayTitle: copy.title, bodyText: copy.body)
+                    inlineDecisionOptions
+                }
+            }
+            .padding(.trailing, MobileReelLayout.rightRailInset)
+
+            if let banner = sentBanner {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Tone.done)
+                    Text(banner)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isCinema ? Color.white : Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(
+                    isCinema ? Color.black.opacity(0.72) : Color.primary.opacity(0.08),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.12),
+                        lineWidth: 0.6
+                    )
+                )
+                .padding(.trailing, MobileReelLayout.rightRailInset)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            inlineReplyCapsule
+                .overlay(alignment: .topTrailing) {
+                    // Anchor vertical Instagram/TikTok action rail directly above the bottom-right of composer
+                    rightVerticalActionRail
+                        .fixedSize()
+                        .alignmentGuide(.top) { $0[.bottom] + 14 }
+                }
+        }
+        .padding(.horizontal, MobileReelLayout.inset)
+        .padding(.top, isCinema ? 64 : 20)
+        .padding(.bottom, composerBottomPad)
+        .background {
+            if isCinema {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black.opacity(0.45), location: 0.28),
+                        .init(color: .black.opacity(0.76), location: 0.58),
+                        .init(color: .black.opacity(0.88), location: 0.84),
+                        .init(color: .black.opacity(0.94), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    // MARK: - Author + Expandable 2-Line Caption
+
+    @ViewBuilder
+    private func authorAndCaptionBlock(displayTitle: String, bodyText: String) -> some View {
+        let block = VStack(alignment: .leading, spacing: 5) {
+            // Author row: AgentBead + monospace author + kind pill + ago
+            HStack(spacing: 6) {
+                AgentBead(status: authorBeadStatus, size: 8)
+                Text("\(post.authorName) · \(post.project)")
+                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isCinema ? Color.white : Color.primary)
+                    .shadow(color: isCinema ? .black.opacity(0.85) : .clear, radius: 3, y: 1)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(kindLabel)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(kindColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(isCinema ? Color.black.opacity(0.54) : kindColor.opacity(0.14), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(kindColor.opacity(isCinema ? 0.42 : 0.28), lineWidth: 0.65)
+                    )
+                    .fixedSize()
+
+                Text(relativeAgo(post.updatedAt, nowMs: nowMs))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.72) : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.8) : .clear, radius: 2, y: 1)
+                    .fixedSize()
+            }
+
+            // Repo / Machine / Reason sub-metadata
+            let metaBits = [post.machine, post.userReason].filter { !$0.isEmpty }
+            if !metaBits.isEmpty {
+                Text(metaBits.joined(separator: " · "))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.72) : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
+                    .lineLimit(1)
+            }
+
+            // Concise 2-line expandable FeedMarkdown caption on visual media reels; full markdown on text reels
+            if hasMedia && !expandedCaption {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(FeedMarkdown.compactPreview(bodyText, title: displayTitle, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema))
+                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .shadow(color: isCinema ? .black.opacity(0.78) : .clear, radius: 2.5, y: 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if !bodyText.isEmpty {
+                        Text("more")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.78) : Tone.working)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !bodyText.isEmpty else { return }
+                    MeniscusHaptics.shared.keyTap()
+                    withAnimation(Motion.micro) { expandedCaption = true }
+                }
+            } else {
+                if !displayTitle.isEmpty {
+                    Text(FeedMarkdown.inline(displayTitle, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: isCinema))
+                        .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
+                        .lineSpacing(2)
+                        .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+                if !bodyText.isEmpty {
+                    FeedMarkdownView(text: bodyText, fontSize: FeedMarkdown.bodyFontSize, onDark: isCinema)
+                        .equatable()
+                }
+                if hasMedia {
+                    Button("Show less") {
+                        MeniscusHaptics.shared.keyTap()
+                        withAnimation(Motion.micro) { expandedCaption = false }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.84) : Tone.working)
+                    .padding(.top, 2)
+                }
+            }
+
+            mediaFileChipStrip
+        }
+
+        if expandedCaption && isCinema {
+            block
+                .padding(12)
+                .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+        } else {
+            block
+        }
+    }
+
+    @ViewBuilder
+    private var mediaFileChipStrip: some View {
+        if activeMedia != nil || !post.fileAttachments.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let item = activeMedia {
+                        HStack(spacing: 5) {
+                            Image(systemName: item.kind == "video" ? "film" : item.kind == "audio" ? "waveform" : "photo")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(item.displayPath)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if post.visualMedia.count > 1 {
+                                Text("\(slideIndex + 1)/\(post.visualMedia.count)")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .opacity(0.85)
+                            }
+                        }
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.92) : Color.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            isCinema ? Color.white.opacity(0.15) : Color.primary.opacity(0.065),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.11),
+                                lineWidth: 0.6
+                            )
+                        )
+
+                        if currentSlideRepliesCount > 0 {
+                            Button {
+                                MeniscusHaptics.shared.keyTap()
+                                withAnimation(Motion.spring) { commentsOpenPostId = post.id }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "bubble.right.fill")
+                                        .font(.system(size: 8.5))
+                                    Text("\(currentSlideRepliesCount)")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(Tone.working.opacity(0.88), in: Capsule())
+                            }
+                            .buttonStyle(Pressable())
+                        }
+                    }
+
+                    ForEach(post.fileAttachments) { file in
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 9.5))
+                            Text(file.displayPath)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.86) : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            isCinema ? Color.white.opacity(0.12) : Color.primary.opacity(0.06),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCinema ? Color.white.opacity(0.16) : Color.primary.opacity(0.10),
+                                lineWidth: 0.6
+                            )
+                        )
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: - Inline Decision Option Pills
+
+    @ViewBuilder
+    private var inlineDecisionOptions: some View {
+        if post.status == "open" && !post.options.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(post.options) { opt in
+                    Button {
+                        onReply(opt.label, opt.key, true, false)
+                        showSentBanner("Chose \(opt.label)")
+                    } label: {
+                        HStack(spacing: 9) {
+                            Text(opt.key)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(isCinema ? Color.white : kindColor)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .padding(.horizontal, 3)
+                                .background(
+                                    isCinema ? Color.white.opacity(0.16) : kindColor.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(
+                                            isCinema ? Color.white.opacity(0.26) : kindColor.opacity(0.28),
+                                            lineWidth: 0.65
+                                        )
+                                )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(opt.label)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(isCinema ? Color.white : Color.primary)
+                                    .multilineTextAlignment(.leading)
+                                if let detail = opt.detail, !detail.isEmpty {
+                                    Text(detail)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isCinema ? Color.white.opacity(0.76) : Color.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background {
+                            if isCinema {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.black.opacity(0.58))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(Color.white.opacity(0.08))
+                                    )
+                            } else {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(
+                                    isCinema ? Color.white.opacity(0.22) : Color.primary.opacity(0.11),
+                                    lineWidth: 0.8
+                                )
+                        )
+                    }
+                    .buttonStyle(Pressable())
+                }
+            }
+        } else if let option = post.selectedOption {
+            Label("You chose \(option.label)", systemImage: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isCinema ? Color.white : Tone.done)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(
+                    isCinema ? Color.black.opacity(0.58) : Tone.done.opacity(0.13),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(Tone.done.opacity(0.35), lineWidth: 0.7)
+                )
+        }
+    }
+
+    // MARK: - Right-Side Overlaid Vertical Instagram/TikTok Action Rail (Zero Boxed Container)
+
+    private var rightVerticalActionRail: some View {
+        VStack(spacing: 12) {
+            // 1. Comments (opens Instagram-style Comments bottom sheet or Unfolded side drawer)
+            railActionButton(
+                symbol: "bubble.right.fill",
+                label: post.replies.isEmpty ? "Reply" : "\(post.replies.count)",
+                badge: post.replies.isEmpty ? nil : post.replies.count,
+                tint: showComments ? Tone.working : nil
+            ) {
+                MeniscusHaptics.shared.keyTap()
+                replyFocus.wrappedValue = nil
+                withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+                    commentsOpenPostId = showComments ? nil : post.id
+                }
+            }
+
+            // 2. Open Terminal (jumps straight to agent pane)
+            if !post.authorPane.isEmpty {
+                railActionButton(
+                    symbol: "terminal",
+                    label: "Pane",
+                    statusDot: authorBeadStatus,
+                    action: onOpenAuthor
+                )
+            }
+
+            // 3. Clean View / Hide HUD
+            railActionButton(
+                symbol: hudHidden ? "eye" : "eye.slash",
+                label: "Clean"
+            ) {
+                MeniscusHaptics.shared.keyTap()
+                replyFocus.wrappedValue = nil
+                withAnimation(Motion.micro) { hudHidden.toggle() }
+            }
+
+            // 4. Mute / Sound for video & audio reels
+            if activeIsPlayable {
+                railActionButton(
+                    symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    label: muted ? "Muted" : "Sound",
+                    tint: muted ? nil : Tone.working
+                ) {
+                    MeniscusHaptics.shared.keyTap()
+                    muted.toggle()
+                    mediaCtrl.setMuted(muted)
+                }
+            }
+
+            // 5. Resolve / Done
+            let resolved = post.status == "resolved"
+            railActionButton(
+                symbol: resolved ? "checkmark.circle.fill" : "checkmark.circle",
+                label: resolved ? "Done" : "Resolve",
+                tint: resolved ? Tone.done : nil
+            ) {
+                guard !resolved else { return }
+                onReply("Resolved", nil, true, false)
+                showSentBanner("Marked resolved")
+            }
+        }
+    }
+
+    private func railActionButton(
+        symbol: String,
+        label: String,
+        badge: Int? = nil,
+        statusDot: String? = nil,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                ZStack {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(tint != nil || isCinema ? Color.white : Color.primary)
+                        .frame(width: 42, height: 42)
+                        .background {
+                            if let tint {
+                                Circle().fill(tint.opacity(0.92))
+                            } else if isCinema {
+                                Circle().fill(Color.black.opacity(0.46))
+                            } else {
+                                Circle().fill(.regularMaterial)
+                            }
+                        }
+                        .overlay(
+                            Circle().strokeBorder(
+                                isCinema ? Color.white.opacity(0.24) : Color.primary.opacity(0.13),
+                                lineWidth: 0.75
+                            )
+                        )
+                        .shadow(color: .black.opacity(isCinema ? 0.36 : 0.08), radius: 8, y: 3)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let badge, badge > 0 {
+                        Text("\(badge)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Tone.working, in: Capsule())
+                            .offset(x: 4, y: -3)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let statusDot {
+                        Circle()
+                            .fill(Tone.of(statusDot))
+                            .frame(width: 10, height: 10)
+                            .overlay(
+                                Circle().strokeBorder(isCinema ? Color.black : Color.white, lineWidth: 1.5)
+                            )
+                            .offset(x: 1, y: 1)
+                    }
+                }
+
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.94) : Color.secondary)
+                    .shadow(color: isCinema ? .black.opacity(0.92) : .clear, radius: 3, y: 1)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(Pressable())
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Inline Glass Reply Capsule with CommentTime Focus Anchoring
+
+    private var inlineReplyCapsule: some View {
+        let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = !trimmed.isEmpty
+
+        return HStack(spacing: 8) {
+            MobileDraftStamp(times: draftTimes, key: activeSlideKey, onDark: isCinema)
+
+            TextField(
+                "",
+                text: draftBinding,
+                prompt: Text(composerPlaceholder)
+                    .foregroundStyle(isCinema ? Color.white.opacity(0.60) : Color.secondary.opacity(0.75))
+            )
+            .font(.system(size: 13.5))
+            .foregroundStyle(isCinema ? Color.white : Color.primary)
+            .textFieldStyle(.plain)
+            .submitLabel(.send)
+            .focused(replyFocus, equals: post.id)
+            .onSubmit { sendInlineDraft() }
+
+            Button(action: sendInlineDraft) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(
+                        canSend
+                            ? Tone.working
+                            : (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.34))
+                    )
+            }
+            .buttonStyle(Pressable())
+            .disabled(!canSend)
+            .accessibilityLabel("Send reply")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 7)
+        .frame(minHeight: 40)
+        .background {
+            if isCinema {
+                Capsule().fill(Color.black.opacity(0.56))
+            } else {
+                Capsule().fill(Color.primary.opacity(0.07))
+            }
+        }
+        .overlay(
+            Capsule().strokeBorder(
+                isCinema
+                    ? Color.white.opacity(isReplyFocused ? 0.50 : 0.24)
+                    : Color.primary.opacity(isReplyFocused ? 0.30 : 0.12),
+                lineWidth: 0.85
+            )
+        )
+    }
+
+    private func beginCommentAnchor() {
+        guard isActive, activeIsPlayable, let media = activeMedia, mediaCtrl.loadedMediaId == media.id else { return }
+        mediaCtrl.focusComment(&draftTimes.slides[activeSlideKey, default: CommentTime()])
+    }
+
+    private func sendInlineDraft() {
+        let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if draftTimes.slides[activeSlideKey]?.pinned != true {
+            beginCommentAnchor()
+        }
+        let media = activeMedia
+        let idx1 = slideIndex + 1
+        let total = post.visualMedia.count
+        let multi = total > 1
+        let shortName = media.map { ($0.displayPath as NSString).lastPathComponent } ?? ""
+
+        replyFocus.wrappedValue = nil
+        onReply(trimmed, nil, false, media != nil)
+        let label = media != nil
+            ? "Sent on \(multi ? "\(idx1)/\(total) · " : "")\(shortName)"
+            : "Reply sent"
+        showSentBanner(label)
+    }
+
+    private func showSentBanner(_ text: String) {
+        sentBannerTask?.cancel()
+        withAnimation(Motion.micro) { sentBanner = text }
+        sentBannerTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(Motion.micro) { sentBanner = nil }
+            }
+        }
     }
 }
 
-// MARK: - Native AVPlayerLayer HDR Video Cinema Card
+// MARK: - Instagram-Style Comments Sheet & Unfolded Drawer Content
 
-private struct ReelMediaCinemaCard: View {
-    let media: FeedMediaInfo
+private struct MobileInstagramCommentsSheet: View {
+    let post: FeedPostInfo
+    let nowMs: Int
+    let activeSlideIndex: Int
+    @Binding var draft: String
+    let draftTimes: MobileDraftTimes
+    let activeSlideKey: String
+    let onJumpToReply: (FeedReplyInfo) -> Void
+    let onSend: (String) -> Void
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var composerFocused: Bool
+
+    private var activeMedia: FeedMediaInfo? {
+        guard !post.visualMedia.isEmpty else { return nil }
+        return post.visualMedia[max(0, min(activeSlideIndex, post.visualMedia.count - 1))]
+    }
+
+    private var placeholder: String {
+        if let item = activeMedia {
+            let name = (item.displayPath as NSString).lastPathComponent
+            return post.visualMedia.count > 1
+                ? "Add a comment on \(activeSlideIndex + 1)/\(post.visualMedia.count) · \(name)…"
+                : "Add a comment on \(name)…"
+        }
+        return "Add a comment for \(post.authorName)…"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Centered Comments Header (matches Mac InboxView.instagramCommentsSheet)
+            ZStack {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Comments")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.primary)
+                    if !post.replies.isEmpty {
+                        Text("\(post.replies.count)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Close comments")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.4)
+
+            // Full Reply Thread
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if post.replies.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(.secondary.opacity(0.75))
+                            Text("No comments yet")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text("Add a note, follow-up, or timestamped feedback below.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 28)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 52)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(post.replies) { reply in
+                                commentRow(reply)
+                                    .id(reply.id)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                }
+                .onChange(of: post.replies.count) { _, _ in
+                    if let last = post.replies.last?.id {
+                        withAnimation(Motion.micro) {
+                            proxy.scrollTo(last, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+
+            Divider().opacity(0.4)
+
+            // Pinned Bottom Reply Bar
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(Tone.working.opacity(0.18))
+                    Text("Y")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Tone.working)
+                }
+                .frame(width: 32, height: 32)
+
+                HStack(spacing: 7) {
+                    MobileDraftStamp(times: draftTimes, key: activeSlideKey, onDark: false)
+
+                    TextField("", text: $draft, prompt: Text(placeholder).foregroundStyle(.secondary))
+                        .font(.system(size: 14))
+                        .textFieldStyle(.plain)
+                        .submitLabel(.send)
+                        .focused($composerFocused)
+                        .onSubmit { sendIfReady() }
+
+                    let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Button(action: sendIfReady) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(canSend ? Tone.working : Color.secondary.opacity(0.32))
+                    }
+                    .buttonStyle(Pressable())
+                    .disabled(!canSend)
+                    .accessibilityLabel("Send comment")
+                }
+                .padding(.leading, 13)
+                .padding(.trailing, 6)
+                .frame(minHeight: 40)
+                .background(Color.primary.opacity(0.07), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        Color.primary.opacity(composerFocused ? 0.28 : 0.12),
+                        lineWidth: 0.8
+                    )
+                )
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+        }
+    }
+
+    private func commentRow(_ reply: FeedReplyInfo) -> some View {
+        let isUser = reply.author == "user"
+        let isPostAuthor = !isUser && !post.authorPane.isEmpty && reply.author == post.authorPane
+
+        return HStack(alignment: .top, spacing: 11) {
+            ZStack {
+                Circle()
+                    .fill(isUser ? Tone.working.opacity(0.18) : Color.primary.opacity(0.08))
+                Text(isUser ? "Y" : String(reply.authorLabel.prefix(1)).uppercased())
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(isUser ? Tone.working : Color.primary)
+            }
+            .frame(width: 32, height: 32)
+            .overlay(
+                Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(reply.authorLabel)
+                        .font(.system(size: 13, weight: .semibold, design: isUser ? .default : .monospaced))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text(relativeAgo(reply.at, nowMs: nowMs))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+
+                    if isPostAuthor {
+                        Text("Author")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+
+                    if let refLabel = replyStoryReferenceLabel(reply) {
+                        Button {
+                            onJumpToReply(reply)
+                        } label: {
+                            Text(refLabel)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Tone.working)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Tone.working.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(Pressable())
+                    }
+                }
+
+                if !reply.body.isEmpty {
+                    Text(FeedMarkdown.inline(reply.body, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark))
+                        .font(.system(size: FeedMarkdown.bodyFontSize))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button("Reply") {
+                    composerFocused = true
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func sendIfReady() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSend(trimmed)
+        draft = ""
+    }
+}
+
+// MARK: - Ambient Backdrop for Non-Cinema Text & Audio Reels
+
+private struct MobileReelBackdrop: View {
+    let kind: String
+    @Environment(\.colorScheme) private var scheme
+
+    private var accent: Color {
+        switch kind {
+        case "decision", "question": return Tone.blocked
+        case "review": return Tone.route
+        case "blocker": return Color.red
+        case "discovery", "ready": return Tone.done
+        default: return Tone.working
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            RadialGradient(
+                colors: [accent.opacity(scheme == .dark ? 0.22 : 0.10), .clear],
+                center: UnitPoint(x: 0.16, y: 0.16),
+                startRadius: 16,
+                endRadius: 310
+            )
+            RadialGradient(
+                colors: [Tone.working.opacity(scheme == .dark ? 0.12 : 0.06), .clear],
+                center: UnitPoint(x: 0.86, y: 0.78),
+                startRadius: 16,
+                endRadius: 270
+            )
+        }
+    }
+}
+
+// MARK: - Per-Reel Playable Media Controller (Live AVPlayer + Smooth Demo Playback)
+
+@MainActor @Observable
+private final class MobileReelClock {
+    var currentTime: Double = 0
+    var duration: Double = 0
+    var imageProgress: Double = 0
+}
+
+@MainActor
+private final class MobileReelMediaController: ObservableObject {
+    @Published var player: AVPlayer? = nil
+    @Published var isPlaying: Bool = false
+    @Published var isPortraitVideo: Bool = true
+    @Published var failed: Bool = false
+    @Published var isLoading: Bool = false
+    @Published private(set) var userPaused: Bool = false
+
+    let clock = MobileReelClock()
+    var currentTime: Double {
+        get { clock.currentTime }
+        set { clock.currentTime = newValue }
+    }
+    var duration: Double {
+        get { clock.duration }
+        set { clock.duration = newValue }
+    }
+
+    private(set) var loadedMediaId: String? = nil
+    private(set) var loadedKind: String = ""
+    private var isDemoMedia: Bool = false
+    private var desiredAutoPlay: Bool = false
+    private var desiredMuted: Bool = true
+    private var loopOnEnd: Bool = true
+    var holdCurrentStory: Bool = false
+    var onEnded: (() -> Void)? = nil
+
+    private var timeObserver: Any? = nil
+    private var endObserver: NSObjectProtocol? = nil
+    private var demoTimerTask: Task<Void, Never>? = nil
+    private var pendingCommentSeek: (id: String, ms: Int)? = nil
+
+    private static weak var owner: MobileReelMediaController?
+    var isCardActive: Bool = false {
+        didSet {
+            if isCardActive && !oldValue {
+                Self.owner?.pause()
+                Self.owner = self
+            } else if !isCardActive && oldValue {
+                if Self.owner === self { Self.owner = nil }
+                pause()
+            }
+        }
+    }
+
+    var ownsPlayback: Bool {
+        Self.owner === self && isCardActive
+    }
+
+    var progress: Double {
+        guard duration.isFinite, duration > 0.05 else { return 0 }
+        return max(0, min(1, currentTime / duration))
+    }
+
+    var timeLabel: String {
+        "\(Self.format(currentTime)) / \(Self.format(duration))"
+    }
+
+    nonisolated static func format(_ sec: Double) -> String {
+        guard sec.isFinite, sec >= 0 else { return "--:--" }
+        let s = Int(sec.rounded(.down))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    func prepare(media: FeedMediaInfo, store: ReflexMobileStore, autoPlay: Bool, muted: Bool, loopOnEnd: Bool) {
+        self.desiredAutoPlay = autoPlay
+        self.desiredMuted = muted
+        self.loopOnEnd = loopOnEnd
+
+        if loadedMediaId == media.id {
+            player?.isMuted = muted
+            if autoPlay && !userPaused {
+                play()
+            } else if !autoPlay {
+                pause()
+            }
+            return
+        }
+
+        let pending = pendingCommentSeek
+        teardown()
+        if pending?.id == media.id { pendingCommentSeek = pending }
+
+        loadedMediaId = media.id
+        loadedKind = media.kind
+        desiredAutoPlay = autoPlay
+        desiredMuted = muted
+        self.loopOnEnd = loopOnEnd
+        failed = false
+
+        if media.path.hasPrefix("demo://") {
+            isDemoMedia = true
+            isLoading = false
+            isPortraitVideo = true
+            duration = media.kind == "audio" ? 14.0 : 18.0
+            currentTime = 0
+            applyCommentSeek()
+            if autoPlay && !userPaused {
+                play()
+            } else {
+                isPlaying = false
+            }
+            return
+        }
+
+        isDemoMedia = false
+        guard let baseURL = URL(string: store.serverURLString), !store.serverURLString.isEmpty else {
+            failed = true
+            return
+        }
+        let client = ReflexAPIClient(base: baseURL, token: store.serverToken)
+        guard let req = client.mediaRequest(path: media.path, machine: media.machine), let url = req.url else {
+            failed = true
+            return
+        }
+
+        isLoading = true
+        let headers = store.serverToken.isEmpty ? [:] : ["Authorization": "Bearer \(store.serverToken)"]
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let item = AVPlayerItem(asset: asset)
+        let avPlayer = AVPlayer(playerItem: item)
+        avPlayer.isMuted = muted
+        avPlayer.actionAtItemEnd = .none
+        self.player = avPlayer
+        applyCommentSeek()
+
+        Task { [weak self, weak avPlayer] in
+            guard let self, let avPlayer, self.player === avPlayer else { return }
+            if let dur = try? await asset.load(.duration), dur.seconds.isFinite, dur.seconds > 0 {
+                self.duration = dur.seconds
+            }
+            if media.kind == "video",
+               let track = try? await asset.loadTracks(withMediaType: .video).first,
+               let natural = try? await track.load(.naturalSize),
+               let tx = try? await track.load(.preferredTransform) {
+                let rect = natural.applying(tx)
+                let w = abs(rect.width)
+                let h = abs(rect.height)
+                if w > 0 && h > 0 {
+                    self.isPortraitVideo = h > w * 1.05
+                }
+            }
+            guard self.player === avPlayer else { return }
+            self.isLoading = false
+            if self.desiredAutoPlay && !self.userPaused {
+                self.play()
+            }
+        }
+
+        timeObserver = avPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.08, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self, weak avPlayer] time in
+            Task { @MainActor [weak self, weak avPlayer] in
+                guard let self, let avPlayer, self.player === avPlayer else { return }
+                let secs = time.seconds
+                if secs.isFinite && secs >= 0 { self.currentTime = secs }
+                if let d = avPlayer.currentItem?.duration.seconds, d.isFinite && d > 0 {
+                    self.duration = d
+                }
+                let active = avPlayer.timeControlStatus != .paused || avPlayer.rate > 0.01
+                if self.isPlaying != active { self.isPlaying = active }
+            }
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
+            object: item,
+            queue: .main
+        ) { [weak self, weak avPlayer] _ in
+            Task { @MainActor [weak self, weak avPlayer] in
+                guard let self, let avPlayer, self.player === avPlayer else { return }
+                guard self.ownsPlayback, self.desiredAutoPlay && !self.userPaused else {
+                    avPlayer.pause()
+                    return
+                }
+                avPlayer.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                self.currentTime = 0
+                if self.loadedKind == "video" && (self.loopOnEnd || self.holdCurrentStory) {
+                    self.play()
+                } else if self.holdCurrentStory {
+                    avPlayer.pause()
+                    self.isPlaying = false
+                } else {
+                    avPlayer.pause()
+                    self.isPlaying = false
+                    self.onEnded?()
+                }
+            }
+        }
+    }
+
+    func play() {
+        guard ownsPlayback else { return }
+        desiredAutoPlay = true
+        if isDemoMedia {
+            isPlaying = true
+            startDemoClockIfNeeded()
+            return
+        }
+        guard let player else { return }
+        player.play()
+        isPlaying = true
+    }
+
+    func pause() {
+        desiredAutoPlay = false
+        demoTimerTask?.cancel()
+        demoTimerTask = nil
+        player?.pause()
+        if isPlaying { isPlaying = false }
+    }
+
+    func clearUserPause() {
+        userPaused = false
+    }
+
+    func togglePlay(imageStory: Bool = false) {
+        if imageStory {
+            userPaused.toggle()
+            return
+        }
+        if isPlaying {
+            userPaused = true
+            pause()
+        } else {
+            userPaused = false
+            play()
+        }
+    }
+
+    func setMuted(_ muted: Bool) {
+        desiredMuted = muted
+        player?.isMuted = muted
+    }
+
+    func seek(toFraction f: Double) {
+        guard duration.isFinite, duration > 0 else { return }
+        let clamped = max(0, min(1, f))
+        seek(toSeconds: clamped * duration)
+    }
+
+    func seek(toSeconds secs: Double) {
+        guard secs.isFinite, secs >= 0 else { return }
+        let clamped = duration > 0 ? min(duration, secs) : secs
+        currentTime = clamped
+        if let player {
+            player.seek(
+                to: CMTime(seconds: clamped, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+        }
+    }
+
+    // MARK: CommentTime Integration (gdp-wired ReflexShared.CommentTime laws)
+
+    @discardableResult
+    func pauseForComment() -> Int {
+        userPaused = true
+        pause()
+        return Int((currentTime * 1000).rounded())
+    }
+
+    func focusComment(_ time: inout CommentTime) {
+        guard let id = loadedMediaId else { return }
+        let cursor = pauseForComment()
+        let target = time.focus(cursor)
+        if target != cursor {
+            requestCommentSeek(mediaID: id, milliseconds: target)
+        }
+    }
+
+    func scrubComment(_ time: inout CommentTime, to milliseconds: Int) {
+        time.scrub(milliseconds)
+        if time.pinned && !userPaused {
+            pauseForComment()
+        }
+    }
+
+    func requestCommentSeek(mediaID: String, milliseconds: Int) {
+        pendingCommentSeek = (mediaID, milliseconds)
+        if mediaID == loadedMediaId { applyCommentSeek() }
+    }
+
+    private func applyCommentSeek() {
+        guard let target = pendingCommentSeek, target.id == loadedMediaId else { return }
+        userPaused = true
+        pause()
+        pendingCommentSeek = nil
+        seek(toSeconds: Double(target.ms) / 1000)
+    }
+
+    private func startDemoClockIfNeeded() {
+        demoTimerTask?.cancel()
+        demoTimerTask = Task { [weak self] in
+            let tickMs = 50
+            let step = Double(tickMs) / 1000.0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(tickMs))
+                guard !Task.isCancelled, let self, self.isPlaying, self.isDemoMedia else { return }
+                let next = self.currentTime + step
+                if next >= self.duration {
+                    self.currentTime = 0
+                    if self.loadedKind == "video" && (self.loopOnEnd || self.holdCurrentStory) {
+                        continue
+                    } else if self.holdCurrentStory {
+                        self.isPlaying = false
+                        return
+                    } else {
+                        self.isPlaying = false
+                        self.onEnded?()
+                        return
+                    }
+                } else {
+                    self.currentTime = next
+                }
+            }
+        }
+    }
+
+    func teardown() {
+        demoTimerTask?.cancel()
+        demoTimerTask = nil
+        if let obs = timeObserver, let player {
+            player.removeTimeObserver(obs)
+        }
+        timeObserver = nil
+        if let obs = endObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        endObserver = nil
+        player?.pause()
+        player = nil
+        isPlaying = false
+        userPaused = false
+        desiredAutoPlay = false
+        isDemoMedia = false
+        currentTime = 0
+        duration = 0
+        loadedMediaId = nil
+        loadedKind = ""
+        isLoading = false
+        failed = false
+        pendingCommentSeek = nil
+    }
+
+    deinit {
+        demoTimerTask?.cancel()
+        if let obs = endObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+}
+
+// MARK: - Full-Bleed Reels Media Stage (Carousel + Stories Segmented Bar + Tap Zones)
+
+private struct MobileFeedMediaStage: View {
+    let media: [FeedMediaInfo]
     @ObservedObject var store: ReflexMobileStore
-    @State private var playing = true
+    @Binding var slideIndex: Int
+    let isActive: Bool
+    let paused: Bool
+    let muted: Bool
+    let topInset: CGFloat
+    let hudHidden: Bool
+    let repliedSlides: Set<Int>
+    @ObservedObject var controller: MobileReelMediaController
+    let onTapCenter: () -> Void
+    let onStepSlide: (Int) -> Void
+
+    private var current: FeedMediaInfo? {
+        guard !media.isEmpty else { return nil }
+        return media[max(0, min(slideIndex, media.count - 1))]
+    }
+
+    private var isCinemaSlide: Bool {
+        current?.kind == "image" || current?.kind == "video"
+    }
+
+    private var storyTaskKey: String {
+        "\(slideIndex)-\(media.count)-\(isActive)-\(paused)-\(controller.userPaused)"
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if isCinemaSlide {
+                    Color(red: 0.025, green: 0.025, blue: 0.038)
+                } else {
+                    Color.clear
+                }
+
+                if let item = current {
+                    Group {
+                        switch item.kind {
+                        case "video":
+                            MobileVideoCanvas(media: item, controller: controller)
+                        case "audio":
+                            MobileAudioCanvas(media: item, controller: controller)
+                        default:
+                            MobileImageCanvas(media: item, store: store)
+                        }
+                    }
+                    .id(item.id)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+
+                    // Subtle top cinema scrim so Stories bar & floating header stay razor-sharp
+                    if isCinemaSlide && !hudHidden {
+                        VStack {
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.46), Color.black.opacity(0.14), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: topInset + 96)
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    // Instagram Stories edge-tap navigation zones (left 26% prev, center play/pause, right 26% next)
+                    HStack(spacing: 0) {
+                        if media.count > 1 {
+                            Color.clear
+                                .frame(width: geo.size.width * 0.26)
+                                .contentShape(Rectangle())
+                                .onTapGesture { onStepSlide(-1) }
+                        }
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTapCenter() }
+                        if media.count > 1 {
+                            Color.clear
+                                .frame(width: geo.size.width * 0.26)
+                                .contentShape(Rectangle())
+                                .onTapGesture { onStepSlide(1) }
+                        }
+                    }
+                    .zIndex(4)
+
+                    // Instagram Stories Segmented Top Progress Bar
+                    if media.count > 1 && !hudHidden {
+                        VStack(spacing: 0) {
+                            MobileStoryProgressBar(
+                                count: media.count,
+                                activeIndex: slideIndex,
+                                controller: controller,
+                                isImage: item.kind == "image",
+                                repliedSlides: repliedSlides,
+                                onDark: isCinemaSlide
+                            ) { tapped in
+                                MeniscusHaptics.shared.keyTap()
+                                controller.clock.imageProgress = 0
+                                withAnimation(Motion.micro) { slideIndex = tapped }
+                            }
+                            .padding(.top, topInset + 6)
+                            .padding(.horizontal, MobileReelLayout.inset)
+                            Spacer()
+                        }
+                        .zIndex(8)
+                        .transition(.opacity)
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .onChange(of: slideIndex, initial: true) { _, _ in
+            controller.clock.imageProgress = 0
+            controller.clearUserPause()
+            syncPlayback()
+        }
+        .onChange(of: isActive) { _, active in
+            if !active { controller.clearUserPause() }
+            syncPlayback()
+        }
+        .onChange(of: paused, initial: true) { _, p in
+            controller.holdCurrentStory = p
+        }
+        .onChange(of: muted) { _, m in
+            controller.setMuted(m)
+        }
+        .onChange(of: current?.id) { _, _ in
+            syncPlayback()
+        }
+        .task(id: storyTaskKey) {
+            guard media.count > 1,
+                  isActive,
+                  !paused,
+                  !controller.userPaused,
+                  current?.kind == "image"
+            else { return }
+            let tickMs = 50
+            let step = (Double(tickMs) / 1000.0) / MobileReelLayout.imageStorySeconds
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(tickMs))
+                guard !Task.isCancelled, !controller.userPaused else { return }
+                let next = controller.clock.imageProgress + step
+                if next >= 1.0 {
+                    controller.clock.imageProgress = 0
+                    advanceStory()
+                    return
+                }
+                controller.clock.imageProgress = next
+            }
+        }
+        .onDisappear {
+            controller.isCardActive = false
+            controller.onEnded = nil
+            controller.teardown()
+        }
+    }
+
+    private func advanceStory() {
+        guard controller.ownsPlayback, media.count > 1, !paused else { return }
+        withAnimation(Motion.micro) {
+            slideIndex = (slideIndex + 1) % media.count
+        }
+    }
+
+    private func syncPlayback() {
+        controller.isCardActive = isActive
+        guard let item = current else {
+            controller.teardown()
+            return
+        }
+        controller.holdCurrentStory = paused
+        controller.onEnded = media.count > 1 ? { advanceStory() } : nil
+
+        if item.kind == "video" || item.kind == "audio" {
+            guard isActive else {
+                if controller.loadedMediaId != nil && controller.loadedMediaId != item.id {
+                    controller.teardown()
+                } else {
+                    controller.pause()
+                }
+                return
+            }
+            let shouldAutoPlay = (item.kind == "video" || item.path.hasPrefix("demo://")) && !controller.userPaused
+            controller.prepare(
+                media: item,
+                store: store,
+                autoPlay: shouldAutoPlay,
+                muted: muted,
+                loopOnEnd: media.count <= 1
+            )
+        } else if controller.loadedMediaId != nil {
+            controller.teardown()
+        }
+    }
+}
+
+// MARK: - Instagram Stories Segmented Progress Bar (2.5pt)
+
+private struct MobileStoryProgressBar: View {
+    let count: Int
+    let activeIndex: Int
+    let controller: MobileReelMediaController
+    let isImage: Bool
+    let repliedSlides: Set<Int>
+    let onDark: Bool
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        let activeProgress = isImage ? controller.clock.imageProgress : controller.progress
+        HStack(spacing: 4) {
+            ForEach(0..<count, id: \.self) { i in
+                let fill: Double = i < activeIndex ? 1.0 : (i == activeIndex ? max(0, min(1, activeProgress)) : 0.0)
+                let hasNote = repliedSlides.contains(i)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(onDark ? Color.white.opacity(0.30) : Color.primary.opacity(0.16))
+                        Capsule()
+                            .fill(
+                                hasNote
+                                    ? Color(red: 0.38, green: 0.62, blue: 1.0)
+                                    : (onDark ? Color.white : Color.primary)
+                            )
+                            .frame(width: geo.size.width * CGFloat(fill))
+                    }
+                    .overlay(alignment: .leading) {
+                        if hasNote && fill < 0.08 {
+                            Circle()
+                                .fill(Color(red: 0.38, green: 0.62, blue: 1.0))
+                                .frame(width: 4.5, height: 4.5)
+                        }
+                    }
+                    .shadow(color: .black.opacity(onDark ? 0.45 : 0), radius: 2, y: 1)
+                }
+                .frame(height: MobileReelLayout.barHeight)
+                .padding(.vertical, MobileReelLayout.barTapPadding)
+                .contentShape(Rectangle())
+                .onTapGesture { onSelect(i) }
+            }
+        }
+    }
+}
+
+// MARK: - Bottom-Edge Hairline Playback Scrubber (2pt -> 5pt on Drag)
+
+private struct MobileReelScrubBar: View {
+    @ObservedObject var controller: MobileReelMediaController
+    var onDark: Bool = true
+    var onScrub: (Int) -> Void
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let fill = w * CGFloat(controller.progress)
+            let barH: CGFloat = dragging ? 5 : 2
+
+            ZStack(alignment: .bottomLeading) {
+                Capsule()
+                    .fill(onDark ? Color.white.opacity(dragging ? 0.34 : 0.22) : Color.primary.opacity(dragging ? 0.24 : 0.14))
+                    .frame(height: barH)
+                Capsule()
+                    .fill(onDark ? Color.white.opacity(dragging ? 1.0 : 0.90) : Color.primary.opacity(dragging ? 0.96 : 0.78))
+                    .frame(width: max(0, fill), height: barH)
+                if dragging {
+                    Circle()
+                        .fill(onDark ? Color.white : Color.primary)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(onDark ? 0.65 : 0.20), radius: 4, y: 1)
+                        .offset(x: max(0, min(w - 12, fill - 6)), y: 3.5)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, 3)
+            .overlay(alignment: .top) {
+                if dragging {
+                    Text(controller.timeLabel)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(onDark ? Color.white : Color.primary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background {
+                            if onDark { Capsule().fill(Color.black.opacity(0.84)) }
+                            else { Capsule().fill(.regularMaterial) }
+                        }
+                        .overlay(
+                            Capsule().strokeBorder(
+                                onDark ? Color.white.opacity(0.22) : Color.primary.opacity(0.14),
+                                lineWidth: 0.65
+                            )
+                        )
+                        .shadow(color: .black.opacity(onDark ? 0.42 : 0.12), radius: 6, y: 2)
+                        .offset(y: -26)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !dragging {
+                            MeniscusHaptics.shared.keyTap()
+                            withAnimation(Motion.micro) { dragging = true }
+                        }
+                        guard controller.duration.isFinite, controller.duration > 0 else { return }
+                        let fraction = max(0, min(1, Double(value.location.x / w)))
+                        onScrub(Int((fraction * controller.duration * 1000).rounded()))
+                        controller.seek(toFraction: fraction)
+                    }
+                    .onEnded { _ in
+                        withAnimation(Motion.micro) { dragging = false }
+                    }
+            )
+        }
+        .frame(height: 18)
+        .animation(Motion.micro, value: dragging)
+    }
+}
+
+// MARK: - Media Canvases (Live HDR Video/Image + Dotted AudioOrb + Rich Demo Cinema Canvases)
+
+private struct MobileVideoCanvas: View {
+    let media: FeedMediaInfo
+    @ObservedObject var controller: MobileReelMediaController
 
     var body: some View {
         ZStack {
             if media.path.hasPrefix("demo://") {
-                // Procedural animated HDR cinema preview for Demo Mode
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-                    let p = Loop.phase(ctx.date, period: 6.0)
-                    ZStack {
-                        LinearGradient(
-                            colors: [Color(hex: 0x0E172A), Color(hex: 0x1E293B), Color(hex: 0x1E1B4B)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        Circle()
-                            .fill(Tone.working.opacity(0.32))
-                            .frame(width: 180, height: 180)
-                            .blur(radius: 36)
-                            .offset(x: cos(p * 2 * .pi) * 60, y: sin(p * 2 * .pi) * 28)
-
-                        VStack(spacing: 10) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "laptopcomputer")
-                                    .font(.system(size: 26, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("iPhone Duo 90° Clamshell Capture")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(.white)
-                                    Text("HDR · 60 fps · AVPlayerLayer")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.7))
-                                }
-                            }
-                            // Animated mini-keycap LED shimmer
-                            HStack(spacing: 4) {
-                                ForEach(["⌘", "Q", "W", "E", "R", "T", "Y"], id: \.self) { ch in
-                                    let active = Int(p * 7) % 7 == ["⌘", "Q", "W", "E", "R", "T", "Y"].firstIndex(of: ch)
-                                    Text(ch)
-                                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 24, height: 24)
-                                        .background(active ? Tone.keyPressedGlow : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .shadow(color: active ? Tone.keyPressedGlow : .clear, radius: 8)
-                                }
-                            }
-                        }
-                    }
+                DemoCinemaCanvas(path: media.path, controller: controller)
+            } else if let player = controller.player {
+                MobileAVPlayerLayerView(player: player, fill: controller.isPortraitVideo)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if controller.failed {
+                VStack(spacing: 8) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text("Video unavailable")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.68))
                 }
-            } else if let url = URL(string: store.serverURLString)?
-                .appendingPathComponent("api/media") {
-                AVPlayerLayerView(url: url, token: store.serverToken, playing: playing)
+            } else {
+                ProgressView()
+                    .tint(.white)
             }
-
-            VStack {
-                HStack {
-                    Text(media.displayPath)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.55), in: Capsule())
-                    Spacer()
-                    Button {
-                        playing.toggle()
-                    } label: {
-                        Image(systemName: playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(.black.opacity(0.55), in: Circle())
-                    }
-                }
-                Spacer()
-            }
-            .padding(10)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
-/// Native UIKit AVPlayerLayer wrapper supporting HDR playback and Bearer auth headers.
-private struct AVPlayerLayerView: UIViewRepresentable {
-    let url: URL
-    let token: String
-    let playing: Bool
+private struct MobileImageCanvas: View {
+    let media: FeedMediaInfo
+    @ObservedObject var store: ReflexMobileStore
+    @State private var image: UIImage? = nil
+    @State private var failed = false
+
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    var body: some View {
+        GeometryReader { geo in
+            if media.path.hasPrefix("demo://") {
+                DemoStillVisualCanvas(path: media.path)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            } else if let image {
+                let ratio = image.size.height / max(1, image.size.width)
+                let isPortrait = ratio > 1.1
+                Image(uiImage: image)
+                    .resizable()
+                    .allowedDynamicRange(.high)
+                    .aspectRatio(contentMode: isPortrait ? .fill : .fit)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            } else if failed {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text("Preview unavailable")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.68))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            } else {
+                ProgressView()
+                    .tint(.white)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .task(id: media.id) {
+            guard !media.path.hasPrefix("demo://") else { return }
+            if let hit = Self.cache.object(forKey: media.id as NSString) {
+                image = hit
+                return
+            }
+            guard let baseURL = URL(string: store.serverURLString), !store.serverURLString.isEmpty else {
+                failed = true
+                return
+            }
+            let client = ReflexAPIClient(base: baseURL, token: store.serverToken)
+            if let data = await client.fetchMedia(path: media.path, machine: media.machine),
+               let decoded = UIImage(data: data) {
+                Self.cache.setObject(decoded, forKey: media.id as NSString)
+                image = decoded
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+private struct MobileAudioCanvas: View {
+    let media: FeedMediaInfo
+    @ObservedObject var controller: MobileReelMediaController
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    private var extLabel: String {
+        let ext = (media.path as NSString).pathExtension.uppercased()
+        return ext.isEmpty ? "AUDIO" : "\(ext) · AUDIO"
+    }
+
+    private var fileName: String {
+        (media.displayPath as NSString).lastPathComponent
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let diameter = min(geo.size.width * 0.62, min(230, max(120, geo.size.height * 0.30)))
+            ZStack {
+                MeniscusPalette.canvasBg(scheme)
+                RadialGradient(
+                    colors: [Tone.working.opacity(scheme == .dark ? 0.24 : 0.12), .clear],
+                    center: UnitPoint(x: 0.5, y: 0.36),
+                    startRadius: 12,
+                    endRadius: 260
+                )
+
+                VStack(spacing: 14) {
+                    Text(extLabel)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+
+                    // Iconic dotted AudioOrb ported from macOS FeedMediaView.swift
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !controller.isPlaying || reduce)) { frame in
+                        let t = (controller.isPlaying && !reduce) ? frame.date.timeIntervalSinceReferenceDate : 0
+                        let energy = controller.isPlaying ? (0.45 + 0.35 * sin(t * 3.1) * cos(t * 1.7)) : 0
+                        Canvas { context, size in
+                            let unit = min(size.width, size.height) / 220
+                            var layers = Array(repeating: Path(), count: 8)
+                            for row in 1..<36 {
+                                let latitude = Double(row) * .pi / 36
+                                let y = cos(latitude)
+                                let ring = sin(latitude)
+                                let count = max(4, Int(64 * ring))
+                                let ripple = sin(y * 7 - t * 2.4)
+                                for col in 0..<count {
+                                    let angle = Double(col) * 2 * .pi / Double(count) + t * 0.32 + y * 0.6
+                                    let x = ring * cos(angle)
+                                    let z = ring * sin(angle)
+                                    let r = unit * (86 + energy * 10 + (3 + energy * 9) * ripple * sin(2 * angle + t))
+                                    let light = max(0, min(1, 0.48 + z * 0.44 - x * 0.24 - y * 0.18))
+                                    let d = unit * (0.9 + light * 2.2)
+                                    let px = size.width / 2 + r * (0.94 * x - 0.34 * y)
+                                    let py = size.height / 2 + r * (0.34 * x + 0.94 * y)
+                                    layers[Int(light * 7)].addEllipse(in: CGRect(x: px - d / 2, y: py - d / 2, width: d, height: d))
+                                }
+                            }
+                            for (i, path) in layers.enumerated() {
+                                context.fill(path, with: .color(.primary.opacity(0.09 + Double(i) * 0.13)))
+                            }
+                        }
+                    }
+                    .frame(width: diameter, height: diameter)
+
+                    VStack(spacing: 4) {
+                        Text(fileName)
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(controller.timeLabel)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.bottom, 220)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+}
+
+// MARK: - Rich Full-Bleed Demo Cinema Canvases (Video & Still Slides)
+
+private struct DemoCinemaCanvas: View {
+    let path: String
+    @ObservedObject var controller: MobileReelMediaController
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        GeometryReader { geo in
+            let compactHeight = geo.size.height < 740
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !controller.isPlaying || reduce)) { _ in
+                let progress = controller.progress
+                let angle = progress * 2 * .pi
+                if path == "demo://voxl-hdr-stream" {
+                    voxlStreamScene(angle: angle, progress: progress, compactHeight: compactHeight)
+                } else {
+                    keydeckClamshellScene(angle: angle, progress: progress, compactHeight: compactHeight)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private func keydeckClamshellScene(angle: Double, progress: Double, compactHeight: Bool) -> some View {
+        let keys = ["⌘", "Q", "W", "E", "R", "T", "Y", "U", "I", "O"]
+        let activeIdx = Int(progress * 24) % keys.count
+
+        return ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x070B16), Color(hex: 0x101C36), Color(hex: 0x0D1026), Color(hex: 0x05060B)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(Tone.working.opacity(0.36))
+                .frame(width: 280, height: 280)
+                .blur(radius: 68)
+                .offset(x: cos(angle) * 70, y: -120 + sin(angle) * 40)
+
+            Circle()
+                .fill(Tone.route.opacity(0.24))
+                .frame(width: 240, height: 240)
+                .blur(radius: 64)
+                .offset(x: -cos(angle) * 65, y: 20 + sin(angle * 1.5) * 35)
+
+            VStack(spacing: 16) {
+                HStack(spacing: 6) {
+                    Circle().fill(Tone.done).frame(width: 7, height: 7)
+                    Text("REC · HDR 60 FPS · iPHONE DUO 90°")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.45), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+
+                // Stylized 90° Clamshell Mac Terminal + 14pt Hinge + LED Backlit KeyDeck
+                VStack(spacing: 0) {
+                    // Top display half: live terminal frame
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color(hex: 0xFF5F57)).frame(width: 7, height: 7)
+                            Circle().fill(Color(hex: 0xFEBC2E)).frame(width: 7, height: 7)
+                            Circle().fill(Color(hex: 0x28C840)).frame(width: 7, height: 7)
+                            Spacer()
+                            Text("claude[tom] · reflex")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                        Text("$ reflex duo --posture clamshell")
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color(hex: 0x7DCFFF))
+                        Text("✓ 6-row Meniscus LED KeyDeck armed")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(hex: 0x9ECE6A))
+                        Text("✓ 14pt crease dead-zone locked (95°)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color(hex: 0x9ECE6A))
+                        Text("❯ streaming Mac Studio @ 1120×700 HiDPI")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(14)
+                    .frame(maxWidth: 288, alignment: .leading)
+                    .background(Color(hex: 0x0B0E18).opacity(0.92), in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+                    .overlay(
+                        UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                    )
+
+                    // 14pt Hardware Hinge Crease Dead-Zone
+                    HStack(spacing: 6) {
+                        Capsule().fill(Tone.working.opacity(0.65)).frame(width: 28, height: 2.5)
+                        Text("14pt HINGE CREASE")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Capsule().fill(Tone.working.opacity(0.65)).frame(width: 28, height: 2.5)
+                    }
+                    .frame(maxWidth: 288)
+                    .frame(height: 18)
+                    .background(Color.black.opacity(0.72))
+
+                    // Bottom half: Etched-glass LED KeyDeck
+                    VStack(spacing: 5) {
+                        HStack(spacing: 4) {
+                            ForEach(Array(keys.enumerated()), id: \.offset) { idx, ch in
+                                let lit = idx == activeIdx
+                                Text(ch)
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 23, height: 26)
+                                    .background(
+                                        lit ? Tone.keyPressedGlow : Color.white.opacity(0.11),
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(lit ? Color.white.opacity(0.6) : Color.white.opacity(0.12), lineWidth: 0.6)
+                                    )
+                                    .shadow(color: lit ? Tone.keyPressedGlow.opacity(0.9) : .clear, radius: 10)
+                            }
+                        }
+                        HStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.09)).frame(width: 44, height: 22)
+                            RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12)).frame(height: 22)
+                            RoundedRectangle(cornerRadius: 6).fill(Tone.working.opacity(0.45)).frame(width: 54, height: 22)
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: 288)
+                    .background(Color(hex: 0x141824).opacity(0.88), in: UnevenRoundedRectangle(bottomLeadingRadius: 16, bottomTrailingRadius: 16))
+                    .overlay(
+                        UnevenRoundedRectangle(bottomLeadingRadius: 16, bottomTrailingRadius: 16)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                    )
+                }
+                .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
+            }
+            .scaleEffect(compactHeight ? 0.80 : 1.0, anchor: .center)
+            .padding(.horizontal, 20)
+            .padding(.bottom, compactHeight ? 275 : 255)
+        }
+    }
+
+    private func voxlStreamScene(angle: Double, progress: Double, compactHeight: Bool) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x061019), Color(hex: 0x0E1F34), Color(hex: 0x161433), Color(hex: 0x06070B)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(Tone.remote.opacity(0.32))
+                .frame(width: 280, height: 280)
+                .blur(radius: 66)
+                .offset(x: sin(angle) * 65, y: -110 + cos(angle) * 35)
+
+            VStack(spacing: 14) {
+                HStack(spacing: 8) {
+                    Text("VOXL P3 HDR")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Tone.done)
+                    Text("·")
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text("60 FPS")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text("·")
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text("11.4 ms")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0x7DCFFF))
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.52), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+
+                // Stylized Remote Mac Studio HDR Display Frame
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("Mac Studio · M4 Ultra", systemImage: "desktopcomputer")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("1280×800 @2×")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+
+                    // Live frame-time waveform bars
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(0..<22, id: \.self) { idx in
+                            let h = 16 + 26 * abs(sin(angle * 2 + Double(idx) * 0.45))
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(idx % 5 == 0 ? Tone.done : Tone.working.opacity(0.82))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: h)
+                        }
+                    }
+                    .frame(height: 46, alignment: .bottom)
+
+                    HStack(spacing: 8) {
+                        Capsule().fill(Color.white.opacity(0.14)).frame(height: 6)
+                            .overlay(alignment: .leading) {
+                                GeometryReader { g in
+                                    Capsule().fill(Tone.done).frame(width: g.size.width * CGFloat(progress))
+                                }
+                            }
+                        Text("250ms DEBOUNCE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: 288)
+                .background(Color.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 22, y: 10)
+            }
+            .scaleEffect(compactHeight ? 0.84 : 1.0, anchor: .center)
+            .padding(.horizontal, 20)
+            .padding(.bottom, compactHeight ? 260 : 235)
+        }
+    }
+}
+
+private struct DemoStillVisualCanvas: View {
+    let path: String
+
+    var body: some View {
+        switch path {
+        case "demo://duo-unfolded-shot":
+            duoUnfoldedStill
+        case "demo://meniscus-tokens-shot":
+            meniscusTokensStill
+        default:
+            hingeTelemetryStill
+        }
+    }
+
+    private var duoUnfoldedStill: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x0B1020), Color(hex: 0x172544), Color(hex: 0x0A0D18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 16) {
+                Text("UNFOLDED 7.6\" · 3-CAPSULE LIQUID GLASS HUD")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+
+                HStack(spacing: 10) {
+                    // Left Agent Rail mockup
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(["claude[tom]", "codex[work]", "agy[mono]"], id: \.self) { name in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(name.hasPrefix("codex") ? Tone.blocked : Tone.working)
+                                    .frame(width: 6, height: 6)
+                                Text(name)
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    .padding(10)
+                    .frame(width: 112)
+                    .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 14))
+
+                    // Right Remote Desktop mockup
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Image(systemName: "macwindow.on.rectangle")
+                            .font(.system(size: 32, weight: .light))
+                            .foregroundStyle(Color(hex: 0x7DCFFF))
+                        Text("Mac Studio Live")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach(["Trackpad", "Keys", "100%"], id: \.self) { chip in
+                                Text(chip)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.16), in: Capsule())
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .frame(width: 172, height: 156)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18)
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                        .padding(-8)
+                )
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 235)
+        }
+    }
+
+    private var meniscusTokensStill: some View {
+        let swatches: [(String, String, Color)] = [
+            ("Working", "#5C8CFF", Tone.working),
+            ("Blocked", "#FFB021", Tone.blocked),
+            ("Done", "#40D187", Tone.done),
+            ("Mic Live", "#FF8A2B", Tone.micLive),
+            ("LED Glow", "#3B82F6", Tone.keyPressedGlow),
+        ]
+        return ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x0A0B10), Color(hex: 0x131624), Color(hex: 0x08090E)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            VStack(spacing: 14) {
+                Text("MENISCUS × NIMVO · RUST CANONICAL TOKENS")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.78))
+
+                VStack(spacing: 8) {
+                    ForEach(swatches, id: \.0) { name, hex, color in
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(color)
+                                .frame(width: 18, height: 18)
+                                .shadow(color: color.opacity(0.7), radius: 6)
+                            Text(name)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Text(hex)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.72))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(color.opacity(0.28), lineWidth: 0.7)
+                        )
+                    }
+                }
+                .frame(maxWidth: 276)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 235)
+        }
+    }
+
+    private var hingeTelemetryStill: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x07101B), Color(hex: 0x111932), Color(hex: 0x080A12)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 14) {
+                Text("HINGE TELEMETRY · 5-POSTURE HYSTERESIS")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.82))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("0° Cover")
+                        Spacer()
+                        Text("65°–135° Clamshell")
+                            .foregroundStyle(Tone.working)
+                        Spacer()
+                        Text("180° Flat")
+                    }
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.75))
+
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.12)).frame(height: 10)
+                            Capsule()
+                                .fill(Tone.working)
+                                .frame(width: g.size.width * 0.42, height: 10)
+                                .offset(x: g.size.width * 0.32)
+                        }
+                    }
+                    .frame(height: 12)
+
+                    Text("250ms debounce · 14pt crease guard · ±5° anti-flicker")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Tone.done)
+                }
+                .padding(16)
+                .frame(maxWidth: 290)
+                .background(Color.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 235)
+        }
+    }
+}
+
+// MARK: - Native UIKit AVPlayerLayer Host
+
+private struct MobileAVPlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+    let fill: Bool
 
     func makeUIView(context: Context) -> PlayerContainerView {
         let v = PlayerContainerView()
-        let headers = token.isEmpty ? [:] : ["Authorization": "Bearer \(token)"]
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: item)
-        player.isMuted = false
         v.playerLayer.player = player
-        v.playerLayer.videoGravity = .resizeAspectFill
-        if playing { player.play() }
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         return v
     }
 
     func updateUIView(_ uiView: PlayerContainerView, context: Context) {
-        if playing {
-            uiView.playerLayer.player?.play()
-        } else {
-            uiView.playerLayer.player?.pause()
+        let want: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if uiView.playerLayer.videoGravity != want {
+            uiView.playerLayer.videoGravity = want
+        }
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
         }
     }
 
@@ -375,4 +3105,66 @@ private struct AVPlayerLayerView: UIViewRepresentable {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
+}
+
+// MARK: - Full-Bleed Paging ScrollView Safe-Area Inset Disabler
+
+/// Disables UIKit's automatic safe-area contentInset adjustment on the enclosing vertical
+/// `ReelPager` UIScrollView so edge-to-edge full-bleed reels start cleanly at y = 0 behind the
+/// Dynamic Island and snap with exact full-screen page height.
+private struct PagingScrollInsetDisabler: UIViewRepresentable {
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+    func updateUIView(_ uiView: ProbeView, context: Context) { uiView.configureParentScrollView() }
+
+    final class ProbeView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            configureParentScrollView()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            configureParentScrollView()
+        }
+
+        func configureParentScrollView() {
+            var cursor = superview
+            while let view = cursor {
+                if let scroll = view as? UIScrollView {
+                    if scroll.contentInsetAdjustmentBehavior != .never {
+                        scroll.contentInsetAdjustmentBehavior = .never
+                        scroll.contentInset = .zero
+                        scroll.scrollIndicatorInsets = .zero
+                    }
+                    return
+                }
+                cursor = view.superview
+            }
+        }
+    }
+}
+
+// MARK: - Formatting Helpers
+
+private func relativeAgo(_ tsMs: Int, nowMs: Int) -> String {
+    let s = max(0, (nowMs - tsMs) / 1000)
+    if s < 5 { return "now" }
+    if s < 60 { return "\(s)s" }
+    if s < 3600 { return "\(s / 60)m" }
+    if s < 86400 { return "\(s / 3600)h" }
+    return "\(s / 86400)d"
+}
+
+private func replyStoryReferenceLabel(_ reply: FeedReplyInfo) -> String? {
+    var bits: [String] = []
+    if let ms = reply.mediaTimeMs {
+        bits.append(MobileReelMediaController.format(Double(ms) / 1000))
+    }
+    if let idx = reply.mediaIndex {
+        bits.append(reply.mediaCount.map { "\(idx)/\($0)" } ?? "#\(idx)")
+    }
+    if let disp = reply.mediaDisplayPath, !disp.isEmpty {
+        bits.append((disp as NSString).lastPathComponent)
+    }
+    return bits.isEmpty ? nil : bits.joined(separator: " · ")
 }
