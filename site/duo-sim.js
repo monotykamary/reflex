@@ -1673,12 +1673,12 @@
       plateauGroup.rotation.y = Math.PI; // Local +Z faces outward from back; -X = viewer LEFT, +X = viewer RIGHT!
 
       const isProWide = cfg.variant === 'pro-wide';
-      const pw = cfg.pw || (isProWide ? 308 : 310);
-      const ph = cfg.ph || (isProWide ? 186 : 132);
+      const pw = cfg.pw || (isProWide ? 308 : 276);
+      const ph = cfg.ph || (isProWide ? 186 : 106);
       const pr = cfg.pr || (isProWide ? 42 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
-      const pd = isProWide ? 9.6 : 9.0;
-      const pBev = isProWide ? 6.0 : 5.8;
-      const s = isProWide ? (pw / 308) : (pw / 310);
+      const pd = isProWide ? 9.6 : 8.2;
+      const pBev = isProWide ? 6.0 : 5.2;
+      const s = isProWide ? (pw / 308) : (pw / 276);
 
       // Compute exact lens & sensor hole specs so ExtrudeGeometry mills REAL physical optical pits!
       let lensSpecs;
@@ -1698,14 +1698,14 @@
         micSpec = { x: 106 * s, y: 0, r: 3.0 * s, isPill: false };
         lidarSpec = { x: 106 * s, y: -50 * s, r: 15.6 * s };
       } else {
-        // 1:1 Apple iPhone Duo (310 × 132): 2 bold large horizontal lenses hugging outer edge,
-        // refined Mic pill + True Tone Flash on the right!
+        // 1:1 Apple iPhone Duo (276 × 106 = 67% width × 17.6% height of 412×604 leaf!):
+        // Matches real Apple product photo proportions (outerR 39.5 = 74.5% of pill height, sleek right flash + mic)
         lensSpecs = [
-          { x: -91 * s, y: 0, outerR: 48.0 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
-          { x: 14 * s, y: 0, outerR: 48.0 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
+          { x: -82 * s, y: 0, outerR: 39.5 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
+          { x: 8 * s, y: 0, outerR: 39.5 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
         ];
-        micSpec = { x: 104 * s, y: 19 * s, r: 3.4 * s, isPill: true };
-        flashSpec = { x: 104 * s, y: -18 * s, r: 12.2 * s };
+        micSpec = { x: 90 * s, y: 16 * s, r: 2.6 * s, isPill: true };
+        flashSpec = { x: 90 * s, y: -15 * s, r: 10.4 * s };
       }
 
       const holes = [];
@@ -2174,17 +2174,16 @@
       const blur = Math.max(0, Math.min(1, Number(o.blur) || 0));
       const dark = Math.max(0, Math.min(1, Number(o.dark) || 0));
       const blackout = Math.max(0, Math.min(1, Number(o.blackout) || 0));
-      const portalTiltDeg = typeof o.portalTiltDeg === 'number' ? o.portalTiltDeg : 0;
+      const portalScaleX = typeof o.portalScaleX === 'number' ? o.portalScaleX : 1.0;
 
-      // Stationary software-plane perspective taper (anchored 100% flush at the hinge edge!):
-      // Pushing the outer free edge back in perspective reveals authentic OLED "black space"
-      // along the top, bottom & outer free edge as the physical screen lifts away from the plane!
+      // Pure-2D hinge-anchored horizontal contraction (ZERO nested 3D perspective() -> ZERO GPU tile-drop flicker!)
+      // Keeps hinge edge 100% flush & full-height while pulling outer edge inward to reveal authentic OLED black space!
       const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
       if (viewport) {
         if (viewport.style.filter) viewport.style.filter = '';
-        if (Math.abs(portalTiltDeg) > 0.25) {
+        if (Math.abs(portalScaleX - 1.0) > 0.002) {
           viewport.style.transformOrigin = o.originX || '0% 50%';
-          viewport.style.transform = 'perspective(1150px) rotateY(' + portalTiltDeg.toFixed(2) + 'deg)';
+          viewport.style.transform = 'scaleX(' + portalScaleX.toFixed(4) + ')';
         } else if (viewport.style.transform && !viewport.classList.contains('rds-fold-clip-inner')) {
           viewport.style.transform = '';
           viewport.style.transformOrigin = '';
@@ -2200,7 +2199,9 @@
       if (!active) {
         if (optics.classList.contains('is-active')) {
           optics.classList.remove('is-active');
-          optics.style.setProperty('--fold-p', '0');
+          optics.style.setProperty('--fold-b1', '0');
+          optics.style.setProperty('--fold-b2', '0');
+          optics.style.setProperty('--fold-b3', '0');
           optics.style.setProperty('--fold-dark', '0');
           optics.style.setProperty('--fold-blackout', '0');
         }
@@ -2209,7 +2210,14 @@
       if (!optics.classList.contains('is-active')) {
         optics.classList.add('is-active');
       }
-      optics.style.setProperty('--fold-p', blur.toFixed(3));
+      // Progressive staggered opacity curve across the 3 GPU-cached fixed-radius blur layers:
+      // gentle angles only engage outer soft blur; deeper angles smoothly stack mid & deep outer blur!
+      const b1 = Math.min(1, blur * 1.15);
+      const b2 = Math.pow(blur, 1.35);
+      const b3 = Math.pow(blur, 1.85);
+      optics.style.setProperty('--fold-b1', b1.toFixed(3));
+      optics.style.setProperty('--fold-b2', b2.toFixed(3));
+      optics.style.setProperty('--fold-b3', b3.toFixed(3));
       optics.style.setProperty('--fold-dark', dark.toFixed(3));
       optics.style.setProperty('--fold-blackout', blackout.toFixed(3));
     }
@@ -2259,46 +2267,44 @@
       // ---- APPLE iPHONE DUO "FROSTED WINDOW + BLACK SPACE" SOFTWARE-PLANE PHYSICS ----
       // 1. Front Cover Display (peeling AWAY from software plane as deg goes 0° -> 72°):
       //    Hinge edge (LEFT) stays 100% sharp & flush; outer RIGHT edge lifts off the software plane,
-      //    revealing tapered OLED black space + gradual spatial blur + darkening before powering off!
+      //    revealing pure-2D black space + silky 3-layer feathered spatial blur before powering off!
       const coverAngleRad = THREE.MathUtils.degToRad(Math.min(90, deg));
       const coverSin = isBook ? Math.sin(coverAngleRad) : 0;
       const coverBlur = deg > 1.5 ? Math.pow(coverSin, 0.95) : 0;
-      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.38) * 0.86 : 0;
+      const coverDark = deg > 1.5 ? Math.pow(coverSin, 1.35) * 0.90 : 0;
       const coverBlackout = isBook ? smoothstepRange(deg, 24, 72) : 0;
-      // Positive rotateY around left hinge pushes right edge back -> tapered OLED black space top/bottom/right!
-      const coverPortalTilt = (isBook && deg > 1.5 && deg < 76) ? (coverSin * 26.0) : 0;
+      const coverScaleX = (isBook && deg > 1.5 && deg < 76) ? (1.0 - coverSin * 0.115) : 1.0;
 
-      // 2. Inner Unfolded Displays (waking up ~52°->104°, converging onto software plane at 180°):
+      // 2. Inner Unfolded Displays (waking up ~54°->104°, converging onto software plane at 180°):
       //    - Right Half (foldRight): FIXED ON SOFTWARE PLANE -> ZERO BLUR, ZERO BLACK SPACE!
       //    - Left Wing (foldLeft): Hinge edge (RIGHT) is 100% SHARP & FLUSH on the software plane;
-      //      outer LEFT edge tapers into authentic OLED black space + gradual spatial blur + darkening,
+      //      outer LEFT edge pulls cleanly into OLED black space + gradual 3-layer spatial blur,
       //      smoothly closing the black space and converging to 0px blur at 180°!
       const alphaDeg = 180 - deg; // degrees left wing stands off the flat software plane
       const innerAngleRad = THREE.MathUtils.degToRad(Math.min(90, alphaDeg));
       const innerSin = inMidFold ? Math.sin(innerAngleRad) : 0;
       const leftBlur = inMidFold ? Math.pow(innerSin, 1.0) : 0;
-      const leftDark = inMidFold ? Math.pow(innerSin, 1.45) * 0.80 : 0;
+      const leftDark = inMidFold ? Math.pow(innerSin, 1.40) * 0.86 : 0;
       const innerBlackout = inMidFold ? (1 - smoothstepRange(deg, 54, 104)) : 0;
-      // Negative rotateY around right hinge (405px) pushes left edge back -> tapered OLED black space top/bottom/left!
-      const leftPortalTilt = (inMidFold && alphaDeg > 1.5 && alphaDeg < 88) ? (-innerSin * 28.0) : 0;
+      const leftScaleX = (inMidFold && alphaDeg > 1.5 && alphaDeg < 88) ? (1.0 - innerSin * 0.125) : 1.0;
 
       const activeMetric = deg < 90 ? coverBlur : leftBlur;
       ctx.hingeOpticsFactor = activeMetric > 0.012 ? Number(activeMetric.toFixed(3)) : 0;
-      ctx.foldBlurPx = activeMetric > 0.012 ? Number((activeMetric * 7.0).toFixed(2)) : 0;
-      ctx.spatialBlurPx = activeMetric > 0.012 ? Number((activeMetric * 28.0).toFixed(2)) : 0;
+      ctx.foldBlurPx = activeMetric > 0.012 ? Number((activeMetric * 5.0).toFixed(2)) : 0;
+      ctx.spatialBlurPx = activeMetric > 0.012 ? Number((activeMetric * 24.0).toFixed(2)) : 0;
 
       driveFrostedWindow(ctx.screenEls.cover, {
         blur: coverBlur, dark: coverDark, blackout: coverBlackout,
-        portalTiltDeg: coverPortalTilt, originX: '0% 50%'
+        portalScaleX: coverScaleX, originX: '0% 50%'
       });
-      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, portalTiltDeg: 0 });
+      driveFrostedWindow(ctx.screenEls.flat, { blur: 0, dark: 0, blackout: 0, portalScaleX: 1.0 });
       driveFrostedWindow(ctx.screenEls.foldLeft, {
         blur: leftBlur, dark: leftDark, blackout: innerBlackout,
-        portalTiltDeg: leftPortalTilt, originX: '405px 50%'
+        portalScaleX: leftScaleX, originX: '405px 50%'
       });
       // Plane-locked Right Half: NEVER blurs, NEVER shifts! Only wakes smoothly from black on hardware handoff!
       driveFrostedWindow(ctx.screenEls.foldRight, {
-        blur: 0, dark: 0, blackout: innerBlackout, portalTiltDeg: 0
+        blur: 0, dark: 0, blackout: innerBlackout, portalScaleX: 1.0
       });
 
       // Layer 3 subtle frosted-glass scattering overlay (ZERO on plane-locked foldRight & flat!)
@@ -2474,6 +2480,42 @@
         const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
         el.style.pointerEvents = interactive ? 'auto' : 'none';
       });
+
+      // Exact 3D Ray-Plane Occlusion Clip for foldRight when the swinging Left Leaf passes in front of it!
+      // Prevents Layer 2 CSS3D foldRight from ever painting on top of Layer 1 leftFrame titanium body (deg ~35°..96°)!
+      const foldRightEl = ctx.screenEls.foldRight;
+      if (foldRightEl) {
+        let clipLeftPx = 0;
+        if (facingMap.foldRight && isBook && deg < 104 && ctx.bookLeftMesh && ctx.camera && ctx.THREE) {
+          const THREE = ctx.THREE;
+          if (!ctx._occPt) ctx._occPt = new THREE.Vector3();
+          ctx.duoBookGroup.updateWorldMatrix(true, true);
+          const cam = ctx.camera.position;
+          const planeZ = ctx.duoBookGroup.position.z + 10.05;
+          const groupX = ctx.duoBookGroup.position.x;
+          // Test outer corners of Left Leaf titanium slab (front + back thickness)
+          const corners = [
+            [-412, 302, 9.5], [-412, -302, 9.5],
+            [-412, 302, -9.5], [-412, -302, -9.5],
+            [-2, 302, -9.5], [-2, -302, -9.5]
+          ];
+          for (let ci = 0; ci < corners.length; ci++) {
+            const c = corners[ci];
+            ctx._occPt.set(c[0], c[1], c[2]).applyMatrix4(ctx.bookLeftMesh.matrixWorld);
+            // Only occludes if this vertex sits between camera and foldRight's plane!
+            if (ctx._occPt.z > planeZ + 1.0 && cam.z > ctx._occPt.z + 1.0) {
+              const tHit = (planeZ - cam.z) / (ctx._occPt.z - cam.z);
+              const hitWorldX = cam.x + tHit * (ctx._occPt.x - cam.x);
+              const localX = hitWorldX - groupX;
+              if (localX > clipLeftPx) clipLeftPx = localX;
+            }
+          }
+          clipLeftPx = Math.max(0, Math.min(405, clipLeftPx));
+        }
+        foldRightEl.style.clipPath = clipLeftPx > 0.5
+          ? ('inset(0 0 0 ' + clipLeftPx.toFixed(1) + 'px round 0 33px 33px 0)')
+          : '';
+      }
 
       // Sync Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils!
       if (ctx.ovBookGroup) ctx.ovBookGroup.visible = isBook;
@@ -3099,9 +3141,9 @@
         bookRightPivot.add(duoRearEmblem);
 
         // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Camera Half Rear!
-        // Tight outer-left & top edge proximity (~12px) matching Apple's real iPhone Duo hardware!
+        // Exact Apple proportion: 276 × 106 (67% width × 17.6% height of 412×604 leaf, 20px outer/top margin!)
         addCameraPlateau(THREE, bookRightPivot, {
-          variant: 'duo-pill', x: 245, y: 222, zBack: -DUO_HALF_T - 0.12, pw: 310, ph: 132, pr: 66
+          variant: 'duo-pill', x: 254, y: 229, zBack: -DUO_HALF_T - 0.12, pw: 276, ph: 106, pr: 53
         }, detailMats);
 
         // Side Volume + Flush Touch ID Power Buttons on Right Titanium Rail
@@ -3424,7 +3466,7 @@
 
         // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Rear of Top Lid!
         addCameraPlateau(THREE, clamTopPivot, {
-          variant: 'duo-pill', x: 144, y: 320, zBack: -DUO_HALF_T - 0.12, pw: 286, ph: 122, pr: 61
+          variant: 'duo-pill', x: 156, y: 326, zBack: -DUO_HALF_T - 0.12, pw: 256, ph: 98, pr: 49
         }, detailMats);
 
         const clamTopObj = new THREE.CSS3DObject(screens.clamTop);
@@ -4266,15 +4308,11 @@
           : '<div class="rds-screen-viewport" data-screen-content></div>') +
         (o.opticsCls
           ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true">' +
-              '<i class="rds-fb-step rds-fb-s1"></i>' +
-              '<i class="rds-fb-step rds-fb-s2"></i>' +
-              '<i class="rds-fb-step rds-fb-s3"></i>' +
-              '<i class="rds-fb-step rds-fb-s4"></i>' +
-              '<i class="rds-fb-step rds-fb-s5"></i>' +
-              '<i class="rds-fb-step rds-fb-s6"></i>' +
-              '<i class="rds-fb-step rds-fb-s7"></i>' +
-              '<i class="rds-fb-step rds-fb-s8"></i>' +
+              '<i class="rds-fb-band rds-fb-b1"></i>' +
+              '<i class="rds-fb-band rds-fb-b2"></i>' +
+              '<i class="rds-fb-band rds-fb-b3"></i>' +
               '<i class="rds-fb-dark"></i>' +
+              '<i class="rds-fb-wedge"></i>' +
               '<i class="rds-fb-blackout"></i>' +
             '</div>'
           : '') +

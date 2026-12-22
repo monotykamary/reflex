@@ -410,7 +410,7 @@
   clip-path: inset(0 round 45.5px);
 }
 
-/* Fold-Half Clipped Viewport + Stationary Software-Plane Perspective Portal */
+/* Fold-Half Clipped Viewport + Pure 2D Stationary Software-Plane Scale (Zero nested 3D flicker!) */
 .rds-fold-clip-inner {
   position: absolute;
   top: 0;
@@ -418,13 +418,9 @@
   width: 810px;
   height: 590px;
   pointer-events: none;
-  will-change: transform;
 }
 .rds-css3d-screen.is-fold-right .rds-fold-clip-inner {
   transform: translateX(-405px);
-}
-.rds-css3d-screen.is-cover .rds-screen-viewport {
-  will-change: transform;
 }
 
 /* Whisper-Subtle Wide Flexible-OLED Central Crease (Unfolded & Clamshell)
@@ -523,12 +519,13 @@
   );
 }
 
-/* Authentic Apple iPhone Duo Spatial/Positional Frosted-Window Blur (100% Safari + Chrome + Firefox Safe!)
-   ZERO mask-image on backdrop-filter (Safari ignores mask-image on backdrop-filter) and ZERO
-   wrapper isolation (mask-image on an ancestor creates a backdrop root that blocks backdrop-filter!).
-   Instead: 8 direct-child physically-inset cumulative backdrop-filter strips leaving 0%..16% from
-   the hinge COMPLETELY UNBLURRED (0.0px sharp at the crease!) and ramping smoothly outward toward
-   the free edge into the tapered OLED black space! */
+/* Authentic Apple iPhone Duo Spatial/Positional Frosted-Window Blur (Zero Flicker, Zero Banding!)
+   - Only 3 GPU-cached FIXED-RADIUS backdrop-filter layers (5px / 13px / 24px) animated purely via
+     opacity -> GPU never reallocates Gaussian blur kernels mid-fold (0 black-frame flicker!).
+   - Wide, silky mask-image gradients keep 0%..26% right next to the crease 100% UNBLURRED and
+     blend continuously outward with zero vertical stair-step banding!
+   - Tapered top/bottom/outer OLED black wedge gradients pair with pure-2D hinge-anchored scaleX
+     to reveal authentic "black space" as the physical screen lifts off the software plane! */
 .rds-fold-optics {
   display: none;
   position: absolute;
@@ -537,7 +534,9 @@
   pointer-events: none;
   overflow: hidden;
   border-radius: inherit;
-  --fold-p: 0;
+  --fold-b1: 0;
+  --fold-b2: 0;
+  --fold-b3: 0;
   --fold-dark: 0;
   --fold-blackout: 0;
   --fold-dir: 270deg;
@@ -554,108 +553,82 @@
 /* Clamshell top lid: hinge BOTTOM (0px sharp), free edge TOP (max blur) */
 .rds-fold-optics.is-from-outer-top { --fold-dir: 180deg; }
 
-.rds-fb-step,
+.rds-fb-band,
 .rds-fb-dark,
+.rds-fb-wedge,
 .rds-fb-blackout {
   position: absolute;
+  inset: 0;
   pointer-events: none;
   display: block;
 }
-.rds-fb-dark,
-.rds-fb-blackout {
-  inset: 0;
+
+/* Layer 1 (fixed 5px): Wide whisper-soft onset — 0%..20% from crease stays 100% crystal sharp! */
+.rds-fb-b1 {
+  opacity: var(--fold-b1, 0);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 38%, rgba(0, 0, 0, 0.36) 62%, rgba(0, 0, 0, 0) 80%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.90) 38%, rgba(0, 0, 0, 0.36) 62%, rgba(0, 0, 0, 0) 80%);
 }
 
-/* --- Left Inner Wing (hinge on RIGHT -> 0%..16% at right edge has ZERO blur layers!) --- */
-.rds-fold-optics.is-from-outer-left .rds-fb-step { top: 0; bottom: 0; left: 0; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s1 { width: 84%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s2 { width: 74%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s3 { width: 64%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s4 { width: 54%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s5 { width: 44%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s6 { width: 34%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s7 { width: 24%; }
-.rds-fold-optics.is-from-outer-left .rds-fb-s8 { width: 14%; }
-
-/* --- Front Cover Display (hinge on LEFT -> 0%..16% at left edge has ZERO blur layers!) --- */
-.rds-fold-optics.is-from-outer-right .rds-fb-step { top: 0; bottom: 0; right: 0; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s1 { width: 84%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s2 { width: 74%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s3 { width: 64%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s4 { width: 54%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s5 { width: 44%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s6 { width: 34%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s7 { width: 24%; }
-.rds-fold-optics.is-from-outer-right .rds-fb-s8 { width: 14%; }
-
-/* --- Clamshell Top Lid (hinge on BOTTOM -> 0%..16% at bottom edge has ZERO blur layers!) --- */
-.rds-fold-optics.is-from-outer-top .rds-fb-step { left: 0; right: 0; top: 0; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s1 { height: 84%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s2 { height: 74%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s3 { height: 64%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s4 { height: 54%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s5 { height: 44%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s6 { height: 34%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s7 { height: 24%; }
-.rds-fold-optics.is-from-outer-top .rds-fb-s8 { height: 14%; }
-
-/* Cumulative micro-stepped spatial blur: 0px near crease -> whisper 1.2px -> silky ~28px at free edge! */
-.rds-fb-s1 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 1.2px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 1.2px));
-}
-.rds-fb-s2 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 1.8px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 1.8px));
-}
-.rds-fb-s3 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 2.5px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 2.5px));
-}
-.rds-fb-s4 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 3.4px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 3.4px));
-}
-.rds-fb-s5 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 4.5px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 4.5px));
-}
-.rds-fb-s6 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 5.8px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 5.8px));
-}
-.rds-fb-s7 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 7.4px));
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 7.4px));
-}
-.rds-fb-s8 {
-  backdrop-filter: blur(calc(var(--fold-p, 0) * 9.5px)) brightness(0.92);
-  -webkit-backdrop-filter: blur(calc(var(--fold-p, 0) * 9.5px)) brightness(0.92);
+/* Layer 2 (fixed 13px): Mid-to-outer frosted tracing-paper diffusion — 0%..34% from crease untouched! */
+.rds-fb-b2 {
+  opacity: var(--fold-b2, 0);
+  backdrop-filter: blur(13px);
+  -webkit-backdrop-filter: blur(13px);
+  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.88) 28%, rgba(0, 0, 0, 0.32) 48%, rgba(0, 0, 0, 0) 66%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.88) 28%, rgba(0, 0, 0, 0.32) 48%, rgba(0, 0, 0, 0) 66%);
 }
 
-/* Exponential tracing-paper light-attenuation darkening growing ONLY away from the sharp hinge */
+/* Layer 3 (fixed 24px): Deep outer free-edge defocus — 0%..50% from crease untouched! */
+.rds-fb-b3 {
+  opacity: var(--fold-b3, 0);
+  backdrop-filter: blur(24px) brightness(0.94);
+  -webkit-backdrop-filter: blur(24px) brightness(0.94);
+  mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.84) 20%, rgba(0, 0, 0, 0.24) 36%, rgba(0, 0, 0, 0) 50%);
+  -webkit-mask-image: linear-gradient(var(--fold-dir), #000 0%, rgba(0, 0, 0, 0.84) 20%, rgba(0, 0, 0, 0.24) 36%, rgba(0, 0, 0, 0) 50%);
+}
+
+/* Smooth exponential tracing-paper light-attenuation darkening growing ONLY away from the sharp hinge */
 .rds-fb-dark {
-  opacity: calc(var(--fold-dark, 0));
+  opacity: var(--fold-dark, 0);
   background: linear-gradient(
     var(--fold-dir),
-    rgba(2, 3, 7, 0.78) 0%,
-    rgba(4, 6, 12, 0.48) 26%,
-    rgba(8, 10, 18, 0.18) 52%,
-    rgba(8, 10, 18, 0.03) 72%,
-    rgba(8, 10, 18, 0.0) 84%
+    rgba(0, 0, 0, 0.86) 0%,
+    rgba(2, 3, 7, 0.56) 22%,
+    rgba(6, 8, 14, 0.20) 46%,
+    rgba(8, 10, 18, 0.03) 64%,
+    rgba(8, 10, 18, 0.0) 76%
   );
 }
 
-/* Plane-locked right half: zero blur steps, only smooth hardware blackout handoff! */
-.rds-fold-optics.is-plane-locked .rds-fb-step,
-.rds-fold-optics.is-plane-locked .rds-fb-dark {
+/* Tapered top & bottom OLED "black space" wedges growing cleanly toward the outer free edge (0px at hinge!) */
+.rds-fb-wedge {
+  opacity: var(--fold-dark, 0);
+}
+.rds-fold-optics.is-from-outer-left .rds-fb-wedge {
+  background:
+    linear-gradient(166deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%),
+    linear-gradient(14deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%);
+}
+.rds-fold-optics.is-from-outer-right .rds-fb-wedge {
+  background:
+    linear-gradient(194deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%),
+    linear-gradient(346deg, #000000 0%, rgba(0, 0, 0, 0.82) 8%, rgba(0, 0, 0, 0.0) 24%);
+}
+
+/* Plane-locked right half: zero blur bands or wedges, only smooth hardware blackout handoff! */
+.rds-fold-optics.is-plane-locked .rds-fb-band,
+.rds-fold-optics.is-plane-locked .rds-fb-dark,
+.rds-fold-optics.is-plane-locked .rds-fb-wedge {
   display: none;
 }
 
 /* Display power-off blackout during cover <-> inner hardware handoff */
 .rds-fb-blackout {
   background: #020306;
-  opacity: calc(var(--fold-blackout, 0));
+  opacity: var(--fold-blackout, 0);
 }
 
 /* Fallback 2D hardware frame (only shown if WebGL fails completely) */
