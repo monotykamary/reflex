@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reflex — Interactive iPhone Duo &amp; iPhone 18 Pro Simulator</title>
+<link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="duo-sim.css">
+<style>
+  :root {
+    --bg: #08090c;
+    --ink: #ededef;
+    --ink2: rgba(237, 237, 239, 0.64);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(1100px 620px at 50% -140px, rgba(92, 140, 255, 0.09), transparent 72%),
+      var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .preview-shell {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 36px 20px 56px;
+  }
+  .preview-head {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .preview-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(237, 237, 239, 0.78);
+    margin-bottom: 12px;
+  }
+  .preview-kicker i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #5c8cff;
+    box-shadow: 0 0 8px rgba(92, 140, 255, 0.8);
+  }
+  .preview-head h1 {
+    margin: 0;
+    font-size: clamp(28px, 4.2vw, 44px);
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1.08;
+  }
+  .preview-head p {
+    margin: 10px auto 0;
+    max-width: 640px;
+    font-size: 15px;
+    color: var(--ink2);
+  }
+</style>
+</head>
+<body>
+  <main class="preview-shell">
+    <header class="preview-head">
+      <div class="preview-kicker"><i></i>Meniscus × Nimvo · Interactive Hardware Simulation</div>
+      <h1>Your Mac &amp; agents. Folded in your pocket.</h1>
+      <p>Try unfolding the iPhone Duo, approving a live agent prompt, scrubbing 2.5× zoom, flipping the 90° clamshell between etched-glass KeyDeck and Trackpad, or dictating straight into Claude Code on iPhone 18 Pro.</p>
+    </header>
+
+    <div id="reflex-duo-sim" data-reflex-duo-sim data-auto-tour="true"></div>
+  </main>
+  <script src="duo-sim.js"></script>
+</body>
+</html>
