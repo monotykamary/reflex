@@ -190,34 +190,34 @@
     const submitBtn = wlForm.querySelector("[data-waitlist-submit]");
     const submitLabel = wlForm.querySelector("[data-waitlist-submit-label]");
     const confirmBox = document.querySelector("[data-waitlist-confirm]");
-    const confirmBadge = document.querySelector("[data-waitlist-badge]");
+    const confirmStatus = document.querySelector("[data-waitlist-status]");
     const confirmTitle = document.querySelector("[data-waitlist-confirm-title]");
     const confirmSub = document.querySelector("[data-waitlist-confirm-sub]");
-    const confirmEmail = document.querySelector("[data-waitlist-confirm-email]");
-    const confirmPos = document.querySelector("[data-waitlist-position]");
-    const confirmPosTotal = document.querySelector("[data-waitlist-pos-total]");
+    const confirmEmails = dl("[data-waitlist-confirm-email]");
     const resetBtn = document.querySelector("[data-waitlist-reset]");
-    const liveCounterEls = dl("[data-waitlist-counter]");
-    const totalNumEls = dl("[data-waitlist-total]");
-    const duoNumEls = dl("[data-waitlist-duo]");
+    const queueEls = dl("[data-waitlist-queue]");
 
     const renderStats = (count, duoCount) => {
-      const safeCount = Number.isFinite(count) && count >= 0 ? count : null;
-      const safeDuo = Number.isFinite(duoCount) && duoCount >= 0 ? duoCount : null;
-      if (safeCount === null) return;
+      const safeCount = Number.isFinite(count) && count >= 0 ? count : 0;
+      const safeDuo = Number.isFinite(duoCount) && duoCount >= 0 ? duoCount : 0;
 
-      totalNumEls.forEach((el) => { el.textContent = safeCount.toLocaleString(); });
-      if (safeDuo !== null) {
-        duoNumEls.forEach((el) => { el.textContent = safeDuo.toLocaleString(); });
+      if (safeCount <= 0) {
+        queueEls.forEach((el) => {
+          el.textContent = "";
+          el.hidden = true;
+        });
+        return;
       }
 
       const summary =
-        safeCount === 0
-          ? "Wave 1 open · Claim a founding spot"
-          : safeDuo && safeDuo > 0
-            ? `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} queued · ${safeDuo.toLocaleString()} on iPhone Duo`
-            : `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} queued for TestFlight`;
-      liveCounterEls.forEach((el) => { el.textContent = summary; });
+        safeDuo > 0
+          ? `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} in queue · ${safeDuo.toLocaleString()} on iPhone Duo`
+          : `${safeCount.toLocaleString()} ${safeCount === 1 ? "tester" : "testers"} in queue`;
+
+      queueEls.forEach((el) => {
+        el.textContent = summary;
+        el.hidden = false;
+      });
     };
 
     fetch("/api/waitlist/stats", { cache: "no-store" })
@@ -226,9 +226,7 @@
         if (data && data.ok) renderStats(data.count, data.duoCount);
       })
       .catch(() => {
-        // Static preview or offline fallback — keep graceful default copy.
-        totalNumEls.forEach((el) => { if (el.textContent === "—") el.textContent = "Wave 1"; });
-        duoNumEls.forEach((el) => { if (el.textContent === "—") el.textContent = "Priority"; });
+        // Static preview or offline — keep queue readout hidden.
       });
 
     const showError = (msg) => {
@@ -251,14 +249,14 @@
 
       const email = (emailInput?.value || "").trim().toLowerCase();
       if (!isLikelyEmail(email)) {
-        showError("Please enter a valid Apple ID email address (e.g. you@icloud.com).");
+        showError("Enter a valid Apple ID email address (for example, you@icloud.com).");
         emailInput?.focus();
         return;
       }
 
       const devices = Array.from(wlForm.querySelectorAll('input[name="devices"]:checked')).map((el) => el.value);
       if (devices.length === 0) {
-        showError("Select at least one Apple device so we send the right TestFlight build.");
+        showError("Select at least one Apple device.");
         return;
       }
 
@@ -267,7 +265,7 @@
       const company = honeypotInput?.value || "";
 
       if (submitBtn) submitBtn.disabled = true;
-      if (submitLabel) submitLabel.textContent = "Reserving your spot…";
+      if (submitLabel) submitLabel.textContent = "Joining…";
 
       try {
         const res = await fetch("/api/waitlist", {
@@ -285,30 +283,25 @@
 
         if (res.ok && payload && payload.ok) {
           const position = Number(payload.position) || 1;
-          const total = Number(payload.total) || position;
           if (typeof payload.total === "number") {
             const currentDuo = Number(payload.duoCount);
-            renderStats(payload.total, Number.isFinite(currentDuo) ? currentDuo : undefined);
+            renderStats(payload.total, Number.isFinite(currentDuo) ? currentDuo : 0);
           }
 
-          if (confirmBadge) {
-            confirmBadge.textContent = payload.alreadyRegistered ? "Already Registered" : "Spot Reserved";
+          if (confirmStatus) {
+            confirmStatus.textContent = payload.alreadyRegistered ? "Already in queue" : "TestFlight queue";
           }
           if (confirmTitle) {
             confirmTitle.textContent = payload.alreadyRegistered
-              ? "Your Apple ID is already in the TestFlight queue."
-              : "You’re on the iOS & iPhone Duo TestFlight list.";
+              ? `You’re already #${position.toLocaleString()} in line.`
+              : `You’re #${position.toLocaleString()} in line.`;
           }
           if (confirmSub) {
             confirmSub.textContent = payload.alreadyRegistered
               ? "Your original wave position is preserved — no need to register again."
-              : `Registered for ${devices.join(", ")}. We’ll invite testers in wave order.`;
+              : `Registered for ${devices.join(", ")}. We’ll send invites in wave order.`;
           }
-          if (confirmEmail) confirmEmail.textContent = email;
-          if (confirmPos) confirmPos.textContent = `#${position.toLocaleString()}`;
-          if (confirmPosTotal) {
-            confirmPosTotal.textContent = `of ${total.toLocaleString()} ${total === 1 ? "tester" : "testers"}`;
-          }
+          confirmEmails.forEach((el) => { el.textContent = email; });
 
           wlForm.hidden = true;
           if (confirmBox) confirmBox.hidden = false;
@@ -316,7 +309,7 @@
         }
 
         if (res.status === 400 || res.status === 429) {
-          showError(payload?.error || "Could not complete signup. Please check your details and try again.");
+          showError(payload?.error || "Could not complete signup. Check your details and try again.");
           return;
         }
 
@@ -325,7 +318,7 @@
         if (offlineBox) offlineBox.hidden = false;
       } finally {
         if (submitBtn) submitBtn.disabled = false;
-        if (submitLabel) submitLabel.textContent = "Reserve TestFlight Spot →";
+        if (submitLabel) submitLabel.textContent = "Join TestFlight";
       }
     });
 
