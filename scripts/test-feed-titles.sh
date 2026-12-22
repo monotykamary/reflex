@@ -20,5 +20,5 @@ JS
 [ "$(uname)" = Darwin ] || exit 0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-swiftc app/Sources/Reflex/FeedMarkdownView.swift app/Tests/FeedTitleHarness/main.swift -o "$work/test"
+swiftc app/Sources/ReflexShared/FeedMarkdownView.swift app/Tests/FeedTitleHarness/main.swift -o "$work/test"
 "$work/test" "$cases"

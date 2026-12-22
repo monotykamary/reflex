@@ -28,32 +28,45 @@ fn spelling(t: &str, swift: bool) -> String {
     .into()
 }
 
-fn generate(models: Vec<(&'static str, Vec<Field>)>) -> (String, String) {
+fn generate(models: Vec<(&'static str, Vec<Field>)>, is_public: bool) -> (String, String) {
     let header =
         "// Generated from daemon/native/src/wire.rs by scripts/contracts.sh. Do not edit.\n";
     let mut swift = header.to_string();
     let mut ts = header.to_string();
+    let vis = if is_public { "public " } else { "" };
+    let sendable = if is_public { ", Sendable" } else { "" };
     for (name, fields) in models {
-        writeln!(swift, "\nstruct {name}: Codable, Hashable {{").unwrap();
+        writeln!(swift, "\n{vis}struct {name}: Codable, Hashable{sendable} {{").unwrap();
         writeln!(ts, "\nexport interface {name} {{").unwrap();
         let mut keys = vec![];
+        let mut init_params = vec![];
+        let mut init_body = vec![];
         for (field, t, alias) in &fields {
             let field = field.trim_start_matches("r#");
             let t = t.replace(' ', "");
             let key = alias.unwrap_or(field);
             let opt = if t.starts_with("Option<") { "?" } else { "" };
-            writeln!(swift, "    var {field}: {}", spelling(&t, true)).unwrap();
+            let swift_ty = spelling(&t, true);
+            writeln!(swift, "    {vis}var {field}: {swift_ty}").unwrap();
             writeln!(ts, "  {key}{opt}: {}", spelling(&t, false)).unwrap();
+            if is_public {
+                let default = if swift_ty.ends_with('?') { " = nil" } else { "" };
+                init_params.push(format!("{field}: {swift_ty}{default}"));
+                init_body.push(format!("        self.{field} = {field}"));
+            }
             keys.push(if field == key {
                 field.to_string()
             } else {
                 format!("{field} = \"{key}\"")
             });
         }
+        if is_public {
+            writeln!(swift, "\n    public init(\n        {}\n    ) {{\n{}\n    }}", init_params.join(",\n        "), init_body.join("\n")).unwrap();
+        }
         if fields.iter().any(|f| f.2.is_some()) {
             writeln!(
                 swift,
-                "    enum CodingKeys: String, CodingKey {{\n        case {}\n    }}",
+                "    {vis}enum CodingKeys: String, CodingKey {{\n        case {}\n    }}",
                 keys.join(", ")
             )
             .unwrap();
@@ -81,8 +94,8 @@ mod supervisor {
     }
 }
 fn main() {
-    let (swift, ts) = generate(schema());
-    let mut bridge = generate(supervisor::models()).0.replace(
+    let (swift, ts) = generate(schema(), true);
+    let mut bridge = generate(supervisor::models(), false).0.replace(
         "daemon/native/src/wire.rs",
         "helpers/src/cli/supervisor/wire.rs",
     );
@@ -95,7 +108,7 @@ fn main() {
     .unwrap();
     let write = std::env::args().nth(1).as_deref() == Some("--write");
     let header = "// Generated from daemon/native/src/capabilities.rs by scripts/contracts.sh. Do not edit.\n";
-    let mut harness_swift = format!("{header}enum HarnessCapabilities {{\n");
+    let mut harness_swift = format!("{header}public enum HarnessCapabilities {{\n");
     let mut harness_ts = format!("{header}const harnessCapabilities = {{\n");
     for (key, list) in [
         ("profiles", caps::HARNESSES),
@@ -106,14 +119,14 @@ fn main() {
         ("onboarding", caps::ONBOARDING),
     ] {
         assert!(list.iter().all(|h| caps::HARNESSES.contains(h)));
-        writeln!(harness_swift, "    static let {key} = {list:?}").unwrap();
+        writeln!(harness_swift, "    public static let {key} = {list:?}").unwrap();
         writeln!(harness_ts, "  {key}: {list:?},").unwrap();
     }
     harness_swift.push_str("}\n");
     harness_ts.push_str("}\n");
     for (name, text) in [
         (
-            "app/Sources/Reflex/HarnessCapabilities.generated.swift",
+            "app/Sources/ReflexShared/HarnessCapabilities.generated.swift",
             harness_swift,
         ),
         (
@@ -121,11 +134,14 @@ fn main() {
             harness_ts,
         ),
         ("app/Sources/Reflex/MachineBridge.generated.swift", bridge),
-        ("app/Sources/Reflex/Contracts.generated.swift", swift),
+        ("app/Sources/ReflexShared/Contracts.generated.swift", swift),
         ("frontend/src/contracts.generated.ts", ts),
     ] {
         let path = Path::new(name);
         if write {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
             if std::fs::read_to_string(path).is_ok_and(|s| s == text) {
                 continue;
             }

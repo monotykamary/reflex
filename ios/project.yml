@@ -1,0 +1,112 @@
+name: ReflexiOS
+options:
+  bundleIdPrefix: ai.reflex
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  defaultConfig: Debug
+  generateEmptyDirectories: true
+
+packages:
+  ReflexSharedPkg:
+    path: ../app
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.20.0
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.10.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  ReflexiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: ReflexiOS
+        excludes:
+          - "**/*.md"
+          - "Resources/Info.plist"
+    info:
+      path: ReflexiOS/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Reflex
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIApplicationSupportsMultipleScenes: true
+        UIRequiresFullScreen: false
+        UILaunchScreen:
+          UIColorName: ""
+          UIImageName: ""
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: "Reflex scans pairing QR codes and optionally streams your phone camera to Reflex Camera on your Mac."
+        NSMicrophoneUsageDescription: "Reflex uses the microphone for on-device dictation and optional live Reflex Microphone passthrough to your Mac."
+        NSSpeechRecognitionUsageDescription: "Reflex transcribes speech on-device to type into your Mac or terminal agents."
+        NSFaceIDUsageDescription: "Reflex uses Face ID to unlock your remote Mac and fill passwords stored only on this device."
+        NSLocalNetworkUsageDescription: "Reflex connects directly to your Macs on the local network and Tailscale for low-latency remote desktop and terminal streaming."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+    dependencies:
+      - package: ReflexSharedPkg
+        product: ReflexShared
+      - package: SwiftTerm
+        product: SwiftTerm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.reflex.mobile
+        PRODUCT_NAME: Reflex
+        INFOPLIST_FILE: ReflexiOS/Resources/Info.plist
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+
+  ReflexiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ReflexiOSTests
+    dependencies:
+      - target: ReflexiOS
+      - package: ReflexSharedPkg
+        product: ReflexShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.reflex.mobile.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reflex.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reflex"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  ReflexiOS:
+    build:
+      targets:
+        ReflexiOS: all
+        ReflexiOSTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ReflexiOSTests
+    profile:
+      config: Release
+    archive:
+      config: Release

@@ -3,8 +3,9 @@ import PackageDescription
 
 let package = Package(
     name: "Reflex",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
+        .library(name: "ReflexShared", targets: ["ReflexShared"]),
         .executable(name: "Reflex", targets: ["Reflex"]),
         .executable(name: "ReflexCamera", targets: ["ReflexCamera"]),
     ],
@@ -13,16 +14,22 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
     ],
     targets: [
+        .target(
+            name: "ReflexShared",
+            path: "Sources/ReflexShared",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .executableTarget(
             name: "Reflex",
             dependencies: [
+                "ReflexShared",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
-                .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
             ],
             path: "Sources/Reflex",
             swiftSettings: [.swiftLanguageMode(.v5)],
             // Sparkle.framework is embedded in Contents/Frameworks.
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"], .when(platforms: [.macOS]))]
         ),
         .executableTarget(
             name: "ReflexCamera",

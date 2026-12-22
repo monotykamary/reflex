@@ -1,0 +1,430 @@
+import Foundation
+import ReflexShared
+
+// Rich offline Demo Mode fixtures (--demo) so Simulator screenshots & screen recordings
+// showcase live agents, Peek Question Cards, Reels markdown/media, native SwiftTerm output,
+// profiles usage, and interactive remote Mac desktop streaming without a live daemon.
+
+public struct DemoProfileCard: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var spec: String
+    public var harness: String
+    public var plan: String
+    public var windowLabel: String
+    public var percentUsed: Int
+    public var resetsIn: String
+    public var syncedMachines: [String]
+    public var isDefault: Bool
+
+    public init(id: String, spec: String, harness: String, plan: String, windowLabel: String, percentUsed: Int, resetsIn: String, syncedMachines: [String], isDefault: Bool) {
+        self.id = id
+        self.spec = spec
+        self.harness = harness
+        self.plan = plan
+        self.windowLabel = windowLabel
+        self.percentUsed = percentUsed
+        self.resetsIn = resetsIn
+        self.syncedMachines = syncedMachines
+        self.isDefault = isDefault
+    }
+}
+
+public enum DemoFixtures {
+    public static let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+
+    public static let agents: [AgentInfo] = [
+        AgentInfo(
+            pane: "core:pane-ios-duo",
+            name: "claude-ios",
+            kind: "claude",
+            status: "working",
+            cwd: "/Users/tom/VCS/reflex",
+            title: "Build iOS 26 Meniscus KeyDeck & Duo Clamshell",
+            seq: 42,
+            session: "sess-ios-duo-01",
+            parent: nil,
+            profile: "tom",
+            blockKind: nil
+        ),
+        AgentInfo(
+            pane: "core:pane-mac-build",
+            name: "codex-sim",
+            kind: "codex",
+            status: "blocked",
+            cwd: "reflex-mac-build:/Users/ci/reflex",
+            title: "Run Xcode 26 Simulator matrix & record reels",
+            seq: 19,
+            session: "sess-codex-build-02",
+            parent: nil,
+            profile: "work",
+            blockKind: "permission"
+        ),
+        AgentInfo(
+            pane: "core:pane-voxl-hdr",
+            name: "agy-voxl",
+            kind: "agy",
+            status: "working",
+            cwd: "/Users/tom/VCS/reflex/streaming",
+            title: "Tune voxl virtual display 250ms fold debounce",
+            seq: 31,
+            session: "sess-agy-voxl-03",
+            parent: nil,
+            profile: "mono",
+            blockKind: nil
+        ),
+        AgentInfo(
+            pane: "core:pane-rust-core",
+            name: "pi-uniffi",
+            kind: "pi",
+            status: "done",
+            cwd: "/Users/tom/VCS/reflex/core/reflex-client",
+            title: "Export UniFFI ReflexClientFFI Swift & Kotlin bindings",
+            seq: 15,
+            session: "sess-pi-ffi-04",
+            parent: nil,
+            profile: nil,
+            blockKind: nil
+        ),
+    ]
+
+    public static let inbox: [ItemInfo] = [
+        ItemInfo(
+            id: 901,
+            kind: "ask",
+            pane: "core:pane-mac-build",
+            agent: "codex[work]",
+            title: "Allow remote Xcode Simulator test run?",
+            body: "codex[work] on reflex-mac-build wants to execute:\nxcodebuild test -project ios/ReflexiOS.xcodeproj -scheme ReflexiOS -destination 'platform=iOS Simulator,name=iPhone 17 Pro'",
+            options: [
+                OptionInfo(key: "1", label: "Allow once", action: ActionInfo(type: "press", pane: "core:pane-mac-build", key: "1")),
+                OptionInfo(key: "2", label: "Allow for session", action: ActionInfo(type: "press", pane: "core:pane-mac-build", key: "2")),
+                OptionInfo(key: "3", label: "Reject & steer", action: ActionInfo(type: "press", pane: "core:pane-mac-build", key: "3")),
+            ],
+            at: nowMs - 18_000
+        ),
+    ]
+
+    public static let stopped: [StoppedInfo] = [
+        StoppedInfo(
+            pane: "core:pane-old-shader",
+            name: "claude-metal",
+            kind: "claude",
+            cwd: "/Users/tom/VCS/reflex/app",
+            title: "Glass refraction shader prototype",
+            session: "sess-shader-99",
+            why: "host_shutdown",
+            at: String(nowMs - 42 * 60 * 1000),
+            profile: "tom"
+        ),
+    ]
+
+    public static let desktops: [DesktopInfo] = [
+        DesktopInfo(
+            cua: nil,
+            id: "this-mac",
+            name: "Mac Studio",
+            local: true,
+            online: true,
+            host: "mac-studio.tail7c2a.ts.net",
+            os: "macos",
+            model: "Mac Studio · M4 Ultra",
+            phase: "live",
+            viewers: 1,
+            readOnly: false,
+            relayAvailable: true,
+            voxlInstalled: true,
+            voxlVersion: "0.14.2",
+            errorCode: nil,
+            error: nil,
+            accessibilityWarning: false,
+            micDevice: "Reflex Microphone",
+            micMissingLoopback: false,
+            url: "https://mac-studio.tail7c2a.ts.net/desktop/this-mac/",
+            directUrl: "https://mac-studio.tail7c2a.ts.net/desktop/this-mac/"
+        ),
+        DesktopInfo(
+            cua: ComputerUse(id: "cua-1", controller: "claude[tom]", existingProfile: true, observe: false, state: "active", tool: "Simulator Capture", busy: true),
+            id: "mbp-16",
+            name: "MacBook Pro 16\"",
+            local: false,
+            online: true,
+            host: "mbp-tom.tail7c2a.ts.net",
+            os: "macos",
+            model: "MacBook Pro · M4 Max",
+            phase: "ready",
+            viewers: 0,
+            readOnly: false,
+            relayAvailable: true,
+            voxlInstalled: true,
+            voxlVersion: "0.14.2",
+            errorCode: nil,
+            error: nil,
+            accessibilityWarning: false,
+            micDevice: "Reflex Microphone",
+            micMissingLoopback: false,
+            url: nil,
+            directUrl: nil
+        ),
+        DesktopInfo(
+            cua: nil,
+            id: "reflex-mac-build",
+            name: "reflex-mac-build",
+            local: false,
+            online: true,
+            host: "reflex-mac-build.instabox",
+            os: "macos",
+            model: "Instabox macOS 26 · Xcode 26",
+            phase: "ready",
+            viewers: 0,
+            readOnly: false,
+            relayAvailable: true,
+            voxlInstalled: true,
+            voxlVersion: "0.14.2",
+            errorCode: nil,
+            error: nil,
+            accessibilityWarning: false,
+            micDevice: nil,
+            micMissingLoopback: nil,
+            url: nil,
+            directUrl: nil
+        ),
+    ]
+
+    public static let feedSnapshot: FeedSnapshotResponse = {
+        let posts: [FeedPostInfo] = [
+            FeedPostInfo(
+                id: "reel-keydeck-01",
+                seq: 104,
+                at: nowMs - 90_000,
+                updatedAt: nowMs - 30_000,
+                source: "agent",
+                kind: "update",
+                status: "open",
+                authorPane: "core:pane-ios-duo",
+                authorName: "claude[tom]",
+                authorKind: "claude",
+                authorProfile: "tom",
+                authorSession: "sess-ios-duo-01",
+                cwd: "/Users/tom/VCS/reflex",
+                project: "reflex",
+                machine: "Mac Studio",
+                title: "Meniscus × Nimvo KeyDeck & iPhone Duo 5-Posture Engine Ready",
+                body: """
+                Implemented the full native SwiftUI KeyDeck, 3-capsule Liquid Glass bottom hotbar, and 5-posture Duo geometry engine.
+
+                | Surface | Portrait | 90° Clamshell | Unfolded 7.6" |
+                | --- | --- | --- | --- |
+                | KeyDeck | 5-row compact + flicks | 6-row LED backlit | Overlay / split |
+                | Crease | — | 14pt dead zone | Full-bleed |
+                | Hotbar | Compact pill | App switcher strip | 3 Liquid Capsules |
+
+                ```swift
+                // 350ms Long-Press Drag Lock -> infinite clutch swipe
+                remote.engageDragLock()
+                ```
+                """,
+                media: [
+                    FeedMediaInfo(path: "demo://keydeck-clamshell", displayPath: "clamshell-demo.mp4", kind: "video", machine: "Mac Studio", mime: "video/mp4")
+                ],
+                options: [
+                    FeedOptionInfo(key: "1", label: "Approve & Build", detail: "Push to reflex-mac-build and capture Simulator video"),
+                    FeedOptionInfo(key: "2", label: "Tweak Keycap Glow", detail: "Adjust electric-blue LED bloom radius"),
+                ],
+                mentions: ["@tom"],
+                tags: ["ios-duo", "keydeck", "meniscus"],
+                threadId: nil,
+                supersedes: nil,
+                supersededBy: nil,
+                replies: [
+                    FeedReplyInfo(
+                        id: "rep-1",
+                        at: nowMs - 40_000,
+                        author: "agent",
+                        authorLabel: "agy[mono]",
+                        body: "Verified `UIHingeInteraction` runtime bridge compiles cleanly on Xcode 26 SDK and activates automatically on iOS 27.1 Duo.",
+                        choiceKey: nil,
+                        images: nil,
+                        mediaPath: nil,
+                        mediaDisplayPath: nil,
+                        mediaIndex: nil,
+                        mediaCount: nil,
+                        mediaTimeMs: 4200,
+                        via: "daemon"
+                    ),
+                ],
+                userScore: 98,
+                userUrgency: "high",
+                userReason: "Ready for remote build verification",
+                read: false,
+                priority: true,
+                needsAnswer: true
+            ),
+            FeedPostInfo(
+                id: "reel-build-02",
+                seq: 103,
+                at: nowMs - 240_000,
+                updatedAt: nowMs - 180_000,
+                source: "agent",
+                kind: "question",
+                status: "open",
+                authorPane: "core:pane-mac-build",
+                authorName: "codex[work]",
+                authorKind: "codex",
+                authorProfile: "work",
+                authorSession: "sess-codex-build-02",
+                cwd: "/Users/ci/reflex",
+                project: "reflex",
+                machine: "reflex-mac-build",
+                title: "Choose default Virtual Display preset for 90° Clamshell",
+                body: """
+                When folding iPhone Duo into 90° Clamshell mode with `Match device shape` enabled, which HiDPI preset should be default?
+
+                - **Large text (`1120 × 700` @2×)** — crisp Xcode & Ghostty legibility on the top half
+                - **Balanced (`1280 × 800` @2×)** — fits side-by-side editor + Simulator
+                - **More space (`1440 × 900` @2×)** — maximum screen real estate
+                """,
+                media: [],
+                options: [
+                    FeedOptionInfo(key: "1", label: "Large text (1120×700)", detail: "Best readability on top half"),
+                    FeedOptionInfo(key: "2", label: "Balanced (1280×800)", detail: "Matches unfolded 7.6\" default"),
+                    FeedOptionInfo(key: "3", label: "More space (1440×900)", detail: "Dense desktop layout"),
+                ],
+                mentions: [],
+                tags: ["virtual-display", "duo"],
+                threadId: nil,
+                supersedes: nil,
+                supersededBy: nil,
+                replies: [],
+                userScore: 91,
+                userUrgency: "normal",
+                userReason: "Awaiting design preference",
+                read: false,
+                priority: false,
+                needsAnswer: true
+            ),
+            FeedPostInfo(
+                id: "reel-ffi-03",
+                seq: 102,
+                at: nowMs - 600_000,
+                updatedAt: nowMs - 540_000,
+                source: "agent",
+                kind: "ready",
+                status: "resolved",
+                authorPane: "core:pane-rust-core",
+                authorName: "pi",
+                authorKind: "pi",
+                authorProfile: nil,
+                authorSession: "sess-pi-ffi-04",
+                cwd: "/Users/tom/VCS/reflex/core/reflex-client",
+                project: "reflex-client",
+                machine: "Mac Studio",
+                title: "ReflexShared SwiftPM extraction verified with zero macOS breakage",
+                body: """
+                Extracted cross-platform `ReflexShared` library supporting `.macOS(.v26)` and `.iOS(.v26)`:
+                1. `Contracts.generated.swift` & `HarnessCapabilities.generated.swift` regenerated with `public init` + `Sendable`
+                2. `Design.swift` unified Meniscus + Nimvo mobile palette tokens
+                3. `FeedMarkdownView`, `ReelPager`, `ReelNavigation`, `TermTheme`, and `ReflexAPIClient` shared seamlessly
+                """,
+                media: [],
+                options: [],
+                mentions: [],
+                tags: ["swiftpm", "shared"],
+                threadId: nil,
+                supersedes: nil,
+                supersededBy: nil,
+                replies: [],
+                userScore: 84,
+                userUrgency: "low",
+                userReason: "Milestone complete",
+                read: true,
+                priority: false,
+                needsAnswer: false
+            ),
+        ]
+        return FeedSnapshotResponse(
+            ok: true,
+            rev: 14,
+            open: 2,
+            urgent: 1,
+            projects: ["reflex", "reflex-client"],
+            prefs: nil,
+            posts: posts,
+            overflow: nil
+        )
+    }()
+
+    public static let state = StateInfo(
+        now: nowMs,
+        undo: 2400,
+        herdr: true,
+        folders: 18,
+        agents: agents,
+        inbox: inbox,
+        pending: [],
+        receipts: [
+            ReceiptInfo(id: 501, label: "claude[tom] · reflex", ok: true, detail: "KeyDeck specs aligned", at: nowMs - 45_000),
+        ],
+        feed: FeedSummaryInfo(rev: 14, open: 2, urgent: 1),
+        version: 1
+    )
+
+    public static let profiles: [DemoProfileCard] = [
+        DemoProfileCard(
+            id: "claude[tom]",
+            spec: "claude[tom]",
+            harness: "claude",
+            plan: "Max 20×",
+            windowLabel: "5h window",
+            percentUsed: 34,
+            resetsIn: "resets in 2h 41m",
+            syncedMachines: ["Mac Studio", "MacBook Pro 16\"", "reflex-mac-build"],
+            isDefault: true
+        ),
+        DemoProfileCard(
+            id: "codex[work]",
+            spec: "codex[work]",
+            harness: "codex",
+            plan: "Pro Team",
+            windowLabel: "Weekly",
+            percentUsed: 22,
+            resetsIn: "resets in 4d",
+            syncedMachines: ["Mac Studio", "reflex-mac-build"],
+            isDefault: true
+        ),
+        DemoProfileCard(
+            id: "agy[mono]",
+            spec: "agy[mono]",
+            harness: "agy",
+            plan: "Team Premium",
+            windowLabel: "5h window",
+            percentUsed: 18,
+            resetsIn: "resets in 3h 15m",
+            syncedMachines: ["Mac Studio", "MacBook Pro 16\""],
+            isDefault: true
+        ),
+        DemoProfileCard(
+            id: "pi",
+            spec: "pi",
+            harness: "pi",
+            plan: "Bare Local",
+            windowLabel: "API Key",
+            percentUsed: 11,
+            resetsIn: "pay-as-you-go",
+            syncedMachines: ["Mac Studio"],
+            isDefault: false
+        ),
+    ]
+
+    public static let demoTerminalTranscript: String = """
+    \u{1B}[38;2;125;207;255mreflex@Mac-Studio\u{1B}[0m \u{1B}[38;2;158;206;106m~/VCS/reflex\u{1B}[0m \u{1B}[38;2;187;154;247m(option-a-ios-duo)\u{1B}[0m $ claude --profile tom\r\n
+    \u{1B}[38;2;224;175;104m✳ Claude Code\u{1B}[0m \u{1B}[90m· Reflex Native SwiftTerm + KeyDeck Terminal Mode\u{1B}[0m\r\n
+    \r\n
+    \u{1B}[38;2;122;162;247m●\u{1B}[0m Read \u{1B}[38;2;192;202;245mdocs/mobile-nimvo-ux-spec.md\u{1B}[0m (593 lines)\r\n
+    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Extracted \u{1B}[1mReflexShared\u{1B}[0m (.macOS(.v26), .iOS(.v26))\r\n
+    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Built \u{1B}[1mKeyDeckView\u{1B}[0m: 5-row compact portrait + 6-row LED clamshell\r\n
+    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Wired \u{1B}[1mDuoPostureEngine\u{1B}[0m: 14pt crease dead-zone + 250ms resize debounce\r\n
+    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Ready for \u{1B}[38;2;122;162;247mreflex-mac-build\u{1B}[0m Simulator verification\r\n
+    \r\n
+    \u{1B}[38;2;122;162;247m❯\u{1B}[0m 
+    """
+}

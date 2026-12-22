@@ -3,26 +3,32 @@ import SwiftUI
 // Backdrop materials sample the moving AVPlayerLayer behind every control.
 // Keep the whole header on one opaque, appearance-aware surface, including
 // during buffering, pause and the handoff between adjacent reels.
-enum ReelHeaderStyle {
-    // Resolve in the same SwiftUI environment as .primary. Applying alpha
-    // to a shared NSColor can freeze the appearance of the first window.
-    struct Surface: ShapeStyle {
-        func resolve(in environment: EnvironmentValues) -> Color {
+public enum ReelHeaderStyle {
+    public struct Surface: ShapeStyle {
+        public init() {}
+        public func resolve(in environment: EnvironmentValues) -> Color {
             Color(white: environment.colorScheme == .dark ? 0.19 : 0.94)
         }
     }
-    static let background = Surface()
+    public static let background = Surface()
 }
 
 /// The trailing controls stay mounted. Only the leading inset and the
 /// scroll-to-top icon change when crossing the first page.
-struct ReelNavigation: View {
-    let index: Int
-    let count: Int
-    let scrollToTop: () -> Void
-    let step: (Int) -> Void
+public struct ReelNavigation: View {
+    public let index: Int
+    public let count: Int
+    public let scrollToTop: () -> Void
+    public let step: (Int) -> Void
 
-    var body: some View {
+    public init(index: Int, count: Int, scrollToTop: @escaping () -> Void, step: @escaping (Int) -> Void) {
+        self.index = index
+        self.count = count
+        self.scrollToTop = scrollToTop
+        self.step = step
+    }
+
+    public var body: some View {
         let expanded = index > 0
         HStack(spacing: 3) {
             Text(count == 0 ? "Feed" : "\(index + 1)/\(count)")
@@ -65,8 +71,10 @@ struct ReelNavigation: View {
 }
 
 /// Reserve the media, caption and reply areas without making fake controls.
-struct ReelPlaceholder: View {
-    var body: some View {
+public struct ReelPlaceholder: View {
+    public init() {}
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .opacity(0.05)

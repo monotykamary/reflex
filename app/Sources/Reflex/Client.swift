@@ -1,356 +1,37 @@
 import CoreGraphics
 import Foundation
 
-// A thin client for reflexd's JSON API, plus the streamed state the UI renders.
+// macOS bindings for ReflexShared.ReflexAPIClient (`Client`), plus the macOS Store.
 
-struct Client {
-    var base: URL
-    var token: String
+typealias Client = ReflexAPIClient
 
-    static var local: Client { Client(base: URL(string: "http://127.0.0.1:\(Settings.shared.port)")!, token: Settings.daemonToken) }
-
-    private func request(_ path: String, body: [String: Any]? = nil) -> URLRequest {
-        var r = URLRequest(url: URL(string: path, relativeTo: base)!)
-        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        r.timeoutInterval = 90
-        if let body {
-            r.httpMethod = "POST"
-            r.httpBody = try? JSONSerialization.data(withJSONObject: body)
-            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        return r
+extension ReflexAPIClient {
+    static var local: Client {
+        Client(base: URL(string: "http://127.0.0.1:\(Settings.shared.port)")!, token: Settings.daemonToken)
     }
 
-    func get<T: Decodable>(_ path: String, as: T.Type) async throws -> T {
-        let (data, _) = try await URLSession.shared.data(for: request(path))
-        return try JSONDecoder().decode(T.self, from: data)
-    }
-
-    func post<T: Decodable>(_ path: String, _ body: [String: Any], as: T.Type) async throws -> T {
-        let (data, _) = try await URLSession.shared.data(for: request(path, body: body))
-        return try JSONDecoder().decode(T.self, from: data)
-    }
-
-    @discardableResult
-    func post(_ path: String, _ body: [String: Any]) async -> Bool {
-        (try? await URLSession.shared.data(for: request(path, body: body))) != nil
-    }
-
-    func stateSocket() -> URLSessionWebSocketTask {
-        var r = request("/ws/state")
-        var parts = URLComponents(url: r.url!, resolvingAgainstBaseURL: true)!
-        parts.scheme = base.scheme == "https" ? "wss" : "ws"
-        r.url = parts.url!
-        let socket = URLSession.shared.webSocketTask(with: r)
-        socket.maximumMessageSize = 8 << 20
-        return socket
-    }
-
-    func state() async throws -> StateInfo { try await get("/api/state", as: StateInfo.self) }
-    /// Whether reflexd hands over its state within `seconds` (its actor
-    /// answers, not just its socket).
-    func answers(within seconds: TimeInterval) async -> Bool {
-        var r = request("/api/state")
-        r.timeoutInterval = seconds
-        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return false }
-        return (try? JSONDecoder().decode(StateInfo.self, from: data)) != nil
-    }
-    /// The agents herdr-core lost (a restart): shown to bring back.
-    func stopped() async throws -> [StoppedInfo] { try await get("/api/stopped", as: StoppedResponse.self).stopped }
-
-    private struct Health: Decodable { var ok: Bool }
-    /// reflexd is up and answering.
-    func healthy() async -> Bool { (try? await get("/api/health", as: Health.self))?.ok ?? false }
-
-    /// Route a request. `dry`: decide only — nothing is sent or started.
+    /// Route a request with local macOS routing memory.
     func route(_ text: String, dry: Bool = false) async throws -> RouteResponse {
-        var body: [String: Any] = ["text": text, "memory": await Memory.shared.context(for: text)]
-        if dry { body["dry"] = true }
-        return try await post("/api/route", body, as: RouteResponse.self)
+        try await routeWithMemory(text, memory: await Memory.shared.context(for: text), dry: dry)
     }
 
-    /// Jev's live ranking for the Ask bar's list. Dry: nothing is sent.
-    /// Jev's ranking; `machine` ("@work") keeps it to that Mac's sessions,
-    /// folders and earlier sessions.
+    /// Jev's live ranking for the Ask bar's list with local macOS routing memory.
     func candidates(_ text: String, harness: String?, machine: String? = nil, images: [String] = []) async throws -> CandidatesResponse {
-        var body: [String: Any] = ["text": text, "memory": await Memory.shared.context(for: text)]
-        if let harness { let (k, profile) = Profiles.split(harness); body["harness"] = k; body["profile"] = profile }
-        if let machine { body["machine"] = machine }
-        if !images.isEmpty { body["images"] = images }
-        return try await post("/api/candidates", body, as: CandidatesResponse.self)
+        try await candidatesWithMemory(text, harness: harness, machine: machine, images: images, memory: await Memory.shared.context(for: text))
     }
 
-    func send(pane: String, text: String, label: String) async throws -> PendingInfo {
-        try await post("/api/send", ["pane": pane, "text": text, "label": label], as: PendingInfo.self)
-    }
-
-    /// `kind` may name a profile: "claude[tom]" (see Profiles).
-    func spawn(cwd: String, kind: String, text: String) async throws -> PendingInfo {
-        let (k, profile) = Profiles.split(kind)
-        return try await post("/api/spawn", ["cwd": cwd, "kind": k, "profile": profile, "text": text], as: PendingInfo.self)
-    }
-
-    private struct OkReply: Decodable { var ok: Bool }
-
-    @discardableResult
-    func answer(item: Int, pane: String = "", key: String) async -> Bool {
-        var body: [String: Any] = ["item": item, "key": key]
-        if !pane.isEmpty { body["pane"] = pane }
-        return (try? await post("/api/answer", body, as: OkReply.self))?.ok ?? false
-    }
-    @discardableResult
-    func dismiss(_ item: Int) async -> Bool {
-        (try? await post("/api/dismiss", ["item": item], as: OkReply.self))?.ok ?? false
-    }
-    func note(pane: String, agent: String, title: String, body: String) async {
-        await post("/api/note", ["pane": pane, "agent": agent, "title": title, "body": body])
-    }
-
-    // MARK: Feed
-
-    func feed(project: String? = nil) async -> FeedSnapshotResponse? {
-        let q = project.flatMap { $0.isEmpty ? nil : "&project=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
-        return try? await get("/api/feed?scope=timeline&limit=160\(q)", as: FeedSnapshotResponse.self)
-    }
-
-    @discardableResult
-    func feedOpen(id: String) async -> FeedOpenResponse? {
-        try? await post("/api/feed/open", ["id": id], as: FeedOpenResponse.self)
-    }
-
-    @discardableResult
-    func feedReply(
-        id: String,
-        body: String,
-        choiceKey: String? = nil,
-        images: [String] = [],
-        resolve: Bool,
-        mediaPath: String? = nil,
-        mediaDisplayPath: String? = nil,
-        mediaTimeMs: Int? = nil,
-        mediaIndex: Int? = nil,
-        mediaCount: Int? = nil
-    ) async -> FeedReplyResponse? {
-        var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
-        if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
-        if !images.isEmpty {
-            payload["images"] = images
-        }
-        if let mediaPath, !mediaPath.isEmpty { payload["mediaPath"] = mediaPath }
-        if let mediaDisplayPath, !mediaDisplayPath.isEmpty { payload["mediaDisplayPath"] = mediaDisplayPath }
-        if let mediaTimeMs { payload["mediaTimeMs"] = mediaTimeMs }
-        if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
-        if let mediaCount, mediaCount > 0 { payload["mediaCount"] = mediaCount }
-        return try? await post("/api/feed/reply", payload, as: FeedReplyResponse.self)
-    }
-
-    @discardableResult
-    func feedRead(id: String, replyIds: [String]) async -> Bool {
-        (try? await post("/api/feed/read", ["id": id, "replyIds": replyIds], as: OkReply.self))?.ok ?? false
-    }
-
-    func mediaRequest(path: String, machine: String) -> URLRequest? {
-        var comps = URLComponents(url: base.appendingPathComponent("api/media"), resolvingAgainstBaseURL: false)
-        comps?.queryItems = [
-            URLQueryItem(name: "path", value: path),
-            URLQueryItem(name: "machine", value: machine),
-        ]
-        guard let url = comps?.url else { return nil }
-        var r = URLRequest(url: url)
-        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        r.timeoutInterval = 120
-        return r
-    }
-
-    func fetchMedia(path: String, machine: String) async -> Data? {
-        guard let r = mediaRequest(path: path, machine: machine) else { return nil }
-        guard let (data, resp) = try? await URLSession.shared.data(for: r),
-              let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-        return data
-    }
-    func focus(_ pane: String) async { await post("/api/focus", ["pane": pane]) }
-    /// Bytes into a pane as typed (herdr pane.send_text): a shared terminal's keys.
-    @discardableResult
-    func type(_ pane: String, _ text: String) async -> Bool { await post("/api/text", ["pane": pane, "text": text]) }
     /// Bring an earlier session back in a new herdr workspace (resume, fork
     /// or attach), then submit `text` there if it is not empty.
     func resume(_ p: PastSession, mode: String, text: String) async throws -> PendingInfo {
-        try await post("/api/resume", ["cwd": p.cwd, "kind": p.agent, "profile": p.profile ?? "", "session": p.id, "mode": mode, "text": text,
-                                       "label": "\(p.spec) · \(p.title.prefix(40))"], as: PendingInfo.self)
-    }
-
-    /// A live agent's own session, brought back where new sessions start
-    /// (mode "continue": the folder's latest, its id never known).
-    func resume(cwd: String, kind: String, profile: String? = nil, session: String, mode: String = "resume", label: String) async throws -> PendingInfo {
-        try await post("/api/resume", ["cwd": cwd, "kind": kind, "profile": profile ?? "", "session": session, "mode": mode, "text": "", "label": label],
-                       as: PendingInfo.self)
-    }
-
-    /// Ends the session: herdr closes the pane and the agent in it.
-    /// Returns true if closed (or already gone), false if closing failed.
-    @discardableResult
-    func close(_ pane: String) async -> Bool {
-        guard let r = try? await post("/api/close", ["pane": pane], as: PaneResponse.self) else { return false }
-        if r.ok { return true }
-        let err = (r.error ?? "").lowercased()
-        return err.contains("not_found") || err.contains("no terminal") || err.contains("not found")
-    }
-    func reindex() async { await post("/api/reindex", [:]) }
-    /// Another Mac's folders changed (RemoteIndex): merged in, this Mac not scanned again.
-    func reindexMachines() async { await post("/api/reindex", ["machines": true]) }
-    /// Tell reflexd a sandbox is pausing/resumed so blocked agents and ask cards survive the SSH drop.
-    func setMachinePausing(_ machine: String, paused: Bool) async {
-        await post("/api/machine/pausing", ["machine": machine, "paused": paused])
-    }
-
-    func pane(_ id: String, lines: Int = 160) async -> String {
-        let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let r = try? await get("/api/pane?id=\(q)&lines=\(lines)", as: PaneResponse.self)
-        return r?.ok == true ? (r?.text ?? "") : ""
-    }
-
-    /// Folders for the words: every Mac's (nil), this Mac's ("."), or one machine's.
-    func folders(_ q: String, machine: String? = nil) async -> [FolderInfo] {
-        let e = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        let m = machine.map { "&machine=" + ($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0) } ?? ""
-        return (try? await get("/api/folders?q=\(e)\(m)", as: FoldersResponse.self))?.folders ?? []
-    }
-
-    func gateStatus() async -> GateStatusInfo? {
-        try? await get("/api/gate/status", as: GateStatusInfo.self)
-    }
-
-    func updateGateConfig(mode: String, away: String, undoMs: Int, parentPermissionGraceSec: Int, shadow: Bool, idleSec: Int? = nil) async -> GateStatusInfo? {
-        var body: [String: Any] = ["mode": mode, "away": away, "undoMs": undoMs, "shadow": shadow]
-        body["parentPermissionGraceSec"] = parentPermissionGraceSec
-        if let idleSec { body["idleSec"] = max(0, idleSec) }
-        return try? await post("/api/gate/config", body, as: GateStatusInfo.self)
-    }
-
-    func gateVeto(_ pane: String) async {
-        await post("/api/gate/veto", ["pane": pane])
-    }
-
-    func desktopControl(_ machine: String, id: String, action: String) async -> Bool {
-        let body = ["machine": machine, "id": id, "action": action]
-        return (try? await post("/api/desktops/control", body, as: OkReply.self))?.ok ?? false
-    }
-
-    struct VoxlStreamSettings: Codable, Equatable {
-        var profile: String = "sharp"
-        var preset: String = "superfast"
-        var crf: Int = 18
-        var minKbps: Int = 2000
-        var maxKbps: Int = 45000
-        var framerate: Int = 60
-        var encoderThreads: Int = 4
-        var adaptiveThreads: Bool = false
-        var paintoverCrf: Int = 12
-        var paintoverBurst: Int = 3
-        var paintoverDelayMs: Int = 120
-        var captureScale: Double = 0
-        var maxCapturePixels: Int = 4096000
-        var audioEnabled: Bool = true
-        var audioBitrate: Int = 128000
-        var audioBuffer: String = "adaptive"
-        var enableClipboard: String = "true"
-        var enableResize: Bool = false
-        var resizeScale: Double = 0
-        var showCursor: Bool = false
-        var scrollPxPerNotch: Int = 180
-        var stripes: Int = 1
-        var convertThreads: Int = 4
-        var coalesceUs: Int = 0
-        var showStats: Bool = false
-
-        init() {}
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            let d = VoxlStreamSettings()
-            profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? d.profile
-            preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? d.preset
-            crf = try c.decodeIfPresent(Int.self, forKey: .crf) ?? d.crf
-            minKbps = try c.decodeIfPresent(Int.self, forKey: .minKbps) ?? d.minKbps
-            maxKbps = try c.decodeIfPresent(Int.self, forKey: .maxKbps) ?? d.maxKbps
-            framerate = try c.decodeIfPresent(Int.self, forKey: .framerate) ?? d.framerate
-            encoderThreads = try c.decodeIfPresent(Int.self, forKey: .encoderThreads) ?? d.encoderThreads
-            adaptiveThreads = try c.decodeIfPresent(Bool.self, forKey: .adaptiveThreads) ?? d.adaptiveThreads
-            paintoverCrf = try c.decodeIfPresent(Int.self, forKey: .paintoverCrf) ?? d.paintoverCrf
-            paintoverBurst = try c.decodeIfPresent(Int.self, forKey: .paintoverBurst) ?? d.paintoverBurst
-            paintoverDelayMs = try c.decodeIfPresent(Int.self, forKey: .paintoverDelayMs) ?? d.paintoverDelayMs
-            captureScale = try c.decodeIfPresent(Double.self, forKey: .captureScale) ?? d.captureScale
-            maxCapturePixels = try c.decodeIfPresent(Int.self, forKey: .maxCapturePixels) ?? d.maxCapturePixels
-            audioEnabled = try c.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? d.audioEnabled
-            audioBitrate = try c.decodeIfPresent(Int.self, forKey: .audioBitrate) ?? d.audioBitrate
-            audioBuffer = try c.decodeIfPresent(String.self, forKey: .audioBuffer) ?? d.audioBuffer
-            enableClipboard = try c.decodeIfPresent(String.self, forKey: .enableClipboard) ?? d.enableClipboard
-            enableResize = try c.decodeIfPresent(Bool.self, forKey: .enableResize) ?? d.enableResize
-            resizeScale = try c.decodeIfPresent(Double.self, forKey: .resizeScale) ?? d.resizeScale
-            showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? d.showCursor
-            scrollPxPerNotch = try c.decodeIfPresent(Int.self, forKey: .scrollPxPerNotch) ?? d.scrollPxPerNotch
-            stripes = try c.decodeIfPresent(Int.self, forKey: .stripes) ?? d.stripes
-            convertThreads = try c.decodeIfPresent(Int.self, forKey: .convertThreads) ?? d.convertThreads
-            coalesceUs = try c.decodeIfPresent(Int.self, forKey: .coalesceUs) ?? d.coalesceUs
-            showStats = try c.decodeIfPresent(Bool.self, forKey: .showStats) ?? d.showStats
-        }
-    }
-
-    struct VoxlSettingsResponse: Decodable {
-        var ok: Bool
-        var settings: VoxlStreamSettings?
-        var restarted: Bool?
-        var args: [String]?
-    }
-
-    func desktopSettings() async -> VoxlSettingsResponse? {
-        var r = request("/api/desktops/settings")
-        r.timeoutInterval = 5
-        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
-        return try? JSONDecoder().decode(VoxlSettingsResponse.self, from: data)
-    }
-
-    func updateDesktopSettings(_ patch: [String: Any]) async -> VoxlSettingsResponse? {
-        var r = request("/api/desktops/settings", body: patch)
-        r.timeoutInterval = 8
-        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
-        return try? JSONDecoder().decode(VoxlSettingsResponse.self, from: data)
-    }
-
-    func desktops() async -> [DesktopInfo]? {
-        var r = request("/api/desktops")
-        r.timeoutInterval = 8
-        guard let (data, _) = try? await URLSession.shared.data(for: r),
-              let res = try? JSONDecoder().decode(DesktopsListResponse.self, from: data),
-              res.ok else { return nil }
-        return res.desktops ?? []
-    }
-
-    func desktopStop(_ machine: String) async -> Bool {
-        var r = request("/api/desktops/stop", body: ["machine": machine])
-        r.timeoutInterval = 8
-        guard let (_, resp) = try? await URLSession.shared.data(for: r),
-              let http = resp as? HTTPURLResponse else { return false }
-        return http.statusCode == 200
-    }
-
-    /// Resolve the best URL to stream a Mac: direct to the remote Mac's own
-    /// Tailscale HTTPS Reflex endpoint with a single-use grant when available,
-    /// falling back to this Mac's SSH-tunneled `/desktop/<machine>/` proxy.
-    func desktopLaunch(_ machine: String) async -> DesktopLaunchResponse? {
-        var r = request("/api/desktops/launch", body: ["machine": machine])
-        r.timeoutInterval = 10
-        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
-        return try? JSONDecoder().decode(DesktopLaunchResponse.self, from: data)
-    }
-
-    /// Mint a 60-second single-use browser bootstrap grant (`?g=`) so opening
-    /// the web app never places the permanent daemon token in the URL bar.
-    func authGrant() async -> AuthGrantResponse? {
-        var r = request("/api/auth/grant", body: [:])
-        r.timeoutInterval = 5
-        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
-        return try? JSONDecoder().decode(AuthGrantResponse.self, from: data)
+        try await resume(
+            cwd: p.cwd,
+            kind: p.agent,
+            profile: p.profile,
+            session: p.id,
+            mode: mode,
+            text: text,
+            label: "\(p.spec) · \(p.title.prefix(40))"
+        )
     }
 }
 

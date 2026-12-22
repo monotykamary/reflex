@@ -1,0 +1,1147 @@
+import ReflexShared
+import SwiftUI
+
+// Playful Mac Virtual Keyboard ("Reflex KeyDeck") — docs/mobile-nimvo-ux-spec.md Section 3.
+//
+// 3-Layer Nested Architecture:
+//   Layer 1: Outer Frosted Deck Shell (24pt / 22pt continuous radius + centered grabber)
+//   Strip  : 44pt Top Accessory Strip (Frontmost Mac App shortcuts + Dictation Commit Capsule / Clamshell Bar)
+//   Layer 2: Recessed Double-Bordered Inner Keywell (14–15pt continuous radius, hairline + inner shadow)
+//   Layer 3: Continuous-Corner Soft-Matte Keycaps (SF Pro Rounded, inverted dual legends, electric-blue LED glow)
+// + Floating Live Dictation Glass Pill hovering 8pt directly above the deck shell.
+
+public struct KeyDeckView: View {
+    public let layoutStyle: KeyDeckLayoutStyle
+    public let mode: KeyDeckMode
+    @ObservedObject public var state: KeyDeckState
+    @ObservedObject public var speech: KeyDeckSpeechEngine
+    public var availableHeight: CGFloat?
+    public var onOutput: (KeyDeckOutputEvent) -> Void
+    public var onOpenMenu: (() -> Void)?
+    public var onToggleTrackpad: (() -> Void)?
+    public var onSwitchApp: ((FrontmostAppContext) -> Void)?
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    public init(
+        layoutStyle: KeyDeckLayoutStyle,
+        mode: KeyDeckMode,
+        state: KeyDeckState,
+        speech: KeyDeckSpeechEngine,
+        availableHeight: CGFloat? = nil,
+        onOutput: @escaping (KeyDeckOutputEvent) -> Void,
+        onOpenMenu: (() -> Void)? = nil,
+        onToggleTrackpad: (() -> Void)? = nil,
+        onSwitchApp: ((FrontmostAppContext) -> Void)? = nil
+    ) {
+        self.layoutStyle = layoutStyle
+        self.mode = mode
+        self.state = state
+        self.speech = speech
+        self.availableHeight = availableHeight
+        self.onOutput = onOutput
+        self.onOpenMenu = onOpenMenu
+        self.onToggleTrackpad = onToggleTrackpad
+        self.onSwitchApp = onSwitchApp
+    }
+
+    private var isClamshell: Bool { layoutStyle == .fullClamshell }
+    private var topRadius: CGFloat { isClamshell ? MeniscusMetrics.deckTopRadiusClamshell : MeniscusMetrics.deckTopRadiusPortrait }
+    private var keywellRadius: CGFloat { isClamshell ? MeniscusMetrics.keywellRadiusClamshell : MeniscusMetrics.keywellRadiusPortrait }
+    private var gapH: CGFloat { isClamshell ? MeniscusMetrics.keyGapClamshellH : MeniscusMetrics.keyGapPortraitH }
+    private var gapV: CGFloat { isClamshell ? MeniscusMetrics.keyGapClamshellV : MeniscusMetrics.keyGapPortraitV }
+
+    private var activeRows: [KeyRowSpec] {
+        if isClamshell { return KeyDeckLayouts.fullClamshell }
+        return state.layer == .primary ? KeyDeckLayouts.compactPortraitPrimary : KeyDeckLayouts.compactPortraitSymbols
+    }
+
+    public var body: some View {
+        VStack(spacing: 8) {
+            // Floating Live Dictation Glass Pill directly above tray (Section 3.5 State 2)
+            if speech.isDictating {
+                liveDictationPill
+                    .padding(.horizontal, 12)
+                    .transition(.surface(reduce: reduce))
+            }
+
+            // Expandable App-Shortcut Drawer above keywell when chevron tapped
+            if state.showShortcutDrawer {
+                shortcutDrawerBar
+                    .padding(.horizontal, 10)
+                    .transition(.surface(reduce: reduce))
+            }
+
+            // Layer 1 — Outer Frosted Deck Shell
+            VStack(spacing: isClamshell ? 4 : 6) {
+                if !isClamshell {
+                    MeniscusGrabber()
+                        .padding(.top, 7)
+                }
+
+                // 44pt Top Accessory Strip
+                if isClamshell {
+                    clamshellAccessoryStrip
+                        .frame(height: MeniscusMetrics.accessoryBarHeight)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 2)
+                } else {
+                    portraitAccessoryStrip
+                        .frame(height: MeniscusMetrics.accessoryBarHeight)
+                        .padding(.horizontal, 10)
+                }
+
+                // Layer 2 — Recessed Double-Bordered Inner Keywell
+                keywellGrid
+                    .padding(5)
+                    .meniscusKeywell(radius: keywellRadius)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
+            .meniscusDeckShell(topRadius: topRadius)
+        }
+        .animation(Motion.pick(Motion.swap, reduce: reduce), value: speech.isDictating)
+        .animation(Motion.pick(Motion.enter, reduce: reduce), value: state.showShortcutDrawer)
+        .sheet(isPresented: $state.showShortcutBuilder) {
+            ShortcutBuilderSheet(
+                state: state,
+                mode: mode,
+                onTry: { shortcut in
+                    state.runShortcut(shortcut, mode: mode, handler: onOutput)
+                }
+            )
+        }
+        .sheet(isPresented: $speech.showDictationHistory) {
+            DictationHistorySheet(speech: speech) { text in
+                onOutput(.commitDictationText(text, pressReturn: false))
+            }
+        }
+    }
+
+    // MARK: - Floating Live Dictation Glass Pill
+
+    private var liveDictationPill: some View {
+        HStack(spacing: 10) {
+            // Audio-reactive 4-bar waveform
+            HStack(spacing: 2.5) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let h = max(4, min(16, (speech.waveformLevels.indices.contains(idx) ? speech.waveformLevels[idx] : 0.3) * 16))
+                    Capsule()
+                        .fill(Tone.working)
+                        .frame(width: 3, height: h)
+                        .animation(reduce ? nil : .easeOut(duration: 0.14), value: h)
+                }
+            }
+            .frame(width: 22, height: 18)
+
+            // Head-truncated streaming transcript so latest words stay visible
+            Text(speech.liveTranscript.isEmpty ? "Listening on-device…" : speech.liveTranscript)
+                .font(Type.dictationLive)
+                .foregroundStyle(speech.liveTranscript.isEmpty ? Color.secondary : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Tappable language chip
+            Button {
+                speech.cycleLanguage()
+            } label: {
+                Text(speech.activeLanguageLabel)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Color.primary.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(Pressable())
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .meniscusGlassCapsule()
+    }
+
+    // MARK: - Portrait 44pt Accessory Strip (Normal vs Active Dictation)
+
+    private var portraitAccessoryStrip: some View {
+        HStack(spacing: 7) {
+            // Left overflow menu
+            Menu {
+                Button {
+                    state.toggleLayer()
+                } label: {
+                    Label(state.layer == .primary ? "Symbols & F1–F12" : "ABC Keyboard", systemImage: "textformat.123")
+                }
+                Button {
+                    state.showCornerFlicks.toggle()
+                } label: {
+                    Label(state.showCornerFlicks ? "Hide Corner Flicks" : "Show Corner Flicks", systemImage: "arrow.up.right.square")
+                }
+                Button {
+                    state.showShortcutBuilder = true
+                } label: {
+                    Label("New Shortcut…", systemImage: "command")
+                }
+                Divider()
+                Button {
+                    if let text = UIPasteboard.general.string, !text.isEmpty {
+                        onOutput(.commitDictationText(text, pressReturn: false))
+                    }
+                } label: {
+                    Label("Paste from iPhone", systemImage: "doc.on.clipboard")
+                }
+                if let onOpenMenu {
+                    Button(action: onOpenMenu) {
+                        Label("Keyboard & Controls Settings", systemImage: "gearshape")
+                    }
+                }
+                Button {
+                    onOutput(.dismissKeyboard)
+                } label: {
+                    Label("Dismiss Keyboard", systemImage: "keyboard.chevron.compact.down")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
+            }
+
+            // Frontmost App Context Capsule (compresses from 3 shortcuts -> 1 during dictation)
+            appContextCapsule(maxVisibleShortcuts: speech.isDictating ? 1 : 3)
+
+            Spacer(minLength: 2)
+
+            if speech.isDictating {
+                // Dictation Commit Capsule: [ × | ↵ | (✓) ]
+                HStack(spacing: 4) {
+                    Button {
+                        speech.cancelDictation()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Cancel dictation")
+
+                    Button {
+                        let text = speech.commitDictation()
+                        if !text.isEmpty {
+                            onOutput(.commitDictationText(text, pressReturn: true))
+                        }
+                    } label: {
+                        Image(systemName: "return")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.92))
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Commit dictation and press Return")
+
+                    Button {
+                        let text = speech.commitDictation()
+                        if !text.isEmpty {
+                            onOutput(.commitDictationText(text, pressReturn: false))
+                        }
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(MeniscusPalette.commitPrimaryInk(scheme))
+                            .frame(width: 34, height: 34)
+                            .background(MeniscusPalette.commitPrimaryBg(scheme), in: Circle())
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Commit dictation")
+                }
+                .padding(.horizontal, 4)
+                .frame(height: 38)
+                .meniscusGlassCapsule()
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
+            } else {
+                // Mic button (tap = Dictation, long-press = Context Menu incl. Orange Mac Mic)
+                micControlButton(size: 36, clamshellStyle: false)
+            }
+
+            // Trackpad / Dismiss toggle
+            Button {
+                MeniscusHaptics.shared.keyTap()
+                if let onToggleTrackpad {
+                    onToggleTrackpad()
+                } else {
+                    onOutput(mode == .desktop ? .switchToTrackpad : .dismissKeyboard)
+                }
+            } label: {
+                Image(systemName: mode == .desktop ? "rectangle.and.hand.point.up.left.filled" : "keyboard.chevron.compact.down")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.88))
+                    .frame(width: 36, height: 36)
+                    .meniscusGlass(Circle(), interactive: true)
+            }
+            .buttonStyle(Pressable())
+            .accessibilityLabel(mode == .desktop ? "Switch to trackpad" : "Hide keyboard")
+        }
+    }
+
+    private func appContextCapsule(maxVisibleShortcuts: Int) -> some View {
+        let app = mode == .terminal ? FrontmostAppContext.claudeTerminal : state.frontmostApp
+        let shown = Array(app.shortcuts.prefix(maxVisibleShortcuts))
+        return HStack(spacing: 4) {
+            // Frontmost Mac App squircle badge
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(hex: app.accentHex).opacity(0.24))
+                Text(app.badgeText)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: app.accentHex))
+            }
+            .frame(width: 22, height: 22)
+
+            ForEach(shown) { sc in
+                Button {
+                    state.runShortcut(sc, mode: mode, handler: onOutput)
+                } label: {
+                    Text(sc.displayLabel)
+                        .font(Type.shortcutChip)
+                        .foregroundStyle(Color.primary.opacity(0.92))
+                        .padding(.horizontal, 6)
+                        .frame(height: 26)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(Pressable())
+                .contextMenu {
+                    Button {
+                        state.showShortcutBuilder = true
+                    } label: {
+                        Label("New Shortcut…", systemImage: "plus")
+                    }
+                    Button {
+                        state.showShortcutDrawer = true
+                    } label: {
+                        Label("All App Shortcuts", systemImage: "list.bullet")
+                    }
+                }
+            }
+
+            Button {
+                MeniscusHaptics.shared.keyTap()
+                state.showShortcutDrawer.toggle()
+            } label: {
+                Image(systemName: state.showShortcutDrawer ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 22, height: 26)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Expand app shortcuts")
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 4)
+        .frame(height: 36)
+        .meniscusGlassCapsule()
+    }
+
+    // MARK: - Clamshell 44pt Top Accessory Strip (Section 3.5 State 3)
+
+    private var clamshellAccessoryStrip: some View {
+        HStack(spacing: 8) {
+            // Language chip
+            Button {
+                speech.cycleLanguage()
+            } label: {
+                HStack(spacing: 3) {
+                    Text(speech.activeLocaleIdentifier.prefix(2).uppercased())
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(Pressable())
+
+            // Pinned Mac App / Reflex Session switcher icons
+            HStack(spacing: 6) {
+                ForEach(FrontmostAppContext.pinnedMacApps) { app in
+                    let active = state.frontmostApp.id == app.id
+                    Button {
+                        MeniscusHaptics.shared.keyTap()
+                        state.frontmostApp = app
+                        onSwitchApp?(app)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: app.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(active ? Color(hex: app.accentHex) : Color.primary.opacity(0.74))
+                                .frame(width: 26, height: 26)
+                                .background(
+                                    Color(hex: app.accentHex).opacity(active ? 0.22 : 0.08),
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                            Circle()
+                                .fill(active ? Tone.working : .clear)
+                                .frame(width: 3.5, height: 3.5)
+                        }
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Switch to \(app.name)")
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            MeniscusGrabber(width: 34, height: 4)
+
+            Spacer(minLength: 4)
+
+            // Right Clamshell Controls: Dictation commit OR Mic + Grid + Return + Trackpad + Overflow
+            HStack(spacing: 6) {
+                if speech.isDictating {
+                    HStack(spacing: 4) {
+                        Button { speech.cancelDictation() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 28, height: 28)
+                        }
+                        Button {
+                            let t = speech.commitDictation()
+                            if !t.isEmpty { onOutput(.commitDictationText(t, pressReturn: true)) }
+                        } label: {
+                            Image(systemName: "return")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 28, height: 28)
+                        }
+                        Button {
+                            let t = speech.commitDictation()
+                            if !t.isEmpty { onOutput(.commitDictationText(t, pressReturn: false)) }
+                        } label: {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(MeniscusPalette.commitPrimaryInk(scheme))
+                                .frame(width: 30, height: 30)
+                                .background(MeniscusPalette.commitPrimaryBg(scheme), in: Circle())
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(height: 34)
+                    .meniscusGlassCapsule()
+                } else {
+                    micControlButton(size: 32, clamshellStyle: true)
+                }
+
+                clamshellMiniButton("square.grid.2x2", label: "Shortcuts") {
+                    state.showShortcutDrawer.toggle()
+                }
+                clamshellMiniButton("return", label: "Return") {
+                    MeniscusHaptics.shared.keyTap()
+                    state.emitKey(key: "Enter", code: "Enter", mode: mode, handler: onOutput)
+                }
+                clamshellMiniButton("rectangle.split.2x1", label: "Toggle Trackpad") {
+                    if let onToggleTrackpad { onToggleTrackpad() } else { onOutput(.switchToTrackpad) }
+                }
+                clamshellMiniButton("ellipsis", label: "More") {
+                    if let onOpenMenu { onOpenMenu() } else { state.showShortcutBuilder = true }
+                }
+            }
+        }
+    }
+
+    private func clamshellMiniButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            MeniscusHaptics.shared.keyTap()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .frame(width: 32, height: 32)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(Pressable())
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Shared Mic Button with Long-Press Liquid Glass Context Menu
+
+    private func micControlButton(size: CGFloat, clamshellStyle: Bool) -> some View {
+        let isMacMic = speech.macMicState.isLive
+        return Button {
+            if isMacMic {
+                speech.toggleMacMic()
+            } else {
+                speech.startDictation()
+            }
+        } label: {
+            Image(systemName: isMacMic ? "mic.fill" : "mic")
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(
+                    isMacMic
+                        ? Color.white
+                        : (clamshellStyle ? MeniscusPalette.commitPrimaryInk(scheme) : Color.primary.opacity(0.92))
+                )
+                .frame(width: size, height: size)
+                .background {
+                    if isMacMic {
+                        Circle()
+                            .fill(MeniscusPalette.micLiveAccent(scheme))
+                            .shadow(color: Tone.micLive.opacity(0.6), radius: 8)
+                    } else if clamshellStyle {
+                        Circle().fill(MeniscusPalette.commitPrimaryBg(scheme))
+                    } else {
+                        Circle().fill(Color.clear)
+                    }
+                }
+                .modifier(ConditionalGlassCircle(apply: !isMacMic && !clamshellStyle))
+        }
+        .buttonStyle(Pressable())
+        .contextMenu {
+            Button {
+                speech.showDictationHistory = true
+            } label: {
+                Label("Dictation History", systemImage: "clock.arrow.circlepath")
+            }
+            if let last = speech.history.first {
+                Button {
+                    onOutput(.commitDictationText(last.text, pressReturn: false))
+                } label: {
+                    Label("Type Last Dictation Again", systemImage: "text.cursor")
+                }
+            }
+            Divider()
+            Button {
+                speech.toggleMacMic()
+            } label: {
+                Label(
+                    isMacMic ? "Stop Mac Microphone" : "Use as Mac Mic (Reflex Microphone)",
+                    systemImage: "waveform.badge.mic"
+                )
+            }
+            Button {
+                speech.startDictation()
+            } label: {
+                Label("Start On-Device Dictation", systemImage: "mic")
+            }
+        }
+        .accessibilityLabel(isMacMic ? "Mac microphone active" : "Start dictation")
+    }
+
+    // MARK: - Shortcut Drawer
+
+    private var shortcutDrawerBar: some View {
+        let app = mode == .terminal ? FrontmostAppContext.claudeTerminal : state.frontmostApp
+        let all = app.shortcuts + state.userShortcuts
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(all) { sc in
+                    Button {
+                        state.runShortcut(sc, mode: mode, handler: onOutput)
+                    } label: {
+                        Text(sc.displayLabel)
+                            .font(Type.shortcutChip)
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 11)
+                            .frame(height: 30)
+                            .background(Color.primary.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(Pressable())
+                }
+
+                Button {
+                    state.showShortcutBuilder = true
+                } label: {
+                    Label("New shortcut", systemImage: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Tone.working)
+                        .padding(.horizontal, 11)
+                        .frame(height: 30)
+                        .background(Tone.working.opacity(0.16), in: Capsule())
+                }
+                .buttonStyle(Pressable())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .meniscusGlassCapsule()
+    }
+
+    // MARK: - Layer 2 & 3: Recessed Keywell + Zero-Relayout Soft-Matte Keycap Grid
+
+    private var keywellGrid: some View {
+        let rows = activeRows
+        let totalFactors = rows.reduce(CGFloat(0)) { $0 + $1.heightFactor }
+        let baseRowH: CGFloat = {
+            if let avail = availableHeight {
+                let gridH = max(165, avail - (isClamshell ? 64 : 74) - CGFloat(rows.count - 1) * gapV)
+                return max(isClamshell ? 30 : 37, min(isClamshell ? 44 : 47, gridH / totalFactors))
+            }
+            return isClamshell ? 39 : 42
+        }()
+
+        return VStack(spacing: gapV) {
+            ForEach(rows) { row in
+                KeyRowView(
+                    row: row,
+                    rowHeight: (baseRowH * row.heightFactor).rounded(),
+                    gapH: gapH,
+                    isClamshell: isClamshell,
+                    mode: mode,
+                    state: state,
+                    onOutput: onOutput
+                )
+            }
+        }
+    }
+}
+
+private struct ConditionalGlassCircle: ViewModifier {
+    var apply: Bool
+    func body(content: Content) -> some View {
+        if apply {
+            content.meniscusGlass(Circle(), interactive: true)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Single Key Row
+
+private struct KeyRowView: View {
+    let row: KeyRowSpec
+    let rowHeight: CGFloat
+    let gapH: CGFloat
+    let isClamshell: Bool
+    let mode: KeyDeckMode
+    @ObservedObject var state: KeyDeckState
+    let onOutput: (KeyDeckOutputEvent) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let totalWeight = row.keys.reduce(CGFloat(0)) { $0 + $1.weight }
+            let usableW = max(1, geo.size.width - gapH * CGFloat(max(0, row.keys.count - 1)))
+            HStack(spacing: gapH) {
+                ForEach(row.keys) { spec in
+                    let w = (usableW * (spec.weight / totalWeight))
+                    if case .arrowCluster = spec.role {
+                        InvertedTArrowCluster(
+                            width: w,
+                            height: rowHeight,
+                            gap: 3,
+                            mode: mode,
+                            state: state,
+                            onOutput: onOutput
+                        )
+                    } else {
+                        KeyCapTileView(
+                            spec: spec,
+                            width: w,
+                            height: rowHeight,
+                            isClamshell: isClamshell,
+                            isFnRow: row.heightFactor < 0.8,
+                            mode: mode,
+                            state: state,
+                            onOutput: onOutput
+                        )
+                    }
+                }
+            }
+        }
+        .frame(height: rowHeight)
+    }
+}
+
+// MARK: - Individual Playful Mac Keycap Tile
+
+private struct KeyCapTileView: View {
+    let spec: KeyCapSpec
+    let width: CGFloat
+    let height: CGFloat
+    let isClamshell: Bool
+    let isFnRow: Bool
+    let mode: KeyDeckMode
+    @ObservedObject var state: KeyDeckState
+    let onOutput: (KeyDeckOutputEvent) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var isPressed = false
+    @State private var showHoldPreview = false
+    @State private var activeFlick: String? = nil
+    @State private var pressToken = 0
+
+    private var cornerRadius: CGFloat {
+        if isFnRow { return MeniscusMetrics.keycapFnRadius }
+        return isClamshell ? MeniscusMetrics.keycapRadiusClamshell : MeniscusMetrics.keycapRadiusPortrait
+    }
+
+    private var modifierState: ModifierMode {
+        if case .modifier(let kind, _) = spec.role {
+            return state.modifiers.mode(for: kind)
+        }
+        return .off
+    }
+
+    private var fillColor: Color {
+        if isPressed {
+            return MeniscusPalette.keyPressedGlow(scheme)
+        }
+        switch modifierState {
+        case .locked:
+            return Tone.keyLocked
+        case .oneShot:
+            return Tone.keyLatched
+        case .off:
+            return spec.isModifierStyle ? MeniscusPalette.keyModFill(scheme) : MeniscusPalette.keyFill(scheme)
+        }
+    }
+
+    private var inkPrimary: Color {
+        if isPressed || modifierState.isActive { return .white }
+        return MeniscusPalette.keyLegendPrimary(scheme)
+    }
+
+    private var inkSecondary: Color {
+        if isPressed || modifierState.isActive { return .white.opacity(0.72) }
+        return MeniscusPalette.keyLegendSecondary(scheme)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            // Soft-matte keycap tile + top inner bevel + backlit LED glow on press
+            shape
+                .fill(fillColor)
+                .overlay {
+                    shape
+                        .strokeBorder(
+                            isPressed ? Color.white.opacity(0.35) : MeniscusPalette.keyRim(scheme),
+                            lineWidth: 0.75
+                        )
+                }
+                .overlay(alignment: .top) {
+                    if !isPressed {
+                        Capsule()
+                            .fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.75))
+                            .frame(height: 0.75)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 0.5)
+                    }
+                }
+                // Locked modifier glowing white 2.5pt LED bottom bar
+                .overlay(alignment: .bottom) {
+                    if modifierState == .locked {
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: max(12, width * 0.44), height: 2.5)
+                            .padding(.bottom, 2.5)
+                    }
+                }
+                .shadow(
+                    color: isPressed
+                        ? MeniscusPalette.keyPressedGlow(scheme).opacity(isClamshell ? 0.72 : 0.48)
+                        : Color.black.opacity(scheme == .dark ? 0.30 : 0.12),
+                    radius: isPressed ? (isClamshell ? 14 : 8) : 1.5,
+                    y: isPressed ? 0 : 1
+                )
+
+            // Key legend content
+            keyLegend
+
+            // Optional Code Keys corner flick hints in Compact Portrait
+            if !isClamshell && state.showCornerFlicks && !spec.flicks.isEmpty {
+                cornerFlickHints
+            }
+        }
+        .frame(width: width, height: height)
+        .scaleEffect(isPressed ? 0.96 : 1.0)
+        .animation(.easeOut(duration: isPressed ? 0.01 : 0.11), value: isPressed)
+        .overlay(alignment: .top) {
+            if !isClamshell && (showHoldPreview || activeFlick != nil) {
+                let preview = activeFlick ?? primaryPreviewLabel
+                Text(preview)
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: max(38, width + 8), minHeight: 42)
+                    .padding(.horizontal, 6)
+                    .background(Tone.keyPressedGlow, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: Tone.keyPressedGlow.opacity(0.55), radius: 12, y: 2)
+                    .offset(y: -(height + 8))
+                    .allowsHitTesting(false)
+            }
+        }
+        .zIndex(showHoldPreview || activeFlick != nil ? 40 : (isPressed ? 10 : 0))
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !isPressed {
+                        isPressed = true
+                        pressToken += 1
+                        let token = pressToken
+                        MeniscusHaptics.shared.keyTap()
+                        // Portrait callout only after 90ms hold (Section 2.5 — zero noise during fast bursts)
+                        if !isClamshell {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                                if isPressed && pressToken == token {
+                                    showHoldPreview = true
+                                }
+                            }
+                        }
+                        // Shift long-press 400ms -> Caps Lock
+                        if case .modifier(.shift, _) = spec.role {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
+                                if isPressed && pressToken == token {
+                                    state.modifiers.holdShift()
+                                    MeniscusHaptics.shared.modifierToggle()
+                                }
+                            }
+                        }
+                    }
+                    activeFlick = resolvedFlick(translation: value.translation)
+                }
+                .onEnded { value in
+                    let flick = resolvedFlick(translation: value.translation)
+                    isPressed = false
+                    showHoldPreview = false
+                    activeFlick = nil
+                    handleRelease(flick: flick, translation: value.translation)
+                }
+        )
+        .accessibilityAddTraits(.isKeyboardKey)
+    }
+
+    @ViewBuilder
+    private var keyLegend: some View {
+        let shifted = state.modifiers.isShifted
+        let fnOn = state.modifiers.isActive(.function)
+
+        switch spec.role {
+        case .alpha(let lower, let upper, _):
+            let display = (isClamshell && state.hardwareUppercaseClamshell) ? upper : (shifted ? upper : lower)
+            Text(display)
+                .font(isClamshell ? Type.keyAlphaClamshell : Type.keyAlphaPortrait)
+                .foregroundStyle(inkPrimary)
+
+        case .dual(let primary, let shiftedGlyph, _):
+            if primary == shiftedGlyph {
+                Text(primary)
+                    .font(isClamshell ? Type.keyNumPrimaryClamshell : Type.keyNumPrimaryPortrait)
+                    .foregroundStyle(inkPrimary)
+            } else {
+                // Dual-legend stacked: top primary (94%), bottom shifted (44%); inverts when Shift is on!
+                VStack(spacing: isClamshell ? 0.5 : 1) {
+                    Text(primary)
+                        .font(isClamshell ? Type.keyNumPrimaryClamshell : Type.keyNumPrimaryPortrait)
+                        .foregroundStyle(shifted ? inkSecondary : inkPrimary)
+                    Text(shiftedGlyph)
+                        .font(isClamshell ? Type.keyNumSubClamshell : Type.keyNumSubPortrait)
+                        .foregroundStyle(shifted ? inkPrimary : inkSecondary)
+                }
+            }
+
+        case .modifier(let kind, let compactLabel):
+            let text = compactLabel ?? kind.symbol
+            Text(text)
+                .font(text.count > 2 ? (isClamshell ? Type.keyWordClamshell : Type.keyWordPortrait) : .system(size: isClamshell ? 14 : 15, weight: .medium, design: .rounded))
+                .foregroundStyle(inkPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+        case .space(let label):
+            if !label.isEmpty {
+                Text(label)
+                    .font(Type.keyWordPortrait)
+                    .foregroundStyle(inkSecondary)
+            } else {
+                Color.clear
+            }
+
+        case .special(_, _, let label, let symbol):
+            if let symbol, !isClamshell {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(inkPrimary)
+            } else {
+                Text(label)
+                    .font(label.count > 2 ? (isClamshell ? Type.keyWordClamshell : Type.keyWordPortrait) : .system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(inkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+        case .media(let symbol, let fnLabel, _, _):
+            if fnOn {
+                Text(fnLabel)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(inkPrimary)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(inkPrimary)
+            }
+
+        case .layerToggle(let label):
+            Text(label)
+                .font(Type.keyWordPortrait)
+                .foregroundStyle(inkPrimary)
+
+        case .arrowCluster:
+            EmptyView()
+        }
+    }
+
+    private var cornerFlickHints: some View {
+        ZStack {
+            if let nw = spec.flicks[.nw] {
+                Text(nw).font(Type.keyFlick).foregroundStyle(inkSecondary.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, 3).padding(.top, 1.5)
+            }
+            if let ne = spec.flicks[.ne] {
+                Text(ne).font(Type.keyFlick).foregroundStyle(inkSecondary.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.trailing, 3).padding(.top, 1.5)
+            }
+            if let sw = spec.flicks[.sw] {
+                Text(sw).font(Type.keyFlick).foregroundStyle(inkSecondary.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 3).padding(.bottom, 1.5)
+            }
+            if let se = spec.flicks[.se] {
+                Text(se).font(Type.keyFlick).foregroundStyle(inkSecondary.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 3).padding(.bottom, 1.5)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var primaryPreviewLabel: String {
+        switch spec.role {
+        case .alpha(let l, let u, _): return state.modifiers.isShifted ? u : l
+        case .dual(let p, let s, _): return state.modifiers.isShifted ? s : p
+        case .modifier(let k, let c): return c ?? k.symbol
+        case .space: return "␣"
+        case .special(_, _, let l, _): return l
+        case .media(_, let fn, _, _): return fn
+        case .layerToggle(let l): return l
+        case .arrowCluster: return ""
+        }
+    }
+
+    private func resolvedFlick(translation: CGSize) -> String? {
+        let dist = hypot(translation.width, translation.height)
+        guard dist >= 18 else { return nil }
+
+        // Spacebar 4-way arrow glide
+        if case .space = spec.role {
+            let fn = state.modifiers.isActive(.function)
+            if abs(translation.width) > abs(translation.height) {
+                return translation.width < 0 ? (fn ? "↖" : "←") : (fn ? "↘" : "→")
+            } else {
+                return translation.height < 0 ? (fn ? "⇞" : "↑") : (fn ? "⇟" : "↓")
+            }
+        }
+
+        // Row 1 dual-legend flick down types bottom shifted symbol directly!
+        if case .dual(_, let shifted, _) = spec.role, translation.height > 18, abs(translation.width) < 22 {
+            return shifted
+        }
+
+        guard !spec.flicks.isEmpty else { return nil }
+        let dir: FlickDirection
+        if translation.width < 0 && translation.height < 0 { dir = .nw }
+        else if translation.width >= 0 && translation.height < 0 { dir = .ne }
+        else if translation.width < 0 && translation.height >= 0 { dir = .sw }
+        else { dir = .se }
+        return spec.flicks[dir]
+    }
+
+    private func handleRelease(flick: String?, translation: CGSize) {
+        if let flick {
+            // Special flicks
+            switch flick {
+            case "123", "#+=":
+                state.toggleLayer()
+                return
+            case "fn":
+                state.modifiers.tap(.function)
+                MeniscusHaptics.shared.modifierToggle()
+                return
+            case "⌄":
+                onOutput(.dismissKeyboard)
+                return
+            case "⎋":
+                state.emitKey(key: "Escape", code: "Escape", mode: mode, handler: onOutput)
+                return
+            case "←": state.emitKey(key: "ArrowLeft", code: "ArrowLeft", mode: mode, handler: onOutput); return
+            case "→": state.emitKey(key: "ArrowRight", code: "ArrowRight", mode: mode, handler: onOutput); return
+            case "↑": state.emitKey(key: "ArrowUp", code: "ArrowUp", mode: mode, handler: onOutput); return
+            case "↓": state.emitKey(key: "ArrowDown", code: "ArrowDown", mode: mode, handler: onOutput); return
+            case "↖": state.emitKey(key: "Home", code: "Home", mode: mode, handler: onOutput); return
+            case "↘": state.emitKey(key: "End", code: "End", mode: mode, handler: onOutput); return
+            case "⇞": state.emitKey(key: "PageUp", code: "PageUp", mode: mode, handler: onOutput); return
+            case "⇟": state.emitKey(key: "PageDown", code: "PageDown", mode: mode, handler: onOutput); return
+            default:
+                state.emitKey(key: flick, code: "KeyFlick", mode: mode, handler: onOutput)
+                return
+            }
+        }
+
+        switch spec.role {
+        case .alpha(let lower, let upper, let code):
+            let out = state.modifiers.isShifted ? upper : lower
+            state.emitKey(key: out, code: code, mode: mode, handler: onOutput)
+
+        case .dual(let primary, let shifted, let code):
+            let out = state.modifiers.isShifted ? shifted : primary
+            state.emitKey(key: out, code: code, mode: mode, handler: onOutput)
+
+        case .modifier(let kind, _):
+            MeniscusHaptics.shared.modifierToggle()
+            state.modifiers.tap(kind)
+
+        case .space:
+            state.emitKey(key: " ", code: "Space", mode: mode, handler: onOutput)
+
+        case .special(let key, let code, _, _):
+            state.emitKey(key: key, code: code, mode: mode, handler: onOutput)
+
+        case .media(_, _, let mediaAction, let fnKey):
+            if state.modifiers.isActive(.function) {
+                state.emitKey(key: fnKey, code: fnKey, mode: mode, handler: onOutput)
+            } else {
+                onOutput(.desktopMedia(action: mediaAction))
+            }
+
+        case .layerToggle:
+            state.toggleLayer()
+
+        case .arrowCluster:
+            break
+        }
+    }
+}
+
+// MARK: - Clamshell Row 5 Half-Height Inverted-T Arrow Cluster (Section 3.3)
+
+private struct InvertedTArrowCluster: View {
+    let width: CGFloat
+    let height: CGFloat
+    let gap: CGFloat
+    let mode: KeyDeckMode
+    @ObservedObject var state: KeyDeckState
+    let onOutput: (KeyDeckOutputEvent) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let colW = max(16, (width - gap * 2) / 3)
+        let halfH = max(14, (height - 2.5) / 2)
+        HStack(alignment: .bottom, spacing: gap) {
+            arrowCap("←", key: "ArrowLeft", code: "ArrowLeft", w: colW, h: halfH)
+            VStack(spacing: 2.5) {
+                arrowCap("↑", key: "ArrowUp", code: "ArrowUp", w: colW, h: halfH)
+                arrowCap("↓", key: "ArrowDown", code: "ArrowDown", w: colW, h: halfH)
+            }
+            arrowCap("→", key: "ArrowRight", code: "ArrowRight", w: colW, h: halfH)
+        }
+        .frame(width: width, height: height, alignment: .bottom)
+    }
+
+    private func arrowCap(_ glyph: String, key: String, code: String, w: CGFloat, h: CGFloat) -> some View {
+        ArrowMiniKey(glyph: glyph, width: w, height: h) {
+            MeniscusHaptics.shared.keyTap()
+            state.emitKey(key: key, code: code, mode: mode, handler: onOutput)
+        }
+    }
+}
+
+private struct ArrowMiniKey: View {
+    let glyph: String
+    let width: CGFloat
+    let height: CGFloat
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var pressed = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+        Text(glyph)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(pressed ? Color.white : MeniscusPalette.keyLegendPrimary(scheme))
+            .frame(width: width, height: height)
+            .background(
+                shape.fill(pressed ? MeniscusPalette.keyPressedGlow(scheme) : MeniscusPalette.keyModFill(scheme))
+            )
+            .overlay(shape.strokeBorder(MeniscusPalette.keyRim(scheme), lineWidth: 0.65))
+            .shadow(color: pressed ? Tone.keyPressedGlow.opacity(0.65) : .clear, radius: 10)
+            .scaleEffect(pressed ? 0.95 : 1)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !pressed { pressed = true } }
+                    .onEnded { _ in
+                        pressed = false
+                        action()
+                    }
+            )
+    }
+}
+
+// MARK: - Dictation History Sheet
+
+public struct DictationHistorySheet: View {
+    @ObservedObject public var speech: KeyDeckSpeechEngine
+    public var onSelect: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    public init(speech: KeyDeckSpeechEngine, onSelect: @escaping (String) -> Void) {
+        self.speech = speech
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        NavigationStack {
+            List {
+                if speech.history.isEmpty {
+                    ContentUnavailableView("No Dictation History", systemImage: "mic.slash", description: Text("Your recent on-device dictations appear here so you can re-type any phrase onto your Mac."))
+                } else {
+                    ForEach(speech.history) { entry in
+                        Button {
+                            onSelect(entry.text)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.text)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.primary)
+                                HStack {
+                                    Text(entry.language)
+                                    Text("·")
+                                    Text(entry.at, style: .relative)
+                                    Spacer()
+                                    Label("Type on Mac", systemImage: "arrow.up.right.square")
+                                        .foregroundStyle(Tone.working)
+                                }
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Dictation History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

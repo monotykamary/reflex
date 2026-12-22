@@ -10,11 +10,16 @@ import SwiftUI
 ///   fenced code blocks, GFM pipe tables, multi-line blockquotes, horizontal rules,
 ///   inline code, bold/italic/strikethrough, markdown links (`https://`, `file://`),
 ///   and bare URLs without mangling `snake_case` identifiers.
-enum FeedMdBlock: Equatable {
-    struct ListItem: Equatable {
-        let marker: String
-        let indent: Int
-        let text: String
+public enum FeedMdBlock: Equatable {
+    public struct ListItem: Equatable {
+        public let marker: String
+        public let indent: Int
+        public let text: String
+        public init(marker: String, indent: Int, text: String) {
+            self.marker = marker
+            self.indent = indent
+            self.text = text
+        }
     }
 
     case heading(String)
@@ -26,13 +31,13 @@ enum FeedMdBlock: Equatable {
     case rule
 }
 
-enum FeedMarkdown {
-    static let bodyFontSize: CGFloat = 13
+public enum FeedMarkdown {
+    public static let bodyFontSize: CGFloat = 13
 
     private static let dividerChars = CharacterSet(charactersIn: "─━═—-_│┃╭╮╰╯┌┐└┘├┤┬┴┼ \t")
 
     /// True if a line is decorative TUI box-drawing / compaction banner noise.
-    static func isNoiseDivider(_ text: String) -> Bool {
+    public static func isNoiseDivider(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
         if t.unicodeScalars.allSatisfy({ dividerChars.contains($0) }) { return true }
@@ -50,7 +55,7 @@ enum FeedMarkdown {
 
     // A CLI post can put the entire report in the title. Keep its first
     // line as the heading and give the rest normal Markdown and preview controls.
-    static func reelCopy(title: String, body: String, source: String) -> (title: String, body: String) {
+    public static func reelCopy(title: String, body: String, source: String) -> (title: String, body: String) {
         let display = displayTitle(title, body: body, source: source)
         if body.isEmpty, let lineBreak = display.firstIndex(where: { $0.isNewline }) {
             let rest = display[lineBreak...].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +66,7 @@ enum FeedMarkdown {
 
     // Passive posts derive their title from the body. Prefer the original rich
     // text (including links) when the first visible line already says it.
-    static func displayTitle(_ rawTitle: String, body: String, source: String) -> String {
+    public static func displayTitle(_ rawTitle: String, body: String, source: String) -> String {
         let title = cleanTitle(rawTitle, body: body)
         guard source == "passive", !title.isEmpty, let first = parseBlocks(body).first else { return title }
         let opening: String
@@ -111,7 +116,7 @@ enum FeedMarkdown {
 
     // MARK: Block Parser
 
-    static func parseBlocks(_ raw: String) -> [FeedMdBlock] {
+    public static func parseBlocks(_ raw: String) -> [FeedMdBlock] {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var blocks: [FeedMdBlock] = []
@@ -387,7 +392,7 @@ enum FeedMarkdown {
 
     // MARK: Compact Preview (for four-line collapsed media captions)
 
-    static func compactPreview(_ raw: String, title: String, fontSize: CGFloat = bodyFontSize, onDark: Bool = false) -> AttributedString {
+    public static func compactPreview(_ raw: String, title: String, fontSize: CGFloat = bodyFontSize, onDark: Bool = false) -> AttributedString {
         let blocks = parseBlocks(raw)
         var out = AttributedString()
         var lineCount = 0
@@ -476,7 +481,7 @@ enum FeedMarkdown {
         }
     }
 
-    static func inline(
+    public static func inline(
         _ text: String,
         fontSize: CGFloat = bodyFontSize,
         baseBold: Bool = false,
@@ -794,18 +799,24 @@ enum FeedMarkdown {
 // MARK: - Block-Level SwiftUI Markdown View
 
 // Playback ticks and reply edits should not reformat an unchanged caption.
-struct FeedCaption: View, Equatable {
-    nonisolated static let limit = 4
+public struct FeedCaption: View, Equatable {
+    public nonisolated static let limit = 4
 
-    nonisolated static func overflows(_ layouts: Text.LayoutKey.Value) -> Bool {
+    public nonisolated static func overflows(_ layouts: Text.LayoutKey.Value) -> Bool {
         layouts.contains { $0.layout.count > limit }
     }
 
-    let title: String
-    let text: String
-    let onDark: Bool
+    public let title: String
+    public let text: String
+    public let onDark: Bool
 
-    var body: some View {
+    public init(title: String, text: String, onDark: Bool = false) {
+        self.title = title
+        self.text = text
+        self.onDark = onDark
+    }
+
+    public var body: some View {
         let caption = Text(FeedMarkdown.compactPreview(text, title: title, onDark: onDark))
             .font(.system(size: FeedMarkdown.bodyFontSize, weight: .regular))
             .lineSpacing(2)
@@ -819,7 +830,7 @@ struct FeedCaption: View, Equatable {
     }
 }
 
-struct FeedMarkdownView: View, Equatable {
+public struct FeedMarkdownView: View, Equatable {
     // Layout probes and remounted pages can ask for the same blocks repeatedly.
     // Cache only the syntax tree so theme, font and selection remain live.
     private final class Parsed {
@@ -841,11 +852,17 @@ struct FeedMarkdownView: View, Equatable {
         return parsed.blocks
     }
 
-    let text: String
-    var fontSize: CGFloat = FeedMarkdown.bodyFontSize
-    var onDark: Bool = false
+    public let text: String
+    public var fontSize: CGFloat
+    public var onDark: Bool
 
-    var body: some View {
+    public init(text: String, fontSize: CGFloat = FeedMarkdown.bodyFontSize, onDark: Bool = false) {
+        self.text = text
+        self.fontSize = fontSize
+        self.onDark = onDark
+    }
+
+    public var body: some View {
         let blocks = Self.blocks(for: text)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in

@@ -1,71 +1,8 @@
 import AppKit
 import SwiftUI
 
-// Terminal themes. Any theme in Ghostty's format works (`palette = N=#rrggbb`,
-// `background`, `foreground`, `cursor-color`, `selection-background`): Reflex
-// lists every theme Ghostty ships when Ghostty is installed, plus a built-in
-// Tokyo Night family so it works without it. Tokyo Night is the default.
-
-struct TermTheme: Equatable {
-    var name: String
-    var background: String
-    var foreground: String
-    var cursor: String
-    var selection: String
-    var palette: [String]
-
-    static func parse(name: String, text: String) -> TermTheme? {
-        var t = TermTheme(name: name, background: "#1a1b26", foreground: "#c0caf5", cursor: "", selection: "#33467c",
-                          palette: TermTheme.tokyoNight.palette)
-        var seen = false
-        for raw in text.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { continue }
-            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
-            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-            switch key {
-            case "background": t.background = hex(value); seen = true
-            case "foreground": t.foreground = hex(value)
-            case "cursor-color": t.cursor = hex(value)
-            case "selection-background": t.selection = hex(value)
-            case "palette":
-                let parts = value.split(separator: "=", maxSplits: 1)
-                if parts.count == 2, let i = Int(parts[0].trimmingCharacters(in: .whitespaces)), (0..<16).contains(i) {
-                    t.palette[i] = hex(String(parts[1]))
-                }
-            default: break
-            }
-        }
-        if t.cursor.isEmpty { t.cursor = t.foreground }
-        return seen ? t : nil
-    }
-
-    private static func hex(_ v: String) -> String {
-        let s = v.trimmingCharacters(in: .whitespaces)
-        return s.hasPrefix("#") ? s : "#" + s
-    }
-
-    var isDark: Bool { NSColor(hex: background).luminance < 0.5 }
-
-    static let tokyoNight = TermTheme(
-        name: "TokyoNight", background: "#1a1b26", foreground: "#c0caf5", cursor: "#c0caf5", selection: "#33467c",
-        palette: ["#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
-                  "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"])
-    static let tokyoNightStorm = TermTheme(
-        name: "TokyoNight Storm", background: "#24283b", foreground: "#c0caf5", cursor: "#c0caf5", selection: "#364a82",
-        palette: ["#1d202f", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
-                  "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"])
-    static let tokyoNightMoon = TermTheme(
-        name: "TokyoNight Moon", background: "#222436", foreground: "#c8d3f5", cursor: "#c8d3f5", selection: "#2d3f76",
-        palette: ["#1b1d2b", "#ff757f", "#c3e88d", "#ffc777", "#82aaff", "#c099ff", "#86e1fc", "#828bb8",
-                  "#444a73", "#ff757f", "#c3e88d", "#ffc777", "#82aaff", "#c099ff", "#86e1fc", "#c8d3f5"])
-    static let tokyoNightDay = TermTheme(
-        name: "TokyoNight Day", background: "#e1e2e7", foreground: "#3760bf", cursor: "#3760bf", selection: "#99a7df",
-        palette: ["#e9e9ed", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#6172b0",
-                  "#a1a6c5", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#3760bf"])
-
-    static let builtIn = [tokyoNight, tokyoNightStorm, tokyoNightMoon, tokyoNightDay]
-}
+// macOS terminal theme manager (Ghostty theme discovery & NSFont lookup).
+// Cross-platform `TermTheme` lives in ReflexShared/TermTheme.swift.
 
 @MainActor
 final class Themes: ObservableObject {
@@ -301,8 +238,4 @@ extension NSColor {
         guard let c = usingColorSpace(.sRGB) else { return 0 }
         return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
     }
-}
-
-extension Color {
-    init(hex: String) { self.init(nsColor: NSColor(hex: hex)) }
 }

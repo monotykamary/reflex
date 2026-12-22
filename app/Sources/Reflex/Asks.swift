@@ -1,53 +1,6 @@
 import Foundation
 
-extension StateInfo {
-    // An async question needs attention even while its turn keeps running.
-    // Only project this onto the UI. Session management needs the real status.
-    var railAgents: [AgentInfo] {
-        let waiting = Set(inbox.filter(\.isActionableAsk).map(\.pane))
-        guard !waiting.isEmpty else { return agents }
-        return agents.map { agent in
-            guard waiting.contains(agent.pane) else { return agent }
-            var row = agent
-            row.status = "blocked"
-            return row
-        }
-    }
-}
-
-extension ItemInfo {
-    var isActionableAsk: Bool { kind == "ask" }
-    var isLivePrompt: Bool { isActionableAsk || !options.isEmpty }
-
-    var isQueuedCodexQuestion: Bool {
-        isActionableAsk && options.count == 1 && options.first?.action.key == "shift-left"
-    }
-
-    var isCodexFolderAccess: Bool {
-        isActionableAsk && body.hasPrefix("Trust this folder?\n/") &&
-            options.map(\.label) == ["Trust and continue", "Back to Agent Command Center"]
-    }
-
-    var isArrowFolderAccess: Bool {
-        isActionableAsk && options.count == 2 &&
-            Set(options.map(\.label)) == ["No, exit", "Yes, I trust this folder"] &&
-            (body.lowercased().hasSuffix("esc to cancel") || body.hasPrefix("Do you trust the contents of this project?\n"))
-    }
-
-    // Focusing a terminal acknowledges passive notices, never a pending choice.
-    func clearsOnFocus(of focusedPane: String) -> Bool {
-        !focusedPane.isEmpty && pane == focusedPane && kind != "route" && !isActionableAsk
-    }
-
-    // Redraws and edits can generate new item IDs for the same prompt.
-    func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
-        guard isActionableAsk else { return false }
-        // These prompts can already be visible when Reflex starts.
-        let immediate = seen == nil || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
-        guard let seen else { return immediate }
-        return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
-    }
-}
+// StateInfo.railAgents and ItemInfo prompt helpers live in ReflexShared/Models.swift.
 
 // What a blocked agent is asking, for the question card. Claude writes the
 // call it is waiting on (AskUserQuestion, or a tool that needs your OK) to its

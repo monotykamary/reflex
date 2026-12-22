@@ -61,5 +61,5 @@ print("PASS herdr-move agy resume")
 """)
 PY
 
-swiftc -swift-version 5 "$root/app/Sources/Reflex/HarnessCapabilities.generated.swift" "$work/main.swift" -o "$work/test"
+swiftc -swift-version 5 "$root/app/Sources/ReflexShared/HarnessCapabilities.generated.swift" "$work/main.swift" -o "$work/test"
 "$work/test"

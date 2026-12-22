@@ -33,11 +33,7 @@ struct MoveButton: View {
     /// What changed, short enough for a menu line (a menu is as wide as its
     /// longest): each file's name once, the first few, then how many more.
     static func brief(_ changed: [String], shown: Int = 3) -> String {
-        var seen = Set<String>()
-        let names = changed.map { ($0 as NSString).lastPathComponent }.filter { seen.insert($0).inserted }
-        let head = names.prefix(shown).joined(separator: ", ")
-        let rest = changed.count - names.prefix(shown).reduce(0) { n, name in n + changed.filter { ($0 as NSString).lastPathComponent == name }.count }
-        return rest > 0 ? "\(head) and \(rest) more" : head
+        MoveSummary.brief(changed, shown: shown)
     }
 
     @ViewBuilder private func items(_ a: AgentInfo) -> some View {
