@@ -433,9 +433,11 @@
     };
 
     /* True Circular-Arc Concentric Rounded-Rectangle Slab Geometry (0.00px match to GLSL sdRoundedBox4!)
-       radii = [TL, TR, BR, BL] outer XY corner radii; centered at (0,0,0) with total Z depth = thickness. */
-    function makeRoundedSlabGeo(THREE, w, h, thickness, radii, bevel) {
+       radii = [TL, TR, BR, BL] outer XY corner radii; centered at (0,0,0) with total Z depth = thickness.
+       Optional holes = [{ x, y, r }] mill true physical circular cavities right through the slab! */
+    function makeRoundedSlabGeo(THREE, w, h, thickness, radii, bevel, holes, bevelSegs) {
       const bev = typeof bevel === 'number' ? bevel : 1.5;
+      const bSegs = typeof bevelSegs === 'number' ? bevelSegs : 5;
       const bw = w - bev * 2;
       const bh = h - bev * 2;
       const hw = bw / 2;
@@ -458,17 +460,72 @@
       shape.lineTo(-hw, -hh + bl);
       shape.absarc(-hw + bl, -hh + bl, bl, Math.PI, Math.PI * 1.5, false);
 
+      if (holes && holes.length) {
+        for (let hi = 0; hi < holes.length; hi++) {
+          const hSpec = holes[hi];
+          const hole = new THREE.Shape();
+          // Expand hole radius by bev so ExtrudeGeometry's inward bevel clears exact hSpec.r!
+          hole.absarc(hSpec.x, hSpec.y, hSpec.r + bev, 0, Math.PI * 2, true);
+          shape.holes.push(hole);
+        }
+      }
+
       const coreDepth = Math.max(0.3, thickness - bev * 2);
       const geo = new THREE.ExtrudeGeometry(shape, {
         depth: coreDepth,
         bevelEnabled: bev > 0,
         bevelThickness: bev,
         bevelSize: bev,
-        bevelSegments: 5,
-        curveSegments: 32
+        bevelSegments: bSegs,
+        curveSegments: holes && holes.length ? 16 : 28
       });
       geo.translate(0, 0, -coreDepth / 2);
       geo.computeVertexNormals();
+      return geo;
+    }
+
+    /* Seamless 360° Revolved 3D Lathe Profile Geometry around local +Z axis.
+       profilePts = [[radius_0, z_0], [radius_1, z_1], ...]
+       Normal rule: as j increases, (-dz, +dr) points outward (inner bore UP -> lip OUT -> outer wall DOWN;
+       convex dome apex -> rim). Seam normals are averaged across theta=0/2PI for 0.00 seam artifacts! */
+    function makeLatheProfileGeo(THREE, profilePts, radialSegs) {
+      const segs = radialSegs || 48;
+      const rows = profilePts.length - 1;
+      const geo = new THREE.CylinderGeometry(1, 1, 1, segs, rows, true);
+      const pos = geo.attributes.position;
+      const stride = segs + 1;
+      for (let j = 0; j <= rows; j++) {
+        const rad = profilePts[j][0];
+        const zVal = profilePts[j][1];
+        for (let i = 0; i <= segs; i++) {
+          const idx = j * stride + i;
+          const theta = (i / segs) * Math.PI * 2;
+          pos.setXYZ(idx, Math.cos(theta) * rad, Math.sin(theta) * rad, zVal);
+        }
+      }
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+      // Stitch UV seam normals smoothly & enforce pure (0,0,1) normal at spherical apexes
+      const nrm = geo.attributes.normal;
+      for (let j = 0; j <= rows; j++) {
+        const rad = profilePts[j][0];
+        if (rad < 0.025) {
+          for (let i = 0; i <= segs; i++) {
+            nrm.setXYZ(j * stride + i, 0, 0, 1);
+          }
+          continue;
+        }
+        const i0 = j * stride;
+        const iN = j * stride + segs;
+        let nx = nrm.getX(i0) + nrm.getX(iN);
+        let ny = nrm.getY(i0) + nrm.getY(iN);
+        let nz = nrm.getZ(i0) + nrm.getZ(iN);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+        nrm.setXYZ(i0, nx, ny, nz);
+        nrm.setXYZ(iN, nx, ny, nz);
+      }
+      nrm.needsUpdate = true;
       return geo;
     }
 
@@ -498,21 +555,24 @@
 
       // 1. Overhead long Apple studio strip softbox (front-top sweep across rails & lenses)
       addSoftbox(42, 9, [4.6, 4.9, 5.4], [2, 24, 14], [0, 0, 0]);
-      // 2. Crisp rear-top overhead strip softbox (catches Dual-Camera pill & Pro plateau when orbited!)
-      addSoftbox(40, 8, [4.2, 4.5, 5.1], [-2, 22, -16], [0, 0, 0]);
+      // 2. Crisp rear-top overhead strip softbox (sculpts Dual-Camera pill & Pro plateau shoulders!)
+      addSoftbox(44, 7.5, [4.8, 5.1, 5.7], [-4, 23, -15], [0, 0, 0]);
       // 3. Tall left cool-silver rim softbox (gleaming vertical mirror highlight on hinge & titanium rail)
       addSoftbox(7, 34, [3.5, 4.1, 5.2], [-28, 4, 8], [0, 0, 0]);
       // 4. Tall right warm-neutral edge softbox (contrasting studio reflection band on right rail)
       addSoftbox(8, 32, [3.3, 3.4, 3.8], [28, 2, -6], [0, 0, 0]);
-      // 5. Rear-left grazing softbox (defines matte Night Sky rear glass gradient & camera rings)
-      addSoftbox(18, 20, [2.2, 2.5, 3.1], [16, 6, -26], [0, 0, 0]);
-      // 6. Front-right subtle fill softbox (gentle specular sheen on front glass & buttons)
+      // 5. Rear-left studio key softbox (rolls smooth satin light across Night Sky matte rear glass!)
+      addSoftbox(20, 22, [2.4, 2.75, 3.35], [-18, 10, -26], [0, 0, 0]);
+      // 6. Rear-right subtle cool grazing rim strip (catches lens chamfers & Pro Ceramic Shield seam)
+      addSoftbox(8, 26, [2.1, 2.5, 3.3], [22, -4, -22], [0, 0, 0]);
+      // 7. Front-right subtle fill softbox (gentle specular sheen on front glass & buttons)
       addSoftbox(16, 18, [1.5, 1.7, 2.1], [20, -4, 24], [0, 0, 0]);
-      // 7. Soft studio floor bounce (lifts underside USB-C port & bottom chamfer cleanly)
-      addSoftbox(34, 34, [0.45, 0.56, 0.78], [0, -24, 0], [0, 0, 0]);
-      // 8. Dark negative-fill contrast flags (creates crisp dark bands between mirror reflections!)
+      // 8. Soft studio floor bounce (lifts underside USB-C port & bottom chamfer cleanly)
+      addSoftbox(34, 34, [0.42, 0.52, 0.72], [0, -24, 0], [0, 0, 0]);
+      // 9. Dark negative-fill contrast flags (creates crisp dark bands between mirror reflections!)
       addSoftbox(10, 32, [0.015, 0.02, 0.035], [-16, 0, 22], [0, 0, 0]);
       addSoftbox(10, 32, [0.015, 0.02, 0.035], [16, 0, 22], [0, 0, 0]);
+      addSoftbox(14, 32, [0.01, 0.014, 0.025], [8, -6, -28], [0, 0, 0]);
 
       const pmrem = new THREE.PMREMGenerator(webgl);
       const rt = pmrem.fromScene(envScene, 0.032);
@@ -839,26 +899,32 @@
           '  // Subtle hairline inner OLED boundary reflection\n' +
           '  float oledSeam = exp(-pow(dInner / 0.7, 2.0));\n' +
           '  glassCol += vec3(0.10, 0.13, 0.20) * oledSeam * 0.35;\n' +
-          '  // 1:1 Vertical Pill Selfie Camera Cutout in upper-right corner (matches duo-highlights-cam.jpg!)\n' +
+          '  // 1:1 Vertical Pill Selfie Camera Cutout in upper-right corner (recessed dark glossy optics!)\n' +
           '  vec2 camCenter = vec2(uInnerHalf.x - 32.0, uInnerHalf.y - 40.0);\n' +
           '  vec2 cp = p - camCenter;\n' +
-          '  float dPill = sdRoundedBox4(cp, vec2(9.5, 18.5), vec2(9.5), vec2(9.5));\n' +
+          '  float dPill = sdRoundedBox4(cp, vec2(9.2, 18.2), vec2(9.2), vec2(9.2));\n' +
           '  float pillMask = 1.0 - smoothstep(-0.6, 0.6, dPill);\n' +
-          '  float pillRim = exp(-pow((dPill - 0.4) / 0.85, 2.0));\n' +
-          '  // Upper sapphire optical selfie camera lens inside vertical pill\n' +
-          '  float dLens = length(cp - vec2(0.0, 7.2)) - 5.2;\n' +
-          '  float lensRing = exp(-pow((dLens + 0.4) / 0.75, 2.0));\n' +
-          '  float lensIris = 1.0 - smoothstep(-0.5, 0.5, dLens + 1.4);\n' +
-          '  float lensGlint = exp(-pow(length(cp - vec2(-1.6, 8.8)) / 1.5, 2.0));\n' +
-          '  // Lower optical sensor + tiny emerald indicator glint inside vertical pill\n' +
-          '  float dSens = length(cp - vec2(0.0, -7.8)) - 2.6;\n' +
-          '  float sensDot = 1.0 - smoothstep(-0.4, 0.5, dSens);\n' +
-          '  vec3 pillCol = vec3(0.001, 0.001, 0.003);\n' +
-          '  pillCol += vec3(0.14, 0.22, 0.42) * lensIris * 0.65;\n' +
-          '  pillCol += vec3(0.32, 0.42, 0.62) * lensRing * 0.55;\n' +
-          '  pillCol += vec3(0.75, 0.86, 1.0) * lensGlint * 0.68;\n' +
-          '  pillCol += vec3(0.10, 0.52, 0.28) * sensDot * 0.55;\n' +
-          '  glassCol = mix(glassCol, pillCol, pillMask) + vec3(0.18, 0.22, 0.30) * pillRim * 0.45;\n' +
+          '  float pillRecess = smoothstep(-2.4, 0.0, dPill) * pillMask;\n' +
+          '  float pillRim = exp(-pow((dPill - 0.35) / 0.75, 2.0));\n' +
+          '  // Deep recessed sapphire selfie camera lens (subtle AR sheen + crisp dark pupil)\n' +
+          '  vec2 lp = cp - vec2(0.0, 6.8);\n' +
+          '  float dLens = length(lp) - 5.1;\n' +
+          '  float lensRing = exp(-pow((dLens + 0.35) / 0.65, 2.0));\n' +
+          '  float lensGlassMask = 1.0 - smoothstep(-0.4, 0.4, dLens + 0.8);\n' +
+          '  float lensPupil = 1.0 - smoothstep(-0.4, 0.5, length(lp) - 2.1);\n' +
+          '  float lensAr = lensGlassMask * (1.0 - lensPupil) * smoothstep(-3.0, 4.0, lp.y - lp.x * 0.5);\n' +
+          '  float lensGlint = exp(-pow(length(lp - vec2(-1.7, 1.8)) / 1.15, 2.0));\n' +
+          '  // Lower recessed IR/proximity dark glass optical dot (subdued dark sapphire-obsidian)\n' +
+          '  vec2 sp = cp - vec2(0.0, -7.6);\n' +
+          '  float dSens = length(sp) - 2.7;\n' +
+          '  float sensDot = 1.0 - smoothstep(-0.4, 0.45, dSens);\n' +
+          '  float sensGlint = exp(-pow(length(sp - vec2(-0.8, 0.9)) / 0.85, 2.0));\n' +
+          '  vec3 pillCol = vec3(0.001, 0.002, 0.004) + vec3(0.02, 0.03, 0.05) * pillRecess;\n' +
+          '  pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.72;\n' +
+          '  pillCol += vec3(0.16, 0.22, 0.34) * lensRing * 0.52;\n' +
+          '  pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.52;\n' +
+          '  pillCol += vec3(0.04, 0.14, 0.16) * sensDot * 0.65 + vec3(0.32, 0.48, 0.54) * sensGlint * 0.32;\n' +
+          '  glassCol = mix(glassCol, pillCol, pillMask) + vec3(0.10, 0.14, 0.22) * pillRim * 0.38;\n' +
           '  // Mirror-polished Grade-5 Titanium outer rim matching chassis frame\n' +
           '  float rimBand = smoothstep(-uRimT - 0.45, -uRimT + 0.45, dOuter);\n' +
           '  float eps = 0.25;\n' +
@@ -904,28 +970,33 @@
       const g = c.getContext('2d');
       g.clearRect(0, 0, 512, 512);
 
-      // Sleek larger dark glossy obsidian-navy emblem contrasting subtly on Night Sky matte glass (matches duo-design-end.jpg!)
+      // Subtle glossy obsidian-navy tone-on-tone emblem matching duo-design-end.jpg & pro-contrast.jpg!
       g.save();
       g.translate(256, 256);
-      const grad = g.createLinearGradient(-84, -96, 84, 96);
-      grad.addColorStop(0, 'rgba(14, 22, 36, 0.72)');
-      grad.addColorStop(0.38, 'rgba(5, 10, 19, 0.82)');
-      grad.addColorStop(0.72, 'rgba(18, 29, 46, 0.56)');
-      grad.addColorStop(1, 'rgba(6, 11, 21, 0.78)');
+      const grad = g.createLinearGradient(-76, -88, 76, 88);
+      grad.addColorStop(0, 'rgba(9, 15, 27, 0.54)');
+      grad.addColorStop(0.40, 'rgba(3, 7, 15, 0.72)');
+      grad.addColorStop(0.75, 'rgba(13, 22, 37, 0.44)');
+      grad.addColorStop(1, 'rgba(5, 9, 18, 0.68)');
 
       g.fillStyle = grad;
       g.beginPath();
-      g.arc(0, 0, 82, 0, Math.PI * 2);
+      g.arc(0, 0, 78, 0, Math.PI * 2);
       g.fill();
 
-      // Razor-subtle interior Reflex spark cut (matches glossy dark tone-on-tone contrast)
-      g.fillStyle = 'rgba(26, 39, 60, 0.68)';
+      // Subtle tone-on-tone glossy obsidian emblem (no pale rim!) matching duo-design-end.jpg
+      g.strokeStyle = 'rgba(20, 32, 52, 0.14)';
+      g.lineWidth = 1.5;
+      g.stroke();
+
+      // Tone-on-tone interior Reflex spark cut
+      g.fillStyle = 'rgba(21, 34, 54, 0.44)';
       g.beginPath();
-      g.moveTo(0, -44);
-      g.quadraticCurveTo(9, -9, 44, 0);
-      g.quadraticCurveTo(9, 9, 0, 44);
-      g.quadraticCurveTo(-9, 9, -44, 0);
-      g.quadraticCurveTo(-9, -9, 0, -44);
+      g.moveTo(0, -40);
+      g.quadraticCurveTo(8, -8, 40, 0);
+      g.quadraticCurveTo(8, 8, 0, 40);
+      g.quadraticCurveTo(-8, 8, -40, 0);
+      g.quadraticCurveTo(-8, -8, 0, -40);
       g.closePath();
       g.fill();
       g.restore();
@@ -933,6 +1004,470 @@
       const tex = new THREE.CanvasTexture(c);
       tex.needsUpdate = true;
       return tex;
+    }
+
+    /* Procedural Micro-Sandblasted Frosted Ceramic Shield 2 Backplate Maps (Bump + Roughness)
+       Gives Night Sky matte glass authentic Apple satin-mineral tactile depth instead of flat color! */
+    function createFrostedGlassMaps(THREE) {
+      const sz = 256;
+      const bc = document.createElement('canvas');
+      bc.width = sz; bc.height = sz;
+      const bg = bc.getContext('2d');
+      const bImg = bg.createImageData(sz, sz);
+
+      const rc = document.createElement('canvas');
+      rc.width = sz; rc.height = sz;
+      const rg = rc.getContext('2d');
+      const rImg = rg.createImageData(sz, sz);
+
+      // Deterministic PRNG for clean repeatable micro-mineral frosted grain
+      let seed = 133742;
+      const rand = function () {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x++) {
+          const idx = (y * sz + x) * 4;
+          // Ultra-fine sandblasted quartz speckle + gentle broad satin wave
+          const wave = Math.sin((x / sz) * Math.PI * 2) * Math.cos((y / sz) * Math.PI * 2) * 8;
+          const fine = (rand() - 0.5) * 34;
+          const bVal = Math.max(0, Math.min(255, Math.round(128 + fine + wave)));
+          bImg.data[idx] = bVal;
+          bImg.data[idx + 1] = bVal;
+          bImg.data[idx + 2] = bVal;
+          bImg.data[idx + 3] = 255;
+
+          // Roughness map centered near mid-satin matte (~0.45..0.58)
+          const rVal = Math.max(96, Math.min(182, Math.round(134 + fine * 0.45 + wave * 0.5)));
+          rImg.data[idx] = rVal;
+          rImg.data[idx + 1] = rVal;
+          rImg.data[idx + 2] = rVal;
+          rImg.data[idx + 3] = 255;
+        }
+      }
+      bg.putImageData(bImg, 0, 0);
+      rg.putImageData(rImg, 0, 0);
+
+      const bumpTex = new THREE.CanvasTexture(bc);
+      bumpTex.wrapS = 1000; // RepeatWrapping
+      bumpTex.wrapT = 1000;
+      bumpTex.repeat.set(0.011, 0.011);
+      bumpTex.needsUpdate = true;
+
+      const roughTex = new THREE.CanvasTexture(rc);
+      roughTex.wrapS = 1000;
+      roughTex.wrapT = 1000;
+      roughTex.repeat.set(0.011, 0.011);
+      roughTex.needsUpdate = true;
+
+      return { bumpMap: bumpTex, roughnessMap: roughTex };
+    }
+
+    /* Soft Procedural Rounded-Rect Ambient Occlusion Contact Shadow beneath Camera Plateau Skirt */
+    function createPlateauAoTexture(THREE, pw, ph, pr, padPx) {
+      const pad = padPx || 26;
+      const totalW = pw + pad * 2;
+      const totalH = ph + pad * 2;
+      const cw = 512;
+      const ch = Math.max(128, Math.round((totalH / totalW) * 512));
+      const sx = cw / totalW;
+      const sy = ch / totalH;
+
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, cw, ch);
+
+      const traceRoundRect = function (x, y, w, h, rad) {
+        const rr = Math.min(rad, w / 2, h / 2);
+        g.beginPath();
+        g.moveTo(x + rr, y);
+        g.lineTo(x + w - rr, y);
+        g.arcTo(x + w, y, x + w, y + rr, rr);
+        g.lineTo(x + w, y + h - rr);
+        g.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+        g.lineTo(x + rr, y + h);
+        g.arcTo(x, y + h, x, y + h - rr, rr);
+        g.lineTo(x, y + rr);
+        g.arcTo(x, y, x + rr, y, rr);
+        g.closePath();
+      };
+
+      // Multi-pass layered soft contact AO + subtle directional downward drop shadow
+      const passes = [
+        { expand: 16, dy: 4.5, alpha: 0.09 },
+        { expand: 11, dy: 3.2, alpha: 0.14 },
+        { expand: 7.5, dy: 2.0, alpha: 0.22 },
+        { expand: 4.5, dy: 1.2, alpha: 0.30 },
+        { expand: 2.0, dy: 0.6, alpha: 0.42 },
+        { expand: 0.2, dy: 0.0, alpha: 0.54 }
+      ];
+      for (let i = 0; i < passes.length; i++) {
+        const p = passes[i];
+        const rx = (pad - p.expand) * sx;
+        const ry = (pad - p.expand + p.dy) * sy;
+        const rw = (pw + p.expand * 2) * sx;
+        const rh = (ph + p.expand * 2) * sy;
+        const rr = (pr + p.expand) * Math.min(sx, sy);
+        traceRoundRect(rx, ry, rw, rh, rr);
+        g.fillStyle = 'rgba(2, 4, 10, ' + p.alpha + ')';
+        g.fill();
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* Soft Radial Ambient Occlusion Contact Shadow beneath Each Protruding Titanium Camera Ring */
+    function createLensAoTexture(THREE) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, 256, 256);
+
+      // Subtle directional studio shadow offset (slightly down-right from upper-left key light)
+      const gDrop = g.createRadialGradient(133, 136, 46, 133, 136, 122);
+      gDrop.addColorStop(0.0, 'rgba(1, 2, 6, 0.52)');
+      gDrop.addColorStop(0.56, 'rgba(1, 2, 6, 0.34)');
+      gDrop.addColorStop(0.80, 'rgba(1, 2, 6, 0.12)');
+      gDrop.addColorStop(1.0, 'rgba(1, 2, 6, 0.0)');
+      g.fillStyle = gDrop;
+      g.fillRect(0, 0, 256, 256);
+
+      // Tight grounded AO ring directly hugging the protruding titanium lens base
+      const gBase = g.createRadialGradient(128, 128, 56, 128, 128, 106);
+      gBase.addColorStop(0.0, 'rgba(0, 1, 4, 0.0)');
+      gBase.addColorStop(0.32, 'rgba(0, 1, 4, 0.72)');
+      gBase.addColorStop(0.58, 'rgba(1, 3, 8, 0.36)');
+      gBase.addColorStop(0.82, 'rgba(1, 3, 8, 0.10)');
+      gBase.addColorStop(1.0, 'rgba(1, 3, 8, 0.0)');
+      g.fillStyle = gBase;
+      g.fillRect(0, 0, 256, 256);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* Procedural 7-Blade Dark Metallic Iris Aperture Ring & Deep Obsidian Optical Pupil */
+    function createIrisBladesTexture(THREE) {
+      const sz = 512;
+      const c = document.createElement('canvas');
+      c.width = sz;
+      c.height = sz;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, sz, sz);
+
+      const cx = sz / 2;
+      const cy = sz / 2;
+
+      // Dark outer barrel mechanical housing backing
+      g.fillStyle = '#05070c';
+      g.beginPath();
+      g.arc(cx, cy, 248, 0, Math.PI * 2);
+      g.fill();
+
+      // Subtle concentric internal anodized retaining grooves
+      const grooves = [232, 206, 178, 150];
+      grooves.forEach(function (gr, gi) {
+        g.beginPath();
+        g.arc(cx, cy, gr, 0, Math.PI * 2);
+        g.strokeStyle = gi % 2 === 0 ? 'rgba(34, 46, 68, 0.42)' : 'rgba(14, 20, 32, 0.75)';
+        g.lineWidth = gi === 0 ? 5 : 3;
+        g.stroke();
+      });
+
+      // 7 Overlapping Dark Anodized Titanium Iris Aperture Blades around central pupil!
+      const bladeCount = 7;
+      const pupilR = 72;
+      const irisOuterR = 148;
+      g.save();
+      g.beginPath();
+      g.arc(cx, cy, irisOuterR, 0, Math.PI * 2);
+      g.clip();
+      for (let i = 0; i < bladeCount; i++) {
+        const a0 = (i / bladeCount) * Math.PI * 2;
+        const a1 = ((i + 1.12) / bladeCount) * Math.PI * 2;
+        g.save();
+        g.translate(cx, cy);
+        g.rotate(a0);
+        const bg = g.createLinearGradient(-irisOuterR, -irisOuterR * 0.4, irisOuterR, irisOuterR * 0.6);
+        bg.addColorStop(0, '#0a0e16');
+        bg.addColorStop(0.45, '#192233');
+        bg.addColorStop(0.75, '#0e131e');
+        bg.addColorStop(1, '#06080e');
+        g.fillStyle = bg;
+        g.beginPath();
+        g.moveTo(pupilR * 0.96, -14);
+        g.quadraticCurveTo(irisOuterR * 0.62, -46, irisOuterR + 12, -20);
+        g.arc(0, 0, irisOuterR + 12, -0.14, a1 - a0 + 0.14, false);
+        g.lineTo(pupilR * Math.cos(a1 - a0), pupilR * Math.sin(a1 - a0));
+        g.closePath();
+        g.fill();
+
+        // Crisp dark overlapping blade seam + faint metallic bevel catch
+        g.strokeStyle = 'rgba(2, 3, 6, 0.92)';
+        g.lineWidth = 3.2;
+        g.stroke();
+        g.beginPath();
+        g.moveTo(pupilR * 1.02, -12);
+        g.quadraticCurveTo(irisOuterR * 0.60, -42, irisOuterR, -18);
+        g.strokeStyle = 'rgba(92, 118, 162, 0.24)';
+        g.lineWidth = 1.4;
+        g.stroke();
+        g.restore();
+      }
+      g.restore();
+
+      // Deep central optical pupil cutout (transparent center so deep CMOS glint shines through!)
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath();
+      g.arc(cx, cy, pupilR - 2, 0, Math.PI * 2);
+      g.fill();
+      g.globalCompositeOperation = 'source-over';
+
+      // Razor-thin anodized pupil bezel edge
+      g.beginPath();
+      g.arc(cx, cy, pupilR, 0, Math.PI * 2);
+      g.strokeStyle = 'rgba(58, 76, 110, 0.36)';
+      g.lineWidth = 2.4;
+      g.stroke();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* Photorealistic Apple True Tone Dual-LED Micro-Fresnel Diffuser Disc Texture */
+    function createTrueToneFlashTexture(THREE) {
+      const sz = 512;
+      const c = document.createElement('canvas');
+      c.width = sz;
+      c.height = sz;
+      const g = c.getContext('2d');
+      const cx = sz / 2;
+      const cy = sz / 2;
+
+      // Dual-zone warm-ivory to cool-pearl True Tone diffuser calibrated for ACESFilmic (zero white clipping!)
+      const baseGrad = g.createLinearGradient(70, 70, 442, 442);
+      baseGrad.addColorStop(0.0, '#d9c298');
+      baseGrad.addColorStop(0.42, '#dfd0b3');
+      baseGrad.addColorStop(0.58, '#d4dce6');
+      baseGrad.addColorStop(1.0, '#bcc7d6');
+      g.fillStyle = baseGrad;
+      g.beginPath();
+      g.arc(cx, cy, 250, 0, Math.PI * 2);
+      g.fill();
+
+      // Dual subtle LED emitter warm/cool hotspots underneath diffuser
+      const warmSpot = g.createRadialGradient(cx - 56, cy - 52, 8, cx - 56, cy - 52, 132);
+      warmSpot.addColorStop(0, 'rgba(246, 204, 126, 0.52)');
+      warmSpot.addColorStop(1, 'rgba(246, 204, 126, 0)');
+      g.fillStyle = warmSpot;
+      g.fillRect(0, 0, sz, sz);
+
+      const coolSpot = g.createRadialGradient(cx + 58, cy + 54, 8, cx + 58, cy + 54, 132);
+      coolSpot.addColorStop(0, 'rgba(240, 246, 255, 0.48)');
+      coolSpot.addColorStop(1, 'rgba(240, 246, 255, 0)');
+      g.fillStyle = coolSpot;
+      g.fillRect(0, 0, sz, sz);
+
+      // 13 Precision Concentric Micro-Fresnel Prism Diffuser Rings (clearly visible under ACESFilmic!)
+      for (let r = 24; r <= 234; r += 17) {
+        g.beginPath();
+        g.arc(cx, cy, r, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(84, 68, 48, 0.52)';
+        g.lineWidth = 4.4;
+        g.stroke();
+
+        g.beginPath();
+        g.arc(cx, cy, r - 3.0, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(255, 248, 232, 0.62)';
+        g.lineWidth = 2.0;
+        g.stroke();
+      }
+
+      // Soft perimeter recess vignette (seats diffuser deep inside metallic flash bezel!)
+      const vig = g.createRadialGradient(cx, cy, 158, cx, cy, 252);
+      vig.addColorStop(0.0, 'rgba(18, 20, 26, 0)');
+      vig.addColorStop(0.76, 'rgba(24, 24, 30, 0.26)');
+      vig.addColorStop(1.0, 'rgba(8, 10, 16, 0.78)');
+      g.fillStyle = vig;
+      g.beginPath();
+      g.arc(cx, cy, 252, 0, Math.PI * 2);
+      g.fill();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* GLSL SHADER 4: Recessed 3D Convex Multi-Coated Inner Glass Optical Element
+       Sits physically DEEP inside the camera barrel; curved spherical normals produce authentic
+       view-dependent emerald-teal / sapphire-violet AR coating sheen with semi-clear center! */
+    function createInnerOpticsMaterial(THREE, arTintRgb, cacheSuffix) {
+      const uniforms = {
+        uArTint: { value: new THREE.Vector3(arTintRgb[0], arTintRgb[1], arTintRgb[2]) }
+      };
+      const mat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.FrontSide
+      });
+      mat.userData.uniforms = uniforms;
+      mat.customProgramCacheKey = function () { return 'rds-inner-optics-v7-' + cacheSuffix; };
+      mat.onBeforeCompile = function (shader) {
+        Object.assign(shader.uniforms, uniforms);
+        shader.vertexShader =
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'varying vec2 vLocalXY;\n' +
+          'void main() {\n' +
+          '  vLocalXY = position.xy;\n' +
+          '  vec4 wp = modelMatrix * vec4(position, 1.0);\n' +
+          '  vWorldPos = wp.xyz;\n' +
+          '  vWNormal = normalize(mat3(modelMatrix) * normal);\n' +
+          '  gl_Position = projectionMatrix * viewMatrix * wp;\n' +
+          '}\n';
+
+        shader.fragmentShader =
+          'uniform vec3 uArTint;\n' +
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'varying vec2 vLocalXY;\n' +
+          GLSL_SDF_LIB +
+          'void main() {\n' +
+          '  vec3 N = normalize(vWNormal);\n' +
+          '  vec3 V = normalize(cameraPosition - vWorldPos);\n' +
+          '  float ndv = clamp(dot(N, V), 0.0, 1.0);\n' +
+          '  vec3 R = reflect(-V, N);\n' +
+          '  // Physical Fresnel + thin-film optical multi-coating interference shift\n' +
+          '  float f0 = 0.06;\n' +
+          '  float fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 3.4);\n' +
+          '  vec3 arEmerald = vec3(0.06, 0.44, 0.46);\n' +
+          '  vec3 arViolet = vec3(0.28, 0.16, 0.56);\n' +
+          '  vec3 filmCol = mix(uArTint, mix(arEmerald, arViolet, smoothstep(0.18, 0.82, 1.0 - ndv)), 0.42);\n' +
+          '  // Curved internal studio softbox reflection gliding smoothly across convex lens dome\n' +
+          '  vec3 studioRefl = evalAppleStudioEnv(R);\n' +
+          '  float crispGlint = pow(max(dot(R, normalize(vec3(-0.38, 0.62, -0.68))), 0.0), 42.0);\n' +
+          '  float secondGlint = pow(max(dot(R, normalize(vec3(0.45, -0.32, -0.83))), 0.0), 28.0);\n' +
+          '  // Deep obsidian optical glass core with restrained authentic Leica/Apple AR sheen\n' +
+          '  vec3 col = vec3(0.012, 0.018, 0.032);\n' +
+          '  col += filmCol * (0.14 + 0.62 * fresnel);\n' +
+          '  col += studioRefl * (0.04 + 0.24 * fresnel) * mix(vec3(0.75, 0.90, 1.0), filmCol * 1.6, 0.55);\n' +
+          '  col += vec3(0.66, 0.88, 1.0) * crispGlint * 0.55;\n' +
+          '  col += filmCol * secondGlint * 0.36;\n' +
+          '  // Semi-transparent center lets deep iris blades & CMOS glint show through in true 3D parallax!\n' +
+          '  float alpha = clamp(0.28 + 0.58 * fresnel + crispGlint * 0.35, 0.26, 0.86);\n' +
+          '  gl_FragColor = vec4(col, alpha);\n' +
+          '}\n';
+      };
+      return mat;
+    }
+
+    /* GLSL SHADER 5: TRUE TRANSPARENT SAPPHIRE CRYSTAL COVER GLASS (IOR 1.77 Schlick Fresnel!)
+       Crystal-clear straight-on center (alpha ~0.10-0.14) so you look THROUGH the glass into the
+       deep optical barrel & inner lenses with true 3D parallax; crisp studio softbox reflection & rim glare! */
+    function createSapphireCoverMaterial(THREE, isFlash) {
+      const uniforms = {
+        uIsFlash: { value: isFlash ? 1.0 : 0.0 }
+      };
+      const mat = new THREE.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.FrontSide
+      });
+      mat.userData.uniforms = uniforms;
+      mat.userData.isTransparentSapphireCover = true;
+      mat.customProgramCacheKey = function () { return isFlash ? 'rds-sapphire-cover-flash-v7' : 'rds-sapphire-cover-v7'; };
+      mat.onBeforeCompile = function (shader) {
+        Object.assign(shader.uniforms, uniforms);
+        shader.vertexShader =
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'varying vec2 vUv;\n' +
+          'void main() {\n' +
+          '  vUv = uv;\n' +
+          '  vec4 wp = modelMatrix * vec4(position, 1.0);\n' +
+          '  vWorldPos = wp.xyz;\n' +
+          '  vWNormal = normalize(mat3(modelMatrix) * normal);\n' +
+          '  gl_Position = projectionMatrix * viewMatrix * wp;\n' +
+          '}\n';
+
+        shader.fragmentShader =
+          'uniform float uIsFlash;\n' +
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'varying vec2 vUv;\n' +
+          GLSL_SDF_LIB +
+          'void main() {\n' +
+          '  vec3 N = normalize(vWNormal);\n' +
+          '  vec3 V = normalize(cameraPosition - vWorldPos);\n' +
+          '  float ndv = clamp(dot(N, V), 0.0, 1.0);\n' +
+          '  vec3 R = reflect(-V, N);\n' +
+          '  // True Sapphire Crystal Schlick Fresnel (IOR = 1.77 -> F0 = 0.077)\n' +
+          '  float f0 = 0.077;\n' +
+          '  float fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.2);\n' +
+          '  // Radial coordinate from dome center (0) to outer beveled glass edge (1)\n' +
+          '  float rNorm = clamp(1.0 - vUv.y, 0.0, 1.0);\n' +
+          '  float edgeBevel = smoothstep(0.84, 0.99, rNorm);\n' +
+          '  // Crisp Apple studio softbox reflection gliding smoothly across curved sapphire dome\n' +
+          '  vec3 env = evalAppleStudioEnv(R);\n' +
+          '  float softboxStreak = exp(-pow((R.y * 0.78 - R.x * 0.52 - 0.32) * 5.6, 2.0)) * smoothstep(-0.25, 0.50, -R.z);\n' +
+          '  float upperArcGlare = exp(-pow((rNorm - 0.62) * 5.2, 2.0)) * smoothstep(0.18, 0.88, R.y - R.x * 0.45);\n' +
+          '  float keySpec = pow(max(dot(R, normalize(vec3(-0.34, 0.56, -0.75))), 0.0), 48.0);\n' +
+          '  float subtleTint = smoothstep(0.28, 0.95, 1.0 - ndv);\n' +
+          '  vec3 reflCol = env * (0.28 + 0.58 * fresnel);\n' +
+          '  reflCol += vec3(0.94, 0.97, 1.0) * (softboxStreak * (uIsFlash > 0.5 ? 0.55 : 0.46) + upperArcGlare * 0.34 + keySpec * (uIsFlash > 0.5 ? 0.92 : 0.84));\n' +
+          '  reflCol += vec3(0.45, 0.64, 0.90) * edgeBevel * (0.24 + 0.42 * fresnel);\n' +
+          '  // Subtle sapphire blue-green grazing AR cast\n' +
+          '  reflCol = mix(reflCol, reflCol * vec3(0.86, 0.96, 1.06), subtleTint * 0.36);\n' +
+          '  // Crystal-clear transparent center (alpha ~0.07..0.14) with unmistakable curved glossy sapphire streak!\n' +
+          '  float baseAlpha = uIsFlash > 0.5 ? 0.05 : 0.07;\n' +
+          '  float alpha = clamp(baseAlpha + fresnel * 0.54 + softboxStreak * 0.30 + upperArcGlare * 0.22 + keySpec * 0.66 + edgeBevel * 0.20, 0.07, 0.78);\n' +
+          '  gl_FragColor = vec4(reflCol, alpha);\n' +
+          '}\n';
+      };
+      return mat;
+    }
+
+    /* GLSL SHADER 6: Deep Obsidian LiDAR Optical VCSEL Window (subtle grazing ruby-IR sheen!) */
+    function createLidarOpticsMaterial(THREE) {
+      const mat = new THREE.MeshBasicMaterial({
+        side: THREE.FrontSide
+      });
+      mat.customProgramCacheKey = function () { return 'rds-lidar-optics-v7'; };
+      mat.onBeforeCompile = function (shader) {
+        shader.vertexShader =
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'void main() {\n' +
+          '  vec4 wp = modelMatrix * vec4(position, 1.0);\n' +
+          '  vWorldPos = wp.xyz;\n' +
+          '  vWNormal = normalize(mat3(modelMatrix) * normal);\n' +
+          '  gl_Position = projectionMatrix * viewMatrix * wp;\n' +
+          '}\n';
+        shader.fragmentShader =
+          'varying vec3 vWorldPos;\n' +
+          'varying vec3 vWNormal;\n' +
+          'void main() {\n' +
+          '  vec3 N = normalize(vWNormal);\n' +
+          '  vec3 V = normalize(cameraPosition - vWorldPos);\n' +
+          '  float ndv = clamp(dot(N, V), 0.0, 1.0);\n' +
+          '  float grazing = pow(1.0 - ndv, 2.8);\n' +
+          '  // Deep jet-black IR-transmissive obsidian glass with subtle deep crimson-plum sensor sheen\n' +
+          '  vec3 col = vec3(0.014, 0.012, 0.018) + vec3(0.24, 0.05, 0.09) * grazing * 0.75;\n' +
+          '  gl_FragColor = vec4(col, 1.0);\n' +
+          '}\n';
+      };
+      return mat;
     }
 
     /* Real 3D Recessed USB-C Port + Inner Collar + Central Contact Tongue +
@@ -1023,12 +1558,13 @@
       return g;
     }
 
-    /* 1:1 Apple Camera Plateau Assembly (rotated Y = PI so local +Z faces rear viewer,
-       local -X = viewer's LEFT, local +X = viewer's RIGHT, local +Y = UP!):
-       - variant 'duo-pill': Official Apple iPhone Duo Horizontal Stadium Pill Dual-Camera Plateau
-         (2 HUGE side-by-side sapphire lenses on left ~68% + horizontal mic pill + frosted flash on right!)
-       - variant 'pro-wide': Official Apple iPhone 18 Pro Full-Width Plateau
-         (3 triangular sapphire lenses on LEFT + True Tone Flash, Mic, LiDAR on RIGHT!) */
+    /* 1:1 Apple Sculpted 3D Camera Plateau & True Multi-Element Optical Camera Assembly
+       (rotated Y = PI so local +Z faces rear viewer, -X = viewer LEFT, +X = viewer RIGHT, +Y = UP!):
+       - True milled circular optical pits piercing right through the 8-segment beveled plateau!
+       - Procedural Ambient Occlusion contact shadows under plateau skirt & every protruding lens base!
+       - Protruding DARK anodized titanium lens rings (zero flat chalky white bullseye rings!)
+       - Deep matte-black stepped internal anti-glare barrel + 7-blade iris + CMOS glint +
+         curved multi-coated inner glass dome + TRUE TRANSPARENT SAPPHIRE CRYSTAL COVER GLASS! */
     function addCameraPlateau(THREE, parent, cfg, mats) {
       const plateauGroup = new THREE.Group();
       plateauGroup.name = 'camera-plateau';
@@ -1036,192 +1572,357 @@
       plateauGroup.rotation.y = Math.PI; // Local +Z faces outward from back; -X = viewer LEFT, +X = viewer RIGHT!
 
       const isProWide = cfg.variant === 'pro-wide';
-      const pw = cfg.pw || (isProWide ? 336 : 268);
-      const ph = cfg.ph || (isProWide ? 138 : 106);
-      const pr = cfg.pr || (isProWide ? 34 : ph / 2); // Pure stadium capsule for Duo!
-      const pd = isProWide ? 9.5 : 8.8;
+      const pw = cfg.pw || (isProWide ? 304 : 274);
+      const ph = cfg.ph || (isProWide ? 128 : 106);
+      const pr = cfg.pr || (isProWide ? 35 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
+      const pd = isProWide ? 8.4 : 7.8;
+      const pBev = isProWide ? 4.0 : 3.8;
+      const s = isProWide ? (pw / 304) : (pw / 274);
 
-      // Sculpted raised Ceramic Shield / Grade-5 Titanium plateau body with smooth bevel slope
-      const base = new THREE.Mesh(
-        makeRoundedSlabGeo(THREE, pw, ph, pd, pr, isProWide ? 3.4 : 3.4),
-        mats.plateauTitanium
-      );
-      base.position.z = pd / 2 - 0.8;
-      plateauGroup.add(base);
-
-      // Subtle glossy precision-milled plateau face inset
-      const facePad = new THREE.Mesh(
-        makeRoundedSlabGeo(THREE, pw - 9, ph - 9, 1.2, Math.max(4, pr - 4.5), 0.4),
-        mats.plateauGlass
-      );
-      facePad.position.z = pd - 0.9;
-      plateauGroup.add(facePad);
-
-      const addSapphireLens = function (lx, ly, outerR, arTintHex) {
-        const barrelR = outerR - 3.0;
-        const glassR = outerR - 5.2;
-
-        // 1. Outer mirror-polished Grade-5 Titanium camera bezel ring
-        const bezelRing = new THREE.Mesh(
-          new THREE.CylinderGeometry(outerR, outerR + 1.5, 6.2, 40),
-          mats.lensRim
-        );
-        bezelRing.rotation.x = Math.PI / 2;
-        bezelRing.position.set(lx, ly, pd + 1.8);
-        plateauGroup.add(bezelRing);
-
-        // 2. Machined bright titanium front lip chamfer
-        const lipRing = new THREE.Mesh(
-          new THREE.RingGeometry(outerR - 2.6, outerR + 0.1, 40),
-          mats.lensLip
-        );
-        lipRing.position.set(lx, ly, pd + 4.95);
-        plateauGroup.add(lipRing);
-
-        // 3. Matte-black stepped anodized optical barrel
-        const stepBarrel = new THREE.Mesh(
-          new THREE.CylinderGeometry(barrelR, barrelR, 4.4, 36),
-          mats.cavityBlack
-        );
-        stepBarrel.rotation.x = Math.PI / 2;
-        stepBarrel.position.set(lx, ly, pd + 2.9);
-        plateauGroup.add(stepBarrel);
-
-        // 4. Deep sapphire multi-coated optical glass dome face (IOR 1.77 clearcoat!)
-        const glass = new THREE.Mesh(
-          new THREE.CircleGeometry(glassR, 36),
-          mats.lensGlass
-        );
-        glass.position.set(lx, ly, pd + 5.15);
-        plateauGroup.add(glass);
-
-        // 5. Internal optical baffle step ring
-        const baffle = new THREE.Mesh(
-          new THREE.RingGeometry(glassR * 0.56, glassR * 0.72, 32),
-          new THREE.MeshBasicMaterial({ color: 0x0b1120 })
-        );
-        baffle.position.set(lx, ly, pd + 5.24);
-        plateauGroup.add(baffle);
-
-        // 6. Central deep optical aperture iris + violet/teal AR multi-coating reflection
-        const irisRing = new THREE.Mesh(
-          new THREE.RingGeometry(glassR * 0.25, glassR * 0.42, 28),
-          new THREE.MeshBasicMaterial({ color: 0x101c38 })
-        );
-        irisRing.position.set(lx, ly, pd + 5.32);
-        plateauGroup.add(irisRing);
-
-        const arCoat = new THREE.Mesh(
-          new THREE.CircleGeometry(glassR * 0.28, 24),
-          new THREE.MeshBasicMaterial({
-            color: arTintHex,
-            transparent: true,
-            opacity: 0.42
-          })
-        );
-        arCoat.position.set(lx - outerR * 0.08, ly + outerR * 0.08, pd + 5.38);
-        plateauGroup.add(arCoat);
-
-        // 7. Dual studio softbox micro-specular pins on sapphire glass
-        const spec1 = new THREE.Mesh(
-          new THREE.CircleGeometry(Math.max(2.2, outerR * 0.095), 16),
-          new THREE.MeshBasicMaterial({ color: 0xe6f0ff, transparent: true, opacity: 0.68 })
-        );
-        spec1.position.set(lx - outerR * 0.24, ly + outerR * 0.24, pd + 5.45);
-        plateauGroup.add(spec1);
-
-        const spec2 = new THREE.Mesh(
-          new THREE.CircleGeometry(Math.max(1.3, outerR * 0.05), 12),
-          new THREE.MeshBasicMaterial({ color: 0x99b8ff, transparent: true, opacity: 0.36 })
-        );
-        spec2.position.set(lx + outerR * 0.22, ly - outerR * 0.20, pd + 5.45);
-        plateauGroup.add(spec2);
-      };
+      // Compute exact lens & sensor hole specs so ExtrudeGeometry mills REAL physical optical pits!
+      let lensSpecs;
+      let flashSpec;
+      let lidarSpec = null;
+      let micSpec;
 
       if (isProWide) {
-        // iPhone 18 Pro: 3 large triangular sapphire lenses on viewer's LEFT (-X)
-        addSapphireLens(-110, 30, 26, 0x3b68c4);
-        addSapphireLens(-110, -30, 26, 0x4f46e5);
-        addSapphireLens(-52, 0, 26, 0x2f85a6);
-
-        // Far RIGHT (+X): Frosted True Tone LED Flash (top), Acoustic Mic (mid), LiDAR Scanner (bottom)
-        const flashRing = new THREE.Mesh(new THREE.RingGeometry(9.6, 11.4, 28), mats.lensLip);
-        flashRing.position.set(116, 32, pd + 0.15);
-        plateauGroup.add(flashRing);
-
-        const flash = new THREE.Mesh(
-          new THREE.CircleGeometry(9.7, 28),
-          new THREE.MeshStandardMaterial({
-            color: 0xf7ecd7,
-            roughness: 0.26,
-            metalness: 0.08,
-            emissive: 0x423520,
-            emissiveIntensity: 0.35
-          })
-        );
-        flash.position.set(116, 32, pd + 0.22);
-        plateauGroup.add(flash);
-
-        const rearMic = new THREE.Mesh(new THREE.CircleGeometry(2.5, 16), mats.cavityBlack);
-        rearMic.position.set(116, 0, pd + 0.2);
-        plateauGroup.add(rearMic);
-
-        const lidarRim = new THREE.Mesh(new THREE.RingGeometry(9.2, 11.2, 28), mats.lensLip);
-        lidarRim.position.set(116, -32, pd + 0.15);
-        plateauGroup.add(lidarRim);
-
-        const lidar = new THREE.Mesh(
-          new THREE.CircleGeometry(9.3, 28),
-          mats.lensGlass
-        );
-        lidar.position.set(116, -32, pd + 0.22);
-        plateauGroup.add(lidar);
+        // iPhone 18 Pro (304 × 128): 3 triangular Pro lenses LEFT (-X), Flash / Mic / LiDAR RIGHT (+X)
+        lensSpecs = [
+          { x: -102 * s, y: 29 * s, outerR: 24.5 * s, arTint: [0.18, 0.34, 0.78], tag: 'pro-uw' },
+          { x: -102 * s, y: -29 * s, outerR: 24.5 * s, arTint: [0.34, 0.22, 0.68], tag: 'pro-main' },
+          { x: -48 * s, y: 0, outerR: 24.5 * s, arTint: [0.10, 0.50, 0.56], tag: 'pro-tele' }
+        ];
+        flashSpec = { x: 106 * s, y: 31 * s, r: 9.8 * s };
+        micSpec = { x: 106 * s, y: 0, r: 2.5 * s, isPill: false };
+        lidarSpec = { x: 106 * s, y: -31 * s, r: 9.8 * s };
       } else {
-        // 1:1 iPhone Duo Horizontal Stadium Pill Dual-Camera Plateau (matches duo-highlights-cam.jpg & duo-design-end.jpg!)
-        const s = pw / 268;
-        // 2 LARGE horizontal sapphire lenses side-by-side across left ~68% of the stadium pill!
-        addSapphireLens(-76 * s, 0, 35 * s, 0x3f5cc4);
-        addSapphireLens(8 * s, 0, 35 * s, 0x2c7a9b);
+        // iPhone Duo (274 × 106): 2 large horizontal lenses LEFT, refined Mic + True Tone Flash RIGHT!
+        lensSpecs = [
+          { x: -78 * s, y: 0, outerR: 35.5 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
+          { x: 8 * s, y: 0, outerR: 35.5 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
+        ];
+        micSpec = { x: 86 * s, y: 15.5 * s, r: 3.1 * s, isPill: true };
+        flashSpec = { x: 86 * s, y: -14.5 * s, r: 9.8 * s };
+      }
 
-        // Right ~30% of the pill: tiny horizontal pill Microphone slot (top) + frosted True Tone LED Flash (bottom)
-        const rx = 86 * s;
-        const micChamfer = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 20 * s, 7.6 * s, 0.7, 3.8 * s, 0.2),
-          mats.lensLip
+      const holes = [];
+      lensSpecs.forEach(function (ls) {
+        // Clear inner barrel bore right through the plateau slab!
+        holes.push({ x: ls.x, y: ls.y, r: ls.outerR * 0.76 });
+      });
+      holes.push({ x: flashSpec.x, y: flashSpec.y, r: flashSpec.r * 0.84 });
+      if (lidarSpec) holes.push({ x: lidarSpec.x, y: lidarSpec.y, r: lidarSpec.r * 0.84 });
+
+      // 1. Soft Procedural Rounded-Rect Ambient Occlusion Contact Shadow sitting directly under plateau skirt!
+      const aoPad = 26;
+      const plateauAoTex = createPlateauAoTexture(THREE, pw, ph, pr, aoPad);
+      const plateauAoMat = new THREE.MeshBasicMaterial({
+        map: plateauAoTex,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true
+      });
+      const plateauAoMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw + aoPad * 2, ph + aoPad * 2),
+        plateauAoMat
+      );
+      plateauAoMesh.position.set(0, -1.2, 0.08);
+      plateauAoMesh.renderOrder = 1;
+      plateauGroup.add(plateauAoMesh);
+
+      // 2. Sculpted Multi-Segment Chamfered Camera Plateau (6 smooth bevel segments + pierced optical pits!)
+      const plateauGeo = makeRoundedSlabGeo(THREE, pw, ph, pd, pr, pBev, holes, 6);
+      const base = new THREE.Mesh(
+        plateauGeo,
+        isProWide ? mats.proPlateauTitanium : mats.duoPlateauTitanium
+      );
+      base.position.z = pd / 2 - 0.15;
+      plateauGroup.add(base);
+
+      // Helper: True 3D Recessed Multi-Element Optical Camera Assembly with Transparent Sapphire Glass!
+      const addOpticalLens = function (ls) {
+        const lx = ls.x;
+        const ly = ls.y;
+        const outerR = ls.outerR;
+        const ringH = (isProWide ? 5.8 : 6.2) * s;
+        const zTop = pd + ringH;
+        const glassR = outerR * 0.84;    // Generous edge-to-edge sapphire crystal glass opening
+        const boreR = outerR * 0.77;     // Deep dark recessed optical barrel diameter
+        const pitFloorZ = 0.85;          // Physical pit bottom (~13px deep below cover glass!)
+
+        const lensGroup = new THREE.Group();
+        lensGroup.name = 'optical-camera-lens';
+        lensGroup.position.set(lx, ly, 0);
+        plateauGroup.add(lensGroup);
+
+        // (a) Soft radial Ambient Occlusion contact shadow grounding lens ring onto plateau face
+        const aoPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(outerR * 2.95, outerR * 2.95),
+          mats.lensAoMat
         );
-        micChamfer.position.set(rx, 19 * s, pd + 0.05);
-        plateauGroup.add(micChamfer);
+        aoPlane.position.set(0, -0.6, pd - 0.06);
+        aoPlane.renderOrder = 1;
+        lensGroup.add(aoPlane);
 
-        const micSlot = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 17 * s, 5.2 * s, 0.8, 2.6 * s, 0.1),
+        // (b) Sculpted Dark Anodized Titanium Protruding Camera Ring (hollow, smooth 8-pt chamfer profile!)
+        // Profile walks: inner barrel seat UP -> narrow rounded front lip OUT -> outer wall DOWN -> curved plateau fillet!
+        const ringProfile = [
+          [boreR, pd - 0.6],
+          [boreR, zTop - 1.35],
+          [glassR + 0.25, zTop - 0.85],       // Recessed shelf where sapphire cover glass seats flush
+          [glassR + 0.65, zTop - 0.18],       // Inner lip chamfer
+          [(glassR + outerR) * 0.50, zTop + 0.16], // Crown of narrow machined titanium bezel lip
+          [outerR - 0.65, zTop - 0.08],       // Outer lip chamfer (catches crisp studio glint!)
+          [outerR + 0.05, zTop - 0.95],
+          [outerR + 0.22, pd + 1.85],         // Sleek dark titanium outer barrel wall
+          [outerR + 0.75, pd + 0.80],         // Smooth curved fillet blending into plateau
+          [outerR + 1.85, pd - 0.10],
+          [outerR + 2.55, pd - 0.35]
+        ];
+        const ringMesh = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, ringProfile, 40),
+          mats.darkLensTitanium
+        );
+        lensGroup.add(ringMesh);
+
+        // (c) Razor-thin subtle dark-chrome inner bevel edge right where sapphire glass meets titanium ring
+        const microChamferProfile = [
+          [glassR - 0.15, zTop - 0.62],
+          [glassR + 0.55, zTop - 0.16],
+          [glassR + 1.15, zTop - 0.02]
+        ];
+        const microChamfer = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, microChamferProfile, 40),
+          mats.darkLensChamfer
+        );
+        lensGroup.add(microChamfer);
+
+        // (d) Deep Matte-Black Stepped Anti-Glare Internal Optical Barrel Pit (~12.5px real depth!)
+        // 3 concentric stepped micro-baffle ledges stepping inward down into the dark cavity
+        const b1 = boreR * 0.97;
+        const b2 = boreR * 0.84;
+        const b3 = boreR * 0.69;
+        const barrelProfile = [
+          [b3, pitFloorZ],
+          [b3, pitFloorZ + 2.3],
+          [b2, pitFloorZ + 2.7],
+          [b2, pitFloorZ + 5.6],
+          [b1, pitFloorZ + 6.1],
+          [b1, zTop - 1.15],
+          [glassR + 0.1, zTop - 0.95]
+        ];
+        const barrelMesh = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, barrelProfile, 36),
+          mats.opticalBarrelBlack
+        );
+        lensGroup.add(barrelMesh);
+
+        // Subtle dark-graphite chamfer catches on the internal stepped baffle rims (visible in 3D parallax!)
+        const baffleStep1 = new THREE.Mesh(
+          new THREE.RingGeometry(b2 - 0.4, b2 + 0.75, 36),
+          mats.opticalBaffleEdge
+        );
+        baffleStep1.position.z = pitFloorZ + 5.75;
+        lensGroup.add(baffleStep1);
+
+        const baffleStep2 = new THREE.Mesh(
+          new THREE.RingGeometry(b3 - 0.35, b3 + 0.65, 32),
+          mats.opticalBaffleEdge
+        );
+        baffleStep2.position.z = pitFloorZ + 2.55;
+        lensGroup.add(baffleStep2);
+
+        // (e) Pitch-black deep optical pit floor + subtle recessed rectangular CMOS image sensor glint!
+        const pitFloor = new THREE.Mesh(
+          new THREE.CircleGeometry(b1 + 1.0, 28),
           mats.cavityBlack
         );
-        micSlot.position.set(rx, 19 * s, pd + 0.18);
-        plateauGroup.add(micSlot);
+        pitFloor.position.z = pitFloorZ;
+        lensGroup.add(pitFloor);
 
-        const flashRing = new THREE.Mesh(new THREE.RingGeometry(10.2 * s, 12.2 * s, 28), mats.lensLip);
-        flashRing.position.set(rx, -17 * s, pd + 0.16);
-        plateauGroup.add(flashRing);
-
-        const flash = new THREE.Mesh(
-          new THREE.CircleGeometry(10.3 * s, 28),
-          new THREE.MeshStandardMaterial({
-            color: 0xf7ecd7,
-            roughness: 0.24,
-            metalness: 0.08,
-            emissive: 0x453720,
-            emissiveIntensity: 0.36
-          })
+        const sensorW = boreR * 0.30;
+        const sensorH = boreR * 0.22;
+        const cmosGlint = new THREE.Mesh(
+          new THREE.PlaneGeometry(sensorW, sensorH),
+          mats.cmosSensorMat
         );
-        flash.position.set(rx, -17 * s, pd + 0.24);
-        plateauGroup.add(flash);
+        cmosGlint.position.set(0, 0, pitFloorZ + 0.32);
+        lensGroup.add(cmosGlint);
 
-        const flashInner = new THREE.Mesh(
-          new THREE.RingGeometry(4.2 * s, 5.6 * s, 24),
-          new THREE.MeshBasicMaterial({ color: 0xe7d3ae, transparent: true, opacity: 0.45 })
+        // (f) Deep 7-Blade Dark-Metallic Circular Iris Aperture Ring surrounding the central pupil!
+        const irisMesh = new THREE.Mesh(
+          new THREE.CircleGeometry(b2 * 0.96, 36),
+          mats.irisBladesMat
         );
-        flashInner.position.set(rx, -17 * s, pd + 0.30);
-        plateauGroup.add(flashInner);
+        irisMesh.position.z = pitFloorZ + 2.15;
+        irisMesh.renderOrder = 2;
+        lensGroup.add(irisMesh);
+
+        // (g) True 3D Recessed Convex Multi-Coated Inner Glass Element (visible through cover glass in parallax!)
+        const innerR = b2 * 0.94;
+        const innerBaseZ = pitFloorZ + 3.0;
+        const innerSag = Math.min(3.4, innerR * 0.24);
+        const innerLensPts = [];
+        const domeRings = 6;
+        for (let di = 0; di <= domeRings; di++) {
+          const t = di / domeRings;
+          const r = di === 0 ? 0.008 : innerR * Math.sin(t * Math.PI * 0.5);
+          const z = innerBaseZ + innerSag * Math.cos(t * Math.PI * 0.5);
+          innerLensPts.push([r, z]);
+        }
+        const innerLensMesh = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, innerLensPts, 32),
+          createInnerOpticsMaterial(THREE, ls.arTint, ls.tag)
+        );
+        innerLensMesh.renderOrder = 4;
+        lensGroup.add(innerLensMesh);
+
+        // (h) Mid-barrel secondary dark optical lens retainer collar
+        const retainerMesh = new THREE.Mesh(
+          new THREE.RingGeometry(innerR * 0.92, b1 * 1.01, 36),
+          mats.opticalRetainerMat
+        );
+        retainerMesh.position.z = innerBaseZ + 0.45;
+        retainerMesh.renderOrder = 5;
+        lensGroup.add(retainerMesh);
+
+        // (i) TRUE TRANSPARENT SAPPHIRE CRYSTAL COVER GLASS DOME (flush at top of titanium ring!)
+        // Gently crowned 0.58px optical dome so studio softbox streaks glide across with IOR 1.77 Fresnel!
+        const coverPts = [];
+        const coverBaseZ = zTop - 0.72;
+        const coverSag = 0.58 * s;
+        for (let ci = 0; ci <= 6; ci++) {
+          const t = ci / 6;
+          const r = ci === 0 ? 0.008 : glassR * Math.sin(t * Math.PI * 0.5);
+          const z = coverBaseZ + coverSag * Math.cos(t * Math.PI * 0.5);
+          coverPts.push([r, z]);
+        }
+        const coverGlass = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, coverPts, 36),
+          mats.sapphireCoverMat
+        );
+        coverGlass.name = 'transparent-sapphire-cover';
+        coverGlass.renderOrder = 8;
+        lensGroup.add(coverGlass);
+      };
+
+      // Helper: Recessed True Tone LED Flash (Micro-Fresnel Diffuser under Transparent Convex Glass Dome!)
+      const addTrueToneFlash = function (fs) {
+        const fg = new THREE.Group();
+        fg.name = 'truetone-flash';
+        fg.position.set(fs.x, fs.y, 0);
+        plateauGroup.add(fg);
+
+        const fr = fs.r;
+        const recessZ = pd - 2.2;
+
+        // Recessed dark metallic bezel collar seating the flash slightly proud/flush with crisp shadow
+        const bezelPts = [
+          [fr * 0.85, recessZ],
+          [fr * 0.85, pd - 0.15],
+          [fr * 0.94, pd + 0.35],
+          [fr * 1.08, pd + 0.25],
+          [fr * 1.18, pd - 0.25]
+        ];
+        fg.add(new THREE.Mesh(makeLatheProfileGeo(THREE, bezelPts, 36), mats.darkLensTitanium));
+
+        // Recessed dual-tone concentric micro-Fresnel diffuser disc deep inside cavity
+        const diffuser = new THREE.Mesh(
+          new THREE.CircleGeometry(fr * 0.87, 36),
+          mats.trueToneFlashMat
+        );
+        diffuser.position.z = recessZ + 0.35;
+        fg.add(diffuser);
+
+        // Flush transparent convex sapphire cover glass jewel dome over the Fresnel diffuser!
+        const domePts = [];
+        for (let di = 0; di <= 6; di++) {
+          const t = di / 6;
+          const r = di === 0 ? 0.008 : (fr * 0.91) * Math.sin(t * Math.PI * 0.5);
+          const z = (pd - 0.15) + (0.72 * s) * Math.cos(t * Math.PI * 0.5);
+          domePts.push([r, z]);
+        }
+        const flashCover = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, domePts, 36),
+          mats.flashCoverGlassMat
+        );
+        flashCover.renderOrder = 8;
+        fg.add(flashCover);
+      };
+
+      // Helper: Recessed Deep Obsidian LiDAR Scanner (iPhone 18 Pro)
+      const addLidarScanner = function (ls) {
+        const lg = new THREE.Group();
+        lg.name = 'lidar-scanner';
+        lg.position.set(ls.x, ls.y, 0);
+        plateauGroup.add(lg);
+
+        const lr = ls.r;
+        const recessZ = pd - 2.4;
+
+        // Recessed dark metallic bezel collar
+        const bezelPts = [
+          [lr * 0.84, recessZ],
+          [lr * 0.84, pd - 0.12],
+          [lr * 0.94, pd + 0.30],
+          [lr * 1.08, pd + 0.20],
+          [lr * 1.18, pd - 0.25]
+        ];
+        lg.add(new THREE.Mesh(makeLatheProfileGeo(THREE, bezelPts, 36), mats.darkLensTitanium));
+
+        // Deep obsidian IR VCSEL optical window
+        const irDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(lr * 0.86, 36),
+          mats.lidarOpticsMat
+        );
+        irDisc.position.z = recessZ + 0.45;
+        lg.add(irDisc);
+
+        // Transparent glossy sapphire cover glass flush at top
+        const coverPts = [];
+        for (let di = 0; di <= 6; di++) {
+          const t = di / 6;
+          const r = di === 0 ? 0.008 : (lr * 0.90) * Math.sin(t * Math.PI * 0.5);
+          const z = (pd - 0.12) + (0.42 * s) * Math.cos(t * Math.PI * 0.5);
+          coverPts.push([r, z]);
+        }
+        const lidarCover = new THREE.Mesh(
+          makeLatheProfileGeo(THREE, coverPts, 36),
+          mats.sapphireCoverMat
+        );
+        lidarCover.renderOrder = 8;
+        lg.add(lidarCover);
+      };
+
+      // Build all optical camera assemblies
+      lensSpecs.forEach(addOpticalLens);
+      addTrueToneFlash(flashSpec);
+      if (lidarSpec) addLidarScanner(lidarSpec);
+
+      // Refined Recessed Rear Acoustic Microphone Pinhole
+      if (micSpec.isPill) {
+        // Subtle compact recessed acoustic micro-pill matching iPhone Duo studio hardware
+        const micRim = new THREE.Mesh(
+          makeRoundedSlabGeo(THREE, 9.6 * s, 4.6 * s, 0.45, 2.3 * s, 0.15),
+          mats.darkLensTitanium
+        );
+        micRim.position.set(micSpec.x, micSpec.y, pd - 0.05);
+        plateauGroup.add(micRim);
+
+        const micBore = new THREE.Mesh(
+          makeRoundedSlabGeo(THREE, 7.2 * s, 2.6 * s, 0.55, 1.3 * s, 0.08),
+          mats.cavityBlack
+        );
+        micBore.position.set(micSpec.x, micSpec.y, pd + 0.06);
+        plateauGroup.add(micBore);
+      } else {
+        const micChamfer = new THREE.Mesh(new THREE.RingGeometry(micSpec.r * 0.85, micSpec.r * 1.45, 20), mats.darkLensTitanium);
+        micChamfer.position.set(micSpec.x, micSpec.y, pd + 0.02);
+        plateauGroup.add(micChamfer);
+
+        const rearMic = new THREE.Mesh(new THREE.CircleGeometry(micSpec.r * 0.92, 20), mats.cavityBlack);
+        rearMic.position.set(micSpec.x, micSpec.y, pd + 0.08);
+        plateauGroup.add(rearMic);
       }
 
       parent.add(plateauGroup);
@@ -1275,12 +1976,12 @@
       }
 
       if (mode === 'pro-portrait') {
-        const d = fitDist(410, 696, 1.08);
+        const d = fitDist(378, 738, 1.07);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
       if (mode === 'pro-landscape') {
-        const d = fitDist(702, 420, 1.10);
+        const d = fitDist(742, 384, 1.09);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
@@ -1467,20 +2168,24 @@
       }
 
       if (ctx.shadowMesh && (isPort || isLand)) {
-        ctx.shadowMesh.scale.set(isLand ? 700 : 440, 185, 1);
-        ctx.shadowMesh.position.set(0, isLand ? -215 : -366, -10);
+        ctx.shadowMesh.scale.set(isLand ? 740 : 390, 175, 1);
+        ctx.shadowMesh.position.set(0, isLand ? -198 : -384, -10);
         ctx.shadowMesh.rotation.set(-Math.PI / 2, 0, 0);
       }
     }
 
-    /* Bulletproof World-Space Backface Culling for ALL CSS3D Screens & Layer 3 SDF Overlays!
-       Prevents ANY CSS3D or overlay bleed-through when orbiting 180° behind! */
+    /* Bulletproof Per-Leaf World-Space Backface Culling + Exact 3D Ray-vs-Top-Lid Occlusion!
+       - Keeps EVERY display crisp all the way down to razor-thin side grazing angles (dot > 0.005)!
+       - NEVER blanks out Clamshell KeyDeck or Top Screen in side-profile orbit!
+       - Still guarantees 0 CSS3D bleed-through when orbiting 180° behind the Top Lid! */
     const _tmpPos = { v: null };
     const _tmpQuat = { v: null };
     const _tmpNorm = { v: null };
     const _tmpToCam = { v: null };
+    const _tmpLidCam = { v: null };
+    const _tmpLidPt = { v: null };
 
-    function isCssObjFacingCamera(cssObj) {
+    function isCssObjFacingCamera(cssObj, minDot) {
       if (!cssObj || !ctx.camera || !ctx.THREE) return false;
       const THREE = ctx.THREE;
       if (!_tmpPos.v) {
@@ -1494,7 +2199,47 @@
       _tmpQuat.v.setFromRotationMatrix(cssObj.matrixWorld);
       _tmpNorm.v.set(0, 0, 1).applyQuaternion(_tmpQuat.v).normalize();
       _tmpToCam.v.copy(ctx.camera.position).sub(_tmpPos.v).normalize();
-      return _tmpNorm.v.dot(_tmpToCam.v) > 0.025;
+      return _tmpNorm.v.dot(_tmpToCam.v) > (typeof minDot === 'number' ? minDot : 0.005);
+    }
+
+    /* Exact 3D Ray-vs-Top-Lid-Rectangle Occlusion Test for Clamshell Bottom KeyDeck.
+       Returns true ONLY when camera sits behind the Top Lid AND rays from camera to the
+       KeyDeck physically pass through the opaque Top Lid panel rectangle ([-308..308] × [-6..404]). */
+    function isClamBottomOccludedByTopLid() {
+      if (!ctx.clamTopPivot || !ctx.camera || !ctx.THREE) return false;
+      const THREE = ctx.THREE;
+      if (!_tmpLidCam.v) {
+        _tmpLidCam.v = new THREE.Vector3();
+        _tmpLidPt.v = new THREE.Vector3();
+      }
+      ctx.clamTopPivot.updateWorldMatrix(true, false);
+      // Transform camera position into clamTopPivot's local frame (where top lid lies in z = 0, x in [-302..302], y in [0..396])
+      _tmpLidCam.v.copy(ctx.camera.position);
+      ctx.clamTopPivot.worldToLocal(_tmpLidCam.v);
+
+      // If camera is in front of (or coplanar with) the Top Lid screen plane, the lid CANNOT occlude the KeyDeck!
+      if (_tmpLidCam.v.z >= -4.0) return false;
+
+      // Test rays from camera to key sample points on the horizontal KeyDeck (center & rear-center)
+      const samples = [
+        [0, 19.5, 198],
+        [0, 19.5, 72]
+      ];
+      for (let i = 0; i < samples.length; i++) {
+        _tmpLidPt.v.set(samples[i][0], samples[i][1], samples[i][2]);
+        ctx.clamTopPivot.worldToLocal(_tmpLidPt.v);
+        const dz = _tmpLidPt.v.z - _tmpLidCam.v.z;
+        if (Math.abs(dz) < 1e-4) continue;
+        const t = (0 - _tmpLidCam.v.z) / dz;
+        if (t > 0.001 && t < 0.999) {
+          const hitX = _tmpLidCam.v.x + t * (_tmpLidPt.v.x - _tmpLidCam.v.x);
+          const hitY = _tmpLidCam.v.y + t * (_tmpLidPt.v.y - _tmpLidCam.v.y);
+          if (Math.abs(hitX) <= 308 && hitY >= -6 && hitY <= 404) {
+            return true;
+          }
+        }
+      }
+      return false;
     }
 
     function updateCssVisibilityAndCrease() {
@@ -1506,18 +2251,19 @@
       const deg = ctx.currentHingeDeg;
       const inMidFold = isBook && deg > 2 && deg < 177;
 
-      // Clamshell occlusion guard: when camera orbits behind the vertical Top Lid (cam.z < 0),
-      // the Top Lid physically occludes the horizontal keyboard base — hide BOTH CSS3D screens
-      // so the WebGL rear camera plateau & titanium lid NEVER have CSS3D floating over them!
-      const clamBehindLid = isClam && ctx.camera && ctx.camera.position.z < -8;
+      // Exact geometric per-leaf occlusion for 90° Clamshell:
+      // - Top screen: visible all the way to grazing side profile (dot > 0.005) & above desk plane
+      // - Bottom KeyDeck: visible whenever facing camera (cam.y > deck) AND not blocked by Top Lid ray test!
+      const clamBottomBlocked = isClam && isClamBottomOccludedByTopLid();
+      const clamUnderDesk = isClam && ctx.camera && ctx.camera.position.y < -2;
 
       const want = {
         cover: isBook && deg < 168,
         flat: isBook && deg >= 177,
         foldLeft: inMidFold && deg >= 10,
         foldRight: inMidFold && deg >= 6,
-        clamTop: isClam && !clamBehindLid,
-        clamBottom: isClam && !clamBehindLid,
+        clamTop: isClam && !clamUnderDesk,
+        clamBottom: isClam && !clamBottomBlocked,
         proPortrait: isPort,
         proLandscape: isLand
       };
@@ -1527,7 +2273,7 @@
         const obj = ctx.cssObjs[k];
         const el = ctx.screenEls[k];
         if (!obj || !el) return;
-        const show = want[k] && isCssObjFacingCamera(obj);
+        const show = want[k] && isCssObjFacingCamera(obj, 0.005);
         facingMap[k] = show;
         obj.visible = show;
         const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
@@ -1700,11 +2446,24 @@
       onOrbitChange && onOrbitChange(false);
     }
 
-    function orbitTo(azimuthDeg, polarDeg, smooth) {
+    function orbitTo(azimuthDeg, polarDeg, smooth, opts) {
       if (!ctx.ready || !ctx.controls) return;
       const THREE = ctx.THREE;
-      const target = ctx.controls.target.clone();
-      const d = ctx.camera.position.distanceTo(target) || 1260;
+      const o = opts || {};
+      const baseTarget = ctx.defaultCamTarget ? ctx.defaultCamTarget.clone() : ctx.controls.target.clone();
+      const target = baseTarget.clone();
+      if (Array.isArray(o.targetOffset) && o.targetOffset.length === 3) {
+        target.set(
+          baseTarget.x + (Number(o.targetOffset[0]) || 0),
+          baseTarget.y + (Number(o.targetOffset[1]) || 0),
+          baseTarget.z + (Number(o.targetOffset[2]) || 0)
+        );
+      }
+      const baseDist = (ctx.defaultCamPos && ctx.defaultCamTarget)
+        ? ctx.defaultCamPos.distanceTo(ctx.defaultCamTarget)
+        : (ctx.camera.position.distanceTo(ctx.controls.target) || 1260);
+      const distScale = typeof o.distScale === 'number' && o.distScale > 0.15 ? o.distScale : 1.0;
+      const d = baseDist * distScale;
       const az = THREE.MathUtils.degToRad(azimuthDeg);
       const pol = THREE.MathUtils.degToRad(polarDeg);
       const nextPos = new THREE.Vector3(
@@ -1718,6 +2477,7 @@
         ctx.camTweening = true;
       } else {
         ctx.camTweening = false;
+        ctx.controls.target.copy(target);
         ctx.camera.position.copy(nextPos);
         ctx.controls.update();
         updateCssVisibilityAndCrease();
@@ -1760,7 +2520,7 @@
       else if (ctx.mode === 'pro-landscape') screens.proLandscape.style.display = 'block';
 
       const w = viewportEl.clientWidth || 840;
-      const targetW = ctx.mode === 'duo-unfolded' ? 824 : (ctx.mode === 'duo-clamshell' ? 604 : (ctx.mode === 'pro-landscape' ? 674 : 420));
+      const targetW = ctx.mode === 'duo-unfolded' ? 824 : (ctx.mode === 'duo-clamshell' ? 604 : (ctx.mode === 'pro-landscape' ? 710 : 370));
       const scale = Math.min(1, (w - 24) / targetW);
       fallbackWrap.style.transform = 'scale(' + scale.toFixed(4) + ')';
     }
@@ -1819,18 +2579,18 @@
         const envTex = createAppleStudioEnv(THREE, webgl);
         scene.environment = envTex;
 
-        // Balanced Studio Keynote Lighting (Front, Rear Studio Key, Edge Grazing Rim, Bottom Fill!)
-        scene.add(new THREE.AmbientLight(0xd2dfff, 0.36));
+        // Balanced Studio Keynote Lighting (Dramatic Sculpted Rear Relief + Crisp Titanium Edge Rim!)
+        scene.add(new THREE.AmbientLight(0xd2dfff, 0.28));
         const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
         keyLight.position.set(420, 680, 740);
         scene.add(keyLight);
-        const rearKeyLight = new THREE.DirectionalLight(0xf0f5ff, 1.55);
-        rearKeyLight.position.set(-460, 520, -760);
+        const rearKeyLight = new THREE.DirectionalLight(0xf3f7ff, 1.78);
+        rearKeyLight.position.set(-520, 640, -600);
         scene.add(rearKeyLight);
-        const rimLight = new THREE.DirectionalLight(0xa6c8ff, 1.25);
-        rimLight.position.set(580, 340, -580);
+        const rimLight = new THREE.DirectionalLight(0xb2d0ff, 1.28);
+        rimLight.position.set(620, 260, -480);
         scene.add(rimLight);
-        const bottomFill = new THREE.DirectionalLight(0xdbe7ff, 0.55);
+        const bottomFill = new THREE.DirectionalLight(0xdbe7ff, 0.48);
         bottomFill.position.set(160, -480, 420);
         scene.add(bottomFill);
 
@@ -1844,6 +2604,9 @@
         controls.addEventListener('start', function () {
           ctx.camTweening = false;
         });
+
+        // Procedural Micro-Sandblasted Frosted Ceramic Shield 2 Maps (Tactile Satin Depth!)
+        const frostedMaps = createFrostedGlassMaps(THREE);
 
         // 1:1 Apple Night Sky Grade-5 Mirror-Polished Titanium & Satin Ceramic Shield 2 Materials
         const titaniumMat = new THREE.MeshPhysicalMaterial({
@@ -1869,23 +2632,41 @@
           roughness: 0.12,
           envMapIntensity: 0.12
         });
-        // Matte Deep Night Sky Ceramic Shield 2 Backplate (matches duo-design-end.jpg!)
+        // Matte Frosted Deep Night Sky Ceramic Shield 2 Backplate (Duo & satin mineral depth!)
         const backGlassMat = new THREE.MeshPhysicalMaterial({
-          color: 0x182538,
-          metalness: 0.10,
-          roughness: 0.46,
-          clearcoat: 0.22,
+          color: 0x172437,
+          metalness: 0.12,
+          roughness: 0.56,
+          roughnessMap: frostedMaps.roughnessMap,
+          bumpMap: frostedMaps.bumpMap,
+          bumpScale: 0.42,
+          clearcoat: 0.18,
           clearcoatRoughness: 0.52,
-          envMapIntensity: 1.05
+          envMapIntensity: 1.12
         });
-        // Subtle contrasting Ceramic Shield 2 lower inset panel on iPhone 18 Pro (matches pro-contrast.jpg!)
+        // Satin-Anodized Night Sky Unibody Titanium Back Frame for iPhone 18 Pro (matches pro-contrast.jpg!)
+        const proUnibodyBackMat = new THREE.MeshPhysicalMaterial({
+          color: 0x152235,
+          metalness: 0.56,
+          roughness: 0.34,
+          roughnessMap: frostedMaps.roughnessMap,
+          bumpMap: frostedMaps.bumpMap,
+          bumpScale: 0.22,
+          clearcoat: 0.28,
+          clearcoatRoughness: 0.34,
+          envMapIntensity: 1.28
+        });
+        // Subtle Contrasting Frosted Matte Ceramic Shield 2 Lower Inset Panel on iPhone 18 Pro!
         const proInsetGlassMat = new THREE.MeshPhysicalMaterial({
-          color: 0x1c2a3f,
+          color: 0x1c2b41,
           metalness: 0.08,
-          roughness: 0.52,
-          clearcoat: 0.16,
+          roughness: 0.62,
+          roughnessMap: frostedMaps.roughnessMap,
+          bumpMap: frostedMaps.bumpMap,
+          bumpScale: 0.48,
+          clearcoat: 0.14,
           clearcoatRoughness: 0.58,
-          envMapIntensity: 0.98
+          envMapIntensity: 1.02
         });
         const antennaMat = new THREE.MeshStandardMaterial({
           color: 0x151d2b,
@@ -1900,45 +2681,91 @@
         });
 
         const detailMats = {
-          plateauTitanium: new THREE.MeshPhysicalMaterial({
-            color: 0x1d2b42,
-            metalness: 0.66,
-            roughness: 0.21,
-            clearcoat: 0.68,
-            clearcoatRoughness: 0.16,
+          duoPlateauTitanium: new THREE.MeshPhysicalMaterial({
+            color: 0x152236,
+            metalness: 0.42,
+            roughness: 0.24,
+            clearcoat: 0.56,
+            clearcoatRoughness: 0.18,
+            envMapIntensity: 1.42
+          }),
+          proPlateauTitanium: new THREE.MeshPhysicalMaterial({
+            color: 0x17253a,
+            metalness: 0.54,
+            roughness: 0.25,
+            roughnessMap: frostedMaps.roughnessMap,
+            bumpMap: frostedMaps.bumpMap,
+            bumpScale: 0.16,
+            clearcoat: 0.44,
+            clearcoatRoughness: 0.20,
             envMapIntensity: 1.44
           }),
-          plateauGlass: new THREE.MeshPhysicalMaterial({
-            color: 0x141f31,
-            metalness: 0.28,
-            roughness: 0.20,
-            clearcoat: 0.72,
+          // Dark Machined Anodized Titanium Lens Ring (NEVER bright chalky white!)
+          darkLensTitanium: new THREE.MeshPhysicalMaterial({
+            color: 0x121b29,
+            metalness: 0.92,
+            roughness: 0.22,
+            clearcoat: 0.36,
+            clearcoatRoughness: 0.18,
+            envMapIntensity: 1.38
+          }),
+          // Razor-subtle chamfer catchlight along inner sapphire seating rim
+          darkLensChamfer: new THREE.MeshPhysicalMaterial({
+            color: 0x263246,
+            metalness: 0.94,
+            roughness: 0.16,
+            clearcoat: 0.40,
             clearcoatRoughness: 0.14,
-            envMapIntensity: 1.25
+            envMapIntensity: 1.45
           }),
-          lensRim: new THREE.MeshPhysicalMaterial({
-            color: 0x2b3a54,
-            metalness: 0.96,
-            roughness: 0.11,
-            clearcoat: 0.5,
-            clearcoatRoughness: 0.1,
-            envMapIntensity: 1.75
-          }),
-          lensLip: new THREE.MeshStandardMaterial({
-            color: 0x798ba8,
-            metalness: 0.95,
-            roughness: 0.14,
-            envMapIntensity: 1.65
-          }),
-          lensGlass: new THREE.MeshPhysicalMaterial({
-            color: 0x040711,
+          // Deep Matte Optical Anti-Glare Stepped Internal Barrel Wall
+          opticalBarrelBlack: new THREE.MeshStandardMaterial({
+            color: 0x040508,
             metalness: 0.18,
-            roughness: 0.03,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.03,
-            ior: 1.77,
-            reflectivity: 1.0,
-            envMapIntensity: 2.25
+            roughness: 0.80,
+            envMapIntensity: 0.22
+          }),
+          opticalBaffleEdge: new THREE.MeshStandardMaterial({
+            color: 0x141b28,
+            metalness: 0.55,
+            roughness: 0.48,
+            envMapIntensity: 0.55
+          }),
+          opticalRetainerMat: new THREE.MeshStandardMaterial({
+            color: 0x0b1019,
+            metalness: 0.48,
+            roughness: 0.42,
+            envMapIntensity: 0.48
+          }),
+          cmosSensorMat: new THREE.MeshPhysicalMaterial({
+            color: 0x14263b,
+            metalness: 0.88,
+            roughness: 0.14,
+            emissive: 0x12202e,
+            emissiveIntensity: 0.32,
+            envMapIntensity: 1.8
+          }),
+          irisBladesMat: new THREE.MeshBasicMaterial({
+            map: createIrisBladesTexture(THREE),
+            transparent: true,
+            depthWrite: false,
+            depthTest: true
+          }),
+          sapphireCoverMat: createSapphireCoverMaterial(THREE, false),
+          flashCoverGlassMat: createSapphireCoverMaterial(THREE, true),
+          trueToneFlashMat: new THREE.MeshStandardMaterial({
+            map: createTrueToneFlashTexture(THREE),
+            roughness: 0.46,
+            metalness: 0.04,
+            emissive: 0x1c150c,
+            emissiveIntensity: 0.08
+          }),
+          lidarOpticsMat: createLidarOpticsMaterial(THREE),
+          lensAoMat: new THREE.MeshBasicMaterial({
+            map: createLensAoTexture(THREE),
+            transparent: true,
+            depthWrite: false,
+            depthTest: true
           }),
           portCollar: new THREE.MeshStandardMaterial({
             color: 0x1c2536,
@@ -2061,9 +2888,9 @@
         bookRightPivot.add(duoRearEmblem);
 
         // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Camera Half Rear!
-        // Viewed from behind (-Z): outer-left edge is world x=412 -> 22px top & outer-left margin!
+        // Viewed from behind (-Z): outer-left edge is world x=412 -> exact 25px concentric top & outer-left margin!
         addCameraPlateau(THREE, bookRightPivot, {
-          variant: 'duo-pill', x: 256, y: 227, zBack: -DUO_HALF_T - 0.12
+          variant: 'duo-pill', x: 250, y: 224, zBack: -DUO_HALF_T - 0.12
         }, detailMats);
 
         // Side Volume + Flush Touch ID Power Buttons on Right Titanium Rail
@@ -2414,11 +3241,14 @@
 
         /* ------------------------------------------------------------------
            RIG C: iPhone 18 Pro Grade-5 Titanium Slab (Portrait ↔ Landscape)
-           EXACT CONCENTRICITY: outerW=372, outerH=666, outerR=52, rimT=2.0,
-           bezelT=6.0 -> innerW=356, innerH=650, innerR=44 (0.00px error!)
-           1:1 REAR: Full-width Pro 3-lens plateau (left) + Flash/LiDAR (right)
-           + crisp rectangular matte Ceramic Shield 2 inset panel across lower 2/3!
+           EXACT REAL-LIFE PROPORTION: 71.5 × 149.6 mm (H / W = 2.092!)
+           Chassis: 336 × 702 (H / W = 2.089), outerR=52, rimT=2.0, bezelT=5.5
+           -> innerW=321, innerH=687, innerR=44.5 (0.00px concentric drift!)
+           1:1 REAR: Full-width Pro 3-lens sculpted plateau (left) + Flash/LiDAR
+           (right) + recessed Ceramic Shield 2 inset panel across lower ~72%!
            ------------------------------------------------------------------ */
+        const PRO_W = 336;
+        const PRO_H = 702;
         const PRO_THICK = 34;
         const PRO_HALF_T = PRO_THICK / 2; // 17
 
@@ -2429,7 +3259,7 @@
         const ovProGroup = new THREE.Group();
         overlayScene.add(ovProGroup);
 
-        const proFrameGeo = makeRoundedSlabGeo(THREE, 372, 666, PRO_THICK, 52, 1.5);
+        const proFrameGeo = makeRoundedSlabGeo(THREE, PRO_W, PRO_H, PRO_THICK, 52, 1.8, null, 6);
         const proFrame = new THREE.Mesh(proFrameGeo, titaniumMat);
         proGroup.add(proFrame);
 
@@ -2438,71 +3268,85 @@
 
         // Pure Jet-Black OLED Bezel backing on front face
         const proBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 368, 662, 1.0, 50, 0.2),
+          makeRoundedSlabGeo(THREE, PRO_W - 4, PRO_H - 4, 1.0, 50, 0.2),
           obsidianGlassMat
         );
         proBezel.position.z = PRO_HALF_T - 0.35;
         proGroup.add(proBezel);
 
-        // Full rear unibody matte titanium backplate
+        // Full rear satin-anodized Grade-5 Titanium unibody backplate (matches pro-contrast.jpg!)
         const proBack = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 364, 658, 1.0, 48, 0.2),
-          backGlassMat
+          makeRoundedSlabGeo(THREE, PRO_W - 8, PRO_H - 8, 1.0, 48, 0.2),
+          proUnibodyBackMat
         );
         proBack.position.z = -PRO_HALF_T + 0.35;
         proGroup.add(proBack);
 
-        // 1:1 iPhone 18 Pro Rectangular Matte Ceramic Shield 2 Inset Panel across lower 2/3 (pro-contrast.jpg!)
-        const proInsetSeamMat = new THREE.MeshStandardMaterial({
-          color: 0x121c2e,
-          metalness: 0.55,
-          roughness: 0.35,
-          envMapIntensity: 0.85
+        // 1:1 iPhone 18 Pro Rectangular Frosted Ceramic Shield 2 Lower Inset Panel (pro-contrast.jpg!)
+        // Exact concentric corner radius: outerR 52 - 17px side margin = 35px!
+        const proInsetGrooveMat = new THREE.MeshStandardMaterial({
+          color: 0x09101c,
+          metalness: 0.42,
+          roughness: 0.55,
+          envMapIntensity: 0.55
         });
-        const proInsetSeam = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 338.2, 458.2, 0.5, 35.1, 0.15),
-          proInsetSeamMat
+        const proInsetBevelLipMat = new THREE.MeshStandardMaterial({
+          color: 0x263752,
+          metalness: 0.65,
+          roughness: 0.28,
+          envMapIntensity: 1.15
+        });
+        const proInsetLip = new THREE.Mesh(
+          makeRoundedSlabGeo(THREE, 304.8, 521.8, 0.45, 36.2, 0.18),
+          proInsetBevelLipMat
         );
-        proInsetSeam.position.set(0, -86, -PRO_HALF_T + 0.08);
+        proInsetLip.position.set(0, -74.5, -PRO_HALF_T + 0.14);
+        proGroup.add(proInsetLip);
+
+        const proInsetSeam = new THREE.Mesh(
+          makeRoundedSlabGeo(THREE, 303.6, 520.6, 0.6, 35.6, 0.18),
+          proInsetGrooveMat
+        );
+        proInsetSeam.position.set(0, -74.5, -PRO_HALF_T + 0.04);
         proGroup.add(proInsetSeam);
 
         const proInsetGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 336, 456, 0.85, 34, 0.35),
+          makeRoundedSlabGeo(THREE, 301.2, 518.2, 1.05, 34.6, 0.42, null, 6),
           proInsetGlassMat
         );
-        proInsetGlass.position.set(0, -86, -PRO_HALF_T - 0.06);
+        proInsetGlass.position.set(0, -74.5, -PRO_HALF_T - 0.12);
         proGroup.add(proInsetGlass);
 
-        // Centered Glossy Dark Rear Emblem on Ceramic Shield Inset Panel
-        const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(156, 156), rearEmblemMat);
+        // Centered Glossy Dark Rear Emblem on Ceramic Shield 2 Inset Panel
+        const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(134, 134), rearEmblemMat);
         proRearEmblem.rotation.y = Math.PI;
-        proRearEmblem.position.set(0, -84, -PRO_HALF_T - 0.56);
+        proRearEmblem.position.set(0, -72, -PRO_HALF_T - 0.72);
         proGroup.add(proRearEmblem);
 
-        // 1:1 iPhone 18 Pro Full-Width Sculpted Camera Plateau (3 lenses LEFT, Flash + LiDAR RIGHT!)
+        // 1:1 iPhone 18 Pro Full-Width Sculpted Camera Plateau (3 optical lenses LEFT, Flash + Mic + LiDAR RIGHT!)
         addCameraPlateau(THREE, proGroup, {
-          variant: 'pro-wide', x: 0, y: 246, zBack: -PRO_HALF_T - 0.12
+          variant: 'pro-wide', x: 0, y: 267, zBack: -PRO_HALF_T - 0.12, pw: 304, ph: 128, pr: 35
         }, detailMats);
 
         // Left edge: Action Button + Volume Up + Volume Down
-        addSideButtons(THREE, proGroup, -186.6, hingeMat, [
-          { y: 156, h: 28, depth: 9.2 },
-          { y: 92, h: 52, depth: 9.2 },
-          { y: 26, h: 52, depth: 9.2 }
+        addSideButtons(THREE, proGroup, -(PRO_W / 2) - 0.6, hingeMat, [
+          { y: 168, h: 28, depth: 9.2 },
+          { y: 102, h: 52, depth: 9.2 },
+          { y: 34, h: 52, depth: 9.2 }
         ]);
 
         // Right edge: Side Power Button + Recessed Camera Control Capacitive Button
         const proPower = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 76, 9.2, 2, 1.5), hingeMat);
-        proPower.position.set(186.6, 76, 0);
+        proPower.position.set((PRO_W / 2) + 0.6, 84, 0);
         proGroup.add(proPower);
 
         const proCamCtrl = new THREE.Mesh(new THREE.RoundedBoxGeometry(2.0, 56, 8.2, 2, 1.2), detailMats.portCollar);
-        proCamCtrl.position.set(185.8, -118, 0);
+        proCamCtrl.position.set((PRO_W / 2) - 0.2, -126, 0);
         proGroup.add(proCamCtrl);
 
         // Dielectric antenna bands on mirror-polished titanium rails
-        [-255, 255].forEach(function (ay) {
-          [-185.2, 185.2].forEach(function (ax) {
+        [-274, 274].forEach(function (ay) {
+          [-(PRO_W / 2) + 0.8, (PRO_W / 2) - 0.8].forEach(function (ax) {
             const band = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, PRO_THICK - 4), antennaMat);
             band.position.set(ax, ay, 0);
             proGroup.add(band);
@@ -2511,7 +3355,7 @@
 
         // Real 3D Recessed USB-C Port + Contact Tongue + 2 Pentalobe Screws + 5/4 Speaker Holes!
         addUsbCAndSpeakers(THREE, proGroup, {
-          x: 0, y: -333.1, z: 0, rotX: Math.PI / 2, scale: 1.05
+          x: 0, y: -(PRO_H / 2) - 0.1, z: 0, rotX: Math.PI / 2, scale: 0.96
         }, detailMats);
 
         const proPortObj = new THREE.CSS3DObject(screens.proPortrait);
@@ -2523,12 +3367,12 @@
         proLandObj.rotation.z = Math.PI / 2;
         cssProGroup.add(proLandObj);
 
-        // Layer 3 Per-Pixel GLSL SDF Concentric Bezel for iPhone 18 Pro (handles both Portrait & Landscape!)
+        // Layer 3 Per-Pixel GLSL SDF Concentric Bezel for iPhone 18 Pro (exact 336×702 -> 321×687, R 52 -> 44.5!)
         const ovBezelPro = new THREE.Mesh(
-          new THREE.PlaneGeometry(372, 666),
+          new THREE.PlaneGeometry(PRO_W, PRO_H),
           createSdfBezelMaterial(THREE, {
-            outerW: 372, outerH: 666, outerR: [52, 52, 52, 52],
-            innerW: 356, innerH: 650, innerR: [44, 44, 44, 44],
+            outerW: PRO_W, outerH: PRO_H, outerR: [52, 52, 52, 52],
+            innerW: 321, innerH: 687, innerR: [44.5, 44.5, 44.5, 44.5],
             rimT: 2.0, hingeSide: 0.0
           })
         );
@@ -2675,7 +3519,21 @@
 
           ctx.webgl.render(ctx.scene, ctx.camera);
           ctx.css3d.render(ctx.cssScene, ctx.camera);
-          ctx.overlayWebgl.render(ctx.overlayScene, ctx.camera);
+          let hasOverlayContent = false;
+          const ovKeys = Object.keys(ctx.ovBezels);
+          for (let oi = 0; oi < ovKeys.length; oi++) {
+            if (ctx.ovBezels[ovKeys[oi]] && ctx.ovBezels[ovKeys[oi]].visible) {
+              hasOverlayContent = true;
+              break;
+            }
+          }
+          if (hasOverlayContent) {
+            ctx.overlayWebgl.render(ctx.overlayScene, ctx.camera);
+            ctx._overlayCleared = false;
+          } else if (!ctx._overlayCleared) {
+            ctx.overlayWebgl.clear();
+            ctx._overlayCleared = true;
+          }
         };
 
         setMode(ctx.mode, true);
@@ -2711,6 +3569,8 @@
         });
         let usbCCount = 0;
         let plateauCount = 0;
+        let opticalLensCount = 0;
+        let transparentCoverGlassCount = 0;
         let sdfBezelCount = 0;
         let hingeOpticsCount = 0;
         let visibleSdfBezels = [];
@@ -2719,6 +3579,8 @@
           ctx.scene.traverse(function (o) {
             if (o.name === 'usbc-port-assembly') usbCCount += 1;
             if (o.name === 'camera-plateau') plateauCount += 1;
+            if (o.name === 'optical-camera-lens') opticalLensCount += 1;
+            if (o.name === 'transparent-sapphire-cover') transparentCoverGlassCount += 1;
           });
         }
         Object.keys(ctx.ovBezels).forEach(function (k) {
@@ -2738,6 +3600,9 @@
           maxPolarAngle: ctx.controls ? ctx.controls.maxPolarAngle : null,
           usbCCount: usbCCount,
           plateauCount: plateauCount,
+          opticalLensCount: opticalLensCount,
+          transparentCoverGlassCount: transparentCoverGlassCount,
+          proChassis: { w: 336, h: 702, aspectHOverW: Number((702 / 336).toFixed(4)) },
           sdfBezelCount: sdfBezelCount,
           hingeOpticsCount: hingeOpticsCount,
           visibleSdfBezels: visibleSdfBezels,
@@ -4243,9 +5108,9 @@
       for (let i = 0; i <= 20; i++) ticks.push('<i class="rds-zoom-tick' + (i % 5 === 0 ? ' is-major' : '') + '"></i>');
       const beadPending = state.peekStatus === 'pending';
 
-      const w1 = compactLandscape ? 'left:54px;top:36px;width:342px;height:256px' : 'left:56px;top:56px;width:410px;height:412px';
-      const w2 = compactLandscape ? 'left:406px;top:36px;width:232px;height:124px' : 'left:476px;top:36px;width:296px;height:224px';
-      const w3 = compactLandscape ? 'left:406px;top:168px;width:232px;height:124px' : 'left:476px;top:270px;width:296px;height:198px';
+      const w1 = compactLandscape ? 'left:54px;top:30px;width:366px;height:226px' : 'left:56px;top:56px;width:410px;height:412px';
+      const w2 = compactLandscape ? 'left:428px;top:30px;width:244px;height:110px' : 'left:476px;top:36px;width:296px;height:224px';
+      const w3 = compactLandscape ? 'left:428px;top:146px;width:244px;height:110px' : 'left:476px;top:270px;width:296px;height:198px';
 
       return (
         '<div class="rds-remote-stage' + (state.touchMode ? ' is-touch-mode' : '') + '" data-remote-surface>' +
@@ -4494,10 +5359,10 @@
       const beadPending = state.peekStatus === 'pending';
       return (
         '<div class="rds-cover-pad-view" style="position:relative">' +
-          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + (state.hudHidden ? '100%' : '290px') + ';transition:height 320ms var(--rds-spring)">' +
+          '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + (state.hudHidden ? '100%' : '306px') + ';transition:height 320ms var(--rds-spring)">' +
             '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
             '<div class="rds-ios-status is-pro-bar is-on-dark"><span>9:41</span>' + renderIosStatusIcons({ fiveG: true }) + '</div>' +
-            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + (state.hudHidden ? '534px' : '206px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
+            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + (state.hudHidden ? '568px' : '220px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
             '<button type="button" class="rds-back-pill" style="top:auto;bottom:8px;left:10px" data-action="exit-desktop">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button>' +
           '</div>' +
@@ -5854,7 +6719,7 @@
       },
       pressKey: handleVirtualKey,
       approvePeek: function (mode) { handlePeekDecision(mode || 'once'); },
-      orbitTo: function (az, pol, smooth) { stage3d.orbitTo(az, pol, Boolean(smooth)); },
+      orbitTo: function (az, pol, smooth, opts) { stage3d.orbitTo(az, pol, Boolean(smooth), opts); },
       resetOrbit: function () { stage3d.resetOrbit(); },
       getThreeDebug: function () { return stage3d.getDebug(); },
       getLastCloseMetrics: function () { return state.lastCloseMetrics; },

@@ -391,14 +391,14 @@
   border-radius: 5px 5px 29px 29px;
 }
 .rds-css3d-screen.is-pro-portrait {
-  width: 358px;
-  height: 652px;
-  border-radius: 45px;
+  width: 323px;
+  height: 689px;
+  border-radius: 45.5px;
 }
 .rds-css3d-screen.is-pro-landscape {
-  width: 652px;
-  height: 358px;
-  border-radius: 45px;
+  width: 689px;
+  height: 323px;
+  border-radius: 45.5px;
 }
 
 /* Fold-Half Clipped Viewport for Real Bent 3D Book-Unfold Optics */
@@ -1356,7 +1356,7 @@ button.rds-duo-widget-card:active {
   z-index: 4;
 }
 
-/* iPhone 18 Pro Home Screen */
+/* iPhone 18 Pro Home Screen & Sleek 323×689 (71.5×149.6mm) Proportion Polish */
 .rds-home-main {
   position: relative;
   width: 100%;
@@ -1364,7 +1364,7 @@ button.rds-duo-widget-card:active {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 0 16px 22px;
+  padding: 0 14px 20px;
   z-index: 5;
 }
 .rds-home-widget-row {
@@ -1374,7 +1374,7 @@ button.rds-duo-widget-card:active {
   margin-top: 8px;
 }
 .rds-glass-widget {
-  padding: 10px 12px;
+  padding: 10px 11px;
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.13);
   backdrop-filter: blur(22px) saturate(180%);
@@ -1382,6 +1382,7 @@ button.rds-duo-widget-card:active {
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.36), 0 10px 24px rgba(0, 0, 0, 0.24);
   text-align: left;
+  min-width: 0;
 }
 .rds-widget-kicker {
   font-size: 9.5px;
@@ -1395,22 +1396,78 @@ button.rds-duo-widget-card:active {
 }
 .rds-widget-big {
   font-family: var(--rds-round);
-  font-size: 20px;
+  font-size: 18.5px;
   font-weight: 700;
   line-height: 1.15;
   margin-top: 3px;
   color: #fff;
 }
 .rds-widget-sub {
-  font-size: 10px;
+  font-size: 9.5px;
   color: rgba(255, 255, 255, 0.76);
   margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rds-app-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 14px 10px;
+  gap: 14px 8px;
   margin-top: 16px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-ios-status.is-pro-bar {
+  padding: 2px 20px 0;
+  font-size: 12.5px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-home-main .rds-ios-status.is-pro-bar {
+  padding: 2px 6px 0;
+}
+.rds-css3d-screen.is-pro-portrait .rds-tab-bar-wrap {
+  padding: 5px 10px 20px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-tab-dot {
+  right: 10px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-filters {
+  gap: 4px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-filter-chip {
+  padding: 0 7.5px;
+  font-size: 10px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-reel-canvas {
+  padding: 54px 50px 160px 12px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-slide-stage-card {
+  padding: 11px;
+  gap: 8px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-slide-headline {
+  font-size: 16px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-slide-code {
+  font-size: 8.6px;
+  padding: 8px 8px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-cover-dock {
+  gap: 5px;
+}
+.rds-css3d-screen.is-pro-portrait .rds-cover-cap {
+  padding: 0 6px;
+  gap: 3px;
+}
+.rds-css3d-screen.is-pro-landscape .rds-hotbar-wrap {
+  bottom: 10px;
+  gap: 6px;
+  padding: 0 10px;
+}
+.rds-css3d-screen.is-pro-landscape .rds-capsule {
+  height: 34px;
+}
+.rds-css3d-screen.is-pro-landscape .rds-hb-btn {
+  min-width: 26px;
+  height: 26px;
 }
 .rds-ios-dock {
   display: flex;
