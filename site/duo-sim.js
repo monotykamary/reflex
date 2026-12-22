@@ -107,6 +107,17 @@
     chevDown: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>',
     chevUp: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="18 15 12 9 6 15"/></svg>',
     chevLeft: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>',
+    bubble: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.8 3 2.5 6.7 2.5 11.3c0 2.5 1.3 4.8 3.4 6.3-.3 1.4-1 2.7-1.9 3.6 2-.1 3.9-.8 5.2-1.7.9.2 1.8.3 2.8.3 5.2 0 9.5-3.7 9.5-8.5S17.2 3 12 3z"/></svg>',
+    heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>',
+    heartFill: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>',
+    eye: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+    eyeSlash: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.6 10.6 0 0 1 12 18.5C5.8 18.5 2 12 2 12a18.2 18.2 0 0 1 5.06-5.24"/><path d="M9.9 4.4A10.4 10.4 0 0 1 12 4.2c6.2 0 10 6.5 10 6.5a18 18 0 0 1-2.16 2.9"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
+    play: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    pause: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>',
+    sendArrow: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>',
+    cellBars: '<svg width="15" height="10" viewBox="0 0 16 11" fill="currentColor" aria-hidden="true"><rect x="0.5" y="6.8" width="2.6" height="3.7" rx="0.9"/><rect x="4.5" y="4.9" width="2.6" height="5.6" rx="0.9"/><rect x="8.5" y="2.7" width="2.6" height="7.8" rx="0.9"/><rect x="12.5" y="0.6" width="2.6" height="9.9" rx="0.9"/></svg>',
+    wifiBar: '<svg width="14" height="10" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M1.4 4.2a9.8 9.8 0 0 1 13.2 0"/><path d="M4.0 6.9a6.0 6.0 0 0 1 8.0 0"/><path d="M6.5 9.4a2.4 2.4 0 0 1 3.0 0"/><circle cx="8" cy="10.9" r="1.05" fill="currentColor" stroke="none"/></svg>',
+    battery94: '<svg width="24" height="11" viewBox="0 0 26 12" fill="none" aria-hidden="true"><rect x="0.75" y="0.9" width="21.5" height="10.2" rx="2.9" stroke="currentColor" stroke-opacity="0.48" stroke-width="1.2"/><rect x="2.4" y="2.55" width="17.1" height="6.9" rx="1.5" fill="currentColor"/><path d="M23.5 4.2v3.6c.8-.3 1.3-.95 1.3-1.8s-.5-1.5-1.3-1.8z" fill="currentColor" fill-opacity="0.52"/></svg>',
     macCursor: '<svg viewBox="0 0 20 24" width="20" height="24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.8 21.8 L13.4 20.5 L10.3 14.1 L16.5 14.1 Z" fill="#101218" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>',
     mountains: '<svg viewBox="0 0 800 560" preserveAspectRatio="none"><defs><linearGradient id="rdsM1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b3158" stop-opacity="0.55"/><stop offset="100%" stop-color="#0f1426" stop-opacity="0.92"/></linearGradient><linearGradient id="rdsM2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2444" stop-opacity="0.72"/><stop offset="100%" stop-color="#0b0e1c" stop-opacity="0.96"/></linearGradient></defs><path d="M0 320 Q120 250 240 285 T510 235 T800 275 L800 560 L0 560 Z" fill="url(#rdsM1)"/><path d="M0 385 Q170 315 330 355 T640 310 T800 345 L800 560 L0 560 Z" fill="url(#rdsM2)"/><ellipse cx="220" cy="245" rx="220" ry="38" fill="rgba(255,190,145,0.14)"/><ellipse cx="590" cy="275" rx="260" ry="32" fill="rgba(145,168,255,0.12)"/></svg>',
     duoWallpaper:
@@ -135,6 +146,17 @@
         '<path d="M226 612 C188 552 212 486 286 432 C340 392 384 358 424 318" fill="none" stroke="url(#dwRimBright)" stroke-width="1.7"/>' +
       '</svg>'
   };
+
+  function renderIosStatusIcons(opts) {
+    const o = opts || {};
+    return (
+      '<span class="rds-ios-status-right" data-ios-status-icons>' +
+        IC.cellBars +
+        (o.fiveG ? '<span class="rds-sb-5g">5G</span>' : IC.wifiBar) +
+        IC.battery94 +
+      '</span>'
+    );
+  }
 
   function statusRingSvg(cls) {
     return (
@@ -333,6 +355,13 @@
   /* ------------------------------------------------------------------------
      Three.js 3D Physical Hardware Stage (WebGL + Synced CSS3DRenderer)
      1 Three.js world unit == 1 CSS pixel -> mathematically exact alignment!
+     - Full 360° horizontal & generous vertical orbit (zero cop-out clamping)
+     - Realistic solid Grade-5 Titanium chassis (~4.7mm/leaf Duo, ~8.5mm Pro)
+     - Pure jet-black OLED bezels with razor-slim 2.2px metallic outer rim
+     - Real 3D recessed USB-C port + contact tongue + screws + speaker holes
+     - Sculpted frosted Night Sky rear glass + multi-coated sapphire cameras
+     - Real physical 3D book-fold + live hinge-coupled spatial optical blur
+     - Zero CSS3D backface bleed-through when orbited 180° behind
      ------------------------------------------------------------------------ */
   function createThreeStage(viewportEl, screens, onOrbitChange) {
     const ctx = {
@@ -356,6 +385,11 @@
       currentClamAngleDeg: 106,
       targetProRotZ: 0,
       currentProRotZ: 0,
+      manualScrubbing: false,
+
+      // Live optical blur state (for telemetry & verification)
+      foldBlurPx: 0,
+      spatialBlurPx: 0,
 
       // Camera smooth tween state
       camGoalPos: null,
@@ -367,36 +401,38 @@
       lastReportedOrbited: false,
       lastReportedAngle: -1,
 
-      // Scene groups
+      // Scene groups & hardware flags
       duoBookGroup: null,
-      bookHingeRoot: null,
       bookLeftPivot: null,
       bookRightPivot: null,
       bookLeftMesh: null,
       bookSpineMesh: null,
+      bookKnuckles: [],
       duoClamGroup: null,
       clamTopPivot: null,
       proGroup: null,
       shadowMesh: null,
       cssObjs: {},
       screenEls: screens,
-      onAngleTick: null
+      onAngleTick: null,
+      onFoldNeedSnapshot: null,
+      foldSnapshotActive: false
     };
 
     /* Procedural Chamfered Rounded-Rectangle Slab Geometry (True Concentric Apple Corners!)
        tl, tr, br, bl are per-corner XY radii; centered at (0,0,0) with total Z depth = thickness. */
     function makeRoundedSlabGeo(THREE, w, h, thickness, radii, bevel) {
-      const bev = typeof bevel === 'number' ? bevel : 1.5;
+      const bev = typeof bevel === 'number' ? bevel : 1.6;
       const bw = w - bev * 2;
       const bh = h - bev * 2;
       const hw = bw / 2;
       const hh = bh / 2;
       const r = Array.isArray(radii) ? radii : [radii, radii, radii, radii];
-      const maxR = Math.min(hw, hh) - 1;
-      const tl = Math.max(1, Math.min(maxR, r[0] - bev));
-      const tr = Math.max(1, Math.min(maxR, r[1] - bev));
-      const br = Math.max(1, Math.min(maxR, r[2] - bev));
-      const bl = Math.max(1, Math.min(maxR, r[3] - bev));
+      const maxR = Math.min(hw, hh) - 0.5;
+      const tl = Math.max(0.6, Math.min(maxR, r[0] - bev));
+      const tr = Math.max(0.6, Math.min(maxR, r[1] - bev));
+      const br = Math.max(0.6, Math.min(maxR, r[2] - bev));
+      const bl = Math.max(0.6, Math.min(maxR, r[3] - bev));
 
       const shape = new THREE.Shape();
       shape.moveTo(-hw + bl, -hh);
@@ -409,14 +445,14 @@
       shape.lineTo(-hw, -hh + bl);
       shape.quadraticCurveTo(-hw, -hh, -hw + bl, -hh);
 
-      const coreDepth = Math.max(0.4, thickness - bev * 2);
+      const coreDepth = Math.max(0.3, thickness - bev * 2);
       const geo = new THREE.ExtrudeGeometry(shape, {
         depth: coreDepth,
         bevelEnabled: bev > 0,
         bevelThickness: bev,
         bevelSize: bev,
         bevelSegments: 4,
-        curveSegments: 20
+        curveSegments: 22
       });
       geo.translate(0, 0, -coreDepth / 2);
       geo.computeVertexNormals();
@@ -440,78 +476,294 @@
       return tex;
     }
 
-    function addCameraPlateau(THREE, parent, x, y, zBack, titaniumMat, darkGlassMat, lensRimMat, lensGlassMat) {
-      const plateauGroup = new THREE.Group();
-      plateauGroup.position.set(x, y, zBack - 2.6);
+    /* Subtle Satin Etched Rear Emblem (+ Faint MagSafe Ring on iPhone 18 Pro) */
+    function createRearEmblemTexture(THREE, includeMagSafe) {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, 512, 512);
 
-      const base = new THREE.Mesh(
-        new THREE.RoundedBoxGeometry(112, 118, 6.5, 4, 24),
-        titaniumMat
+      if (includeMagSafe) {
+        g.save();
+        g.strokeStyle = 'rgba(180, 198, 240, 0.13)';
+        g.lineWidth = 10;
+        g.beginPath();
+        g.arc(256, 256, 148, 0, Math.PI * 2);
+        g.stroke();
+        g.fillStyle = 'rgba(180, 198, 240, 0.12)';
+        g.fillRect(251, 422, 10, 44);
+        g.restore();
+      }
+
+      // Minimal Satin Etched Reflex Monogram Ring + Spark
+      g.save();
+      g.translate(256, 256);
+      g.strokeStyle = 'rgba(208, 220, 250, 0.26)';
+      g.lineWidth = 6.5;
+      g.beginPath();
+      g.arc(0, 0, 44, 0, Math.PI * 2);
+      g.stroke();
+
+      g.fillStyle = 'rgba(218, 228, 255, 0.28)';
+      g.beginPath();
+      g.moveTo(0, -24);
+      g.quadraticCurveTo(5, -5, 24, 0);
+      g.quadraticCurveTo(5, 5, 0, 24);
+      g.quadraticCurveTo(-5, 5, -24, 0);
+      g.quadraticCurveTo(-5, -5, 0, -24);
+      g.closePath();
+      g.fill();
+      g.restore();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* Real 3D Recessed USB-C Port + Inner Collar + Central Contact Tongue +
+       2 Machined Pentalobe Screws + Asymmetric Acoustic Speaker Perforations */
+    function addUsbCAndSpeakers(THREE, parent, cfg, mats) {
+      const g = new THREE.Group();
+      g.name = 'usbc-port-assembly';
+      g.position.set(cfg.x, cfg.y, cfg.z);
+      if (cfg.rotX) g.rotation.x = cfg.rotX;
+      if (cfg.rotY) g.rotation.y = cfg.rotY;
+      if (cfg.rotZ) g.rotation.z = cfg.rotZ;
+
+      const s = cfg.scale || 1;
+      const portW = 28 * s;
+      const portH = 9.2 * s;
+
+      // 1. Chamfered anodized outer collar flush with titanium edge
+      const outerCollar = new THREE.Mesh(
+        makeRoundedSlabGeo(THREE, portW + 3.4, portH + 2.6, 0.8, (portH + 2.6) / 2, 0.25),
+        mats.portCollar
       );
+      outerCollar.position.set(0, 0, 0.12);
+      g.add(outerCollar);
+
+      // 2. Dark recessed metallic inner bezel rim
+      const innerRim = new THREE.Mesh(
+        makeRoundedSlabGeo(THREE, portW + 1.2, portH + 0.8, 0.8, (portH + 0.8) / 2, 0.15),
+        mats.portRim
+      );
+      innerRim.position.set(0, 0, 0.22);
+      g.add(innerRim);
+
+      // 3. Deep jet-black recessed USB-C cavity cutout
+      const cavity = new THREE.Mesh(
+        makeRoundedSlabGeo(THREE, portW - 1.0, portH - 1.0, 1.0, (portH - 1.0) / 2, 0.1),
+        mats.cavityBlack
+      );
+      cavity.position.set(0, 0, 0.34);
+      g.add(cavity);
+
+      // 4. Real central horizontal USB-C contact tongue inside cavity
+      const tongue = new THREE.Mesh(
+        new THREE.BoxGeometry(portW - 9.2, 2.0 * s, 0.9),
+        mats.portTongue
+      );
+      tongue.position.set(0, 0, 0.56);
+      g.add(tongue);
+
+      // Subtle gold pin strip along contact tongue
+      const pins = new THREE.Mesh(
+        new THREE.BoxGeometry(portW - 12.2, 0.7 * s, 0.3),
+        mats.portGold
+      );
+      pins.position.set(0, 0, 0.92);
+      g.add(pins);
+
+      // 5. Two flanking machined Pentalobe screws
+      const screwOffset = 23.5 * s;
+      [-screwOffset, screwOffset].forEach(function (sx) {
+        const ring = new THREE.Mesh(new THREE.CircleGeometry(2.35 * s, 18), mats.cavityBlack);
+        ring.position.set(sx, 0, 0.28);
+        g.add(ring);
+
+        const head = new THREE.Mesh(new THREE.CircleGeometry(1.75 * s, 18), mats.screwHead);
+        head.position.set(sx, 0, 0.36);
+        g.add(head);
+
+        const star = new THREE.Mesh(new THREE.CircleGeometry(0.68 * s, 5), mats.cavityBlack);
+        star.position.set(sx, 0, 0.42);
+        g.add(star);
+      });
+
+      // 6. Asymmetric machined speaker & mic perforations (5 right, 4 left — real iPhone cadence!)
+      const rightHoles = [39, 46.8, 54.6, 62.4, 70.2];
+      const leftHoles = [-39, -46.8, -54.6, -62.4];
+      rightHoles.concat(leftHoles).forEach(function (hx) {
+        const xPos = hx * s;
+        const chamfer = new THREE.Mesh(new THREE.CircleGeometry(2.35 * s, 16), mats.portCollar);
+        chamfer.position.set(xPos, 0, 0.24);
+        g.add(chamfer);
+
+        const bore = new THREE.Mesh(new THREE.CircleGeometry(1.72 * s, 16), mats.cavityBlack);
+        bore.position.set(xPos, 0, 0.34);
+        g.add(bore);
+      });
+
+      parent.add(g);
+      return g;
+    }
+
+    /* Sculpted Apple Camera Plateau (Pro full-width horizontal OR Duo rounded-square)
+       with 3 realistic concentric sapphire-coated optical lenses, True Tone Flash & LiDAR */
+    function addCameraPlateau(THREE, parent, cfg, mats) {
+      const plateauGroup = new THREE.Group();
+      plateauGroup.name = 'camera-plateau';
+      plateauGroup.position.set(cfg.x, cfg.y, cfg.zBack);
+
+      const isProWide = cfg.variant === 'pro-wide';
+      const pw = isProWide ? 318 : 146;
+      const ph = isProWide ? 124 : 136;
+      const pr = isProWide ? 34 : 30;
+      const pd = 7.4;
+
+      // Sculpted Titanium / Frosted Glass Raised Plateau
+      const base = new THREE.Mesh(
+        makeRoundedSlabGeo(THREE, pw, ph, pd, pr, 2.2),
+        mats.plateauTitanium
+      );
+      base.position.z = -pd / 2 + 0.6;
       plateauGroup.add(base);
 
       const glassPad = new THREE.Mesh(
-        new THREE.RoundedBoxGeometry(102, 108, 2, 3, 20),
-        darkGlassMat
+        makeRoundedSlabGeo(THREE, pw - 10, ph - 10, 1.4, pr - 5, 0.4),
+        mats.plateauGlass
       );
-      glassPad.position.z = -2.6;
+      glassPad.position.z = -pd + 0.5;
       plateauGroup.add(glassPad);
 
-      // 3 Sapphire Camera Lenses
-      const lensCoords = [
-        [-22, 24],
-        [-22, -24],
-        [24, 0]
-      ];
-      lensCoords.forEach(function (pt) {
-        const rim = new THREE.Mesh(new THREE.CylinderGeometry(18, 19, 6.5, 28), lensRimMat);
-        rim.rotation.x = Math.PI / 2;
-        rim.position.set(pt[0], pt[1], -4.2);
-        plateauGroup.add(rim);
+      // Triangular 3-Lens Sapphire Camera Array
+      const lensCoords = isProWide
+        ? [[-102, 26], [-102, -26], [-48, 0]]
+        : [[-28, 28], [-28, -28], [26, 0]];
 
-        const glass = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 2, 24), lensGlassMat);
-        glass.rotation.x = Math.PI / 2;
-        glass.position.set(pt[0], pt[1], -6.8);
+      lensCoords.forEach(function (pt, idx) {
+        const outerR = isProWide ? 22.5 : 21.5;
+        const barrelR = outerR - 3.0;
+        const glassR = outerR - 5.4;
+
+        // Outer machined titanium camera bezel ring
+        const bezelRing = new THREE.Mesh(
+          new THREE.CylinderGeometry(outerR, outerR + 1.2, 6.2, 32),
+          mats.lensRim
+        );
+        bezelRing.rotation.x = Math.PI / 2;
+        bezelRing.position.set(pt[0], pt[1], -pd - 1.8);
+        plateauGroup.add(bezelRing);
+
+        // Dark anodized step ring
+        const stepRing = new THREE.Mesh(
+          new THREE.CylinderGeometry(barrelR, barrelR, 2.4, 28),
+          mats.cavityBlack
+        );
+        stepRing.rotation.x = Math.PI / 2;
+        stepRing.position.set(pt[0], pt[1], -pd - 4.2);
+        plateauGroup.add(stepRing);
+
+        // Deep multi-coated optical sapphire glass dome face
+        const glass = new THREE.Mesh(
+          new THREE.CircleGeometry(glassR, 28),
+          mats.lensGlass
+        );
+        glass.rotation.y = Math.PI;
+        glass.position.set(pt[0], pt[1], -pd - 5.45);
         plateauGroup.add(glass);
 
-        const glint = new THREE.Mesh(
-          new THREE.CircleGeometry(4.2, 16),
-          new THREE.MeshBasicMaterial({ color: 0x3b6cb7, transparent: true, opacity: 0.42 })
+        // Inner aperture iris ring
+        const iris = new THREE.Mesh(
+          new THREE.RingGeometry(glassR * 0.34, glassR * 0.52, 24),
+          new THREE.MeshBasicMaterial({ color: 0x0c1328, side: THREE.DoubleSide })
         );
-        glint.rotation.y = Math.PI;
-        glint.position.set(pt[0] - 4, pt[1] + 4, -7.9);
-        plateauGroup.add(glint);
+        iris.rotation.y = Math.PI;
+        iris.position.set(pt[0], pt[1], -pd - 5.58);
+        plateauGroup.add(iris);
+
+        // Deep indigo/violet multi-coated AR optical reflection
+        const arCoat = new THREE.Mesh(
+          new THREE.CircleGeometry(glassR * 0.32, 20),
+          new THREE.MeshBasicMaterial({
+            color: idx === 1 ? 0x4f46e5 : 0x3b6cb7,
+            transparent: true,
+            opacity: 0.44
+          })
+        );
+        arCoat.rotation.y = Math.PI;
+        arCoat.position.set(pt[0] - 2.2, pt[1] + 2.4, -pd - 5.65);
+        plateauGroup.add(arCoat);
+
+        // Crisp sapphire specular highlight pin
+        const spec = new THREE.Mesh(
+          new THREE.CircleGeometry(2.4, 14),
+          new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.52 })
+        );
+        spec.rotation.y = Math.PI;
+        spec.position.set(pt[0] - 5.2, pt[1] + 5.2, -pd - 5.72);
+        plateauGroup.add(spec);
       });
 
-      // Warm Flash & LiDAR Scanner
+      // True Tone Adaptive LED Flash + LiDAR Scanner + Rear Acoustic Mic Pinhole
+      const flashPos = isProWide ? [108, 30] : [30, 36];
+      const lidarPos = isProWide ? [108, -30] : [30, -36];
+      const micPos = isProWide ? [108, 0] : [48, -14];
+
+      const flashRing = new THREE.Mesh(new THREE.RingGeometry(7.2, 9.2, 24), mats.lensRim);
+      flashRing.rotation.y = Math.PI;
+      flashRing.position.set(flashPos[0], flashPos[1], -pd - 0.35);
+      plateauGroup.add(flashRing);
+
       const flash = new THREE.Mesh(
-        new THREE.CircleGeometry(7.5, 20),
-        new THREE.MeshStandardMaterial({ color: 0xffe4b8, roughness: 0.25, metalness: 0.2, emissive: 0x3b2e18 })
+        new THREE.CircleGeometry(7.4, 24),
+        new THREE.MeshStandardMaterial({
+          color: 0xfff1d6,
+          roughness: 0.22,
+          metalness: 0.1,
+          emissive: 0x4a3b20,
+          emissiveIntensity: 0.45
+        })
       );
       flash.rotation.y = Math.PI;
-      flash.position.set(24, 30, -4.1);
+      flash.position.set(flashPos[0], flashPos[1], -pd - 0.45);
       plateauGroup.add(flash);
 
+      const lidarRim = new THREE.Mesh(new THREE.RingGeometry(6.8, 8.6, 24), mats.lensRim);
+      lidarRim.rotation.y = Math.PI;
+      lidarRim.position.set(lidarPos[0], lidarPos[1], -pd - 0.35);
+      plateauGroup.add(lidarRim);
+
       const lidar = new THREE.Mesh(
-        new THREE.CircleGeometry(6.8, 20),
-        new THREE.MeshStandardMaterial({ color: 0x090b12, roughness: 0.15, metalness: 0.7 })
+        new THREE.CircleGeometry(6.9, 24),
+        new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 0.1, metalness: 0.8 })
       );
       lidar.rotation.y = Math.PI;
-      lidar.position.set(24, -30, -4.1);
+      lidar.position.set(lidarPos[0], lidarPos[1], -pd - 0.45);
       plateauGroup.add(lidar);
 
+      const rearMic = new THREE.Mesh(new THREE.CircleGeometry(2.2, 16), mats.cavityBlack);
+      rearMic.rotation.y = Math.PI;
+      rearMic.position.set(micPos[0], micPos[1], -pd - 0.4);
+      plateauGroup.add(rearMic);
+
       parent.add(plateauGroup);
+      return plateauGroup;
     }
 
-    function addSideButtons(THREE, parent, sideX, mat) {
-      const specs = [
-        { y: 120, h: 36 },
-        { y: 58, h: 52 },
-        { y: -6, h: 52 }
+    function addSideButtons(THREE, parent, sideX, mat, specs) {
+      const list = specs || [
+        { y: 122, h: 34, depth: 6.2 },
+        { y: 58, h: 52, depth: 6.2 },
+        { y: -6, h: 52, depth: 6.2 }
       ];
-      specs.forEach(function (s) {
-        const b = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, s.h, 4.4, 2, 1.4), mat);
-        b.position.set(sideX, s.y, 0);
+      list.forEach(function (s) {
+        const b = new THREE.Mesh(
+          new THREE.RoundedBoxGeometry(3.4, s.h, s.depth || 6.2, 2, 1.5),
+          mat
+        );
+        b.position.set(sideX, s.y, s.z || 0);
         parent.add(b);
       });
     }
@@ -528,10 +780,11 @@
 
       if (mode === 'duo-clamshell') {
         const isNarrow = stageW < 520;
-        const d = fitDist(760, 610, isNarrow ? 1.20 : 1.22);
-        const az = THREE.MathUtils.degToRad(-9);
-        const pol = THREE.MathUtils.degToRad(53);
-        const target = new THREE.Vector3(0, 128, 146);
+        const d = fitDist(780, 620, isNarrow ? 1.22 : 1.22);
+        // Subtle right-front 3/4 hero angle showcasing thicker titanium body + right-edge USB-C port!
+        const az = THREE.MathUtils.degToRad(15);
+        const pol = THREE.MathUtils.degToRad(56);
+        const target = new THREE.Vector3(0, 126, 146);
         const pos = new THREE.Vector3(
           target.x + d * Math.sin(pol) * Math.sin(az),
           target.y + d * Math.cos(pol),
@@ -541,22 +794,22 @@
       }
 
       if (mode === 'duo-unfolded') {
-        const d = fitDist(856, 632, 1.09);
+        const d = fitDist(860, 636, 1.09);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
       if (mode === 'pro-portrait') {
-        const d = fitDist(416, 698, 1.08);
+        const d = fitDist(410, 696, 1.08);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
       if (mode === 'pro-landscape') {
-        const d = fitDist(704, 422, 1.10);
+        const d = fitDist(702, 420, 1.10);
         return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
       }
 
       // duo-cover (5.4" Folded)
-      const d = fitDist(452, 632, 1.10);
+      const d = fitDist(452, 636, 1.10);
       return { pos: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 0) };
     }
 
@@ -566,7 +819,7 @@
       return coarse || narrow;
     }
 
-    function applyOrbitLimits(mode) {
+    function applyOrbitLimits() {
       if (!ctx.controls) return;
       const c = ctx.controls;
       const mobileScrollSafe = isMobileTouchViewport();
@@ -576,17 +829,11 @@
         ctx.webgl.domElement.style.pointerEvents = mobileScrollSafe ? 'none' : 'auto';
         ctx.webgl.domElement.style.cursor = mobileScrollSafe ? 'default' : 'grab';
       }
-      if (mode === 'duo-clamshell') {
-        c.minAzimuthAngle = -Math.PI * 0.42;
-        c.maxAzimuthAngle = Math.PI * 0.42;
-        c.minPolarAngle = 0.34;
-        c.maxPolarAngle = Math.PI * 0.485;
-      } else {
-        c.minAzimuthAngle = -Math.PI * 0.24;
-        c.maxAzimuthAngle = Math.PI * 0.24;
-        c.minPolarAngle = Math.PI * 0.34;
-        c.maxPolarAngle = Math.PI * 0.66;
-      }
+      // FULL 360° horizontal orbit + generous vertical orbit on ALL postures & devices!
+      c.minAzimuthAngle = -Infinity;
+      c.maxAzimuthAngle = Infinity;
+      c.minPolarAngle = 0.12;
+      c.maxPolarAngle = Math.PI - 0.12;
     }
 
     function setCameraImmediate(pose) {
@@ -613,44 +860,87 @@
       ctx.camTweening = true;
     }
 
+    /* Apply Spatial / Positional Optical Blur directly from physical hinge angle!
+       Settles to EXACT 0px razor-sharp focus at resting 0°, 106° Clamshell, and 180°. */
+    function applyOpticalFoldBlur(screenEl, factor) {
+      if (!screenEl) return;
+      const viewport = screenEl.querySelector('[data-screen-content]') || screenEl.querySelector('.rds-fold-clip-inner');
+      const optics = screenEl.querySelector('[data-fold-optics]');
+      if (factor <= 0.008) {
+        if (viewport && viewport.style.filter) viewport.style.filter = '';
+        if (optics) {
+          optics.style.opacity = '0';
+          optics.style.setProperty('--fold-spatial-blur', '0px');
+        }
+        return;
+      }
+      const contentBlur = factor * 4.6;
+      const spatialBlur = factor * 11.5;
+      const sat = 1 + factor * 0.16;
+      if (viewport) {
+        viewport.style.filter = 'blur(' + contentBlur.toFixed(2) + 'px) saturate(' + sat.toFixed(2) + ')';
+      }
+      if (optics) {
+        optics.style.opacity = Math.min(1, factor * 1.1).toFixed(3);
+        optics.style.setProperty('--fold-spatial-blur', spatialBlur.toFixed(2) + 'px');
+      }
+    }
+
     function updateBookRig() {
       if (!ctx.duoBookGroup) return;
       const THREE = ctx.THREE;
-      const deg = ctx.currentHingeDeg; // 0 (folded) -> 180 (unfolded flat)
-      const t = Math.max(0, Math.min(1, deg / 180));
+      const deg = Math.max(0, Math.min(180, ctx.currentHingeDeg)); // 0 (folded) -> 180 (unfolded flat)
+      const t = deg / 180;
       const foldRad = THREE.MathUtils.degToRad(180 - deg); // PI at 0deg -> 0 at 180deg
 
-      // Center folded stack at x=0 and unfolded duo at x=0
-      ctx.duoBookGroup.position.x = -205 * (1 - t);
+      // Center folded stack at (0,0,0), unfolded duo at (0,0,0), and gently shift mid-fold so opening wing stays framed!
+      const midSin = Math.sin(t * Math.PI);
+      ctx.duoBookGroup.position.x = -206 * (1 - t) + midSin * 62;
+      ctx.duoBookGroup.position.z = -9.75 * (1 - t) - midSin * 110;
 
-      // Physical separation when stacked at 0deg so left leaf sits cleanly in front of right leaf
-      const zSep = 6.2 * Math.pow(1 - t, 1.4);
+      // Physical thickness clearance (each leaf is 19px thick -> 19.5px center-to-center when folded)
+      const zSep = 19.5 * Math.pow(1 - t, 1.32);
       ctx.bookLeftPivot.position.z = zSep;
-      ctx.bookLeftMesh.position.z = -5.5 * (1 - t);
+      ctx.bookLeftMesh.position.z = 0;
       ctx.bookLeftPivot.rotation.y = foldRad;
 
-      // Subtle studio yaw during open/close motion so titanium edge & hinge glint
-      ctx.duoBookGroup.rotation.y = Math.sin(t * Math.PI) * 0.2;
+      // Articulated spine barrel smoothly bridges both leaves when folded & sits flush when unfolded
+      if (ctx.bookSpineMesh) {
+        ctx.bookSpineMesh.position.z = 9.75 * (1 - t);
+        ctx.bookSpineMesh.scale.set(1 + 0.18 * (1 - t), 1, 1 + 0.96 * (1 - t));
+      }
+      ctx.bookKnuckles.forEach(function (kn) {
+        kn.position.z = 9.75 * (1 - t);
+        kn.scale.set(1 + 0.14 * (1 - t), 1, 1 + 0.96 * (1 - t));
+      });
 
-      // Screen cross-handover at perpendicular (88 deg) — set CSS3DObject.visible AND pointerEvents!
+      // Subtle dynamic yaw during mid-unfold so BOTH hinged leaves catch light and face viewer cleanly
+      ctx.duoBookGroup.rotation.y = midSin * -0.26;
+
+      // Live hinge-coupled Spatial / Positional Optical Blur!
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
-      const showCover = isBook && deg < 88;
-      const showFlat = isBook && deg >= 88;
-      if (ctx.cssObjs.cover) ctx.cssObjs.cover.visible = showCover;
-      if (ctx.cssObjs.flat) ctx.cssObjs.flat.visible = showFlat;
-      ctx.screenEls.cover.style.pointerEvents = showCover ? 'auto' : 'none';
-      ctx.screenEls.flat.style.pointerEvents = showFlat ? 'auto' : 'none';
-      if (showFlat) {
-        const flatAlpha = Math.max(0, Math.min(1, (deg - 88) / 36));
-        ctx.screenEls.flat.style.opacity = flatAlpha.toFixed(3);
-      } else {
-        ctx.screenEls.cover.style.opacity = '1';
+      const foldFactor = isBook ? midSin : 0;
+      ctx.foldBlurPx = foldFactor > 0.008 ? Number((foldFactor * 4.6).toFixed(2)) : 0;
+      ctx.spatialBlurPx = foldFactor > 0.008 ? Number((foldFactor * 11.5).toFixed(2)) : 0;
+
+      // Sync bent-half snapshot when actively mid-fold (2° .. 176°)
+      const inMidFold = isBook && deg > 2 && deg < 177;
+      if (inMidFold && !ctx.foldSnapshotActive) {
+        ctx.foldSnapshotActive = true;
+        ctx.onFoldNeedSnapshot && ctx.onFoldNeedSnapshot();
+      } else if (!inMidFold && ctx.foldSnapshotActive) {
+        ctx.foldSnapshotActive = false;
       }
 
-      if (ctx.shadowMesh && (ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded')) {
-        const sw = 480 + 440 * t;
-        ctx.shadowMesh.scale.set(sw, 180, 1);
-        ctx.shadowMesh.position.set(0, -334, -20);
+      applyOpticalFoldBlur(ctx.screenEls.cover, foldFactor);
+      applyOpticalFoldBlur(ctx.screenEls.flat, deg >= 177 ? 0 : foldFactor);
+      applyOpticalFoldBlur(ctx.screenEls.foldLeft, foldFactor);
+      applyOpticalFoldBlur(ctx.screenEls.foldRight, foldFactor);
+
+      if (ctx.shadowMesh && isBook) {
+        const sw = 490 + 440 * t;
+        ctx.shadowMesh.scale.set(sw, 195, 1);
+        ctx.shadowMesh.position.set(0, -334, -10);
         ctx.shadowMesh.rotation.set(-Math.PI / 2, 0, 0);
       }
     }
@@ -658,13 +948,25 @@
     function updateClamRig() {
       if (!ctx.duoClamGroup || !ctx.clamTopPivot) return;
       const THREE = ctx.THREE;
-      // Opening angle 106 deg => tilt back 16 deg past vertical
       const tiltBackDeg = ctx.currentClamAngleDeg - 90;
       ctx.clamTopPivot.rotation.x = -THREE.MathUtils.degToRad(tiltBackDeg);
 
+      // Spatial blur smoothly engages during Clamshell opening motion & settles to EXACT 0px at rest!
+      if (ctx.mode === 'duo-clamshell') {
+        const motionDelta = Math.abs(ctx.targetClamAngleDeg - ctx.currentClamAngleDeg);
+        const clamFactor = motionDelta > 0.4 ? Math.min(1, motionDelta / 42) : 0;
+        ctx.foldBlurPx = clamFactor > 0.008 ? Number((clamFactor * 7.8).toFixed(2)) : 0;
+        ctx.spatialBlurPx = clamFactor > 0.008 ? Number((clamFactor * 14.5).toFixed(2)) : 0;
+        applyOpticalFoldBlur(ctx.screenEls.clamTop, clamFactor);
+        applyOpticalFoldBlur(ctx.screenEls.clamBottom, clamFactor);
+      } else {
+        applyOpticalFoldBlur(ctx.screenEls.clamTop, 0);
+        applyOpticalFoldBlur(ctx.screenEls.clamBottom, 0);
+      }
+
       if (ctx.shadowMesh && ctx.mode === 'duo-clamshell') {
-        ctx.shadowMesh.scale.set(760, 540, 1);
-        ctx.shadowMesh.position.set(0, -3, 175);
+        ctx.shadowMesh.scale.set(780, 560, 1);
+        ctx.shadowMesh.position.set(0, -2, 178);
         ctx.shadowMesh.rotation.set(-Math.PI / 2, 0, 0);
       }
     }
@@ -674,15 +976,87 @@
       ctx.proGroup.rotation.z = ctx.currentProRotZ;
       const isPort = ctx.mode === 'pro-portrait';
       const isLand = ctx.mode === 'pro-landscape';
-      if (ctx.cssObjs.proPortrait) ctx.cssObjs.proPortrait.visible = isPort;
-      if (ctx.cssObjs.proLandscape) ctx.cssObjs.proLandscape.visible = isLand;
-      ctx.screenEls.proPortrait.style.pointerEvents = isPort ? 'auto' : 'none';
-      ctx.screenEls.proLandscape.style.pointerEvents = isLand ? 'auto' : 'none';
+      if (isPort || isLand) {
+        ctx.foldBlurPx = 0;
+        ctx.spatialBlurPx = 0;
+      }
 
       if (ctx.shadowMesh && (isPort || isLand)) {
-        ctx.shadowMesh.scale.set(isLand ? 700 : 440, 170, 1);
-        ctx.shadowMesh.position.set(0, isLand ? -215 : -366, -18);
+        ctx.shadowMesh.scale.set(isLand ? 700 : 440, 185, 1);
+        ctx.shadowMesh.position.set(0, isLand ? -215 : -366, -10);
         ctx.shadowMesh.rotation.set(-Math.PI / 2, 0, 0);
+      }
+    }
+
+    /* Bulletproof World-Space Backface Culling for ALL CSS3D Screens!
+       Prevents ANY CSS3D bleed-through or ghost hits when orbiting 180° behind! */
+    const _tmpPos = { v: null };
+    const _tmpQuat = { v: null };
+    const _tmpNorm = { v: null };
+    const _tmpToCam = { v: null };
+
+    function isCssObjFacingCamera(cssObj) {
+      if (!cssObj || !ctx.camera || !ctx.THREE) return false;
+      const THREE = ctx.THREE;
+      if (!_tmpPos.v) {
+        _tmpPos.v = new THREE.Vector3();
+        _tmpQuat.v = new THREE.Quaternion();
+        _tmpNorm.v = new THREE.Vector3();
+        _tmpToCam.v = new THREE.Vector3();
+      }
+      cssObj.updateWorldMatrix(true, false);
+      _tmpPos.v.setFromMatrixPosition(cssObj.matrixWorld);
+      _tmpQuat.v.setFromRotationMatrix(cssObj.matrixWorld);
+      _tmpNorm.v.set(0, 0, 1).applyQuaternion(_tmpQuat.v).normalize();
+      _tmpToCam.v.copy(ctx.camera.position).sub(_tmpPos.v).normalize();
+      return _tmpNorm.v.dot(_tmpToCam.v) > 0.025;
+    }
+
+    function updateCssVisibilityAndCrease() {
+      if (!ctx.ready) return;
+      const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
+      const isClam = ctx.mode === 'duo-clamshell';
+      const isPort = ctx.mode === 'pro-portrait';
+      const isLand = ctx.mode === 'pro-landscape';
+      const deg = ctx.currentHingeDeg;
+      const inMidFold = isBook && deg > 2 && deg < 177;
+
+      // Clamshell occlusion guard: when camera orbits behind the vertical Top Lid (cam.z < 0),
+      // the Top Lid physically occludes the horizontal keyboard base — hide BOTH CSS3D screens
+      // so the WebGL rear camera plateau & titanium lid NEVER have CSS3D floating over them!
+      const clamBehindLid = isClam && ctx.camera && ctx.camera.position.z < -8;
+
+      const want = {
+        cover: isBook && deg < 168,
+        flat: isBook && deg >= 177,
+        foldLeft: inMidFold && deg >= 10,
+        foldRight: inMidFold && deg >= 6,
+        clamTop: isClam && !clamBehindLid,
+        clamBottom: isClam && !clamBehindLid,
+        proPortrait: isPort,
+        proLandscape: isLand
+      };
+
+      Object.keys(want).forEach(function (k) {
+        const obj = ctx.cssObjs[k];
+        const el = ctx.screenEls[k];
+        if (!obj || !el) return;
+        const show = want[k] && isCssObjFacingCamera(obj);
+        obj.visible = show;
+        const interactive = show && k !== 'foldLeft' && k !== 'foldRight';
+        el.style.pointerEvents = interactive ? 'auto' : 'none';
+      });
+
+      // Dynamic OLED Micro-Crease reflection shift coupled to camera azimuth angle!
+      const flatCrease = ctx.screenEls.flat && ctx.screenEls.flat.querySelector('[data-oled-crease]');
+      if (flatCrease && ctx.camera && ctx.controls) {
+        const dx = ctx.camera.position.x - ctx.controls.target.x;
+        const dz = ctx.camera.position.z - ctx.controls.target.z;
+        const azRad = Math.atan2(dx, Math.max(1, Math.abs(dz)));
+        const shift = Math.max(-1, Math.min(1, azRad / 0.7));
+        const glint = Math.min(0.08, 0.02 + Math.abs(shift) * 0.06);
+        flatCrease.style.setProperty('--crease-shift', shift.toFixed(3));
+        flatCrease.style.setProperty('--crease-glint', glint.toFixed(3));
       }
     }
 
@@ -690,40 +1064,24 @@
       if (!ctx.ready) return;
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
       const isClam = ctx.mode === 'duo-clamshell';
-      const isPort = ctx.mode === 'pro-portrait';
-      const isLand = ctx.mode === 'pro-landscape';
-      const isPro = isPort || isLand;
+      const isPro = ctx.mode === 'pro-portrait' || ctx.mode === 'pro-landscape';
 
       ctx.duoBookGroup.visible = isBook;
       ctx.duoClamGroup.visible = isClam;
       ctx.proGroup.visible = isPro;
-
-      const showCover = isBook && ctx.currentHingeDeg < 88;
-      const showFlat = isBook && ctx.currentHingeDeg >= 88;
-      if (ctx.cssObjs.cover) ctx.cssObjs.cover.visible = showCover;
-      if (ctx.cssObjs.flat) ctx.cssObjs.flat.visible = showFlat;
-      if (ctx.cssObjs.clamTop) ctx.cssObjs.clamTop.visible = isClam;
-      if (ctx.cssObjs.clamBottom) ctx.cssObjs.clamBottom.visible = isClam;
-      if (ctx.cssObjs.proPortrait) ctx.cssObjs.proPortrait.visible = isPort;
-      if (ctx.cssObjs.proLandscape) ctx.cssObjs.proLandscape.visible = isLand;
-
-      ctx.screenEls.cover.style.pointerEvents = showCover ? 'auto' : 'none';
-      ctx.screenEls.flat.style.pointerEvents = showFlat ? 'auto' : 'none';
-      ctx.screenEls.clamTop.style.pointerEvents = isClam ? 'auto' : 'none';
-      ctx.screenEls.clamBottom.style.pointerEvents = isClam ? 'auto' : 'none';
-      ctx.screenEls.proPortrait.style.pointerEvents = isPort ? 'auto' : 'none';
-      ctx.screenEls.proLandscape.style.pointerEvents = isLand ? 'auto' : 'none';
+      updateCssVisibilityAndCrease();
     }
 
     function setMode(nextMode, instant) {
       const prevMode = ctx.mode;
       ctx.mode = nextMode;
+      ctx.manualScrubbing = false;
       if (nextMode === 'duo-cover') ctx.targetHingeDeg = 0;
       else if (nextMode === 'duo-unfolded') ctx.targetHingeDeg = 180;
       else if (nextMode === 'duo-clamshell') {
         ctx.targetClamAngleDeg = 106;
         if (prevMode !== 'duo-clamshell' && !instant) {
-          ctx.currentClamAngleDeg = 152; // smoothly folds down into 106 deg laptop angle!
+          ctx.currentClamAngleDeg = 152;
         } else if (instant) {
           ctx.currentClamAngleDeg = 106;
         }
@@ -744,17 +1102,53 @@
         return;
       }
 
-      applyOrbitLimits(nextMode);
-      syncVisibility();
+      applyOrbitLimits();
       updateBookRig();
       updateClamRig();
       updateProRig();
+      ctx._syncCssMirrors && ctx._syncCssMirrors();
+      syncVisibility();
 
       const w = Math.max(300, viewportEl.clientWidth || 860);
       const h = Math.max(360, viewportEl.clientHeight || 672);
       const pose = computeCameraPose(nextMode, w, h);
       if (instant || prevMode === nextMode) setCameraImmediate(pose);
       else tweenCameraTo(pose);
+    }
+
+    /* Direct live scrubbing of the 3D Duo Book Hinge (0° — 180°) */
+    function setHingeAngle(deg, instant) {
+      const clamped = Math.max(0, Math.min(180, Number(deg) || 0));
+      const wasClamOrPro = ctx.mode !== 'duo-cover' && ctx.mode !== 'duo-unfolded';
+      ctx.mode = clamped >= 90 ? 'duo-unfolded' : 'duo-cover';
+      ctx.manualScrubbing = true;
+      ctx.targetHingeDeg = clamped;
+      if (instant !== false) {
+        ctx.currentHingeDeg = clamped;
+      }
+      if (!ctx.ready) {
+        updateFallbackLayout();
+        return;
+      }
+      applyOrbitLimits();
+      updateBookRig();
+      ctx._syncCssMirrors && ctx._syncCssMirrors();
+      syncVisibility();
+
+      // Fit camera smoothly to frame the opening/closing Duo cleanly with zero edge clipping!
+      const w = Math.max(300, viewportEl.clientWidth || 860);
+      const h = Math.max(360, viewportEl.clientHeight || 672);
+      if (wasClamOrPro || (!ctx.isOrbited && clamped > 5 && clamped < 175)) {
+        const pose = computeCameraPose('duo-unfolded', w, h);
+        // Pull camera slightly back during mid-fold so the swung-forward left wing fits 100% in frame!
+        pose.pos.z *= 1.24;
+        if (instant !== false) setCameraImmediate(pose);
+        else tweenCameraTo(pose);
+      } else if (!ctx.isOrbited && (clamped <= 5 || clamped >= 175)) {
+        const pose = computeCameraPose(clamped >= 175 ? 'duo-unfolded' : 'duo-cover', w, h);
+        if (instant !== false) setCameraImmediate(pose);
+        else tweenCameraTo(pose);
+      }
     }
 
     function resize() {
@@ -771,7 +1165,7 @@
       ctx.camera.updateProjectionMatrix();
       ctx.webgl.setSize(w, h, false);
       ctx.css3d.setSize(w, h);
-      applyOrbitLimits(ctx.mode);
+      applyOrbitLimits();
       const pose = computeCameraPose(ctx.mode, w, h);
       if (!ctx.isOrbited) {
         setCameraImmediate(pose);
@@ -811,6 +1205,7 @@
         ctx.camTweening = false;
         ctx.camera.position.copy(nextPos);
         ctx.controls.update();
+        updateCssVisibilityAndCrease();
       }
       const drifted = !ctx.defaultCamPos || nextPos.distanceTo(ctx.defaultCamPos) > 26;
       ctx.isOrbited = drifted;
@@ -828,8 +1223,8 @@
       viewportEl.style.justifyContent = 'center';
       fallbackWrap = document.createElement('div');
       fallbackWrap.className = 'rds-fallback-frame';
-      Object.values(screens).forEach(function (el) {
-        fallbackWrap.appendChild(el);
+      ['cover', 'flat', 'clamTop', 'clamBottom', 'proPortrait', 'proLandscape'].forEach(function (k) {
+        if (screens[k]) fallbackWrap.appendChild(screens[k]);
       });
       viewportEl.appendChild(fallbackWrap);
       updateFallbackLayout();
@@ -850,76 +1245,9 @@
       else if (ctx.mode === 'pro-landscape') screens.proLandscape.style.display = 'block';
 
       const w = viewportEl.clientWidth || 840;
-      const targetW = ctx.mode === 'duo-unfolded' ? 816 : (ctx.mode === 'duo-clamshell' ? 604 : (ctx.mode === 'pro-landscape' ? 674 : 420));
+      const targetW = ctx.mode === 'duo-unfolded' ? 824 : (ctx.mode === 'duo-clamshell' ? 604 : (ctx.mode === 'pro-landscape' ? 674 : 420));
       const scale = Math.min(1, (w - 24) / targetW);
       fallbackWrap.style.transform = 'scale(' + scale.toFixed(4) + ')';
-    }
-
-    function animate() {
-      if (ctx.destroyed) return;
-      ctx.rafId = requestAnimationFrame(animate);
-
-      // Smooth spring-like interpolation for book hinge & clamshell angle
-      const bookDiff = ctx.targetHingeDeg - ctx.currentHingeDeg;
-      if (Math.abs(bookDiff) > 0.12) {
-        ctx.currentHingeDeg += bookDiff * 0.14;
-      } else {
-        ctx.currentHingeDeg = ctx.targetHingeDeg;
-      }
-
-      const clamDiff = ctx.targetClamAngleDeg - ctx.currentClamAngleDeg;
-      if (Math.abs(clamDiff) > 0.12) {
-        ctx.currentClamAngleDeg += clamDiff * 0.14;
-      } else {
-        ctx.currentClamAngleDeg = ctx.targetClamAngleDeg;
-      }
-
-      const proDiff = ctx.targetProRotZ - ctx.currentProRotZ;
-      if (Math.abs(proDiff) > 0.004) {
-        ctx.currentProRotZ += proDiff * 0.16;
-      } else {
-        ctx.currentProRotZ = ctx.targetProRotZ;
-      }
-
-      updateBookRig();
-      updateClamRig();
-      updateProRig();
-
-      // Report live animating hinge angle for side rail readout
-      const shownAngle = ctx.mode === 'duo-clamshell'
-        ? Math.round(ctx.currentClamAngleDeg)
-        : Math.round(ctx.currentHingeDeg);
-      if (shownAngle !== ctx.lastReportedAngle) {
-        ctx.lastReportedAngle = shownAngle;
-        ctx.onAngleTick && ctx.onAngleTick(shownAngle);
-      }
-
-      // Smooth camera preset tween
-      if (ctx.camTweening && ctx.camGoalPos && ctx.camGoalTarget) {
-        ctx.camera.position.lerp(ctx.camGoalPos, 0.14);
-        ctx.controls.target.lerp(ctx.camGoalTarget, 0.14);
-        if (ctx.camera.position.distanceTo(ctx.camGoalPos) < 1.5 &&
-            ctx.controls.target.distanceTo(ctx.camGoalTarget) < 1.5) {
-          ctx.camera.position.copy(ctx.camGoalPos);
-          ctx.controls.target.copy(ctx.camGoalTarget);
-          ctx.camTweening = false;
-        }
-      }
-
-      ctx.controls.update();
-
-      // Detect whether user orbited away from hero angle
-      if (!ctx.camTweening && ctx.defaultCamPos) {
-        const drifted = ctx.camera.position.distanceTo(ctx.defaultCamPos) > 26;
-        if (drifted !== ctx.lastReportedOrbited) {
-          ctx.isOrbited = drifted;
-          ctx.lastReportedOrbited = drifted;
-          onOrbitChange && onOrbitChange(drifted);
-        }
-      }
-
-      ctx.webgl.render(ctx.scene, ctx.camera);
-      ctx.css3d.render(ctx.cssScene, ctx.camera);
     }
 
     // Async boot of Three.js WebGL + CSS3DRenderer
@@ -944,7 +1272,7 @@
         webgl.setSize(w, h, false);
         webgl.setClearColor(0x000000, 0);
         webgl.toneMapping = THREE.ACESFilmicToneMapping;
-        webgl.toneMappingExposure = 1.18;
+        webgl.toneMappingExposure = 1.15;
         webgl.domElement.className = 'rds-webgl-canvas';
 
         const css3d = new THREE.CSS3DRenderer();
@@ -964,14 +1292,17 @@
         scene.environment = envTex;
         pmrem.dispose();
 
-        // Studio Lights
-        scene.add(new THREE.AmbientLight(0xdbe4ff, 0.72));
+        // Balanced Studio Keynote Lighting (Front, Rear Rim, Edge Grazing!)
+        scene.add(new THREE.AmbientLight(0xdbe4ff, 0.74));
         const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
-        keyLight.position.set(420, 680, 740);
+        keyLight.position.set(460, 680, 740);
         scene.add(keyLight);
-        const rimLight = new THREE.DirectionalLight(0x88b4ff, 1.15);
-        rimLight.position.set(-540, 320, -480);
+        const rimLight = new THREE.DirectionalLight(0x9bc0ff, 1.35);
+        rimLight.position.set(-540, 380, -680);
         scene.add(rimLight);
+        const backFill = new THREE.DirectionalLight(0xeef4ff, 0.95);
+        backFill.position.set(480, -180, -640);
+        scene.add(backFill);
         const fillLight = new THREE.DirectionalLight(0xeef2ff, 0.55);
         fillLight.position.set(-340, -240, 560);
         scene.add(fillLight);
@@ -982,53 +1313,113 @@
         controls.dampingFactor = 0.08;
         controls.enableZoom = false;
         controls.enablePan = false;
-        controls.rotateSpeed = 0.72;
+        controls.rotateSpeed = 0.78;
         controls.addEventListener('start', function () {
           ctx.camTweening = false;
         });
 
-        // Shared Grade-5 Night Sky Titanium & Glass PBR Materials
+        // Shared Grade-5 Night Sky Titanium & Pure Jet-Black Ceramic Shield Materials
         const titaniumMat = new THREE.MeshStandardMaterial({
-          color: 0x454e63,
+          color: 0x31384a,
           metalness: 0.88,
-          roughness: 0.24,
-          envMapIntensity: 1.45
+          roughness: 0.27,
+          envMapIntensity: 1.28
         });
         const hingeMat = new THREE.MeshStandardMaterial({
-          color: 0x5c6782,
-          metalness: 0.94,
+          color: 0x545f78,
+          metalness: 0.95,
           roughness: 0.16,
-          envMapIntensity: 1.7
+          envMapIntensity: 1.65
         });
-        const bezelMat = new THREE.MeshStandardMaterial({
-          color: 0x0b0d14,
-          metalness: 0.35,
-          roughness: 0.22
+        // PURE JET-BLACK OLED BEZEL GLASS (NEVER washes out to light gray!)
+        const obsidianGlassMat = new THREE.MeshStandardMaterial({
+          color: 0x010102,
+          metalness: 0.0,
+          roughness: 0.14,
+          envMapIntensity: 0.12
         });
         const backGlassMat = new THREE.MeshStandardMaterial({
-          color: 0x1e2436,
-          metalness: 0.32,
-          roughness: 0.34,
-          envMapIntensity: 1.1
+          color: 0x1a2030,
+          metalness: 0.24,
+          roughness: 0.42,
+          envMapIntensity: 0.95
         });
-        const lensRimMat = new THREE.MeshStandardMaterial({
-          color: 0x59657f,
-          metalness: 0.92,
-          roughness: 0.18
-        });
-        const lensGlassMat = new THREE.MeshStandardMaterial({
-          color: 0x060916,
-          metalness: 0.9,
-          roughness: 0.06,
-          envMapIntensity: 1.8
+        const antennaMat = new THREE.MeshStandardMaterial({
+          color: 0x262c3a,
+          metalness: 0.2,
+          roughness: 0.7
         });
 
-        // Soft Grounded Studio Contact Shadow Plane (transparent directly on site background!)
+        const detailMats = {
+          plateauTitanium: new THREE.MeshStandardMaterial({
+            color: 0x353d50,
+            metalness: 0.86,
+            roughness: 0.24,
+            envMapIntensity: 1.35
+          }),
+          plateauGlass: new THREE.MeshStandardMaterial({
+            color: 0x141926,
+            metalness: 0.3,
+            roughness: 0.24,
+            envMapIntensity: 1.15
+          }),
+          lensRim: new THREE.MeshStandardMaterial({
+            color: 0x626e8a,
+            metalness: 0.94,
+            roughness: 0.16,
+            envMapIntensity: 1.65
+          }),
+          lensGlass: new THREE.MeshStandardMaterial({
+            color: 0x050814,
+            metalness: 0.92,
+            roughness: 0.05,
+            envMapIntensity: 1.85
+          }),
+          portCollar: new THREE.MeshStandardMaterial({
+            color: 0x222836,
+            metalness: 0.9,
+            roughness: 0.26
+          }),
+          portRim: new THREE.MeshStandardMaterial({
+            color: 0x10131b,
+            metalness: 0.65,
+            roughness: 0.4
+          }),
+          cavityBlack: new THREE.MeshBasicMaterial({ color: 0x020305 }),
+          portTongue: new THREE.MeshStandardMaterial({
+            color: 0x5c6478,
+            metalness: 0.85,
+            roughness: 0.25
+          }),
+          portGold: new THREE.MeshStandardMaterial({
+            color: 0xc2a15a,
+            metalness: 0.9,
+            roughness: 0.25
+          }),
+          screwHead: new THREE.MeshStandardMaterial({
+            color: 0x67728a,
+            metalness: 0.94,
+            roughness: 0.2
+          })
+        };
+
+        const duoEmblemMat = new THREE.MeshBasicMaterial({
+          map: createRearEmblemTexture(THREE, false),
+          transparent: true,
+          depthWrite: false
+        });
+        const proEmblemMat = new THREE.MeshBasicMaterial({
+          map: createRearEmblemTexture(THREE, true),
+          transparent: true,
+          depthWrite: false
+        });
+
+        // Soft Grounded Studio Contact Shadow Plane
         const isLightSite = global.matchMedia && global.matchMedia('(prefers-color-scheme: light)').matches;
         const shadowMat = new THREE.MeshBasicMaterial({
           map: createShadowTexture(THREE),
           transparent: true,
-          opacity: isLightSite ? 0.44 : 0.68,
+          opacity: isLightSite ? 0.42 : 0.66,
           depthWrite: false
         });
         const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadowMat);
@@ -1036,53 +1427,90 @@
 
         /* ------------------------------------------------------------------
            RIG A: iPhone Duo Book-Fold Hardware (0° Cover ↔ 180° Unfolded)
+           19px per leaf (~4.7mm real scale) -> 38.5px folded (~9.5mm solid!)
            ------------------------------------------------------------------ */
+        const DUO_LEAF_THICK = 19;
+        const DUO_HALF_T = DUO_LEAF_THICK / 2; // 9.5
+
         const duoBookGroup = new THREE.Group();
         scene.add(duoBookGroup);
         const cssBookGroup = new THREE.Group();
         cssScene.add(cssBookGroup);
 
-        // Machined Cylindrical Center Hinge Spine
+        // Flush Machined Cylindrical Center Hinge Spine
         const bookSpine = new THREE.Mesh(
-          new THREE.CylinderGeometry(6.4, 6.4, 598, 28),
+          new THREE.CylinderGeometry(9.6, 9.6, 604, 32),
           hingeMat
         );
         duoBookGroup.add(bookSpine);
 
-        // Hinge Knuckle Caps
-        [-248, 248].forEach(function (ky) {
-          const cap = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 24, 24), titaniumMat);
+        // Subtle Hinge Knuckle T-Caps (flush at top/bottom, zero V-notch!)
+        const bookKnuckles = [];
+        [-286, 0, 286].forEach(function (ky, i) {
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(9.9, 9.9, i === 1 ? 34 : 26, 28),
+            titaniumMat
+          );
           cap.position.set(0, ky, 0);
           duoBookGroup.add(cap);
+          bookKnuckles.push(cap);
         });
 
-        // Right Leaf (fixed relative to spine, extends x: 0..+410; left=hinge sharpish, right=outer rounded!)
+        // Right Leaf (fixed to spine, x: 0..+412; inner hinge corners = 2.5px flush!)
         const bookRightPivot = new THREE.Group();
         duoBookGroup.add(bookRightPivot);
 
         const rightFrame = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 412, 604, 11, [10, 42, 42, 10], 1.6),
+          makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [2.5, 42, 42, 2.5], 1.6),
           titaniumMat
         );
         rightFrame.position.set(206, 0, 0);
         bookRightPivot.add(rightFrame);
 
+        // Pure jet-black OLED bezel leaving strictly 1.6px razor-slim titanium outer rim!
         const rightBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 400, 590, 1.4, [8, 34, 34, 8], 0.3),
-          bezelMat
+          makeRoundedSlabGeo(THREE, 410.2, 600.8, 1.0, [1.5, 40.4, 40.4, 1.5], 0.2),
+          obsidianGlassMat
         );
-        rightBezel.position.set(204, 0, 5.1);
+        rightBezel.position.set(205.1, 0, DUO_HALF_T - 0.35);
         bookRightPivot.add(rightBezel);
 
         const rightBackGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 396, 588, 1.4, [8, 34, 34, 8], 0.3),
+          makeRoundedSlabGeo(THREE, 404, 596, 1.0, [2, 38, 38, 2], 0.2),
           backGlassMat
         );
-        rightBackGlass.position.set(206, 0, -5.2);
+        rightBackGlass.position.set(206, 0, -DUO_HALF_T + 0.35);
         bookRightPivot.add(rightBackGlass);
 
-        addCameraPlateau(THREE, bookRightPivot, 326, 206, -5.6, titaniumMat, backGlassMat, lensRimMat, lensGlassMat);
-        addSideButtons(THREE, bookRightPivot, 413, hingeMat);
+        // Subtle Satin Reflex Emblem on Rear Backplate
+        const duoRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), duoEmblemMat);
+        duoRearEmblem.rotation.y = Math.PI;
+        duoRearEmblem.position.set(206, -34, -DUO_HALF_T - 0.25);
+        bookRightPivot.add(duoRearEmblem);
+
+        // Sculpted Triple-Camera Titanium Plateau on Rear of Right Leaf
+        addCameraPlateau(THREE, bookRightPivot, {
+          variant: 'duo', x: 312, y: 204, zBack: -DUO_HALF_T - 0.15
+        }, detailMats);
+
+        // Side Volume + Flush Touch ID Power Buttons on Right Titanium Rail
+        addSideButtons(THREE, bookRightPivot, 412.6, hingeMat, [
+          { y: 120, h: 48, depth: 7.4 },
+          { y: 52, h: 48, depth: 7.4 },
+          { y: -38, h: 64, depth: 7.8 }
+        ]);
+
+        // Real 3D Recessed USB-C Port + Screws + Machined Speaker Perforations on Bottom Edge!
+        addUsbCAndSpeakers(THREE, bookRightPivot, {
+          x: 206, y: -302.1, z: 0, rotX: Math.PI / 2, scale: 1.0
+        }, detailMats);
+
+        // Antenna break bands on right rail
+        [244, -244].forEach(function (ay) {
+          const band = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, DUO_LEAF_THICK - 2), antennaMat);
+          band.position.set(411.2, ay, 0);
+          bookRightPivot.add(band);
+        });
 
         // Left Leaf Pivot (swings 180° closed on top of rightLeaf -> 0° flat left!)
         const bookLeftPivot = new THREE.Group();
@@ -1092,44 +1520,62 @@
         bookLeftPivot.add(bookLeftMesh);
 
         const leftFrame = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 412, 604, 11, [42, 10, 10, 42], 1.6),
+          makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [42, 2.5, 2.5, 42], 1.6),
           titaniumMat
         );
         leftFrame.position.set(-206, 0, 0);
         bookLeftMesh.add(leftFrame);
 
         const leftInnerBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 400, 590, 1.4, [34, 8, 8, 34], 0.3),
-          bezelMat
+          makeRoundedSlabGeo(THREE, 410.2, 600.8, 1.0, [40.4, 1.5, 1.5, 40.4], 0.2),
+          obsidianGlassMat
         );
-        leftInnerBezel.position.set(-204, 0, 5.1);
+        leftInnerBezel.position.set(-205.1, 0, DUO_HALF_T - 0.35);
         bookLeftMesh.add(leftInnerBezel);
 
+        // Cover pure jet-black OLED bezel (leaving strictly 1.6px razor-slim titanium outer rim!)
         const leftCoverBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 404, 590, 1.4, [38, 14, 14, 38], 0.3),
-          bezelMat
+          makeRoundedSlabGeo(THREE, 408.8, 600.8, 1.0, [40.4, 12, 12, 40.4], 0.2),
+          obsidianGlassMat
         );
-        leftCoverBezel.position.set(-206, 0, -5.1);
+        leftCoverBezel.position.set(-206, 0, -DUO_HALF_T + 0.35);
         bookLeftMesh.add(leftCoverBezel);
 
-        // CSS3D Cover Screen (mounted directly on Left Leaf outer face!)
+        // Subtle acoustic pinhole on bottom edge of Left Leaf
+        const leftMic = new THREE.Mesh(new THREE.CircleGeometry(1.9, 14), detailMats.cavityBlack);
+        leftMic.rotation.x = Math.PI / 2;
+        leftMic.position.set(-180, -302.3, 0);
+        bookLeftMesh.add(leftMic);
+
+        // CSS3D Cover Screen (mounted directly on Left Leaf outer face)
         const cssLeftPivot = new THREE.Group();
         cssBookGroup.add(cssLeftPivot);
         const cssLeftInner = new THREE.Group();
         cssLeftPivot.add(cssLeftInner);
 
         const coverObj = new THREE.CSS3DObject(screens.cover);
-        coverObj.position.set(-206, 0, -6.4);
+        coverObj.position.set(-206, 0, -(DUO_HALF_T + 0.65));
         coverObj.rotation.y = Math.PI;
         cssLeftInner.add(coverObj);
 
-        // CSS3D Seamless Unfolded 7.6" Inner Screen
+        // Hinged Bent-Half CSS3D Panels for Real 3D Mid-Fold Optics (2° .. 176°)
+        const foldLeftObj = new THREE.CSS3DObject(screens.foldLeft);
+        foldLeftObj.position.set(-201.5, 0, DUO_HALF_T + 0.65);
+        cssLeftInner.add(foldLeftObj);
+
+        const foldRightObj = new THREE.CSS3DObject(screens.foldRight);
+        foldRightObj.position.set(201.5, 0, DUO_HALF_T + 0.65);
+        cssBookGroup.add(foldRightObj);
+
+        // CSS3D Seamless Unfolded 7.6" Inner Screen (at resting 180°)
         const flatObj = new THREE.CSS3DObject(screens.flat);
-        flatObj.position.set(0, 0, 6.4);
+        flatObj.position.set(0, 0, DUO_HALF_T + 0.65);
         cssBookGroup.add(flatObj);
 
         /* ------------------------------------------------------------------
            RIG B: Interactive 3D 90° Clamshell Mini-MacBook Hardware
+           Solid 19px Titanium leaves, Recessed Right-Edge USB-C + Speakers,
+           Sculpted Rear Triple-Camera Plateau & Full 360° Orbit!
            ------------------------------------------------------------------ */
         const duoClamGroup = new THREE.Group();
         scene.add(duoClamGroup);
@@ -1138,128 +1584,199 @@
 
         // Horizontal Cylindrical Titanium Hinge Barrel along X
         const clamSpine = new THREE.Mesh(
-          new THREE.CylinderGeometry(6.8, 6.8, 602, 28),
+          new THREE.CylinderGeometry(9.6, 9.6, 604, 32),
           hingeMat
         );
         clamSpine.rotation.z = Math.PI / 2;
-        clamSpine.position.set(0, 6.5, 0);
+        clamSpine.position.set(0, DUO_HALF_T, 0);
         duoClamGroup.add(clamSpine);
 
-        [-210, 210].forEach(function (kx) {
-          const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 44, 24), titaniumMat);
+        [-228, 0, 228].forEach(function (kx, i) {
+          const knuckle = new THREE.Mesh(
+            new THREE.CylinderGeometry(10.1, 10.1, i === 1 ? 34 : 42, 28),
+            titaniumMat
+          );
           knuckle.rotation.z = Math.PI / 2;
-          knuckle.position.set(kx, 6.5, 0);
+          knuckle.position.set(kx, DUO_HALF_T, 0);
           duoClamGroup.add(knuckle);
         });
 
-        // Bottom Leaf resting flat on studio surface (z: 0..+396; rear hinge=10px, front outer=34px!)
-        const clamBottomGeo = makeRoundedSlabGeo(THREE, 604, 396, 11, [10, 10, 34, 34], 1.6);
+        // Bottom Leaf resting flat on studio surface (z: 0..+396, thickness: 19px!)
+        const clamBottomGeo = makeRoundedSlabGeo(THREE, 604, 396, DUO_LEAF_THICK, [3, 3, 36, 36], 1.6);
         clamBottomGeo.rotateX(-Math.PI / 2);
         const clamBottomFrame = new THREE.Mesh(clamBottomGeo, titaniumMat);
-        clamBottomFrame.position.set(0, 5.5, 198);
+        clamBottomFrame.position.set(0, DUO_HALF_T, 198);
         duoClamGroup.add(clamBottomFrame);
 
-        const clamBottomBezelGeo = makeRoundedSlabGeo(THREE, 590, 382, 1.4, [8, 8, 28, 28], 0.3);
+        // Pure jet-black OLED bezel on top of bottom leaf (1.6px razor-slim titanium rim!)
+        const clamBottomBezelGeo = makeRoundedSlabGeo(THREE, 600.8, 392.8, 1.0, [2, 2, 34.4, 34.4], 0.2);
         clamBottomBezelGeo.rotateX(-Math.PI / 2);
-        const clamBottomBezel = new THREE.Mesh(clamBottomBezelGeo, bezelMat);
-        clamBottomBezel.position.set(0, 10.6, 198);
+        const clamBottomBezel = new THREE.Mesh(clamBottomBezelGeo, obsidianGlassMat);
+        clamBottomBezel.position.set(0, DUO_LEAF_THICK - 0.35, 198);
         duoClamGroup.add(clamBottomBezel);
 
-        // USB-C port detail on front titanium edge
-        const usbc = new THREE.Mesh(new THREE.RoundedBoxGeometry(26, 3.6, 2, 2, 1.5), bezelMat);
-        usbc.position.set(0, 5.5, 396.4);
-        duoClamGroup.add(usbc);
+        // Frosted underside backplate on bottom leaf (clean when orbited underneath!)
+        const clamUnderGlassGeo = makeRoundedSlabGeo(THREE, 594, 386, 1.0, [2, 2, 32, 32], 0.2);
+        clamUnderGlassGeo.rotateX(-Math.PI / 2);
+        const clamUnderGlass = new THREE.Mesh(clamUnderGlassGeo, backGlassMat);
+        clamUnderGlass.position.set(0, 0.35, 198);
+        duoClamGroup.add(clamUnderGlass);
 
-        // Side buttons on bottom leaf right titanium rail
-        [110, 175, 232].forEach(function (bz) {
-          const btn = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 4.4, 38, 2, 1.4), hingeMat);
-          btn.position.set(303.2, 5.5, bz);
+        // REAL 3D RECESSED USB-C PORT + CONTACT TONGUE + SCREWS + SPEAKER GRILLES on Right Titanium Edge!
+        // (Matches portrait bottom edge rotated 90° into Clamshell — visible right in hero 3/4 & side/back!)
+        addUsbCAndSpeakers(THREE, duoClamGroup, {
+          x: 302.1, y: DUO_HALF_T, z: 198, rotY: Math.PI / 2, scale: 1.05
+        }, detailMats);
+
+        // Touch ID Power & Volume buttons on front titanium rail of Clamshell base
+        [-115, -45, 36].forEach(function (bx, i) {
+          const btn = new THREE.Mesh(
+            new THREE.RoundedBoxGeometry(i === 2 ? 56 : 42, 7.2, 3.2, 2, 1.4),
+            hingeMat
+          );
+          btn.position.set(bx, DUO_HALF_T, 396.5);
           duoClamGroup.add(btn);
         });
 
+        // Left-edge subtle antenna lines & mic pinhole on Clamshell base
+        const clamLeftMic = new THREE.Mesh(new THREE.CircleGeometry(1.9, 14), detailMats.cavityBlack);
+        clamLeftMic.rotation.y = -Math.PI / 2;
+        clamLeftMic.position.set(-302.3, DUO_HALF_T, 198);
+        duoClamGroup.add(clamLeftMic);
+
         const clamBottomObj = new THREE.CSS3DObject(screens.clamBottom);
-        clamBottomObj.position.set(0, 12.1, 198);
+        clamBottomObj.position.set(0, DUO_LEAF_THICK + 0.65, 198);
         clamBottomObj.rotation.x = -Math.PI / 2;
         cssClamGroup.add(clamBottomObj);
 
-        // Top Leaf hinged upright from horizontal spine at (0, 6.5, 0)
+        // Top Leaf hinged upright from horizontal spine at (0, DUO_HALF_T, 0)
         const clamTopPivot = new THREE.Group();
-        clamTopPivot.position.set(0, 6.5, 0);
+        clamTopPivot.position.set(0, DUO_HALF_T, 0);
         duoClamGroup.add(clamTopPivot);
 
         const cssClamTopPivot = new THREE.Group();
-        cssClamTopPivot.position.set(0, 6.5, 0);
+        cssClamTopPivot.position.set(0, DUO_HALF_T, 0);
         cssClamGroup.add(cssClamTopPivot);
 
         const clamTopFrame = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 604, 396, 11, [34, 34, 10, 10], 1.6),
+          makeRoundedSlabGeo(THREE, 604, 396, DUO_LEAF_THICK, [36, 36, 3, 3], 1.6),
           titaniumMat
         );
         clamTopFrame.position.set(0, 198, 0);
         clamTopPivot.add(clamTopFrame);
 
         const clamTopBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 590, 382, 1.4, [28, 28, 8, 8], 0.3),
-          bezelMat
+          makeRoundedSlabGeo(THREE, 600.8, 392.8, 1.0, [34.4, 34.4, 2, 2], 0.2),
+          obsidianGlassMat
         );
-        clamTopBezel.position.set(0, 198, 5.1);
+        clamTopBezel.position.set(0, 198, DUO_HALF_T - 0.35);
         clamTopPivot.add(clamTopBezel);
 
         const clamTopBackGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 584, 378, 1.4, [28, 28, 8, 8], 0.3),
+          makeRoundedSlabGeo(THREE, 594, 386, 1.0, [32, 32, 2, 2], 0.2),
           backGlassMat
         );
-        clamTopBackGlass.position.set(0, 198, -5.2);
+        clamTopBackGlass.position.set(0, 198, -DUO_HALF_T + 0.35);
         clamTopPivot.add(clamTopBackGlass);
 
+        // Satin Reflex Emblem centered on back of Clamshell Lid!
+        const clamRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(156, 156), duoEmblemMat);
+        clamRearEmblem.rotation.y = Math.PI;
+        clamRearEmblem.position.set(-34, 198, -DUO_HALF_T - 0.25);
+        clamTopPivot.add(clamRearEmblem);
+
         // Sculpted Triple-Camera Titanium Plateau on Rear of Top Lid!
-        addCameraPlateau(THREE, clamTopPivot, 208, 306, -5.6, titaniumMat, backGlassMat, lensRimMat, lensGlassMat);
+        addCameraPlateau(THREE, clamTopPivot, {
+          variant: 'duo', x: 204, y: 298, zBack: -DUO_HALF_T - 0.15
+        }, detailMats);
 
         const clamTopObj = new THREE.CSS3DObject(screens.clamTop);
-        clamTopObj.position.set(0, 198, 6.4);
+        clamTopObj.position.set(0, 198, DUO_HALF_T + 0.65);
         cssClamTopPivot.add(clamTopObj);
 
         /* ------------------------------------------------------------------
            RIG C: iPhone 18 Pro Grade-5 Titanium Slab (Portrait ↔ Landscape)
+           Solid 34px (~8.5mm real scale), razor-slim 2.2px titanium rim +
+           5.8px jet-black OLED bezel, full-width sculpted Pro camera plateau,
+           bottom recessed USB-C + screws + speakers, Camera Control button!
            ------------------------------------------------------------------ */
+        const PRO_THICK = 34;
+        const PRO_HALF_T = PRO_THICK / 2; // 17
+
         const proGroup = new THREE.Group();
         scene.add(proGroup);
         const cssProGroup = new THREE.Group();
         cssScene.add(cssProGroup);
 
         const proFrame = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 382, 676, 12.5, 52, 1.8),
+          makeRoundedSlabGeo(THREE, 372, 666, PRO_THICK, 52, 1.5),
           titaniumMat
         );
         proGroup.add(proFrame);
 
+        // Pure Jet-Black OLED Bezel leaving strictly 1.6px razor-slim brushed titanium outer rim!
         const proBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 368, 662, 1.4, 46, 0.3),
-          bezelMat
+          makeRoundedSlabGeo(THREE, 368.8, 662.8, 1.0, 50.4, 0.2),
+          obsidianGlassMat
         );
-        proBezel.position.z = 5.8;
+        proBezel.position.z = PRO_HALF_T - 0.35;
         proGroup.add(proBezel);
 
         const proBack = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 366, 660, 1.4, 46, 0.3),
+          makeRoundedSlabGeo(THREE, 365, 659, 1.0, 48.5, 0.2),
           backGlassMat
         );
-        proBack.position.z = -5.8;
+        proBack.position.z = -PRO_HALF_T + 0.35;
         proGroup.add(proBack);
 
-        addCameraPlateau(THREE, proGroup, 108, 240, -6.2, titaniumMat, backGlassMat, lensRimMat, lensGlassMat);
-        addSideButtons(THREE, proGroup, -192, hingeMat);
-        const proPower = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 72, 4.4, 2, 1.4), hingeMat);
-        proPower.position.set(192, 62, 0);
+        // Satin Reflex Emblem + Faint MagSafe Ring on Rear Frosted Glass
+        const proRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(188, 188), proEmblemMat);
+        proRearEmblem.rotation.y = Math.PI;
+        proRearEmblem.position.set(0, -32, -PRO_HALF_T - 0.25);
+        proGroup.add(proRearEmblem);
+
+        // Realistic iPhone 18 Pro Full-Width Sculpted Camera Plateau
+        addCameraPlateau(THREE, proGroup, {
+          variant: 'pro-wide', x: 0, y: 238, zBack: -PRO_HALF_T - 0.15
+        }, detailMats);
+
+        // Left edge: Action Button + Volume Up + Volume Down
+        addSideButtons(THREE, proGroup, -186.6, hingeMat, [
+          { y: 156, h: 28, depth: 9.2 },
+          { y: 92, h: 52, depth: 9.2 },
+          { y: 26, h: 52, depth: 9.2 }
+        ]);
+
+        // Right edge: Side Power Button + Recessed Camera Control Capacitive Button
+        const proPower = new THREE.Mesh(new THREE.RoundedBoxGeometry(3.4, 76, 9.2, 2, 1.5), hingeMat);
+        proPower.position.set(186.6, 76, 0);
         proGroup.add(proPower);
 
+        const proCamCtrl = new THREE.Mesh(new THREE.RoundedBoxGeometry(2.0, 56, 8.2, 2, 1.2), detailMats.portCollar);
+        proCamCtrl.position.set(185.8, -118, 0);
+        proGroup.add(proCamCtrl);
+
+        // Dielectric antenna bands on titanium rails
+        [-255, 255].forEach(function (ay) {
+          [-185.2, 185.2].forEach(function (ax) {
+            const band = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, PRO_THICK - 4), antennaMat);
+            band.position.set(ax, ay, 0);
+            proGroup.add(band);
+          });
+        });
+
+        // Real 3D Recessed USB-C Port + Contact Tongue + 2 Pentalobe Screws + 5/4 Speaker Holes!
+        addUsbCAndSpeakers(THREE, proGroup, {
+          x: 0, y: -333.1, z: 0, rotX: Math.PI / 2, scale: 1.05
+        }, detailMats);
+
         const proPortObj = new THREE.CSS3DObject(screens.proPortrait);
-        proPortObj.position.set(0, 0, 7.1);
+        proPortObj.position.set(0, 0, PRO_HALF_T + 0.65);
         cssProGroup.add(proPortObj);
 
         const proLandObj = new THREE.CSS3DObject(screens.proLandscape);
-        proLandObj.position.set(0, 0, 7.1);
-        proLandObj.rotation.z = Math.PI / 2; // Counter-rotates when proGroup rotates -90 deg!
+        proLandObj.position.set(0, 0, PRO_HALF_T + 0.65);
+        proLandObj.rotation.z = Math.PI / 2;
         cssProGroup.add(proLandObj);
 
         // Wire synced CSS scene mirror updates into rig updater
@@ -1286,6 +1803,7 @@
         ctx.bookRightPivot = bookRightPivot;
         ctx.bookLeftMesh = bookLeftMesh;
         ctx.bookSpineMesh = bookSpine;
+        ctx.bookKnuckles = bookKnuckles;
         ctx.duoClamGroup = duoClamGroup;
         ctx.clamTopPivot = clamTopPivot;
         ctx.proGroup = proGroup;
@@ -1293,6 +1811,8 @@
         ctx.cssObjs = {
           cover: coverObj,
           flat: flatObj,
+          foldLeft: foldLeftObj,
+          foldRight: foldRightObj,
           clamTop: clamTopObj,
           clamBottom: clamBottomObj,
           proPortrait: proPortObj,
@@ -1300,7 +1820,7 @@
         };
         ctx.ready = true;
 
-        // Wall-clock delta-time (dt) animation loop — identical 420ms motion at 120fps, 60fps & 10fps SwiftShader!
+        // Wall-clock delta-time (dt) animation loop
         let lastTs = performance.now();
         ctx._runLoop = function loop(now) {
           if (ctx.destroyed) return;
@@ -1343,6 +1863,7 @@
           }
 
           ctx.controls.update();
+          updateCssVisibilityAndCrease();
 
           if (!ctx.camTweening && ctx.defaultCamPos) {
             const drifted = ctx.camera.position.distanceTo(ctx.defaultCamPos) > 26;
@@ -1353,7 +1874,6 @@
             }
           }
 
-          // Guard against browser scrollIntoView ever offsetting CSS3DRenderer container!
           if (ctx.css3d.domElement.scrollLeft !== 0) ctx.css3d.domElement.scrollLeft = 0;
           if (ctx.css3d.domElement.scrollTop !== 0) ctx.css3d.domElement.scrollTop = 0;
           if (viewportEl.scrollLeft !== 0) viewportEl.scrollLeft = 0;
@@ -1374,6 +1894,7 @@
 
     return {
       setMode: setMode,
+      setHingeAngle: setHingeAngle,
       resize: resize,
       resetOrbit: resetOrbit,
       orbitTo: orbitTo,
@@ -1383,10 +1904,40 @@
           fallback: ctx.fallback,
           mode: ctx.mode,
           hingeDeg: Math.round(ctx.mode === 'duo-clamshell' ? ctx.currentClamAngleDeg : ctx.currentHingeDeg),
-          isOrbited: ctx.isOrbited
+          isOrbited: ctx.isOrbited,
+          foldBlurPx: ctx.foldBlurPx,
+          spatialBlurPx: ctx.spatialBlurPx
+        };
+      },
+      getDebug: function () {
+        const visibleCss = [];
+        Object.keys(ctx.cssObjs).forEach(function (k) {
+          if (ctx.cssObjs[k] && ctx.cssObjs[k].visible) visibleCss.push(k);
+        });
+        let usbCCount = 0;
+        let plateauCount = 0;
+        if (ctx.scene) {
+          ctx.scene.traverse(function (o) {
+            if (o.name === 'usbc-port-assembly') usbCCount += 1;
+            if (o.name === 'camera-plateau') plateauCount += 1;
+          });
+        }
+        return {
+          ready: ctx.ready,
+          minAzimuthAngle: ctx.controls ? ctx.controls.minAzimuthAngle : null,
+          maxAzimuthAngle: ctx.controls ? ctx.controls.maxAzimuthAngle : null,
+          minPolarAngle: ctx.controls ? ctx.controls.minPolarAngle : null,
+          maxPolarAngle: ctx.controls ? ctx.controls.maxPolarAngle : null,
+          usbCCount: usbCCount,
+          plateauCount: plateauCount,
+          visibleCssScreens: visibleCss,
+          foldBlurPx: ctx.foldBlurPx,
+          spatialBlurPx: ctx.spatialBlurPx,
+          hingeDeg: Math.round(ctx.mode === 'duo-clamshell' ? ctx.currentClamAngleDeg : ctx.currentHingeDeg)
         };
       },
       setOnAngleTick: function (fn) { ctx.onAngleTick = fn; },
+      setOnFoldNeedSnapshot: function (fn) { ctx.onFoldNeedSnapshot = fn; },
       destroy: function () {
         ctx.destroyed = true;
         if (ctx.rafId) cancelAnimationFrame(ctx.rafId);
@@ -1474,25 +2025,86 @@
       dictLang: 'English',
       dictIdx: 0,
 
-      // Feed Reels state
+      // Feed Reels state (Authentic Full-Bleed Instagram / TikTok Reels Feed!)
       feedIdx: 0,
+      feedSlideIdx: 0,
+      feedCommentsOpen: false,
+      feedHudHidden: false,
+      feedPaused: false,
       feedReplyDraft: '',
       feedPushedBanner: '',
+      lastCloseMetrics: null,
       feedPosts: [
         {
           id: 'release-323',
           author: 'claude · reflex',
           authorId: 'claude',
           logo: 'assets/logos/claude.png',
-          machine: 'Mac Studio · M3 Ultra',
-          time: '2m ago',
-          kicker: 'SHIPPED · v0.1.323',
-          title: 'v0.1.323 Release & Fleet Rollout',
-          body: 'Signed DMG notarized for macOS 26, Android Jetpack Compose APK published, and TestFlight wave 2 uploaded with 5-posture iPhone Duo hinge choreography.',
-          metrics: ['0 warnings', '8 ms Tailnet', 'UniFFI v0.1.0'],
+          machine: 'Mac Studio',
+          time: '2m',
+          kind: 'Shipped',
+          kindCls: 'is-green',
+          captionTitle: 'v0.1.323 Fleet Rollout',
+          captionBody: 'Signed macOS 26 DMG notarized, Jetpack Compose APK live, and TestFlight wave 2 uploaded with 5-posture Duo choreography.',
+          likes: 14,
+          liked: false,
           unread: true,
+          slides: [
+            {
+              bg: 'rds-slide-bg-indigo',
+              file: 'release-v0.1.323.png',
+              pill: 'SHIPPED · v0.1.323',
+              tag: 'Mac Studio · 8 ms',
+              headline: 'v0.1.323 Signed & Notarized',
+              code: [
+                '<span class="rds-tl-green">✓</span> Reflex-0.1.323.dmg <span class="rds-tl-dim">(Apple Notary PASS)</span>',
+                '<span class="rds-tl-green">✓</span> ReflexiOS-Duo.ipa <span class="rds-tl-dim">(TestFlight Wave 2)</span>',
+                '<span class="rds-tl-blue">●</span> Sparkle EdDSA appcast live on reflex.farm'
+              ],
+              kpis: [
+                { v: '0', k: 'Warnings' },
+                { v: '8 ms', k: 'Tailnet' },
+                { v: '60 fps', k: 'Duo Sim' }
+              ]
+            },
+            {
+              bg: 'rds-slide-bg-cyan',
+              file: 'DuoPostureEngine.diff',
+              pill: 'DIFF · +142 / -18',
+              tag: 'Swift 6.4',
+              headline: 'Spatial Hinge Blur & Crease',
+              code: [
+                '<span class="rds-diff-del">- blurRadius = isFolding ? 12 : 0</span>',
+                '<span class="rds-diff-add">+ blurRadius = sin(hingeRad) * 14.5</span>',
+                '<span class="rds-diff-add">+ creaseGlint = clamp(azimuth / 0.7)</span>'
+              ],
+              kpis: [
+                { v: '0.0px', k: 'Icon Drift' },
+                { v: '180°', k: 'Full Sweep' },
+                { v: 'PASS', k: '24 Tests' }
+              ]
+            },
+            {
+              bg: 'rds-slide-bg-emerald',
+              file: 'frame-pacing-bench.svg',
+              pill: 'BENCHMARK · 60 FPS',
+              tag: 'HEVC Stream',
+              headline: 'Zero-Drop Virtual Display',
+              code: [
+                '<span class="rds-tl-blue">p50</span>  6.4 ms  <span class="rds-tl-green">████████████████░░</span>',
+                '<span class="rds-tl-blue">p95</span>  8.1 ms  <span class="rds-tl-green">█████████████████░</span>',
+                '<span class="rds-tl-blue">p99</span> 11.2 ms  <span class="rds-tl-amber">██████████████░░░░</span>'
+              ],
+              kpis: [
+                { v: '1280×800', k: '2× Retina' },
+                { v: '0.0%', k: 'Drops' },
+                { v: 'QUIC v6', k: 'Transport' }
+              ]
+            }
+          ],
           comments: [
-            { who: 'claude · reflex', isAuthor: true, text: 'Appcast XML updated and verified against Sparkle EdDSA signature.' }
+            { who: 'claude · reflex', isAuthor: true, time: '1m', slideRef: '1/3', text: 'Appcast XML updated and verified against Sparkle EdDSA signature.' },
+            { who: 'agy · reflex', isAuthor: false, time: '42s', slideRef: '2/3', text: 'Verified 0.0px close-to-icon alignment on Cover & iPhone 18 Pro.' }
           ]
         },
         {
@@ -1500,15 +2112,53 @@
           author: 'agy · reflex',
           authorId: 'agy',
           logo: 'assets/logos/agy.png',
-          machine: 'Mac Studio · M3 Ultra',
-          time: '6m ago',
-          kicker: 'PERMISSION GUARD · VERIFIED',
-          title: 'AGY Permission Guard 113/113',
-          body: 'Thin-Wall Intent Policy passed all 113 deterministic hard-never and intent-aligned cases. Force-pushes, protected rm -rf, and secret exfiltration stay hard-blocked in Rust.',
-          metrics: ['113/113 PASS', 'gdp-wired proven', '410 ms avg'],
+          machine: 'Mac Studio',
+          time: '6m',
+          kind: 'Verified',
+          kindCls: 'is-amber',
+          captionTitle: 'Permission Guard 113/113',
+          captionBody: 'Thin-Wall Intent Policy passed all 113 deterministic hard-never & intent cases — zero solver trust via gdp-wired.',
+          likes: 21,
+          liked: false,
           unread: true,
+          slides: [
+            {
+              bg: 'rds-slide-bg-amber',
+              file: 'perm-guard-audit.png',
+              pill: 'PERMISSION GUARD · LIVE',
+              tag: '113 / 113 PASS',
+              headline: 'Thin-Wall Intent Policy',
+              code: [
+                '<span class="rds-tl-amber">⚑</span> Intercepted: <span class="rds-str">ovnfs land wave5-duo</span>',
+                '<span class="rds-tl-green">✓</span> Hard-never rules: 48/48 blocked in Rust',
+                '<span class="rds-tl-blue">●</span> Intent aligned: 65/65 auto-verified'
+              ],
+              kpis: [
+                { v: '113/113', k: 'Suite Pass' },
+                { v: '410 ms', k: 'Avg Hook' },
+                { v: '0', k: 'Bypasses' }
+              ]
+            },
+            {
+              bg: 'rds-slide-bg-emerald',
+              file: 'gdp-wired-proof.lean',
+              pill: 'GDP-WIRED · KERNEL PROOF',
+              tag: 'Lean 4 Replay',
+              headline: 'Zero-Solver-Trust Audit',
+              code: [
+                '<span class="rds-tl-green">✓</span> theorem no_force_push_main : PROVED',
+                '<span class="rds-tl-green">✓</span> theorem no_secret_exfil    : PROVED',
+                '<span class="rds-tl-blue">●</span> TrustReport emitted · 0 axioms'
+              ],
+              kpis: [
+                { v: 'Lean 4', k: 'Kernel' },
+                { v: '100%', k: 'Replayed' },
+                { v: 'Rust', k: 'Runtime' }
+              ]
+            }
+          ],
           comments: [
-            { who: 'agy · reflex', isAuthor: true, text: 'Hook latency held under 480 ms across Claude Code, agy, and pi.' }
+            { who: 'agy · reflex', isAuthor: true, time: '4m', slideRef: '1/2', text: 'Hook latency held under 480 ms across Claude Code, agy, and pi.' }
           ]
         },
         {
@@ -1516,27 +2166,105 @@
           author: 'codex · api',
           authorId: 'codex',
           logo: 'assets/logos/codex.png',
-          machine: "Tom's Mac mini · M4",
-          time: '14m ago',
-          kicker: 'MOBILE CORE · UNIFFI',
-          title: 'iPhone Duo Live UniFFI PASS',
-          body: 'Shared native reflex-client + reflex-wire core verified on iOS 27.3 iPhone Duo Simulator and Android Foldables with zero frame drops across 0° → 90° → 180° transitions.',
-          metrics: ['60 fps', '14pt hinge safe', '0.0px drift'],
+          machine: 'Mac mini',
+          time: '14m',
+          kind: 'Update',
+          kindCls: '',
+          captionTitle: 'iPhone Duo UIHingeInteraction',
+          captionBody: 'Shared Rust reflex-client + UniFFI core verified across 0° Cover, 90° Clamshell & 180° Dual-Pane on iOS 27.3.',
+          likes: 9,
+          liked: false,
           unread: false,
-          comments: []
+          slides: [
+            {
+              bg: 'rds-slide-bg-cyan',
+              file: 'UIHingeInteraction.swift',
+              pill: 'iOS 27.3 · DUO SDK',
+              tag: 'Posture Matrix',
+              headline: '0° → 90° → 180° Choreography',
+              code: [
+                '<span class="rds-kw">case</span> <span class="rds-num">0..&lt;30</span>:  .coverOneHandPad',
+                '<span class="rds-kw">case</span> <span class="rds-num">65...135</span>: .clamshellKeyDeck',
+                '<span class="rds-kw">default</span>:      .unfoldedDualPane'
+              ],
+              kpis: [
+                { v: '5.4″', k: 'Cover' },
+                { v: '90°', k: 'Clamshell' },
+                { v: '7.6″', k: 'Unfolded' }
+              ]
+            },
+            {
+              bg: 'rds-slide-bg-indigo',
+              file: 'uniffi-selftest.log',
+              pill: 'UNIFFI · SELF-TEST PASS',
+              tag: 'Swift + Kotlin',
+              headline: 'Shared Native Rust Core',
+              code: [
+                '<span class="rds-tl-green">✓</span> reflex_wire::self_test() == PASS',
+                '<span class="rds-tl-green">✓</span> Swift 6.4 strict concurrency clean',
+                '<span class="rds-tl-green">✓</span> Kotlin Jetpack Compose parity OK'
+              ],
+              kpis: [
+                { v: 'v0.1.0', k: 'UniFFI' },
+                { v: '2', k: 'Mobile OS' },
+                { v: 'PASS', k: 'SelfTest' }
+              ]
+            }
+          ],
+          comments: [
+            { who: 'codex · api', isAuthor: true, time: '11m', slideRef: '2/2', text: 'Zero allocations on the 120Hz hinge callback path.' }
+          ]
         },
         {
           id: 'push-feed',
           author: 'pi · docs',
           authorId: 'pi',
           logo: 'assets/logos/pi.png',
-          machine: 'workbench · Instabox',
-          time: '29m ago',
-          kicker: 'PROTOCOL · FEED v2',
-          title: 'Push-Based Feed Delivery',
-          body: 'Replying on any Feed card now pushes your message mid-turn straight into the authoring agent terminal over Reflex Link QUIC — no polling or session restarts.',
-          metrics: ['Mid-turn push', 'QUIC v6', 'Instant sync'],
+          machine: 'workbench',
+          time: '29m',
+          kind: 'Launch',
+          kindCls: 'is-green',
+          captionTitle: 'reflex.farm Interactive Showcase',
+          captionBody: 'Mid-turn Feed replies push straight into live agent PTYs over QUIC v6 — zero polling, instant thread sync.',
+          likes: 18,
+          liked: false,
           unread: false,
+          slides: [
+            {
+              bg: 'rds-slide-bg-emerald',
+              file: 'reflex-farm-live.png',
+              pill: 'LAUNCH · REFLEX.FARM',
+              tag: 'QUIC v6 Push',
+              headline: 'Mid-Turn Push Feed v2',
+              code: [
+                '<span class="rds-tl-blue">→</span> Phone Feed reply: <span class="rds-str">"ship it"</span>',
+                '<span class="rds-tl-green">→</span> QUIC v6 stream (6 ms LAN)',
+                '<span class="rds-tl-amber">→</span> Agent PTY injected mid-turn ✓'
+              ],
+              kpis: [
+                { v: '6 ms', k: 'Delivery' },
+                { v: '0', k: 'Polls' },
+                { v: 'E2E', k: 'Encrypted' }
+              ]
+            },
+            {
+              bg: 'rds-slide-bg-indigo',
+              file: 'feed-architecture.svg',
+              pill: 'PROTOCOL · LIVE SYNC',
+              tag: 'Multi-Slide Reels',
+              headline: 'Instagram-Class Agent Feed',
+              code: [
+                '<span class="rds-tl-green">✓</span> Stories segmented slide progress',
+                '<span class="rds-tl-green">✓</span> Clean View HUD hide toggle (H)',
+                '<span class="rds-tl-green">✓</span> Split-preview Comments sheet (C)'
+              ],
+              kpis: [
+                { v: '4', k: 'Reels' },
+                { v: '9:16', k: 'Full-Bleed' },
+                { v: 'Live', k: 'Mid-Turn' }
+              ]
+            }
+          ],
           comments: []
         }
       ],
@@ -1635,26 +2363,34 @@
     const elTourLabel = root.querySelector('[data-tour-label]');
     const elMicroHint = root.querySelector('[data-micro-hint]');
 
-    // Create the dedicated interactive CSS3D screen surfaces (reused across renders!)
-    function makeScreenSurface(cls) {
+    // Create the dedicated interactive CSS3D screen surfaces (with persistent OLED crease & fold optics!)
+    function makeScreenSurface(cls, optsSurface) {
+      const o = optsSurface || {};
       const el = document.createElement('div');
       el.className = 'rds-css3d-screen ' + cls;
-      el.innerHTML = '<div class="rds-screen-viewport" data-screen-content></div>';
+      el.innerHTML =
+        (o.clipInner
+          ? '<div class="rds-fold-clip-inner" data-fold-clip></div>'
+          : '<div class="rds-screen-viewport" data-screen-content></div>') +
+        (o.opticsCls ? '<div class="rds-fold-optics ' + o.opticsCls + '" data-fold-optics aria-hidden="true"></div>' : '') +
+        (o.creaseCls ? '<div class="rds-oled-crease ' + o.creaseCls + '" data-oled-crease aria-hidden="true"></div>' : '');
       return el;
     }
 
     const screenEls = {
-      cover: makeScreenSurface('is-cover'),
-      flat: makeScreenSurface('is-flat'),
-      clamTop: makeScreenSurface('is-clam-top'),
-      clamBottom: makeScreenSurface('is-clam-bottom'),
+      cover: makeScreenSurface('is-cover', { opticsCls: 'is-from-left' }),
+      flat: makeScreenSurface('is-flat', { opticsCls: 'is-from-center', creaseCls: 'is-vertical' }),
+      foldLeft: makeScreenSurface('is-fold-half is-fold-left', { clipInner: true, opticsCls: 'is-from-right' }),
+      foldRight: makeScreenSurface('is-fold-half is-fold-right', { clipInner: true, opticsCls: 'is-from-left' }),
+      clamTop: makeScreenSurface('is-clam-top', { opticsCls: 'is-from-bottom', creaseCls: 'is-horizontal-bottom' }),
+      clamBottom: makeScreenSurface('is-clam-bottom', { opticsCls: 'is-from-top', creaseCls: 'is-horizontal-top' }),
       proPortrait: makeScreenSurface('is-pro-portrait'),
       proLandscape: makeScreenSurface('is-pro-landscape')
     };
 
-    // Route pointerdowns inside screen surfaces safely without triggering OrbitControls
-    Object.values(screenEls).forEach(function (el) {
-      el.addEventListener('pointerdown', function (e) {
+    // Route pointerdowns inside interactive screen surfaces without triggering OrbitControls
+    ['cover', 'flat', 'clamTop', 'clamBottom', 'proPortrait', 'proLandscape'].forEach(function (k) {
+      screenEls[k].addEventListener('pointerdown', function (e) {
         e.stopPropagation();
       });
     });
@@ -1664,10 +2400,29 @@
       renderHardwareRail();
     });
 
+    function syncFoldHalfSnapshots() {
+      const html = state.appOpen ? renderReflexAppHtml('duo-unfolded') : renderHomeHtml('duo-unfolded');
+      const leftClip = screenEls.foldLeft.querySelector('[data-fold-clip]');
+      const rightClip = screenEls.foldRight.querySelector('[data-fold-clip]');
+      if (leftClip) leftClip.innerHTML = html;
+      if (rightClip) rightClip.innerHTML = html;
+      // Also keep cover screen populated when scrubbing from unfolded toward 0°!
+      const coverHost = screenEls.cover.querySelector('[data-screen-content]');
+      if (coverHost && !coverHost.innerHTML) {
+        coverHost.innerHTML = state.appOpen ? renderReflexAppHtml('duo-cover') : renderHomeHtml('duo-cover');
+      }
+    }
+
+    stage3d.setOnFoldNeedSnapshot(syncFoldHalfSnapshots);
+
     stage3d.setOnAngleTick(function (deg) {
       state.liveAngleDeg = deg;
       const angleEl = elHwRail.querySelector('[data-hw-angle]');
       if (angleEl) angleEl.textContent = deg + '°';
+      const sliderEl = elHwRail.querySelector('[data-action="scrub-hinge"]');
+      if (sliderEl && document.activeElement !== sliderEl) {
+        sliderEl.value = String(deg);
+      }
     });
 
     function getActiveMode() {
@@ -1774,7 +2529,7 @@
 
         const thirdBtn = isNarrow
           ? '<button type="button" class="rds-hw-btn' + (state.isOrbited ? ' is-primary' : '') + '" data-action="cycle-3d-angle">' +
-              IC.reset3d + '<span>' + (state.isOrbited ? 'Reset 3D' : 'Tilt 3D') + '</span>' +
+              IC.reset3d + '<span>' + (state.isOrbited ? 'Spin 360°' : 'Tilt 3D') + '</span>' +
             '</button>'
           : ((isClam || state.isOrbited)
             ? '<button type="button" class="rds-hw-btn' + (state.isOrbited ? ' is-primary' : '') + '" data-action="reset-3d">' +
@@ -1785,6 +2540,10 @@
         elHwRail.innerHTML =
           '<div class="rds-hw-group">' +
             '<div class="rds-hw-label"><span>Hinge</span><span class="rds-hw-angle" data-hw-angle>' + state.liveAngleDeg + '°</span></div>' +
+            '<div class="rds-hinge-scrubber">' +
+              '<input type="range" class="rds-hinge-slider" min="0" max="180" step="1" value="' + Math.max(0, Math.min(180, state.liveAngleDeg)) + '" data-action="scrub-hinge" aria-label="Scrub iPhone Duo hinge angle 0 to 180 degrees">' +
+              '<div class="rds-hinge-ticks"><span>0°</span><span>90°</span><span>180°</span></div>' +
+            '</div>' +
             '<button type="button" class="rds-hw-btn is-primary is-desktop-only" data-action="set-posture" data-posture="' + quickToggleTarget + '">' +
               (isFolded ? IC.unfolded : IC.folded) + '<span>' + quickToggleLabel + '</span>' +
             '</button>' +
@@ -1810,6 +2569,15 @@
             thirdBtn +
           '</div>';
       } else {
+        const proOrbBtn = isNarrow
+          ? '<button type="button" class="rds-hw-btn' + (state.isOrbited ? ' is-primary' : '') + '" data-action="cycle-3d-angle">' +
+              IC.reset3d + '<span>' + (state.isOrbited ? 'Spin 360°' : 'Tilt 3D') + '</span>' +
+            '</button>'
+          : (state.isOrbited ? (
+              '<button type="button" class="rds-hw-btn is-primary" data-action="reset-3d">' +
+                IC.reset3d + '<span>Reset 3D</span>' +
+              '</button>'
+            ) : '');
         elHwRail.innerHTML =
           '<div class="rds-hw-group">' +
             '<div class="rds-hw-label"><span>Hardware</span></div>' +
@@ -1822,11 +2590,7 @@
             '<button type="button" class="rds-hw-btn' + (state.proLandscape ? ' is-active' : '') + '" data-action="toggle-rotate">' +
               IC.rotate + '<span>' + (state.proLandscape ? 'Portrait' : 'Rotate') + '</span>' +
             '</button>' +
-            (state.isOrbited ? (
-              '<button type="button" class="rds-hw-btn is-primary" data-action="reset-3d">' +
-                IC.reset3d + '<span>Reset 3D</span>' +
-              '</button>'
-            ) : '') +
+            proOrbBtn +
           '</div>';
       }
 
@@ -1834,14 +2598,14 @@
       let hint = '';
       if (mode === 'duo-clamshell') {
         hint = isNarrow
-          ? '<span>Tap <strong>Tilt 3D</strong> to inspect angles · Type on KeyDeck or flip to <strong>Trackpad</strong></span>'
-          : '<span><strong>Drag around the device</strong> to orbit in 3D · Click inside to type on KeyDeck, approve <strong>agy · reflex</strong>, or flip to <strong>Trackpad</strong></span>';
+          ? '<span>Tap <strong>Tilt 3D</strong> to spin 360° · Type on KeyDeck or flip to <strong>Trackpad</strong></span>'
+          : '<span><strong>Drag anywhere outside the screen</strong> to spin 360° (rear cameras &amp; USB-C) · Click inside to type on KeyDeck or flip to <strong>Trackpad</strong></span>';
       } else if (!state.appOpen) {
-        hint = '<span>Tap <strong>Reflex</strong> to launch inside the screen · Use the controls to <strong>Unfold</strong> or open <strong>90° Clamshell</strong></span>';
+        hint = '<span>Tap <strong>Reflex</strong> to launch · Drag outside to <strong>spin 360°</strong> · Scrub the <strong>Hinge 0°–180°</strong> slider for live spatial blur</span>';
       } else if (state.activeDesktop) {
         hint = '<span>Streaming <strong>Mac Studio</strong> · Try <strong>2.5× Zoom</strong>, <strong>Mic</strong>, <strong>KeyDeck</strong>, click/drag the <strong>grabber</strong> to hide HUD, or fold to <strong>90° Clamshell</strong></span>';
       } else {
-        hint = '<span>Free-roam live app · Explore <strong>Agents</strong>, <strong>Terminal</strong>, <strong>Feed</strong>, <strong>Desktops</strong> &amp; <strong>Settings</strong> · Press <strong>Home</strong> anytime</span>';
+        hint = '<span>Free-roam live app · Explore <strong>Agents</strong>, <strong>Terminal</strong>, <strong>Reels Feed</strong>, <strong>Desktops</strong> &amp; <strong>Settings</strong> · Drag outside to <strong>spin 360°</strong></span>';
       }
       const replayBtn = state.peekStatus !== 'pending'
         ? '<button type="button" class="rds-reset-pill" data-action="reset-peek">↺ Replay Permission Prompt</button>'
@@ -1956,10 +2720,10 @@
       return (
         '<div class="rds-duo-home">' +
           '<div class="rds-duo-wallpaper" aria-hidden="true">' + IC.duoWallpaper + '</div>' +
-          '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.peekStatus === 'pending' ? ' is-amber' : '') + '"></i></div>' +
+          '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
           '<div class="rds-home-main">' +
             '<div>' +
-              '<div class="rds-ios-status is-on-dark"><span>09:41</span><span class="rds-ios-status-right">5G · 94%</span></div>' +
+              '<div class="rds-ios-status is-pro-bar is-on-dark"><span>9:41</span>' + renderIosStatusIcons({ fiveG: true }) + '</div>' +
               '<div class="rds-home-widget-row">' +
                 '<button type="button" class="rds-glass-widget" data-action="launch-reflex">' +
                   '<div class="rds-widget-kicker"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '"></span>Reflex</div>' +
@@ -2309,63 +3073,172 @@
     }
 
     /* ----------------------------------------------------------------------
-       TAB 3: FEED REELS SCREEN
+       TAB 3: AUTHENTIC FULL-BLEED INSTAGRAM / TIKTOK REELS FEED (InboxView.swift)
        ---------------------------------------------------------------------- */
     function renderFeedTabHtml() {
       const idx = Math.max(0, Math.min(state.feedPosts.length - 1, state.feedIdx));
       const post = state.feedPosts[idx];
-      post.unread = false; // Viewing card marks it read!
+      post.unread = false;
 
-      const segs = state.feedPosts.map(function (p, i) {
-        const cls = i === idx ? ' is-active' : (i < idx ? ' is-seen' : '');
-        return '<button type="button" class="rds-stories-seg' + cls + '" data-action="feed-goto" data-idx="' + i + '" aria-label="Feed card ' + (i + 1) + '"><i></i></button>';
+      const slides = post.slides || [];
+      const sIdx = Math.max(0, Math.min(slides.length - 1, state.feedSlideIdx));
+      const slide = slides[sIdx] || slides[0];
+      const scrubPct = slides.length > 0 ? (((sIdx + (state.feedPaused ? 0.45 : 0.72)) / slides.length) * 100) : 60;
+
+      // Segmented Instagram Stories progress bar across top of active reel
+      const segsHtml = slides.map(function (_s, i) {
+        let cls = 'rds-story-seg';
+        if (i < sIdx) cls += ' is-done';
+        else if (i === sIdx) cls += ' is-active' + (state.feedPaused ? ' is-paused' : '');
+        return '<button type="button" class="' + cls + '" data-action="feed-slide-goto" data-slide-idx="' + i + '" aria-label="Slide ' + (i + 1) + ' of ' + slides.length + '"><i></i></button>';
       }).join('');
 
-      const commentsHtml = post.comments.map(function (c) {
-        return '<div class="rds-reel-comment">' +
-          '<div class="rds-reel-comment-head">' +
-            '<span>' + escapeHtml(c.who) + '</span>' +
-            (c.isAuthor ? '<span class="rds-author-pill">Author</span>' : '') +
+      // Visual Artwork Stage inside Full-Bleed 9:16 Media Canvas
+      const visualStageHtml =
+        '<div class="rds-reel-canvas ' + slide.bg + '" data-reel-slide="' + sIdx + '">' +
+          '<div class="rds-slide-grid" aria-hidden="true"></div>' +
+          '<div class="rds-slide-stage-card">' +
+            '<div class="rds-slide-chip-row">' +
+              '<span class="rds-slide-pill">' + escapeHtml(slide.pill) + '</span>' +
+              '<span style="font-family:var(--rds-mono);font-size:9px;color:rgba(255,255,255,0.62)">' + escapeHtml(slide.tag) + '</span>' +
+            '</div>' +
+            '<div class="rds-slide-headline">' + escapeHtml(slide.headline) + '</div>' +
+            '<div class="rds-slide-code">' +
+              slide.code.map(function (ln) { return '<div>' + ln + '</div>'; }).join('') +
+            '</div>' +
+            '<div class="rds-slide-kpi-row">' +
+              slide.kpis.map(function (k) {
+                return '<div class="rds-slide-kpi"><div class="rds-slide-kpi-v">' + escapeHtml(k.v) + '</div><div class="rds-slide-kpi-k">' + escapeHtml(k.k) + '</div></div>';
+              }).join('') +
+            '</div>' +
           '</div>' +
-          '<div>' + escapeHtml(c.text) + '</div>' +
         '</div>';
-      }).join('');
+
+      // Instagram-style Comments Bottom Sheet (InboxView.swift)
+      const commentsSheetHtml = state.feedCommentsOpen
+        ? '<div class="rds-ig-sheet" data-feed-comments-sheet>' +
+            '<div class="rds-ig-sheet-head">' +
+              '<span class="rds-ig-grabber" aria-hidden="true"></span>' +
+              '<div class="rds-ig-sheet-title"><span>Comments</span>' +
+                (post.comments.length ? '<span class="rds-ig-sheet-count">' + post.comments.length + '</span>' : '') +
+              '</div>' +
+              '<button type="button" class="rds-ig-sheet-close" data-action="feed-toggle-comments" aria-label="Close comments">' + IC.close + '</button>' +
+            '</div>' +
+            '<div class="rds-ig-sheet-list">' +
+              (post.comments.length
+                ? post.comments.map(function (c) {
+                    const isUser = c.who === 'You';
+                    return '<div class="rds-ig-row">' +
+                      '<span class="rds-ig-ava' + (isUser ? ' is-user' : '') + '">' +
+                        (isUser ? 'Y' : '<img src="' + assetUrl(post.logo) + '" alt="">') +
+                      '</span>' +
+                      '<div class="rds-ig-row-body">' +
+                        '<div class="rds-ig-row-meta">' +
+                          '<span>' + escapeHtml(c.who) + '</span>' +
+                          '<span class="rds-ig-row-time">' + escapeHtml(c.time || 'now') + '</span>' +
+                          (c.isAuthor ? '<span class="rds-ig-author-tag">Author</span>' : '') +
+                          (c.slideRef ? '<span class="rds-ig-slide-ref">Slide ' + escapeHtml(c.slideRef) + '</span>' : '') +
+                        '</div>' +
+                        '<div class="rds-ig-row-text">' + escapeHtml(c.text) + '</div>' +
+                      '</div>' +
+                    '</div>';
+                  }).join('')
+                : '<div style="text-align:center;padding:28px 12px;opacity:.62;font-size:11.5px">No comments yet — reply below to push mid-turn to ' + escapeHtml(post.author) + '.</div>') +
+            '</div>' +
+            '<div class="rds-ig-sheet-composer">' +
+              (state.feedPushedBanner ? '<div class="rds-reels-pushed-pill">' + IC.check + '<span>' + escapeHtml(state.feedPushedBanner) + '</span></div>' : '') +
+              '<div class="rds-ig-composer-row">' +
+                '<span class="rds-ig-ava is-user">Y</span>' +
+                '<form class="rds-reels-reply-bar" data-form="feed-reply">' +
+                  '<input type="text" data-input="feed-reply" value="' + escapeHtml(state.feedReplyDraft) + '" placeholder="Add a comment on ' + (sIdx + 1) + '/' + slides.length + ' · ' + escapeHtml(slide.file) + '…">' +
+                  '<button type="submit" class="rds-reels-send-btn" aria-label="Send comment">' + IC.sendArrow + '</button>' +
+                '</form>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        : '';
+
+      const rootCls = 'rds-reels-root' +
+        (state.feedHudHidden ? ' is-hud-hidden' : '') +
+        (state.feedCommentsOpen ? ' is-comments-open' : '');
 
       return (
-        '<div class="rds-feed-screen">' +
-          '<div class="rds-feed-top">' +
-            '<span class="rds-feed-badge">' + IC.feed + '<span>For You</span></span>' +
-            '<div class="rds-feed-nav">' +
-              '<button type="button" class="rds-feed-step" data-action="feed-step" data-delta="-1"' + (idx === 0 ? ' disabled' : '') + ' aria-label="Previous card">' + IC.chevUp + '</button>' +
-              '<span class="rds-feed-count">' + (idx + 1) + ' / ' + state.feedPosts.length + '</span>' +
-              '<button type="button" class="rds-feed-step" data-action="feed-step" data-delta="1"' + (idx === state.feedPosts.length - 1 ? ' disabled' : '') + ' aria-label="Next card">' + IC.chevDown + '</button>' +
+        '<div class="' + rootCls + '" data-feed-reels>' +
+          /* Layer 1: Full-Bleed Visual Media Stage (shrinks cleanly into preview card when Comments open!) */
+          '<div class="rds-reels-media-wrap">' +
+            '<div class="rds-reels-media-frame">' +
+              visualStageHtml +
+              '<div class="rds-reel-tap-zones">' +
+                (state.feedCommentsOpen
+                  ? '<button type="button" class="rds-reel-tap-zone" data-action="feed-toggle-comments" aria-label="Close comments preview"></button>'
+                  : '<button type="button" class="rds-reel-tap-zone" data-action="feed-slide-step" data-delta="-1" aria-label="Previous slide"></button>' +
+                    '<button type="button" class="rds-reel-tap-zone" data-action="feed-slide-step" data-delta="1" aria-label="Next slide"></button>') +
+              '</div>' +
             '</div>' +
           '</div>' +
-          '<div class="rds-stories-bar">' + segs + '</div>' +
-          '<div class="rds-reel-card">' +
-            '<div class="rds-reel-author">' +
-              '<img src="' + assetUrl(post.logo) + '" alt="">' +
-              '<div><div class="rds-reel-author-name">' + escapeHtml(post.author) + '</div><div class="rds-reel-author-meta">' + escapeHtml(post.machine) + ' · ' + post.time + '</div></div>' +
-              '<button type="button" class="rds-reel-term-btn" data-action="select-agent" data-agent="' + post.authorId + '">' + IC.term + '<span>Terminal</span></button>' +
+
+          /* Layer 2: Instagram Stories Segmented Top Progress Bar */
+          '<div class="rds-stories-top" data-stories-bar>' + segsHtml + '</div>' +
+
+          /* Layer 3: Floating Minimal Top Chrome */
+          '<div class="rds-reels-header">' +
+            '<div class="rds-reels-header-left">' +
+              '<span class="rds-reels-pill">' + IC.feed + '<span>For You</span></span>' +
             '</div>' +
-            '<div class="rds-reel-hero">' +
-              '<div class="rds-reel-kicker">' + escapeHtml(post.kicker) + '</div>' +
-              '<div class="rds-reel-title">' + escapeHtml(post.title) + '</div>' +
-              '<div class="rds-reel-body">' + escapeHtml(post.body) + '</div>' +
-              '<div class="rds-reel-metrics">' + post.metrics.map(function (m) {
-                return '<span class="rds-reel-stat">' + escapeHtml(m) + '</span>';
-              }).join('') + '</div>' +
-            '</div>' +
-            (state.feedPushedBanner ? '<div class="rds-pushed-badge">' + IC.check + '<span>' + escapeHtml(state.feedPushedBanner) + '</span></div>' : '') +
-            '<div class="rds-reel-comments">' +
-              '<div class="rds-sec-label">Thread (' + post.comments.length + ')</div>' +
-              (commentsHtml || '<div style="font-size:10.5px;opacity:.55">No comments yet — reply to push directly mid-turn.</div>') +
+            '<div class="rds-reels-header-right">' +
+              '<button type="button" class="rds-reels-icon-btn" data-action="feed-toggle-pause" aria-label="' + (state.feedPaused ? 'Play' : 'Pause') + '">' + (state.feedPaused ? IC.play : IC.pause) + '</button>' +
+              '<span class="rds-reels-pill rds-reels-counter">' + (idx + 1) + ' / ' + state.feedPosts.length + '</span>' +
+              '<button type="button" class="rds-reels-icon-btn' + (state.feedHudHidden ? ' is-hud-restore' : '') + '" data-action="feed-toggle-hud" aria-label="' + (state.feedHudHidden ? 'Show HUD' : 'Clean View') + '" title="' + (state.feedHudHidden ? 'Show HUD' : 'Clean View (Hide HUD)') + '">' + (state.feedHudHidden ? IC.eye : IC.eyeSlash) + '</button>' +
             '</div>' +
           '</div>' +
-          '<form class="rds-ask-bar" data-form="feed-reply">' +
-            '<input type="text" data-input="feed-reply" value="' + escapeHtml(state.feedReplyDraft) + '" placeholder="Reply mid-turn to ' + escapeHtml(post.author) + '…">' +
-            '<button type="submit" class="rds-ask-send">Push</button>' +
-          '</form>' +
+
+          /* Layer 4: Right-Side Overlaid Vertical Instagram / TikTok Action Rail */
+          '<div class="rds-reels-rail" data-reels-action-rail>' +
+            '<button type="button" class="rds-rail-action" data-action="select-agent" data-agent="' + post.authorId + '" title="Open Terminal">' +
+              '<span class="rds-rail-circle rds-rail-avatar-circle"><img src="' + assetUrl(post.logo) + '" alt=""><span class="rds-rail-avatar-badge">&gt;_</span></span>' +
+              '<span class="rds-rail-lbl">Open</span>' +
+            '</button>' +
+            '<button type="button" class="rds-rail-action" data-action="feed-toggle-comments" title="Comments">' +
+              '<span class="rds-rail-circle' + (state.feedCommentsOpen ? ' is-active' : '') + '">' + IC.bubble + (post.comments.length ? '<span class="rds-rail-count-badge">' + post.comments.length + '</span>' : '') + '</span>' +
+              '<span class="rds-rail-lbl">' + (post.comments.length || 'Reply') + '</span>' +
+            '</button>' +
+            '<button type="button" class="rds-rail-action" data-action="feed-toggle-like" title="Approve / Like">' +
+              '<span class="rds-rail-circle' + (post.liked ? ' is-liked' : '') + '">' + (post.liked ? IC.heartFill : IC.heart) + '</span>' +
+              '<span class="rds-rail-lbl">' + post.likes + '</span>' +
+            '</button>' +
+            '<button type="button" class="rds-rail-action" data-action="feed-toggle-hud" title="Clean View">' +
+              '<span class="rds-rail-circle">' + IC.eyeSlash + '</span>' +
+              '<span class="rds-rail-lbl">Clean</span>' +
+            '</button>' +
+            '<div class="rds-rail-step-pill">' +
+              '<button type="button" class="rds-rail-step-btn" data-action="feed-step" data-delta="-1"' + (idx === 0 ? ' disabled' : '') + ' aria-label="Previous reel">' + IC.chevUp + '</button>' +
+              '<button type="button" class="rds-rail-step-btn" data-action="feed-step" data-delta="1"' + (idx === state.feedPosts.length - 1 ? ' disabled' : '') + ' aria-label="Next reel">' + IC.chevDown + '</button>' +
+            '</div>' +
+          '</div>' +
+
+          /* Layer 5: Bottom Cinema Gradient Scrim + Caption + Inline Reply Pill */
+          '<div class="rds-reels-scrim">' +
+            (state.feedPushedBanner && !state.feedCommentsOpen ? '<div class="rds-reels-pushed-pill">' + IC.check + '<span>' + escapeHtml(state.feedPushedBanner) + '</span></div>' : '') +
+            '<div class="rds-reels-caption-block">' +
+              '<div class="rds-reels-author-row">' +
+                '<span class="rds-reels-handle">@' + escapeHtml(post.author) + '</span>' +
+                '<span class="rds-reels-kind-pill ' + post.kindCls + '">' + escapeHtml(post.kind) + '</span>' +
+                '<span class="rds-reels-ago">' + escapeHtml(post.time) + '</span>' +
+              '</div>' +
+              '<div class="rds-reels-subline">' + escapeHtml(post.machine) + ' · ' + (sIdx + 1) + '/' + slides.length + ' · ' + escapeHtml(slide.file) + '</div>' +
+              '<div class="rds-reels-caption"><strong>' + escapeHtml(post.captionTitle) + '</strong> — ' + escapeHtml(post.captionBody) + '</div>' +
+            '</div>' +
+            '<form class="rds-reels-reply-bar" data-form="feed-reply">' +
+              '<input type="text" data-input="feed-reply" value="' + escapeHtml(state.feedReplyDraft) + '" placeholder="Reply to ' + escapeHtml(post.authorId) + '…">' +
+              '<button type="submit" class="rds-reels-send-btn" aria-label="Push reply mid-turn">' + IC.sendArrow + '</button>' +
+            '</form>' +
+          '</div>' +
+
+          /* Layer 6: Instagram / TikTok Bottom-Edge Hairline Playback Scrubber */
+          '<div class="rds-reels-scrubber" aria-hidden="true"><i style="width:' + scrubPct.toFixed(1) + '%"></i></div>' +
+
+          /* Layer 7: Instagram-Style Comments Bottom Sheet */
+          commentsSheetHtml +
         '</div>'
       );
     }
@@ -2810,8 +3683,8 @@
         '<div class="rds-cover-pad-view" style="position:relative">' +
           '<div class="rds-cover-mac-top rds-wallpaper-sequoia" style="height:' + (state.hudHidden ? '100%' : '290px') + ';transition:height 320ms var(--rds-spring)">' +
             '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' +
-            '<div class="rds-ios-status is-on-dark"><span>09:41</span><span class="rds-ios-status-right">5G · 8 ms</span></div>' +
-            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:40px;height:' + (state.hudHidden ? '540px' : '212px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
+            '<div class="rds-ios-status is-pro-bar is-on-dark"><span>9:41</span>' + renderIosStatusIcons({ fiveG: true }) + '</div>' +
+            '<div class="rds-mac-win is-reflex-light is-focused" style="left:10px;right:10px;top:46px;height:' + (state.hudHidden ? '534px' : '206px') + ';transition:height 320ms var(--rds-spring)">' + renderAgyWindowInnerHtml(true) + '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
             '<button type="button" class="rds-back-pill" style="top:auto;bottom:8px;left:10px" data-action="exit-desktop">' + IC.chevLeft + '<span>' + escapeHtml(desktopObj.name) + '</span></button>' +
           '</div>' +
@@ -2869,7 +3742,7 @@
 
         return (
           '<div class="rds-app-shell' + themeCls + '">' +
-            '<div class="rds-ios-status"><span>09:41 &nbsp;Tue Dec 22 &nbsp;Reflex</span><span class="rds-ios-status-right">7.6″ Dual-Pane · Wi-Fi · 94%</span></div>' +
+            '<div class="rds-ios-status"><span>9:41 &nbsp;Tue Dec 22</span>' + renderIosStatusIcons({ fiveG: false }) + '</div>' +
             '<div class="rds-dual-body">' +
               '<div class="rds-dual-left">' +
                 renderMiniTabBar() +
@@ -2898,10 +3771,11 @@
       }
 
       const isPro = mode === 'pro-portrait' || mode === 'pro-landscape';
+      const isCinemaFeed = !state.terminalPushed && state.activeTab === 'feed';
       return (
-        '<div class="rds-app-shell' + themeCls + '">' +
-          (isPro ? '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : (state.peekStatus === 'pending' ? ' is-amber' : '')) + '"></i></div>' : '') +
-          '<div class="rds-ios-status"><span>09:41</span><span class="rds-ios-status-right">' + (isPro ? '5G · 94%' : '5.4″ Cover · 94%') + '</span></div>' +
+        '<div class="rds-app-shell' + themeCls + '"' + (isCinemaFeed ? ' style="background:#05060a"' : '') + '>' +
+          (isPro ? '<div class="rds-dynamic-island" aria-hidden="true"><i class="rds-island-lens"></i><i class="rds-island-dot' + (state.micLive ? ' is-orange' : '') + '"></i></div>' : '') +
+          '<div class="rds-ios-status' + (isPro ? ' is-pro-bar' : '') + (isCinemaFeed ? ' is-on-dark' : '') + '"><span>9:41</span>' + renderIosStatusIcons({ fiveG: isPro }) + '</div>' +
           '<div class="rds-app-body">' + tabContent + '</div>' +
           renderBottomTabBar() +
           renderQrModalHtml() +
@@ -2938,22 +3812,49 @@
     }
 
     /* ----------------------------------------------------------------------
-       Faithful iOS Matched-Geometry Spring Open / Close Animation
-       NEVER auto-unfolds the Duo when tapping Reflex on Cover!
+       Faithful iOS Matched-Geometry Spring Open / Close Animation (0.0px Drift!)
+       Pure DOM layout geometry (offsetLeft/offsetTop) is 100% invariant to
+       CSS scale(0.91) on .rds-spring-home.is-receded AND Three.js 3D perspective!
        ---------------------------------------------------------------------- */
     function measureLocalRect(el, containerEl) {
-      const r = el.getBoundingClientRect();
-      const cr = containerEl.getBoundingClientRect();
-      if (!cr.width || !cr.height) {
-        return { x: 240, y: 220, w: 54, h: 54 };
+      if (!el || !containerEl) {
+        return { x: 220, y: 215, w: 54, h: 54 };
       }
-      const scaleX = containerEl.offsetWidth / cr.width;
-      const scaleY = containerEl.offsetHeight / cr.height;
+      let x = 0;
+      let y = 0;
+      let cur = el;
+      let reached = false;
+      while (cur && cur !== containerEl) {
+        x += cur.offsetLeft || 0;
+        y += cur.offsetTop || 0;
+        cur = cur.offsetParent;
+        if (cur === containerEl) {
+          reached = true;
+          break;
+        }
+      }
+      if (reached) {
+        return {
+          x: x,
+          y: y,
+          w: el.offsetWidth || 54,
+          h: el.offsetHeight || 54
+        };
+      }
+      // Fallback: compute absolute offset deltas (still 100% transform-invariant!)
+      let ex = 0;
+      let ey = 0;
+      let a = el;
+      while (a) { ex += a.offsetLeft || 0; ey += a.offsetTop || 0; a = a.offsetParent; }
+      let cx = 0;
+      let cy = 0;
+      let b = containerEl;
+      while (b) { cx += b.offsetLeft || 0; cy += b.offsetTop || 0; b = b.offsetParent; }
       return {
-        x: (r.left - cr.left) * scaleX,
-        y: (r.top - cr.top) * scaleY,
-        w: Math.max(36, r.width * scaleX),
-        h: Math.max(36, r.height * scaleY)
+        x: ex - cx,
+        y: ey - cy,
+        w: el.offsetWidth || 54,
+        h: el.offsetHeight || 54
       };
     }
 
@@ -2978,7 +3879,7 @@
 
       host.innerHTML =
         '<div class="rds-spring-home" data-spring-home>' + homeMarkup + '</div>' +
-        '<div class="rds-spring-app" data-spring-app style="left:' + rect.x.toFixed(1) + 'px;top:' + rect.y.toFixed(1) + 'px;width:' + rect.w.toFixed(1) + 'px;height:' + rect.h.toFixed(1) + 'px;border-radius:15px">' +
+        '<div class="rds-spring-app" data-spring-app style="left:' + rect.x.toFixed(2) + 'px;top:' + rect.y.toFixed(2) + 'px;width:' + rect.w.toFixed(2) + 'px;height:' + rect.h.toFixed(2) + 'px;border-radius:14px">' +
           '<div class="rds-spring-app-inner" style="width:' + host.offsetWidth + 'px;height:' + host.offsetHeight + 'px">' + appMarkup + '</div>' +
           '<div class="rds-spring-icon-veil" data-spring-veil><img src="' + assetUrl('assets/icon-512.png') + '" alt=""></div>' +
         '</div>';
@@ -3046,18 +3947,24 @@
       const appLayer = host.querySelector('[data-spring-app]');
       const veil = host.querySelector('[data-spring-veil]');
       const targetIcon = homeLayer.querySelector('[data-reflex-icon]');
+      // Transform-invariant layout rect — exact 0.00px match even while homeLayer is scaled(0.91)!
       const rect = targetIcon ? measureLocalRect(targetIcon, host) : { x: 220, y: 215, w: 54, h: 54 };
+
+      state.lastCloseMetrics = {
+        targetRect: { x: rect.x, y: rect.y, w: rect.w, h: rect.h, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2 },
+        iconRect: null
+      };
 
       void appLayer.offsetWidth;
 
       requestAnimationFrame(function () {
         appLayer.style.transition = 'left 410ms var(--rds-spring), top 410ms var(--rds-spring), width 410ms var(--rds-spring), height 410ms var(--rds-spring), border-radius 410ms var(--rds-spring), opacity 140ms ease 270ms';
         homeLayer.classList.remove('is-receded');
-        appLayer.style.left = rect.x.toFixed(1) + 'px';
-        appLayer.style.top = rect.y.toFixed(1) + 'px';
-        appLayer.style.width = rect.w.toFixed(1) + 'px';
-        appLayer.style.height = rect.h.toFixed(1) + 'px';
-        appLayer.style.borderRadius = '15px';
+        appLayer.style.left = rect.x.toFixed(2) + 'px';
+        appLayer.style.top = rect.y.toFixed(2) + 'px';
+        appLayer.style.width = rect.w.toFixed(2) + 'px';
+        appLayer.style.height = rect.h.toFixed(2) + 'px';
+        appLayer.style.borderRadius = '14px';
         appLayer.style.opacity = '0';
         if (veil) veil.style.opacity = '1';
       });
@@ -3070,6 +3977,14 @@
         state.terminalPushed = false;
         state.history = [];
         renderAll(true);
+        // Record settled Home Reflex icon layout rect to verify 0.00px drift!
+        const settledIcon = host.querySelector('[data-reflex-icon]');
+        if (settledIcon && state.lastCloseMetrics) {
+          const ir = measureLocalRect(settledIcon, host);
+          state.lastCloseMetrics.iconRect = { x: ir.x, y: ir.y, w: ir.w, h: ir.h, cx: ir.x + ir.w / 2, cy: ir.y + ir.h / 2 };
+          state.lastCloseMetrics.deltaX = Math.abs(state.lastCloseMetrics.targetRect.cx - ir.x - ir.w / 2);
+          state.lastCloseMetrics.deltaY = Math.abs(state.lastCloseMetrics.targetRect.cy - ir.y - ir.h / 2);
+        }
       }, 430);
     }
 
@@ -3553,13 +4468,36 @@
         const text = (state.feedReplyDraft || '').trim();
         if (!text) return;
         const post = state.feedPosts[state.feedIdx];
-        post.comments.push({ who: 'You', isAuthor: false, text: text });
+        const totalSlides = (post.slides && post.slides.length) || 1;
+        const curSlideNum = Math.min(totalSlides, state.feedSlideIdx + 1);
+        post.comments.push({
+          who: 'You',
+          isAuthor: false,
+          time: 'now',
+          slideRef: curSlideNum + '/' + totalSlides,
+          text: text
+        });
         const log = state.terminalLog[post.authorId] || state.terminalLog.agy;
         log.push({ cls: 'rds-tl-green', text: '↩ Feed reply pushed mid-turn: "' + text + '"' });
         state.feedReplyDraft = '';
         state.feedPushedBanner = 'Pushed mid-turn to ' + post.author + ' ✓';
         renderAll(true);
       }
+    });
+
+    // Live 0° — 180° Hinge Angle Scrubber in Side Hardware Rail
+    root.addEventListener('input', function (e) {
+      const slider = e.target.closest('[data-action="scrub-hinge"]');
+      if (!slider) return;
+      yieldTour();
+      const deg = Number(slider.value) || 0;
+      state.device = 'duo';
+      state.duoPosture = deg >= 90 ? 'duo-unfolded' : 'duo-cover';
+      state.liveAngleDeg = deg;
+      const angleEl = elHwRail.querySelector('[data-hw-angle]');
+      if (angleEl) angleEl.textContent = deg + '°';
+      syncFoldHalfSnapshots();
+      stage3d.setHingeAngle(deg, true);
     });
 
     root.addEventListener('click', function (e) {
@@ -3604,9 +4542,10 @@
           break;
         case 'cycle-3d-angle': {
           const isClamMode = getActiveMode() === 'duo-clamshell';
+          // Clean 360° mobile presets: Front Hero -> 3/4 Right -> Side USB-C Edge -> Rear Camera Plateau!
           const presets = isClamMode
-            ? [null, [34, 56], [-34, 56]]
-            : [null, [22, 86], [-22, 86]];
+            ? [null, [38, 60], [88, 76], [156, 66]]
+            : [null, [32, 84], [86, 86], [176, 84]];
           state.mobileAngleIdx = (state.mobileAngleIdx + 1) % presets.length;
           const p = presets[state.mobileAngleIdx];
           if (!p) stage3d.resetOrbit();
@@ -3712,15 +4651,76 @@
         case 'feed-step': {
           const d = Number(actEl.getAttribute('data-delta')) || 0;
           state.feedIdx = Math.max(0, Math.min(state.feedPosts.length - 1, state.feedIdx + d));
+          state.feedSlideIdx = 0;
+          state.feedCommentsOpen = false;
           state.feedPushedBanner = '';
           renderAll(true);
           break;
         }
         case 'feed-goto':
           state.feedIdx = Number(actEl.getAttribute('data-idx')) || 0;
+          state.feedSlideIdx = 0;
+          state.feedCommentsOpen = false;
           state.feedPushedBanner = '';
           renderAll(true);
           break;
+        case 'feed-slide-step': {
+          const d = Number(actEl.getAttribute('data-delta')) || 1;
+          const post = state.feedPosts[state.feedIdx];
+          const count = (post && post.slides && post.slides.length) || 1;
+          if (state.feedSlideIdx + d < 0) {
+            if (state.feedIdx > 0) {
+              state.feedIdx -= 1;
+              const prevSlides = state.feedPosts[state.feedIdx].slides || [];
+              state.feedSlideIdx = Math.max(0, prevSlides.length - 1);
+            } else {
+              state.feedSlideIdx = 0;
+            }
+          } else if (state.feedSlideIdx + d >= count) {
+            if (state.feedIdx < state.feedPosts.length - 1) {
+              state.feedIdx += 1;
+              state.feedSlideIdx = 0;
+            } else {
+              state.feedSlideIdx = 0;
+            }
+          } else {
+            state.feedSlideIdx += d;
+          }
+          renderAll(true);
+          break;
+        }
+        case 'feed-slide-goto': {
+          const sIdx = Number(actEl.getAttribute('data-slide-idx')) || 0;
+          const post = state.feedPosts[state.feedIdx];
+          const count = (post && post.slides && post.slides.length) || 1;
+          state.feedSlideIdx = Math.max(0, Math.min(count - 1, sIdx));
+          renderAll(true);
+          break;
+        }
+        case 'feed-toggle-comments':
+          state.feedCommentsOpen = !state.feedCommentsOpen;
+          if (state.feedCommentsOpen) state.feedHudHidden = false;
+          renderAll(true);
+          break;
+        case 'feed-toggle-hud':
+          state.feedHudHidden = !state.feedHudHidden;
+          if (state.feedHudHidden) state.feedCommentsOpen = false;
+          renderAll(true);
+          break;
+        case 'feed-toggle-pause':
+          state.feedPaused = !state.feedPaused;
+          renderAll(true);
+          break;
+        case 'feed-toggle-like': {
+          const post = state.feedPosts[state.feedIdx];
+          if (post) {
+            post.liked = !post.liked;
+            post.likes += post.liked ? 1 : -1;
+            showToast(post.liked ? ('Approved ' + post.author) : 'Removed approval');
+            renderAll(true);
+          }
+          break;
+        }
         case 'connect-desktop':
           pushHistorySnapshot();
           state.activeDesktop = actEl.getAttribute('data-desktop') || 'mac-studio';
@@ -3989,6 +4989,15 @@
     const api = {
       setDevice: setDevice,
       setPosture: setDuoPosture,
+      setHingeAngle: function (deg, instant) {
+        state.device = 'duo';
+        state.duoPosture = deg >= 90 ? 'duo-unfolded' : 'duo-cover';
+        state.liveAngleDeg = Math.round(deg);
+        syncFoldHalfSnapshots();
+        stage3d.setHingeAngle(deg, instant !== false);
+        renderTopBar();
+        renderHardwareRail();
+      },
       openApp: function () { launchReflexWithSpring(null); },
       goHome: function () { closeReflexToHomeWithSpring(); },
       goBack: handleBack,
@@ -3996,7 +5005,25 @@
         state.appOpen = true;
         state.activeDesktop = null;
         state.terminalPushed = false;
+        state.feedCommentsOpen = false;
+        state.feedHudHidden = false;
         state.activeTab = tab;
+        renderAll(true);
+      },
+      toggleFeedComments: function (open) {
+        state.feedCommentsOpen = typeof open === 'boolean' ? open : !state.feedCommentsOpen;
+        if (state.feedCommentsOpen) state.feedHudHidden = false;
+        renderAll(true);
+      },
+      toggleFeedHud: function (hidden) {
+        state.feedHudHidden = typeof hidden === 'boolean' ? hidden : !state.feedHudHidden;
+        if (state.feedHudHidden) state.feedCommentsOpen = false;
+        renderAll(true);
+      },
+      stepFeedSlide: function (delta) {
+        const post = state.feedPosts[state.feedIdx];
+        const count = (post && post.slides && post.slides.length) || 1;
+        state.feedSlideIdx = (state.feedSlideIdx + (delta || 1) + count) % count;
         renderAll(true);
       },
       connectDesktop: function (id) {
@@ -4014,8 +5041,10 @@
       },
       pressKey: handleVirtualKey,
       approvePeek: function (mode) { handlePeekDecision(mode || 'once'); },
-      orbitTo: function (az, pol) { stage3d.orbitTo(az, pol); },
+      orbitTo: function (az, pol, smooth) { stage3d.orbitTo(az, pol, Boolean(smooth)); },
       resetOrbit: function () { stage3d.resetOrbit(); },
+      getThreeDebug: function () { return stage3d.getDebug(); },
+      getLastCloseMetrics: function () { return state.lastCloseMetrics; },
       playTour: playTour,
       pauseTour: pauseTour,
       getState: function () {
@@ -4028,6 +5057,10 @@
           hudHidden: state.hudHidden,
           peekStatus: state.peekStatus,
           clamPadMode: state.clamPadMode,
+          feedIdx: state.feedIdx,
+          feedSlideIdx: state.feedSlideIdx,
+          feedCommentsOpen: state.feedCommentsOpen,
+          feedHudHidden: state.feedHudHidden,
           three: stage3d.getState()
         };
       },
