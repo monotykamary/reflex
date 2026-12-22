@@ -52,7 +52,13 @@ public struct RemoteDesktopStageView: View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack {
-                Color(hex: 0x0B0B0D).ignoresSafeArea()
+                // Soft ambient wallpaper backdrop so frosted Liquid Glass decks gently refract color even in split postures
+                LinearGradient(
+                    colors: [Color(hex: 0x0B0E17), Color(hex: 0x131A2D), Color(hex: 0x18162E), Color(hex: 0x0B0B0D)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
 
                 // Posture-specific stage layout
                 switch posture {
@@ -292,8 +298,8 @@ public struct RemoteDesktopStageView: View {
                         onOpenAskOverlay: { showAskSheet = true },
                         onOpenPeekAgent: { showPeekSheet = true }
                     )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 4)
                 }
             }
         }

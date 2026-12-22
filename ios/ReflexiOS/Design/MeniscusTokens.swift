@@ -10,20 +10,20 @@ import UIKit
 public enum MeniscusMetrics {
     public static let deckTopRadiusPortrait: CGFloat = 24
     public static let deckTopRadiusClamshell: CGFloat = 22
-    public static let keywellRadiusPortrait: CGFloat = 15
+    public static let keywellRadiusPortrait: CGFloat = 14
     public static let keywellRadiusClamshell: CGFloat = 14
-    public static let keycapRadiusPortrait: CGFloat = 8
-    public static let keycapRadiusClamshell: CGFloat = 7.5
-    public static let keycapFnRadius: CGFloat = 6
-    public static let keyGapPortraitH: CGFloat = 4.5
-    public static let keyGapPortraitV: CGFloat = 5.5
-    public static let keyGapClamshellH: CGFloat = 4
-    public static let keyGapClamshellV: CGFloat = 4.5
-    public static let capsuleGapPhone: CGFloat = 8
-    public static let capsuleGapDuo: CGFloat = 10
-    public static let hotbarHeightCompact: CGFloat = 44
-    public static let hotbarHeightExpanded: CGFloat = 48
-    public static let accessoryBarHeight: CGFloat = 44
+    public static let keycapRadiusPortrait: CGFloat = 6.5
+    public static let keycapRadiusClamshell: CGFloat = 6
+    public static let keycapFnRadius: CGFloat = 5
+    public static let keyGapPortraitH: CGFloat = 2.0
+    public static let keyGapPortraitV: CGFloat = 2.0
+    public static let keyGapClamshellH: CGFloat = 1.75
+    public static let keyGapClamshellV: CGFloat = 1.75
+    public static let capsuleGapPhone: CGFloat = 7
+    public static let capsuleGapDuo: CGFloat = 8
+    public static let hotbarHeightCompact: CGFloat = 36
+    public static let hotbarHeightExpanded: CGFloat = 38
+    public static let accessoryBarHeight: CGFloat = 40
     public static let hingeCreaseDeadZone: CGFloat = 14
 }
 
@@ -54,24 +54,16 @@ public struct MeniscusGlassModifier<S: InsettableShape>: ViewModifier {
             .overlay {
                 shape
                     .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                MeniscusPalette.glassRimTop(scheme),
-                                MeniscusPalette.glassRim(scheme),
-                                MeniscusPalette.glassRim(scheme).opacity(0.65),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.85
+                        scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.09),
+                        lineWidth: 0.5
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(color: Color.black.opacity(scheme == .dark ? 0.38 : 0.14), radius: 18, y: 8)
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.18 : 0.07), radius: 8, y: 3)
     }
 }
 
-/// Tier 1 — Frosted outer Deck Shell (KeyDeck tray, Trackpad deck, modal bottom sheets).
+/// Tier 1 — True Liquid Glass translucent Deck Shell (lets remote Mac wallpaper softly glow through).
 public struct MeniscusDeckShellModifier: ViewModifier {
     public var topRadius: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -96,27 +88,20 @@ public struct MeniscusDeckShellModifier: ViewModifier {
                 }
                 .clipShape(shape)
             }
+            .glassEffect(.regular.tint(MeniscusPalette.deckShell(scheme)), in: shape)
             .overlay(alignment: .top) {
                 shape
                     .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                MeniscusPalette.glassRimTop(scheme),
-                                MeniscusPalette.glassRim(scheme).opacity(0.5),
-                                .clear,
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
+                        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
+                        lineWidth: 0.5
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(color: Color.black.opacity(scheme == .dark ? 0.42 : 0.14), radius: 24, y: -6)
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.16 : 0.06), radius: 10, y: -2)
     }
 }
 
-/// Tier 2 — Recessed double-bordered inner keywell housing (`14–15pt` continuous corner).
+/// Tier 2 — Continuous etched-glass keywell (`14pt` corner radius, single crisp `0.5pt` outer hairline).
 public struct MeniscusKeywellModifier: ViewModifier {
     public var radius: CGFloat
     @Environment(\.colorScheme) private var scheme
@@ -127,28 +112,15 @@ public struct MeniscusKeywellModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let outerShape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: max(radius - 1.5, 4), style: .continuous)
         content
             .background {
-                outerShape
-                    .fill(MeniscusPalette.deckKeywell(scheme))
-                    .overlay {
-                        // Subtle recessed top inner shadow
-                        outerShape
-                            .stroke(Color.black.opacity(scheme == .dark ? 0.36 : 0.14), lineWidth: 2)
-                            .blur(radius: 2)
-                            .offset(y: 1)
-                            .mask { outerShape }
-                    }
+                outerShape.fill(MeniscusPalette.deckKeywell(scheme))
             }
+            .clipShape(outerShape)
             .overlay {
-                ZStack {
-                    outerShape.strokeBorder(MeniscusPalette.deckKeywellRim(scheme), lineWidth: 1)
-                    innerShape
-                        .inset(by: 1.5)
-                        .strokeBorder(Color.white.opacity(scheme == .dark ? 0.055 : 0.42), lineWidth: 0.6)
-                }
-                .allowsHitTesting(false)
+                outerShape
+                    .strokeBorder(MeniscusPalette.deckKeywellRim(scheme), lineWidth: 0.5)
+                    .allowsHitTesting(false)
             }
     }
 }

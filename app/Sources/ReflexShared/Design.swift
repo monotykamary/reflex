@@ -199,47 +199,55 @@ public enum MeniscusPalette {
     }
 
     public static func deckShell(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 24/255, green: 26/255, blue: 32/255, opacity: 0.90)
-                        : Color(red: 238/255, green: 240/255, blue: 244/255, opacity: 0.92)
+        scheme == .dark ? Color(red: 18/255, green: 20/255, blue: 26/255, opacity: 0.42)
+                        : Color(red: 244/255, green: 246/255, blue: 250/255, opacity: 0.56)
     }
 
     public static func deckKeywell(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 14/255, green: 15/255, blue: 20/255, opacity: 0.42)
-                        : Color(red: 216/255, green: 220/255, blue: 228/255, opacity: 0.48)
+        scheme == .dark ? Color.black.opacity(0.14)
+                        : Color.black.opacity(0.05)
     }
 
     public static func deckKeywellRim(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.13)
-                        : Color(red: 16/255, green: 16/255, blue: 22/255, opacity: 0.12)
+        scheme == .dark ? Color.white.opacity(0.14)
+                        : Color.black.opacity(0.10)
     }
 
     public static func keyFill(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 52/255, green: 56/255, blue: 67/255, opacity: 0.84)
-                        : Color(red: 1, green: 1, blue: 1, opacity: 0.94)
+        scheme == .dark ? Color.white.opacity(0.055)
+                        : Color.white.opacity(0.68)
     }
 
     public static func keyModFill(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 38/255, green: 41/255, blue: 50/255, opacity: 0.86)
-                        : Color(red: 226/255, green: 229/255, blue: 236/255, opacity: 0.92)
+        scheme == .dark ? Color.white.opacity(0.038)
+                        : Color.black.opacity(0.045)
     }
 
     public static func keyRim(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.09)
-                        : Color(red: 16/255, green: 16/255, blue: 22/255, opacity: 0.08)
+        scheme == .dark ? Color.white.opacity(0.07)
+                        : Color.black.opacity(0.065)
     }
 
     public static func keyPressedGlow(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0x3B82F6) : Color(hex: 0x2563EB)
     }
 
+    /// Primary alpha & digit legends (88% calm ink).
     public static func keyLegendPrimary(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 244/255, green: 245/255, blue: 248/255, opacity: 0.94)
-                        : Color(red: 20/255, green: 20/255, blue: 24/255, opacity: 0.92)
+        scheme == .dark ? Color.white.opacity(0.88)
+                        : Color(red: 20/255, green: 20/255, blue: 24/255, opacity: 0.88)
     }
 
+    /// Modifier & control legends (`esc`, `^`, `⌥`, `⌘`, `U.S.`, `return`, `tab` — muted 50% ink).
+    public static func keyLegendModifier(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.50)
+                        : Color(red: 20/255, green: 20/255, blue: 24/255, opacity: 0.50)
+    }
+
+    /// Secondary shifted symbols (`! @ #` — quiet 35% ink).
     public static func keyLegendSecondary(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 244/255, green: 245/255, blue: 248/255, opacity: 0.44)
-                        : Color(red: 20/255, green: 20/255, blue: 24/255, opacity: 0.44)
+        scheme == .dark ? Color.white.opacity(0.35)
+                        : Color(red: 20/255, green: 20/255, blue: 24/255, opacity: 0.35)
     }
 
     public static func padSurface(_ scheme: ColorScheme) -> Color {

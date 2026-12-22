@@ -50,7 +50,7 @@ public struct RemoteHotbarView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 3) {
             if remote.isHotbarCollapsed {
                 // Collapsed state: single low-profile floating grabber pill (Section 4.1)
                 Button {
@@ -61,9 +61,9 @@ public struct RemoteHotbarView: View {
                 } label: {
                     Capsule()
                         .fill(Color.primary.opacity(0.45))
-                        .frame(width: 44, height: 5)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .frame(width: 40, height: 4)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                         .meniscusGlassCapsule(interactive: true)
                 }
                 .buttonStyle(Pressable())
@@ -80,13 +80,13 @@ public struct RemoteHotbarView: View {
                         }
                     } label: {
                         Capsule()
-                            .fill(Color.white.opacity(0.32))
-                            .frame(width: 32, height: 4)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 4)
+                            .fill(Color.white.opacity(0.30))
+                            .frame(width: 28, height: 3.5)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 2)
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, 34)
+                    .padding(.trailing, 30)
                     .accessibilityLabel("Collapse hotbar")
                 }
 
@@ -149,9 +149,9 @@ public struct RemoteHotbarView: View {
                 }
             } label: {
                 Image(systemName: remote.soloVirtualDisplay ? "display" : "display.2")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(remote.soloVirtualDisplay ? Tone.working : Color.primary.opacity(0.9))
-                    .frame(width: 38, height: barHeight - 6)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(remote.soloVirtualDisplay ? Tone.working : Color.primary.opacity(0.92))
+                    .frame(width: 33, height: barHeight)
             }
             .accessibilityLabel("Displays and virtual display presets")
 
@@ -173,71 +173,59 @@ public struct RemoteHotbarView: View {
                 }
             } label: {
                 Image(systemName: "rectangle.split.2x1")
-                    .font(.system(size: 15.5, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.9))
-                    .frame(width: 38, height: barHeight - 6)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.92))
+                    .frame(width: 33, height: barHeight)
             }
             .accessibilityLabel("Controls layout")
 
-            // Slot 4: Meniscus Agent Bead / Active Input Mode indicator
+            // Slot 4: Compact, flat Meniscus Agent Bead inside Capsule 1 (no nested pill box)
             Button {
                 MeniscusHaptics.shared.keyTap()
                 onOpenPeekAgent()
             } label: {
-                ZStack {
+                HStack(spacing: 4) {
+                    AgentBead(status: blockedAgentCount > 0 ? "blocked" : agentStatus, size: 8.5)
                     if blockedAgentCount > 0 {
-                        HStack(spacing: 4) {
-                            AgentBead(status: "blocked", size: 8)
-                            Text("\(blockedAgentCount)")
-                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(Tone.blocked)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(Tone.blocked.opacity(0.18), in: Capsule())
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Tone.working.opacity(0.22))
-                                .frame(width: 30, height: 28)
-                            AgentBead(status: agentStatus, size: 9)
-                        }
+                        Text("\(blockedAgentCount)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Tone.blocked)
                     }
                 }
-                .frame(minWidth: 36, height: barHeight - 6)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 30, height: barHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(Pressable())
             .accessibilityLabel(blockedAgentCount > 0 ? "\(blockedAgentCount) agents need input" : "Reflex Agents status")
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 5)
         .frame(height: barHeight)
         .meniscusGlassCapsule()
         .glassEffectID("hotbar-cap1", in: glassNS)
     }
 
-    // MARK: Capsule 2 — Scrollable App-Context & Mac Utility Strip
+    // MARK: Capsule 2 — Flat Scrollable App-Context & Mac Utility Strip (Zero Nested Ovals)
 
     private var capsuleTwoScrollableActions: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                // Frontmost Mac App badge
+            HStack(spacing: 2) {
+                // Frontmost Mac App glyph (flat directly on capsule — no nested oval/box)
                 Button {
                     MeniscusHaptics.shared.keyTap()
                     keyDeck.showShortcutDrawer.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(keyDeck.frontmostApp.badgeText)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: keyDeck.frontmostApp.accentHex))
-                            .frame(width: 24, height: 24)
-                            .background(Color(hex: keyDeck.frontmostApp.accentHex).opacity(0.22), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    }
+                    Text(keyDeck.frontmostApp.badgeText)
+                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.primary.opacity(0.92))
+                        .frame(width: 30, height: barHeight)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
 
                 // Mac Audio
                 hotbarIconButton(
-                    remote.macAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                    remote.macAudioEnabled ? "speaker.wave.2" : "speaker.slash",
                     label: "Mac Audio",
                     tint: remote.macAudioEnabled ? .primary : .secondary
                 ) {
@@ -258,14 +246,14 @@ public struct RemoteHotbarView: View {
                     }
                 } label: {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 15.5, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.9))
-                        .frame(width: 36, height: barHeight - 6)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(Color.primary.opacity(0.92))
+                        .frame(width: 33, height: barHeight)
                 }
 
                 // Sleep / Wake Mac
                 hotbarIconButton(
-                    remote.macSleeping ? "sun.max.fill" : "moon.fill",
+                    remote.macSleeping ? "sun.max" : "moon",
                     label: remote.macSleeping ? "Wake Mac" : "Sleep Mac",
                     tint: remote.macSleeping ? Tone.blocked : .primary
                 ) {
@@ -273,23 +261,23 @@ public struct RemoteHotbarView: View {
                     remote.showToast(remote.macSleeping ? "Mac Sleeping" : "Waking Mac…")
                 }
 
-                // Direct Touch mode (lights solid blue when engaged)
+                // Direct Touch mode (flat when off, solid blue circle ONLY when actively on)
                 let directOn = remote.pointerMode == .directTouch
                 Button {
                     MeniscusHaptics.shared.modifierToggle()
                     remote.pointerMode = directOn ? .screenAsTrackpad : .directTouch
                     remote.showToast(remote.pointerMode.rawValue)
                 } label: {
-                    Image(systemName: "hand.point.up.left.fill")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(directOn ? .white : Color.primary.opacity(0.9))
-                        .frame(width: 34, height: 32)
+                    Image(systemName: directOn ? "hand.point.up.left.fill" : "hand.point.up.left")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(directOn ? .white : Color.primary.opacity(0.92))
+                        .frame(width: 30, height: 30)
                         .background(directOn ? Tone.keyPressedGlow : .clear, in: Circle())
                 }
                 .buttonStyle(Pressable())
                 .accessibilityLabel("Direct Touch mode")
 
-                // Return, Delete, Esc
+                // Return, Delete, Esc (completely flat on the single capsule)
                 hotbarIconButton("return", label: "Return") {
                     keyDeck.emitKey(key: "Enter", code: "Enter", mode: .desktop, handler: remote.handleKeyDeckOutput)
                 }
@@ -301,11 +289,11 @@ public struct RemoteHotbarView: View {
                     keyDeck.emitKey(key: "Escape", code: "Escape", mode: .desktop, handler: remote.handleKeyDeckOutput)
                 } label: {
                     Text("esc")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.primary.opacity(0.9))
-                        .padding(.horizontal, 7)
-                        .frame(height: 30)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.primary.opacity(0.92))
+                        .padding(.horizontal, 6)
+                        .frame(height: barHeight)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
                 .contextMenu {
@@ -330,21 +318,21 @@ public struct RemoteHotbarView: View {
                     Button("Send to Next Display") { remote.showToast("Moved to Studio Display · Show") }
                 } label: {
                     Image(systemName: "uiwindow.split.2x1")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.9))
-                        .frame(width: 36, height: barHeight - 6)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(Color.primary.opacity(0.92))
+                        .frame(width: 33, height: barHeight)
                 }
 
-                // Reflex Camera Passthrough (green glow when live)
+                // Reflex Camera Passthrough (flat when off, green highlight ONLY when live)
                 Button {
                     MeniscusHaptics.shared.modifierToggle()
                     remote.reflexCameraLive.toggle()
                     remote.showToast(remote.reflexCameraLive ? "Reflex Camera Live" : "Reflex Camera Off")
                 } label: {
                     Image(systemName: remote.reflexCameraLive ? "video.fill" : "video")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(remote.reflexCameraLive ? Tone.done : Color.primary.opacity(0.9))
-                        .frame(width: 34, height: 32)
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(remote.reflexCameraLive ? Tone.done : Color.primary.opacity(0.92))
+                        .frame(width: 30, height: 30)
                         .background(remote.reflexCameraLive ? Tone.done.opacity(0.20) : .clear, in: Circle())
                 }
                 .buttonStyle(Pressable())
@@ -368,29 +356,29 @@ public struct RemoteHotbarView: View {
                     }
                 }
 
-                // User custom shortcuts
+                // User custom shortcuts (flat typography on capsule, zero nested ovals)
                 ForEach(keyDeck.userShortcuts) { sc in
                     Button {
                         keyDeck.runShortcut(sc, mode: .desktop, handler: remote.handleKeyDeckOutput)
                     } label: {
                         Text(sc.displayLabel)
-                            .font(Type.shortcutChip)
-                            .foregroundStyle(Color.primary.opacity(0.92))
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
-                            .background(Color.primary.opacity(0.09), in: Capsule())
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color.primary.opacity(0.90))
+                            .padding(.horizontal, 7)
+                            .frame(height: barHeight)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(Pressable())
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
         }
         .frame(maxWidth: 420, minHeight: barHeight, maxHeight: barHeight)
         .mask(
             HStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 14)
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
                 Rectangle().fill(.black)
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 14)
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
             }
         )
         .meniscusGlassCapsule()
@@ -401,21 +389,21 @@ public struct RemoteHotbarView: View {
 
     private var capsuleThreeInputReflex: some View {
         let macMicLive = speech.macMicState.isLive
-        return HStack(spacing: 3) {
+        return HStack(spacing: 2) {
             // Reflex Ask / Agent Switcher
             Button {
                 MeniscusHaptics.shared.keyTap()
                 onOpenAskOverlay()
             } label: {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Tone.route)
-                    .frame(width: 36, height: barHeight - 6)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.92))
+                    .frame(width: 33, height: barHeight)
             }
             .buttonStyle(Pressable())
             .accessibilityLabel("Reflex Ask and Agent Switcher")
 
-            // Mic (Blue/White for Dictation, Solid Orange #FF8A2B for Live Mac Mic)
+            // Mic (flat when off, blue for dictation, solid orange #FF8A2B ONLY for live Mac Mic)
             Button {
                 if macMicLive {
                     speech.toggleMacMic()
@@ -427,15 +415,15 @@ public struct RemoteHotbarView: View {
                 }
             } label: {
                 Image(systemName: macMicLive || speech.isDictating ? "mic.fill" : "mic")
-                    .font(.system(size: 15.5, weight: .semibold))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(
-                        macMicLive ? Color.white : (speech.isDictating ? Color.white : Color.primary.opacity(0.92))
+                        macMicLive || speech.isDictating ? Color.white : Color.primary.opacity(0.92)
                     )
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
                     .background {
                         if macMicLive {
                             Circle().fill(MeniscusPalette.micLiveAccent(scheme))
-                                .shadow(color: Tone.micLive.opacity(0.65), radius: 8)
+                                .shadow(color: Tone.micLive.opacity(0.55), radius: 6)
                         } else if speech.isDictating {
                             Circle().fill(Tone.working)
                         }
@@ -466,15 +454,15 @@ public struct RemoteHotbarView: View {
                 }
             } label: {
                 Image(systemName: "keyboard")
-                    .font(.system(size: 15.5, weight: .medium))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(remote.showKeyboard ? MeniscusPalette.commitPrimaryInk(scheme) : Color.primary.opacity(0.92))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
                     .background(remote.showKeyboard ? MeniscusPalette.commitPrimaryBg(scheme) : .clear, in: Circle())
             }
             .buttonStyle(Pressable())
             .accessibilityLabel("Toggle Reflex KeyDeck")
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 5)
         .frame(height: barHeight)
         .meniscusGlassCapsule()
         .glassEffectID("hotbar-cap3", in: glassNS)
@@ -491,10 +479,10 @@ public struct RemoteHotbarView: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 15.5, weight: .medium))
-                .foregroundStyle(tint.opacity(0.9))
-                .frame(width: 36, height: barHeight - 6)
-                .contentShape(Circle())
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(tint.opacity(0.92))
+                .frame(width: 33, height: barHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
         .accessibilityLabel(label)
@@ -664,27 +652,23 @@ public struct TopRightStatusHUD: View {
                         .foregroundStyle(.white)
                 }
 
-                // 30x30pt Circular Battery (270° arc) + 5 Radial Link Quality Dots
+                // 28x28pt Borderless Circular Battery (270° arc) + 5 Radial Link Quality Dots
                 ZStack {
-                    // Track ring
                     Circle()
                         .trim(from: 0.125, to: 0.875)
-                        .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                         .rotationEffect(.degrees(90))
 
-                    // Battery level arc
                     Circle()
                         .trim(from: 0.125, to: 0.125 + 0.75 * max(0.05, min(1.0, batteryLevel)))
-                        .stroke(batteryColor, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .stroke(batteryColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                         .rotationEffect(.degrees(90))
 
-                    // Center route icon
                     Image(systemName: remote.telemetry.isTailscale ? "antenna.radiowaves.left.and.right" : "wifi")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(.white)
                         .offset(y: -1)
 
-                    // 5 radial link quality dots inside bottom 90° gap
                     ForEach(0..<5, id: \.self) { i in
                         let angleDeg = 54.0 + Double(i) * 18.0
                         let rad = angleDeg * .pi / 180.0
@@ -692,13 +676,14 @@ public struct TopRightStatusHUD: View {
                         let dotColor: Color = active ? (remote.telemetry.linkQualityDots <= 2 ? Tone.blocked : Tone.done) : Color.white.opacity(0.25)
                         Circle()
                             .fill(dotColor)
-                            .frame(width: 2.6, height: 2.6)
-                            .offset(x: cos(rad) * 13.5, y: sin(rad) * 13.5)
+                            .frame(width: 2.3, height: 2.3)
+                            .offset(x: cos(rad) * 12.6, y: sin(rad) * 12.6)
                     }
                 }
-                .frame(width: 30, height: 30)
+                .frame(width: 28, height: 28)
             }
-            .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
+            .background(Color.clear)
+            .shadow(color: .black.opacity(0.45), radius: 3, y: 0.5)
         }
         .buttonStyle(.plain)
         .onAppear {

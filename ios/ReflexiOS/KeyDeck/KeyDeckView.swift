@@ -92,9 +92,9 @@ public struct KeyDeckView: View {
                         .padding(.horizontal, 10)
                 }
 
-                // Layer 2 — Recessed Double-Bordered Inner Keywell
+                // Layer 2 — Continuous Etched-Glass Keywell (tight flush 1.75–2pt grid seams)
                 keywellGrid
-                    .padding(5)
+                    .padding(2.5)
                     .meniscusKeywell(radius: keywellRadius)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
@@ -306,9 +306,9 @@ public struct KeyDeckView: View {
                     Text(sc.displayLabel)
                         .font(Type.shortcutChip)
                         .foregroundStyle(Color.primary.opacity(0.92))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 5)
                         .frame(height: 26)
-                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
                 .contextMenu {
@@ -630,7 +630,7 @@ private struct KeyRowView: View {
                         InvertedTArrowCluster(
                             width: w,
                             height: rowHeight,
-                            gap: 3,
+                            gap: 1.75,
                             mode: mode,
                             state: state,
                             onOutput: onOutput
@@ -703,48 +703,44 @@ private struct KeyCapTileView: View {
         return MeniscusPalette.keyLegendPrimary(scheme)
     }
 
+    private var inkModifier: Color {
+        if isPressed || modifierState.isActive { return .white }
+        return MeniscusPalette.keyLegendModifier(scheme)
+    }
+
     private var inkSecondary: Color {
-        if isPressed || modifierState.isActive { return .white.opacity(0.72) }
+        if isPressed || modifierState.isActive { return .white.opacity(0.75) }
         return MeniscusPalette.keyLegendSecondary(scheme)
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            // Soft-matte keycap tile + top inner bevel + backlit LED glow on press
+            // Flat, airy soft-translucent keycap (0.5pt hairline, crisp electric-blue LED glow on press)
             shape
                 .fill(fillColor)
                 .overlay {
                     shape
                         .strokeBorder(
-                            isPressed ? Color.white.opacity(0.35) : MeniscusPalette.keyRim(scheme),
-                            lineWidth: 0.75
+                            isPressed ? Color.white.opacity(0.32) : MeniscusPalette.keyRim(scheme),
+                            lineWidth: 0.5
                         )
                 }
-                .overlay(alignment: .top) {
-                    if !isPressed {
-                        Capsule()
-                            .fill(Color.white.opacity(scheme == .dark ? 0.12 : 0.75))
-                            .frame(height: 0.75)
-                            .padding(.horizontal, 4)
-                            .padding(.top, 0.5)
-                    }
-                }
-                // Locked modifier glowing white 2.5pt LED bottom bar
+                // Locked modifier glowing white 2pt LED bottom bar
                 .overlay(alignment: .bottom) {
                     if modifierState == .locked {
                         Capsule()
                             .fill(Color.white)
-                            .frame(width: max(12, width * 0.44), height: 2.5)
-                            .padding(.bottom, 2.5)
+                            .frame(width: max(12, width * 0.42), height: 2)
+                            .padding(.bottom, 2)
                     }
                 }
                 .shadow(
                     color: isPressed
                         ? MeniscusPalette.keyPressedGlow(scheme).opacity(isClamshell ? 0.72 : 0.48)
-                        : Color.black.opacity(scheme == .dark ? 0.30 : 0.12),
-                    radius: isPressed ? (isClamshell ? 14 : 8) : 1.5,
-                    y: isPressed ? 0 : 1
+                        : .clear,
+                    radius: isPressed ? (isClamshell ? 14 : 8) : 0,
+                    y: 0
                 )
 
             // Key legend content
@@ -846,7 +842,7 @@ private struct KeyCapTileView: View {
             let text = compactLabel ?? kind.symbol
             Text(text)
                 .font(text.count > 2 ? (isClamshell ? Type.keyWordClamshell : Type.keyWordPortrait) : .system(size: isClamshell ? 14 : 15, weight: .medium, design: .rounded))
-                .foregroundStyle(inkPrimary)
+                .foregroundStyle(inkModifier)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
 
@@ -854,7 +850,7 @@ private struct KeyCapTileView: View {
             if !label.isEmpty {
                 Text(label)
                     .font(Type.keyWordPortrait)
-                    .foregroundStyle(inkSecondary)
+                    .foregroundStyle(inkModifier)
             } else {
                 Color.clear
             }
@@ -863,11 +859,11 @@ private struct KeyCapTileView: View {
             if let symbol, !isClamshell {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(inkPrimary)
+                    .foregroundStyle(inkModifier)
             } else {
                 Text(label)
                     .font(label.count > 2 ? (isClamshell ? Type.keyWordClamshell : Type.keyWordPortrait) : .system(size: 14, weight: .medium, design: .rounded))
-                    .foregroundStyle(inkPrimary)
+                    .foregroundStyle(inkModifier)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -876,17 +872,17 @@ private struct KeyCapTileView: View {
             if fnOn {
                 Text(fnLabel)
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(inkPrimary)
+                    .foregroundStyle(inkModifier)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(inkPrimary)
+                    .foregroundStyle(inkModifier)
             }
 
         case .layerToggle(let label):
             Text(label)
                 .font(Type.keyWordPortrait)
-                .foregroundStyle(inkPrimary)
+                .foregroundStyle(inkModifier)
 
         case .arrowCluster:
             EmptyView()
@@ -1072,13 +1068,13 @@ private struct ArrowMiniKey: View {
         let shape = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
         Text(glyph)
             .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(pressed ? Color.white : MeniscusPalette.keyLegendPrimary(scheme))
+            .foregroundStyle(pressed ? Color.white : MeniscusPalette.keyLegendModifier(scheme))
             .frame(width: width, height: height)
             .background(
                 shape.fill(pressed ? MeniscusPalette.keyPressedGlow(scheme) : MeniscusPalette.keyModFill(scheme))
             )
-            .overlay(shape.strokeBorder(MeniscusPalette.keyRim(scheme), lineWidth: 0.65))
-            .shadow(color: pressed ? Tone.keyPressedGlow.opacity(0.65) : .clear, radius: 10)
+            .overlay(shape.strokeBorder(MeniscusPalette.keyRim(scheme), lineWidth: 0.5))
+            .shadow(color: pressed ? Tone.keyPressedGlow.opacity(0.68) : .clear, radius: 10)
             .scaleEffect(pressed ? 0.95 : 1)
             .gesture(
                 DragGesture(minimumDistance: 0)
