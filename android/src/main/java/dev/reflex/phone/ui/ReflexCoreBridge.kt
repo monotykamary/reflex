@@ -1,5 +1,6 @@
 package dev.reflex.phone.ui
 
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CoroutineScope
@@ -17,8 +18,115 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.reflex_client.FeedInboxHandle
+import uniffi.reflex_client.RemoteControlHandle
+import uniffi.reflex_client.TerminalSessionHandle
+import uniffi.reflex_client.VirtualKeyboardHandle
+import uniffi.reflex_client.meniscusDesignTokens
+import uniffi.reflex_client.reflexCoreVersion
+import uniffi.reflex_wire.ControlSurfaceMode
+import uniffi.reflex_wire.DevicePosture
+import uniffi.reflex_wire.EncodedKeyEvent
+import uniffi.reflex_wire.FeedPostInfo
+import uniffi.reflex_wire.FeedReplyInfo
+import uniffi.reflex_wire.FeedSnapshotResponse
+import uniffi.reflex_wire.KeyboardLayoutPreset
+import uniffi.reflex_wire.KeyboardLayoutSpec
+import uniffi.reflex_wire.KeyboardOutputMode
+import uniffi.reflex_wire.MeniscusRgba
+import uniffi.reflex_wire.MeniscusTokens
+import uniffi.reflex_wire.ModifierKind
+import uniffi.reflex_wire.ModifierSnapshot
+import uniffi.reflex_wire.RemoteControlSnapshot
+import uniffi.reflex_wire.SpecialKeyAction
+import uniffi.reflex_wire.TerminalGridSnapshot as RustTerminalGridSnapshot
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+private const val RUST_LOG_TAG = "ReflexRustCore"
+
+internal fun safeRustLog(message: String) {
+    runCatching { Log.i(RUST_LOG_TAG, message) }
+        .onFailure { println("[$RUST_LOG_TAG] $message") }
+}
+
+private fun MeniscusRgba.toComposeColor(): Color = Color(
+    red = r.coerceIn(0f, 1f),
+    green = g.coerceIn(0f, 1f),
+    blue = b.coerceIn(0f, 1f),
+    alpha = a.coerceIn(0f, 1f),
+)
+
+/**
+ * Safe process-wide loader for the UniFFI `libreflex_client.so` Rust core.
+ * Never throws `UnsatisfiedLinkError` in pure JVM unit tests when native libs are absent.
+ */
+object ReflexNativeCore {
+    data class ProbeResult(
+        val available: Boolean,
+        val version: String? = null,
+        val tokens: MeniscusTokens? = null,
+        val unavailableReason: String? = null,
+    )
+
+    private val lock = Any()
+    @Volatile
+    private var cached: ProbeResult? = null
+
+    fun probe(): ProbeResult {
+        cached?.let { return it }
+        return synchronized(lock) {
+            cached?.let { return@synchronized it }
+            val result = try {
+                val version = reflexCoreVersion()
+                val tokens = meniscusDesignTokens()
+                ProbeResult(
+                    available = true,
+                    version = version,
+                    tokens = tokens,
+                )
+            } catch (t: Throwable) {
+                ProbeResult(
+                    available = false,
+                    unavailableReason = "${t.javaClass.simpleName}: ${t.message ?: "native library not loaded"}",
+                )
+            }
+            cached = result
+            result
+        }
+    }
+
+    val isAvailable: Boolean get() = probe().available
+    val version: String? get() = probe().version
+    val tokens: MeniscusTokens? get() = probe().tokens
+}
+
+/**
+ * Builds a [MeniscusPalette] hydrated directly from the canonical Rust `meniscusDesignTokens()`
+ * table when `libreflex_client.so` is loaded, falling back to static Kotlin constants in pure JVM tests.
+ */
+fun meniscusPaletteFromRust(isDark: Boolean): MeniscusPalette {
+    val fallback = if (isDark) MeniscusDarkPalette else MeniscusLightPalette
+    val tokens = ReflexNativeCore.tokens ?: return fallback
+    val tones = if (isDark) tokens.tonesDark else tokens.tonesLight
+    val mats = if (isDark) tokens.materialsDark else tokens.materialsLight
+    return fallback.copy(
+        canvasBg = mats.canvasBg.toComposeColor(),
+        keyPressedGlow = mats.keyPressedGlow.toComposeColor(),
+        keyLatched = mats.keyLatched.toComposeColor(),
+        keyLocked = mats.keyLocked.toComposeColor(),
+        padDragLockOutline = mats.padDragLockOutline.toComposeColor(),
+        toneWorking = tones.working.toComposeColor(),
+        toneBlocked = tones.blocked.toComposeColor(),
+        toneDone = tones.done.toComposeColor(),
+        toneIdle = tones.idle.toComposeColor(),
+        toneMicLive = tones.micLive.toComposeColor(),
+        toneRemote = tones.remote.toComposeColor(),
+        toneRoute = tones.route.toComposeColor(),
+        commitPrimaryBg = mats.commitPrimaryBg.toComposeColor(),
+        commitPrimaryInk = mats.commitPrimaryInk.toComposeColor(),
+    )
+}
 
 @Immutable
 data class PeekQuestion(
@@ -162,6 +270,9 @@ data class WorkspaceSnapshot(
     val lastRouteNote: String? = null,
     val desktop: RemoteDesktopState = RemoteDesktopState(),
     val customShortcuts: List<ShortcutSpec> = emptyList(),
+    val rustCoreActive: Boolean = false,
+    val rustCoreVersion: String? = null,
+    val rustTokenVersion: String? = null,
 )
 
 enum class PointerMode(val label: String) {
@@ -269,6 +380,15 @@ object DefaultMacApps {
     fun byId(id: String): MacAppContext = all.firstOrNull { it.bundleId == id } ?: ghostty
 }
 
+private class LiveRustHandles(
+    val version: String,
+    val tokenVersion: String,
+    val keyboard: VirtualKeyboardHandle,
+    val remoteControl: RemoteControlHandle,
+    val terminalSession: TerminalSessionHandle,
+    val feedInbox: FeedInboxHandle,
+)
+
 class DefaultReflexCoreBridge : ReflexCoreBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = OkHttpClient.Builder()
@@ -276,6 +396,13 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+
+    private val rustLock = Any()
+    private val rust: LiveRustHandles? = initLiveRustHandles()
+
+    val rustCoreActive: Boolean get() = rust != null
+    val rustCoreVersion: String? get() = rust?.version
+    val rustTokenVersion: String? get() = rust?.tokenVersion
 
     private var activeOrigin: String? = null
     private var activeCookie: String? = null
@@ -289,6 +416,166 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
 
     private val _feed = MutableStateFlow(seedDemoFeed())
     override val feed: StateFlow<List<FeedItemModel>> = _feed.asStateFlow()
+
+    init {
+        val handles = rust
+        if (handles != null) {
+            seedRustHandles(handles)
+        }
+    }
+
+    private fun initLiveRustHandles(): LiveRustHandles? {
+        val probe = ReflexNativeCore.probe()
+        if (!probe.available) {
+            safeRustLog("FALLBACK (${probe.unavailableReason})")
+            return null
+        }
+        return try {
+            val keyboard = VirtualKeyboardHandle()
+            val remoteControl = RemoteControlHandle()
+            val terminalSession = TerminalSessionHandle.newOffline(
+                pane = "claude-android",
+                cols = 64.toUShort(),
+                rows = 24.toUShort(),
+                isRemote = true,
+            )
+            val feedInbox = FeedInboxHandle()
+            LiveRustHandles(
+                version = probe.version ?: "unknown",
+                tokenVersion = probe.tokens?.version ?: "unknown",
+                keyboard = keyboard,
+                remoteControl = remoteControl,
+                terminalSession = terminalSession,
+                feedInbox = feedInbox,
+            )
+        } catch (t: Throwable) {
+            safeRustLog("FALLBACK (handle init failed: ${t.javaClass.simpleName}: ${t.message})")
+            null
+        }
+    }
+
+    private fun seedRustHandles(handles: LiveRustHandles) {
+        synchronized(rustLock) {
+            runCatching {
+                val nowMs = System.currentTimeMillis()
+                val nowU = nowMs.toULong()
+                // Seed TerminalSessionHandle with initial VT100 prompt banner
+                handles.terminalSession.feedBytesOffline(
+                    "Reflex Native Terminal · Meniscus x Nimvo\r\n~/reflex (option-a) $ ".toByteArray(),
+                    nowU,
+                )
+                // Seed FeedInboxHandle with initial demo feed posts
+                val posts = _feed.value.mapIndexed { idx, item ->
+                    FeedPostInfo(
+                        id = item.id,
+                        seq = (idx + 1).toLong(),
+                        at = nowMs - (idx + 1) * 60_000L,
+                        updatedAt = nowMs - idx * 30_000L,
+                        source = "android-demo",
+                        kind = item.kind,
+                        status = if (item.kind == "ask") "open" else "ready",
+                        authorPane = item.author,
+                        authorName = item.author,
+                        authorKind = "agent",
+                        authorProfile = null,
+                        authorSession = null,
+                        cwd = "/Users/reflex",
+                        project = "reflex",
+                        machine = item.machineName ?: "Mac Studio",
+                        title = item.title,
+                        body = item.summary,
+                        media = emptyList(),
+                        options = emptyList(),
+                        mentions = emptyList(),
+                        tags = emptyList(),
+                        threadId = null,
+                        supersedes = null,
+                        supersededBy = null,
+                        replies = item.replies.map { r ->
+                            FeedReplyInfo(
+                                id = r.id,
+                                at = nowMs - 30_000L,
+                                author = r.author,
+                                authorLabel = r.author,
+                                body = r.text,
+                                choiceKey = null,
+                                images = null,
+                                mediaPath = null,
+                                mediaDisplayPath = null,
+                                mediaIndex = null,
+                                mediaCount = null,
+                                mediaTimeMs = null,
+                                via = "android",
+                            )
+                        },
+                        userScore = if (item.unread) 100L else 10L,
+                        userUrgency = if (item.kind == "ask") "high" else "normal",
+                        userReason = "",
+                        read = !item.unread,
+                        priority = item.kind == "ask",
+                        needsAnswer = item.kind == "ask",
+                    )
+                }
+                handles.feedInbox.applySnapshot(
+                    FeedSnapshotResponse(
+                        ok = true,
+                        rev = 1L,
+                        open = posts.count { it.status == "open" }.toLong(),
+                        urgent = posts.count { it.priority == true }.toLong(),
+                        projects = listOf("reflex"),
+                        prefs = null,
+                        posts = posts,
+                        overflow = null,
+                    ),
+                    nowU,
+                )
+                val kbdRows = handles.keyboard.layout(KeyboardLayoutPreset.FULL_SIX_ROW_CLAMSHELL).rows.size
+                val rcSnap = handles.remoteControl.snapshot()
+                val termSnap = handles.terminalSession.snapshot()
+                val unread = handles.feedInbox.unreadCount(nowU)
+                safeRustLog(
+                    "ACTIVE version=${handles.version} tokens=${handles.tokenVersion} " +
+                        "handles=[VirtualKeyboard,RemoteControl,TerminalSession,FeedInbox] " +
+                        "kbdRows=$kbdRows zoomPct=${rcSnap.zoomPct} termCols=${termSnap.cols} feedUnread=$unread selfTest=PASS",
+                )
+            }.onFailure { t ->
+                safeRustLog("WARN seed failed: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+    }
+
+    fun rustKeyboardLayout(preset: KeyboardLayoutPreset): KeyboardLayoutSpec? =
+        rust?.let { synchronized(rustLock) { it.keyboard.layout(preset) } }
+
+    fun rustTapModifier(kind: ModifierKind): ModifierSnapshot? =
+        rust?.let { synchronized(rustLock) { it.keyboard.tapModifier(kind) } }
+
+    fun rustEncodeChar(ch: String, kittyFlags: UInt = 0u): EncodedKeyEvent? =
+        rust?.let { synchronized(rustLock) { it.keyboard.encodeChar(ch, kittyFlags) } }
+
+    fun rustKeyboardModifiers(): ModifierSnapshot? =
+        rust?.let { synchronized(rustLock) { it.keyboard.modifiers() } }
+
+    fun rustRemoteControlSnapshot(): RemoteControlSnapshot? =
+        rust?.let { synchronized(rustLock) { it.remoteControl.snapshot() } }
+
+    fun rustPinchZoom(zoomPct: UInt): RemoteControlSnapshot? =
+        rust?.let { synchronized(rustLock) { it.remoteControl.pinchOrScrubZoom(zoomPct) } }
+
+    fun rustFitZoom(): RemoteControlSnapshot? =
+        rust?.let { synchronized(rustLock) { it.remoteControl.fit() } }
+
+    fun rustSetPosture(posture: DevicePosture): RemoteControlSnapshot? =
+        rust?.let { synchronized(rustLock) { it.remoteControl.setPosture(posture) } }
+
+    fun rustSetPointerMode(mode: ControlSurfaceMode): RemoteControlSnapshot? =
+        rust?.let { synchronized(rustLock) { it.remoteControl.setPointerMode(mode) } }
+
+    fun rustTerminalSnapshot(): RustTerminalGridSnapshot? =
+        rust?.let { synchronized(rustLock) { it.terminalSession.snapshot() } }
+
+    fun rustFeedUnreadCount(nowMs: Long = System.currentTimeMillis()): Int? =
+        rust?.let { synchronized(rustLock) { it.feedInbox.unreadCount(nowMs.toULong()).toInt() } }
 
     override fun configure(origin: String?, cookie: String?, demoMode: Boolean) {
         activeOrigin = origin
@@ -432,6 +719,19 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     override fun sendTerminalInput(bytes: String, displayEcho: String) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    val nowU = System.currentTimeMillis().toULong()
+                    handles.terminalSession.sendInput(bytes, nowU)
+                    if (bytes == "\r" || bytes == "\n") {
+                        handles.terminalSession.feedBytesOffline("\r\n".toByteArray(), nowU)
+                    } else if (bytes.length == 1 && bytes[0].code >= 32) {
+                        handles.terminalSession.feedBytesOffline(bytes.toByteArray(), nowU)
+                    }
+                }
+            }
+        }
         when {
             bytes == "\r" || bytes == "\n" || bytes.endsWith("\r") -> {
                 val snap = _terminal.value
@@ -520,6 +820,22 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     override fun sendRemoteKey(label: String, ansiOrCode: String, isDesktopAction: Boolean) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    handles.keyboard.setOutputMode(KeyboardOutputMode.REMOTE_DESKTOP_HID)
+                    when {
+                        ansiOrCode == "\u007f" -> handles.keyboard.encodeSpecial(SpecialKeyAction.BACKSPACE, 0u)
+                        ansiOrCode == "\r" -> handles.keyboard.encodeSpecial(SpecialKeyAction.ENTER, 0u)
+                        ansiOrCode == "\t" -> handles.keyboard.encodeSpecial(SpecialKeyAction.TAB, 0u)
+                        ansiOrCode == "\u001b" -> handles.keyboard.encodeSpecial(SpecialKeyAction.ESCAPE, 0u)
+                        ansiOrCode.length == 1 && ansiOrCode[0].code >= 32 -> handles.keyboard.encodeChar(ansiOrCode, 0u)
+                        else -> Unit
+                    }
+                    handles.keyboard.setOutputMode(KeyboardOutputMode.TERMINAL_ANSI)
+                }
+            }
+        }
         _workspace.update { ws ->
             val current = ws.desktop.typedBuffer
             val nextBuf = when {
@@ -543,11 +859,22 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     override fun commitDictationToDesktop(text: String, sendReturn: Boolean) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        val committed = rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    handles.remoteControl.startDictation()
+                    handles.remoteControl.setDictationTranscript(clean)
+                    if (sendReturn) handles.remoteControl.commitDictationAndReturn()
+                    else handles.remoteControl.commitDictationOnly()
+                }.getOrNull()
+            }
+        } ?: clean
+        val displayText = committed.trimEnd('\r', '\n').ifEmpty { clean }
         _workspace.update { ws ->
             val suffix = if (sendReturn) " ↵" else ""
             ws.copy(
                 desktop = ws.desktop.copy(
-                    typedBuffer = clean + suffix,
+                    typedBuffer = displayText + suffix,
                     lastKeyPulse = if (sendReturn) "Dictated + ↵" else "Dictated ✓",
                     lastToast = if (sendReturn) "Sent to Mac + Return" else "Inserted at Mac cursor",
                 ),
@@ -556,6 +883,20 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     override fun sendRemotePointer(event: RemotePointerEvent) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    when (event) {
+                        is RemotePointerEvent.MoveDelta -> handles.remoteControl.panBy(event.dx, event.dy)
+                        is RemotePointerEvent.DragLockChanged -> {
+                            if (event.locked) handles.remoteControl.longPressDragLock(350u)
+                            else handles.remoteControl.releaseDragLock()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
         _workspace.update { ws ->
             val d = ws.desktop
             val next = when (event) {
@@ -670,6 +1011,15 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     override fun setMicPassthrough(live: Boolean) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    if (handles.remoteControl.snapshot().macMicLive != live) {
+                        handles.remoteControl.toggleMacMic()
+                    }
+                }
+            }
+        }
         _workspace.update { ws ->
             ws.copy(
                 desktop = ws.desktop.copy(
@@ -705,22 +1055,62 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     override fun markFeedRead(id: String) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching { handles.feedInbox.markRead(id, System.currentTimeMillis().toULong()) }
+            }
+        }
         _feed.update { list -> list.map { if (it.id == id) it.copy(unread = false) else it } }
     }
 
     override fun snoozeFeed(id: String) {
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    val now = System.currentTimeMillis().toULong()
+                    handles.feedInbox.snooze(id, now + 3_600_000UL, now)
+                }
+            }
+        }
         _feed.update { list -> list.map { if (it.id == id) it.copy(snoozed = true, unread = false) else it } }
     }
 
     override fun replyFeed(id: String, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val replyId = "r-$nowMs"
+        rust?.let { handles ->
+            synchronized(rustLock) {
+                runCatching {
+                    handles.feedInbox.appendReply(
+                        id,
+                        FeedReplyInfo(
+                            id = replyId,
+                            at = nowMs,
+                            author = "you",
+                            authorLabel = "You",
+                            body = clean,
+                            choiceKey = null,
+                            images = null,
+                            mediaPath = null,
+                            mediaDisplayPath = null,
+                            mediaIndex = null,
+                            mediaCount = null,
+                            mediaTimeMs = null,
+                            via = "android",
+                        ),
+                        nowMs.toULong(),
+                    )
+                }
+            }
+        }
         _feed.update { list ->
             list.map { item ->
                 if (item.id == id) {
                     item.copy(
                         unread = false,
-                        replies = item.replies + FeedReplyModel("r-${System.currentTimeMillis()}", "You", clean, "now"),
+                        replies = item.replies + FeedReplyModel(replyId, "You", clean, "now"),
                     )
                 } else item
             }
@@ -833,6 +1223,9 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             ShortcutSpec("usr-homerow", "Homerow", "⌘⇧Space", listOf("⌘⇧Space")),
             ShortcutSpec("usr-right", "Right ½", "⌃⌥→", listOf("⌃⌥→")),
         ),
+        rustCoreActive = rust != null,
+        rustCoreVersion = rust?.version,
+        rustTokenVersion = rust?.tokenVersion,
     )
 
     private fun seedDemoTerminal() = TerminalGridSnapshot(

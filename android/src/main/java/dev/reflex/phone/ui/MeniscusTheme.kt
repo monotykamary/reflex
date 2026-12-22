@@ -225,7 +225,7 @@ fun MeniscusTheme(
         MeniscusThemeMode.LIGHT -> false
         MeniscusThemeMode.SYSTEM -> systemDark
     }
-    val palette = if (useDark) MeniscusDarkPalette else MeniscusLightPalette
+    val palette = remember(useDark) { meniscusPaletteFromRust(useDark) }
     val osReduced = remember(context) {
         runCatching {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

@@ -21,4 +21,6 @@ workflow/libs.json
 android/.gradle/
 android/.kotlin/
 android/local.properties
+android/src/main/jniLibs/
+core/build/
 web/phone-worker.js

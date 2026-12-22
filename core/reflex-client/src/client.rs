@@ -41,11 +41,11 @@ impl DaemonClient {
         );
         if !has_token || !origin_valid {
             return Err(ReflexClientError::Unauthorized {
-                message: "base_url, token, or origin binding is invalid".into(),
+                detail: "base_url, token, or origin binding is invalid".into(),
             });
         }
         url::Url::parse(&config.base_url).map_err(|e| ReflexClientError::InvalidConfig {
-            message: format!("invalid base_url: {e}"),
+            detail: format!("invalid base_url: {e}"),
         })?;
 
         let mut headers = HeaderMap::new();
@@ -53,7 +53,7 @@ impl DaemonClient {
             AUTHORIZATION,
             HeaderValue::from_str(&format!("Bearer {}", config.token)).map_err(|e| {
                 ReflexClientError::InvalidConfig {
-                    message: format!("invalid token header: {e}"),
+                    detail: format!("invalid token header: {e}"),
                 }
             })?,
         );
@@ -61,7 +61,7 @@ impl DaemonClient {
             headers.insert(
                 ORIGIN,
                 HeaderValue::from_str(orig).map_err(|e| ReflexClientError::InvalidConfig {
-                    message: format!("invalid origin header: {e}"),
+                    detail: format!("invalid origin header: {e}"),
                 })?,
             );
         }
@@ -76,7 +76,7 @@ impl DaemonClient {
             .timeout(Duration::from_millis(timeout_ms))
             .build()
             .map_err(|e| ReflexClientError::Network {
-                message: format!("failed to construct reqwest client: {e}"),
+                detail: format!("failed to construct reqwest client: {e}"),
             })?;
 
         Ok(Self { config, http })
@@ -101,7 +101,7 @@ impl DaemonClient {
             .send()
             .await
             .map_err(|e| ReflexClientError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         Self::decode_response(resp).await
     }
@@ -115,7 +115,7 @@ impl DaemonClient {
             .send()
             .await
             .map_err(|e| ReflexClientError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         Self::decode_response(resp).await
     }
@@ -123,20 +123,20 @@ impl DaemonClient {
     async fn decode_response<T: DeserializeOwned>(resp: reqwest::Response) -> ClientResult<T> {
         let status = resp.status();
         let text = resp.text().await.map_err(|e| ReflexClientError::Network {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?;
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ReflexClientError::Unauthorized {
-                message: format!("HTTP {}: {}", status.as_u16(), text),
+                detail: format!("HTTP {}: {}", status.as_u16(), text),
             });
         }
         if !status.is_success() {
             return Err(ReflexClientError::Daemon {
-                message: format!("HTTP {}: {}", status.as_u16(), text),
+                detail: format!("HTTP {}: {}", status.as_u16(), text),
             });
         }
         serde_json::from_str(&text).map_err(|e| ReflexClientError::Protocol {
-            message: format!("json decode failed: {e}"),
+            detail: format!("json decode failed: {e}"),
         })
     }
 
@@ -246,7 +246,7 @@ impl DaemonClient {
     pub async fn pane_text(&self, pane: &str, lines: u32) -> ClientResult<String> {
         let mut parsed = url::Url::parse(&self.url("/api/pane")).map_err(|e| {
             ReflexClientError::InvalidConfig {
-                message: e.to_string(),
+                detail: e.to_string(),
             }
         })?;
         parsed
@@ -259,7 +259,7 @@ impl DaemonClient {
             .send()
             .await
             .map_err(|e| ReflexClientError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         let res: PaneResponse = Self::decode_response(resp).await?;
         Ok(if res.ok { res.text.unwrap_or_default() } else { String::new() })
@@ -268,7 +268,7 @@ impl DaemonClient {
     pub async fn folders(&self, query: &str, machine: Option<&str>) -> ClientResult<Vec<FolderInfo>> {
         let mut parsed = url::Url::parse(&self.url("/api/folders")).map_err(|e| {
             ReflexClientError::InvalidConfig {
-                message: e.to_string(),
+                detail: e.to_string(),
             }
         })?;
         {
@@ -284,7 +284,7 @@ impl DaemonClient {
             .send()
             .await
             .map_err(|e| ReflexClientError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         let res: FoldersResponse = Self::decode_response(resp).await?;
         Ok(res.folders.unwrap_or_default())
@@ -293,7 +293,7 @@ impl DaemonClient {
     pub async fn feed_snapshot(&self, project: Option<&str>) -> ClientResult<FeedSnapshotResponse> {
         let mut parsed = url::Url::parse(&self.url("/api/feed")).map_err(|e| {
             ReflexClientError::InvalidConfig {
-                message: e.to_string(),
+                detail: e.to_string(),
             }
         })?;
         {
@@ -310,7 +310,7 @@ impl DaemonClient {
             .send()
             .await
             .map_err(|e| ReflexClientError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         Self::decode_response(resp).await
     }
@@ -415,7 +415,7 @@ impl DaemonClient {
     pub fn state_ws_url(&self) -> ClientResult<String> {
         let mut parsed = url::Url::parse(&self.config.base_url).map_err(|e| {
             ReflexClientError::InvalidConfig {
-                message: e.to_string(),
+                detail: e.to_string(),
             }
         })?;
         let scheme = match parsed.scheme() {
@@ -423,14 +423,14 @@ impl DaemonClient {
             "http" | "ws" => "ws",
             other => {
                 return Err(ReflexClientError::InvalidConfig {
-                    message: format!("unsupported scheme {other}"),
+                    detail: format!("unsupported scheme {other}"),
                 })
             }
         };
         parsed
             .set_scheme(scheme)
             .map_err(|_| ReflexClientError::InvalidConfig {
-                message: "failed to switch URL scheme".into(),
+                detail: "failed to switch URL scheme".into(),
             })?;
         parsed.set_path("/ws/state");
         parsed.set_query(None);

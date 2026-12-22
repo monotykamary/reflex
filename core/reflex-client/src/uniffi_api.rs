@@ -413,7 +413,7 @@ impl TerminalSessionHandle {
             .config
             .clone()
             .ok_or_else(|| ReflexClientError::InvalidConfig {
-                message: "offline terminal session has no daemon config".into(),
+                detail: "offline terminal session has no daemon config".into(),
             })?;
         let (tx, rx) = mpsc::unbounded_channel();
         *self.outbound_tx.lock().unwrap() = Some(tx);

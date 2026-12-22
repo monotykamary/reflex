@@ -124,7 +124,7 @@ impl TerminalSessionEngine {
             return Ok(None);
         }
         let header = TermPacketHeader::parse(frame).ok_or_else(|| ReflexClientError::Protocol {
-            message: "v1 binary terminal packet shorter than 9-byte header".into(),
+            detail: "v1 binary terminal packet shorter than 9-byte header".into(),
         })?;
         let payload = &frame[TermPacketHeader::SIZE..];
         let owned_bytes: Vec<u8>;
@@ -136,11 +136,11 @@ impl TerminalSessionEngine {
                 .take((MAX_DECOMPRESSED_PACKET + 1) as u64)
                 .read_to_end(&mut out)
                 .map_err(|e| ReflexClientError::Protocol {
-                    message: format!("gzip terminal packet inflate failed: {e}"),
+                    detail: format!("gzip terminal packet inflate failed: {e}"),
                 })?;
             if out.len() > MAX_DECOMPRESSED_PACKET {
                 return Err(ReflexClientError::Protocol {
-                    message: "decompressed terminal packet exceeds safety limit".into(),
+                    detail: "decompressed terminal packet exceeds safety limit".into(),
                 });
             }
             owned_bytes = out;
@@ -162,7 +162,7 @@ impl TerminalSessionEngine {
     /// Processes a `/ws/term` JSON control message through the proven `TerminalOwnership` machine.
     pub fn handle_text_frame(&mut self, raw: &str, now_ms: u64) -> ClientResult<Vec<OutboundTermCommand>> {
         let msg: Value = serde_json::from_str(raw).map_err(|e| ReflexClientError::Protocol {
-            message: format!("invalid terminal control json: {e}"),
+            detail: format!("invalid terminal control json: {e}"),
         })?;
         let kind = msg["type"].as_str().unwrap_or("");
         let mut outbound = Vec::new();
@@ -252,7 +252,7 @@ impl TerminalSessionEngine {
             "error" => {
                 let err_msg = msg["message"].as_str().unwrap_or("terminal error");
                 return Err(ReflexClientError::Daemon {
-                    message: err_msg.to_string(),
+                    detail: err_msg.to_string(),
                 });
             }
             "closed" => {
@@ -593,7 +593,7 @@ pub mod live {
     ) -> ClientResult<String> {
         let mut parsed = url::Url::parse(&config.base_url).map_err(|e| {
             ReflexClientError::InvalidConfig {
-                message: format!("invalid base_url: {e}"),
+                detail: format!("invalid base_url: {e}"),
             }
         })?;
         let ws_scheme = match parsed.scheme() {
@@ -603,14 +603,14 @@ pub mod live {
             "wss" => "wss",
             other => {
                 return Err(ReflexClientError::InvalidConfig {
-                    message: format!("unsupported url scheme: {other}"),
+                    detail: format!("unsupported url scheme: {other}"),
                 })
             }
         };
         parsed
             .set_scheme(ws_scheme)
             .map_err(|_| ReflexClientError::InvalidConfig {
-                message: "failed to switch URL scheme to ws/wss".into(),
+                detail: "failed to switch URL scheme to ws/wss".into(),
             })?;
         parsed.set_path("/ws/term");
         parsed

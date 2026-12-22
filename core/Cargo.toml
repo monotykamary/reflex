@@ -34,3 +34,8 @@ opt-level = 3
 
 [profile.dev.package.gdp-wired-workflows]
 opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "debuginfo"
