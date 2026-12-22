@@ -76,11 +76,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -136,7 +138,7 @@ fun FloatingThreeCapsuleHotbar(
     var showDisplayMenu by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
 
-    val capsuleHeight = if (currentPosture == ReflexPosture.UNFOLDED) 46.dp else 43.dp
+    val capsuleHeight = if (currentPosture == ReflexPosture.UNFOLDED) 38.dp else 36.dp
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -153,8 +155,8 @@ fun FloatingThreeCapsuleHotbar(
                 // Single centered low-profile floating grabber pill
                 Box(
                     modifier = Modifier
-                        .size(width = 62.dp, height = 24.dp)
-                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 8.dp)
+                        .size(width = 50.dp, height = 18.dp)
+                        .nimvoFlatCapsule(RoundedCornerShape(999.dp))
                         .clickable {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             onToggleCollapsed()
@@ -163,19 +165,19 @@ fun FloatingThreeCapsuleHotbar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(4.dp)
+                            .width(26.dp)
+                            .height(2.5.dp)
                             .clip(CircleShape)
-                            .background(p.ink.copy(alpha = 0.65f)),
+                            .background(p.ink.copy(alpha = 0.55f)),
                     )
                 }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Slim collapse handle above hotbar
+                    // Whisper-thin 2.5dp collapse handle tucked closely above hotbar
                     Box(
                         modifier = Modifier
-                            .padding(bottom = 5.dp)
-                            .size(width = 40.dp, height = 12.dp)
+                            .padding(bottom = 3.dp)
+                            .size(width = 36.dp, height = 8.dp)
                             .clickable {
                                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                 onToggleCollapsed()
@@ -184,14 +186,14 @@ fun FloatingThreeCapsuleHotbar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(32.dp)
-                                .height(3.5.dp)
+                                .width(26.dp)
+                                .height(2.5.dp)
                                 .clip(CircleShape)
-                                .background(p.ink.copy(alpha = 0.35f)),
+                                .background(p.ink.copy(alpha = 0.28f)),
                         )
                     }
 
-                    // The 3 Distinct Separated Liquid Glass Capsules (8dp gap)
+                    // The 3 Sleek, Flat, Airy Separated Liquid Glass Capsules (8dp gap)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -199,12 +201,12 @@ fun FloatingThreeCapsuleHotbar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // CAPSULE 1: System, Display, Layout, Adaptive Mode / Meniscus Agent Bead
+                        // CAPSULE 1: System, Display, Layout, Flat Inline Meniscus Agent Bead
                         Row(
                             modifier = Modifier
                                 .height(capsuleHeight)
-                                .meniscusGlass(RoundedCornerShape(999.dp), elevation = 12.dp)
-                                .padding(horizontal = 5.dp),
+                                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
+                                .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
@@ -270,7 +272,7 @@ fun FloatingThreeCapsuleHotbar(
                                 }
                             }
 
-                            // Slot 4: Meniscus Agent Bead / Active Input Badge
+                            // Slot 4: Compact, flat inline Meniscus Agent Bead (no chunky inner pill!)
                             val agentStatus = when {
                                 blockedAgentCount > 0 -> "blocked"
                                 anyAgentWorking -> "working"
@@ -278,53 +280,50 @@ fun FloatingThreeCapsuleHotbar(
                             }
                             Row(
                                 modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (blockedAgentCount > 0) p.toneBlocked.copy(alpha = 0.22f)
-                                        else p.toneWorking.copy(alpha = 0.2f),
-                                    )
+                                    .height(28.dp)
+                                    .clip(CircleShape)
                                     .clickable { onOpenAgentPeek() }
-                                    .padding(horizontal = 7.dp),
+                                    .padding(horizontal = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                AgentBead(status = agentStatus, size = 7.dp)
+                                AgentBead(status = agentStatus, size = 6.dp)
                                 if (blockedAgentCount > 0) {
                                     Text(
                                         text = "$blockedAgentCount",
                                         color = p.toneBlocked,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
                         }
 
-                        // CAPSULE 2: Horizontally Scrollable App-Context & Mac Actions
+                        // CAPSULE 2: Flat Horizontally Scrollable App-Context & Mac Actions (ZERO nested boxes!)
                         val focusedApp = DefaultMacApps.byId(desktop.focusedAppId)
                         Row(
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .widthIn(min = 120.dp, max = 440.dp)
+                                .widthIn(min = 120.dp, max = 460.dp)
                                 .height(capsuleHeight)
-                                .meniscusGlass(RoundedCornerShape(999.dp), elevation = 12.dp)
+                                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            // Active Mac App nested badge
-                            Box(
+                            // Active Mac App glyph sitting flat directly on translucent capsule
+                            Text(
+                                text = focusedApp.badgeGlyph,
+                                color = p.ink.copy(alpha = 0.92f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(focusedApp.badgeColor)
-                                    .clickable { onSendActionKey("${focusedApp.name} shortcuts", "app") },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(focusedApp.badgeGlyph, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
+                                    .clip(CircleShape)
+                                    .clickable { onSendActionKey("${focusedApp.name} shortcuts", "app") }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
 
                             HotbarIconButton(
                                 icon = if (desktop.audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
@@ -342,7 +341,7 @@ fun FloatingThreeCapsuleHotbar(
                             HotbarIconButton(
                                 icon = Icons.Rounded.TouchApp,
                                 contentDescription = "Direct Touch Mode",
-                                activeFill = if (pointerMode == PointerMode.DIRECT_TOUCH) p.keyPressedGlow else null,
+                                activeFill = if (pointerMode == PointerMode.DIRECT_TOUCH) p.keyPressedGlow.copy(alpha = 0.85f) else null,
                                 tint = if (pointerMode == PointerMode.DIRECT_TOUCH) Color.White else p.ink,
                                 onClick = {
                                     onSelectPointerMode(
@@ -359,7 +358,7 @@ fun FloatingThreeCapsuleHotbar(
                             HotbarIconButton(
                                 icon = Icons.Rounded.Videocam,
                                 contentDescription = "Reflex Camera",
-                                activeFill = if (desktop.cameraPassthrough) p.toneDone else null,
+                                activeFill = if (desktop.cameraPassthrough) p.toneDone.copy(alpha = 0.85f) else null,
                                 tint = if (desktop.cameraPassthrough) Color.White else p.ink,
                                 onClick = onToggleCamera,
                             )
@@ -369,24 +368,24 @@ fun FloatingThreeCapsuleHotbar(
                             }
                         }
 
-                        // CAPSULE 3: Reflex Ask/Switcher, Mic (Orange when Mac Mic live), Keyboard
+                        // CAPSULE 3: Reflex Ask/Switcher, Mic (clean circular tint ONLY when active), Keyboard
                         Row(
                             modifier = Modifier
                                 .height(capsuleHeight)
-                                .meniscusGlass(RoundedCornerShape(999.dp), elevation = 12.dp)
-                                .padding(horizontal = 5.dp),
+                                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
+                                .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             HotbarIconButton(
                                 icon = Icons.Rounded.AutoAwesome,
                                 contentDescription = "Reflex Ask",
-                                tint = p.toneRoute,
+                                tint = p.ink.copy(alpha = 0.92f),
                                 onClick = onOpenAsk,
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(if (desktop.micPassthroughLive) p.toneMicLive else Color.Transparent)
                                     .pointerInput(Unit) {
@@ -407,7 +406,7 @@ fun FloatingThreeCapsuleHotbar(
                                     imageVector = Icons.Rounded.Mic,
                                     contentDescription = "Mic",
                                     tint = if (desktop.micPassthroughLive) Color.White else p.ink,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
                             HotbarIconButton(
@@ -436,7 +435,7 @@ private fun HotbarIconButton(
     val view = LocalView.current
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(28.dp)
             .clip(CircleShape)
             .background(activeFill ?: Color.Transparent)
             .clickable {
@@ -445,7 +444,7 @@ private fun HotbarIconButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = contentDescription, tint = tint.copy(alpha = if (activeFill != null) 1f else 0.92f), modifier = Modifier.size(16.5.dp))
     }
 }
 
@@ -455,22 +454,21 @@ private fun HotbarTextButton(label: String, onClick: () -> Unit) {
     val view = LocalView.current
     Box(
         modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(p.ink.copy(alpha = 0.1f))
+            .height(28.dp)
+            .clip(CircleShape)
             .clickable {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
             }
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = p.ink.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 // ---------------------------------------------------------------------------
-// 2. Floating Camera-Style Zoom Scrubber Bar (§4.2)
+// 2. Floating Camera-Style Zoom Scrubber Bar (§4.2 — sleek flat 32dp)
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -487,15 +485,15 @@ fun FloatingZoomScrubber(
 
     Row(
         modifier = modifier.padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .weight(1f, fill = false)
-                .widthIn(min = 240.dp, max = 380.dp)
-                .height(40.dp)
-                .meniscusGlass(RoundedCornerShape(999.dp), elevation = 10.dp)
+                .widthIn(min = 230.dp, max = 350.dp)
+                .height(32.dp)
+                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -503,8 +501,8 @@ fun FloatingZoomScrubber(
             Text(
                 text = String.format(Locale.US, "%.1f×", zoom),
                 color = p.ink,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,
             )
 
@@ -512,7 +510,7 @@ fun FloatingZoomScrubber(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(26.dp)
+                    .height(20.dp)
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures { _, dragAmount ->
                             val delta = dragAmount / 130f
@@ -539,7 +537,7 @@ fun FloatingZoomScrubber(
                         val isIndicator = i == activeIdx
                         val h = when {
                             isIndicator -> size.height * 0.85f
-                            isMajor -> size.height * 0.58f
+                            isMajor -> size.height * 0.56f
                             else -> size.height * 0.34f
                         }
                         val color = when {
@@ -551,43 +549,44 @@ fun FloatingZoomScrubber(
                             color = color,
                             start = Offset(x, (size.height - h) / 2f),
                             end = Offset(x, (size.height + h) / 2f),
-                            strokeWidth = if (isIndicator) 3.dp.toPx() else 1.4.dp.toPx(),
+                            strokeWidth = if (isIndicator) 2.2.dp.toPx() else 1.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                     }
                 }
             }
 
-            // 100% Fit Pill
-            Box(
+            // Plain flat 100% Fit action (no chunky inner pill)
+            Text(
+                text = "100% Fit",
+                color = p.ink.copy(alpha = 0.92f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(p.ink.copy(alpha = 0.14f))
+                    .clip(CircleShape)
                     .clickable {
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         onFit()
                     }
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-            ) {
-                Text("100% Fit", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
 
-        // Expand / Fullscreen pill
+        // Expand / Fullscreen flat circle
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .meniscusGlass(CircleShape, elevation = 10.dp)
+                .size(32.dp)
+                .nimvoFlatCapsule(CircleShape)
                 .clickable { onToggleFullscreen() },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.OpenInFull, contentDescription = "Toggle fullscreen", tint = p.ink, modifier = Modifier.size(17.dp))
+            Icon(Icons.Rounded.OpenInFull, contentDescription = "Toggle fullscreen", tint = p.ink, modifier = Modifier.size(15.dp))
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 3. Top-Right Minimal Status HUD (Clock + 270° Battery Ring + 5-Dot Link Gauge)
+// 3. Borderless Top-Right Minimal Status HUD (Clock + 270° Battery + 5-Dot Link)
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -606,39 +605,52 @@ fun TopRightStatusHud(
         }
     }
 
+    // Completely borderless & background-free floating HUD directly over wallpaper!
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.34f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
                 .clickable { showPopover = !showPopover }
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = if (stats.encryptedLan) "🔒" else "⚡",
-                fontSize = 9.sp,
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = if (stats.encryptedLan) "Encrypted LAN" else "Tailscale",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(9.5.dp),
             )
             Text(
                 text = clockText,
-                color = Color.White,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
+                style = TextStyle(
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 6f,
+                    ),
+                ),
             )
-            // 30dp Circular Battery (270° arc) + Bottom 5-Dot Link Quality Ring + Wi-Fi icon
-            Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+            // 28dp Borderless Circular Battery (270° arc) + Bottom 5-Dot Link Quality Ring + Wi-Fi icon
+            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = 2.6.dp.toPx()
+                    val stroke = 2.2.dp.toPx()
                     val inset = stroke / 2f + 1.dp.toPx()
                     val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
                     val topLeft = Offset(inset, inset)
 
+                    // Subtle shadow halo behind ring for contrast over bright wallpapers
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.22f),
+                        radius = size.minDimension / 2f,
+                    )
+
                     // Background track (270° from 135° to 405°)
                     drawArc(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = Color.White.copy(alpha = 0.24f),
                         startAngle = 135f,
                         sweepAngle = 270f,
                         useCenter = false,
@@ -650,7 +662,7 @@ fun TopRightStatusHud(
                     val batteryColor = when {
                         stats.charging -> p.toneDone
                         stats.batteryPct < 20 -> p.toneBlocked
-                        else -> Color.White.copy(alpha = 0.9f)
+                        else -> Color.White.copy(alpha = 0.92f)
                     }
                     drawArc(
                         color = batteryColor,
@@ -661,7 +673,7 @@ fun TopRightStatusHud(
                         size = arcSize,
                         style = Stroke(width = stroke, cap = StrokeCap.Round),
                     )
-                    // 5 radial quality dots inside the bottom 90° gap (55° .. 125°)
+                    // 5 radial quality dots inside the bottom 90° gap
                     val radius = (size.minDimension / 2f) - inset
                     val cx = size.width / 2f
                     val cy = size.height / 2f
@@ -672,18 +684,18 @@ fun TopRightStatusHud(
                         val dy = cy + (radius * sin(rad)).toFloat()
                         val lit = i < stats.linkQualityDots
                         val dotColor = when {
-                            !lit -> Color.White.copy(alpha = 0.2f)
+                            !lit -> Color.White.copy(alpha = 0.22f)
                             stats.linkQualityDots <= 2 -> p.toneBlocked
                             else -> Color.White
                         }
-                        drawCircle(color = dotColor, radius = 1.6.dp.toPx(), center = Offset(dx, dy))
+                        drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(dx, dy))
                     }
                 }
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
                     contentDescription = stats.routeLabel,
-                    tint = Color.White.copy(alpha = 0.92f),
-                    modifier = Modifier.size(12.dp),
+                    tint = Color.White.copy(alpha = 0.94f),
+                    modifier = Modifier.size(11.dp),
                 )
             }
         }

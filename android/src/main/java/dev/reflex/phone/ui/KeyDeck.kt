@@ -716,13 +716,13 @@ fun ReflexKeyDeck(
 
             Spacer(Modifier.height(4.dp))
 
-            // Layer 2: Recessed Double-Bordered Inner Keywell
+            // Layer 2: Continuous Etched-Glass Inner Keywell (tight 1.5dp flush hairline grid)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .recessedKeywell(radius = if (fullClamshell) 14.dp else 15.dp)
-                    .padding(5.dp),
-                verticalArrangement = Arrangement.spacedBy(if (fullClamshell) 4.5.dp else 5.5.dp),
+                    .recessedKeywell(radius = if (fullClamshell) 13.dp else 14.dp)
+                    .padding(2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.5.dp),
             ) {
                 if (fullClamshell) {
                     ClamshellKeyRows(
@@ -735,10 +735,10 @@ fun ReflexKeyDeck(
                 } else {
                     val rows = if (symbolLayer) KeyDeckLayouts.portraitLayer2 else KeyDeckLayouts.portraitLayer1
                     rows.forEachIndexed { rowIdx, row ->
-                        val rowHeight = if (rowIdx == rows.lastIndex) 43.dp else 41.dp
+                        val rowHeight = if (rowIdx == rows.lastIndex) 44.dp else 43.dp
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                         ) {
                             row.forEach { spec ->
                                 KeyDeckKeycap(
@@ -809,10 +809,10 @@ private fun ClamshellKeyRows(
     onPressKey: (KeySpec) -> Unit,
     onHoldShift: () -> Unit,
 ) {
-    // Row 0 — 0.68x Mac Media / Function Strip (13 keys)
+    // Row 0 — 0.68x Mac Media / Function Strip (13 keys, flush 1.5dp grid)
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
     ) {
         KeyDeckLayouts.clamshellRow0.forEach { spec ->
             KeyDeckKeycap(
@@ -821,7 +821,7 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = hardwareUppercase,
                 showCornerFlicks = false,
-                height = 25.dp,
+                height = 26.dp,
                 forceLedGlow = demoHighlightKeyId == spec.id,
                 modifier = Modifier.weight(spec.weight),
                 onTap = { onPressKey(spec) },
@@ -829,7 +829,7 @@ private fun ClamshellKeyRows(
         }
     }
 
-    // Rows 1..4
+    // Rows 1..4 (flush 1.5dp hairline grid)
     val mainRows = listOf(
         KeyDeckLayouts.clamshellRow1,
         KeyDeckLayouts.clamshellRow2,
@@ -839,7 +839,7 @@ private fun ClamshellKeyRows(
     mainRows.forEach { row ->
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
         ) {
             row.forEach { spec ->
                 KeyDeckKeycap(
@@ -848,7 +848,7 @@ private fun ClamshellKeyRows(
                     clamshellStyle = true,
                     hardwareUppercase = hardwareUppercase,
                     showCornerFlicks = false,
-                    height = 36.dp,
+                    height = 38.dp,
                     forceLedGlow = demoHighlightKeyId == spec.id,
                     modifier = Modifier.weight(spec.weight),
                     onTap = { onPressKey(spec) },
@@ -861,7 +861,7 @@ private fun ClamshellKeyRows(
     // Row 5 — Modifiers, 5u Space, + True Half-Height Inverted-T Arrow Cluster
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         KeyDeckLayouts.clamshellRow5Leading.forEach { spec ->
@@ -871,28 +871,28 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = hardwareUppercase,
                 showCornerFlicks = false,
-                height = 36.dp,
+                height = 38.dp,
                 forceLedGlow = demoHighlightKeyId == spec.id,
                 modifier = Modifier.weight(spec.weight),
                 onTap = { onPressKey(spec) },
             )
         }
 
-        // Inverted-T Arrow Cluster: ← (half-height bottom), stacked ↑/↓ (2.5dp gap), → (half-height bottom)
+        // Inverted-T Arrow Cluster: ← (half-height bottom), stacked ↑/↓ (1.5dp gap), → (half-height bottom)
         KeyDeckKeycap(
             spec = KeySpec("c-left", "←", kind = KeyKind.UTILITY, output = "\u001b[D"),
             mods = mods,
             clamshellStyle = true,
             hardwareUppercase = true,
             showCornerFlicks = false,
-            height = 17.dp,
+            height = 18.dp,
             forceLedGlow = demoHighlightKeyId == "c-left",
             modifier = Modifier.weight(1.0f),
             onTap = { onPressKey(KeySpec("c-left", "←", kind = KeyKind.UTILITY, output = "\u001b[D")) },
         )
         Column(
-            modifier = Modifier.weight(1.0f).height(36.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1.0f).height(38.dp),
+            verticalArrangement = Arrangement.spacedBy(1.5.dp),
         ) {
             KeyDeckKeycap(
                 spec = KeySpec("c-up", "↑", kind = KeyKind.UTILITY, output = "\u001b[A"),
@@ -900,7 +900,7 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = true,
                 showCornerFlicks = false,
-                height = 17.dp,
+                height = 18.dp,
                 forceLedGlow = demoHighlightKeyId == "c-up",
                 modifier = Modifier.fillMaxWidth(),
                 onTap = { onPressKey(KeySpec("c-up", "↑", kind = KeyKind.UTILITY, output = "\u001b[A")) },
@@ -911,7 +911,7 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = true,
                 showCornerFlicks = false,
-                height = 17.dp,
+                height = 18.dp,
                 forceLedGlow = demoHighlightKeyId == "c-down",
                 modifier = Modifier.fillMaxWidth(),
                 onTap = { onPressKey(KeySpec("c-down", "↓", kind = KeyKind.UTILITY, output = "\u001b[B")) },
@@ -923,7 +923,7 @@ private fun ClamshellKeyRows(
             clamshellStyle = true,
             hardwareUppercase = true,
             showCornerFlicks = false,
-            height = 17.dp,
+            height = 18.dp,
             forceLedGlow = demoHighlightKeyId == "c-right",
             modifier = Modifier.weight(1.0f),
             onTap = { onPressKey(KeySpec("c-right", "→", kind = KeyKind.UTILITY, output = "\u001b[C")) },
@@ -979,9 +979,9 @@ private fun KeyDeckKeycap(
     )
 
     val cornerRadius = when {
-        spec.kind == KeyKind.MEDIA -> 6.dp
-        clamshellStyle -> 7.5.dp
-        else -> 8.dp
+        spec.kind == KeyKind.MEDIA -> 4.5.dp
+        clamshellStyle -> 5.5.dp
+        else -> 6.dp
     }
     val shape = RoundedCornerShape(cornerRadius)
     val onLitInk = Color.White
@@ -1008,17 +1008,12 @@ private fun KeyDeckKeycap(
                     )
                 }
             }
-            .shadow(if (isLit) 8.dp else 1.5.dp, shape, ambientColor = if (isLit) p.keyPressedGlow else Color.Black.copy(alpha = 0.35f), spotColor = if (isLit) p.keyPressedGlow else Color.Black.copy(alpha = 0.35f))
+            .shadow(if (isLit) 8.dp else 0.dp, shape, ambientColor = if (isLit) p.keyPressedGlow else Color.Transparent, spotColor = if (isLit) p.keyPressedGlow else Color.Transparent)
             .clip(shape)
             .background(fill, shape)
             .border(
-                width = 0.75.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        if (isLit) Color.White.copy(alpha = 0.55f) else p.glassRimTop.copy(alpha = 0.28f),
-                        p.keyRim,
-                    ),
-                ),
+                width = 0.5.dp,
+                color = if (isLit) Color.White.copy(alpha = 0.42f) else p.keyRim,
                 shape = shape,
             )
             .pointerInput(spec.id, mods) {
@@ -1093,7 +1088,14 @@ private fun KeyDeckKeycap(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val textColor = if (isLit || modState != ModMode.OFF) onLitInk else p.keyLegendPrimary
+        // Calm Nimvo typography hierarchy:
+        // Primary alphas/digits 88% white, control/mod/utility/space/return muted 50% white, secondary shifted 35% white
+        val isControlKey = spec.kind in setOf(KeyKind.MOD, KeyKind.UTILITY, KeyKind.MEDIA, KeyKind.SPACE, KeyKind.RETURN)
+        val textColor = when {
+            isLit || modState != ModMode.OFF -> onLitInk
+            isControlKey -> if (p.isDark) Color.White.copy(alpha = 0.50f) else Color(0xFF141418).copy(alpha = 0.54f)
+            else -> p.keyLegendPrimary
+        }
         val subColor = if (isLit || modState != ModMode.OFF) onLitInk.copy(alpha = 0.72f) else p.keyLegendSecondary
 
         when (spec.kind) {
@@ -1284,25 +1286,24 @@ private fun PortraitAccessoryStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // ••• Overflow ghost button
+        // ••• Overflow flat ghost button
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(p.keyModFill.copy(alpha = 0.65f))
                 .clickable { onOverflow() },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = p.ink, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = p.ink.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
         }
 
-        // Frontmost Mac App Context Capsule (smoothly compresses during Dictation)
+        // Frontmost Mac App Context Capsule (flatter airy frosted pill)
         val shownShortcuts = if (dictationActive) focusedApp.shortcuts.take(1) else focusedApp.shortcuts.take(3)
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(36.dp)
-                .meniscusGlass(RoundedCornerShape(999.dp), elevation = 4.dp)
+                .height(34.dp)
+                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1310,8 +1311,8 @@ private fun PortraitAccessoryStrip(
             // App badge squircle
             Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(focusedApp.badgeColor)
                     .clickable { onToggleDrawer() },
                 contentAlignment = Alignment.Center,
@@ -1319,7 +1320,7 @@ private fun PortraitAccessoryStrip(
                 Text(
                     text = focusedApp.badgeGlyph,
                     color = Color.White,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -1333,9 +1334,9 @@ private fun PortraitAccessoryStrip(
                 shownShortcuts.forEach { sc ->
                     Text(
                         text = sc.label,
-                        color = p.ink,
+                        color = p.ink.copy(alpha = 0.94f),
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -1350,7 +1351,7 @@ private fun PortraitAccessoryStrip(
                 contentDescription = "All shortcuts",
                 tint = p.inkMuted,
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(16.dp)
                     .clickable { onToggleDrawer() },
             )
         }
@@ -1366,52 +1367,51 @@ private fun PortraitAccessoryStrip(
             if (active) {
                 Row(
                     modifier = Modifier
-                        .height(38.dp)
-                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
-                        .padding(horizontal = 4.dp),
+                        .height(34.dp)
+                        .nimvoFlatCapsule(RoundedCornerShape(999.dp))
+                        .padding(horizontal = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     // × Cancel
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable { onCancelDictation() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel dictation", tint = p.inkMuted, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel dictation", tint = p.inkMuted, modifier = Modifier.size(16.dp))
                     }
                     // ↵ Commit + Return
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .clickable { onCommitDictation(true) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Commit and return", tint = p.ink, modifier = Modifier.size(17.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Commit and return", tint = p.ink, modifier = Modifier.size(16.dp))
                     }
-                    // Solid White ✓ Primary CTA (32dp)
+                    // Solid White ✓ Primary CTA (28dp)
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .background(p.commitPrimaryBg)
                             .clickable { onCommitDictation(false) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = "Commit dictation", tint = p.commitPrimaryInk, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = "Commit dictation", tint = p.commitPrimaryInk, modifier = Modifier.size(16.5.dp))
                     }
                 }
             } else {
                 // Mic button (orange #FF8A2B when streaming live Mac mic!)
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(if (micPassthroughLive) p.toneMicLive else p.glassCapsule)
-                        .border(1.dp, if (micPassthroughLive) Color.White.copy(alpha = 0.45f) else p.glassRim, CircleShape)
+                        .then(if (micPassthroughLive) Modifier.background(p.toneMicLive) else Modifier.nimvoFlatCapsule(CircleShape))
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown()
@@ -1425,19 +1425,17 @@ private fun PortraitAccessoryStrip(
                         imageVector = Icons.Rounded.Mic,
                         contentDescription = "Dictate or Mac Mic",
                         tint = if (micPassthroughLive) Color.White else p.ink,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
         }
 
-        // Trackpad / Hide toggle circle
+        // Trackpad / Hide toggle flat circle
         Box(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(p.glassCapsule)
-                .border(1.dp, p.glassRim, CircleShape)
+                .size(34.dp)
+                .nimvoFlatCapsule(CircleShape)
                 .clickable { onToggleTrackpad() },
             contentAlignment = Alignment.Center,
         ) {
@@ -1445,7 +1443,7 @@ private fun PortraitAccessoryStrip(
                 imageVector = Icons.Rounded.TouchApp,
                 contentDescription = "Trackpad",
                 tint = p.ink,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(16.5.dp),
             )
         }
     }
@@ -1556,13 +1554,12 @@ private fun ClamshellStripButton(
     val p = LocalMeniscus.current
     Box(
         modifier = Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(p.keyModFill.copy(alpha = 0.72f))
+            .size(28.dp)
+            .clip(CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = p.ink, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = contentDescription, tint = p.ink.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1591,9 +1588,9 @@ fun LiveDictationGlassPill(
 
     Row(
         modifier = modifier
-            .height(44.dp)
-            .meniscusGlass(RoundedCornerShape(999.dp), elevation = 12.dp)
-            .padding(horizontal = 14.dp),
+            .height(38.dp)
+            .nimvoFlatCapsule(RoundedCornerShape(999.dp))
+            .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

@@ -106,22 +106,22 @@ val MeniscusDarkPalette = MeniscusPalette(
     ink = Color(0xFFF4F5F8),
     inkMuted = Color(0xFFA7ABB8),
     inkDim = Color(0x70F4F5F8),
-    glassVeil = Color(0xCC16181E),
-    glassCapsule = Color(0xC81C1E26),
-    glassRim = Color(0x29FFFFFF),
+    glassVeil = Color(0xB8181A22),
+    glassCapsule = Color(0x47000000),
+    glassRim = Color(0x2EFFFFFF),
     glassRimTop = Color(0x42FFFFFF),
-    deckShell = Color(0xEB181A20),
-    deckKeywell = Color(0xB80E0F14),
-    deckKeywellRim = Color(0x24FFFFFF),
-    keyFill = Color(0xDE343843),
-    keyModFill = Color(0xE0262932),
-    keyRim = Color(0x1CFFFFFF),
+    deckShell = Color(0xAA161820),
+    deckKeywell = Color(0x380A0B10),
+    deckKeywellRim = Color(0x1AFFFFFF),
+    keyFill = Color(0x0FFFFFFF),
+    keyModFill = Color(0x07FFFFFF),
+    keyRim = Color(0x12FFFFFF),
     keyPressedGlow = Color(0xFF3B82F6),
     keyPressedHalo = Color(0xA63B82F6),
     keyLatched = Color(0xD65C8CFF),
     keyLocked = Color(0xFF3B82F6),
-    keyLegendPrimary = Color(0xF0F4F5F8),
-    keyLegendSecondary = Color(0x70F4F5F8),
+    keyLegendPrimary = Color(0xE0FFFFFF),
+    keyLegendSecondary = Color(0x59FFFFFF),
     padSurface = Color(0xC4262932),
     padTouchHalo = Color(0x5C3B82F6),
     padTouchHaloRim = Color(0xA63B82F6),
@@ -306,42 +306,63 @@ fun Modifier.meniscusGlass(
 }
 
 /**
- * Tier 1 — Outer KeyDeck / Trackpad frosted tray shell.
+ * Airy, flat Nimvo Liquid Glass capsule surface:
+ * Translucent frosted fill (white 14% over black 28% in dark mode) + razor-thin 0.5dp hairline,
+ * zero heavy drop shadow or opaque charcoal block.
+ */
+@Composable
+fun Modifier.nimvoFlatCapsule(
+    shape: Shape = RoundedCornerShape(999.dp),
+    borderColor: Color? = null,
+): Modifier {
+    val p = LocalMeniscus.current
+    val baseUnderlay = if (p.isDark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.62f)
+    val frostTint = if (p.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.28f)
+    val rim = borderColor ?: if (p.isDark) Color.White.copy(alpha = 0.18f) else Color(0x1C101016)
+    return this
+        .clip(shape)
+        .background(baseUnderlay, shape)
+        .background(frostTint, shape)
+        .border(width = 0.5.dp, color = rim, shape = shape)
+}
+
+/**
+ * Tier 1 — Outer KeyDeck / Trackpad frosted tray shell (flat, airy frosted glass).
  */
 @Composable
 fun Modifier.deckShellSurface(topRadius: Dp = 24.dp): Modifier {
     val p = LocalMeniscus.current
     val shape = RoundedCornerShape(topStart = topRadius, topEnd = topRadius)
     return this
-        .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
         .clip(shape)
         .background(p.deckShell, shape)
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    if (p.isDark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.35f),
+                    Color.Transparent,
+                ),
+            ),
+            shape,
+        )
         .border(
-            width = 1.dp,
-            brush = Brush.verticalGradient(listOf(p.glassRimTop, p.glassRim, Color.Transparent)),
+            width = 0.5.dp,
+            brush = Brush.verticalGradient(listOf(p.glassRim, Color.Transparent)),
             shape = shape,
         )
 }
 
 /**
- * Tier 2 — Recessed double-bordered inner keywell housing.
+ * Tier 2 — Recessed inner keywell housing with razor-thin hairline rim.
  */
 @Composable
 fun Modifier.recessedKeywell(radius: Dp = 15.dp): Modifier {
     val p = LocalMeniscus.current
     val shape = RoundedCornerShape(radius)
-    val outerShadowRim = if (p.isDark) Color(0x55000000) else Color(0x22000000)
     return this
         .clip(shape)
         .background(p.deckKeywell, shape)
-        .border(1.dp, p.deckKeywellRim, shape)
-        .drawBehind {
-            drawRoundRect(
-                color = outerShadowRim,
-                style = Stroke(width = 2.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx()),
-            )
-        }
+        .border(0.5.dp, p.deckKeywellRim, shape)
 }
 
 /** Returns Meniscus tone color for an agent status string. */

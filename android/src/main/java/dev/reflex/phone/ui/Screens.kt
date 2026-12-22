@@ -1072,7 +1072,11 @@ private fun DesktopStageScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07080B))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF0E1629), Color(0xFF1A1432), Color(0xFF0C1E2B)),
+                ),
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -1088,6 +1092,7 @@ private fun DesktopStageScreen(
                             zoom = zoom,
                             pointerMode = pointerMode,
                             dragLocked = dragLocked,
+                            showDock = true,
                             onZoomChange = { zoom = it },
                             onPointerEvent = { bridge.sendRemotePointer(it) },
                             onDragLockChange = { dragLocked = it },
@@ -1188,6 +1193,7 @@ private fun DesktopStageScreen(
                         zoom = zoom,
                         pointerMode = pointerMode,
                         dragLocked = dragLocked,
+                        showDock = false,
                         onZoomChange = { zoom = it },
                         onPointerEvent = { bridge.sendRemotePointer(it) },
                         onDragLockChange = { dragLocked = it },
@@ -1218,14 +1224,14 @@ private fun DesktopStageScreen(
                             .clickable { zoom = if (zoom > 1.05f) 1.0f else 2.5f },
                     )
 
-                    // Bottom floating stack: Zoom Scrubber + 3-Capsule Liquid Glass Hotbar (or Overlay 6-Row KeyDeck)
+                    // Bottom floating stack: Zoom Scrubber + 3-Capsule Liquid Glass Hotbar (tucked cleanly near bottom edge)
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp),
+                            .padding(bottom = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         AnimatedVisibility(visible = zoom > 1.02f) {
                             FloatingZoomScrubber(
@@ -1313,6 +1319,7 @@ private fun DesktopStageScreen(
                             zoom = zoom,
                             pointerMode = pointerMode,
                             dragLocked = dragLocked,
+                            showDock = true,
                             onZoomChange = { zoom = it },
                             onPointerEvent = { bridge.sendRemotePointer(it) },
                             onDragLockChange = { dragLocked = it },
@@ -1483,35 +1490,34 @@ private fun DesktopTopOverlays(
 ) {
     val p = LocalMeniscus.current
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle Top-Left Back Pill + Share Android chip (sits cleanly below 20dp macOS menu bar)
+        // Ultra-minimal borderless Top-Left Back control (keeps remote desktop pure & unobstructed)
         Row(
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 26.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
-                    .height(30.dp)
-                    .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
+                    .clip(CircleShape)
                     .clickable { onExit() }
-                    .padding(horizontal = 9.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = p.ink, modifier = Modifier.size(14.dp))
-                Text(posture.label, color = p.ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(13.dp))
+                Text(posture.label, color = Color.White.copy(alpha = 0.55f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
             }
             if (isSharingPhone) {
                 Box(
                     modifier = Modifier
-                        .height(30.dp)
+                        .height(24.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(p.toneDone.copy(alpha = 0.85f))
                         .clickable { onSharePhone() }
-                        .padding(horizontal = 9.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Phone Live", color = Color.Black, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    Text("Phone Live", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1557,6 +1563,7 @@ private fun RemoteMacCanvasSurface(
     zoom: Float,
     pointerMode: PointerMode,
     dragLocked: Boolean,
+    showDock: Boolean = true,
     onZoomChange: (Float) -> Unit,
     onPointerEvent: (RemotePointerEvent) -> Unit,
     onDragLockChange: (Boolean) -> Unit,
@@ -1735,26 +1742,28 @@ private fun RemoteMacCanvasSurface(
                 }
             }
 
-            // macOS Dock pill at very bottom (visible unobstructed in Clamshell top half!)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 5.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                DefaultMacApps.all.forEach { app ->
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(app.badgeColor),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(app.badgeGlyph.take(1), color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            // macOS Dock pill at very bottom (visible unobstructed in Clamshell/Portrait; auto-hidden under Unfolded hotbar)
+            if (showDock) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    DefaultMacApps.all.forEach { app ->
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(app.badgeColor),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(app.badgeGlyph.take(1), color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
