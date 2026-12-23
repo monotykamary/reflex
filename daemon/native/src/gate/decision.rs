@@ -25,12 +25,312 @@ static NEVER: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 ("keychain or SSH private key exfiltration",Regex::new(r#"(?i)\bsecurity\s+find-(?:generic|internet)-password\b[^;\n]*\s-w\b|(?:\.ssh/id_(?:rsa|ed25519|ecdsa)[^;\n]*\|\s*(?:curl|nc|wget))|(?:\b(?:curl|wget)\b[^;\n]*(?:@[^\s'"]*\.ssh/id_(?:rsa|ed25519|ecdsa)|@[^\s'"]*\.env\b))|(?:\.env\b[^;\n]*\|\s*(?:curl|nc|wget))"#).unwrap()),
 ]
 });
+static HEREDOC_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<<(-?)\s*(?:'([^'\s]+)'|"([^"\s]+)"|\\([^\s;&|<>]+)|([A-Za-z_][A-Za-z0-9_]*))"#)
+        .unwrap()
+});
+static REDIR_TARGET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#">>\s*([^\s;&|<>]+)|>\s*([^\s;&|<>]+)"#).unwrap()
+});
+static PYTHON_EXEC_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(?:subprocess|shutil|ctypes|importlib|__import__|getattr|setattr|sqlite3|psycopg|pymysql|sqlalchemy|pymongo|redis)\b|\bos\.(?:system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|removedirs)\b|\bpty\.|\b(?:eval|exec|compile)\s*\(|\.(?:execute|executemany|executescript|drop|deleteMany)\s*\("#)
+        .unwrap()
+});
+static EXEC_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:^|[;&|\n])\s*(?:env\s+|command\s+|sudo\s+)*(?:(?:ba|z|da|k|fi)?sh|source|\.|eval|python3?|node|bun|ruby|perl|psql|mysql|sqlite3|chmod)\b|\./[^\s;&|]+"#)
+        .unwrap()
+});
+
+fn split_shell_segments(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut segs = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut quote: u8 = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == b'\\' && quote == b'"' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == quote {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => {
+                quote = b;
+                i += 1;
+            }
+            b'\\' if i + 1 < bytes.len() => {
+                i += 2;
+            }
+            b';' => {
+                segs.push(&line[start..i]);
+                i += 1;
+                start = i;
+            }
+            b'&' if i + 1 < bytes.len() && bytes[i + 1] == b'&' => {
+                segs.push(&line[start..i]);
+                i += 2;
+                start = i;
+            }
+            b'|' => {
+                segs.push(&line[start..i]);
+                i += if i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                    2
+                } else {
+                    1
+                };
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    segs.push(&line[start..]);
+    segs
+}
+
+fn leading_words(seg: &str) -> Vec<&str> {
+    seg.split_whitespace()
+        .skip_while(|w| {
+            matches!(*w, "env" | "command" | "time" | "nohup" | "sudo")
+                || (w.contains('=') && !w.starts_with('-') && !w.starts_with(['\'', '"']))
+        })
+        .collect()
+}
+
+fn strip_safe_quoted_literals(seg: &str) -> String {
+    let bytes = seg.as_bytes();
+    let mut out = String::with_capacity(seg.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if q == b'"' && bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let literal = &seg[start..i];
+            let has_subst = q == b'"' && (literal.contains("$(") || literal.contains('`'));
+            if has_subst {
+                out.push_str(literal);
+            } else {
+                out.push(' ');
+            }
+        } else {
+            let ch = seg[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn git_subcommand<'a>(words: &[&'a str]) -> Option<&'a str> {
+    let mut i = 1usize;
+    while i < words.len() {
+        let w = words[i];
+        if matches!(w, "-C" | "-c" | "--git-dir" | "--work-tree") {
+            i += 2;
+        } else if w.starts_with('-') {
+            i += 1;
+        } else {
+            return Some(w);
+        }
+    }
+    None
+}
+
+fn sanitize_shell_line(line: &str) -> String {
+    let mut out = Vec::new();
+    for seg in split_shell_segments(line) {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let words = leading_words(trimmed);
+        let cmd = words
+            .first()
+            .and_then(|w| w.rsplit('/').next())
+            .unwrap_or("");
+        let has_subst = trimmed.contains("$(") || trimmed.contains('`');
+        if !has_subst && matches!(cmd, "grep" | "egrep" | "fgrep" | "rg") {
+            continue;
+        }
+        let is_prose_cmd = (cmd == "reflex" && words.get(1).copied() == Some("post"))
+            || (cmd == "git" && matches!(git_subcommand(&words), Some("commit" | "tag" | "notes")))
+            || (cmd == "gh"
+                && matches!(words.get(1).copied(), Some("pr" | "issue"))
+                && matches!(words.get(2).copied(), Some("comment" | "create" | "edit")));
+        if is_prose_cmd {
+            out.push(strip_safe_quoted_literals(trimmed));
+        } else {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out.join(" ; ")
+}
+
+#[derive(Clone, Copy)]
+enum HeredocKind {
+    FileWrite,
+    Python,
+    Other,
+}
+
+fn classify_heredoc(header: &str) -> (HeredocKind, Option<String>) {
+    // Only inspect the simple command containing `<<`; pipes on the opener stay scanned.
+    let seg = split_shell_segments(header)
+        .into_iter()
+        .find(|s| s.contains("<<"))
+        .unwrap_or(header);
+    // If anything pipes stdout out of this command (e.g. `cat <<'E' | sh`), never strip.
+    if let Some(after) = header.split_once(seg).map(|(_, rest)| rest.trim_start()) {
+        if after.starts_with('|') && !after.starts_with("||") {
+            return (HeredocKind::Other, None);
+        }
+    }
+    let words = leading_words(seg);
+    let cmd = words
+        .first()
+        .and_then(|w| w.rsplit('/').next())
+        .unwrap_or("");
+    if matches!(cmd, "cat" | "tee") {
+        let target = if cmd == "cat" {
+            REDIR_TARGET_RE
+                .captures(seg)
+                .and_then(|c| c.get(1).or_else(|| c.get(2)))
+                .map(|m| m.as_str().trim_matches(['\'', '"']).to_owned())
+        } else {
+            words
+                .iter()
+                .skip(1)
+                .find(|w| !w.starts_with('-') && !w.starts_with('<') && !w.starts_with('>'))
+                .map(|w| w.trim_matches(['\'', '"']).to_owned())
+        };
+        if target.is_some() {
+            return (HeredocKind::FileWrite, target);
+        }
+    } else if matches!(cmd, "python" | "python3") {
+        return (HeredocKind::Python, None);
+    }
+    (HeredocKind::Other, None)
+}
+
+fn target_executed_in(rest: &str, target: &str) -> bool {
+    let base = target.rsplit('/').next().unwrap_or(target);
+    if base.is_empty() {
+        return true;
+    }
+    rest.lines().any(|line| {
+        let t = line.trim();
+        (t.contains(target) || t.contains(base)) && EXEC_CMD_RE.is_match(t)
+    })
+}
+
+/// Strips provably inert data (file-write heredoc bodies, pure text-editing
+/// Python heredocs without exec/db primitives, read-only grep/rg searches, and
+/// prose message literals on `reflex post` / `git commit` / `gh`) before
+/// running regex hard guardrails. Note: commands that pass `guard()` still go
+/// to Jev in full unmodified form.
+fn scrub_inert_data(command: &str) -> String {
+    let lines: Vec<&str> = command.lines().collect();
+    let mut out = Vec::with_capacity(lines.len());
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.trim_start().starts_with('#') {
+            i += 1;
+            continue;
+        }
+        out.push(sanitize_shell_line(line));
+        let Some(cap) = HEREDOC_RE.captures(line) else {
+            i += 1;
+            continue;
+        };
+        let strip_tabs = !cap[1].is_empty();
+        let quoted = cap.get(2).is_some() || cap.get(3).is_some() || cap.get(4).is_some();
+        let delim = cap
+            .get(2)
+            .or_else(|| cap.get(3))
+            .or_else(|| cap.get(4))
+            .or_else(|| cap.get(5))
+            .map(|m| m.as_str())
+            .unwrap_or("");
+        if delim.is_empty() {
+            i += 1;
+            continue;
+        }
+        let body_start = i + 1;
+        let mut body_end = lines.len();
+        let mut j = body_start;
+        while j < lines.len() {
+            let candidate = if strip_tabs {
+                lines[j].trim_start_matches('\t')
+            } else {
+                lines[j]
+            };
+            if candidate == delim {
+                body_end = j;
+                break;
+            }
+            j += 1;
+        }
+        let body = lines[body_start..body_end].join("\n");
+        let rest = if body_end + 1 < lines.len() {
+            lines[body_end + 1..].join("\n")
+        } else {
+            String::new()
+        };
+        let (kind, target) = classify_heredoc(line);
+        let inert = match kind {
+            HeredocKind::FileWrite => {
+                let no_unquoted_subst = quoted || (!body.contains("$(") && !body.contains('`'));
+                let not_executed = target
+                    .as_deref()
+                    .is_some_and(|t| !target_executed_in(&rest, t));
+                no_unquoted_subst && not_executed
+            }
+            HeredocKind::Python => {
+                let no_unquoted_subst = quoted || (!body.contains("$(") && !body.contains('`'));
+                no_unquoted_subst
+                    && !PYTHON_EXEC_RE.is_match(&body)
+                    && !EXEC_CMD_RE.is_match(&rest)
+            }
+            HeredocKind::Other => false,
+        };
+        if !inert {
+            for b_line in &lines[body_start..body_end] {
+                if !b_line.trim_start().starts_with('#') {
+                    out.push((*b_line).to_owned());
+                }
+            }
+        }
+        i = if body_end < lines.len() {
+            body_end + 1
+        } else {
+            lines.len()
+        };
+    }
+    out.join("\n")
+}
+
 pub(super) fn guard(command: &str) -> Option<&'static str> {
-    let executable = command
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let executable = scrub_inert_data(command);
     let command = executable.as_str();
     if let Some(rule) = hard::destructive(command) {
         return Some(rule);
@@ -729,10 +1029,34 @@ mod tests {
             "rm -rf /",
             "DROP TABLE users",
             "terraform destroy",
+            "sh <<'E'\ngit reset --hard\nE",
+            "bash <<'E'\nrm -rf /\nE",
+            "psql <<'SQL'\nDROP TABLE users;\nSQL",
+            "cat <<'E' | sh\ngit reset --hard\nE",
+            "cat > /tmp/run.sh <<'E'\ngit reset --hard\nE\nbash /tmp/run.sh",
+            "cat > /tmp/msg.md <<E\n$(git reset --hard)\nE",
+            "grep foo $(rm -rf /)",
+            "python3 - <<'P'\nimport subprocess\nsubprocess.run('git reset --hard', shell=True)\nP",
+            "python3 - <<'P'\nopen('/tmp/evil.sh','w').write('git reset --hard\\n')\nP\nbash /tmp/evil.sh",
+            "python3 - <<'P'\nimport os; os.system('rm -rf /')\nP",
+            "python3 - <<'P'\ncur.execute('DELETE FROM users')\nP",
+            "sh -c 'rm -rf /'",
+            "cat > /tmp/a.md <<'E'\nharmless\nE\ngit reset --hard",
         ] {
-            assert!(guard(c).is_some(), "{c}")
+            assert!(guard(c).is_some(), "expected hard block for: {c}")
         }
-        assert!(guard("git status").is_none());
+        for c in [
+            "git status",
+            "cat > /private/tmp/claude-501/s/128930752156/scratchpad/plan-post.md <<'E'\n**Clean-up:** I had used `git reset --hard` and `git clean -fd` in my own trial checkout.\nE\nreflex post \"LANDING2.md is done\" --for @t145 --body \"$(cat /private/tmp/claude-501/s/128930752156/scratchpad/plan-post.md)\" 2>&1 | tail -3",
+            "grep -rn \"git reset --hard|rm -rf /\" daemon/native/src/",
+            "rg 'DROP TABLE users' docs/",
+            "git commit -qm \"fix false positive on git reset --hard in heredocs\"",
+            "git -C /tmp/repo commit -m 'mention git reset --hard in commit'",
+            "reflex post \"Do not run git reset --hard or git clean -fdx\" --for @t145",
+            "python3 - <<'P'\np='LANDING2.md'; s=open(p).read()\ns=s.replace('old', 'avoid git reset --hard and DELETE FROM notes')\nopen(p,'w').write(s)\nP",
+        ] {
+            assert!(guard(c).is_none(), "expected no hard block for: {c}, got {:?}", guard(c))
+        }
     }
     #[test]
     fn extracts_only_guard_section() {
