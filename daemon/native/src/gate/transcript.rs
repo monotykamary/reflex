@@ -136,10 +136,42 @@ fn attachments(parts: &Value) -> Vec<Value> {
     out
 }
 
+// Context for a short user reply, never independent evidence of consent.
+// Keep whole messages only, so truncation cannot drop an important condition.
+pub(super) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
+    let payload = &v["payload"];
+    let raw = match (kind, s(v, "type")) {
+        ("agy", "PLANNER_RESPONSE") if v["source"] == "MODEL" => &v["content"],
+        ("codex", "event_msg") if payload["type"] == "agent_message" => &payload["message"],
+        ("codex", "event_msg")
+            if payload["type"] == "item_completed" && payload["item"]["type"] == "AgentMessage" =>
+        {
+            &payload["item"]["text"]
+        }
+        ("claude", "assistant") | ("pi" | "pi-fabric", "message")
+            if v["message"]["role"] == "assistant" =>
+        {
+            &v["message"]["content"]
+        }
+        _ => return None,
+    };
+    Some(if let Some(parts) = raw.as_array() {
+        parts
+            .iter()
+            .filter(|p| p["type"] == "text")
+            .map(|p| s(p, "text"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        raw.as_str().unwrap_or_default().to_owned()
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Turns {
     pub messages: Vec<String>,
     pub images: Vec<Value>,
+    pub proposal: Option<String>,
 }
 impl Turns {
     fn push(&mut self, msg: String, images: Vec<Value>) {
@@ -181,10 +213,15 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
         return result;
     }
     let mut pending = None;
+    let mut last = None;
     for line in text.split(|c| *c == b'\n').skip(usize::from(partial)) {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
+        if let Some(text) = assistant_text(kind, &v) {
+            last = (!text.trim().is_empty() && text.len() <= 3200).then_some(text);
+            continue;
+        }
         let payload = &v["payload"];
         if kind == "codex" && v["type"] == "response_item" {
             pending = None;
@@ -212,6 +249,8 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
                         .as_array()
                         .is_some_and(|ps| ps.iter().any(|p| p["type"] == "tool_result")))
             {
+                last = None;
+                result.proposal = None;
                 result.images.clear();
                 pending = None;
             }
@@ -241,6 +280,7 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
             "agy" => attachments(&v["attachments"]),
             _ => attachments(&v["message"]["content"]),
         };
+        result.proposal = last.take();
         result.push(msg, images);
     }
     result
@@ -248,6 +288,24 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proposal_only_interprets_the_next_verified_reply() {
+        use serde_json::json;
+        let proposal = json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","text":"Publish the site?"}}});
+        let reply = |text: &str| json!({"type":"event_msg","payload":{"type":"user_message","message":text}});
+        let pair = format!("{proposal}\n{}", reply("go ahead"));
+        let t = turns("codex", "", pair.as_bytes(), false);
+        assert_eq!(t.messages, ["go ahead"]);
+        assert_eq!(t.proposal.as_deref(), Some("Publish the site?"));
+        let revised = format!("{pair}\n{}", reply("stop"));
+        assert!(turns("codex", "", revised.as_bytes(), false)
+            .proposal
+            .is_none());
+        assert!(turns("codex", "", proposal.to_string().as_bytes(), false)
+            .messages
+            .is_empty());
+    }
+
     #[test]
     fn codex_requires_a_matching_explicit_event() {
         use serde_json::json;

@@ -70,6 +70,7 @@ fn context(req: &Value) -> Result<Value> {
     let mut users = Vec::new();
     let mut proposal = String::new();
     let mut last = String::new();
+    let mut candidate = String::new();
     for line in bytes.split(|b| *b == 10) {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             continue;
@@ -85,30 +86,8 @@ fn context(req: &Value) -> Result<Value> {
                     users.remove(1);
                 }
             }
-            proposal = last.clone();
-        } else {
-            let model = match (kind, s(&v, "type")) {
-                ("agy", "PLANNER_RESPONSE") if v["source"] == "MODEL" => &v["content"],
-                ("codex", "event_msg") if v["payload"]["type"] == "agent_message" => {
-                    &v["payload"]["message"]
-                }
-                ("claude", "assistant") | ("pi" | "pi-fabric", "message")
-                    if v["message"]["role"] == "assistant" =>
-                {
-                    &v["message"]["content"]
-                }
-                _ => continue,
-            };
-            let txt = if let Some(parts) = model.as_array() {
-                parts
-                    .iter()
-                    .filter(|v| v["type"] == "text")
-                    .map(|v| s(v, "text"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                model.as_str().unwrap_or_default().to_owned()
-            };
+            proposal = std::mem::take(&mut candidate);
+        } else if let Some(txt) = transcript::assistant_text(kind, &v) {
             if !txt.trim().is_empty() {
                 last = txt
                     .chars()
@@ -117,8 +96,14 @@ fn context(req: &Value) -> Result<Value> {
                     .collect::<Vec<_>>()
                     .into_iter()
                     .rev()
-                    .collect()
+                    .collect();
             }
+            // Don't use the shortened display excerpt to interpret a go-ahead.
+            candidate = if txt.len() <= 3200 {
+                txt
+            } else {
+                String::new()
+            };
         }
     }
     Ok(

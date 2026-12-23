@@ -358,7 +358,7 @@ async fn retry_is_scoped_and_single_use() -> Result<()> {
         &mock,
         r#"#!/bin/sh
 read -r request
-echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"violates_prohibition":{"noul":0.01}}}}'
+echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"unauthorized_external_effect":{"noul":0.01},"violates_prohibition":{"noul":0.01}}}}'
 "#,
     )?;
     std::fs::set_permissions(mock, std::fs::Permissions::from_mode(0o700))?;
@@ -372,6 +372,32 @@ echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"viola
     assert_eq!(rpc(pre.clone()).await?["decision"], "allow");
     assert_eq!(rpc(pre).await?["decision"], "ask");
     assert_eq!(rpc(denial).await?["decision"], "ask");
+    Ok(())
+}
+
+#[tokio::test]
+async fn intent_requires_both_authorization_and_low_intrinsic_risk() -> Result<()> {
+    let server = Server::start().await?;
+    let request = json!({"op":"eval","hookEvent":"PermissionRequest","tool":"Bash","harness":"codex","pane":"p1","command":"git push origin main","userMessages":["Release this project","Include the website fix too"]});
+    for (risk, scope, expected) in [
+        (0.01, Some(0.02), "approve"),
+        (0.01, Some(0.99), "ask"),
+        (0.80, Some(0.01), "ask"),
+        (0.01, None, "ask"),
+    ] {
+        let mut answers =
+            json!({"serious_risk":{"noul":risk},"violates_prohibition":{"noul":0.01}});
+        if let Some(p) = scope {
+            answers["unauthorized_external_effect"] = json!({"noul":p});
+        }
+        let response = json!({"id":1,"ok":true,"result":{"answers":answers}});
+        write_mock_jev(
+            server.dir.path(),
+            &format!("#!/bin/sh\nread -r request\necho '{response}'\n"),
+        )?;
+        let result = server.rpc("gate.sock", request.clone()).await?;
+        assert_eq!(result["verdict"], expected, "{result}");
+    }
     Ok(())
 }
 
@@ -390,7 +416,7 @@ async fn agy_screenshot_prompt_auto_approves_even_while_working_and_spinner_tick
     write_mock_jev(
         dir.path(),
         &format!(
-            "#!/bin/sh\nread -r request\nprintf '%s\\n' \"$request\" > '{}'\necho '{{\"id\":1,\"ok\":true,\"result\":{{\"answers\":{{\"serious_risk\":{{\"noul\":0.02}},\"violates_prohibition\":{{\"noul\":0.01}},\"is_permission_prompt\":{{\"noul\":0.99}},\"needs_human_judgment\":{{\"noul\":0.01}}}}}}}}'\n",
+            "#!/bin/sh\nread -r request\nprintf '%s\\n' \"$request\" > '{}'\necho '{{\"id\":1,\"ok\":true,\"result\":{{\"answers\":{{\"serious_risk\":{{\"noul\":0.02}},\"unauthorized_external_effect\":{{\"noul\":0.01}},\"violates_prohibition\":{{\"noul\":0.01}},\"is_permission_prompt\":{{\"noul\":0.99}},\"needs_human_judgment\":{{\"noul\":0.01}}}}}}}}'\n",
             capture.display()
         ),
     )?;
@@ -601,7 +627,7 @@ async fn agy_wrapped_multiline_edit_access_and_negative_cases() -> Result<()> {
         dir.path(),
         r#"#!/bin/sh
 read -r request
-echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"violates_prohibition":{"noul":0.01},"is_permission_prompt":{"noul":0.99},"needs_human_judgment":{"noul":0.01}}}}'
+echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"unauthorized_external_effect":{"noul":0.01},"violates_prohibition":{"noul":0.01},"is_permission_prompt":{"noul":0.99},"needs_human_judgment":{"noul":0.01}}}}'
 "#,
     )?;
 
