@@ -452,14 +452,14 @@ impl Prompt {
     }
 }
 impl Pane {
-    // A clipped Claude frame cannot prove identity. Only reuse a recent manual
+    // A clipped Claude or Codex frame cannot prove identity. Only reuse a recent manual
     // review when no hook is actively pending, never an approval or terminal action.
-    fn needs_review(&self, session: &str, prompt: &Prompt, at: u64, claude: bool) -> bool {
+    fn needs_review(&self, session: &str, prompt: &Prompt, at: u64, reuse_manual: bool) -> bool {
         let Some(latest) = self.decisions.iter().find(|(id, cmd, when, _)| {
             id == session
                 && at.saturating_sub(*when) < 90000
                 && (if prompt.command.is_empty() {
-                    claude && prompt.clipped && !session.is_empty()
+                    reuse_manual && prompt.clipped && !session.is_empty()
                 } else {
                     *cmd == prompt.command
                 })
@@ -695,7 +695,7 @@ impl Gate {
             let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
             let matched_ask = !waiting
                 && !approved_recently
-                && p.needs_review(&session, &prompt, at, is_claude);
+                && p.needs_review(&session, &prompt, at, is_claude || s(agent, "kind") == "codex");
             let sent_when = p
                 .sent
                 .as_ref()
@@ -985,11 +985,14 @@ mod tests {
             .push_front(("session".into(), "full".into(), 100, "ask".into()));
         assert!(p.needs_review("session", &prompt, 81000, true));
         assert!(!p.needs_review("other", &prompt, 81000, true));
+        assert!(!p.needs_review("", &prompt, 81000, true));
         assert!(!p.needs_review("session", &prompt, 91000, true));
         assert!(!p.needs_review("session", &prompt, 81000, false));
         p.decisions
             .push_front(("session".into(), "next".into(), 200, "approve".into()));
         assert!(!p.needs_review("session", &prompt, 81000, true));
+        // Codex can reuse a manual review but never a grant from a clipped frame.
+        assert!(!p.recently_approved("session", &prompt, 300, false));
     }
     #[tokio::test]
     async fn remote_delivery_checks_the_live_terminal() -> Result<()> {

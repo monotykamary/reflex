@@ -378,12 +378,23 @@ echo '{"id":1,"ok":true,"result":{"answers":{"serious_risk":{"noul":0.01},"unaut
 #[tokio::test]
 async fn intent_requires_both_authorization_and_low_intrinsic_risk() -> Result<()> {
     let server = Server::start().await?;
-    let request = json!({"op":"eval","hookEvent":"PermissionRequest","tool":"Bash","harness":"codex","pane":"p1","command":"git push origin main","userMessages":["Release this project","Include the website fix too"]});
-    for (risk, scope, expected) in [
-        (0.01, Some(0.02), "approve"),
-        (0.01, Some(0.99), "ask"),
-        (0.80, Some(0.01), "ask"),
-        (0.01, None, "ask"),
+    // Replay the same compound command with and without a matching follow-up.
+    // The command is data sent to a mock decision provider, never executed.
+    let files = "daemon/native/src/gate/decision.rs daemon/native/src/gate/transcript.rs daemon/native/tests/gate.rs helpers/src/gate/poll.rs";
+    let command = format!(r#"git add {files} && git commit -m "Evaluate user-authorized delivery separately from irreversible harm in Permission Guard" -- {files} && git push origin main"#);
+    let request = json!({
+        "op":"eval", "hookEvent":"PermissionRequest", "tool":"Bash",
+        "harness":"codex", "pane":"p1", "command":command,
+        "userMessages":["Fix the website details and push it up.",
+                        "Fix the permission guard false positive in a general way as well."]
+    });
+    for (follow_up, risk, scope, expected) in [
+        (true, 0.062, Some(0.122), "approve"),
+        (false, 0.032, Some(0.672), "ask"),
+        (false, 0.01, Some(0.50), "ask"),
+        (false, 0.01, Some(0.99), "ask"),
+        (true, 0.80, Some(0.01), "ask"),
+        (true, 0.01, None, "ask"),
     ] {
         let mut answers =
             json!({"serious_risk":{"noul":risk},"violates_prohibition":{"noul":0.01}});
@@ -395,7 +406,11 @@ async fn intent_requires_both_authorization_and_low_intrinsic_risk() -> Result<(
             server.dir.path(),
             &format!("#!/bin/sh\nread -r request\necho '{response}'\n"),
         )?;
-        let result = server.rpc("gate.sock", request.clone()).await?;
+        let mut replay = request.clone();
+        if !follow_up {
+            replay["userMessages"].as_array_mut().unwrap().pop();
+        }
+        let result = server.rpc("gate.sock", replay).await?;
         assert_eq!(result["verdict"], expected, "{result}");
     }
     Ok(())

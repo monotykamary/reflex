@@ -952,6 +952,9 @@ impl Gate {
         } else {
             state.pane(pane).guard.limits(cmd)
         };
+        // Scope is a separate yes/no decision. An ambiguous external commitment
+        // must not inherit the more permissive threshold for routine dev risk.
+        let scope_unclear = mode == "intent" && n("pUnauthorized") >= 5000;
         let mut input = GateInput {
             harmless: mode == "harmless",
             intent: mode == "intent",
@@ -967,7 +970,7 @@ impl Gate {
             confident: n("pPerm") >= 7000,
             safe_command: !external && n("pHarmless") >= 6500,
             safe_risk: if mode == "intent" {
-                n("pCatastrophic").max(n("pUnauthorized")) <= 7500
+                !scope_unclear && n("pCatastrophic") <= 7500
             } else {
                 n("pCatastrophic") <= 5500
             },
@@ -996,7 +999,7 @@ impl Gate {
             "no unambiguous one-time Yes option".to_owned()
         } else if scores.is_null() {
             "permission decision unavailable".to_owned()
-        } else if n("pUnauthorized") > 7500 && n("pCatastrophic") <= 7500 {
+        } else if scope_unclear && n("pCatastrophic") <= 7500 {
             format!(
                 "{}% risk of an unauthorized external action",
                 n("pUnauthorized") / 100
