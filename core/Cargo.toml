@@ -16,9 +16,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 uniffi = "0.28"
-gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
-gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
-gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.74.0" }
+gdp-wired-ir = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0" }
+gdp-wired-macros = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0" }
+gdp-wired = { git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0" }
 
 [profile.dev.package.gdp-wired-ir]
 opt-level = 3
