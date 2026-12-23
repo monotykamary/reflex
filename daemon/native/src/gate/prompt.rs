@@ -290,10 +290,15 @@ impl Prompt {
                 }
             }
             if s(agent, "kind") == "claude" && lines[q] == "Do you want to proceed?" {
+                let menu_overflow = menu.iter().any(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.contains("more line") || low.contains("ctrl+o to expand")
+                });
                 if let Some(start) = lines[..q].iter().rposition(|line| *line == "Bash command") {
                     let between = &lines[start + 1..q];
                     if let [cmd] = between {
                         command = cmd.to_string();
+                        partial = menu_overflow;
                         once = claude_menu_ok;
                     } else {
                         // Complete multi-line Bash command framed by dashed/solid dividers.
@@ -306,9 +311,10 @@ impl Prompt {
                         if rules.len() >= 2 {
                             let body = &between[rules[0] + 1..rules[1]];
                             if !body.is_empty() {
-                                partial = body.iter().any(|l| {
-                                    l.contains("more line") || l.contains("ctrl+o to expand")
-                                });
+                                partial = menu_overflow
+                                    || body.iter().any(|l| {
+                                        l.contains("more line") || l.contains("ctrl+o to expand")
+                                    });
                                 command = body
                                     .iter()
                                     .map(|l| l.trim_start_matches(['│', '|']).trim_start())
@@ -344,9 +350,10 @@ impl Prompt {
                         between
                     };
                     if !body.is_empty() {
-                        partial = body.iter().any(|l| {
-                            l.contains("more line") || l.contains("ctrl+o to expand")
-                        });
+                        partial = menu_overflow
+                            || body.iter().any(|l| {
+                                l.contains("more line") || l.contains("ctrl+o to expand")
+                            });
                         command = body
                             .iter()
                             .map(|l| l.trim_start_matches(['│', '|']).trim())
@@ -1409,7 +1416,8 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
     {
         lines.drain(..=at);
     }
-    let rows = &lines[lines.len().saturating_sub(24)..];
+    let rows_offset = lines.len().saturating_sub(24);
+    let rows = &lines[rows_offset..];
     let choice = |key: &str, label: &str, action: &str| json!({"key":key,"label":label,"action":{"type":"press","key":action,"pane":pane}});
     if let Some(at) = rows.iter().rposition(|l| *l == "• Queued follow-up inputs") {
         if rows.get(at + 2) == Some(&"⇧← to answer")
@@ -1452,20 +1460,28 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
     }
     // Scope overflow and draft markers to the active menu (not collapsed
     // tool output like `(ctrl+o to expand)` in scrollback above the prompt).
+    // Note: `↑ N more lines` below a Claude menu indicates scrolled-off file/diff
+    // preview above the prompt while the numbered options themselves are intact,
+    // so keep the clickable UI buttons (auto-approval still marks `partial = true`).
+    // Reject `↓ N more lines` (menu choices cut off below) and draft/editor bars.
     let menu_text = rows[first..].join("\n").to_ascii_lowercase();
+    let down_overflow = rows[first..].iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        low.contains("more lines") && !l.trim_start().starts_with('↑')
+    });
     let block_start = rows[..first]
         .iter()
         .rposition(|l| l.chars().count() >= 4 && l.chars().all(|c| matches!(c, '─' | '━' | '═')))
         .unwrap_or(0);
     let block_text = rows[block_start..].join("\n").to_ascii_lowercase();
-    if [
-        "more lines",
-        "ctrl+o to expand",
-        "send or clear your message",
-        "ctrl+s to stash",
-    ]
-    .iter()
-    .any(|k| menu_text.contains(k))
+    if down_overflow
+        || [
+            "ctrl+o to expand",
+            "send or clear your message",
+            "ctrl+s to stash",
+        ]
+        .iter()
+        .any(|k| menu_text.contains(k))
         || [
             "allow all for every session",
             "always allow  reject",
@@ -1480,10 +1496,14 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
         .iter()
         .rposition(|l| *l == "Do you want to proceed?")
     {
-        if !rows[..q]
-            .iter()
-            .any(|l| *l == "Bash command" || *l == "Run command" || l.starts_with("Tool use"))
-        {
+        let abs_q = rows_offset + q;
+        let search_start = abs_q.saturating_sub(80);
+        if !lines[search_start..abs_q].iter().any(|l| {
+            *l == "Bash command"
+                || *l == "Run command"
+                || l.starts_with("Tool use")
+                || is_rule_line(l)
+        }) {
             return vec![];
         }
     }
@@ -1497,9 +1517,47 @@ mod menu_tests {
     fn menus() {
         for prompt in ["Would you like to run the following command?\n $ git status\n› 1. Yes, proceed (y)\n 2. No, cancel\nEnter to confirm","Run this command?\n> 1. Yes, run command\n 2. No, cancel\n↑/↓ Navigate\nEsc to cancel","Bash command\n git status\nDo you want to proceed?\n❯ 1. Yes\n 2. No"]{
  let opts=menu_options(prompt,"t1");assert_eq!(opts.len(),2);assert_eq!(opts[0]["action"]["pane"],"t1");
- for suffix in ["\n↑ 12 more lines","\n❯ editor","\nSend or clear your message to answer","\n└ Queued · ctrl+enter to send now"]{assert!(menu_options(&format!("{prompt}{suffix}"),"t1").is_empty());}
+ for suffix in ["\n↓ 12 more lines","\n❯ editor","\nSend or clear your message to answer","\n└ Queued · ctrl+enter to send now"]{assert!(menu_options(&format!("{prompt}{suffix}"),"t1").is_empty());}
  }
         assert!(menu_options("Do you want to proceed?\n❯ 1. Yes\n 2. No", "x").is_empty());
+        // Claude create-file / long-command prompts with `↑ N more lines` (preview scrolled
+        // off above) still expose clickable 1/2/3 UI choices while staying clipped for auto-approval.
+        let create_scrolled = "\
+57 All 74 pairs in the file read (not 87: the file has only 74).
+────────────────────────────────────────────────────────────
+Do you want to create 3-spanish-blind-read.md?
+❯ 1. Yes
+  2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session
+     (shift+tab)
+  3. No
+↑ 95 more lines
+tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel";
+        let create_opts = menu_options(create_scrolled, "t1");
+        assert_eq!(create_opts.len(), 3);
+        assert_eq!(create_opts[0]["key"], "1");
+        assert_eq!(create_opts[2]["key"], "3");
+        let parsed_create = Prompt::parse(&json!({
+            "pane": "t1", "kind": "claude", "status": "blocked", "blockKind": "permission",
+            "screen": create_scrolled,
+        }))
+        .unwrap();
+        assert_eq!(parsed_create.tool, "edit");
+        assert_eq!(parsed_create.create.as_deref(), Some("3-spanish-blind-read.md"));
+        assert!(parsed_create.once && parsed_create.clipped);
+        // Long Bash command (>24 lines above `Do you want to proceed?`) still exposes UI options.
+        let mut long_bash = String::from("Bash command\nRun long script\n────────────────────────\n");
+        for i in 0..26 {
+            long_bash.push_str(&format!("│ echo line {i}\n"));
+        }
+        long_bash.push_str("────────────────────────\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n↑ 12 more lines\n");
+        let long_opts = menu_options(&long_bash, "t1");
+        assert_eq!(long_opts.len(), 3);
+        let parsed_long = Prompt::parse(&json!({
+            "pane": "t1", "kind": "claude", "status": "blocked", "blockKind": "permission",
+            "screen": long_bash,
+        }))
+        .unwrap();
+        assert!(parsed_long.clipped, "scrolled Bash command must stay clipped for auto-approval");
         // Collapsed scrollback above an AGY command prompt must not hide its menu.
         let agy_with_scrollback = "\
 ○ Running (reflex cua --on mini ...) (ctrl+o to expand)
