@@ -57,12 +57,22 @@ public struct SettingsScreen: View {
                         .controlSize(.small)
                     }
 
-                    Toggle("Offline Demo Fixtures", isOn: Binding(
-                        get: { store.isDemoMode },
-                        set: { on in
-                            if on { store.loadDemoFixtures() } else { store.connectConfiguredServer() }
+                    if !store.isDemoMode && !store.serverURLString.isEmpty {
+                        Button(role: .destructive) {
+                            store.unpair()
+                        } label: {
+                            Label("Unpair Mac", systemImage: "link.badge.minus")
                         }
-                    ))
+                    }
+
+                    if store.isDemoMode {
+                        Button {
+                            store.connectConfiguredServer()
+                        } label: {
+                            Label("Exit Offline Demo Mode", systemImage: "rectangle.portrait.and.arrow.right")
+                                .foregroundStyle(Tone.working)
+                        }
+                    }
                 }
 
                 // iPhone Duo 5-Posture Simulator & Verification Switcher

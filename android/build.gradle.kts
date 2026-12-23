@@ -11,8 +11,8 @@ android {
         applicationId = "dev.reflex.phone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.0.0-compose-nimvo"
+        versionCode = 15
+        versionName = "2.1.0"
     }
     buildFeatures {
         compose = true

@@ -960,17 +960,28 @@ public enum ReflexCoreBridge {
     }
 
     /// Parses Reflex QR codes emitted by `Pairing.swift`:
-    /// `https://<tailnet>/connect.html#<32-hex-code>[.<32-hex-ticket>]`
+    /// - `https://<tailnet>/connect.html#<32-hex-code>[.<32-hex-ticket>]`
+    /// - `https://<tailnet>/?p=<32-hex-code>[&...]`
     public static func parsePairingQR(_ raw: String) -> (baseURL: URL, code: String)? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(), (scheme == "https" || scheme == "http"),
-              let host = url.host, !host.isEmpty,
-              let fragment = url.fragment, !fragment.isEmpty else {
+              let host = url.host, !host.isEmpty else {
             return nil
         }
-        let code = String(fragment.split(separator: ".", maxSplits: 1).first ?? Substring(fragment))
-        guard code.count >= 8 else { return nil }
+
+        let rawCode: String?
+        if let fragment = url.fragment, !fragment.isEmpty {
+            rawCode = String(fragment.split(separator: ".", maxSplits: 1).first ?? Substring(fragment))
+        } else if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let items = comps.queryItems {
+            let pValues = items.filter { $0.name == "p" }.compactMap(\.value)
+            rawCode = pValues.count == 1 ? pValues.first : nil
+        } else {
+            rawCode = nil
+        }
+
+        guard let code = rawCode, code.count >= 8 else { return nil }
         var comps = URLComponents()
         comps.scheme = scheme
         comps.host = host

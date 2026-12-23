@@ -108,6 +108,9 @@
     chevDown: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>',
     chevUp: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="18 15 12 9 6 15"/></svg>',
     chevLeft: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>',
+    chevRight: '<svg width="8" height="12" viewBox="0 0 8 13" fill="none" aria-hidden="true"><path d="m1.5 1.5 5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    monitor: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8 20h8M12 16.5V20"/></svg>',
+    userCircle: '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9.5" r="2.8"/><path d="M7.4 18.2c1.1-2.1 2.8-3.1 4.6-3.1s3.5 1 4.6 3.1"/></svg>',
     bubble: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.8 3 2.5 6.7 2.5 11.3c0 2.5 1.3 4.8 3.4 6.3-.3 1.4-1 2.7-1.9 3.6 2-.1 3.9-.8 5.2-1.7.9.2 1.8.3 2.8.3 5.2 0 9.5-3.7 9.5-8.5S17.2 3 12 3z"/></svg>',
     heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>',
     heartFill: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>',
@@ -121,6 +124,47 @@
     battery94: '<svg width="24" height="11" viewBox="0 0 26 12" fill="none" aria-hidden="true"><rect x="0.75" y="0.9" width="21.5" height="10.2" rx="2.9" stroke="currentColor" stroke-opacity="0.48" stroke-width="1.2"/><rect x="2.4" y="2.55" width="17.1" height="6.9" rx="1.5" fill="currentColor"/><path d="M23.5 4.2v3.6c.8-.3 1.3-.95 1.3-1.8s-.5-1.5-1.3-1.8z" fill="currentColor" fill-opacity="0.52"/></svg>',
     macCursor: '<svg viewBox="0 0 20 24" width="20" height="24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.8 21.8 L13.4 20.5 L10.3 14.1 L16.5 14.1 Z" fill="#101218" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>'
   };
+
+  /* Real Harness Logo Registry (1:1 Parity with macOS, Web, iOS & Android) */
+  const HARNESS_LOGOS = {
+    agy:      { file: 'assets/logos/agy.png',      mono: false },
+    claude:   { file: 'assets/logos/claude.png',   mono: false },
+    codex:    { file: 'assets/logos/codex.png',    mono: false },
+    pi:       { file: 'assets/logos/pi.png',       mono: false },
+    opencode: { file: 'assets/logos/opencode.png', mono: true  }
+  };
+  const _preloadedLogos = {};
+
+  function preloadHarnessLogos() {
+    Object.keys(HARNESS_LOGOS).forEach(function (k) {
+      if (_preloadedLogos[k]) return;
+      try {
+        const img = new Image();
+        img.decoding = 'sync';
+        img.src = assetUrl(HARNESS_LOGOS[k].file);
+        _preloadedLogos[k] = img;
+      } catch (_) {}
+    });
+  }
+
+  function getHarnessLogoMeta(harness) {
+    return HARNESS_LOGOS[harness] || HARNESS_LOGOS.agy;
+  }
+
+  function renderHarnessLogoTile(harness, sizeCls) {
+    const meta = getHarnessLogoMeta(harness);
+    return '<span class="rds-hlogo' + (sizeCls ? ' ' + sizeCls : '') + '">' +
+      '<img class="' + (meta.mono ? 'is-mono' : '') + '" src="' + assetUrl(meta.file) + '" alt="' + escapeHtml(harness || 'agent') + '" decoding="sync" loading="eager">' +
+    '</span>';
+  }
+
+  function renderHarnessInlineLogo(harness, extraCls) {
+    const meta = getHarnessLogoMeta(harness);
+    const cls = ['rds-plogo'];
+    if (meta.mono) cls.push('is-mono');
+    if (extraCls) cls.push(extraCls);
+    return '<img class="' + cls.join(' ') + '" src="' + assetUrl(meta.file) + '" alt="" decoding="sync" loading="eager">';
+  }
 
   let _svgUid = 0;
 
@@ -4404,6 +4448,7 @@
     }, options || {});
 
     const prefersReduced = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    preloadHarnessLogos();
 
     const state = {
       // Hardware state
@@ -4430,6 +4475,10 @@
       // Agents & Peek Guard state
       peekStatus: 'pending', // 'pending' | 'running' | 'done' | 'denied'
       agentFilter: 'all', // 'all' | 'asking' | 'working' | 'done'
+      agentHarness: '', // '' | 'agy' | 'claude' | 'codex' | 'pi' | 'opencode'
+      agentSearch: '',
+      armedCloseAgent: null,
+      closedAgents: {},
       activeAgent: 'agy',
       askDraft: '',
 
@@ -4446,14 +4495,28 @@
           { cls: 'rds-tl-green', text: '✓ ReflexShared (.macOS(.v26), .iOS(.v26)) compiled clean' },
           { cls: 'rds-tl-blue', text: '● Streaming virtual display 1280×800 @2× (8 ms LAN)' }
         ],
+        'claude-lane-1': [
+          { cls: 'rds-tl-prompt', text: 'mono@Mac-Studio ~/VCS/reflex (lane/duo-sim) $ claude --profile mono' },
+          { cls: 'rds-tl-blue', text: '● Syncing harness icon tiles across Agents, Feed & Terminal' },
+          { cls: 'rds-tl-green', text: '✓ Preloaded agy, claude, codex, pi & opencode logos' }
+        ],
+        'claude-lane-2': [
+          { cls: 'rds-tl-prompt', text: 'mono@Mac-Studio ~/VCS/reflex (lane/mobile) $ claude --profile mono' },
+          { cls: 'rds-tl-blue', text: '● Auditing iOS SwiftUI & Android Compose agent rows' },
+          { cls: 'rds-tl-green', text: '✓ Parent/child tree connectors & profile pills aligned' }
+        ],
         codex: [
-          { cls: 'rds-tl-prompt', text: 'tom@Mac-Studio ~/VCS/api (main) $ codex --profile work' },
+          { cls: 'rds-tl-prompt', text: 'tom@workbench ~/VCS/api (main) $ codex --profile tom' },
           { cls: 'rds-tl-blue', text: '● Running UniFFI Swift & Kotlin parity check…' },
           { cls: 'rds-tl-green', text: '✓ 24/24 Duo Posture & KeyDeck tests passed (1.4s)' }
         ],
         pi: [
           { cls: 'rds-tl-prompt', text: 'tom@workbench ~/VCS/docs $ pi build --feed' },
           { cls: 'rds-tl-green', text: '✓ Published push-based feed delivery docs & changelog' }
+        ],
+        opencode: [
+          { cls: 'rds-tl-prompt', text: 'tom@Mac-Studio ~/VCS/reflex (main) $ opencode audit --guard' },
+          { cls: 'rds-tl-green', text: '✓ 113/113 Thin-Wall Intent Policy assertions verified' }
         ]
       },
       terminalDraft: '',
@@ -4543,8 +4606,8 @@
             }
           ],
           comments: [
-            { who: 'claude · reflex', isAuthor: true, time: '1m', slideRef: '1/3', text: 'Appcast XML updated and verified against Sparkle EdDSA signature.' },
-            { who: 'agy · reflex', isAuthor: false, time: '42s', slideRef: '2/3', text: 'Verified 0.0px close-to-icon alignment on Cover & iPhone 18 Pro.' }
+            { who: 'claude · reflex', harness: 'claude', isAuthor: true, time: '1m', slideRef: '1/3', text: 'Appcast XML updated and verified against Sparkle EdDSA signature.' },
+            { who: 'agy · reflex', harness: 'agy', isAuthor: false, time: '42s', slideRef: '2/3', text: 'Verified 0.0px close-to-icon alignment on Cover & iPhone 18 Pro.' }
           ]
         },
         {
@@ -4598,7 +4661,7 @@
             }
           ],
           comments: [
-            { who: 'agy · reflex', isAuthor: true, time: '4m', slideRef: '1/2', text: 'Hook latency held under 480 ms across Claude Code, agy, and pi.' }
+            { who: 'agy · reflex', harness: 'agy', isAuthor: true, time: '4m', slideRef: '1/2', text: 'Hook latency held under 480 ms across Claude Code, agy, and pi.' }
           ]
         },
         {
@@ -4652,7 +4715,7 @@
             }
           ],
           comments: [
-            { who: 'codex · api', isAuthor: true, time: '11m', slideRef: '2/2', text: 'Zero allocations on the 120Hz hinge callback path.' }
+            { who: 'codex · api', harness: 'codex', isAuthor: true, time: '11m', slideRef: '2/2', text: 'Zero allocations on the 120Hz hinge callback path.' }
           ]
         },
         {
@@ -4948,12 +5011,35 @@
     function getAgentsList() {
       const agyStatus = state.peekStatus === 'pending' ? 'asking'
         : (state.peekStatus === 'done' ? 'done' : 'working');
-      return [
-        { id: 'agy', name: 'agy · reflex', title: 'Build 3D Duo stage & verify optics', meta: 'agy[tom] · reflex', status: agyStatus },
-        { id: 'claude', name: 'claude · reflex', title: 'Meniscus KeyDeck & Remote Mac', meta: 'claude[tom] · reflex', status: 'working' },
-        { id: 'codex', name: 'codex · api', title: 'UniFFI Swift & Kotlin test matrix', meta: 'codex[work] · api', status: 'working' },
-        { id: 'pi', name: 'pi · docs', title: 'Push-based Feed delivery docs', meta: 'pi · docs', status: 'done' }
+      const all = [
+        { id: 'agy', harness: 'agy', name: 'agy · reflex', title: '3D Duo stage & optics', folder: 'reflex', profile: 'tom', profileTone: 'blue', machine: '', depth: 0, parentId: null, status: agyStatus },
+        { id: 'claude', harness: 'claude', name: 'claude · reflex', title: 'Meniscus KeyDeck redesign', folder: 'reflex', profile: 'tom', profileTone: 'claude', machine: '', depth: 0, parentId: null, status: 'working' },
+        { id: 'claude-lane-1', harness: 'claude', name: 'claude · reflex', short: '↳ parity', title: 'duo-sim harness parity', folder: 'reflex', profile: 'mono', profileTone: 'claude', machine: '', depth: 1, parentId: 'claude', status: 'working' },
+        { id: 'claude-lane-2', harness: 'claude', name: 'claude · reflex', short: '↳ mobile', title: 'iOS & Android icon sweep', folder: 'reflex', profile: 'mono', profileTone: 'claude', machine: '', depth: 1, parentId: 'claude', status: 'working' },
+        { id: 'codex', harness: 'codex', name: 'codex · api', title: 'UniFFI Swift & Kotlin', folder: 'api', profile: 'tom', profileTone: 'codex', machine: 'workbench', depth: 0, parentId: null, status: 'working' },
+        { id: 'pi', harness: 'pi', name: 'pi · docs', title: 'Push-based Feed docs', folder: 'docs', profile: '', profileTone: '', machine: 'workbench', depth: 0, parentId: null, status: 'done' },
+        { id: 'opencode', harness: 'opencode', name: 'opencode · reflex', title: 'Thin-wall policy audit', folder: 'reflex', profile: 'tom', profileTone: 'neutral', machine: '', depth: 0, parentId: null, status: 'done' }
       ];
+      return all.filter(function (a) { return !state.closedAgents[a.id]; });
+    }
+
+    function getStatusLabel(status) {
+      if (status === 'asking') return 'Needs you';
+      if (status === 'done') return 'Done';
+      return 'Working';
+    }
+
+    function getFilteredAgents(agents) {
+      const q = (state.agentSearch || '').trim().toLowerCase();
+      return agents.filter(function (a) {
+        if (state.agentHarness && a.harness !== state.agentHarness) return false;
+        if (state.agentFilter !== 'all' && a.status !== state.agentFilter) return false;
+        if (q) {
+          const hay = (a.title + ' ' + a.name + ' ' + a.harness + ' ' + a.folder + ' ' + a.profile + ' ' + a.machine + ' ' + getStatusLabel(a.status)).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
     }
 
     function showToast(msg) {
@@ -5163,12 +5249,12 @@
                         '<span class="rds-rw-brand"><img src="' + assetUrl('assets/icon-512.png') + '" alt="">Reflex</span>' +
                         '<span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '" style="width:7px;height:7px"></span>' +
                       '</div>' +
-                      '<div class="rds-rw-count">' + (state.peekStatus === 'pending' ? '1 Asking' : '4 Live') + '</div>' +
+                      '<div class="rds-rw-count">' + (state.peekStatus === 'pending' ? '1 Asking' : (getAgentsList().length + ' Live')) + '</div>' +
                       '<div class="rds-rw-sub">Mac Studio · 8 ms</div>' +
                     '</div>' +
                     '<div class="rds-rw-rows">' +
-                      '<div class="rds-rw-row"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-done') + '"></span>agy · ' + (state.peekStatus === 'pending' ? 'needs you' : 'ready') + '</div>' +
-                      '<div class="rds-rw-row"><span class="rds-bead is-working"></span>claude · working</div>' +
+                      '<div class="rds-rw-row"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-done') + '"></span>' + renderHarnessInlineLogo('agy', 'is-widget') + '<span>agy · ' + (state.peekStatus === 'pending' ? 'needs you' : 'ready') + '</span></div>' +
+                      '<div class="rds-rw-row"><span class="rds-bead is-working"></span>' + renderHarnessInlineLogo('claude', 'is-widget') + '<span>claude · working</span></div>' +
                     '</div>' +
                   '</button>' +
                   '<span class="rds-app-label">Reflex</span>' +
@@ -5231,7 +5317,7 @@
               '<div class="rds-home-widget-row">' +
                 '<button type="button" class="rds-glass-widget" data-action="launch-reflex">' +
                   '<div class="rds-widget-kicker"><span class="rds-bead ' + (state.peekStatus === 'pending' ? 'is-asking' : 'is-working') + '"></span>Reflex</div>' +
-                  '<div class="rds-widget-big">' + (state.peekStatus === 'pending' ? '1 Asking' : '4 Live') + '</div>' +
+                  '<div class="rds-widget-big">' + (state.peekStatus === 'pending' ? '1 Asking' : (getAgentsList().length + ' Live')) + '</div>' +
                   '<div class="rds-widget-sub">Mac Studio · 8 ms</div>' +
                 '</button>' +
                 '<div class="rds-glass-widget" style="background:rgba(16,17,22,0.86)">' +
@@ -5263,14 +5349,23 @@
             ? 'agy · reflex approved · 24/24 Duo tests PASS'
             : 'agy · reflex approved · running ovnfs land…');
         return '<div class="rds-peek-resolved">' +
-          '<span style="display:inline-flex;align-items:center;gap:6px"><span class="rds-bead ' + (state.peekStatus === 'done' ? 'is-done' : 'is-working') + '"></span>' + msg + '</span>' +
+          '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0">' +
+            '<span class="rds-bead ' + (state.peekStatus === 'done' ? 'is-done' : 'is-working') + '"></span>' +
+            renderHarnessLogoTile('agy', 'is-xs') +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + msg + '</span>' +
+          '</span>' +
         '</div>';
       }
       return (
         '<div class="rds-peek-card" data-peek-card>' +
           '<div class="rds-peek-top">' +
-            '<span class="rds-peek-who"><span class="rds-bead is-asking"></span>agy · reflex</span>' +
-            (compact ? '<button type="button" data-action="close-remote-peek" style="opacity:.7">✕</button>' : '<span style="opacity:.65;font-size:9.5px">Permission Guard</span>') +
+            '<span class="rds-peek-who">' +
+              '<span class="rds-bead is-asking"></span>' +
+              renderHarnessLogoTile('agy', 'is-xs') +
+              '<span>agy · reflex</span>' +
+              '<span class="rds-pchip is-blue">' + IC.userCircle + '<span>tom</span></span>' +
+            '</span>' +
+            (compact ? '<button type="button" data-action="close-remote-peek" style="opacity:.7">✕</button>' : '<span class="rds-peek-tag">Guard</span>') +
           '</div>' +
           '<div class="rds-peek-q">Allow ovnfs land on wave4-duo-sim-3d?</div>' +
           '<div class="rds-peek-cmd">ovnfs land wave4-duo-sim-3d &amp;&amp; git log -n 2 --oneline</div>' +
@@ -5330,51 +5425,118 @@
     }
 
     /* ----------------------------------------------------------------------
-       TAB 1: AGENTS SCREEN
+       TAB 1: AGENTS SCREEN (1:1 Cohesive Parity with macOS & Web App)
        ---------------------------------------------------------------------- */
-    function renderAgentsTabHtml(isDual) {
-      const agents = getAgentsList();
-      const askingCount = agents.filter(function (a) { return a.status === 'asking'; }).length;
-      const filtered = agents.filter(function (a) {
-        if (state.agentFilter === 'all') return true;
-        return a.status === state.agentFilter;
-      });
+    function renderAgentsGroupHtml(agents, filtered) {
+      const visibleIds = {};
+      filtered.forEach(function (a) { visibleIds[a.id] = true; });
+      const closedCount = Object.keys(state.closedAgents).length;
 
       const rowsHtml = filtered.map(function (a) {
         const bead = a.status === 'asking' ? 'is-asking' : (a.status === 'done' ? 'is-done' : 'is-working');
-        const metaCls = a.status === 'asking' ? ' is-amber' : (a.status === 'done' ? ' is-green' : '');
+        const statusCls = a.status === 'asking' ? ' is-amber' : (a.status === 'done' ? ' is-green' : '');
         const sel = a.id === state.activeAgent ? ' is-selected' : '';
-        return '<button type="button" class="rds-agent-card' + sel + '" data-action="select-agent" data-agent="' + a.id + '">' +
-          '<span class="rds-bead ' + bead + '"></span>' +
-          '<span class="rds-agent-info">' +
-            '<div class="rds-agent-name">' + escapeHtml(a.name) + ' · ' + escapeHtml(a.title) + '</div>' +
-            '<div class="rds-agent-meta' + metaCls + '">' + escapeHtml(a.meta) + '</div>' +
-          '</span>' +
-          '<span style="opacity:.45;font-family:var(--rds-mono);font-size:10.5px">&gt;_</span>' +
+        const isChild = a.depth > 0 && (!a.parentId || visibleIds[a.parentId]);
+        const armed = state.armedCloseAgent === a.id;
+
+        const profileHtml = a.profile
+          ? '<span class="rds-pchip is-' + (a.profileTone || 'neutral') + '">' + IC.userCircle + '<span>' + escapeHtml(a.profile) + '</span></span>'
+          : '';
+        const machineHtml = a.machine
+          ? '<span class="rds-mchip">' + IC.monitor + '<span>' + escapeHtml(a.machine) + '</span></span>'
+          : '';
+
+        return (
+          '<div class="rds-agent-row' + sel + (isChild ? ' is-sub' : '') + '">' +
+            '<button type="button" class="rds-agent-row-main" data-action="select-agent" data-agent="' + a.id + '">' +
+              '<span class="rds-bead ' + bead + '"></span>' +
+              renderHarnessLogoTile(a.harness) +
+              '<span class="rds-agent-info">' +
+                '<span class="rds-agent-title-row">' +
+                  '<span class="rds-agent-name">' + escapeHtml(a.title) + '</span>' +
+                  profileHtml +
+                  machineHtml +
+                '</span>' +
+                '<span class="rds-agent-meta">' +
+                  escapeHtml(a.harness) + ' · ' + escapeHtml(a.folder) + ' · <span class="rds-agent-st' + statusCls + '">' + getStatusLabel(a.status) + '</span>' +
+                '</span>' +
+              '</span>' +
+            '</button>' +
+            '<button type="button" class="rds-row-close' + (armed ? ' is-armed' : '') + '" data-action="close-agent" data-agent="' + a.id + '" aria-label="' + (armed ? 'Confirm close session' : 'Close session') + '" title="' + (armed ? 'Tap again to close' : 'Close session') + '">' + (armed ? 'Close' : '×') + '</button>' +
+            '<button type="button" class="rds-row-chev" data-action="select-agent" data-agent="' + a.id + '" aria-label="Open ' + escapeHtml(a.title) + '">' + IC.chevRight + '</button>' +
+          '</div>'
+        );
+      }).join('');
+
+      return (
+        '<div class="rds-sec-row">' +
+          '<span class="rds-sec-heading">Agents <span class="rds-sec-count">' + filtered.length + '</span></span>' +
+          '<button type="button" class="rds-sec-act" data-action="new-or-restore-agents">' + (closedCount > 0 ? '↺ Restore (' + closedCount + ')' : '+ New / Resume') + '</button>' +
+        '</div>' +
+        '<div class="rds-agent-group">' +
+          (rowsHtml || '<div class="rds-agent-empty"><b>No matching agents</b><span>Try clearing your search or filter above.</span></div>') +
+        '</div>'
+      );
+    }
+
+    function renderAgentsTabHtml(isDual) {
+      const agents = getAgentsList();
+      const filtered = getFilteredAgents(agents);
+      const isAllActive = !state.agentHarness && state.agentFilter === 'all';
+      const hasQuery = Boolean((state.agentSearch || '').trim());
+      const workingCount = agents.filter(function (a) { return a.status === 'working' || a.status === 'asking'; }).length;
+      const showNeedsBlock = !hasQuery && !state.agentHarness && (state.agentFilter === 'all' || state.agentFilter === 'asking');
+
+      const chips = [
+        { kind: 'all',     value: 'all',      label: 'All',       active: isAllActive },
+        { kind: 'harness', value: 'agy',      label: 'agy',       harness: 'agy',      active: state.agentHarness === 'agy' },
+        { kind: 'harness', value: 'claude',   label: 'claude',    harness: 'claude',   active: state.agentHarness === 'claude' },
+        { kind: 'harness', value: 'codex',    label: 'codex',     harness: 'codex',    active: state.agentHarness === 'codex' },
+        { kind: 'status',  value: 'working',  label: 'Working',   active: state.agentFilter === 'working' },
+        { kind: 'status',  value: 'asking',   label: 'Needs you', active: state.agentFilter === 'asking' },
+        { kind: 'status',  value: 'done',     label: 'Done',      active: state.agentFilter === 'done' },
+        { kind: 'harness', value: 'pi',       label: 'pi',        harness: 'pi',       active: state.agentHarness === 'pi' },
+        { kind: 'harness', value: 'opencode', label: 'opencode',  harness: 'opencode', active: state.agentHarness === 'opencode' }
+      ];
+
+      const chipsHtml = chips.map(function (c) {
+        const actAttr = c.kind === 'harness'
+          ? 'data-action="filter-harness" data-harness="' + c.value + '"'
+          : 'data-action="filter-agents" data-filter="' + c.value + '"';
+        return '<button type="button" class="rds-agent-pill' + (c.active ? ' is-active' : '') + '" ' + actAttr + ' aria-pressed="' + (c.active ? 'true' : 'false') + '">' +
+          (c.harness ? renderHarnessInlineLogo(c.harness) : '') +
+          '<span>' + c.label + '</span>' +
         '</button>';
       }).join('');
 
       return (
-        '<div class="rds-pane-col">' +
-          '<div class="rds-rail-head">' +
-            '<div><div class="rds-rail-title">Agents</div><div class="rds-rail-sub"><i class="rds-dot-live"></i>Mac Studio · 8 ms LAN</div></div>' +
-            '<button type="button" class="rds-ask-pill" data-action="focus-ask">' + IC.spark + '<span>Ask</span></button>' +
+        '<div class="rds-pane-col rds-agents-pane">' +
+          '<div class="rds-rail-head rds-agents-head">' +
+            '<div class="rds-agents-brand">' +
+              '<span class="rds-rail-title">Agents</span>' +
+              '<span class="rds-working-pill"><i class="rds-bead is-working"></i><span>' + workingCount + ' working</span></span>' +
+            '</div>' +
+            '<div class="rds-rail-sub"><i class="rds-dot-live"></i>Mac Studio · 8 ms</div>' +
           '</div>' +
-          '<div class="rds-filters">' +
-            '<button type="button" class="rds-filter-chip' + (state.agentFilter === 'all' ? ' is-active' : '') + '" data-action="filter-agents" data-filter="all">All (' + agents.length + ')</button>' +
-            '<button type="button" class="rds-filter-chip' + (state.agentFilter === 'asking' ? ' is-active' : '') + '" data-action="filter-agents" data-filter="asking">Asking (' + askingCount + ')</button>' +
-            '<button type="button" class="rds-filter-chip' + (state.agentFilter === 'working' ? ' is-active' : '') + '" data-action="filter-agents" data-filter="working">Working</button>' +
-            '<button type="button" class="rds-filter-chip' + (state.agentFilter === 'done' ? ' is-active' : '') + '" data-action="filter-agents" data-filter="done">Done</button>' +
+          '<div class="rds-search-row">' +
+            '<span class="rds-search-ico">' + IC.search + '</span>' +
+            '<input type="search" data-input="agent-search" value="' + escapeHtml(state.agentSearch) + '" placeholder="Search agents, harnesses, folders, or Macs…" aria-label="Search agents" autocomplete="off" spellcheck="false">' +
+            '<span class="rds-search-count" data-search-count' + (hasQuery ? '' : ' hidden') + '>' + filtered.length + '/' + agents.length + '</span>' +
+            '<button type="button" class="rds-search-clear" data-action="clear-agent-search" aria-label="Clear search"' + (hasQuery ? '' : ' hidden') + '>×</button>' +
           '</div>' +
+          '<div class="rds-agent-filters" data-agent-filters>' + chipsHtml + '</div>' +
           '<div class="rds-scroll-list">' +
-            (state.peekStatus === 'pending' ? '<div class="rds-sec-label is-amber">Needs your input</div>' : '') +
-            renderPeekCardHtml(false) +
-            '<div class="rds-sec-label">Live Sessions</div>' +
-            (rowsHtml || '<div style="font-size:11px;opacity:.55;padding:8px 4px">No agents match this filter.</div>') +
+            '<div data-agents-needs-host' + (showNeedsBlock ? '' : ' hidden') + '>' +
+              (state.peekStatus === 'pending' ? '<div class="rds-sec-label is-amber">Needs your input</div>' : '') +
+              renderPeekCardHtml(false) +
+            '</div>' +
+            '<div data-agents-list-host>' + renderAgentsGroupHtml(agents, filtered) + '</div>' +
           '</div>' +
-          '<form class="rds-ask-bar" data-form="ask-agent">' +
-            '<input type="text" data-input="ask" value="' + escapeHtml(state.askDraft) + '" placeholder="Ask or prompt ' + escapeHtml(state.activeAgent) + '…">' +
-            '<button type="submit" class="rds-ask-send">Send</button>' +
+          '<form class="rds-ask-pill-bar" data-form="ask-agent">' +
+            '<button type="button" class="rds-ask-ico-btn" data-action="toast" data-msg="Attach screenshot or file to prompt" aria-label="Attach">' + IC.clip + '</button>' +
+            '<button type="button" class="rds-ask-ico-btn is-at" data-action="insert-ask-mention" aria-label="Mention machine">@</button>' +
+            '<input type="text" data-input="ask" value="' + escapeHtml(state.askDraft) + '" placeholder="Ask your agents…">' +
+            '<button type="submit" class="rds-ask-send-orb' + ((state.askDraft || '').trim() ? ' is-ready' : '') + '" aria-label="Send prompt">' + IC.sendArrow + '</button>' +
           '</form>' +
         '</div>'
       );
@@ -5543,14 +5705,20 @@
 
     function renderTerminalTabHtml(compactMode) {
       const agents = getAgentsList();
-      const cur = agents.find(function (a) { return a.id === state.activeAgent; }) || agents[0];
+      const fallbackAgent = { id: 'agy', harness: 'agy', name: 'agy · reflex', title: '3D Duo stage & optics', folder: 'reflex', profile: 'tom', profileTone: 'blue', machine: '', status: 'working' };
+      const cur = agents.find(function (a) { return a.id === state.activeAgent; }) || agents[0] || fallbackAgent;
       const beadCls = cur.status === 'asking' ? 'is-asking' : (cur.status === 'done' ? 'is-done' : 'is-working');
-      const lines = state.terminalLog[state.activeAgent] || state.terminalLog.agy;
+      const lines = state.terminalLog[cur.id] || state.terminalLog.agy;
 
       const switcherHtml = agents.map(function (a) {
         const b = a.status === 'asking' ? 'is-asking' : (a.status === 'done' ? 'is-done' : 'is-working');
-        const act = a.id === state.activeAgent ? ' is-active' : '';
-        return '<button type="button" class="rds-term-pill' + act + '" data-action="switch-term-agent" data-agent="' + a.id + '"><span class="rds-bead ' + b + '" style="width:6px;height:6px"></span>' + escapeHtml(a.name) + '</button>';
+        const act = a.id === cur.id ? ' is-active' : '';
+        const lbl = a.short || a.name;
+        return '<button type="button" class="rds-term-pill' + act + '" data-action="switch-term-agent" data-agent="' + a.id + '">' +
+          '<span class="rds-bead ' + b + '" style="width:6px;height:6px"></span>' +
+          renderHarnessInlineLogo(a.harness, 'is-term-pill') +
+          '<span>' + escapeHtml(lbl) + '</span>' +
+        '</button>';
       }).join('');
 
       const phrases = DICTATION_PHRASES[state.dictLang] || DICTATION_PHRASES.English;
@@ -5565,6 +5733,13 @@
           '</div>'
         : '';
 
+      const curProfileHtml = cur.profile
+        ? '<span class="rds-pchip is-' + (cur.profileTone || 'neutral') + '">' + IC.userCircle + '<span>' + escapeHtml(cur.profile) + '</span></span>'
+        : '';
+      const curMachineHtml = cur.machine
+        ? '<span class="rds-mchip">' + IC.monitor + '<span>' + escapeHtml(cur.machine) + '</span></span>'
+        : '';
+
       return (
         '<div class="rds-term-pane">' +
           '<div class="rds-term-header">' +
@@ -5573,7 +5748,15 @@
                 ? '<button type="button" class="rds-term-chip" data-action="hw-back">' + IC.chevLeft + '<span>Agents</span></button>'
                 : '') +
               '<span class="rds-bead ' + beadCls + '"></span>' +
-              '<div style="min-width:0"><div class="rds-term-title">' + escapeHtml(cur.name) + '</div><div class="rds-term-sub">' + escapeHtml(cur.meta) + ' · ~/VCS/reflex</div></div>' +
+              renderHarnessLogoTile(cur.harness, 'is-sm') +
+              '<div style="min-width:0;flex:1">' +
+                '<div class="rds-term-title-line">' +
+                  '<span class="rds-term-title">' + escapeHtml(cur.title || cur.name) + '</span>' +
+                  curProfileHtml +
+                  curMachineHtml +
+                '</div>' +
+                '<div class="rds-term-sub">' + escapeHtml(cur.harness) + ' · ~/VCS/' + escapeHtml(cur.folder || 'reflex') + ' · ' + getStatusLabel(cur.status) + '</div>' +
+              '</div>' +
             '</div>' +
             '<div style="display:inline-flex;gap:5px;flex-shrink:0">' +
               '<button type="button" class="rds-term-chip' + (state.dictOpen ? ' is-active' : '') + '" data-action="toggle-dictation" title="Live Dictation">' + IC.mic + '</button>' +
@@ -5657,9 +5840,10 @@
               (post.comments.length
                 ? post.comments.map(function (c) {
                     const isUser = c.who === 'You';
+                    const cMeta = getHarnessLogoMeta(c.harness || post.authorId);
                     return '<div class="rds-ig-row">' +
                       '<span class="rds-ig-ava' + (isUser ? ' is-user' : '') + '">' +
-                        (isUser ? 'Y' : '<img src="' + assetUrl(post.logo) + '" alt="">') +
+                        (isUser ? 'Y' : '<img class="' + (cMeta.mono ? 'is-mono' : '') + '" src="' + assetUrl(cMeta.file) + '" alt="" decoding="sync" loading="eager">') +
                       '</span>' +
                       '<div class="rds-ig-row-body">' +
                         '<div class="rds-ig-row-meta">' +
@@ -5709,8 +5893,14 @@
           /* Layer 2: Instagram Stories Segmented Top Progress Bar */
           '<div class="rds-stories-top" data-stories-bar>' + segsHtml + '</div>' +
 
-          /* Layer 3: Floating Top-Right Chrome (1:1 with real Reflex Mac Feed: [1/N ^ v] + Pause + Hide HUD) */
+          /* Layer 3: Floating Top Chrome (Author Harness Chip + [1/N ^ v] + Pause + Hide HUD) */
           '<div class="rds-reels-header">' +
+            '<div class="rds-reels-header-left">' +
+              '<button type="button" class="rds-reels-author-pill" data-action="select-agent" data-agent="' + post.authorId + '" title="Open ' + escapeHtml(post.author) + '">' +
+                renderHarnessLogoTile(post.authorId, 'is-xs') +
+                '<span class="rds-reels-author-pill-txt">' + escapeHtml(post.author) + '</span>' +
+              '</button>' +
+            '</div>' +
             '<div class="rds-reels-header-right">' +
               '<div class="rds-reels-nav-pill">' +
                 '<span class="rds-reels-counter">' + (idx + 1) + '/' + state.feedPosts.length + '</span>' +
@@ -5725,7 +5915,7 @@
           /* Layer 4: Minimal Bottom-Right Action Stack (1:1 with real Reflex Feed: Open + Reply only!) */
           '<div class="rds-reels-rail" data-reels-action-rail>' +
             '<button type="button" class="rds-rail-action" data-action="select-agent" data-agent="' + post.authorId + '" title="Open Terminal">' +
-              '<span class="rds-rail-circle rds-rail-avatar-circle"><img src="' + assetUrl(post.logo) + '" alt=""><span class="rds-rail-avatar-badge">↗</span></span>' +
+              '<span class="rds-rail-circle rds-rail-avatar-circle"><img src="' + assetUrl(post.logo) + '" alt="" decoding="sync" loading="eager"><span class="rds-rail-avatar-badge">↗</span></span>' +
               '<span class="rds-rail-lbl">Open</span>' +
             '</button>' +
             '<button type="button" class="rds-rail-action" data-action="feed-toggle-comments" title="Reply">' +
@@ -5739,6 +5929,7 @@
             (state.feedPushedBanner && !state.feedCommentsOpen ? '<div class="rds-reels-pushed-pill">' + IC.check + '<span>' + escapeHtml(state.feedPushedBanner) + '</span></div>' : '') +
             '<div class="rds-reels-caption-block">' +
               '<div class="rds-reels-author-row">' +
+                renderHarnessLogoTile(post.authorId, 'is-xs') +
                 '<span class="rds-reels-handle">@' + escapeHtml(post.author) + '</span>' +
                 '<span class="rds-reels-kind-pill ' + post.kindCls + '">' + escapeHtml(post.kind) + '</span>' +
                 '<span class="rds-reels-ago">' + escapeHtml(post.time) + '</span>' +
@@ -5798,9 +5989,9 @@
        ---------------------------------------------------------------------- */
     function renderProfilesTabHtml() {
       const profiles = [
-        { spec: 'claude[tom]', plan: 'Max 20×', isDefault: true, pct: 34, label: '5h window · 34% used', resets: 'Resets in 2h 14m', machines: ['Mac Studio', 'mini'] },
-        { spec: 'codex[work]', plan: 'Pro', isDefault: false, pct: 62, label: 'Weekly · 62% used', resets: 'Resets Thu', machines: ['Mac Studio'] },
-        { spec: 'agy[tom]', plan: 'Ultra', isDefault: true, pct: 19, label: '5h window · 19% used', resets: 'Resets in 4h 05m', machines: ['Mac Studio', 'mini', 'sandbox'] }
+        { harness: 'claude', spec: 'claude[tom]', plan: 'Max 20×', isDefault: true, pct: 34, label: '5h window · 34% used', resets: 'Resets in 2h 14m', machines: ['Mac Studio', 'mini'] },
+        { harness: 'codex', spec: 'codex[tom]', plan: 'Pro', isDefault: false, pct: 62, label: 'Weekly · 62% used', resets: 'Resets Thu', machines: ['Mac Studio', 'workbench'] },
+        { harness: 'agy', spec: 'agy[tom]', plan: 'Ultra', isDefault: true, pct: 19, label: '5h window · 19% used', resets: 'Resets in 4h 05m', machines: ['Mac Studio', 'mini', 'workbench'] }
       ];
       return (
         '<div class="rds-pane-col">' +
@@ -5812,7 +6003,8 @@
             profiles.map(function (p) {
               return '<div class="rds-setting-group" style="padding:10px 11px;display:flex;flex-direction:column;gap:7px">' +
                 '<div class="rds-prof-head">' +
-                  '<span style="display:inline-flex;align-items:center;gap:6px">' +
+                  '<span style="display:inline-flex;align-items:center;gap:7px">' +
+                    renderHarnessLogoTile(p.harness) +
                     '<span style="font-family:var(--rds-mono);font-weight:700">' + p.spec + '</span>' +
                     (p.isDefault ? '<span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(92,140,255,0.18);color:var(--rds-blue)">Default</span>' : '') +
                   '</span>' +
@@ -7007,11 +7199,59 @@
         });
       });
 
-      // 6. Controlled Input Sync (Agents Ask bar + Feed Reply bar)
+      // 6. Controlled Input Sync (Agents Search + Ask bar + Feed Reply bar)
+      queryAllScreens('[data-input="agent-search"]').forEach(function (inp) {
+        if (inp.dataset.rdsBound === '1') return;
+        inp.dataset.rdsBound = '1';
+        inp.addEventListener('input', function () {
+          state.agentSearch = inp.value;
+          state.armedCloseAgent = null;
+          state.renderRev = (state.renderRev || 0) + 1;
+          const pane = inp.closest('.rds-agents-pane');
+          if (pane) {
+            const agents = getAgentsList();
+            const filtered = getFilteredAgents(agents);
+            const hasQ = Boolean((state.agentSearch || '').trim());
+            const host = pane.querySelector('[data-agents-list-host]');
+            if (host) host.innerHTML = renderAgentsGroupHtml(agents, filtered);
+            const needsHost = pane.querySelector('[data-agents-needs-host]');
+            if (needsHost) {
+              needsHost.hidden = hasQ || Boolean(state.agentHarness) || (state.agentFilter !== 'all' && state.agentFilter !== 'asking');
+            }
+            const cnt = pane.querySelector('[data-search-count]');
+            if (cnt) {
+              cnt.hidden = !hasQ;
+              cnt.textContent = filtered.length + '/' + agents.length;
+            }
+            const clr = pane.querySelector('[data-action="clear-agent-search"]');
+            if (clr) clr.hidden = !hasQ;
+          }
+          scheduleFoldPrewarm();
+        });
+      });
+      queryAllScreens('[data-agent-filters]').forEach(function (strip) {
+        if (strip.dataset.rdsBound === '1') return;
+        strip.dataset.rdsBound = '1';
+        strip.addEventListener('wheel', function (e) {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            strip.scrollLeft += e.deltaY;
+            e.preventDefault();
+          }
+        }, { passive: false });
+      });
       queryAllScreens('[data-input="ask"]').forEach(function (inp) {
-        inp.addEventListener('input', function () { state.askDraft = inp.value; });
+        if (inp.dataset.rdsBound === '1') return;
+        inp.dataset.rdsBound = '1';
+        inp.addEventListener('input', function () {
+          state.askDraft = inp.value;
+          const form = inp.closest('[data-form="ask-agent"]');
+          const orb = form && form.querySelector('.rds-ask-send-orb');
+          if (orb) orb.classList.toggle('is-ready', Boolean((state.askDraft || '').trim()));
+        });
       });
       queryAllScreens('[data-input="feed-reply"]').forEach(function (inp) {
+        if (inp.dataset.rdsBound === '1') return;
+        inp.dataset.rdsBound = '1';
         inp.addEventListener('input', function () { state.feedReplyDraft = inp.value; });
       });
     }
@@ -7197,8 +7437,17 @@
       }
 
       const actEl = e.target.closest('[data-action]');
-      if (!actEl) return;
+      if (!actEl) {
+        if (state.armedCloseAgent) {
+          state.armedCloseAgent = null;
+          renderAll(true);
+        }
+        return;
+      }
       const act = actEl.getAttribute('data-action');
+      if (act !== 'close-agent' && state.armedCloseAgent) {
+        state.armedCloseAgent = null;
+      }
 
       switch (act) {
         case 'set-posture':
@@ -7264,10 +7513,82 @@
           state.activeAgent = actEl.getAttribute('data-agent');
           renderAll(true);
           break;
-        case 'filter-agents':
-          state.agentFilter = actEl.getAttribute('data-filter');
+        case 'filter-agents': {
+          const f = actEl.getAttribute('data-filter');
+          if (f === 'all') {
+            state.agentFilter = 'all';
+            state.agentHarness = '';
+          } else {
+            state.agentFilter = (state.agentFilter === f) ? 'all' : f;
+          }
           renderAll(true);
           break;
+        }
+        case 'filter-harness': {
+          const h = actEl.getAttribute('data-harness') || '';
+          state.agentHarness = (state.agentHarness === h) ? '' : h;
+          renderAll(true);
+          break;
+        }
+        case 'clear-agent-search': {
+          state.agentSearch = '';
+          renderAll(true);
+          const inp = getActiveScreenEl().querySelector('[data-input="agent-search"]');
+          if (inp) inp.focus();
+          break;
+        }
+        case 'close-agent': {
+          const aid = actEl.getAttribute('data-agent');
+          if (!aid) break;
+          if (state.armedCloseAgent === aid) {
+            state.closedAgents[aid] = true;
+            state.armedCloseAgent = null;
+            const remaining = getAgentsList();
+            if (state.activeAgent === aid && remaining.length) {
+              state.activeAgent = remaining[0].id;
+            }
+            showToast('Closed session · tap Restore anytime');
+          } else {
+            state.armedCloseAgent = aid;
+          }
+          renderAll(true);
+          break;
+        }
+        case 'new-or-restore-agents': {
+          if (Object.keys(state.closedAgents).length > 0) {
+            state.closedAgents = {};
+            state.armedCloseAgent = null;
+            showToast('Restored all simulated agents');
+            renderAll(true);
+          } else {
+            const inp = getActiveScreenEl().querySelector('[data-input="ask"]');
+            if (inp) inp.focus();
+            showToast('Type a prompt below to launch a new agent');
+          }
+          break;
+        }
+        case 'insert-ask-mention': {
+          const mentions = ['@workbench ', '@mac-studio ', '@claude '];
+          const curDraft = state.askDraft || '';
+          let nextMention = mentions[0];
+          for (let mi = 0; mi < mentions.length; mi++) {
+            if (curDraft.indexOf(mentions[mi].trim()) === 0) {
+              nextMention = mentions[(mi + 1) % mentions.length];
+              state.askDraft = nextMention + curDraft.slice(mentions[mi].length).trimStart();
+              break;
+            }
+            if (mi === mentions.length - 1) {
+              state.askDraft = nextMention + curDraft;
+            }
+          }
+          renderAll(true);
+          const inp = getActiveScreenEl().querySelector('[data-input="ask"]');
+          if (inp) {
+            inp.focus();
+            inp.setSelectionRange && inp.setSelectionRange(inp.value.length, inp.value.length);
+          }
+          break;
+        }
         case 'focus-ask': {
           if (getActiveMode() === 'duo-cover' && (state.activeTab !== 'agents' || state.terminalPushed)) {
             pushHistorySnapshot();
@@ -7748,6 +8069,25 @@
       },
       pressKey: handleVirtualKey,
       approvePeek: function (mode) { handlePeekDecision(mode || 'once'); },
+      setTheme: function (theme) {
+        if (theme === 'system' || theme === 'light' || theme === 'dark') {
+          state.appTheme = theme;
+          renderAll(true);
+        }
+      },
+      filterAgents: function (filter) {
+        state.agentFilter = filter || 'all';
+        if (state.agentFilter === 'all') state.agentHarness = '';
+        renderAll(true);
+      },
+      filterHarness: function (harness) {
+        state.agentHarness = harness || '';
+        renderAll(true);
+      },
+      setAgentSearch: function (q) {
+        state.agentSearch = String(q || '');
+        renderAll(true);
+      },
       orbitTo: function (az, pol, smooth, opts) { stage3d.orbitTo(az, pol, Boolean(smooth), opts); },
       resetOrbit: function () { stage3d.resetOrbit(); },
       getThreeDebug: function () { return stage3d.getDebug(); },

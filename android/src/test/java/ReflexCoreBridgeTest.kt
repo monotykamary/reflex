@@ -5,10 +5,12 @@ import dev.reflex.phone.ui.MeniscusDarkPalette
 import dev.reflex.phone.ui.MeniscusLightPalette
 import dev.reflex.phone.ui.ReflexNativeCore
 import dev.reflex.phone.ui.RemotePointerEvent
+import dev.reflex.phone.ui.ShortcutSpec
 import dev.reflex.phone.ui.meniscusPaletteFromRust
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.reflex_wire.ControlSurfaceMode
@@ -20,39 +22,31 @@ import uniffi.reflex_wire.ModifierMode
 class ReflexCoreBridgeTest {
 
     @Test
-    fun bridgeHandlesTerminalRemoteAndFeedWithoutCrashingInFallbackOrNativeMode() {
+    fun unpairedBridgeStartsCompletelyCleanWithZeroMockData() {
         val bridge = DefaultReflexCoreBridge()
-        bridge.configure(origin = null, cookie = null, demoMode = true)
+        bridge.configure(origin = null, cookie = null)
 
-        // Terminal optimistic echo + command execution
-        bridge.sendTerminalInput("help", "help")
-        bridge.sendTerminalInput("\r")
-        assertTrue(bridge.terminal.value.lines.isNotEmpty())
+        val ws = bridge.workspace.value
+        assertFalse(ws.connected)
+        assertFalse(ws.loading)
+        assertNull(ws.origin)
+        assertTrue(ws.agents.isEmpty())
+        assertTrue(ws.livePrompts.isEmpty())
+        assertTrue(ws.inboxUpdates.isEmpty())
+        assertTrue(ws.stopped.isEmpty())
+        assertTrue(ws.desktops.isEmpty())
+        assertTrue(ws.profiles.isEmpty())
+        assertTrue(bridge.feed.value.isEmpty())
+        assertTrue(bridge.terminal.value.lines.isEmpty())
 
-        // Remote desktop pointer + 350ms drag-lock + key + dictation
+        // Adding a custom shortcut updates local workspace state cleanly without crashing
+        bridge.addCustomShortcut(ShortcutSpec("test-1", "git diff", "git diff", listOf("git diff\r")))
+        assertEquals(1, bridge.workspace.value.customShortcuts.size)
+
+        // Safe no-ops when unpaired
         bridge.sendRemotePointer(RemotePointerEvent.MoveDelta(0.05f, -0.02f))
-        bridge.sendRemotePointer(RemotePointerEvent.DragLockChanged(true))
-        assertEquals("Drag Locked", bridge.workspace.value.desktop.lastKeyPulse)
-        bridge.sendRemotePointer(RemotePointerEvent.DragLockChanged(false))
-        assertEquals("Dropped", bridge.workspace.value.desktop.lastKeyPulse)
-
-        bridge.sendRemoteKey("a", "a")
-        bridge.commitDictationToDesktop("ship option a", sendReturn = true)
-        assertTrue(bridge.workspace.value.desktop.typedBuffer.contains("ship option a"))
-
-        bridge.setMicPassthrough(true)
-        assertTrue(bridge.workspace.value.desktop.micPassthroughLive)
-        bridge.setMicPassthrough(false)
-        assertFalse(bridge.workspace.value.desktop.micPassthroughLive)
-
-        // Feed read / snooze / reply
-        val firstId = bridge.feed.value.first().id
-        bridge.markFeedRead(firstId)
-        assertFalse(bridge.feed.value.first { it.id == firstId }.unread)
-        bridge.replyFeed(firstId, "Looks great")
-        assertTrue(bridge.feed.value.first { it.id == firstId }.replies.any { it.text == "Looks great" })
-        bridge.snoozeFeed(firstId)
-        assertTrue(bridge.feed.value.first { it.id == firstId }.snoozed)
+        bridge.detachTerminal()
+        bridge.close()
     }
 
     @Test
@@ -63,6 +57,14 @@ class ReflexCoreBridgeTest {
         assertFalse(light.isDark)
         assertEquals(MeniscusDarkPalette.canvasBg, dark.canvasBg)
         assertEquals(MeniscusLightPalette.canvasBg, light.canvasBg)
+    }
+
+    @Test
+    fun relativeTimeFormatterHandlesSecondsMinutesHoursDays() {
+        assertEquals("just now", DefaultReflexCoreBridge.formatRelativeTime(12_000L))
+        assertEquals("5m ago", DefaultReflexCoreBridge.formatRelativeTime(5 * 60_000L))
+        assertEquals("3h ago", DefaultReflexCoreBridge.formatRelativeTime(3 * 3600_000L))
+        assertEquals("2d ago", DefaultReflexCoreBridge.formatRelativeTime(2 * 86_400_000L))
     }
 
     @Test
@@ -92,7 +94,6 @@ class ReflexCoreBridgeTest {
         assertEquals(ModifierMode.ONE_SHOT, latched?.control)
         val encoded = bridge.rustEncodeChar("c", 0u)
         assertEquals("\u0003", encoded?.vt100Sequence)
-        // Emitting a chord clears ONE_SHOT Control per proven gdp-wired law.
         assertEquals(ModifierMode.IDLE, encoded?.modifiersAfter?.control)
 
         // 2. RemoteControlHandle (gdp-wired RemoteControlMode law)
@@ -110,18 +111,16 @@ class ReflexCoreBridgeTest {
         assertEquals(ControlSurfaceMode.DIRECT_TOUCH, direct?.pointerMode)
 
         // 3. TerminalSessionHandle (gdp-wired TerminalOwnership + OptimisticEchoLaw + vt100)
-        bridge.sendTerminalInput("echo ok", "echo ok")
         val termSnap = bridge.rustTerminalSnapshot()
         assertNotNull(termSnap)
         assertEquals(64.toUShort(), termSnap!!.cols)
-        assertEquals(24.toUShort(), termSnap.rows)
+        assertEquals(28.toUShort(), termSnap.rows)
 
-        // 4. FeedInboxHandle (gdp-wired FeedThreadLaw + FeedPriority)
-        val unreadBefore = bridge.rustFeedUnreadCount()
-        assertNotNull(unreadBefore)
-        assertTrue(unreadBefore!! >= 1)
-        bridge.markFeedRead("feed-1")
-        val unreadAfter = bridge.rustFeedUnreadCount()!!
-        assertEquals(unreadBefore - 1, unreadAfter)
+        // 4. FeedInboxHandle starts at 0 unread until live server snapshots arrive
+        val unread = bridge.rustFeedUnreadCount()
+        assertNotNull(unread)
+        assertEquals(0, unread!!)
+
+        bridge.close()
     }
 }

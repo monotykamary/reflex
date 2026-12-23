@@ -12,12 +12,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,7 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -49,18 +49,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
+fun copyVisibleScreenText(snapshot: TerminalGridSnapshot): String =
+    snapshot.lines
+        .joinToString("\n") { line -> line.spans.joinToString("") { it.text } }
+        .trimEnd()
+
 /**
- * Native Jetpack Compose Canvas ANSI Terminal renderer.
- * - Full ANSI color span painting with crisp monospace typography
- * - Optimistic Echo prediction highlight until remote daemon confirms
- * - Vertical inertia scroll, pinch-to-zoom font scaling (9sp..22sp), long-press line selection & copy
+ * Real Live Terminal Canvas backed by Rust `vt100` (`TerminalSessionHandle`) over `/ws/term`.
+ * - Renders actual PTY grid rows, 24-bit RGB / 256-color / ANSI colors, bold/dim/underline
+ * - Strictly clipped (`clipToBounds()`) so terminal output never bleeds over headers or toolbars
+ * - Draws cursor at the real PTY `(cursorRow, cursorCol)` with optimistic echo prediction
+ * - Reports fitted `(cols, rows)` on layout & pinch-to-zoom so server PTY resizes cleanly
+ * - Zero fake hardcoded prompts or mock output
  */
 @Composable
 fun ReflexTerminalCanvas(
     snapshot: TerminalGridSnapshot,
     modifier: Modifier = Modifier,
+    onGridSizeChanged: (cols: Int, rows: Int) -> Unit = { _, _ -> },
     onTapFocus: () -> Unit = {},
 ) {
     val p = LocalMeniscus.current
@@ -69,10 +78,15 @@ fun ReflexTerminalCanvas(
     val clipboard = LocalClipboardManager.current
     val reduce = LocalReduceMotion.current
 
-    var fontSizeSp by remember { mutableFloatStateOf(10.6f) }
+    var fontSizeSp by remember { mutableFloatStateOf(11.0f) }
     var scrollOffsetPx by remember { mutableFloatStateOf(0f) }
     var selectedLineIdx by remember { mutableStateOf<Int?>(null) }
     var showZoomPill by remember { mutableStateOf(false) }
+
+    LaunchedEffect(snapshot.paneId) {
+        scrollOffsetPx = 0f
+        selectedLineIdx = null
+    }
 
     LaunchedEffect(showZoomPill, fontSizeSp) {
         if (showZoomPill) {
@@ -81,7 +95,6 @@ fun ReflexTerminalCanvas(
         }
     }
 
-    // Cursor blink
     val cursorAlpha = if (reduce) {
         1f
     } else {
@@ -106,41 +119,23 @@ fun ReflexTerminalCanvas(
         }
     }
 
-    val allLines = remember(snapshot) {
-        val promptSpans = buildList {
-            add(AnsiSpan(snapshot.promptPrefix, fg = Color(0xFF40D187), bold = true))
-            if (snapshot.inputLine.isNotEmpty()) {
-                add(AnsiSpan(snapshot.inputLine, fg = Color(0xFFF4F5F8)))
-            }
-            if (snapshot.optimisticEcho.isNotEmpty()) {
-                add(
-                    AnsiSpan(
-                        text = snapshot.optimisticEcho,
-                        fg = Color(0xFF9AC0FF),
-                        underline = true,
-                    ),
-                )
-            }
-        }
-        snapshot.lines + TerminalLine(id = -1, spans = promptSpans)
-    }
+    val bgColor = if (p.isDark) Color(0xFF0E1017) else Color(0xFFF6F7FB)
+    val defaultFg = if (p.isDark) Color(0xFFE6E9F2) else Color(0xFF1A1D2B)
 
-    val bgColor = if (p.isDark) Color(0xFF0A0C10) else Color(0xFF12151C)
-    val defaultFg = Color(0xFFF0F2F7)
-
-    Box(
+    BoxWithConstraints(
         modifier = modifier
+            .clipToBounds()
             .background(bgColor)
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     if (zoom != 1f) {
-                        fontSizeSp = (fontSizeSp * zoom).coerceIn(9f, 22f)
+                        fontSizeSp = (fontSizeSp * zoom).coerceIn(8.5f, 20f)
                         showZoomPill = true
                     }
-                    scrollOffsetPx = (scrollOffsetPx + pan.y).coerceIn(0f, 1200f)
+                    scrollOffsetPx = (scrollOffsetPx + pan.y).coerceIn(0f, 1800f)
                 }
             }
-            .pointerInput(allLines, fontSizeSp, scrollOffsetPx) {
+            .pointerInput(snapshot.lines, fontSizeSp, scrollOffsetPx) {
                 detectTapGestures(
                     onTap = {
                         selectedLineIdx = null
@@ -148,79 +143,121 @@ fun ReflexTerminalCanvas(
                     },
                     onLongPress = { offset ->
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        val lineH = with(density) { (fontSizeSp * 1.48f).sp.toPx() }
-                        val totalH = allLines.size * lineH
-                        val startY = (size.height - totalH - with(density) { 18.dp.toPx() }).coerceAtMost(with(density) { 14.dp.toPx() }) + scrollOffsetPx
-                        val idx = ((offset.y - startY) / lineH).toInt()
-                        if (idx in allLines.indices) {
+                        val lineH = with(density) { (fontSizeSp * 1.38f).sp.toPx() }
+                        val idx = ((offset.y - with(density) { 8.dp.toPx() } + scrollOffsetPx) / lineH).toInt()
+                        if (idx in snapshot.lines.indices) {
                             selectedLineIdx = idx
                         }
                     },
                 )
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
+        val availW = with(density) { (maxWidth - 20.dp).toPx().coerceAtLeast(100f) }
+        val availH = with(density) { (maxHeight - 16.dp).toPx().coerceAtLeast(100f) }
+
+        LaunchedEffect(availW, availH, fontSizeSp) {
             val fontPx = with(density) { fontSizeSp.sp.toPx() }
             textPaint.textSize = fontPx
-            boldPaint.textSize = fontPx
-            val fm = textPaint.fontMetrics
-            val lineHeight = fontPx * 1.48f
-            val charWidth = textPaint.measureText("M")
+            val charW = textPaint.measureText("M").coerceAtLeast(6f)
+            val lineH = (fontPx * 1.38f).coerceAtLeast(12f)
+            val fittedCols = floor(availW / charW).toInt().coerceIn(32, 220)
+            val fittedRows = floor(availH / lineH).toInt().coerceIn(10, 100)
+            delay(180)
+            onGridSizeChanged(fittedCols, fittedRows)
+        }
 
-            val totalHeight = allLines.size * lineHeight
-            val baseStartY = if (totalHeight > size.height) {
-                size.height - totalHeight + scrollOffsetPx
-            } else {
-                0f
+        if (snapshot.lines.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = when {
+                        snapshot.paneId.isBlank() -> "Select an agent to open its live terminal"
+                        snapshot.connecting -> "Connecting to ${snapshot.paneTitle}…"
+                        !snapshot.connected -> "Disconnected · tap to reconnect"
+                        else -> "Waiting for terminal output…"
+                    },
+                    color = p.inkMuted,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
             }
+        } else {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                val fontPx = with(density) { fontSizeSp.sp.toPx() }
+                textPaint.textSize = fontPx
+                boldPaint.textSize = fontPx
+                val fm = textPaint.fontMetrics
+                val lineHeight = fontPx * 1.38f
+                val charWidth = textPaint.measureText("M")
 
-            allLines.forEachIndexed { idx, line ->
-                val topY = baseStartY + idx * lineHeight
-                if (topY + lineHeight < -lineHeight || topY > size.height + lineHeight) return@forEachIndexed
-                val baseline = topY - fm.ascent
-
-                if (selectedLineIdx == idx) {
-                    drawRect(
-                        color = p.toneWorking.copy(alpha = 0.28f),
-                        topLeft = Offset(0f, topY),
-                        size = Size(size.width, lineHeight),
-                    )
+                val lines = snapshot.lines
+                val totalHeight = lines.size * lineHeight
+                val baseStartY = if (totalHeight > size.height) {
+                    size.height - totalHeight + scrollOffsetPx
+                } else {
+                    0f
                 }
 
-                var cursorX = 0f
-                line.spans.forEach { span ->
-                    val paint = if (span.bold) boldPaint else textPaint
-                    paint.color = (span.fg ?: defaultFg).copy(alpha = if (span.dim) 0.55f else 1f).toArgb()
-                    val width = paint.measureText(span.text)
-                    span.bg?.let { bg ->
-                        drawRect(color = bg, topLeft = Offset(cursorX, topY), size = Size(width, lineHeight))
-                    }
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawText(span.text, cursorX, baseline, paint)
-                    }
-                    if (span.underline) {
-                        drawLine(
-                            color = p.toneWorking.copy(alpha = 0.85f),
-                            start = Offset(cursorX, baseline + 2.dp.toPx()),
-                            end = Offset(cursorX + width, baseline + 2.dp.toPx()),
-                            strokeWidth = 1.5.dp.toPx(),
+                lines.forEachIndexed { idx, line ->
+                    val topY = baseStartY + idx * lineHeight
+                    if (topY + lineHeight < -lineHeight || topY > size.height + lineHeight) return@forEachIndexed
+                    val baseline = topY - fm.ascent
+
+                    if (selectedLineIdx == idx) {
+                        drawRect(
+                            color = p.toneWorking.copy(alpha = 0.25f),
+                            topLeft = Offset(0f, topY),
+                            size = Size(size.width, lineHeight),
                         )
                     }
-                    cursorX += width
-                }
 
-                // Active prompt cursor block on the last row
-                if (idx == allLines.lastIndex) {
-                    drawRect(
-                        color = p.toneWorking.copy(alpha = cursorAlpha),
-                        topLeft = Offset(cursorX + 1.dp.toPx(), topY + 1.dp.toPx()),
-                        size = Size(charWidth * 0.85f, lineHeight - 3.dp.toPx()),
-                    )
+                    var cursorX = 0f
+                    line.spans.forEach { span ->
+                        val paint = if (span.bold) boldPaint else textPaint
+                        paint.color = (span.fg ?: defaultFg).copy(alpha = if (span.dim) 0.55f else 1f).toArgb()
+                        val width = paint.measureText(span.text)
+                        span.bg?.let { bg ->
+                            drawRect(color = bg, topLeft = Offset(cursorX, topY), size = Size(width, lineHeight))
+                        }
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawText(span.text, cursorX, baseline, paint)
+                        }
+                        if (span.underline) {
+                            drawLine(
+                                color = (span.fg ?: defaultFg).copy(alpha = 0.85f),
+                                start = Offset(cursorX, baseline + 1.5.dp.toPx()),
+                                end = Offset(cursorX + width, baseline + 1.5.dp.toPx()),
+                                strokeWidth = 1.dp.toPx(),
+                            )
+                        }
+                        cursorX += width
+                    }
+
+                    // Draw live cursor + optimistic echo at real PTY cursorRow/cursorCol
+                    if (idx == snapshot.cursorRow) {
+                        var cx = snapshot.cursorCol * charWidth
+                        if (snapshot.optimisticEcho.isNotEmpty()) {
+                            textPaint.color = p.toneWorking.toArgb()
+                            val echoW = textPaint.measureText(snapshot.optimisticEcho)
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawText(snapshot.optimisticEcho, cx, baseline, textPaint)
+                            }
+                            cx += echoW
+                        }
+                        drawRect(
+                            color = p.toneWorking.copy(alpha = cursorAlpha),
+                            topLeft = Offset(cx, topY + 1.dp.toPx()),
+                            size = Size(charWidth * 0.85f, lineHeight - 2.dp.toPx()),
+                        )
+                    }
                 }
             }
         }
 
-        // Scrollback return pill
         AnimatedVisibility(
             visible = scrollOffsetPx > 36f,
             modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
@@ -235,7 +272,6 @@ fun ReflexTerminalCanvas(
             }
         }
 
-        // Pinch-to-zoom font HUD
         AnimatedVisibility(
             visible = showZoomPill,
             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
@@ -255,9 +291,8 @@ fun ReflexTerminalCanvas(
             }
         }
 
-        // Long-press selection Copy Bar
         selectedLineIdx?.let { idx ->
-            val rawLine = allLines.getOrNull(idx)?.spans?.joinToString("") { it.text }.orEmpty()
+            val rawLine = snapshot.lines.getOrNull(idx)?.spans?.joinToString("") { it.text }.orEmpty()
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

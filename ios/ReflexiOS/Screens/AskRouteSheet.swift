@@ -46,12 +46,20 @@ public struct AskRouteSheet: View {
                                             MeniscusHaptics.shared.keyTap()
                                             selectedHarness = h
                                         } label: {
-                                            Text(h)
-                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                                .foregroundStyle(on ? .white : .primary)
-                                                .padding(.horizontal, 11)
-                                                .frame(height: 30)
-                                                .background(on ? Tone.route : Color.primary.opacity(0.08), in: Capsule())
+                                            HStack(spacing: 5) {
+                                                HarnessLogoBadge(
+                                                    kind: h,
+                                                    size: 14,
+                                                    showTile: false,
+                                                    monochromeTint: on ? .white : nil
+                                                )
+                                                Text(h)
+                                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(on ? .white : .primary)
+                                            }
+                                            .padding(.horizontal, 11)
+                                            .frame(height: 30)
+                                            .background(on ? Tone.route : Color.primary.opacity(0.08), in: Capsule())
                                         }
                                         .buttonStyle(Pressable())
                                     }
@@ -72,6 +80,7 @@ public struct AskRouteSheet: View {
                             // Auto-route option
                             candidateRow(
                                 id: nil,
+                                harnessKind: nil,
                                 title: "Auto-route with Jev",
                                 subtitle: "Picks best live session or spawns \(selectedHarness)",
                                 status: "working",
@@ -81,6 +90,7 @@ public struct AskRouteSheet: View {
                             ForEach(Array(store.state.railAgents.enumerated()), id: \.element.id) { idx, agent in
                                 candidateRow(
                                     id: agent.pane,
+                                    harnessKind: agent.kind,
                                     title: agent.title.isEmpty ? agent.name : agent.title,
                                     subtitle: "\(agent.spec) · \(agent.place)",
                                     status: agent.status,
@@ -140,7 +150,7 @@ public struct AskRouteSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func candidateRow(id: String?, title: String, subtitle: String, status: String, score: String) -> some View {
+    private func candidateRow(id: String?, harnessKind: String?, title: String, subtitle: String, status: String, score: String) -> some View {
         let on = selectedTargetPane == id
         return Button {
             MeniscusHaptics.shared.keyTap()
@@ -148,6 +158,9 @@ public struct AskRouteSheet: View {
         } label: {
             HStack(spacing: 11) {
                 AgentBead(status: id == nil ? "working" : status, size: 8)
+                if let harnessKind {
+                    HarnessLogoBadge(kind: harnessKind, size: 22)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13.5, weight: .semibold))

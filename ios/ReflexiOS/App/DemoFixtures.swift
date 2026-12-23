@@ -34,6 +34,45 @@ public enum DemoFixtures {
 
     public static let agents: [AgentInfo] = [
         AgentInfo(
+            pane: "core:pane-agy-reflex",
+            name: "agy-reflex",
+            kind: "agy",
+            status: "working",
+            cwd: "/Users/tom/VCS/reflex",
+            title: "agy[tom] · reflex",
+            seq: 51,
+            session: "sess-agy-reflex-01",
+            parent: nil,
+            profile: "tom",
+            blockKind: nil
+        ),
+        AgentInfo(
+            pane: "core:pane-mac-build",
+            name: "codex-sim",
+            kind: "codex",
+            status: "blocked",
+            cwd: "/Users/tom/VCS/reflex",
+            title: "Run Xcode 27 Simulator matrix & record reels",
+            seq: 46,
+            session: "sess-codex-build-02",
+            parent: nil,
+            profile: "tom",
+            blockKind: "permission"
+        ),
+        AgentInfo(
+            pane: "workbench/pane-agy-gdp",
+            name: "agy-gdp",
+            kind: "agy",
+            status: "working",
+            cwd: "/Users/tom/VCS/gdp-wired",
+            title: "Verify RustHornBelt prophecy proofs",
+            seq: 38,
+            session: "sess-agy-gdp-03",
+            parent: nil,
+            profile: "tom",
+            blockKind: nil
+        ),
+        AgentInfo(
             pane: "core:pane-ios-duo",
             name: "claude-ios",
             kind: "claude",
@@ -47,28 +86,28 @@ public enum DemoFixtures {
             blockKind: nil
         ),
         AgentInfo(
-            pane: "core:pane-mac-build",
-            name: "codex-sim",
-            kind: "codex",
-            status: "blocked",
-            cwd: "reflex-mac-build:/Users/ci/reflex",
-            title: "Run Xcode 26 Simulator matrix & record reels",
-            seq: 19,
-            session: "sess-codex-build-02",
-            parent: nil,
-            profile: "work",
-            blockKind: "permission"
+            pane: "core:pane-ios-keydeck",
+            name: "claude-keydeck",
+            kind: "claude",
+            status: "working",
+            cwd: "/Users/tom/VCS/reflex",
+            title: "KeyDeck top strip & spacebar audit",
+            seq: 34,
+            session: "sess-ios-keydeck-05",
+            parent: "core:pane-ios-duo",
+            profile: "mono",
+            blockKind: nil
         ),
         AgentInfo(
-            pane: "core:pane-voxl-hdr",
-            name: "agy-voxl",
-            kind: "agy",
-            status: "working",
-            cwd: "/Users/tom/VCS/reflex/streaming",
-            title: "Tune voxl virtual display 250ms fold debounce",
-            seq: 31,
-            session: "sess-agy-voxl-03",
-            parent: nil,
+            pane: "core:pane-ios-feed",
+            name: "claude-feed",
+            kind: "claude",
+            status: "done",
+            cwd: "/Users/tom/VCS/reflex",
+            title: "Feed Reels harness badge integration",
+            seq: 28,
+            session: "sess-ios-feed-06",
+            parent: "core:pane-ios-duo",
             profile: "mono",
             blockKind: nil
         ),
@@ -87,14 +126,21 @@ public enum DemoFixtures {
         ),
     ]
 
+    public static let folders: [FolderInfo] = [
+        FolderInfo(path: "/Users/tom/VCS/reflex", short: "~/VCS/reflex", name: "reflex", desc: "Meniscus macOS + iOS Duo + Rust daemon", branch: "main", ageHours: 1),
+        FolderInfo(path: "/Users/tom/VCS/gdp-wired", short: "~/VCS/gdp-wired", name: "gdp-wired", desc: "Kernel-checked stateful policy prover", branch: "main", ageHours: 3),
+        FolderInfo(path: "/Users/tom/VCS/linkme", short: "~/VCS/linkme", name: "linkme", desc: "Chat-first workspace & discovery", branch: "main", ageHours: 5),
+        FolderInfo(path: "workbench:/Users/tom/VCS/gdp-wired", short: "~/VCS/gdp-wired", name: "gdp-wired", desc: "Remote workbench checkout", branch: "main", ageHours: 2),
+    ]
+
     public static let inbox: [ItemInfo] = [
         ItemInfo(
             id: 901,
             kind: "ask",
             pane: "core:pane-mac-build",
-            agent: "codex[work]",
+            agent: "codex[tom] · reflex",
             title: "Allow remote Xcode Simulator test run?",
-            body: "codex[work] on reflex-mac-build wants to execute:\nxcodebuild test -project ios/ReflexiOS.xcodeproj -scheme ReflexiOS -destination 'platform=iOS Simulator,name=iPhone 17 Pro'",
+            body: "codex[tom] on mini wants to execute:\nxcodebuild test -project ios/ReflexiOS.xcodeproj -scheme ReflexiOS -destination 'platform=iOS Simulator,name=iPhone 18 Pro'",
             options: [
                 OptionInfo(key: "1", label: "Allow once", action: ActionInfo(type: "press", pane: "core:pane-mac-build", key: "1")),
                 OptionInfo(key: "2", label: "Allow for session", action: ActionInfo(type: "press", pane: "core:pane-mac-build", key: "2")),

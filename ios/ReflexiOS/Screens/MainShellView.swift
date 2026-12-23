@@ -48,7 +48,11 @@ public struct MainShellView: View {
             DuoHardwareProbeView(engine: postureEngine)
                 .ignoresSafeArea()
 
-            if store.activeDesktop != nil {
+            if store.needsPairing {
+                // Real unpaired users ALWAYS see the native "Pair your Mac" onboarding flow (zero fake demo data).
+                PairingOnboardingView(store: store)
+                    .transition(.opacity)
+            } else if store.activeDesktop != nil {
                 // Fullscreen Nimvo-Grade Remote Mac Stage (hides 5-tab bar completely)
                 RemoteDesktopStageView(
                     store: store,
@@ -81,6 +85,10 @@ public struct MainShellView: View {
                         withAnimation(Motion.pick(Motion.exit, reduce: reduce)) {
                             openTerminalAgent = nil
                         }
+                    },
+                    onSelectAgent: { next in
+                        store.selectedAgentPane = next.pane
+                        openTerminalAgent = next
                     }
                 )
                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -104,6 +112,7 @@ public struct MainShellView: View {
         }
         .animation(Motion.pick(Motion.spring, reduce: reduce), value: posture)
         .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.activeDesktop?.id)
+        .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.needsPairing)
         .sheet(isPresented: $store.showAskSheet) {
             AskRouteSheet(store: store)
         }
@@ -161,6 +170,10 @@ public struct MainShellView: View {
                         withAnimation(Motion.pick(Motion.exit, reduce: reduce)) {
                             openTerminalAgent = nil
                         }
+                    },
+                    onSelectAgent: { next in
+                        store.selectedAgentPane = next.pane
+                        openTerminalAgent = next
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -188,7 +201,10 @@ public struct MainShellView: View {
                     store: store,
                     postureEngine: postureEngine,
                     keyDeck: keyDeck,
-                    speech: speech
+                    speech: speech,
+                    onSelectAgent: { next in
+                        store.selectedAgentPane = next.pane
+                    }
                 )
             } else {
                 ContentUnavailableView("Select an Agent", systemImage: "terminal")

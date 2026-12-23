@@ -195,6 +195,239 @@ public struct MeniscusGrabber: View {
     }
 }
 
+// MARK: - Real Harness Identity, Logos & Cohesive Meniscus Badges
+
+/// Canonical harness identity mapping matching macOS `ProfilesPane.HarnessLogo` and Web `app.js`.
+public enum HarnessIdentity {
+    public static func baseKind(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let head = trimmed.components(separatedBy: " · ").first ?? trimmed
+        return ProfileSpec.split(head).kind.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func profileName(from kind: String, explicitProfile: String?) -> String {
+        if let explicit = explicitProfile?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        let head = kind.components(separatedBy: " · ").first ?? kind
+        return ProfileSpec.split(head).profile
+    }
+
+    public static func profileName(for agent: AgentInfo) -> String {
+        profileName(from: agent.kind, explicitProfile: agent.profile)
+    }
+
+    public static func assetName(for raw: String) -> String? {
+        switch baseKind(raw) {
+        case "agy": return "logo-agy"
+        case "amp": return "logo-amp"
+        case "claude": return "logo-claude"
+        case "codex": return "logo-codex"
+        case "opencode": return "logo-opencode"
+        case "pi", "pi-fabric": return "logo-pi"
+        default: return nil
+        }
+    }
+
+    public static func isMonochrome(_ raw: String) -> Bool {
+        baseKind(raw) == "opencode"
+    }
+
+    public static func tint(for raw: String) -> Color {
+        switch baseKind(raw) {
+        case "claude": return Color(red: 0.85, green: 0.47, blue: 0.34)
+        case "codex": return Color(red: 0.42, green: 0.45, blue: 0.98)
+        case "agy": return Color(red: 0.26, green: 0.52, blue: 0.96)
+        case "pi": return Color(red: 0.55, green: 0.36, blue: 0.96)
+        case "pi-fabric": return Color(red: 0.24, green: 0.56, blue: 0.73)
+        case "opencode": return Color(red: 0.93, green: 0.62, blue: 0.16)
+        case "amp": return Color(red: 0.95, green: 0.33, blue: 0.24)
+        default: return Color.secondary
+        }
+    }
+
+    public static func fallbackSymbol(for raw: String) -> String {
+        switch baseKind(raw) {
+        case "claude": return "sparkle"
+        case "codex": return "chevron.left.forwardslash.chevron.right"
+        case "agy": return "atom"
+        case "pi": return "p.circle.fill"
+        case "pi-fabric": return "square.grid.2x2.fill"
+        case "opencode": return "curlybraces"
+        case "amp": return "bolt.fill"
+        default: return "terminal.fill"
+        }
+    }
+
+    public static func statusWord(_ status: String) -> String {
+        switch status {
+        case "working": return "Working"
+        case "blocked": return "Needs you"
+        case "done": return "Done"
+        case "idle": return "Idle"
+        default: return status.isEmpty ? "Idle" : status.capitalized
+        }
+    }
+}
+
+/// Real harness PNG badge rendered inside a crisp rounded-8pt adaptive tile (matching macOS & Web).
+public struct HarnessLogoBadge: View {
+    public var kind: String
+    public var size: CGFloat
+    public var showTile: Bool
+    public var monochromeTint: Color?
+    @Environment(\.colorScheme) private var scheme
+
+    public init(
+        kind: String,
+        size: CGFloat = 26,
+        showTile: Bool = true,
+        monochromeTint: Color? = nil
+    ) {
+        self.kind = kind
+        self.size = size
+        self.showTile = showTile
+        self.monochromeTint = monochromeTint
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if let asset = HarnessIdentity.assetName(for: kind), UIImage(named: asset) != nil {
+            if HarnessIdentity.isMonochrome(kind) {
+                Image(asset)
+                    .renderingMode(.template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundStyle(monochromeTint ?? Color.primary)
+            } else {
+                Image(asset)
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            }
+        } else {
+            Image(systemName: HarnessIdentity.fallbackSymbol(for: kind))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .fontWeight(.semibold)
+                .foregroundStyle(monochromeTint ?? HarnessIdentity.tint(for: kind))
+        }
+    }
+
+    public var body: some View {
+        if showTile {
+            let cornerRadius: CGFloat = size >= 24 ? 8 : max(5, size * 0.27)
+            let tileBg = scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.048)
+            let tileBorder = scheme == .dark ? Color.white.opacity(0.13) : Color.black.opacity(0.085)
+            mark
+                .padding(size * 0.16)
+                .frame(width: size, height: size)
+                .background(tileBg, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(tileBorder, lineWidth: 0.5)
+                )
+        } else {
+            mark
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Official Reflex mark loaded from `Assets.xcassets/reflex-logo.imageset`.
+public struct ReflexBrandMark: View {
+    public var size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    public init(size: CGFloat = 26) {
+        self.size = size
+    }
+
+    public var body: some View {
+        let radius = size * 0.24
+        Group {
+            if UIImage(named: "reflex-logo") != nil {
+                Image("reflex-logo")
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(Color(hex: 0x16181F))
+                    Image(systemName: "sparkles")
+                        .font(.system(size: size * 0.48, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(
+                    scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                    lineWidth: 0.5
+                )
+        )
+    }
+}
+
+/// Colored harness profile pill (`tom`, `mono`, `work`) matching macOS Meniscus & Web.
+public struct ProfileBadgePill: View {
+    public var kind: String
+    public var profile: String
+    @Environment(\.colorScheme) private var scheme
+
+    public init(kind: String, profile: String) {
+        self.kind = kind
+        self.profile = profile
+    }
+
+    public var body: some View {
+        let tint = HarnessIdentity.tint(for: kind)
+        HStack(spacing: 3) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 8.5, weight: .semibold))
+            Text(profile)
+                .font(.system(size: 10.5, weight: .semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
+        .background(tint.opacity(scheme == .dark ? 0.18 : 0.13), in: Capsule())
+        .fixedSize()
+    }
+}
+
+/// Teal remote-machine badge (`workbench`) matching macOS `MachineChip`.
+public struct MachineBadgePill: View {
+    public var machine: String
+    @Environment(\.colorScheme) private var scheme
+
+    public init(machine: String) {
+        self.machine = machine
+    }
+
+    public var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 8.5, weight: .semibold))
+            Text(machine)
+                .font(.system(size: 10.5, weight: .semibold))
+        }
+        .foregroundStyle(Tone.remote)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
+        .background(Tone.remote.opacity(scheme == .dark ? 0.18 : 0.13), in: Capsule())
+        .fixedSize()
+    }
+}
+
 // MARK: - Meniscus Calibrated Haptics (Section 2.5)
 
 @MainActor

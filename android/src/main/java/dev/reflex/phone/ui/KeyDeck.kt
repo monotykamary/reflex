@@ -346,7 +346,7 @@ object KeyDeckLayouts {
         KeySpec("p-ctrl", "^", cornerHint = "fn", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.CONTROL),
         KeySpec("p-opt", "⌥", cornerHint = "123", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.OPTION),
         KeySpec("p-cmd", "⌘", weight = 1.1f, kind = KeyKind.MOD, modKey = ModKey.COMMAND),
-        KeySpec("p-space", "U.S.", weight = 3.45f, kind = KeyKind.SPACE, output = " "),
+        KeySpec("p-space", "space", weight = 3.45f, kind = KeyKind.SPACE, output = " "),
         KeySpec("p-ret", "return", weight = 1.8f, kind = KeyKind.RETURN, action = "return", output = "\r"),
     )
 
@@ -379,7 +379,7 @@ object KeyDeckLayouts {
             KeySpec("s-ctrl", "^", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.CONTROL),
             KeySpec("s-opt", "⌥", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.OPTION),
             KeySpec("s-cmd", "⌘", weight = 1.1f, kind = KeyKind.MOD, modKey = ModKey.COMMAND),
-            KeySpec("s-space", "U.S.", weight = 3.2f, kind = KeyKind.SPACE, output = " "),
+            KeySpec("s-space", "space", weight = 3.2f, kind = KeyKind.SPACE, output = " "),
             KeySpec("s-ret", "return", weight = 1.8f, kind = KeyKind.RETURN, action = "return", output = "\r"),
         ),
     )
@@ -486,10 +486,7 @@ data class DictationState(
     val active: Boolean = false,
     val transcript: String = "",
     val language: String = "English",
-    val history: List<String> = listOf(
-        "Change the background in the home screen.",
-        "Run gradle testDebugUnitTest and verify clamshell mode.",
-    ),
+    val history: List<String> = emptyList(),
 )
 
 enum class KeyDeckMode { TERMINAL, DESKTOP }
@@ -502,7 +499,7 @@ fun ReflexKeyDeck(
     customShortcuts: List<ShortcutSpec>,
     dictation: DictationState,
     micPassthroughLive: Boolean,
-    showCornerFlicks: Boolean = mode == KeyDeckMode.TERMINAL,
+    showCornerFlicks: Boolean = false,
     hardwareUppercaseClamshell: Boolean = true,
     onEmitOutput: (label: String, encoded: String, isDesktopAction: Boolean) -> Unit,
     onShortcutTap: (ShortcutSpec) -> Unit,
@@ -633,9 +630,9 @@ fun ReflexKeyDeck(
                     dictationActive = dictation.active,
                     micPassthroughLive = micPassthroughLive,
                     symbolLayer = symbolLayer,
-                    onOverflow = { showOverflowMenu = true },
+                    onToggleSymbols = { symbolLayer = !symbolLayer },
+                    onOpenShortcutBuilder = { showShortcutBuilder = true },
                     onShortcutTap = onShortcutTap,
-                    onToggleDrawer = { showShortcutDrawer = !showShortcutDrawer },
                     onMicTap = {
                         if (micPassthroughLive) onToggleMacMic() else onStartDictation()
                     },
@@ -1266,9 +1263,9 @@ private fun PortraitAccessoryStrip(
     dictationActive: Boolean,
     micPassthroughLive: Boolean,
     symbolLayer: Boolean,
-    onOverflow: () -> Unit,
+    onToggleSymbols: () -> Unit,
+    onOpenShortcutBuilder: () -> Unit,
     onShortcutTap: (ShortcutSpec) -> Unit,
-    onToggleDrawer: () -> Unit,
     onMicTap: () -> Unit,
     onMicLongPress: () -> Unit,
     onCancelDictation: () -> Unit,
@@ -1277,86 +1274,93 @@ private fun PortraitAccessoryStrip(
 ) {
     val p = LocalMeniscus.current
     val reduce = LocalReduceMotion.current
+    val allShortcuts = remember(focusedApp.shortcuts, customShortcuts) {
+        focusedApp.shortcuts + customShortcuts
+    }
+    val chipBg = if (p.isDark) Color(0xFF1F222C) else Color(0xFFE7E9F0)
+    val chipRim = if (p.isDark) Color.White.copy(alpha = 0.14f) else Color(0x22101016)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .padding(horizontal = 2.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // ••• Overflow flat ghost button
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable { onOverflow() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = p.ink.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
-        }
-
-        // Frontmost Mac App Context Capsule (flatter airy frosted pill)
-        val shownShortcuts = if (dictationActive) focusedApp.shortcuts.take(1) else focusedApp.shortcuts.take(3)
+        // Left: clean scrollable rounded shortcut chips (matching Nimvo KeyDeck spec)
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(34.dp)
-                .nimvoFlatCapsule(RoundedCornerShape(999.dp))
-                .padding(horizontal = 6.dp),
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            // App badge squircle
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(focusedApp.badgeColor)
-                    .clickable { onToggleDrawer() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = focusedApp.badgeGlyph,
-                    color = Color.White,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                shownShortcuts.forEach { sc ->
+            allShortcuts.forEach { sc ->
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(chipBg)
+                        .border(0.75.dp, chipRim, RoundedCornerShape(10.dp))
+                        .clickable { onShortcutTap(sc) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         text = sc.label,
-                        color = p.ink.copy(alpha = 0.94f),
+                        color = p.ink.copy(alpha = 0.92f),
                         fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onShortcutTap(sc) }
-                            .padding(horizontal = 5.dp, vertical = 4.dp),
                     )
                 }
             }
-
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "All shortcuts",
-                tint = p.inkMuted,
+            // Quick 123/ABC symbol layer toggle chip
+            Box(
                 modifier = Modifier
-                    .size(16.dp)
-                    .clickable { onToggleDrawer() },
-            )
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (symbolLayer) p.toneWorking.copy(alpha = 0.22f) else chipBg)
+                    .border(
+                        0.75.dp,
+                        if (symbolLayer) p.toneWorking.copy(alpha = 0.55f) else chipRim,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .clickable { onToggleSymbols() }
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (symbolLayer) "ABC" else "F1–12",
+                    color = if (symbolLayer) p.toneWorking else p.inkMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            // Add custom shortcut chip
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(chipBg)
+                    .border(0.75.dp, chipRim, RoundedCornerShape(10.dp))
+                    .clickable { onOpenShortcutBuilder() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+",
+                    color = p.inkMuted,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
 
-        // Right cluster: morphs between [🎙️] and Dictation Action Capsule [ × | ↵ | (✓) ]
+        // Right cluster: crisp circular white Mic orb (or active Dictation controls) + subtle collapse
         AnimatedContent(
             targetState = dictationActive,
             transitionSpec = {
@@ -1367,13 +1371,12 @@ private fun PortraitAccessoryStrip(
             if (active) {
                 Row(
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(36.dp)
                         .nimvoFlatCapsule(RoundedCornerShape(999.dp))
-                        .padding(horizontal = 3.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // × Cancel
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -1383,7 +1386,6 @@ private fun PortraitAccessoryStrip(
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel dictation", tint = p.inkMuted, modifier = Modifier.size(16.dp))
                     }
-                    // ↵ Commit + Return
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -1391,9 +1393,8 @@ private fun PortraitAccessoryStrip(
                             .clickable { onCommitDictation(true) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Commit and return", tint = p.ink, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Send and return", tint = p.ink, modifier = Modifier.size(16.dp))
                     }
-                    // Solid White ✓ Primary CTA (28dp)
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -1402,16 +1403,19 @@ private fun PortraitAccessoryStrip(
                             .clickable { onCommitDictation(false) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = "Commit dictation", tint = p.commitPrimaryInk, modifier = Modifier.size(16.5.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = "Insert text", tint = p.commitPrimaryInk, modifier = Modifier.size(16.5.dp))
                     }
                 }
             } else {
-                // Mic button (orange #FF8A2B when streaming live Mac mic!)
+                // Single crisp circular white Mic button (dark icon in dark mode; orange live badge when Mac mic on)
+                val micFill = if (micPassthroughLive) p.toneMicLive else p.commitPrimaryBg
+                val micTint = if (micPassthroughLive) Color.White else p.commitPrimaryInk
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
+                        .shadow(4.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f))
                         .clip(CircleShape)
-                        .then(if (micPassthroughLive) Modifier.background(p.toneMicLive) else Modifier.nimvoFlatCapsule(CircleShape))
+                        .background(micFill)
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown()
@@ -1424,26 +1428,26 @@ private fun PortraitAccessoryStrip(
                     Icon(
                         imageVector = Icons.Rounded.Mic,
                         contentDescription = "Dictate or Mac Mic",
-                        tint = if (micPassthroughLive) Color.White else p.ink,
-                        modifier = Modifier.size(17.dp),
+                        tint = micTint,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
         }
 
-        // Trackpad / Hide toggle flat circle
+        // Subtle keyboard dismiss button
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .nimvoFlatCapsule(CircleShape)
+                .size(30.dp)
+                .clip(CircleShape)
                 .clickable { onToggleTrackpad() },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.TouchApp,
-                contentDescription = "Trackpad",
-                tint = p.ink,
-                modifier = Modifier.size(16.5.dp),
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Hide keyboard",
+                tint = p.inkMuted,
+                modifier = Modifier.size(19.dp),
             )
         }
     }

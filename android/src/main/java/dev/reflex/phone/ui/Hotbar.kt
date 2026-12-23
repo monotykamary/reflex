@@ -62,6 +62,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -99,6 +100,30 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@Immutable
+data class HotbarDesktopState(
+    val focusedAppId: String = "ai.reflex.terminal",
+    val activeDisplayPreset: VirtualDisplayPreset = VirtualDisplayPreset.BALANCED,
+    val virtualDisplaySolo: Boolean = false,
+    val audioEnabled: Boolean = true,
+    val sleeping: Boolean = false,
+    val cameraPassthrough: Boolean = false,
+    val micPassthroughLive: Boolean = false,
+)
+
+@Immutable
+data class HotbarLinkStats(
+    val encryptedLan: Boolean = true,
+    val routeLabel: String = "Tailscale",
+    val fps: Int = 60,
+    val mbps: Int = 12,
+    val decodeMs: Int = 4,
+    val rttMs: Int = 8,
+    val batteryPct: Int = 100,
+    val charging: Boolean = false,
+    val linkQualityDots: Int = 5,
+)
+
 // ---------------------------------------------------------------------------
 // 1. Floating 3-Capsule Liquid Glass Bottom Hotbar (§4.1)
 // ---------------------------------------------------------------------------
@@ -107,7 +132,7 @@ import kotlin.math.sin
 fun FloatingThreeCapsuleHotbar(
     collapsed: Boolean,
     onToggleCollapsed: () -> Unit,
-    desktop: RemoteDesktopState,
+    desktop: HotbarDesktopState,
     pointerMode: PointerMode,
     keyboardVisible: Boolean,
     blockedAgentCount: Int,
@@ -591,7 +616,7 @@ fun FloatingZoomScrubber(
 
 @Composable
 fun TopRightStatusHud(
-    stats: VoxlStats,
+    stats: HotbarLinkStats,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalMeniscus.current

@@ -110,7 +110,7 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var feed: FeedSnapshotResponse = .empty
     @Published public var stopped: [StoppedInfo] = []
     @Published public var desktops: [DesktopInfo] = []
-    @Published public var profiles: [DemoProfileCard] = DemoFixtures.profiles
+    @Published public var profiles: [DemoProfileCard] = []
 
     @Published public var selectedAgentPane: String? = nil
     @Published public var activeDesktop: DesktopInfo? = nil
@@ -149,19 +149,40 @@ public final class ReflexMobileStore: ObservableObject {
         self.rustCoreReport = ReflexCoreBridge.bootstrap()
         let savedURL = UserDefaults.standard.string(forKey: "reflex.serverURL") ?? ""
         let savedToken = DeviceKeychain.load(account: "daemon-token") ?? ""
+        let savedName = UserDefaults.standard.string(forKey: "reflex.serverName") ?? ""
         self.serverURLString = savedURL
         self.serverToken = savedToken
-        self.isDemoMode = demoMode || savedURL.isEmpty
+        if !savedName.isEmpty {
+            self.serverName = savedName
+        } else if let host = URL(string: savedURL)?.host, !host.isEmpty {
+            self.serverName = host
+        }
+        self.isDemoMode = demoMode
 
         if isDemoMode {
             loadDemoFixtures()
-        } else {
+        } else if !savedURL.isEmpty {
             connectConfiguredServer()
+        } else {
+            transportBackend = .swiftDirect
         }
+    }
+
+    /// True whenever a real user has not yet paired a Mac (never silently falls back to demo fixtures).
+    public var needsPairing: Bool {
+        !isDemoMode && serverURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var livePrompts: [ItemInfo] {
         state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
+    }
+
+    public var passiveUpdates: [ItemInfo] {
+        state.inbox.filter { !$0.isLivePrompt }.sorted { $0.at > $1.at }
+    }
+
+    public var workingCount: Int {
+        state.railAgents.filter { $0.status == "working" }.count
     }
 
     public var blockedCount: Int {
@@ -190,11 +211,37 @@ public final class ReflexMobileStore: ObservableObject {
     public func configureServer(url: URL, token: String, name: String? = nil) {
         serverURLString = url.absoluteString
         serverToken = token
-        if let name, !name.isEmpty { serverName = name }
+        if let name, !name.isEmpty {
+            serverName = name
+        } else if let host = url.host, !host.isEmpty {
+            serverName = host
+        }
         UserDefaults.standard.set(serverURLString, forKey: "reflex.serverURL")
+        UserDefaults.standard.set(serverName, forKey: "reflex.serverName")
         DeviceKeychain.save(token, account: "daemon-token")
         isDemoMode = false
         connectConfiguredServer()
+    }
+
+    public func unpair() {
+        stopSync()
+        isDemoMode = false
+        connected = false
+        serverURLString = ""
+        serverToken = ""
+        serverName = "Mac Studio"
+        state = .empty
+        feed = .empty
+        stopped = []
+        desktops = []
+        profiles = []
+        selectedAgentPane = nil
+        activeDesktop = nil
+        activeDesktopURL = nil
+        peekItem = nil
+        UserDefaults.standard.removeObject(forKey: "reflex.serverURL")
+        UserDefaults.standard.removeObject(forKey: "reflex.serverName")
+        DeviceKeychain.delete(account: "daemon-token")
     }
 
     public func pair(baseURL: URL, code: String) async -> Result<String, Error> {
@@ -214,9 +261,19 @@ public final class ReflexMobileStore: ObservableObject {
     public func connectConfiguredServer() {
         stopSync()
         guard let url = URL(string: serverURLString), !serverURLString.isEmpty else {
-            loadDemoFixtures()
+            isDemoMode = false
+            connected = false
+            transport = nil
+            state = .empty
+            feed = .empty
+            stopped = []
+            desktops = []
+            profiles = []
+            selectedAgentPane = nil
+            peekItem = nil
             return
         }
+        isDemoMode = false
         let cfg = ReflexCoreConfig(baseURL: url, token: serverToken, machineName: serverName, tailscaleHost: url.host)
         let t = ReflexCoreBridge.makeTransport(config: cfg)
         transport = t
@@ -284,6 +341,55 @@ public final class ReflexMobileStore: ObservableObject {
         if let st = try? await transport.fetchStopped() {
             stopped = st
         }
+        await loadLiveProfiles()
+    }
+
+    private func makeDirectAPIClient() -> ReflexAPIClient? {
+        guard !isDemoMode, let url = URL(string: serverURLString), !serverURLString.isEmpty else { return nil }
+        return ReflexAPIClient(base: url, token: serverToken)
+    }
+
+    public func loadLiveProfiles() async {
+        guard let client = makeDirectAPIClient() else { return }
+        let req = client.request("/api/profiles", timeout: 8)
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["ok"] as? Bool) == true,
+              let rawList = json["profiles"] as? [[String: Any]] else {
+            return
+        }
+        let mapped: [DemoProfileCard] = rawList.compactMap { item in
+            let kind = (item["kind"] as? String) ?? (item["harness"] as? String) ?? ""
+            let name = (item["profile"] as? String) ?? (item["name"] as? String)
+            let spec = (item["spec"] as? String) ?? ProfileSpec.spec(kind, name)
+            let baseKind = HarnessIdentity.baseKind(kind.isEmpty ? spec : kind)
+            guard !spec.isEmpty else { return nil }
+            let usage = item["usage"] as? [String: Any]
+            let plan = (item["plan"] as? String) ?? (usage?["plan"] as? String) ?? "Signed in"
+            let windowLabel = (item["window"] as? String) ?? (usage?["window"] as? String) ?? "Usage"
+            let percent = (item["percentUsed"] as? Int)
+                ?? (usage?["percentUsed"] as? Int)
+                ?? (usage?["percent"] as? Int)
+                ?? 0
+            let resets = (item["resetsIn"] as? String)
+                ?? (usage?["resetsIn"] as? String)
+                ?? (usage?["summary"] as? String)
+                ?? "Active"
+            let machines = (item["machines"] as? [String]) ?? [serverName]
+            let isDefault = (item["default"] as? Bool) ?? (item["isDefault"] as? Bool) ?? false
+            return DemoProfileCard(
+                id: spec,
+                spec: spec,
+                harness: baseKind.isEmpty ? "claude" : baseKind,
+                plan: plan,
+                windowLabel: windowLabel,
+                percentUsed: max(0, min(100, percent)),
+                resetsIn: resets,
+                syncedMachines: machines,
+                isDefault: isDefault
+            )
+        }
+        profiles = mapped
     }
 
     private func applyLiveState(_ next: StateInfo) async {
@@ -326,6 +432,110 @@ public final class ReflexMobileStore: ObservableObject {
         Task {
             _ = await transport?.dismiss(item: id)
             await refreshAll()
+        }
+    }
+
+    public func dismissAllUpdates() {
+        let ids = passiveUpdates.map(\.id)
+        guard !ids.isEmpty else { return }
+        MeniscusHaptics.shared.keyTap()
+        state.inbox.removeAll { !$0.isLivePrompt }
+        if isDemoMode { return }
+        Task {
+            for id in ids {
+                _ = await transport?.dismiss(item: id)
+            }
+            await refreshAll()
+        }
+    }
+
+    public func closeAgent(pane: String) {
+        MeniscusHaptics.shared.modifierToggle()
+        state.agents.removeAll { $0.pane == pane }
+        state.inbox.removeAll { $0.pane == pane }
+        if selectedAgentPane == pane {
+            selectedAgentPane = state.railAgents.first?.pane
+        }
+        if isDemoMode {
+            statusMessage = "Closed session"
+            return
+        }
+        Task {
+            _ = await transport?.closePane(pane)
+            await refreshAll()
+        }
+    }
+
+    public func focusAgentOnMac(pane: String) {
+        MeniscusHaptics.shared.keyTap()
+        if isDemoMode {
+            statusMessage = "Focused on \(serverName)"
+            return
+        }
+        guard let client = makeDirectAPIClient() else { return }
+        Task {
+            await client.focus(pane)
+        }
+    }
+
+    public func fetchTerminalSnapshotText(pane: String) async -> String {
+        if isDemoMode {
+            return DemoFixtures.demoTerminalTranscript
+        }
+        guard let client = makeDirectAPIClient() else { return "" }
+        return await client.pane(pane, lines: 200)
+    }
+
+    public func fetchFolders(query: String, machine: String? = nil) async -> [FolderInfo] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if isDemoMode {
+            return DemoFixtures.folders.filter { folder in
+                let m = Place.machine(folder.path)
+                if let machine, !machine.isEmpty {
+                    if machine == "." && !m.isEmpty { return false }
+                    if machine != "." && m != machine { return false }
+                }
+                if q.isEmpty { return true }
+                return "\(folder.name) \(folder.short) \(folder.path)".lowercased().contains(q)
+            }
+        }
+        guard let client = makeDirectAPIClient() else { return [] }
+        return await client.folders(query, machine: machine)
+    }
+
+    public func spawnSession(cwd: String, harnessSpec: String, prompt: String) async -> Bool {
+        MeniscusHaptics.shared.dictationCommit()
+        let (kind, profile) = ProfileSpec.split(harnessSpec)
+        let folderName = (Place.path(cwd) as NSString).lastPathComponent
+        let machine = Place.machine(cwd)
+        if isDemoMode {
+            let pane = (machine.isEmpty ? "core:" : "\(machine)/") + "pane-new-\(Int.random(in: 100...999))"
+            let created = AgentInfo(
+                pane: pane,
+                name: "\(kind)-\(folderName)",
+                kind: kind,
+                status: "working",
+                cwd: Place.path(cwd),
+                title: prompt.isEmpty ? "\(harnessSpec) · \(folderName)" : prompt,
+                seq: 1,
+                session: "sess-\(UUID().uuidString.prefix(8))",
+                parent: nil,
+                profile: profile.isEmpty ? nil : profile,
+                blockKind: nil
+            )
+            state.agents.insert(created, at: 0)
+            selectedAgentPane = created.pane
+            statusMessage = "Started \(harnessSpec) in \(folderName)"
+            return true
+        }
+        guard let transport else { return false }
+        do {
+            _ = try await transport.spawn(cwd: cwd, kind: harnessSpec, text: prompt)
+            await refreshAll()
+            return true
+        } catch {
+            statusMessage = "Could not start session: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -434,5 +644,19 @@ public final class ReflexMobileStore: ObservableObject {
         )
         state.agents.insert(resumed, at: 0)
         selectedAgentPane = resumed.pane
+        if isDemoMode { return }
+        guard let client = makeDirectAPIClient() else { return }
+        Task {
+            _ = try? await client.resume(
+                cwd: Place.on(info.machine, info.cwd),
+                kind: info.kind,
+                profile: info.profile,
+                session: info.session,
+                mode: "resume",
+                text: "",
+                label: info.title_
+            )
+            await refreshAll()
+        }
     }
 }

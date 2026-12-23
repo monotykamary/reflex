@@ -276,7 +276,7 @@ public enum KeyDeckLayouts {
             KeyCapSpec(id: "p-ctrl", role: .modifier(.control, compactLabel: "^"), weight: 1.0, isModifierStyle: true, flicks: [.ne: "fn"]),
             KeyCapSpec(id: "p-opt", role: .modifier(.option, compactLabel: "⌥"), weight: 1.0, isModifierStyle: true, flicks: [.ne: "#+="]),
             KeyCapSpec(id: "p-cmd", role: .modifier(.command, compactLabel: "⌘"), weight: 1.1, isModifierStyle: true),
-            KeyCapSpec(id: "p-space", role: .space(label: "U.S."), weight: 3.45),
+            KeyCapSpec(id: "p-space", role: .space(label: "space"), weight: 3.45),
             KeyCapSpec(id: "p-ret", role: .special(key: "Enter", code: "Enter", label: "return"), weight: 1.80, isModifierStyle: true, flicks: [.se: "⌄"]),
         ]),
     ]
@@ -330,7 +330,7 @@ public enum KeyDeckLayouts {
             KeyCapSpec(id: "s-ctrl", role: .modifier(.control, compactLabel: "^"), weight: 1.0, isModifierStyle: true),
             KeyCapSpec(id: "s-opt", role: .modifier(.option, compactLabel: "⌥"), weight: 1.0, isModifierStyle: true),
             KeyCapSpec(id: "s-cmd", role: .modifier(.command, compactLabel: "⌘"), weight: 1.05, isModifierStyle: true),
-            KeyCapSpec(id: "s-space", role: .space(label: "U.S."), weight: 3.2),
+            KeyCapSpec(id: "s-space", role: .space(label: "space"), weight: 3.2),
             KeyCapSpec(id: "s-ret", role: .special(key: "Enter", code: "Enter", label: "return"), weight: 1.8, isModifierStyle: true),
         ]),
     ]
@@ -597,14 +597,14 @@ public struct FrontmostAppContext: Equatable, Identifiable, Sendable {
 
     public static let claudeTerminal = FrontmostAppContext(
         id: "reflex.claude",
-        name: "Claude Code",
-        badgeText: "✳",
-        symbol: "sparkles",
-        accentHex: 0xD97757,
+        name: "Terminal",
+        badgeText: ">_",
+        symbol: "terminal.fill",
+        accentHex: 0x3B82F6,
         shortcuts: [
+            CustomShortcut(id: "cl-git", label: "git status", steps: [], terminalText: "git status\r"),
             CustomShortcut(id: "cl-clear", label: "/clear", steps: [], terminalText: "/clear\r"),
             CustomShortcut(id: "cl-stab", label: "⇧Tab", steps: [ShortcutStep(modifiers: [.shift], key: "Tab", code: "Tab", displayKey: "Tab")]),
-            CustomShortcut(id: "cl-esc", label: "Esc", steps: [ShortcutStep(modifiers: [], key: "Escape", code: "Escape", displayKey: "Esc")]),
             CustomShortcut(id: "cl-compact", label: "/compact", steps: [], terminalText: "/compact\r"),
             CustomShortcut(id: "cl-ctrlc", label: "^C", steps: [ShortcutStep(modifiers: [.control], key: "c", code: "KeyC", displayKey: "C")]),
         ]

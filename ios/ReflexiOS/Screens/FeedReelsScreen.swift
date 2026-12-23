@@ -1012,14 +1012,26 @@ private struct MobileFeedReelCard: View {
         }
     }
 
+    private var resolvedAuthorHarness: String {
+        if HarnessIdentity.assetName(for: post.authorKind) != nil {
+            return post.authorKind
+        }
+        return post.authorName
+    }
+
     // MARK: - Author + Expandable 2-Line Caption
 
     @ViewBuilder
     private func authorAndCaptionBlock(displayTitle: String, bodyText: String) -> some View {
         let block = VStack(alignment: .leading, spacing: 5) {
-            // Author row: AgentBead + monospace author + kind pill + ago
+            // Author row: HarnessLogoBadge + AgentBead + monospace author + kind pill + ago
             HStack(spacing: 6) {
-                AgentBead(status: authorBeadStatus, size: 8)
+                HarnessLogoBadge(
+                    kind: resolvedAuthorHarness,
+                    size: 22,
+                    monochromeTint: isCinema ? Color.white : nil
+                )
+                AgentBead(status: authorBeadStatus, size: 7.5)
                 Text("\(post.authorName) · \(post.project)")
                     .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(isCinema ? Color.white : Color.primary)
@@ -1667,19 +1679,30 @@ private struct MobileInstagramCommentsSheet: View {
     private func commentRow(_ reply: FeedReplyInfo) -> some View {
         let isUser = reply.author == "user"
         let isPostAuthor = !isUser && !post.authorPane.isEmpty && reply.author == post.authorPane
+        let replyHarnessKind: String? = {
+            guard !isUser else { return nil }
+            if HarnessIdentity.assetName(for: reply.authorLabel) != nil { return reply.authorLabel }
+            if isPostAuthor && HarnessIdentity.assetName(for: post.authorKind) != nil { return post.authorKind }
+            if isPostAuthor && HarnessIdentity.assetName(for: post.authorName) != nil { return post.authorName }
+            return nil
+        }()
 
         return HStack(alignment: .top, spacing: 11) {
-            ZStack {
-                Circle()
-                    .fill(isUser ? Tone.working.opacity(0.18) : Color.primary.opacity(0.08))
-                Text(isUser ? "Y" : String(reply.authorLabel.prefix(1)).uppercased())
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(isUser ? Tone.working : Color.primary)
+            if let replyHarnessKind {
+                HarnessLogoBadge(kind: replyHarnessKind, size: 32)
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(isUser ? Tone.working.opacity(0.18) : Color.primary.opacity(0.08))
+                    Text(isUser ? "Y" : String(reply.authorLabel.prefix(1)).uppercased())
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(isUser ? Tone.working : Color.primary)
+                }
+                .frame(width: 32, height: 32)
+                .overlay(
+                    Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
+                )
             }
-            .frame(width: 32, height: 32)
-            .overlay(
-                Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7)
-            )
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

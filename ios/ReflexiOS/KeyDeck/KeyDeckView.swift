@@ -307,8 +307,8 @@ public struct KeyDeckView: View {
                 .meniscusGlassCapsule()
                 .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else {
-                // Mic button (tap = Dictation, long-press = Context Menu incl. Orange Mac Mic)
-                micControlButton(size: 36, clamshellStyle: false)
+                // Crisp high-contrast circular Mic button (matches KeyDeck aesthetic: white circle + dark mic)
+                micControlButton(size: 36, clamshellStyle: true)
             }
 
             // Trackpad / Dismiss toggle
@@ -335,41 +335,45 @@ public struct KeyDeckView: View {
         let app = mode == .terminal ? FrontmostAppContext.claudeTerminal : state.frontmostApp
         let shown = Array(app.shortcuts.prefix(maxVisibleShortcuts))
         return HStack(spacing: 4) {
-            // Frontmost Mac App squircle badge
-            ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color(hex: app.accentHex).opacity(0.24))
-                Text(app.badgeText)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color(hex: app.accentHex))
-            }
-            .frame(width: 22, height: 22)
-
-            ForEach(shown) { sc in
-                Button {
-                    state.runShortcut(sc, mode: mode, handler: onOutput)
-                } label: {
-                    Text(sc.displayLabel)
-                        .font(Type.shortcutChip)
-                        .foregroundStyle(Color.primary.opacity(0.92))
-                        .padding(.horizontal, 5)
-                        .frame(height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable())
-                .contextMenu {
-                    Button {
-                        state.showShortcutBuilder = true
-                    } label: {
-                        Label("New Shortcut…", systemImage: "plus")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(shown) { sc in
+                        Button {
+                            state.runShortcut(sc, mode: mode, handler: onOutput)
+                        } label: {
+                            Text(sc.displayLabel)
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(Color.primary.opacity(0.88))
+                                .padding(.horizontal, 10)
+                                .frame(height: 30)
+                                .background(
+                                    MeniscusPalette.keyFill(scheme),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(MeniscusPalette.keyRim(scheme), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(Pressable())
+                        .contextMenu {
+                            Button {
+                                state.showShortcutBuilder = true
+                            } label: {
+                                Label("New Shortcut…", systemImage: "plus")
+                            }
+                            Button {
+                                state.showShortcutDrawer = true
+                            } label: {
+                                Label("All App Shortcuts", systemImage: "list.bullet")
+                            }
+                        }
                     }
-                    Button {
-                        state.showShortcutDrawer = true
-                    } label: {
-                        Label("All App Shortcuts", systemImage: "list.bullet")
-                    }
                 }
             }
+            .frame(height: 32)
 
             Button {
                 MeniscusHaptics.shared.keyTap()
@@ -378,15 +382,11 @@ public struct KeyDeckView: View {
                 Image(systemName: state.showShortcutDrawer ? "chevron.up" : "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.secondary)
-                    .frame(width: 22, height: 26)
+                    .frame(width: 24, height: 30)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Expand app shortcuts")
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 4)
-        .frame(height: 36)
-        .meniscusGlassCapsule()
     }
 
     // MARK: - Clamshell 44pt Top Accessory Strip (Section 3.5 State 3)

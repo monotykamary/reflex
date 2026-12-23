@@ -214,7 +214,7 @@ val LocalReduceMotion = compositionLocalOf { false }
 
 @Composable
 fun MeniscusTheme(
-    mode: MeniscusThemeMode = MeniscusThemeMode.DARK,
+    mode: MeniscusThemeMode = MeniscusThemeMode.SYSTEM,
     reduceMotionOverride: Boolean? = null,
     content: @Composable () -> Unit,
 ) {

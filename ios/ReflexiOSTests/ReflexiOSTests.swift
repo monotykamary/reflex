@@ -1,4 +1,5 @@
 import ReflexShared
+import UIKit
 import XCTest
 @testable import Reflex
 
@@ -278,5 +279,101 @@ final class ReflexiOSTests: XCTestCase {
         let feedCycle = runtime.evaluateFeedUnreadCycle(postId: "ios-unit-feed-1")
         XCTAssertEqual(feedCycle.before, 1)
         XCTAssertEqual(feedCycle.after, 0)
+    }
+
+    // MARK: - Zero Silent Demo Mode & Real Pairing Onboarding
+
+    @MainActor
+    func testUnpairedStoreDoesNotSilentlyEnterDemoMode() {
+        let prevURL = UserDefaults.standard.string(forKey: "reflex.serverURL")
+        let prevName = UserDefaults.standard.string(forKey: "reflex.serverName")
+        defer {
+            if let prevURL {
+                UserDefaults.standard.set(prevURL, forKey: "reflex.serverURL")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "reflex.serverURL")
+            }
+            if let prevName {
+                UserDefaults.standard.set(prevName, forKey: "reflex.serverName")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "reflex.serverName")
+            }
+        }
+
+        UserDefaults.standard.removeObject(forKey: "reflex.serverURL")
+        UserDefaults.standard.removeObject(forKey: "reflex.serverName")
+
+        let realStore = ReflexMobileStore(demoMode: false)
+        XCTAssertFalse(realStore.isDemoMode, "Unpaired users must never be dumped into silent fake demo mode")
+        XCTAssertTrue(realStore.needsPairing, "Unpaired users must see Pair your Mac onboarding")
+        XCTAssertTrue(realStore.state.agents.isEmpty)
+        XCTAssertTrue(realStore.profiles.isEmpty)
+        XCTAssertFalse(realStore.connected)
+
+        // Calling connectConfiguredServer with no URL must stay unpaired, not load demo fixtures
+        realStore.connectConfiguredServer()
+        XCTAssertFalse(realStore.isDemoMode)
+        XCTAssertTrue(realStore.needsPairing)
+
+        // Explicit --demo mode still loads rich fixtures cleanly
+        let demoStore = ReflexMobileStore(demoMode: true)
+        XCTAssertTrue(demoStore.isDemoMode)
+        XCTAssertFalse(demoStore.needsPairing)
+        XCTAssertFalse(demoStore.state.agents.isEmpty)
+        XCTAssertTrue(demoStore.state.agents.contains(where: { $0.parent != nil }), "Demo fixtures should exercise parent/child tree")
+        XCTAssertTrue(demoStore.state.agents.contains(where: { $0.remote }), "Demo fixtures should exercise remote machine badges")
+    }
+
+    // MARK: - Harness Identity, Assets & Parent/Child Agent Tree Builder
+
+    func testHarnessIdentityLogosAndAssets() {
+        XCTAssertEqual(HarnessIdentity.assetName(for: "agy"), "logo-agy")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "amp"), "logo-amp")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "claude[tom]"), "logo-claude")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "codex[work] · reflex"), "logo-codex")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "opencode"), "logo-opencode")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "pi"), "logo-pi")
+        XCTAssertEqual(HarnessIdentity.assetName(for: "pi-fabric"), "logo-pi")
+        XCTAssertTrue(HarnessIdentity.isMonochrome("opencode"))
+        XCTAssertFalse(HarnessIdentity.isMonochrome("claude"))
+
+        // Verify bundled Asset Catalog PNGs load in the Reflex app test host
+        for asset in ["logo-agy", "logo-amp", "logo-claude", "logo-codex", "logo-opencode", "logo-pi", "reflex-logo"] {
+            XCTAssertNotNil(UIImage(named: asset), "Expected bundled image asset '\(asset)' in Assets.xcassets")
+        }
+    }
+
+    func testAgentTreeBuilderHierarchyAndSorting() {
+        let nodes = AgentTreeBuilder.build(from: DemoFixtures.agents)
+        XCTAssertEqual(nodes.count, DemoFixtures.agents.count)
+        // Blocked agent sorts first
+        XCTAssertEqual(nodes.first?.agent.status, "blocked")
+
+        // Child agents appear immediately under their parent with depth 1
+        let parentIdx = nodes.firstIndex(where: { $0.agent.pane == "core:pane-ios-duo" })
+        let child1Idx = nodes.firstIndex(where: { $0.agent.pane == "core:pane-ios-keydeck" })
+        let child2Idx = nodes.firstIndex(where: { $0.agent.pane == "core:pane-ios-feed" })
+        XCTAssertNotNil(parentIdx)
+        XCTAssertNotNil(child1Idx)
+        XCTAssertNotNil(child2Idx)
+        if let p = parentIdx, let c1 = child1Idx, let c2 = child2Idx {
+            XCTAssertEqual(nodes[p].depth, 0)
+            XCTAssertEqual(nodes[c1].depth, 1)
+            XCTAssertEqual(nodes[c2].depth, 1)
+            XCTAssertTrue(c1 > p && c2 > p)
+        }
+    }
+
+    func testPairingQRQueryAndKeyDeckSpacebarAudit() {
+        let queryParsed = ReflexCoreBridge.parsePairingQR("https://mini.example.ts.net/?p=0123456789abcdef0123456789abcdef")
+        XCTAssertEqual(queryParsed?.baseURL.absoluteString, "https://mini.example.ts.net")
+        XCTAssertEqual(queryParsed?.code, "0123456789abcdef0123456789abcdef")
+
+        // Spacebar must cleanly say "space" (never "U.S."), and no ugly "✳" badge in claudeTerminal
+        let portraitSpace = KeyDeckLayouts.compactPortraitPrimary.last?.keys.first(where: { $0.id == "p-space" })
+        XCTAssertEqual(portraitSpace?.role, .space(label: "space"))
+        let symSpace = KeyDeckLayouts.compactPortraitSymbols.last?.keys.first(where: { $0.id == "s-space" })
+        XCTAssertEqual(symSpace?.role, .space(label: "space"))
+        XCTAssertFalse(FrontmostAppContext.claudeTerminal.badgeText.contains("✳"))
     }
 }

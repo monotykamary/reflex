@@ -10,22 +10,21 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import com.google.zxing.RGBLuminanceSource
 import dev.reflex.phone.ui.DefaultReflexCoreBridge
-import dev.reflex.phone.ui.DemoLaunchConfig
 import dev.reflex.phone.ui.FeedItemModel
 import dev.reflex.phone.ui.NativeHostActions
-import dev.reflex.phone.ui.ReflexPosture
-import dev.reflex.phone.ui.ReflexTab
 import dev.reflex.phone.ui.ReflexWorkspaceApp
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -60,10 +59,11 @@ class MainActivity : ComponentActivity() {
     private var control = false
     private var sharingHost: String? = null
     private var audio = false
+    private var pendingVoiceCallback: ((String) -> Unit)? = null
 
     // Reactive Compose state mirrored from native Android services
     private var useLegacyWebView by mutableStateOf(false)
-    private var launchConfig by mutableStateOf(DemoLaunchConfig())
+    private var openFeedSignal by mutableIntStateOf(0)
     private var isSharingState by mutableStateOf(false)
     private var shareCodeState by mutableStateOf<String?>(null)
     private var shareJoinedState by mutableStateOf(false)
@@ -109,8 +109,7 @@ class MainActivity : ComponentActivity() {
         useLegacyWebView = prefs.getBoolean("legacy_webview", false)
         pairedOriginState = origin
         alertsEnabledState = prefs.getBoolean("alerts", false)
-        launchConfig = parseLaunchConfig(intent)
-        if (launchConfig.demoMode) useLegacyWebView = false
+        if (intent?.action == AlertService.OPEN_FEED) openFeedSignal++
 
         root = FrameLayout(this)
         edge(root)
@@ -135,6 +134,7 @@ class MainActivity : ComponentActivity() {
                         shareJoined = shareJoinedState,
                         alertsEnabled = alertsEnabledState,
                         accessibilityReady = accessibilityReadyState,
+                        openFeedSignal = openFeedSignal,
                         onScanPairQr = { startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java), 5) },
                         onOpenQrImage = {
                             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -156,13 +156,9 @@ class MainActivity : ComponentActivity() {
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         onPlayNativeFeedVideo = { item -> playFeedReel(item) },
                         onSwitchToLegacyWebView = { setLegacyWebView(true) },
-                        onRequestBiometricUnlock = { onSuccess ->
-                            // Hardware BiometricPrompt hook; in Demo Mode unlocks immediately with feedback
-                            toast("Biometric unlock verified")
-                            onSuccess()
-                        },
+                        onStartVoiceDictation = { callback -> launchVoiceDictation(callback) },
+                        desktopWebChromeClient = { DesktopChrome(fullscreen) },
                     ),
-                    launchConfig = launchConfig,
                 )
             }
         }
@@ -171,36 +167,18 @@ class MainActivity : ComponentActivity() {
         applyShellMode()
     }
 
-    private fun parseLaunchConfig(intent: Intent?): DemoLaunchConfig {
-        val demo = intent?.getBooleanExtra("demo", false) == true ||
-            intent?.getStringExtra("demo_posture") != null ||
-            intent?.getStringExtra("demo_tab") != null
-        val tabFromAction = if (intent?.action == AlertService.OPEN_FEED) ReflexTab.FEED else null
-        val tab = ReflexTab.fromWire(intent?.getStringExtra("demo_tab"))
-            ?: tabFromAction
-            ?: if (intent?.getStringExtra("demo_posture") != null) ReflexTab.DESKTOPS else ReflexTab.AGENTS
-        val posture = ReflexPosture.fromOverride(intent?.getStringExtra("demo_posture"))
-        val kbdOpen = intent?.getBooleanExtra("demo_keyboard", true) ?: true
-        val dictation = intent?.getBooleanExtra("demo_dictation", false) ?: false
-        val micLive = intent?.getBooleanExtra("demo_mic_live", false) ?: false
-        val dragLock = intent?.getBooleanExtra("demo_drag_lock", false) ?: false
-        val zoom = intent?.getFloatExtra("demo_zoom", 1.0f)?.coerceIn(1.0f, 4.0f) ?: 1.0f
-        val highlight = intent?.getStringExtra("demo_highlight_key")
-        val locked = intent?.getBooleanExtra("demo_locked", false) ?: false
-        val light = intent?.getBooleanExtra("demo_light", false) ?: false
-        return DemoLaunchConfig(
-            demoMode = demo,
-            initialTab = tab,
-            initialPosture = posture,
-            initialKeyboardOpen = kbdOpen,
-            initialDictation = dictation,
-            initialMicLive = micLive,
-            initialDragLock = dragLock,
-            initialZoom = zoom,
-            initialHighlightKey = highlight,
-            initialLocked = locked,
-            initialLightTheme = light,
-        )
+    private fun launchVoiceDictation(onResult: (String) -> Unit) {
+        pendingVoiceCallback = onResult
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your agent")
+        }
+        runCatching {
+            startActivityForResult(speechIntent, 9)
+        }.onFailure {
+            pendingVoiceCallback = null
+            toast("Voice dictation is not available on this device.")
+        }
     }
 
     private fun applyShellMode() {
@@ -208,7 +186,7 @@ class MainActivity : ComponentActivity() {
         alertsEnabledState = prefs.getBoolean("alerts", false)
         val host = origin
         val cookie = host?.let { sessionCookie(it) }
-        coreBridge.configure(host, cookie, demoMode = launchConfig.demoMode || host == null)
+        coreBridge.configure(host, cookie)
 
         if (useLegacyWebView) {
             composeView.visibility = View.GONE
@@ -231,14 +209,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun playFeedReel(item: FeedItemModel) {
-        val host = origin
-        val path = item.videoPath
-        if (host != null && path != null && !launchConfig.demoMode) {
-            val started = feedPlayer.playNative(this, host, path, item.machineName ?: "mac")
-            if (!started) toast("Could not open HDR reel — check Tailscale session.")
-        } else {
-            toast("Media3 HDR FeedPlayer ready · ${item.title} (${item.durationLabel ?: "HDR"})")
-        }
+        val host = origin ?: return toast("Pair your Mac first.")
+        val path = item.videoPath ?: return toast("This post does not contain a video reel.")
+        val started = feedPlayer.playNative(this, host, path, item.machineName ?: "")
+        if (!started) toast("Could not open HDR reel — check Tailscale session.")
     }
 
     private fun setupWebView() {
@@ -388,11 +362,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(next: Intent) {
         super.onNewIntent(next)
         setIntent(next)
-        launchConfig = parseLaunchConfig(next)
-        if (launchConfig.demoMode) {
-            useLegacyWebView = false
-            applyShellMode()
-        } else if (next.action == AlertService.OPEN_FEED) {
+        if (next.action == AlertService.OPEN_FEED) {
+            openFeedSignal++
             if (useLegacyWebView) home() else applyShellMode()
         }
     }
@@ -712,6 +683,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onActivityResult(id: Int, result: Int, data: Intent?) {
         super.onActivityResult(id, result, data)
+        if (id == 9) {
+            val cb = pendingVoiceCallback
+            pendingVoiceCallback = null
+            if (result == RESULT_OK) {
+                val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) cb?.invoke(spoken)
+            }
+            return
+        }
         if (id == 4) {
             val selected = data?.clipData?.let { clip ->
                 List(clip.itemCount) { clip.getItemAt(it).uri }
@@ -768,6 +748,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); refresh.run() }
     override fun onPause() { feedPlayer.pause(); handler.removeCallbacks(refresh); super.onPause() }
     override fun onDestroy() {
+        coreBridge.close()
         feedPlayer.disconnect()
         fullscreen.exit()
         tasks.shutdownNow()
