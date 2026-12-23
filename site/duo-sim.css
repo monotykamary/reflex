@@ -1470,7 +1470,44 @@ button.rds-duo-widget-card:active {
   background: #ffffff;
 }
 
-/* Top-Right Floating Status Cluster (clears vertical Cover Selfie Camera Pill cleanly!) */
+/* The camera, status area and controls share the cover's vertical axis. */
+.rds-fallback-frame .rds-css3d-screen.is-cover::after {
+  content: "";
+  position: absolute;
+  z-index: 100;
+  pointer-events: none;
+  right: calc(var(--cover-axis) - var(--camera-radius));
+  top: calc(var(--camera-y) - var(--camera-radius));
+  width: calc(2 * var(--camera-radius));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 45% 44%, #47628e, #10203e 9%, #030408 40%);
+}
+.is-cover .rds-duo-status-ring { --rds-charge: currentColor; }
+.is-cover .rds-duo-status-float {
+  right: calc(var(--cover-axis) - 30px);
+  top: calc(var(--camera-y) + var(--camera-radius) + 13px);
+}
+.is-cover .rds-duo-vdock { right: calc(var(--cover-axis) - 32px); }
+.is-cover .rds-duo-search-orb { right: calc(var(--cover-axis) - 22px); }
+.rds-mini-island {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 20px;
+  border-radius: 12px;
+  background: #000;
+  color: #ff9f0a;
+}
+.rds-cover-mac-top .rds-mini-island {
+  position: absolute;
+  right: calc(var(--cover-axis) - 21px);
+  top: calc(var(--camera-y) + var(--camera-radius) + 8px);
+  z-index: 40;
+  pointer-events: none;
+}
+.rds-mini-island svg { width: 14px; height: 14px; }
+
 .rds-duo-status-float {
   position: absolute;
   top: 68px;
@@ -1928,7 +1965,9 @@ button.rds-duo-widget-card:active {
   position: relative;
 }
 .rds-css3d-screen.is-cover .rds-duo-edge-rail {
-  padding-top: 68px;
+  width: calc(var(--cover-axis) + 32px);
+  padding-right: calc(var(--cover-axis) - 26px);
+  padding-top: calc(var(--camera-y) + var(--camera-radius) + 13px);
 }
 .rds-app-theme-light .rds-duo-edge-rail:not(.is-on-dark) {
   background: linear-gradient(180deg, rgba(238, 241, 248, 0.96) 0%, rgba(231, 235, 244, 0.98) 100%);

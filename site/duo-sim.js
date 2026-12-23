@@ -249,13 +249,15 @@
     );
   }
 
+  const COVER_CAMERA = { right: 40, top: 42, radius: 15 };
+
   function statusRingSvg(cls) {
     return (
       '<svg class="' + cls + '" viewBox="0 0 44 44" fill="none" aria-hidden="true">' +
         '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="currentColor" stroke-opacity="0.18" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 10.6 32.8 A 16 16 0 0 1 17.6 6.6" stroke="#32d74b" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 26.4 6.6 A 16 16 0 0 1 33.4 32.8" stroke="#32d74b" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 23.0 3.0 L 18.8 9.0 H 21.8 L 20.6 13.6 L 25.2 7.5 H 22.1 Z" fill="#32d74b"/>' +
+        '<path d="M 10.6 32.8 A 16 16 0 0 1 17.6 6.6" stroke="var(--rds-charge, #32d74b)" stroke-width="2.9" stroke-linecap="round"/>' +
+        '<path d="M 26.4 6.6 A 16 16 0 0 1 33.4 32.8" stroke="var(--rds-charge, #32d74b)" stroke-width="2.9" stroke-linecap="round"/>' +
+        '<path d="M 23.0 3.0 L 18.8 9.0 H 21.8 L 20.6 13.6 L 25.2 7.5 H 22.1 Z" fill="var(--rds-charge, #32d74b)"/>' +
         '<path d="M 15.0 21.2 A 9.6 9.6 0 0 1 29.0 21.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
         '<path d="M 17.7 24.1 A 5.8 5.8 0 0 1 26.3 24.1" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
         '<circle cx="22.0" cy="27.2" r="1.6" fill="currentColor"/>' +
@@ -454,7 +456,7 @@
      Layer 3 High-DPI GLSL SDF Bezel & Spatial Hinge Optical Veil Overlay)
      1 Three.js world unit == 1 CSS pixel -> mathematically exact alignment!
      - 1:1 Apple iPhone Duo back: Horizontal Dual-Camera Pill Plateau half +
-       Glossy 5.4" Ceramic Shield 2 Cover Display half (vertical selfie pill!)
+       Glossy 5.4" Ceramic Shield 2 Cover Display half (round front camera)
      - 1:1 Apple iPhone 18 Pro back: Full-width Pro 3-lens plateau (left) +
        Flash/LiDAR (right) + rectangular Ceramic Shield 2 inset panel
      - Custom Apple Product Studio HDR Softbox PMREM Environment
@@ -707,6 +709,22 @@
       '  return env;\n' +
       '}\n';
 
+
+    // The 398 x 590 CSS surface sits 7 units inside the 412 x 604 shell.
+    const GLSL_COVER_CAMERA = `
+      vec4 coverCamera(vec2 p, vec2 outerHalf) {
+        vec2 lens = p - (outerHalf - vec2(${COVER_CAMERA.right + 7}.0, ${COVER_CAMERA.top + 7}.0));
+        float radius = length(lens);
+        float d = radius - ${COVER_CAMERA.radius}.0;
+        float aa = max(0.5 * fwidth(d), 0.35);
+        vec3 color = vec3(0.002, 0.003, 0.006);
+        color += vec3(0.012, 0.025, 0.062) * (1.0 - smoothstep(2.0, 6.0, radius));
+        vec2 glint = lens - vec2(-1.6, 1.9);
+        color += vec3(0.16, 0.26, 0.45) * exp(-dot(glint, glint) / 2.0);
+        return vec4(color, 1.0 - smoothstep(-aa, aa, d));
+      }
+    `;
+
     /* SHADER 1: Per-Pixel GLSL SDF Concentric Bezel + Mirror-Polished Titanium Rim + Glass Fresnel
        Draws ONLY the bezel & titanium outer rim; inside dInner < 0 is 100% discarded/transparent! */
     function createSdfBezelMaterial(THREE, cfg) {
@@ -720,7 +738,7 @@
         uInnerRLeft: { value: new THREE.Vector2(cfg.innerR[0], cfg.innerR[3]) },
         uRimT: { value: typeof cfg.rimT === 'number' ? cfg.rimT : 2.0 },
         uHingeSide: { value: cfg.hingeSide || 0.0 }, // 0=none, -1=left, +1=right, -2=bottom, +2=top
-        uHasSelfiePill: { value: cfg.hasSelfiePill ? 1.0 : 0.0 }
+        uHasCoverCamera: { value: cfg.hasCoverCamera ? 1.0 : 0.0 }
       };
 
       const mat = new THREE.MeshBasicMaterial({
@@ -731,7 +749,7 @@
       });
       mat.userData.uniforms = uniforms;
       mat.userData.isSdfBezel = true;
-      mat.customProgramCacheKey = function () { return cfg.hasSelfiePill ? 'rds-sdf-bezel-v18-pill' : 'rds-sdf-bezel-v6'; };
+      mat.customProgramCacheKey = function () { return cfg.hasCoverCamera ? 'rds-sdf-bezel-v19-camera' : 'rds-sdf-bezel-v6'; };
       mat.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader =
@@ -762,13 +780,14 @@
           'uniform vec2 uInnerRLeft;\n' +
           'uniform float uRimT;\n' +
           'uniform float uHingeSide;\n' +
-          'uniform float uHasSelfiePill;\n' +
+          'uniform float uHasCoverCamera;\n' +
           'varying vec2 vLocalPos;\n' +
           'varying vec3 vWorldPos;\n' +
           'varying vec3 vWNormal;\n' +
           'varying vec3 vWTanX;\n' +
           'varying vec3 vWTanY;\n' +
           GLSL_SDF_LIB +
+          GLSL_COVER_CAMERA +
           'void main() {\n' +
           '  vec2 p = vLocalPos;\n' +
           '  float dOuter = sdRoundedBox4(p, uOuterHalf, uOuterRRight, uOuterRLeft);\n' +
@@ -778,33 +797,10 @@
           '  float outerMask = 1.0 - smoothstep(-aaOut * 0.35, aaOut * 0.65, dOuter);\n' +
           '  float innerMask = smoothstep(-aaIn * 0.55, aaIn * 0.45, dInner);\n' +
           '  float alpha = outerMask * innerMask;\n' +
-          '  // 1:1 Vertical Pill Selfie Camera Cutout on Cover Display (always visible at 0° closed & opening!)\n' +
-          '  if (uHasSelfiePill > 0.5 && alpha < 0.99) {\n' +
-          '    vec2 camCenter = vec2(uInnerHalf.x - 29.0, uInnerHalf.y - 43.0);\n' +
-          '    vec2 cp = p - camCenter;\n' +
-          '    float dPill = sdRoundedBox4(cp, vec2(10.2, 20.5), vec2(10.2), vec2(10.2));\n' +
-          '    float pillMask = 1.0 - smoothstep(-0.55, 0.55, dPill);\n' +
-          '    if (pillMask > 0.004) {\n' +
-          '      float pillRecess = smoothstep(-2.4, 0.0, dPill) * pillMask;\n' +
-          '      float pillRim = exp(-pow((dPill - 0.35) / 0.70, 2.0));\n' +
-          '      vec2 lp = cp - vec2(0.0, 7.6);\n' +
-          '      float dLens = length(lp) - 5.2;\n' +
-          '      float lensRing = exp(-pow((dLens + 0.35) / 0.65, 2.0));\n' +
-          '      float lensGlassMask = 1.0 - smoothstep(-0.4, 0.4, dLens + 0.8);\n' +
-          '      float lensPupil = 1.0 - smoothstep(-0.4, 0.5, length(lp) - 2.1);\n' +
-          '      float lensAr = lensGlassMask * (1.0 - lensPupil) * smoothstep(-3.0, 4.0, lp.y - lp.x * 0.5);\n' +
-          '      float lensGlint = exp(-pow(length(lp - vec2(-1.7, 1.8)) / 1.15, 2.0));\n' +
-          '      vec2 sp = cp - vec2(0.0, -7.8);\n' +
-          '      float dSens = length(sp) - 2.2;\n' +
-          '      float sensDot = 1.0 - smoothstep(-0.4, 0.45, dSens);\n' +
-          '      float sensGlint = exp(-pow(length(sp - vec2(-0.5, 0.6)) / 0.90, 2.0));\n' +
-          '      vec3 pillCol = vec3(0.0005, 0.001, 0.002) + vec3(0.015, 0.022, 0.036) * pillRecess;\n' +
-          '      pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.68;\n' +
-          '      pillCol += vec3(0.14, 0.20, 0.32) * lensRing * 0.46;\n' +
-          '      pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.48;\n' +
-          '      pillCol += vec3(0.06, 0.28, 0.18) * sensDot * 0.72 + vec3(0.32, 0.72, 0.48) * sensGlint * 0.35;\n' +
-          '      pillCol += vec3(0.08, 0.12, 0.19) * pillRim * 0.22;\n' +
-          '      gl_FragColor = vec4(pillCol, pillMask * opacity);\n' +
+          '  if (uHasCoverCamera > 0.5 && alpha < 0.99) {\n' +
+          '    vec4 camera = coverCamera(p, uOuterHalf);\n' +
+          '    if (camera.a > 0.004) {\n' +
+          '      gl_FragColor = vec4(camera.rgb, camera.a * opacity);\n' +
           '      return;\n' +
           '    }\n' +
           '  }\n' +
@@ -952,7 +948,7 @@
       g.fillStyle = base;
       g.fillRect(0, 0, 412, 600);
 
-      // Luminous top-right indigo-lavender glow (contrasts cleanly behind the upper-right vertical selfie pill!)
+      // Luminous top-right indigo-lavender glow (contrasts cleanly behind the upper-right round front camera)
       const topRight = g.createRadialGradient(322, 90, 12, 322, 90, 310);
       topRight.addColorStop(0.0, 'rgba(94, 106, 172, 0.90)');
       topRight.addColorStop(0.48, 'rgba(42, 48, 88, 0.72)');
@@ -1107,7 +1103,7 @@
     /* SHADER 3: 1:1 5.4" Outer Cover Display Glass (Ceramic Shield 2 + Illuminated Promo Wallpaper!)
        Visible on the right half of the unfolded iPhone Duo back — matches Apple's iPhone Duo promos!
        Includes concentric SDF titanium rim + pure jet-black OLED bezel + illuminated sculpted iOS 27
-       wallpaper + glossy Fresnel Ceramic Shield reflections + upper-right vertical pill selfie camera! */
+       wallpaper + glossy Fresnel Ceramic Shield reflections + upper-right round front camera */
     function createCoverGlassMaterial(THREE, cfg) {
       const wpTex = cfg.wallpaperTex || null;
       const uniforms = {
@@ -1131,7 +1127,7 @@
       });
       mat.userData.uniforms = uniforms;
       mat.userData.isCoverGlass = true;
-      mat.customProgramCacheKey = function () { return wpTex ? 'rds-cover-glass-v13-wp' : 'rds-cover-glass-v13-dark'; };
+      mat.customProgramCacheKey = function () { return wpTex ? 'rds-cover-glass-v14-wp' : 'rds-cover-glass-v14-dark'; };
       mat.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader =
@@ -1168,6 +1164,7 @@
           'varying vec3 vWTanX;\n' +
           'varying vec3 vWTanY;\n' +
           GLSL_SDF_LIB +
+          GLSL_COVER_CAMERA +
           'void main() {\n' +
           '  vec2 p = vLocalPos;\n' +
           '  float dOuter = sdRoundedBox4(p, uOuterHalf, uOuterRRight, uOuterRLeft);\n' +
@@ -1202,32 +1199,8 @@
           '  // Whisper-subtle inner OLED seam catchlight (never milky!)\n' +
           '  float oledSeam = exp(-pow(dInner / 0.65, 2.0));\n' +
           '  glassCol += vec3(0.08, 0.11, 0.16) * oledSeam * 0.08;\n' +
-          '  // 1:1 Vertical Pill Selfie Camera Cutout in upper-right corner (matches Apple iPhone Duo promos!)\n' +
-          '  vec2 camCenter = vec2(uInnerHalf.x - 28.0, uInnerHalf.y - 42.0);\n' +
-          '  vec2 cp = p - camCenter;\n' +
-          '  float dPill = sdRoundedBox4(cp, vec2(10.2, 20.5), vec2(10.2), vec2(10.2));\n' +
-          '  float pillMask = 1.0 - smoothstep(-0.55, 0.55, dPill);\n' +
-          '  float pillRecess = smoothstep(-2.4, 0.0, dPill) * pillMask;\n' +
-          '  float pillRim = exp(-pow((dPill - 0.35) / 0.70, 2.0));\n' +
-          '  // Deep recessed sapphire selfie camera lens (upper circle inside vertical pill)\n' +
-          '  vec2 lp = cp - vec2(0.0, 7.6);\n' +
-          '  float dLens = length(lp) - 5.2;\n' +
-          '  float lensRing = exp(-pow((dLens + 0.35) / 0.65, 2.0));\n' +
-          '  float lensGlassMask = 1.0 - smoothstep(-0.4, 0.4, dLens + 0.8);\n' +
-          '  float lensPupil = 1.0 - smoothstep(-0.4, 0.5, length(lp) - 2.1);\n' +
-          '  float lensAr = lensGlassMask * (1.0 - lensPupil) * smoothstep(-3.0, 4.0, lp.y - lp.x * 0.5);\n' +
-          '  float lensGlint = exp(-pow(length(lp - vec2(-1.7, 1.8)) / 1.15, 2.0));\n' +
-          '  // Lower tiny optical sensor / camera indicator dot inside vertical pill (matches Apple promo!)\n' +
-          '  vec2 sp = cp - vec2(0.0, -7.8);\n' +
-          '  float dSens = length(sp) - 2.2;\n' +
-          '  float sensDot = 1.0 - smoothstep(-0.4, 0.45, dSens);\n' +
-          '  float sensGlint = exp(-pow(length(sp - vec2(-0.5, 0.6)) / 0.90, 2.0));\n' +
-          '  vec3 pillCol = vec3(0.0005, 0.001, 0.002) + vec3(0.015, 0.022, 0.036) * pillRecess;\n' +
-          '  pillCol += vec3(0.07, 0.19, 0.34) * lensAr * 0.68;\n' +
-          '  pillCol += vec3(0.14, 0.20, 0.32) * lensRing * 0.46;\n' +
-          '  pillCol += vec3(0.68, 0.80, 0.96) * lensGlint * 0.48;\n' +
-          '  pillCol += vec3(0.06, 0.28, 0.18) * sensDot * 0.72 + vec3(0.32, 0.72, 0.48) * sensGlint * 0.35;\n' +
-          '  glassCol = mix(glassCol, pillCol, pillMask) + vec3(0.06, 0.09, 0.14) * pillRim * 0.20;\n' +
+          '  vec4 camera = coverCamera(p, uOuterHalf);\n' +
+          '  glassCol = mix(glassCol, camera.rgb, camera.a);\n' +
           '  // Mirror-polished Grade-5 Titanium outer rim matching chassis frame\n' +
           '  float rimBand = smoothstep(-uRimT - 0.45, -uRimT + 0.45, dOuter);\n' +
           '  float eps = 0.25;\n' +
@@ -3598,7 +3571,7 @@
              - Right Leaf Rear (+X = viewer LEFT from behind): Matte Night Sky
                Ceramic Shield 2 + Horizontal Dual-Camera Pill Plateau + Emblem!
              - Left Leaf Outer (-X = viewer RIGHT from behind): Glossy Jet-Black
-               5.4" Cover Display + Upper-Right Vertical Pill Selfie Camera!
+               5.4" Cover Display + Upper-Right Round Front Camera
            ------------------------------------------------------------------ */
 
         const duoGroup = new THREE.Group();
@@ -3761,7 +3734,7 @@
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [4, 40, 40, 4],
             innerW: 396, innerH: 588, innerR: [6, 32, 32, 6],
-            rimT: 2.0, hingeSide: 0.0, hasSelfiePill: true
+            rimT: 2.0, hingeSide: 0.0, hasCoverCamera: true
           })
         );
         ovBezelCover.rotation.y = Math.PI;
@@ -4813,6 +4786,10 @@
       proLandscape: makeScreenSurface('is-pro-landscape')
     };
 
+    screenEls.cover.style.setProperty('--cover-axis', COVER_CAMERA.right + 'px');
+    screenEls.cover.style.setProperty('--camera-y', COVER_CAMERA.top + 'px');
+    screenEls.cover.style.setProperty('--camera-radius', COVER_CAMERA.radius + 'px');
+
     // Route pointerdowns inside interactive screen surfaces without triggering OrbitControls
     ['cover', 'flat', 'clamTop', 'clamBottom', 'proPortrait', 'proLandscape'].forEach(function (k) {
       screenEls[k].addEventListener('pointerdown', function (e) {
@@ -5112,6 +5089,15 @@
     /* ----------------------------------------------------------------------
        Screen Renderers: iOS 27 Home Screen
        ---------------------------------------------------------------------- */
+    function renderMicIsland() {
+      return '<span class="rds-mini-island" role="status" aria-label="Microphone active">' + IC.mic + '</span>';
+    }
+
+    function renderDuoTime(cls, isCover) {
+      if (isCover && state.micLive) return renderMicIsland();
+      return '<div class="' + cls + '">' + (isCover ? '9:41' : '09:41') + '</div>';
+    }
+
     function renderHomeHtml(variant) {
       const badgeHtml = state.peekStatus === 'pending'
         ? '<span class="rds-app-badge" aria-label="1 agent waiting">1</span>'
@@ -5177,7 +5163,7 @@
               '<div class="rds-duo-page-dots" aria-hidden="true"><i class="is-active"></i><i></i></div>' +
             '</div>' +
             '<div class="rds-duo-status-float">' +
-              '<div class="rds-duo-status-time">09:41</div>' +
+              renderDuoTime('rds-duo-status-time', variant === 'duo-cover') +
               statusRingSvg('rds-duo-status-ring') +
             '</div>' +
             '<aside class="rds-duo-vdock" aria-label="iPhone Duo vertical Liquid Glass dock">' +
@@ -6283,12 +6269,12 @@
               '<div class="rds-mac-menu-right" style="font-size:9px"><i class="rds-dot-live" style="width:5px;height:5px"></i>' + IC.wifiMenu + '<span>09:41</span></div>' +
             '</div>' +
             '<div class="rds-cover-code-scroll">' +
-              '<div class="rds-mac-titlebar" style="height:21px;font-size:9px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span data-scroll-readout>' + (state.coverRemoteKbd ? 'KeyDeck' : (Math.round((state.coverScroll / 110) * 100) + '%')) + '</span></div>' +
+              '<div class="rds-mac-titlebar" style="height:21px;font-size:9px;padding-right:60px"><span class="rds-traffic"><i></i><i></i><i></i></span><span>DuoPostureEngine.swift</span><span data-scroll-readout>' + (state.coverRemoteKbd ? 'KeyDeck' : (Math.round((state.coverScroll / 110) * 100) + '%')) + '</span></div>' +
               '<div style="flex:1;overflow:hidden"><div class="rds-cover-code-inner" data-cover-code style="transform:translateY(-' + state.coverScroll + 'px)">' + codeLines + '</div></div>' +
             '</div>' +
             '<div class="rds-mac-cursor" data-cover-cursor style="left:' + state.coverCursor.x + '%;top:' + state.coverCursor.y + '%">' + IC.macCursor + '</div>' +
             (state.dragLock ? '<button type="button" class="rds-drag-pill" data-action="release-drag">' + IC.lock + '<span>Tap to let go</span></button>' : '') +
-            (state.micLive ? '<div class="rds-mic-banner" style="top:24px;font-size:9.5px"><span style="color:var(--rds-orange);display:inline-flex">' + IC.mic + '</span><span>Reflex Mic live</span></div>' : '') +
+            (state.micLive ? renderMicIsland() : '') +
           '</div>' +
           (state.coverRemoteKbd
             ? '<div class="rds-cover-pad-bottom" style="padding:6px 6px 10px;gap:0">' +
@@ -6396,7 +6382,7 @@
         '<aside class="rds-duo-edge-rail' + (isCinemaFeed ? ' is-on-dark' : '') + '" aria-label="iPhone Duo persistent vertical edge rail">' +
           '<div class="rds-duo-edge-top">' +
             '<div class="rds-duo-edge-status">' +
-              '<div class="rds-duo-edge-time">09:41</div>' +
+              renderDuoTime('rds-duo-edge-time', !isUnfolded) +
               statusRingSvg('rds-duo-edge-ring') +
             '</div>' +
             '<div class="rds-duo-edge-pill" role="group" aria-label="Contextual actions">' +
